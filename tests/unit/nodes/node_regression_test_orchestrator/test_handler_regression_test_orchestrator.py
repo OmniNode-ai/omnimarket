@@ -2,9 +2,14 @@
 # SPDX-License-Identifier: MIT
 """Unit tests for HandlerRegressionTestOrchestrator (OMN-13616).
 
-Proves the DoD: deterministic replay from a recorded corpus, emission of the
-canonical ModelExperimentResult (OMN-13613), and the ORCHESTRATOR archetype
-output constraint (events only, no result/projections).
+Proves the DoD: deterministic replay from a recorded corpus and emission of the
+canonical ModelExperimentResult (OMN-13613).
+
+OMN-14242: HandlerRegressionTestOrchestrator.handle() returns the typed
+``ModelExperimentResult`` directly (thin canonical shape -- no
+``ModelHandlerOutput`` envelope, no manual ``ModelEventEnvelope`` construction
+in the handler; the runtime publishes the return value on the contract's
+declared terminal topic).
 """
 
 from __future__ import annotations
@@ -15,13 +20,11 @@ from uuid import UUID
 import pytest
 from omnibase_core.enums.enum_experiment_status import EnumExperimentStatus
 from omnibase_core.enums.enum_experiment_type import EnumExperimentType
-from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from omnibase_core.models.experiment.model_experiment_result import (
     ModelExperimentResult,
 )
 
 from omnimarket.nodes.node_regression_test_orchestrator.handlers.handler_regression_test_orchestrator import (
-    TOPIC_REGRESSION_COMPLETED,
     HandlerRegressionTestOrchestrator,
     aggregate_experiment_result,
     replay_results,
@@ -163,50 +166,45 @@ def test_aggregate_partial_pass_is_failed_with_fractional_score() -> None:
 
 
 @pytest.mark.unit
-def test_handle_emits_canonical_result_on_terminal_topic() -> None:
+def test_handle_returns_canonical_result_directly() -> None:
+    """Thin canonical shape (OMN-14242): handle() returns the typed
+    ModelExperimentResult directly -- no ModelHandlerOutput envelope. The
+    runtime, not the handler, publishes this return value on the contract's
+    declared terminal topic (verified structurally, not per-call, by the
+    contract declaring exactly one publish_topics entry that equals
+    terminal_event)."""
     handler = HandlerRegressionTestOrchestrator()
     start = _start(
         tasks=(_task("reg-001"),),
         corpus=(ModelRegressionReplayEntry(task_id="reg-001", attempt=1, output="ok"),),
     )
-    envelope: ModelEventEnvelope[ModelRegressionSuiteStart] = ModelEventEnvelope(
-        payload=start,
-        correlation_id=_CORR_ID,
-        event_type=start.tasks[0].task_id,
-    )
-    output = asyncio.run(handler.handle(envelope))
+    result = asyncio.run(handler.handle(start))
 
-    # ORCHESTRATOR archetype constraint: events only, never result/projections.
-    assert output.result is None
-    assert len(output.events) == 1
-    emitted = output.events[0]
-    assert emitted.event_type == TOPIC_REGRESSION_COMPLETED
-    assert isinstance(emitted.payload, ModelExperimentResult)
-    assert emitted.payload.experiment_type is EnumExperimentType.REGRESSION_TEST
-    assert emitted.payload.status is EnumExperimentStatus.COMPLETED
+    assert isinstance(result, ModelExperimentResult)
+    assert result.experiment_type is EnumExperimentType.REGRESSION_TEST
+    assert result.status is EnumExperimentStatus.COMPLETED
+    assert result.correlation_id == _CORR_ID
 
 
 @pytest.mark.unit
-def test_handle_accepts_mapping_payload_on_run_node_path() -> None:
-    """onex run-node delivers a mapping payload; correlation_id is injected."""
+def test_handle_propagates_correlation_id_from_payload() -> None:
+    """correlation_id is forwarded verbatim from the typed payload; the runtime
+    (not the handler) is responsible for coercing a raw dispatch payload into
+    ModelRegressionSuiteStart before calling handle()."""
     handler = HandlerRegressionTestOrchestrator()
-    payload = {
-        "experiment_id": str(_EXP_ID),
-        "run_id": str(_RUN_ID),
-        "runtime_identity": "replay/run-node",
-        "tasks": [t.model_dump(mode="json") for t in (_task("reg-001"),)],
-        "replay_corpus": [
-            {"task_id": "reg-001", "attempt": 1, "output": "ok"},
-        ],
-    }
-    envelope: ModelEventEnvelope[dict[str, object]] = ModelEventEnvelope(
-        payload=payload,
+    start = ModelRegressionSuiteStart(
+        experiment_id=_EXP_ID,
+        run_id=_RUN_ID,
         correlation_id=_CORR_ID,
-        event_type="onex.cmd.omnimarket.regression-suite-start.v1",
+        runtime_identity="replay/run-node",
+        tasks=(_task("reg-001"),),
+        replay_corpus=(
+            ModelRegressionReplayEntry(task_id="reg-001", attempt=1, output="ok"),
+        ),
     )
-    output = asyncio.run(handler.handle(envelope))
-    assert isinstance(output.events[0].payload, ModelExperimentResult)
-    assert output.events[0].payload.correlation_id == _CORR_ID
+    result = asyncio.run(handler.handle(start))
+    assert isinstance(result, ModelExperimentResult)
+    assert result.correlation_id == _CORR_ID
 
 
 @pytest.mark.unit

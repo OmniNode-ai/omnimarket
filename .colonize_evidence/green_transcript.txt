@@ -1,0 +1,31 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.12.12, pytest-9.0.2, pluggy-1.6.0 -- /Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/regression-test-orchestrator/omnimarket/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/regression-test-orchestrator/omnimarket
+configfile: pyproject.toml
+plugins: cov-7.1.0, split-0.11.0, asyncio-1.3.0, anyio-4.13.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+collecting ... collected 20 items
+
+tests/unit/nodes/node_regression_test_orchestrator/test_contract_schema.py::test_contract_yaml_is_well_formed PASSED [  5%]
+tests/unit/nodes/node_regression_test_orchestrator/test_contract_schema.py::test_contract_is_orchestrator_archetype PASSED [ 10%]
+tests/unit/nodes/node_regression_test_orchestrator/test_contract_schema.py::test_contract_declares_expected_topics PASSED [ 15%]
+tests/unit/nodes/node_regression_test_orchestrator/test_contract_schema.py::test_contract_terminal_event_matches_publish_topic PASSED [ 20%]
+tests/unit/nodes/node_regression_test_orchestrator/test_contract_schema.py::test_contract_handler_routing_points_at_real_handler PASSED [ 25%]
+tests/unit/nodes/node_regression_test_orchestrator/test_handler_regression_test_orchestrator.py::test_replay_passed_iff_recorded_output_nonempty PASSED [ 30%]
+tests/unit/nodes/node_regression_test_orchestrator/test_handler_regression_test_orchestrator.py::test_replay_only_consults_attempt_one PASSED [ 35%]
+tests/unit/nodes/node_regression_test_orchestrator/test_handler_regression_test_orchestrator.py::test_samples_per_task_controls_provisional_flag PASSED [ 40%]
+tests/unit/nodes/node_regression_test_orchestrator/test_handler_regression_test_orchestrator.py::test_replay_is_deterministic PASSED [ 45%]
+tests/unit/nodes/node_regression_test_orchestrator/test_handler_regression_test_orchestrator.py::test_aggregate_all_pass_is_completed_score_one PASSED [ 50%]
+tests/unit/nodes/node_regression_test_orchestrator/test_handler_regression_test_orchestrator.py::test_aggregate_partial_pass_is_failed_with_fractional_score PASSED [ 55%]
+tests/unit/nodes/node_regression_test_orchestrator/test_handler_regression_test_orchestrator.py::test_handle_returns_canonical_result_directly PASSED [ 60%]
+tests/unit/nodes/node_regression_test_orchestrator/test_handler_regression_test_orchestrator.py::test_handle_propagates_correlation_id_from_payload PASSED [ 65%]
+tests/unit/nodes/node_regression_test_orchestrator/test_handler_regression_test_orchestrator.py::test_default_suite_is_seven_baseline_tasks PASSED [ 70%]
+tests/unit/nodes/node_regression_test_orchestrator/test_handler_regression_test_orchestrator.py::test_empty_suite_scores_zero_and_fails_without_zero_division PASSED [ 75%]
+tests/golden_chains/regression_replay/test_golden_chain_regression_replay.py::TestRegressionReplayGoldenChains::test_dispatch_replay_matches_golden_result[chain_negative_partial_fail] PASSED [ 80%]
+tests/golden_chains/regression_replay/test_golden_chain_regression_replay.py::TestRegressionReplayGoldenChains::test_dispatch_replay_matches_golden_result[chain_positive_all_pass] PASSED [ 85%]
+tests/golden_chains/regression_replay/test_golden_chain_regression_replay.py::TestRegressionReplayGoldenChains::test_replay_is_deterministic[chain_negative_partial_fail] PASSED [ 90%]
+tests/golden_chains/regression_replay/test_golden_chain_regression_replay.py::TestRegressionReplayGoldenChains::test_replay_is_deterministic[chain_positive_all_pass] PASSED [ 95%]
+tests/golden_chains/regression_replay/test_golden_chain_regression_replay.py::test_at_least_one_positive_and_one_negative_chain PASSED [100%]
+
+============================== 20 passed in 0.43s ==============================

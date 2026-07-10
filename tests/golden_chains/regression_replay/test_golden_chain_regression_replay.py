@@ -20,6 +20,15 @@ Two DoD-mandated chains:
 
 Each chain is replayed twice and asserted identical, proving determinism: given
 a recorded corpus the regression suite replays to the same result every time.
+
+OMN-14242: HandlerRegressionTestOrchestrator.handle() returns the typed
+``ModelExperimentResult`` directly (thin canonical shape -- no
+``ModelHandlerOutput`` envelope, no manual ``ModelEventEnvelope`` construction
+in the handler). Topic-correctness (publication on
+``onex.evt.omnimarket.regression-suite-completed.v1``) is now a runtime
+concern derived from the contract's ``terminal_event`` / sole
+``event_bus.publish_topics`` entry, not something the handler or this test
+constructs by hand.
 """
 
 from __future__ import annotations
@@ -31,13 +40,11 @@ from typing import Any
 
 import pytest
 from omnibase_core.contracts.contract_loader import load_contract
-from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from omnibase_core.models.experiment.model_experiment_result import (
     ModelExperimentResult,
 )
 
 from omnimarket.nodes.node_regression_test_orchestrator.handlers.handler_regression_test_orchestrator import (
-    TOPIC_REGRESSION_COMPLETED,
     HandlerRegressionTestOrchestrator,
 )
 from omnimarket.nodes.node_regression_test_orchestrator.models.model_regression_suite_start import (
@@ -74,14 +81,21 @@ def _resolve_wired_handler() -> type[HandlerRegressionTestOrchestrator]:
 
     Real-dispatch-path: load the node's contract via the exact ``omnibase_core``
     loader the runtime uses, confirm the subscribe topic is the canonical
-    constant, then resolve the handler class declared in ``handler_routing``
-    through importlib. A handler never wired into the contract would fail here.
+    constant, confirm the declared terminal event is also a declared publish
+    topic (the fact the runtime's ``_select_dispatch_result_output_topic``
+    relies on to route a plain typed return value -- OMN-14242), then resolve
+    the handler class declared in ``handler_routing`` through importlib. A
+    handler never wired into the contract would fail here.
     """
     contract = load_contract(_NODE_DIR / "contract.yaml")
 
     event_bus = contract["event_bus"]
     assert isinstance(event_bus, dict)
     assert _SUBSCRIBE_TOPIC in event_bus["subscribe_topics"]
+    assert contract["terminal_event"] in event_bus["publish_topics"], (
+        "runtime output-topic routing for a plain typed handler return relies "
+        "on terminal_event being a declared publish_topics entry"
+    )
 
     routing = contract["handler_routing"]
     assert isinstance(routing, dict)
@@ -94,21 +108,19 @@ def _resolve_wired_handler() -> type[HandlerRegressionTestOrchestrator]:
 
 
 async def _replay_dispatch(chain: dict[str, Any]) -> ModelExperimentResult:
-    """Replay the chain through the contract-loader-resolved handler dispatch."""
+    """Replay the chain through the contract-loader-resolved handler dispatch.
+
+    OMN-14242 thin shape: ``handle()`` takes the typed
+    ``ModelRegressionSuiteStart`` and returns ``ModelExperimentResult``
+    directly -- no envelope in, no ``ModelHandlerOutput`` out. Topic
+    publication is a runtime concern (proven separately in
+    ``_resolve_wired_handler``), not something this replay constructs.
+    """
     handler = _resolve_wired_handler()()
     start = ModelRegressionSuiteStart.model_validate(chain["start"])
-    envelope: ModelEventEnvelope[ModelRegressionSuiteStart] = ModelEventEnvelope(
-        payload=start,
-        correlation_id=start.correlation_id,
-        event_type=_SUBSCRIBE_TOPIC,
-    )
-    output = await handler.handle(envelope)
-    assert output.result is None, "ORCHESTRATOR must not return a result"
-    assert len(output.events) == 1
-    emitted = output.events[0]
-    assert emitted.event_type == TOPIC_REGRESSION_COMPLETED
-    assert isinstance(emitted.payload, ModelExperimentResult)
-    return emitted.payload
+    result = await handler.handle(start)
+    assert isinstance(result, ModelExperimentResult)
+    return result
 
 
 @pytest.mark.integration
