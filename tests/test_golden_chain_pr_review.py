@@ -373,27 +373,17 @@ class _RecordedGithubDiffEffect(HandlerGithubDiffEffect):
     so the orchestrator can drive the real recorded inference replay.
     """
 
-    async def handle(self, request):  # type: ignore[override, no-untyped-def]
-        from omnibase_core.models.dispatch.model_handler_output import (
-            ModelHandlerOutput,
-        )
-
+    async def handle(self, payload):  # type: ignore[override, no-untyped-def]
         from omnimarket.nodes.node_github_diff_effect.models.model_github_diff import (
             ModelGithubDiffResolvedEvent,
         )
 
-        event = ModelGithubDiffResolvedEvent(
-            correlation_id=request.correlation_id,
-            repo=request.repo,
-            pr_number=request.pr_number,
+        return ModelGithubDiffResolvedEvent(
+            correlation_id=payload.correlation_id,
+            repo=payload.repo,
+            pr_number=payload.pr_number,
             content="--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-old\n+new\n",
             content_chars=42,
-        )
-        return ModelHandlerOutput.for_effect(
-            input_envelope_id=uuid4(),
-            correlation_id=request.correlation_id,
-            handler_id="fake-github-diff",
-            events=(event,),
         )
 
 

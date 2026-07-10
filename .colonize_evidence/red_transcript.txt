@@ -1,0 +1,69 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.12.12, pytest-9.0.2, pluggy-1.6.0 -- /Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/github-diff-effect/omnimarket/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/github-diff-effect/omnimarket
+configfile: pyproject.toml
+plugins: cov-7.1.0, split-0.11.0, asyncio-1.3.0, anyio-4.13.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+collecting ... collected 48 items
+
+tests/test_review_node_handlers.py::test_prompt_builder_compute_returns_result PASSED [  2%]
+tests/test_review_node_handlers.py::test_response_parser_compute_returns_findings PASSED [  4%]
+tests/test_review_node_handlers.py::test_convergence_compute_perfect_agreement PASSED [  6%]
+tests/test_review_node_handlers.py::test_github_diff_effect_reads_local_file FAILED [  8%]
+tests/test_review_node_handlers.py::test_github_diff_command_requires_exactly_one_target PASSED [ 10%]
+tests/test_golden_chain_hostile_reviewer_orchestrator.py::TestHostileReviewerOrchestratorGoldenChain::test_happy_path_emits_completed_event PASSED [ 12%]
+tests/test_golden_chain_hostile_reviewer_orchestrator.py::TestHostileReviewerOrchestratorGoldenChain::test_completed_event_shape_is_byte_stable PASSED [ 14%]
+tests/test_golden_chain_hostile_reviewer_orchestrator.py::TestHostileReviewerOrchestratorGoldenChain::test_partial_failure_does_not_abort PASSED [ 16%]
+tests/test_golden_chain_hostile_reviewer_orchestrator.py::TestHostileReviewerOrchestratorGoldenChain::test_all_models_fail_yields_clean_done PASSED [ 18%]
+tests/test_golden_chain_hostile_reviewer_orchestrator.py::TestHostileReviewerOrchestratorGoldenChain::test_fatal_error_yields_failed_event PASSED [ 20%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_full_success_chain_init_to_done PASSED [ 22%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_each_success_edge_advances[edge0] PASSED [ 25%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_each_success_edge_advances[edge1] PASSED [ 27%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_each_success_edge_advances[edge2] PASSED [ 29%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_each_success_edge_advances[edge3] PASSED [ 31%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_each_success_edge_advances[edge4] PASSED [ 33%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_each_success_edge_advances[edge5] PASSED [ 35%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_each_success_edge_advances[edge6] PASSED [ 37%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_circuit_breaker_after_3_failures PASSED [ 39%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_single_failure_retries_in_place PASSED [ 41%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_advance_from_terminal_rejects[done] PASSED [ 43%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_advance_from_terminal_rejects[failed] PASSED [ 45%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_success_resets_failure_counter PASSED [ 47%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_reducer_handle_emits_state_projection PASSED [ 50%]
+tests/test_golden_chain_pr_review.py::TestJudgeVerdictParseCompute::test_pass_verdict PASSED [ 52%]
+tests/test_golden_chain_pr_review.py::TestJudgeVerdictParseCompute::test_fail_verdict PASSED [ 54%]
+tests/test_golden_chain_pr_review.py::TestJudgeVerdictParseCompute::test_markdown_fenced_json PASSED [ 56%]
+tests/test_golden_chain_pr_review.py::TestJudgeVerdictParseCompute::test_malformed_json_fails_closed PASSED [ 58%]
+tests/test_golden_chain_pr_review.py::TestJudgeVerdictParseCompute::test_unknown_verdict_fails_closed PASSED [ 60%]
+tests/test_golden_chain_pr_review.py::TestJudgeVerdictParseCompute::test_compute_handler_returns_result PASSED [ 62%]
+tests/test_golden_chain_pr_review.py::TestGithubReviewEffect::test_post_threads_dry_run_emits_event PASSED [ 64%]
+tests/test_golden_chain_pr_review.py::TestGithubReviewEffect::test_post_report_dry_run_no_comment_id PASSED [ 66%]
+tests/test_golden_chain_pr_review.py::TestGithubReviewEffect::test_build_summary_comment_renders_verdict PASSED [ 68%]
+tests/test_golden_chain_pr_review.py::TestPrReviewOrchestratorGoldenChain::test_full_pipeline_dry_run_completes_done PASSED [ 70%]
+tests/test_golden_chain_pr_review.py::TestPrReviewOrchestratorGoldenChain::test_diff_failure_fails_closed_blocking PASSED [ 72%]
+tests/test_golden_chain_pr_review.py::test_review_finding_adapts_from_shared_model PASSED [ 75%]
+tests/integration/node_hostile_reviewer_orchestrator/test_hostile_reviewer_orchestrator_multiparam.py::test_hostile_reviewer_round_trip[clean-pr-single-model] PASSED [ 77%]
+tests/integration/node_hostile_reviewer_orchestrator/test_hostile_reviewer_orchestrator_multiparam.py::test_hostile_reviewer_round_trip[bad-diff-finding-surfaced] PASSED [ 79%]
+tests/integration/node_hostile_reviewer_orchestrator/test_hostile_reviewer_orchestrator_multiparam.py::test_hostile_reviewer_round_trip[multi-model-union] PASSED [ 81%]
+tests/integration/node_hostile_reviewer_orchestrator/test_hostile_reviewer_orchestrator_multiparam.py::test_hostile_reviewer_round_trip[file-path-scope] PASSED [ 83%]
+tests/integration/node_hostile_reviewer_orchestrator/test_hostile_reviewer_orchestrator_multiparam.py::test_hostile_reviewer_round_trip[three-models-clean] PASSED [ 85%]
+tests/integration/node_hostile_reviewer_orchestrator/test_hostile_reviewer_orchestrator_multiparam.py::test_hostile_reviewer_cannot_rubber_stamp_bad_diff PASSED [ 87%]
+tests/integration/node_pr_review_orchestrator/test_pr_review_orchestrator_multiparam.py::test_pr_review_round_trip[clean-no-findings] PASSED [ 89%]
+tests/integration/node_pr_review_orchestrator/test_pr_review_orchestrator_multiparam.py::test_pr_review_round_trip[bad-diff-risks-noted] PASSED [ 91%]
+tests/integration/node_pr_review_orchestrator/test_pr_review_orchestrator_multiparam.py::test_pr_review_round_trip[multi-model-union] PASSED [ 93%]
+tests/integration/node_pr_review_orchestrator/test_pr_review_orchestrator_multiparam.py::test_pr_review_round_trip[max-findings-cap-enforced] PASSED [ 95%]
+tests/integration/node_pr_review_orchestrator/test_pr_review_orchestrator_multiparam.py::test_pr_review_round_trip[severity-threshold-minor] PASSED [ 97%]
+tests/integration/node_pr_review_orchestrator/test_pr_review_orchestrator_multiparam.py::test_pr_review_negative_control_bad_diff_not_clean PASSED [100%]
+
+=================================== FAILURES ===================================
+___________________ test_github_diff_effect_reads_local_file ___________________
+tests/test_review_node_handlers.py:115: in test_github_diff_effect_reads_local_file
+    assert out.node_kind == EnumNodeKind.EFFECT
+           ^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelGithubDiffResolvedEvent' object has no attribute 'node_kind'
+=========================== short test summary info ============================
+FAILED tests/test_review_node_handlers.py::test_github_diff_effect_reads_local_file
+========================= 1 failed, 47 passed in 6.68s =========================

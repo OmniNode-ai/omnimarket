@@ -95,13 +95,6 @@ class _MockInferenceAdapter:
         return self._review_raw
 
 
-class _DiffOutput:
-    """Minimal stand-in for the github-diff EFFECT's ModelHandlerOutput."""
-
-    def __init__(self, event: ModelGithubDiffResolvedEvent) -> None:
-        self.events: tuple[ModelGithubDiffResolvedEvent, ...] = (event,)
-
-
 class _MockGithubDiffEffect:
     """Resolve the review target to fixed diff content (no gh/network)."""
 
@@ -109,17 +102,15 @@ class _MockGithubDiffEffect:
         self._content = content
         self.calls: list[Any] = []
 
-    async def handle(self, command: Any) -> _DiffOutput:
+    async def handle(self, command: Any) -> ModelGithubDiffResolvedEvent:
         self.calls.append(command)
-        return _DiffOutput(
-            ModelGithubDiffResolvedEvent(
-                correlation_id=command.correlation_id,
-                repo=getattr(command, "repo", None),
-                pr_number=getattr(command, "pr_number", None),
-                file_path=getattr(command, "file_path", None),
-                content=self._content,
-                content_chars=len(self._content),
-            )
+        return ModelGithubDiffResolvedEvent(
+            correlation_id=command.correlation_id,
+            repo=getattr(command, "repo", None),
+            pr_number=getattr(command, "pr_number", None),
+            file_path=getattr(command, "file_path", None),
+            content=self._content,
+            content_chars=len(self._content),
         )
 
 

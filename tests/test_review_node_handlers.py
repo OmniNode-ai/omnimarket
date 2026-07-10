@@ -109,12 +109,9 @@ async def test_github_diff_effect_reads_local_file(tmp_path: Path) -> None:
     target = tmp_path / "sample.py"
     target.write_text("print('hello')\n", encoding="utf-8")
 
-    out = await HandlerGithubDiffEffect().handle(
+    event = await HandlerGithubDiffEffect().handle(
         ModelGithubDiffCommand(correlation_id=uuid4(), file_path=str(target))
     )
-    assert out.node_kind == EnumNodeKind.EFFECT
-    assert len(out.events) == 1
-    event = out.events[0]
     assert isinstance(event, ModelGithubDiffResolvedEvent)
     assert "print('hello')" in event.content
     assert event.content_chars == len(event.content)

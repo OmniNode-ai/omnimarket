@@ -277,8 +277,7 @@ class HandlerPrReviewOrchestrator:
             repo=command.repo,
             pr_number=command.pr_number,
         )
-        output = await self._github_diff_effect.handle(diff_command)
-        resolved = output.events[0]
+        resolved = await self._github_diff_effect.handle(diff_command)
         if not isinstance(resolved, ModelGithubDiffResolvedEvent):
             raise TypeError(
                 "node_github_diff_effect returned an unexpected event type: "

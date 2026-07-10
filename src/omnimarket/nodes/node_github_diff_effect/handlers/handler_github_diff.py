@@ -18,9 +18,6 @@ import asyncio
 import urllib.error
 import urllib.request
 from pathlib import Path
-from uuid import uuid4
-
-from omnibase_core.models.dispatch.model_handler_output import ModelHandlerOutput
 
 from omnimarket.config.service_endpoints import GITHUB_REST_URL
 from omnimarket.inference.secret_store_resolver import resolve_api_key_async
@@ -30,7 +27,6 @@ from omnimarket.nodes.node_github_diff_effect.models.model_github_diff import (
     ModelGithubDiffResolvedEvent,
 )
 
-_HANDLER_ID = "node_github_diff_effect"
 _GITHUB_API_VERSION = "2026-03-10"
 _REQUEST_TIMEOUT = 30.0
 _CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
@@ -39,10 +35,12 @@ _CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
 class HandlerGithubDiffEffect:
     """EFFECT: resolve a PR unified diff or a local file's content."""
 
-    async def handle(self, request: ModelGithubDiffCommand) -> ModelHandlerOutput[None]:
-        """Resolve the review-target content and emit it as a result event."""
-        if request.file_path is not None:
-            content = await asyncio.to_thread(self._read_file, request.file_path)
+    async def handle(
+        self, payload: ModelGithubDiffCommand
+    ) -> ModelGithubDiffResolvedEvent:
+        """Resolve the review-target content and return it as the result event."""
+        if payload.file_path is not None:
+            content = await asyncio.to_thread(self._read_file, payload.file_path)
         else:
             github_ref = contract_secret_ref(_CONTRACT_PATH, "GITHUB_TOKEN")
             github_secret = await resolve_api_key_async(github_ref)
@@ -55,24 +53,18 @@ class HandlerGithubDiffEffect:
             # repo/pr_number are guaranteed present by the command validator.
             content = await asyncio.to_thread(
                 self._fetch_pr_diff,
-                str(request.repo),
-                int(request.pr_number),  # type: ignore[arg-type]
+                str(payload.repo),
+                int(payload.pr_number),  # type: ignore[arg-type]
                 token,
             )
 
-        event = ModelGithubDiffResolvedEvent(
-            correlation_id=request.correlation_id,
-            repo=request.repo,
-            pr_number=request.pr_number,
-            file_path=request.file_path,
+        return ModelGithubDiffResolvedEvent(
+            correlation_id=payload.correlation_id,
+            repo=payload.repo,
+            pr_number=payload.pr_number,
+            file_path=payload.file_path,
             content=content,
             content_chars=len(content),
-        )
-        return ModelHandlerOutput.for_effect(
-            input_envelope_id=uuid4(),
-            correlation_id=request.correlation_id,
-            handler_id=_HANDLER_ID,
-            events=(event,),
         )
 
     @staticmethod
