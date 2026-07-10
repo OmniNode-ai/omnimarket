@@ -16,6 +16,9 @@ import yaml
 from omnimarket.nodes.node_kafka_topic_emit_probe.models.model_kafka_probe_request import (
     ModelKafkaProbeRequest,
 )
+from omnimarket.nodes.node_kafka_topic_emit_probe.models.model_kafka_probe_result import (
+    ModelKafkaProbeResult,
+)
 
 _CONTRACT_PATH = Path(__file__).parent.parent / "contract.yaml"
 
@@ -36,21 +39,20 @@ class HandlerKafkaProbe:
         """Mark handler as ready; no external connections required for local execution."""
         self._initialized = True
 
-    async def handle(self, data: ModelKafkaProbeRequest) -> dict[str, Any]:
+    async def handle(self, payload: ModelKafkaProbeRequest) -> ModelKafkaProbeResult:
         """
         Execute the Kafka topic probe.
 
         For each topic in `topics` (defaults to contract default_topics), emit a
         synthetic event and optionally verify that consumer groups advance.
-        Results are published on the result topic.
 
         `probe_interval_seconds` is scheduling metadata for callers; this handler
         performs a single sweep per invocation regardless of its value.
 
-        Returns a summary dict with counts and any failures.
+        Returns a typed summary with counts and any failures.
         """
-        topics: list[str] = data.topics if data.topics else _load_default_topics()
-        verify: bool = data.verify_consumers
+        topics: list[str] = payload.topics if payload.topics else _load_default_topics()
+        verify: bool = payload.verify_consumers
 
         probes_emitted: int = 0
         consumers_advanced: int = 0
@@ -73,15 +75,12 @@ class HandlerKafkaProbe:
             except Exception as exc:
                 failures.append(f"{topic}:{exc}")
 
-        result = {
-            "probes_emitted": probes_emitted,
-            "consumers_advanced": consumers_advanced,
-            "failures": failures,
-            "probe_interval_seconds": data.probe_interval_seconds,
-        }
-
-        await self._publish_result(result)
-        return result
+        return ModelKafkaProbeResult(
+            probes_emitted=probes_emitted,
+            consumers_advanced=consumers_advanced,
+            failures=failures,
+            probe_interval_seconds=payload.probe_interval_seconds,
+        )
 
     async def _emit_probe(self, topic: str) -> None:
         """Record a synthetic probe emission for the given topic."""
@@ -100,8 +99,3 @@ class HandlerKafkaProbe:
         """
         # stub-ok: real verification requires Kafka admin client; returns True in local mode
         return True
-
-    async def _publish_result(self, result: dict[str, Any]) -> None:
-        """Result is returned directly by handle(); framework routes the output event."""
-        # stub-ok: publish is handled by framework on return; no-op in local mode
-        _ = result

@@ -10,6 +10,9 @@ from omnimarket.nodes.node_kafka_topic_emit_probe.handlers.handler_kafka_probe i
 from omnimarket.nodes.node_kafka_topic_emit_probe.models.model_kafka_probe_request import (
     ModelKafkaProbeRequest,
 )
+from omnimarket.nodes.node_kafka_topic_emit_probe.models.model_kafka_probe_result import (
+    ModelKafkaProbeResult,
+)
 
 
 @pytest.mark.asyncio
@@ -26,19 +29,17 @@ async def test_handle_empty_topics():
     handler = HandlerKafkaProbe()
     await handler.initialize()
 
-    data = ModelKafkaProbeRequest(
+    payload = ModelKafkaProbeRequest(
         topics=[],
         probe_interval_seconds=0,
         verify_consumers=False,
     )
-    result = await handler.handle(data)
+    result = await handler.handle(payload)
 
-    assert "probes_emitted" in result
-    assert "consumers_advanced" in result
-    assert "failures" in result
-    assert isinstance(result["probes_emitted"], int)
-    assert isinstance(result["consumers_advanced"], int)
-    assert isinstance(result["failures"], list)
+    assert isinstance(result, ModelKafkaProbeResult)
+    assert isinstance(result.probes_emitted, int)
+    assert isinstance(result.consumers_advanced, int)
+    assert isinstance(result.failures, list)
 
 
 @pytest.mark.asyncio
@@ -48,11 +49,11 @@ async def test_handle_specific_topics():
     await handler.initialize()
 
     topics = ["topic_a", "topic_b"]
-    data = ModelKafkaProbeRequest(
+    payload = ModelKafkaProbeRequest(
         topics=topics, probe_interval_seconds=0, verify_consumers=False
     )
-    result = await handler.handle(data)
+    result = await handler.handle(payload)
 
-    assert result["probes_emitted"] == len(topics)
-    assert result["consumers_advanced"] == len(topics)
-    assert result["failures"] == []
+    assert result.probes_emitted == len(topics)
+    assert result.consumers_advanced == len(topics)
+    assert result.failures == []

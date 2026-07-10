@@ -13,6 +13,7 @@ handler:
   module: omnimarket.nodes.node_kafka_topic_emit_probe.handlers.handler_kafka_probe
   class: HandlerKafkaProbe
   input_model: omnimarket.nodes.node_kafka_topic_emit_probe.handlers.handler_kafka_probe.ModelKafkaProbeRequest
+  output_model: omnimarket.nodes.node_kafka_topic_emit_probe.models.model_kafka_probe_result.ModelKafkaProbeResult
 
 handler_routing:
   handlers:
@@ -62,6 +63,9 @@ outputs:
   failures:
     type: list[str]
     description: "Topics/consumer groups that failed verification"
+  probe_interval_seconds:
+    type: int
+    description: "Interval between probes in seconds, echoed from the request"
 
 terminal_event: onex.evt.omnimarket.kafka-probe-complete.v1
 

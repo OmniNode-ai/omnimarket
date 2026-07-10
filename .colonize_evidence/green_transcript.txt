@@ -1,0 +1,14 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.12.12, pytest-9.0.2, pluggy-1.6.0 -- /Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/kafka-topic-emit-probe/omnimarket/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/kafka-topic-emit-probe/omnimarket
+configfile: pyproject.toml
+plugins: cov-7.1.0, split-0.11.0, asyncio-1.3.0, anyio-4.13.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+collecting ... collected 3 items
+
+tests/unit/nodes/test_node_kafka_topic_emit_probe.py::test_handler_initialization PASSED [ 33%]
+tests/unit/nodes/test_node_kafka_topic_emit_probe.py::test_handle_empty_topics PASSED [ 66%]
+tests/unit/nodes/test_node_kafka_topic_emit_probe.py::test_handle_specific_topics PASSED [100%]
+
+============================== 3 passed in 0.25s ===============================

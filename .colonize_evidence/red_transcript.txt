@@ -1,0 +1,27 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.12.12, pytest-9.0.2, pluggy-1.6.0 -- /Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/kafka-topic-emit-probe/omnimarket/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/kafka-topic-emit-probe/omnimarket
+configfile: pyproject.toml
+plugins: cov-7.1.0, split-0.11.0, asyncio-1.3.0, anyio-4.13.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+collecting ... collected 3 items
+
+tests/unit/nodes/test_node_kafka_topic_emit_probe.py::test_handler_initialization PASSED [ 33%]
+tests/unit/nodes/test_node_kafka_topic_emit_probe.py::test_handle_empty_topics FAILED [ 66%]
+tests/unit/nodes/test_node_kafka_topic_emit_probe.py::test_handle_specific_topics FAILED [100%]
+
+=================================== FAILURES ===================================
+___________________________ test_handle_empty_topics ___________________________
+tests/unit/nodes/test_node_kafka_topic_emit_probe.py:36: in test_handle_empty_topics
+    assert "probes_emitted" in result
+E   AssertionError: assert 'probes_emitted' in ModelKafkaProbeResult(probes_emitted=3, consumers_advanced=3, failures=[], probe_interval_seconds=0)
+_________________________ test_handle_specific_topics __________________________
+tests/unit/nodes/test_node_kafka_topic_emit_probe.py:56: in test_handle_specific_topics
+    assert result["probes_emitted"] == len(topics)
+           ^^^^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: 'ModelKafkaProbeResult' object is not subscriptable
+=========================== short test summary info ============================
+FAILED tests/unit/nodes/test_node_kafka_topic_emit_probe.py::test_handle_empty_topics
+FAILED tests/unit/nodes/test_node_kafka_topic_emit_probe.py::test_handle_specific_topics
+========================= 2 failed, 1 passed in 1.68s ==========================

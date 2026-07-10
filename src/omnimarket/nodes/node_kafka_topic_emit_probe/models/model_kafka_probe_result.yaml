@@ -1,0 +1,15 @@
+---
+name: ModelKafkaProbeResult
+fields:
+  probes_emitted:
+    type: int
+    description: "Number of synthetic probe events emitted"
+  consumers_advanced:
+    type: int
+    description: "Number of consumer groups observed advancing"
+  failures:
+    type: list[str]
+    description: "Topics/consumer groups that failed verification"
+  probe_interval_seconds:
+    type: int
+    description: "Interval between probes in seconds"
