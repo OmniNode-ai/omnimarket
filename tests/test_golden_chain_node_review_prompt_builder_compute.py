@@ -8,11 +8,13 @@ ModelPromptBuilderOutput with a non-empty (system, user) prompt pair.
 
 from __future__ import annotations
 
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from omnibase_core.enums.enum_node_kind import EnumNodeKind
+import yaml
 
+import omnimarket.nodes.node_review_prompt_builder_compute as _prompt_builder_node_pkg
 from omnimarket.nodes.node_review_prompt_builder_compute.handlers.handler_prompt_builder_compute import (
     HandlerPromptBuilderCompute,
 )
@@ -21,12 +23,33 @@ from omnimarket.nodes.node_review_prompt_builder_compute.models.model_review_pro
 )
 from omnimarket.review.prompt_builder import ModelPromptBuilderOutput
 
+_CONTRACT_PATH = Path(_prompt_builder_node_pkg.__file__).parent / "contract.yaml"
+
 
 @pytest.mark.unit
-@pytest.mark.asyncio
-async def test_golden_chain_prompt_build() -> None:
+def test_contract_declares_prompt_builder_terminal_event_topics() -> None:
+    """The node's declared output states are the two prompt-build event topics.
+
+    Covers the contract-declared output states for state-coverage: the success
+    and failure terminal events plus the published-topic set.
+    """
+    contract = yaml.safe_load(_CONTRACT_PATH.read_text())
+    terminal_events = contract["runtime_dispatch"]["terminal_events"]
+    assert terminal_events["success"] == "onex.evt.omnimarket.review-prompt-built.v1"
+    assert (
+        terminal_events["failure"]
+        == "onex.evt.omnimarket.review-prompt-build-failed.v1"
+    )
+    assert set(contract["event_bus"]["publish_topics"]) == {
+        "onex.evt.omnimarket.review-prompt-built.v1",
+        "onex.evt.omnimarket.review-prompt-build-failed.v1",
+    }
+
+
+@pytest.mark.unit
+def test_golden_chain_prompt_build() -> None:
     cid = uuid4()
-    output = await HandlerPromptBuilderCompute().handle(
+    output = HandlerPromptBuilderCompute().handle(
         ModelReviewPromptBuilderRequest(
             correlation_id=cid,
             prompt_template_id="adversarial_reviewer_pr",
@@ -34,18 +57,15 @@ async def test_golden_chain_prompt_build() -> None:
             model_context_window=32_000,
         )
     )
-    assert output.node_kind == EnumNodeKind.COMPUTE
-    assert output.correlation_id == cid
-    assert isinstance(output.result, ModelPromptBuilderOutput)
-    assert output.result.system_prompt
-    assert "diff --git" in output.result.user_prompt
+    assert isinstance(output, ModelPromptBuilderOutput)
+    assert output.system_prompt
+    assert "diff --git" in output.user_prompt
 
 
 @pytest.mark.unit
-@pytest.mark.asyncio
-async def test_golden_chain_prompt_build_truncates_large_content() -> None:
+def test_golden_chain_prompt_build_truncates_large_content() -> None:
     big = "x" * 500_000
-    output = await HandlerPromptBuilderCompute().handle(
+    output = HandlerPromptBuilderCompute().handle(
         ModelReviewPromptBuilderRequest(
             correlation_id=uuid4(),
             prompt_template_id="adversarial_reviewer_pr",
@@ -53,5 +73,5 @@ async def test_golden_chain_prompt_build_truncates_large_content() -> None:
             model_context_window=8_000,
         )
     )
-    assert isinstance(output.result, ModelPromptBuilderOutput)
-    assert output.result.truncated is True
+    assert isinstance(output, ModelPromptBuilderOutput)
+    assert output.truncated is True

@@ -1,0 +1,60 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.12.12, pytest-9.0.2, pluggy-1.6.0 -- /Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/prompt-builder-compute/omnimarket/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/prompt-builder-compute/omnimarket
+configfile: pyproject.toml
+plugins: cov-7.1.0, split-0.11.0, asyncio-1.3.0, anyio-4.13.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+collecting ... collected 49 items
+
+tests/test_golden_chain_node_review_prompt_builder_compute.py::test_contract_declares_prompt_builder_terminal_event_topics PASSED [  2%]
+tests/test_golden_chain_node_review_prompt_builder_compute.py::test_golden_chain_prompt_build PASSED [  4%]
+tests/test_golden_chain_node_review_prompt_builder_compute.py::test_golden_chain_prompt_build_truncates_large_content PASSED [  6%]
+tests/test_review_node_handlers.py::test_prompt_builder_compute_returns_result PASSED [  8%]
+tests/test_review_node_handlers.py::test_response_parser_compute_returns_findings PASSED [ 10%]
+tests/test_review_node_handlers.py::test_convergence_compute_perfect_agreement PASSED [ 12%]
+tests/test_review_node_handlers.py::test_github_diff_effect_reads_local_file PASSED [ 14%]
+tests/test_review_node_handlers.py::test_github_diff_command_requires_exactly_one_target PASSED [ 16%]
+tests/integration/node_hostile_reviewer_orchestrator/test_hostile_reviewer_orchestrator_multiparam.py::test_hostile_reviewer_round_trip[clean-pr-single-model] PASSED [ 18%]
+tests/integration/node_hostile_reviewer_orchestrator/test_hostile_reviewer_orchestrator_multiparam.py::test_hostile_reviewer_round_trip[bad-diff-finding-surfaced] PASSED [ 20%]
+tests/integration/node_hostile_reviewer_orchestrator/test_hostile_reviewer_orchestrator_multiparam.py::test_hostile_reviewer_round_trip[multi-model-union] PASSED [ 22%]
+tests/integration/node_hostile_reviewer_orchestrator/test_hostile_reviewer_orchestrator_multiparam.py::test_hostile_reviewer_round_trip[file-path-scope] PASSED [ 24%]
+tests/integration/node_hostile_reviewer_orchestrator/test_hostile_reviewer_orchestrator_multiparam.py::test_hostile_reviewer_round_trip[three-models-clean] PASSED [ 26%]
+tests/integration/node_hostile_reviewer_orchestrator/test_hostile_reviewer_orchestrator_multiparam.py::test_hostile_reviewer_cannot_rubber_stamp_bad_diff PASSED [ 28%]
+tests/integration/node_pr_review_orchestrator/test_pr_review_orchestrator_multiparam.py::test_pr_review_round_trip[clean-no-findings] PASSED [ 30%]
+tests/integration/node_pr_review_orchestrator/test_pr_review_orchestrator_multiparam.py::test_pr_review_round_trip[bad-diff-risks-noted] PASSED [ 32%]
+tests/integration/node_pr_review_orchestrator/test_pr_review_orchestrator_multiparam.py::test_pr_review_round_trip[multi-model-union] PASSED [ 34%]
+tests/integration/node_pr_review_orchestrator/test_pr_review_orchestrator_multiparam.py::test_pr_review_round_trip[max-findings-cap-enforced] PASSED [ 36%]
+tests/integration/node_pr_review_orchestrator/test_pr_review_orchestrator_multiparam.py::test_pr_review_round_trip[severity-threshold-minor] PASSED [ 38%]
+tests/integration/node_pr_review_orchestrator/test_pr_review_orchestrator_multiparam.py::test_pr_review_negative_control_bad_diff_not_clean PASSED [ 40%]
+tests/integration/node_pr_review_orchestrator/test_pr_review_orchestrator_state_coverage.py::test_pr_review_orchestrator_declares_output_topics PASSED [ 42%]
+tests/test_golden_chain_hostile_reviewer_orchestrator.py::TestHostileReviewerOrchestratorGoldenChain::test_happy_path_emits_completed_event PASSED [ 44%]
+tests/test_golden_chain_hostile_reviewer_orchestrator.py::TestHostileReviewerOrchestratorGoldenChain::test_completed_event_shape_is_byte_stable PASSED [ 46%]
+tests/test_golden_chain_hostile_reviewer_orchestrator.py::TestHostileReviewerOrchestratorGoldenChain::test_partial_failure_does_not_abort PASSED [ 48%]
+tests/test_golden_chain_hostile_reviewer_orchestrator.py::TestHostileReviewerOrchestratorGoldenChain::test_all_models_fail_yields_clean_done PASSED [ 51%]
+tests/test_golden_chain_hostile_reviewer_orchestrator.py::TestHostileReviewerOrchestratorGoldenChain::test_fatal_error_yields_failed_event PASSED [ 53%]
+tests/test_hostile_reviewer_contract_routing.py::TestHostileReviewerContractPolicy::test_input_model_is_start_command PASSED [ 55%]
+tests/test_hostile_reviewer_contract_routing.py::TestHostileReviewerContractPolicy::test_contract_has_no_model_specific_endpoint_envs PASSED [ 57%]
+tests/test_hostile_reviewer_contract_routing.py::TestHostileReviewerContractPolicy::test_contract_declares_runtime_route_config_source PASSED [ 59%]
+tests/test_hostile_reviewer_contract_routing.py::TestBuildModelConfigs::test_requested_keys_are_required PASSED [ 61%]
+tests/test_hostile_reviewer_contract_routing.py::TestBuildModelConfigs::test_runtime_route_configs_are_required PASSED [ 63%]
+tests/test_hostile_reviewer_contract_routing.py::TestBuildModelConfigs::test_http_route_included_from_runtime_configs PASSED [ 65%]
+tests/test_hostile_reviewer_contract_routing.py::TestBuildModelConfigs::test_http_route_included_from_env_json PASSED [ 67%]
+tests/test_hostile_reviewer_contract_routing.py::TestBuildModelConfigs::test_cli_route_requires_runtime_config PASSED [ 69%]
+tests/test_hostile_reviewer_contract_routing.py::TestBuildModelConfigs::test_missing_requested_route_fails_loudly PASSED [ 71%]
+tests/test_hostile_reviewer_contract_routing.py::TestBuildModelConfigs::test_http_route_requires_base_url_or_env PASSED [ 73%]
+tests/test_hostile_reviewer_contract_routing.py::TestBuildModelConfigs::test_http_route_requires_model_id PASSED [ 75%]
+tests/test_hostile_reviewer_contract_routing.py::TestBuildModelConfigs::test_context_window_from_runtime_config PASSED [ 77%]
+tests/test_hostile_reviewer_contract_routing.py::TestBuildFromContract::test_requires_requested_keys PASSED [ 79%]
+tests/test_hostile_reviewer_contract_routing.py::TestBuildFromContract::test_returns_adapter_instance PASSED [ 81%]
+tests/test_hostile_reviewer_contract_routing.py::TestBuildFromContract::test_unknown_model_key_raises PASSED [ 83%]
+tests/test_hostile_reviewer_contract_routing.py::TestBuildFromContract::test_adapter_does_not_fallback_to_model_key_as_model_id PASSED [ 85%]
+tests/test_hostile_reviewer_contract_routing.py::TestBuildFromContract::test_adapter_uses_runtime_model_id PASSED [ 87%]
+tests/test_a1_hostile_reviewer_primitive_rehome.py::test_inference_bridge_owner_is_omnimarket_inference PASSED [ 89%]
+tests/test_a1_hostile_reviewer_primitive_rehome.py::test_review_finding_models_owner_is_omnimarket_models PASSED [ 91%]
+tests/test_a1_hostile_reviewer_primitive_rehome.py::test_prompt_builder_owner_is_omnimarket_review PASSED [ 93%]
+tests/test_a1_hostile_reviewer_primitive_rehome.py::test_response_parser_owner_is_omnimarket_review PASSED [ 95%]
+tests/test_a1_hostile_reviewer_primitive_rehome.py::test_no_external_import_of_node_hostile_reviewer_primitives PASSED [ 97%]
+tests/test_a1_hostile_reviewer_primitive_rehome.py::test_no_external_contract_declaration_of_node_hostile_reviewer_bridge PASSED [100%]
+
+============================== 49 passed in 4.03s ==============================

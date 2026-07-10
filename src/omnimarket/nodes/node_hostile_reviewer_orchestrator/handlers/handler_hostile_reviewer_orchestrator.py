@@ -268,7 +268,7 @@ class HandlerHostileReviewerOrchestrator:
     async def _build_prompt(
         self, correlation_id: UUID, diff_content: str
     ) -> ModelPromptBuilderOutput:
-        output = await self._prompt_builder.handle(
+        return self._prompt_builder.handle(
             ModelReviewPromptBuilderRequest(
                 correlation_id=correlation_id,
                 prompt_template_id=_PROMPT_TEMPLATE_ID,
@@ -276,10 +276,6 @@ class HandlerHostileReviewerOrchestrator:
                 model_context_window=DEFAULT_MODEL_CONTEXT_WINDOW,
             )
         )
-        result = output.result
-        if not isinstance(result, ModelPromptBuilderOutput):
-            raise TypeError("prompt builder returned an unexpected result type")
-        return result
 
     async def _parse_response(
         self, correlation_id: UUID, model_key: str, raw_text: str

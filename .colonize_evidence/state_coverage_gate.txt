@@ -1,0 +1,4 @@
+state-coverage-gate (strict mode): 3 node(s) checked
+  PASS: 3  WARN: 0  FAIL: 0
+
+state-coverage-gate: PASS

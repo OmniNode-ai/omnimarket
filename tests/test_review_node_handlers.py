@@ -41,10 +41,9 @@ from omnimarket.review.response_parser import ModelParseResult
 
 
 @pytest.mark.unit
-@pytest.mark.asyncio
-async def test_prompt_builder_compute_returns_result() -> None:
+def test_prompt_builder_compute_returns_result() -> None:
     cid = uuid4()
-    out = await HandlerPromptBuilderCompute().handle(
+    result = HandlerPromptBuilderCompute().handle(
         ModelReviewPromptBuilderRequest(
             correlation_id=cid,
             prompt_template_id="adversarial_reviewer_pr",
@@ -52,11 +51,9 @@ async def test_prompt_builder_compute_returns_result() -> None:
             model_context_window=32_000,
         )
     )
-    assert out.node_kind == EnumNodeKind.COMPUTE
-    assert out.correlation_id == cid
-    assert isinstance(out.result, ModelPromptBuilderOutput)
-    assert out.result.system_prompt
-    assert out.result.user_prompt
+    assert isinstance(result, ModelPromptBuilderOutput)
+    assert result.system_prompt
+    assert result.user_prompt
 
 
 @pytest.mark.unit
