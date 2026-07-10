@@ -6,7 +6,9 @@
 Observes a typed ``ModelUserCorrectionEvent`` and republishes it as a durable
 fact on the bus. The publish topic is resolved from injected config (which
 mirrors ``event_bus.publish_topics`` in ``contract.yaml``) — this handler never
-hardcodes a topic literal.
+hardcodes a topic literal. Topic resolution and event-bus publication for the
+returned fact are owned by the runtime dispatch layer, which reads the
+contract-declared ``event_bus.publish_topics`` generically.
 
 The republished fact carries the full category + failure-axis dimensions and the
 mandatory context linkage. It is consumed downstream as a context-selection
@@ -17,11 +19,6 @@ it is never wired into an agent-output reward (anti-sycophancy invariant).
 from __future__ import annotations
 
 import logging
-from typing import Any
-from uuid import uuid4
-
-from omnibase_core.models.dispatch.model_handler_output import ModelHandlerOutput
-from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 
 from omnimarket.intelligence.events import ModelUserCorrectionEvent
 from omnimarket.nodes.node_user_correction_observer_effect.models import (
@@ -59,54 +56,30 @@ class HandlerUserCorrectionObserver:
         return self._config.publish_topics[0]
 
     async def handle(
-        self, envelope: ModelEventEnvelope[Any]
-    ) -> ModelHandlerOutput[None]:
+        self, payload: ModelUserCorrectionEvent
+    ) -> ModelUserCorrectionEvent:
         """Republish the observed correction as a durable EFFECT fact.
 
-        The inbound payload is validated into a ``ModelUserCorrectionEvent`` (the
-        model validator rejects an orphan correction with no context linkage).
+        The inbound ``payload`` is already validated into a typed
+        ``ModelUserCorrectionEvent`` by the runtime dispatch layer (the model
+        validator rejects an orphan correction with no context linkage). The
+        handler republishes it unchanged; the runtime publishes the returned
+        model on the contract-declared publish topic.
         """
-        payload = envelope.payload
-        if isinstance(payload, ModelUserCorrectionEvent):
-            correction = payload
-        elif isinstance(payload, dict):
-            correction = ModelUserCorrectionEvent.model_validate(payload)
-        elif hasattr(payload, "model_dump"):
-            correction = ModelUserCorrectionEvent.model_validate(
-                payload.model_dump(mode="json")
-            )
-        else:
-            raise TypeError(
-                "user-correction observer received an unsupported payload type: "
-                f"{type(payload)!r}"
-            )
-
-        correlation_id = envelope.correlation_id or uuid4()
-        fact: ModelEventEnvelope[ModelUserCorrectionEvent] = ModelEventEnvelope(
-            payload=correction,
-            correlation_id=correlation_id,
-            event_type=self.publish_topic,
-        )
-
         logger.info(
             "Republished user correction",
             extra={
                 "handler": HANDLER_ID_USER_CORRECTION_OBSERVER,
-                "category": correction.category.value,
-                "failure_axis": correction.failure_axis.value,
+                "category": payload.category.value,
+                "failure_axis": payload.failure_axis.value,
                 "counts_toward_context_failure": (
-                    correction.counts_toward_context_failure
+                    payload.counts_toward_context_failure
                 ),
                 "publish_topic": self.publish_topic,
             },
         )
 
-        return ModelHandlerOutput.for_effect(
-            input_envelope_id=envelope.envelope_id,
-            correlation_id=correlation_id,
-            handler_id=HANDLER_ID_USER_CORRECTION_OBSERVER,
-            events=(fact,),
-        )
+        return payload
 
 
 __all__ = [

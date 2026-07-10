@@ -1,0 +1,37 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.12.12, pytest-9.0.2, pluggy-1.6.0 -- /Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/user-correction-observer/omnimarket/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/user-correction-observer/omnimarket
+configfile: pyproject.toml
+plugins: cov-7.1.0, split-0.11.0, asyncio-1.3.0, anyio-4.13.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+collecting ... collected 2 items
+
+tests/nodes/node_user_correction_observer_effect/test_golden_chain_user_correction_observer.py::test_golden_chain_republishes_correction_on_contract_topic FAILED [ 50%]
+tests/nodes/node_user_correction_observer_effect/test_golden_chain_user_correction_observer.py::test_golden_chain_accepts_dict_payload FAILED [100%]
+
+=================================== FAILURES ===================================
+__________ test_golden_chain_republishes_correction_on_contract_topic __________
+tests/nodes/node_user_correction_observer_effect/test_golden_chain_user_correction_observer.py:72: in test_golden_chain_republishes_correction_on_contract_topic
+    output = await handler.handle(inbound)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_user_correction_observer_effect/handler_user_correction_observer.py:73: in handle
+    "category": payload.category.value,
+                ^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'category'
+____________________ test_golden_chain_accepts_dict_payload ____________________
+tests/nodes/node_user_correction_observer_effect/test_golden_chain_user_correction_observer.py:103: in test_golden_chain_accepts_dict_payload
+    output = await handler.handle(inbound)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_user_correction_observer_effect/handler_user_correction_observer.py:73: in handle
+    "category": payload.category.value,
+                ^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'category'
+=========================== short test summary info ============================
+FAILED tests/nodes/node_user_correction_observer_effect/test_golden_chain_user_correction_observer.py::test_golden_chain_republishes_correction_on_contract_topic
+FAILED tests/nodes/node_user_correction_observer_effect/test_golden_chain_user_correction_observer.py::test_golden_chain_accepts_dict_payload
+============================== 2 failed in 8.86s ===============================
