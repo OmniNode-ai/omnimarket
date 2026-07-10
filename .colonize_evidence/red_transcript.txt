@@ -1,0 +1,44 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.12.12, pytest-9.0.2, pluggy-1.6.0 -- /Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/response-parser-compute/omnimarket/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/response-parser-compute/omnimarket
+configfile: pyproject.toml
+plugins: cov-7.1.0, split-0.11.0, asyncio-1.3.0, anyio-4.13.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+collecting ... collected 7 items
+
+tests/test_golden_chain_node_review_response_parser_compute.py::test_golden_chain_response_parse_findings FAILED [ 14%]
+tests/test_golden_chain_node_review_response_parser_compute.py::test_golden_chain_response_parse_empty_is_clean FAILED [ 28%]
+tests/test_review_node_handlers.py::test_prompt_builder_compute_returns_result PASSED [ 42%]
+tests/test_review_node_handlers.py::test_response_parser_compute_returns_findings FAILED [ 57%]
+tests/test_review_node_handlers.py::test_convergence_compute_perfect_agreement PASSED [ 71%]
+tests/test_review_node_handlers.py::test_github_diff_effect_reads_local_file PASSED [ 85%]
+tests/test_review_node_handlers.py::test_github_diff_command_requires_exactly_one_target PASSED [100%]
+
+=================================== FAILURES ===================================
+__________________ test_golden_chain_response_parse_findings ___________________
+tests/test_golden_chain_node_review_response_parser_compute.py:45: in test_golden_chain_response_parse_findings
+    assert output.node_kind == EnumNodeKind.COMPUTE
+           ^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelParseResult' object has no attribute 'node_kind'
+_______________ test_golden_chain_response_parse_empty_is_clean ________________
+tests/test_golden_chain_node_review_response_parser_compute.py:61: in test_golden_chain_response_parse_empty_is_clean
+    assert isinstance(output.result, ModelParseResult)
+                      ^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelParseResult' object has no attribute 'result'
+________________ test_response_parser_compute_returns_findings _________________
+tests/test_review_node_handlers.py:80: in test_response_parser_compute_returns_findings
+    assert out.node_kind == EnumNodeKind.COMPUTE
+           ^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelParseResult' object has no attribute 'node_kind'
+=========================== short test summary info ============================
+FAILED tests/test_golden_chain_node_review_response_parser_compute.py::test_golden_chain_response_parse_findings
+FAILED tests/test_golden_chain_node_review_response_parser_compute.py::test_golden_chain_response_parse_empty_is_clean
+FAILED tests/test_review_node_handlers.py::test_response_parser_compute_returns_findings
+========================= 3 failed, 4 passed in 3.98s ==========================

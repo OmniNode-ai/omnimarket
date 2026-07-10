@@ -72,15 +72,14 @@ async def test_response_parser_compute_returns_findings() -> None:
             }
         ]
     )
-    out = await HandlerResponseParserCompute().handle(
+    result = await HandlerResponseParserCompute().handle(
         ModelReviewResponseParserRequest(
             correlation_id=uuid4(), raw_text=raw, source_model="m"
         )
     )
-    assert out.node_kind == EnumNodeKind.COMPUTE
-    assert isinstance(out.result, ModelParseResult)
-    assert len(out.result.findings) == 1
-    assert out.result.findings[0].source_model == "m"
+    assert isinstance(result, ModelParseResult)
+    assert len(result.findings) == 1
+    assert result.findings[0].source_model == "m"
 
 
 @pytest.mark.unit

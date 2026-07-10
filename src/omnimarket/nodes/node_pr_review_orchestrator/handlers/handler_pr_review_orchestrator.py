@@ -338,14 +338,13 @@ class HandlerPrReviewOrchestrator:
     async def _parse_response(
         self, command: ReviewRequest, model_key: str, raw_text: str
     ) -> ModelParseResult:
-        output = await self._response_parser.handle(
+        result = await self._response_parser.handle(
             ModelReviewResponseParserRequest(
                 correlation_id=command.correlation_id,
                 raw_text=raw_text,
                 source_model=model_key,
             )
         )
-        result = output.result
         if not isinstance(result, ModelParseResult):
             raise TypeError("response parser returned an unexpected result type")
         return result

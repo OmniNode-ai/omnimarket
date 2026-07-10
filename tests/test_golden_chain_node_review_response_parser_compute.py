@@ -12,7 +12,6 @@ import json
 from uuid import uuid4
 
 import pytest
-from omnibase_core.enums.enum_node_kind import EnumNodeKind
 
 from omnimarket.nodes.node_review_response_parser_compute.handlers.handler_response_parser_compute import (
     HandlerResponseParserCompute,
@@ -37,27 +36,25 @@ async def test_golden_chain_response_parse_findings() -> None:
             }
         ]
     )
-    output = await HandlerResponseParserCompute().handle(
+    result = await HandlerResponseParserCompute().handle(
         ModelReviewResponseParserRequest(
             correlation_id=cid, raw_text=raw, source_model="qwen3-coder"
         )
     )
-    assert output.node_kind == EnumNodeKind.COMPUTE
-    assert output.correlation_id == cid
-    assert isinstance(output.result, ModelParseResult)
-    assert output.result.status == EnumParseStatus.SUCCESS
-    assert len(output.result.findings) == 1
-    assert output.result.findings[0].source_model == "qwen3-coder"
+    assert isinstance(result, ModelParseResult)
+    assert result.status == EnumParseStatus.SUCCESS
+    assert len(result.findings) == 1
+    assert result.findings[0].source_model == "qwen3-coder"
 
 
 @pytest.mark.unit
 @pytest.mark.asyncio
 async def test_golden_chain_response_parse_empty_is_clean() -> None:
-    output = await HandlerResponseParserCompute().handle(
+    result = await HandlerResponseParserCompute().handle(
         ModelReviewResponseParserRequest(
             correlation_id=uuid4(), raw_text="", source_model="m"
         )
     )
-    assert isinstance(output.result, ModelParseResult)
-    assert output.result.status == EnumParseStatus.SUCCESS
-    assert output.result.findings == []
+    assert isinstance(result, ModelParseResult)
+    assert result.status == EnumParseStatus.SUCCESS
+    assert result.findings == []
