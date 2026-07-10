@@ -212,17 +212,9 @@ async def _drive_dispatch(
         # (round-tripped through the resolved event, so compare by value).
         assert gate_command.promotion_grant == grant
 
-    # Edge 2: gate COMPUTE evaluates the command.
-    gate_envelope: ModelEventEnvelope[ModelProdPromotionGateCommand] = (
-        ModelEventEnvelope(
-            payload=gate_command,
-            correlation_id=gate_command.correlation_id,
-            event_type=TOPIC_PROD_GATE_EVALUATE,
-        )
-    )
-    gate_output = await gate.handle(gate_envelope)
-    assert gate_output.node_kind == EnumNodeKind.COMPUTE
-    decision = gate_output.result
+    # Edge 2: gate COMPUTE evaluates the command. Thin dispatch: handle() takes
+    # the typed command directly and returns the typed decision directly.
+    decision = await gate.handle(gate_command)
     assert isinstance(decision, ModelProdPromotionGateDecision)
 
     # Edge 3: gate-evaluated -> orchestrator routes deploy-publish or BLOCKED.

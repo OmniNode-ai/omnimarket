@@ -584,16 +584,9 @@ class TestOrchestratorResolverGoldenChain:
         assert gate_command.evaluated_at == resolved.evaluated_at
 
         # Edge 4: gate COMPUTE evaluates -> prod ALLOWED with the resolved grant.
-        gate_env: ModelEventEnvelope[ModelProdPromotionGateCommand] = (
-            ModelEventEnvelope(
-                payload=gate_command,
-                correlation_id=gate_command.correlation_id,
-                event_type=TOPIC_PROD_GATE_EVALUATE,
-            )
-        )
-        gate_out = await gate.handle(gate_env)
-        assert gate_out.node_kind == EnumNodeKind.COMPUTE
-        decision = gate_out.result
+        # Thin dispatch: handle() takes the typed command and returns the typed
+        # decision directly.
+        decision = await gate.handle(gate_command)
         assert isinstance(decision, ModelProdPromotionGateDecision)
         assert decision.allowed is True
 
@@ -632,15 +625,7 @@ class TestOrchestratorResolverGoldenChain:
         assert isinstance(gate_command, ModelProdPromotionGateCommand)
         assert gate_command.promotion_grant is None
 
-        gate_env: ModelEventEnvelope[ModelProdPromotionGateCommand] = (
-            ModelEventEnvelope(
-                payload=gate_command,
-                correlation_id=gate_command.correlation_id,
-                event_type=TOPIC_PROD_GATE_EVALUATE,
-            )
-        )
-        gate_out = await gate.handle(gate_env)
-        decision = gate_out.result
+        decision = await gate.handle(gate_command)
         assert isinstance(decision, ModelProdPromotionGateDecision)
         assert decision.allowed is False
         assert "missing_promotion_grant" in decision.reason

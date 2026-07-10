@@ -1,0 +1,586 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.12.12, pytest-9.0.2, pluggy-1.6.0 -- /Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/prod-promotion-gate/omnimarket/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/prod-promotion-gate/omnimarket
+configfile: pyproject.toml
+plugins: cov-7.1.0, split-0.11.0, asyncio-1.3.0, anyio-4.13.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+collecting ... collected 98 items
+
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[dev-lane-noop-allow] FAILED [  1%]
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[stability-lane-noop-allow] FAILED [  2%]
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[prod-full-valid-merged-allow] FAILED [  3%]
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[prod-full-valid-receipt-pass-allow] FAILED [  4%]
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[prod-candidate-authorized-allow] FAILED [  5%]
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[prod-no-projection-fail-closed] FAILED [  6%]
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[prod-not-ready-block] FAILED [  7%]
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[prod-digest-drift-block] FAILED [  8%]
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[prod-batch-mismatch-block] FAILED [  9%]
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[prod-occ-pending-block] FAILED [ 10%]
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[prod-missing-rollback-block] FAILED [ 11%]
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[prod-missing-grant-block] FAILED [ 12%]
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[prod-self-granted-block] FAILED [ 13%]
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[prod-expired-grant-block] FAILED [ 14%]
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[prod-grant-lane-mismatch-block] FAILED [ 15%]
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[prod-candidate-unauthorized-block] FAILED [ 16%]
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[prod-health-unknown-no-grant-fail-closed] FAILED [ 17%]
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[prod-health-unhealthy-no-grant-fail-closed] FAILED [ 18%]
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_block_and_allow_partition_is_nontrivial PASSED [ 19%]
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestResolveGrant::test_present_future_expiry_matching_resolves PASSED [ 20%]
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestResolveGrant::test_absent_when_empty PASSED [ 21%]
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestResolveGrant::test_absent_when_digest_mismatch PASSED [ 22%]
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestResolveGrant::test_absent_when_batch_mismatch PASSED [ 23%]
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestResolveGrant::test_absent_when_lane_mismatch PASSED [ 24%]
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestResolveGrant::test_expired_when_evaluated_past_expiry PASSED [ 25%]
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestResolveGrant::test_exact_expiry_boundary_is_resolved PASSED [ 26%]
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestResolveGrant::test_self_granted_when_approver_equals_requester PASSED [ 27%]
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestResolveGrant::test_consumed_is_absent_no_replay PASSED [ 28%]
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestResolveGrant::test_consumed_false_marker_still_resolves PASSED [ 29%]
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestResolveGrant::test_corrupt_anchor_raises_not_silent_absent PASSED [ 30%]
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestResolveGrant::test_missing_required_field_raises PASSED [ 31%]
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestGrantSingleUseLifecycle::test_consumed_at_and_correlation_carry_through_when_resolved PASSED [ 32%]
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestGrantSingleUseLifecycle::test_consumed_fields_default_none_when_absent PASSED [ 33%]
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestGrantSingleUseLifecycle::test_consumed_marker_takes_precedence_over_provenance PASSED [ 34%]
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestGrantSingleUseLifecycle::test_prune_drops_expired_entry PASSED [ 35%]
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestGrantSingleUseLifecycle::test_prune_drops_consumed_entry_not_flagged_expired PASSED [ 36%]
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestGrantSingleUseLifecycle::test_prune_keeps_fresh_unconsumed_entry PASSED [ 37%]
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestGrantSingleUseLifecycle::test_prune_at_rest_empty_file_is_noop PASSED [ 38%]
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestGrantSingleUseLifecycle::test_prune_corrupt_anchor_raises_not_silent PASSED [ 39%]
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestResolverEffectHandler::test_resolved_event_carries_grant_and_provenance PASSED [ 40%]
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestResolverEffectHandler::test_absent_grant_still_emits_provenance PASSED [ 41%]
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestResolverEffectHandler::test_expired_grant_emits_none_with_typed_resolution PASSED [ 42%]
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestResolverEffectHandler::test_self_granted_emits_none PASSED [ 43%]
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestResolverEffectHandler::test_consumed_emits_none PASSED [ 44%]
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestFetchFromMain::test_resolver_fetches_immutable_main_commit_not_branch PASSED [ 45%]
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestFetchFromMain::test_grant_fetch_ref_constant_is_main PASSED [ 46%]
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::test_grant_resolve_command_rejects_non_prod_lane PASSED [ 47%]
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestOrchestratorResolverGoldenChain::test_prod_start_emits_grant_resolve_before_gate PASSED [ 48%]
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestOrchestratorResolverGoldenChain::test_orchestrator_resolves_grant_before_gate_command FAILED [ 50%]
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestOrchestratorResolverGoldenChain::test_resolved_none_blocks_gate_through_real_dispatch FAILED [ 51%]
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestOrchestratorResolverGoldenChain::test_non_prod_start_skips_resolver PASSED [ 52%]
+tests/test_redeploy_prod_promotion_gate.py::TestProdPromotionGate::test_all_conditions_met_allows_and_reuses_digest PASSED [ 53%]
+tests/test_redeploy_prod_promotion_gate.py::TestProdPromotionGate::test_missing_readiness_projection_blocked PASSED [ 54%]
+tests/test_redeploy_prod_promotion_gate.py::TestProdPromotionGate::test_stability_not_ready_blocked PASSED [ 55%]
+tests/test_redeploy_prod_promotion_gate.py::TestProdPromotionGate::test_digest_mismatch_blocked PASSED [ 56%]
+tests/test_redeploy_prod_promotion_gate.py::TestProdPromotionGate::test_promotion_batch_mismatch_blocked PASSED [ 57%]
+tests/test_redeploy_prod_promotion_gate.py::TestProdPromotionGate::test_occ_pending_blocked PASSED [ 58%]
+tests/test_redeploy_prod_promotion_gate.py::TestProdPromotionGate::test_occ_receipt_gate_pass_allows PASSED [ 59%]
+tests/test_redeploy_prod_promotion_gate.py::TestProdPromotionGate::test_missing_rollback_target_blocked PASSED [ 60%]
+tests/test_redeploy_prod_promotion_gate.py::TestProdPromotionGate::test_blank_rollback_target_blocked PASSED [ 61%]
+tests/test_redeploy_prod_promotion_gate.py::TestProdPromotionGate::test_decision_is_stable_under_repeat PASSED [ 62%]
+tests/test_redeploy_prod_promotion_gate.py::TestProdPromotionGateCompute::test_non_prod_lane_allowed_unconditionally PASSED [ 63%]
+tests/test_redeploy_prod_promotion_gate.py::TestProdPromotionGateCompute::test_prod_full_gate_allows_when_all_conditions_met PASSED [ 64%]
+tests/test_redeploy_prod_promotion_gate.py::TestProdPromotionGateCompute::test_prod_digest_drift_blocked PASSED [ 65%]
+tests/test_redeploy_prod_promotion_gate.py::TestProdPromotionGateCompute::test_prod_without_readiness_fails_closed PASSED [ 66%]
+tests/test_redeploy_prod_promotion_gate.py::TestProdPromotionGateCompute::test_handle_returns_compute_output FAILED [ 67%]
+tests/test_redeploy_prod_promotion_gate.py::TestProdPromotionGateCompute::test_handle_accepts_dict_payload FAILED [ 68%]
+tests/test_redeploy_prod_promotion_gate.py::TestStabilityCandidateProdRefusal::test_candidate_class_refused_for_prod_without_grant PASSED [ 69%]
+tests/test_redeploy_prod_promotion_gate.py::TestStabilityCandidateProdRefusal::test_non_main_lineage_refused_for_prod_without_grant PASSED [ 70%]
+tests/test_redeploy_prod_promotion_gate.py::TestStabilityCandidateProdRefusal::test_candidate_refused_even_without_readiness_projection PASSED [ 71%]
+tests/test_redeploy_prod_promotion_gate.py::TestStabilityCandidateProdRefusal::test_candidate_allowed_with_explicit_candidate_grant PASSED [ 72%]
+tests/test_redeploy_prod_promotion_gate.py::TestStabilityCandidateProdRefusal::test_clean_main_unaffected_by_lineage_gate PASSED [ 73%]
+tests/test_redeploy_prod_promotion_gate.py::TestStabilityCandidateProdRefusal::test_compute_handler_refuses_candidate_for_prod PASSED [ 74%]
+tests/test_redeploy_prod_promotion_gate.py::TestStabilityCandidateProdRefusal::test_compute_handler_refuses_candidate_no_projection PASSED [ 75%]
+tests/test_redeploy_prod_promotion_gate.py::TestStabilityCandidateProdRefusal::test_compute_handler_allows_candidate_to_dev_lane PASSED [ 76%]
+tests/test_redeploy_prod_promotion_gate.py::TestStabilityCandidateProdRefusal::test_handle_emits_candidate_refusal_decision FAILED [ 77%]
+tests/test_redeploy_prod_promotion_grant.py::TestProdPromotionGrantModel::test_grant_is_frozen_and_strongly_typed PASSED [ 78%]
+tests/test_redeploy_prod_promotion_grant.py::TestProdGrantBoundaryDispatch::test_redeploy_start_cannot_supply_promotion_grant PASSED [ 79%]
+tests/test_redeploy_prod_promotion_grant.py::TestProdGrantBoundaryDispatch::test_orchestrator_resolves_grant_before_gate_command PASSED [ 80%]
+tests/test_redeploy_prod_promotion_grant.py::TestProdGrantBoundaryDispatch::test_prod_gate_blocks_missing_grant FAILED [ 81%]
+tests/test_redeploy_prod_promotion_grant.py::TestProdGrantBoundaryDispatch::test_prod_gate_blocks_expired_grant FAILED [ 82%]
+tests/test_redeploy_prod_promotion_grant.py::TestProdGrantBoundaryDispatch::test_prod_gate_blocks_lane_mismatch FAILED [ 83%]
+tests/test_redeploy_prod_promotion_grant.py::TestProdGrantBoundaryDispatch::test_prod_gate_blocks_digest_mismatch FAILED [ 84%]
+tests/test_redeploy_prod_promotion_grant.py::TestProdGrantBoundaryDispatch::test_prod_gate_blocks_batch_mismatch FAILED [ 85%]
+tests/test_redeploy_prod_promotion_grant.py::TestProdGrantBoundaryDispatch::test_prod_gate_blocks_self_grant FAILED [ 86%]
+tests/test_redeploy_prod_promotion_grant.py::TestProdGrantBoundaryDispatch::test_prod_gate_allows_matching_fresh_grant FAILED [ 87%]
+tests/test_redeploy_prod_promotion_grant.py::TestProdGrantPureGate::test_missing_grant_typed_reason PASSED [ 88%]
+tests/test_redeploy_prod_promotion_grant.py::TestProdGrantPureGate::test_expired_grant_typed_reason PASSED [ 89%]
+tests/test_redeploy_prod_promotion_grant.py::TestProdGrantPureGate::test_grant_at_exact_expiry_is_allowed PASSED [ 90%]
+tests/test_redeploy_prod_promotion_grant.py::TestProdGrantPureGate::test_lane_mismatch_typed_reason PASSED [ 91%]
+tests/test_redeploy_prod_promotion_grant.py::TestProdGrantPureGate::test_digest_mismatch_typed_reason PASSED [ 92%]
+tests/test_redeploy_prod_promotion_grant.py::TestProdGrantPureGate::test_batch_mismatch_typed_reason PASSED [ 93%]
+tests/test_redeploy_prod_promotion_grant.py::TestProdGrantPureGate::test_self_granted_typed_reason PASSED [ 94%]
+tests/test_redeploy_prod_promotion_grant.py::TestProdGrantPureGate::test_matching_fresh_grant_allows PASSED [ 95%]
+tests/test_redeploy_prod_promotion_grant.py::TestProdGrantPureGate::test_no_datetime_now_inside_compute PASSED [ 96%]
+tests/test_redeploy_prod_promotion_grant.py::TestNonProdLanesUnchanged::test_dev_allowed_without_grant PASSED [ 97%]
+tests/test_redeploy_prod_promotion_grant.py::TestNonProdLanesUnchanged::test_dev_dispatch_allows_without_grant FAILED [ 98%]
+tests/test_redeploy_prod_promotion_grant.py::TestNonProdLanesUnchanged::test_stability_dispatch_allows_without_grant FAILED [100%]
+
+=================================== FAILURES ===================================
+___________ test_prod_promotion_gate_multiparam[dev-lane-noop-allow] ___________
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py:341: in test_prod_promotion_gate_multiparam
+    output = await handler.handle(envelope)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:131: in handle
+    return evaluate_gate(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:53: in evaluate_gate
+    rollback_target = command.rollback_target or command.previous_image
+                      ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'rollback_target'
+________ test_prod_promotion_gate_multiparam[stability-lane-noop-allow] ________
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py:341: in test_prod_promotion_gate_multiparam
+    output = await handler.handle(envelope)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:131: in handle
+    return evaluate_gate(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:53: in evaluate_gate
+    rollback_target = command.rollback_target or command.previous_image
+                      ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'rollback_target'
+______ test_prod_promotion_gate_multiparam[prod-full-valid-merged-allow] _______
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py:341: in test_prod_promotion_gate_multiparam
+    output = await handler.handle(envelope)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:131: in handle
+    return evaluate_gate(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:53: in evaluate_gate
+    rollback_target = command.rollback_target or command.previous_image
+                      ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'rollback_target'
+___ test_prod_promotion_gate_multiparam[prod-full-valid-receipt-pass-allow] ____
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py:341: in test_prod_promotion_gate_multiparam
+    output = await handler.handle(envelope)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:131: in handle
+    return evaluate_gate(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:53: in evaluate_gate
+    rollback_target = command.rollback_target or command.previous_image
+                      ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'rollback_target'
+_____ test_prod_promotion_gate_multiparam[prod-candidate-authorized-allow] _____
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py:341: in test_prod_promotion_gate_multiparam
+    output = await handler.handle(envelope)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:131: in handle
+    return evaluate_gate(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:53: in evaluate_gate
+    rollback_target = command.rollback_target or command.previous_image
+                      ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'rollback_target'
+_____ test_prod_promotion_gate_multiparam[prod-no-projection-fail-closed] ______
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py:341: in test_prod_promotion_gate_multiparam
+    output = await handler.handle(envelope)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:131: in handle
+    return evaluate_gate(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:53: in evaluate_gate
+    rollback_target = command.rollback_target or command.previous_image
+                      ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'rollback_target'
+__________ test_prod_promotion_gate_multiparam[prod-not-ready-block] ___________
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py:341: in test_prod_promotion_gate_multiparam
+    output = await handler.handle(envelope)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:131: in handle
+    return evaluate_gate(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:53: in evaluate_gate
+    rollback_target = command.rollback_target or command.previous_image
+                      ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'rollback_target'
+_________ test_prod_promotion_gate_multiparam[prod-digest-drift-block] _________
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py:341: in test_prod_promotion_gate_multiparam
+    output = await handler.handle(envelope)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:131: in handle
+    return evaluate_gate(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:53: in evaluate_gate
+    rollback_target = command.rollback_target or command.previous_image
+                      ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'rollback_target'
+________ test_prod_promotion_gate_multiparam[prod-batch-mismatch-block] ________
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py:341: in test_prod_promotion_gate_multiparam
+    output = await handler.handle(envelope)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:131: in handle
+    return evaluate_gate(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:53: in evaluate_gate
+    rollback_target = command.rollback_target or command.previous_image
+                      ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'rollback_target'
+_________ test_prod_promotion_gate_multiparam[prod-occ-pending-block] __________
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py:341: in test_prod_promotion_gate_multiparam
+    output = await handler.handle(envelope)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:131: in handle
+    return evaluate_gate(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:53: in evaluate_gate
+    rollback_target = command.rollback_target or command.previous_image
+                      ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'rollback_target'
+_______ test_prod_promotion_gate_multiparam[prod-missing-rollback-block] _______
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py:341: in test_prod_promotion_gate_multiparam
+    output = await handler.handle(envelope)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:131: in handle
+    return evaluate_gate(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:53: in evaluate_gate
+    rollback_target = command.rollback_target or command.previous_image
+                      ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'rollback_target'
+________ test_prod_promotion_gate_multiparam[prod-missing-grant-block] _________
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py:341: in test_prod_promotion_gate_multiparam
+    output = await handler.handle(envelope)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:131: in handle
+    return evaluate_gate(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:53: in evaluate_gate
+    rollback_target = command.rollback_target or command.previous_image
+                      ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'rollback_target'
+_________ test_prod_promotion_gate_multiparam[prod-self-granted-block] _________
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py:341: in test_prod_promotion_gate_multiparam
+    output = await handler.handle(envelope)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:131: in handle
+    return evaluate_gate(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:53: in evaluate_gate
+    rollback_target = command.rollback_target or command.previous_image
+                      ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'rollback_target'
+________ test_prod_promotion_gate_multiparam[prod-expired-grant-block] _________
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py:341: in test_prod_promotion_gate_multiparam
+    output = await handler.handle(envelope)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:131: in handle
+    return evaluate_gate(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:53: in evaluate_gate
+    rollback_target = command.rollback_target or command.previous_image
+                      ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'rollback_target'
+_____ test_prod_promotion_gate_multiparam[prod-grant-lane-mismatch-block] ______
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py:341: in test_prod_promotion_gate_multiparam
+    output = await handler.handle(envelope)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:131: in handle
+    return evaluate_gate(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:53: in evaluate_gate
+    rollback_target = command.rollback_target or command.previous_image
+                      ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'rollback_target'
+____ test_prod_promotion_gate_multiparam[prod-candidate-unauthorized-block] ____
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py:341: in test_prod_promotion_gate_multiparam
+    output = await handler.handle(envelope)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:131: in handle
+    return evaluate_gate(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:53: in evaluate_gate
+    rollback_target = command.rollback_target or command.previous_image
+                      ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'rollback_target'
+_ test_prod_promotion_gate_multiparam[prod-health-unknown-no-grant-fail-closed] _
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py:341: in test_prod_promotion_gate_multiparam
+    output = await handler.handle(envelope)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:131: in handle
+    return evaluate_gate(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:53: in evaluate_gate
+    rollback_target = command.rollback_target or command.previous_image
+                      ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'rollback_target'
+_ test_prod_promotion_gate_multiparam[prod-health-unhealthy-no-grant-fail-closed] _
+tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py:341: in test_prod_promotion_gate_multiparam
+    output = await handler.handle(envelope)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:131: in handle
+    return evaluate_gate(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:53: in evaluate_gate
+    rollback_target = command.rollback_target or command.previous_image
+                      ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'rollback_target'
+_ TestOrchestratorResolverGoldenChain.test_orchestrator_resolves_grant_before_gate_command _
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py:594: in test_orchestrator_resolves_grant_before_gate_command
+    gate_out = await gate.handle(gate_env)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:131: in handle
+    return evaluate_gate(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:53: in evaluate_gate
+    rollback_target = command.rollback_target or command.previous_image
+                      ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'rollback_target'
+_ TestOrchestratorResolverGoldenChain.test_resolved_none_blocks_gate_through_real_dispatch _
+tests/test_golden_chain_prod_promotion_grant_resolver_effect.py:642: in test_resolved_none_blocks_gate_through_real_dispatch
+    gate_out = await gate.handle(gate_env)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:131: in handle
+    return evaluate_gate(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:53: in evaluate_gate
+    rollback_target = command.rollback_target or command.previous_image
+                      ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'rollback_target'
+_______ TestProdPromotionGateCompute.test_handle_returns_compute_output ________
+tests/test_redeploy_prod_promotion_gate.py:268: in test_handle_returns_compute_output
+    output = await handler.handle(envelope)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:131: in handle
+    return evaluate_gate(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:53: in evaluate_gate
+    rollback_target = command.rollback_target or command.previous_image
+                      ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'rollback_target'
+________ TestProdPromotionGateCompute.test_handle_accepts_dict_payload _________
+tests/test_redeploy_prod_promotion_gate.py:286: in test_handle_accepts_dict_payload
+    output = await handler.handle(envelope)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:131: in handle
+    return evaluate_gate(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:53: in evaluate_gate
+    rollback_target = command.rollback_target or command.previous_image
+                      ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'rollback_target'
+_ TestStabilityCandidateProdRefusal.test_handle_emits_candidate_refusal_decision _
+tests/test_redeploy_prod_promotion_gate.py:431: in test_handle_emits_candidate_refusal_decision
+    output = await handler.handle(envelope)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:131: in handle
+    return evaluate_gate(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:53: in evaluate_gate
+    rollback_target = command.rollback_target or command.previous_image
+                      ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'rollback_target'
+______ TestProdGrantBoundaryDispatch.test_prod_gate_blocks_missing_grant _______
+tests/test_redeploy_prod_promotion_grant.py:313: in test_prod_gate_blocks_missing_grant
+    decision, events = await _drive_dispatch(_start(), grant=None)
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_redeploy_prod_promotion_grant.py:223: in _drive_dispatch
+    gate_output = await gate.handle(gate_envelope)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:131: in handle
+    return evaluate_gate(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:53: in evaluate_gate
+    rollback_target = command.rollback_target or command.previous_image
+                      ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'rollback_target'
+______ TestProdGrantBoundaryDispatch.test_prod_gate_blocks_expired_grant _______
+tests/test_redeploy_prod_promotion_grant.py:323: in test_prod_gate_blocks_expired_grant
+    decision, events = await _drive_dispatch(_start(), grant=expired)
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_redeploy_prod_promotion_grant.py:223: in _drive_dispatch
+    gate_output = await gate.handle(gate_envelope)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:131: in handle
+    return evaluate_gate(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:53: in evaluate_gate
+    rollback_target = command.rollback_target or command.previous_image
+                      ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'rollback_target'
+______ TestProdGrantBoundaryDispatch.test_prod_gate_blocks_lane_mismatch _______
+tests/test_redeploy_prod_promotion_grant.py:330: in test_prod_gate_blocks_lane_mismatch
+    decision, events = await _drive_dispatch(_start(), grant=wrong_lane)
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_redeploy_prod_promotion_grant.py:223: in _drive_dispatch
+    gate_output = await gate.handle(gate_envelope)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:131: in handle
+    return evaluate_gate(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:53: in evaluate_gate
+    rollback_target = command.rollback_target or command.previous_image
+                      ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'rollback_target'
+_____ TestProdGrantBoundaryDispatch.test_prod_gate_blocks_digest_mismatch ______
+tests/test_redeploy_prod_promotion_grant.py:337: in test_prod_gate_blocks_digest_mismatch
+    decision, events = await _drive_dispatch(_start(), grant=wrong_digest)
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_redeploy_prod_promotion_grant.py:223: in _drive_dispatch
+    gate_output = await gate.handle(gate_envelope)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:131: in handle
+    return evaluate_gate(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:53: in evaluate_gate
+    rollback_target = command.rollback_target or command.previous_image
+                      ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'rollback_target'
+______ TestProdGrantBoundaryDispatch.test_prod_gate_blocks_batch_mismatch ______
+tests/test_redeploy_prod_promotion_grant.py:344: in test_prod_gate_blocks_batch_mismatch
+    decision, events = await _drive_dispatch(_start(), grant=wrong_batch)
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_redeploy_prod_promotion_grant.py:223: in _drive_dispatch
+    gate_output = await gate.handle(gate_envelope)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:131: in handle
+    return evaluate_gate(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:53: in evaluate_gate
+    rollback_target = command.rollback_target or command.previous_image
+                      ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'rollback_target'
+________ TestProdGrantBoundaryDispatch.test_prod_gate_blocks_self_grant ________
+tests/test_redeploy_prod_promotion_grant.py:351: in test_prod_gate_blocks_self_grant
+    decision, events = await _drive_dispatch(_start(), grant=self_granted)
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_redeploy_prod_promotion_grant.py:223: in _drive_dispatch
+    gate_output = await gate.handle(gate_envelope)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:131: in handle
+    return evaluate_gate(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:53: in evaluate_gate
+    rollback_target = command.rollback_target or command.previous_image
+                      ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'rollback_target'
+___ TestProdGrantBoundaryDispatch.test_prod_gate_allows_matching_fresh_grant ___
+tests/test_redeploy_prod_promotion_grant.py:357: in test_prod_gate_allows_matching_fresh_grant
+    decision, events = await _drive_dispatch(_start(), grant=_grant())
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_redeploy_prod_promotion_grant.py:223: in _drive_dispatch
+    gate_output = await gate.handle(gate_envelope)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:131: in handle
+    return evaluate_gate(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:53: in evaluate_gate
+    rollback_target = command.rollback_target or command.previous_image
+                      ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'rollback_target'
+_______ TestNonProdLanesUnchanged.test_dev_dispatch_allows_without_grant _______
+tests/test_redeploy_prod_promotion_grant.py:450: in test_dev_dispatch_allows_without_grant
+    decision, events = await _drive_dispatch(start)
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_redeploy_prod_promotion_grant.py:223: in _drive_dispatch
+    gate_output = await gate.handle(gate_envelope)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:131: in handle
+    return evaluate_gate(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:53: in evaluate_gate
+    rollback_target = command.rollback_target or command.previous_image
+                      ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'rollback_target'
+____ TestNonProdLanesUnchanged.test_stability_dispatch_allows_without_grant ____
+tests/test_redeploy_prod_promotion_grant.py:458: in test_stability_dispatch_allows_without_grant
+    decision, events = await _drive_dispatch(start)
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_redeploy_prod_promotion_grant.py:223: in _drive_dispatch
+    gate_output = await gate.handle(gate_envelope)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:131: in handle
+    return evaluate_gate(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_prod_promotion_gate_compute/handlers/handler_prod_promotion_gate.py:53: in evaluate_gate
+    rollback_target = command.rollback_target or command.previous_image
+                      ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'rollback_target'
+=========================== short test summary info ============================
+FAILED tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[dev-lane-noop-allow]
+FAILED tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[stability-lane-noop-allow]
+FAILED tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[prod-full-valid-merged-allow]
+FAILED tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[prod-full-valid-receipt-pass-allow]
+FAILED tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[prod-candidate-authorized-allow]
+FAILED tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[prod-no-projection-fail-closed]
+FAILED tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[prod-not-ready-block]
+FAILED tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[prod-digest-drift-block]
+FAILED tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[prod-batch-mismatch-block]
+FAILED tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[prod-occ-pending-block]
+FAILED tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[prod-missing-rollback-block]
+FAILED tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[prod-missing-grant-block]
+FAILED tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[prod-self-granted-block]
+FAILED tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[prod-expired-grant-block]
+FAILED tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[prod-grant-lane-mismatch-block]
+FAILED tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[prod-candidate-unauthorized-block]
+FAILED tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[prod-health-unknown-no-grant-fail-closed]
+FAILED tests/integration/node_prod_promotion_gate_compute/test_prod_promotion_gate_multiparam.py::test_prod_promotion_gate_multiparam[prod-health-unhealthy-no-grant-fail-closed]
+FAILED tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestOrchestratorResolverGoldenChain::test_orchestrator_resolves_grant_before_gate_command
+FAILED tests/test_golden_chain_prod_promotion_grant_resolver_effect.py::TestOrchestratorResolverGoldenChain::test_resolved_none_blocks_gate_through_real_dispatch
+FAILED tests/test_redeploy_prod_promotion_gate.py::TestProdPromotionGateCompute::test_handle_returns_compute_output
+FAILED tests/test_redeploy_prod_promotion_gate.py::TestProdPromotionGateCompute::test_handle_accepts_dict_payload
+FAILED tests/test_redeploy_prod_promotion_gate.py::TestStabilityCandidateProdRefusal::test_handle_emits_candidate_refusal_decision
+FAILED tests/test_redeploy_prod_promotion_grant.py::TestProdGrantBoundaryDispatch::test_prod_gate_blocks_missing_grant
+FAILED tests/test_redeploy_prod_promotion_grant.py::TestProdGrantBoundaryDispatch::test_prod_gate_blocks_expired_grant
+FAILED tests/test_redeploy_prod_promotion_grant.py::TestProdGrantBoundaryDispatch::test_prod_gate_blocks_lane_mismatch
+FAILED tests/test_redeploy_prod_promotion_grant.py::TestProdGrantBoundaryDispatch::test_prod_gate_blocks_digest_mismatch
+FAILED tests/test_redeploy_prod_promotion_grant.py::TestProdGrantBoundaryDispatch::test_prod_gate_blocks_batch_mismatch
+FAILED tests/test_redeploy_prod_promotion_grant.py::TestProdGrantBoundaryDispatch::test_prod_gate_blocks_self_grant
+FAILED tests/test_redeploy_prod_promotion_grant.py::TestProdGrantBoundaryDispatch::test_prod_gate_allows_matching_fresh_grant
+FAILED tests/test_redeploy_prod_promotion_grant.py::TestNonProdLanesUnchanged::test_dev_dispatch_allows_without_grant
+FAILED tests/test_redeploy_prod_promotion_grant.py::TestNonProdLanesUnchanged::test_stability_dispatch_allows_without_grant
+======================== 32 failed, 66 passed in 4.83s =========================

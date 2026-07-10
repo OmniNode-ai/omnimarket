@@ -16,19 +16,15 @@ Rules (delegated to the shared gate functions):
     via the same-digest gate with no stability readiness.
 
 Dispatch:
-  The runtime delivers a ``ModelEventEnvelope`` whose payload is a
-  ``ModelProdPromotionGateCommand`` (or its dict form). The handler returns a
-  ``ModelHandlerOutput.for_compute`` carrying the ``ModelProdPromotionGateDecision``.
+  The runtime resolves the dispatched envelope's payload into a validated
+  ``ModelProdPromotionGateCommand`` before calling ``handle()``. The handler
+  takes that typed command directly and returns the typed
+  ``ModelProdPromotionGateDecision`` directly — no envelope, no
+  ``ModelHandlerOutput`` wrapper. The runtime's generic result normalization
+  (``_normalize_handler_result``) wraps the plain typed return for dispatch.
 """
 
 from __future__ import annotations
-
-from collections.abc import Mapping
-from typing import Any
-from uuid import uuid4
-
-from omnibase_core.models.dispatch.model_handler_output import ModelHandlerOutput
-from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 
 from omnimarket.events.runtime_deployment import (
     EnumProdGrantReason,
@@ -129,31 +125,10 @@ class HandlerProdPromotionGate:
     """Canonical COMPUTE handler: prod promotion facts -> gate decision."""
 
     async def handle(
-        self, envelope: ModelEventEnvelope[Any]
-    ) -> ModelHandlerOutput[ModelProdPromotionGateDecision]:
+        self, payload: ModelProdPromotionGateCommand
+    ) -> ModelProdPromotionGateDecision:
         """Pure compute: evaluate the prod gate for the request payload."""
-        command = _coerce_command(envelope.payload)
-        decision = evaluate_gate(command)
-        return ModelHandlerOutput.for_compute(
-            input_envelope_id=envelope.envelope_id,
-            correlation_id=envelope.correlation_id or command.correlation_id or uuid4(),
-            handler_id=HANDLER_ID,
-            result=decision,
-        )
-
-
-def _coerce_command(payload: Any) -> ModelProdPromotionGateCommand:
-    """Coerce the dispatched payload into a ``ModelProdPromotionGateCommand``."""
-    if isinstance(payload, ModelProdPromotionGateCommand):
-        return payload
-    if isinstance(payload, Mapping):
-        return ModelProdPromotionGateCommand.model_validate(dict(payload))
-    if hasattr(payload, "model_dump"):
-        return ModelProdPromotionGateCommand.model_validate(payload.model_dump())
-    raise TypeError(
-        f"prod promotion gate payload must be ModelProdPromotionGateCommand or a "
-        f"mapping; got {type(payload).__name__}"
-    )
+        return evaluate_gate(payload)
 
 
 __all__: list[str] = ["HANDLER_ID", "HandlerProdPromotionGate", "evaluate_gate"]
