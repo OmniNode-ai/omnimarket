@@ -32,7 +32,6 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
-from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 
 from omnimarket.nodes.node_pr_review_fsm_reducer.handlers.handler_pr_review_fsm import (
     HandlerPrReviewFsm,
@@ -50,21 +49,16 @@ _ADVANCE_EVENT_TYPE = "onex.evt.omnimarket.pr-review-bot-phase-advance.v1"
 
 
 class _PrReviewFsmBusHandler:
-    """Bus-facing shim: wraps the advance command in an envelope and returns the
-    projected FSM state so the adapter republishes it to the output topic."""
+    """Bus-facing shim: coerces the raw payload into the typed advance command
+    and returns the projected FSM state so the adapter republishes it to the
+    output topic."""
 
     def __init__(self) -> None:
         self._handler = HandlerPrReviewFsm()
 
     async def handle(self, **payload: Any) -> ModelPrReviewBotState:
         command = ModelPrReviewAdvanceCommand.model_validate(payload)
-        envelope: ModelEventEnvelope[ModelPrReviewAdvanceCommand] = ModelEventEnvelope(
-            payload=command,
-            correlation_id=command.state.correlation_id,
-            event_type=_ADVANCE_EVENT_TYPE,
-        )
-        output = await self._handler.handle(envelope)
-        projection = output.projections[0]
+        projection = await self._handler.handle(command)
         assert isinstance(projection, ModelPrReviewBotState)
         return projection
 

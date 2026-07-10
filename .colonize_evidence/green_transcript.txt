@@ -1,0 +1,50 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.12.12, pytest-9.0.2, pluggy-1.6.0 -- /Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket
+configfile: pyproject.toml
+plugins: cov-7.1.0, split-0.11.0, asyncio-1.3.0, anyio-4.13.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+collecting ... collected 39 items
+
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmDeclaredStateCoverage::test_success_edge_enters_next_phase[init-fetch_diff] PASSED [  2%]
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmDeclaredStateCoverage::test_success_edge_enters_next_phase[fetch_diff-review] PASSED [  5%]
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmDeclaredStateCoverage::test_success_edge_enters_next_phase[review-post_threads] PASSED [  7%]
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmDeclaredStateCoverage::test_success_edge_enters_next_phase[post_threads-watch] PASSED [ 10%]
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmDeclaredStateCoverage::test_success_edge_enters_next_phase[watch-judge_verify] PASSED [ 12%]
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmDeclaredStateCoverage::test_success_edge_enters_next_phase[judge_verify-report] PASSED [ 15%]
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmDeclaredStateCoverage::test_success_edge_enters_next_phase[report-done] PASSED [ 17%]
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmDeclaredStateCoverage::test_init_state_holds_on_single_failure PASSED [ 20%]
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmDeclaredStateCoverage::test_failed_terminal_state_via_circuit_breaker PASSED [ 23%]
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmReducerDimensions::test_fold_is_deterministic PASSED [ 25%]
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmReducerDimensions::test_advance_from_terminal_publishes_no_projection[done] PASSED [ 28%]
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmReducerDimensions::test_advance_from_terminal_publishes_no_projection[failed] PASSED [ 30%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_full_success_chain_init_to_done PASSED [ 33%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_each_success_edge_advances[edge0] PASSED [ 35%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_each_success_edge_advances[edge1] PASSED [ 38%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_each_success_edge_advances[edge2] PASSED [ 41%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_each_success_edge_advances[edge3] PASSED [ 43%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_each_success_edge_advances[edge4] PASSED [ 46%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_each_success_edge_advances[edge5] PASSED [ 48%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_each_success_edge_advances[edge6] PASSED [ 51%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_circuit_breaker_after_3_failures PASSED [ 53%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_single_failure_retries_in_place PASSED [ 56%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_advance_from_terminal_rejects[done] PASSED [ 58%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_advance_from_terminal_rejects[failed] PASSED [ 61%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_success_resets_failure_counter PASSED [ 64%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_reducer_handle_emits_state_projection PASSED [ 66%]
+tests/test_golden_chain_pr_review.py::TestJudgeVerdictParseCompute::test_pass_verdict PASSED [ 69%]
+tests/test_golden_chain_pr_review.py::TestJudgeVerdictParseCompute::test_fail_verdict PASSED [ 71%]
+tests/test_golden_chain_pr_review.py::TestJudgeVerdictParseCompute::test_markdown_fenced_json PASSED [ 74%]
+tests/test_golden_chain_pr_review.py::TestJudgeVerdictParseCompute::test_malformed_json_fails_closed PASSED [ 76%]
+tests/test_golden_chain_pr_review.py::TestJudgeVerdictParseCompute::test_unknown_verdict_fails_closed PASSED [ 79%]
+tests/test_golden_chain_pr_review.py::TestJudgeVerdictParseCompute::test_compute_handler_returns_result PASSED [ 82%]
+tests/test_golden_chain_pr_review.py::TestGithubReviewEffect::test_post_threads_dry_run_emits_event PASSED [ 84%]
+tests/test_golden_chain_pr_review.py::TestGithubReviewEffect::test_post_report_dry_run_no_comment_id PASSED [ 87%]
+tests/test_golden_chain_pr_review.py::TestGithubReviewEffect::test_build_summary_comment_renders_verdict PASSED [ 89%]
+tests/test_golden_chain_pr_review.py::TestPrReviewOrchestratorGoldenChain::test_full_pipeline_dry_run_completes_done PASSED [ 92%]
+tests/test_golden_chain_pr_review.py::TestPrReviewOrchestratorGoldenChain::test_diff_failure_fails_closed_blocking PASSED [ 94%]
+tests/test_golden_chain_pr_review.py::test_review_finding_adapts_from_shared_model PASSED [ 97%]
+src/omnimarket/nodes/node_pr_review_fsm_reducer/tests/test_handler_pr_review_fsm_import.py::test_handler_pr_review_fsm_importable PASSED [100%]
+
+============================== 39 passed in 1.92s ==============================

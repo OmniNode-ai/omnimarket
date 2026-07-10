@@ -1,0 +1,302 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.12.12, pytest-9.0.2, pluggy-1.6.0 -- /Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket
+configfile: pyproject.toml
+plugins: cov-7.1.0, split-0.11.0, asyncio-1.3.0, anyio-4.13.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+collecting ... collected 38 items
+
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmDeclaredStateCoverage::test_success_edge_enters_next_phase[init-fetch_diff] FAILED [  2%]
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmDeclaredStateCoverage::test_success_edge_enters_next_phase[fetch_diff-review] FAILED [  5%]
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmDeclaredStateCoverage::test_success_edge_enters_next_phase[review-post_threads] FAILED [  7%]
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmDeclaredStateCoverage::test_success_edge_enters_next_phase[post_threads-watch] FAILED [ 10%]
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmDeclaredStateCoverage::test_success_edge_enters_next_phase[watch-judge_verify] FAILED [ 13%]
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmDeclaredStateCoverage::test_success_edge_enters_next_phase[judge_verify-report] FAILED [ 15%]
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmDeclaredStateCoverage::test_success_edge_enters_next_phase[report-done] FAILED [ 18%]
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmDeclaredStateCoverage::test_init_state_holds_on_single_failure FAILED [ 21%]
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmDeclaredStateCoverage::test_failed_terminal_state_via_circuit_breaker FAILED [ 23%]
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmReducerDimensions::test_fold_is_deterministic FAILED [ 26%]
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmReducerDimensions::test_advance_from_terminal_publishes_no_projection[done] PASSED [ 28%]
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmReducerDimensions::test_advance_from_terminal_publishes_no_projection[failed] PASSED [ 31%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_full_success_chain_init_to_done PASSED [ 34%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_each_success_edge_advances[edge0] PASSED [ 36%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_each_success_edge_advances[edge1] PASSED [ 39%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_each_success_edge_advances[edge2] PASSED [ 42%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_each_success_edge_advances[edge3] PASSED [ 44%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_each_success_edge_advances[edge4] PASSED [ 47%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_each_success_edge_advances[edge5] PASSED [ 50%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_each_success_edge_advances[edge6] PASSED [ 52%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_circuit_breaker_after_3_failures PASSED [ 55%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_single_failure_retries_in_place PASSED [ 57%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_advance_from_terminal_rejects[done] PASSED [ 60%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_advance_from_terminal_rejects[failed] PASSED [ 63%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_success_resets_failure_counter PASSED [ 65%]
+tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_reducer_handle_emits_state_projection FAILED [ 68%]
+tests/test_golden_chain_pr_review.py::TestJudgeVerdictParseCompute::test_pass_verdict PASSED [ 71%]
+tests/test_golden_chain_pr_review.py::TestJudgeVerdictParseCompute::test_fail_verdict PASSED [ 73%]
+tests/test_golden_chain_pr_review.py::TestJudgeVerdictParseCompute::test_markdown_fenced_json PASSED [ 76%]
+tests/test_golden_chain_pr_review.py::TestJudgeVerdictParseCompute::test_malformed_json_fails_closed PASSED [ 78%]
+tests/test_golden_chain_pr_review.py::TestJudgeVerdictParseCompute::test_unknown_verdict_fails_closed PASSED [ 81%]
+tests/test_golden_chain_pr_review.py::TestJudgeVerdictParseCompute::test_compute_handler_returns_result PASSED [ 84%]
+tests/test_golden_chain_pr_review.py::TestGithubReviewEffect::test_post_threads_dry_run_emits_event PASSED [ 86%]
+tests/test_golden_chain_pr_review.py::TestGithubReviewEffect::test_post_report_dry_run_no_comment_id PASSED [ 89%]
+tests/test_golden_chain_pr_review.py::TestGithubReviewEffect::test_build_summary_comment_renders_verdict PASSED [ 92%]
+tests/test_golden_chain_pr_review.py::TestPrReviewOrchestratorGoldenChain::test_full_pipeline_dry_run_completes_done PASSED [ 94%]
+tests/test_golden_chain_pr_review.py::TestPrReviewOrchestratorGoldenChain::test_diff_failure_fails_closed_blocking PASSED [ 97%]
+tests/test_golden_chain_pr_review.py::test_review_finding_adapts_from_shared_model PASSED [100%]
+
+=================================== FAILURES ===================================
+_ TestPrReviewFsmDeclaredStateCoverage.test_success_edge_enters_next_phase[init-fetch_diff] _
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py:142: in test_success_edge_enters_next_phase
+    projection = await _phase_after(
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py:107: in _phase_after
+    assert len(history) == 1, "expected exactly one FSM-state projection"
+E   AssertionError: expected exactly one FSM-state projection
+E   assert 0 == 1
+E    +  where 0 = len([])
+------------------------------ Captured log call -------------------------------
+ERROR    omnibase_core.runtime.runtime_local_adapter:runtime_local_adapter.py:117 LocalRuntimeBusAdapter: pr-review-fsm-reducer raised after 0.00s (correlation_id=None)
+Traceback (most recent call last):
+  File "/Users/jonah/Code/omni_home/omnibase_core/src/omnibase_core/runtime/runtime_local_adapter.py", line 112, in on_message
+    result = await awaitable_result
+             ^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket/tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py", line 66, in handle
+    output = await self._handler.handle(envelope)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket/src/omnimarket/nodes/node_pr_review_fsm_reducer/handlers/handler_pr_review_fsm.py", line 54, in handle
+    payload.state,
+    ^^^^^^^^^^^^^
+  File "/Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket/.venv/lib/python3.12/site-packages/pydantic/main.py", line 1042, in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+AttributeError: 'ModelEventEnvelope' object has no attribute 'state'
+_ TestPrReviewFsmDeclaredStateCoverage.test_success_edge_enters_next_phase[fetch_diff-review] _
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py:142: in test_success_edge_enters_next_phase
+    projection = await _phase_after(
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py:107: in _phase_after
+    assert len(history) == 1, "expected exactly one FSM-state projection"
+E   AssertionError: expected exactly one FSM-state projection
+E   assert 0 == 1
+E    +  where 0 = len([])
+------------------------------ Captured log call -------------------------------
+ERROR    omnibase_core.runtime.runtime_local_adapter:runtime_local_adapter.py:117 LocalRuntimeBusAdapter: pr-review-fsm-reducer raised after 0.00s (correlation_id=None)
+Traceback (most recent call last):
+  File "/Users/jonah/Code/omni_home/omnibase_core/src/omnibase_core/runtime/runtime_local_adapter.py", line 112, in on_message
+    result = await awaitable_result
+             ^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket/tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py", line 66, in handle
+    output = await self._handler.handle(envelope)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket/src/omnimarket/nodes/node_pr_review_fsm_reducer/handlers/handler_pr_review_fsm.py", line 54, in handle
+    payload.state,
+    ^^^^^^^^^^^^^
+  File "/Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket/.venv/lib/python3.12/site-packages/pydantic/main.py", line 1042, in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+AttributeError: 'ModelEventEnvelope' object has no attribute 'state'
+_ TestPrReviewFsmDeclaredStateCoverage.test_success_edge_enters_next_phase[review-post_threads] _
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py:142: in test_success_edge_enters_next_phase
+    projection = await _phase_after(
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py:107: in _phase_after
+    assert len(history) == 1, "expected exactly one FSM-state projection"
+E   AssertionError: expected exactly one FSM-state projection
+E   assert 0 == 1
+E    +  where 0 = len([])
+------------------------------ Captured log call -------------------------------
+ERROR    omnibase_core.runtime.runtime_local_adapter:runtime_local_adapter.py:117 LocalRuntimeBusAdapter: pr-review-fsm-reducer raised after 0.00s (correlation_id=None)
+Traceback (most recent call last):
+  File "/Users/jonah/Code/omni_home/omnibase_core/src/omnibase_core/runtime/runtime_local_adapter.py", line 112, in on_message
+    result = await awaitable_result
+             ^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket/tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py", line 66, in handle
+    output = await self._handler.handle(envelope)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket/src/omnimarket/nodes/node_pr_review_fsm_reducer/handlers/handler_pr_review_fsm.py", line 54, in handle
+    payload.state,
+    ^^^^^^^^^^^^^
+  File "/Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket/.venv/lib/python3.12/site-packages/pydantic/main.py", line 1042, in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+AttributeError: 'ModelEventEnvelope' object has no attribute 'state'
+_ TestPrReviewFsmDeclaredStateCoverage.test_success_edge_enters_next_phase[post_threads-watch] _
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py:142: in test_success_edge_enters_next_phase
+    projection = await _phase_after(
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py:107: in _phase_after
+    assert len(history) == 1, "expected exactly one FSM-state projection"
+E   AssertionError: expected exactly one FSM-state projection
+E   assert 0 == 1
+E    +  where 0 = len([])
+------------------------------ Captured log call -------------------------------
+ERROR    omnibase_core.runtime.runtime_local_adapter:runtime_local_adapter.py:117 LocalRuntimeBusAdapter: pr-review-fsm-reducer raised after 0.00s (correlation_id=None)
+Traceback (most recent call last):
+  File "/Users/jonah/Code/omni_home/omnibase_core/src/omnibase_core/runtime/runtime_local_adapter.py", line 112, in on_message
+    result = await awaitable_result
+             ^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket/tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py", line 66, in handle
+    output = await self._handler.handle(envelope)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket/src/omnimarket/nodes/node_pr_review_fsm_reducer/handlers/handler_pr_review_fsm.py", line 54, in handle
+    payload.state,
+    ^^^^^^^^^^^^^
+  File "/Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket/.venv/lib/python3.12/site-packages/pydantic/main.py", line 1042, in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+AttributeError: 'ModelEventEnvelope' object has no attribute 'state'
+_ TestPrReviewFsmDeclaredStateCoverage.test_success_edge_enters_next_phase[watch-judge_verify] _
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py:142: in test_success_edge_enters_next_phase
+    projection = await _phase_after(
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py:107: in _phase_after
+    assert len(history) == 1, "expected exactly one FSM-state projection"
+E   AssertionError: expected exactly one FSM-state projection
+E   assert 0 == 1
+E    +  where 0 = len([])
+------------------------------ Captured log call -------------------------------
+ERROR    omnibase_core.runtime.runtime_local_adapter:runtime_local_adapter.py:117 LocalRuntimeBusAdapter: pr-review-fsm-reducer raised after 0.00s (correlation_id=None)
+Traceback (most recent call last):
+  File "/Users/jonah/Code/omni_home/omnibase_core/src/omnibase_core/runtime/runtime_local_adapter.py", line 112, in on_message
+    result = await awaitable_result
+             ^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket/tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py", line 66, in handle
+    output = await self._handler.handle(envelope)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket/src/omnimarket/nodes/node_pr_review_fsm_reducer/handlers/handler_pr_review_fsm.py", line 54, in handle
+    payload.state,
+    ^^^^^^^^^^^^^
+  File "/Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket/.venv/lib/python3.12/site-packages/pydantic/main.py", line 1042, in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+AttributeError: 'ModelEventEnvelope' object has no attribute 'state'
+_ TestPrReviewFsmDeclaredStateCoverage.test_success_edge_enters_next_phase[judge_verify-report] _
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py:142: in test_success_edge_enters_next_phase
+    projection = await _phase_after(
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py:107: in _phase_after
+    assert len(history) == 1, "expected exactly one FSM-state projection"
+E   AssertionError: expected exactly one FSM-state projection
+E   assert 0 == 1
+E    +  where 0 = len([])
+------------------------------ Captured log call -------------------------------
+ERROR    omnibase_core.runtime.runtime_local_adapter:runtime_local_adapter.py:117 LocalRuntimeBusAdapter: pr-review-fsm-reducer raised after 0.00s (correlation_id=None)
+Traceback (most recent call last):
+  File "/Users/jonah/Code/omni_home/omnibase_core/src/omnibase_core/runtime/runtime_local_adapter.py", line 112, in on_message
+    result = await awaitable_result
+             ^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket/tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py", line 66, in handle
+    output = await self._handler.handle(envelope)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket/src/omnimarket/nodes/node_pr_review_fsm_reducer/handlers/handler_pr_review_fsm.py", line 54, in handle
+    payload.state,
+    ^^^^^^^^^^^^^
+  File "/Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket/.venv/lib/python3.12/site-packages/pydantic/main.py", line 1042, in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+AttributeError: 'ModelEventEnvelope' object has no attribute 'state'
+_ TestPrReviewFsmDeclaredStateCoverage.test_success_edge_enters_next_phase[report-done] _
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py:142: in test_success_edge_enters_next_phase
+    projection = await _phase_after(
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py:107: in _phase_after
+    assert len(history) == 1, "expected exactly one FSM-state projection"
+E   AssertionError: expected exactly one FSM-state projection
+E   assert 0 == 1
+E    +  where 0 = len([])
+------------------------------ Captured log call -------------------------------
+ERROR    omnibase_core.runtime.runtime_local_adapter:runtime_local_adapter.py:117 LocalRuntimeBusAdapter: pr-review-fsm-reducer raised after 0.00s (correlation_id=None)
+Traceback (most recent call last):
+  File "/Users/jonah/Code/omni_home/omnibase_core/src/omnibase_core/runtime/runtime_local_adapter.py", line 112, in on_message
+    result = await awaitable_result
+             ^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket/tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py", line 66, in handle
+    output = await self._handler.handle(envelope)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket/src/omnimarket/nodes/node_pr_review_fsm_reducer/handlers/handler_pr_review_fsm.py", line 54, in handle
+    payload.state,
+    ^^^^^^^^^^^^^
+  File "/Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket/.venv/lib/python3.12/site-packages/pydantic/main.py", line 1042, in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+AttributeError: 'ModelEventEnvelope' object has no attribute 'state'
+_ TestPrReviewFsmDeclaredStateCoverage.test_init_state_holds_on_single_failure _
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py:158: in test_init_state_holds_on_single_failure
+    projection = await _phase_after(
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py:107: in _phase_after
+    assert len(history) == 1, "expected exactly one FSM-state projection"
+E   AssertionError: expected exactly one FSM-state projection
+E   assert 0 == 1
+E    +  where 0 = len([])
+------------------------------ Captured log call -------------------------------
+ERROR    omnibase_core.runtime.runtime_local_adapter:runtime_local_adapter.py:117 LocalRuntimeBusAdapter: pr-review-fsm-reducer raised after 0.00s (correlation_id=None)
+Traceback (most recent call last):
+  File "/Users/jonah/Code/omni_home/omnibase_core/src/omnibase_core/runtime/runtime_local_adapter.py", line 112, in on_message
+    result = await awaitable_result
+             ^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket/tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py", line 66, in handle
+    output = await self._handler.handle(envelope)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket/src/omnimarket/nodes/node_pr_review_fsm_reducer/handlers/handler_pr_review_fsm.py", line 54, in handle
+    payload.state,
+    ^^^^^^^^^^^^^
+  File "/Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket/.venv/lib/python3.12/site-packages/pydantic/main.py", line 1042, in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+AttributeError: 'ModelEventEnvelope' object has no attribute 'state'
+_ TestPrReviewFsmDeclaredStateCoverage.test_failed_terminal_state_via_circuit_breaker _
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py:175: in test_failed_terminal_state_via_circuit_breaker
+    projection = await _phase_after(
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py:107: in _phase_after
+    assert len(history) == 1, "expected exactly one FSM-state projection"
+E   AssertionError: expected exactly one FSM-state projection
+E   assert 0 == 1
+E    +  where 0 = len([])
+------------------------------ Captured log call -------------------------------
+ERROR    omnibase_core.runtime.runtime_local_adapter:runtime_local_adapter.py:117 LocalRuntimeBusAdapter: pr-review-fsm-reducer raised after 0.00s (correlation_id=None)
+Traceback (most recent call last):
+  File "/Users/jonah/Code/omni_home/omnibase_core/src/omnibase_core/runtime/runtime_local_adapter.py", line 112, in on_message
+    result = await awaitable_result
+             ^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket/tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py", line 66, in handle
+    output = await self._handler.handle(envelope)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket/src/omnimarket/nodes/node_pr_review_fsm_reducer/handlers/handler_pr_review_fsm.py", line 54, in handle
+    payload.state,
+    ^^^^^^^^^^^^^
+  File "/Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket/.venv/lib/python3.12/site-packages/pydantic/main.py", line 1042, in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+AttributeError: 'ModelEventEnvelope' object has no attribute 'state'
+_________ TestPrReviewFsmReducerDimensions.test_fold_is_deterministic __________
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py:197: in test_fold_is_deterministic
+    first = await _phase_after(
+tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py:107: in _phase_after
+    assert len(history) == 1, "expected exactly one FSM-state projection"
+E   AssertionError: expected exactly one FSM-state projection
+E   assert 0 == 1
+E    +  where 0 = len([])
+------------------------------ Captured log call -------------------------------
+ERROR    omnibase_core.runtime.runtime_local_adapter:runtime_local_adapter.py:117 LocalRuntimeBusAdapter: pr-review-fsm-reducer raised after 0.00s (correlation_id=None)
+Traceback (most recent call last):
+  File "/Users/jonah/Code/omni_home/omnibase_core/src/omnibase_core/runtime/runtime_local_adapter.py", line 112, in on_message
+    result = await awaitable_result
+             ^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket/tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py", line 66, in handle
+    output = await self._handler.handle(envelope)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket/src/omnimarket/nodes/node_pr_review_fsm_reducer/handlers/handler_pr_review_fsm.py", line 54, in handle
+    payload.state,
+    ^^^^^^^^^^^^^
+  File "/Users/jonah/Code/omni_home/omni_worktrees/OMN-14242-w3/pr-review-fsm-reducer/omnimarket/.venv/lib/python3.12/site-packages/pydantic/main.py", line 1042, in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+AttributeError: 'ModelEventEnvelope' object has no attribute 'state'
+_ TestPrReviewFsmReducerGoldenChain.test_reducer_handle_emits_state_projection _
+tests/test_golden_chain_pr_review.py:203: in test_reducer_handle_emits_state_projection
+    output = await handler.handle(envelope)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/omnimarket/nodes/node_pr_review_fsm_reducer/handlers/handler_pr_review_fsm.py:54: in handle
+    payload.state,
+    ^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pydantic/main.py:1042: in __getattr__
+    raise AttributeError(f'{type(self).__name__!r} object has no attribute {item!r}')
+E   AttributeError: 'ModelEventEnvelope' object has no attribute 'state'
+=========================== short test summary info ============================
+FAILED tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmDeclaredStateCoverage::test_success_edge_enters_next_phase[init-fetch_diff]
+FAILED tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmDeclaredStateCoverage::test_success_edge_enters_next_phase[fetch_diff-review]
+FAILED tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmDeclaredStateCoverage::test_success_edge_enters_next_phase[review-post_threads]
+FAILED tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmDeclaredStateCoverage::test_success_edge_enters_next_phase[post_threads-watch]
+FAILED tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmDeclaredStateCoverage::test_success_edge_enters_next_phase[watch-judge_verify]
+FAILED tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmDeclaredStateCoverage::test_success_edge_enters_next_phase[judge_verify-report]
+FAILED tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmDeclaredStateCoverage::test_success_edge_enters_next_phase[report-done]
+FAILED tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmDeclaredStateCoverage::test_init_state_holds_on_single_failure
+FAILED tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmDeclaredStateCoverage::test_failed_terminal_state_via_circuit_breaker
+FAILED tests/integration/node_pr_review_fsm_reducer/test_pr_review_fsm_reducer_state_coverage.py::TestPrReviewFsmReducerDimensions::test_fold_is_deterministic
+FAILED tests/test_golden_chain_pr_review.py::TestPrReviewFsmReducerGoldenChain::test_reducer_handle_emits_state_projection
+======================== 11 failed, 27 passed in 1.86s =========================

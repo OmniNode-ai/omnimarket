@@ -8,21 +8,19 @@ It owns the phase sequence, the phase-transition event, and the 3-failure circui
 breaker. No I/O, no bus, no DB — the reducer only updates the FSM state
 projection; the orchestrator publishes the transition events over the bus.
 
-Dispatch:
-  The runtime delivers a ``ModelEventEnvelope`` whose payload is a
-  ``ModelPrReviewAdvanceCommand``. The handler returns
-  ``ModelHandlerOutput.for_reducer`` carrying the advanced
-  ``ModelPrReviewBotState`` as its projection.
+Dispatch (thin contract+handler shape, OMN-14242):
+  The runtime delivers the typed ``ModelPrReviewAdvanceCommand`` payload
+  directly (already unwrapped from its envelope). The handler returns the
+  advanced ``ModelPrReviewBotState`` directly; the runtime's
+  ``_normalize_handler_result`` (omnibase_infra ``handler_wiring.py``)
+  treats any plain typed ``BaseModel`` return as ``output_events =
+  [result]`` and ``DispatchResultApplier.apply()`` publishes it to the
+  contract's declared ``publish_topics`` — mirroring the REDUCER precedent
+  ``HandlerRoutingIntent`` (``node_delegation_routing_reducer``), whose own
+  docstring documents the identical mechanism.
 """
 
 from __future__ import annotations
-
-from collections.abc import Mapping
-from typing import Any
-from uuid import uuid4
-
-from omnibase_core.models.dispatch.model_handler_output import ModelHandlerOutput
-from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 
 from omnimarket.nodes.node_pr_review_fsm_reducer.models.model_pr_review_advance_command import (
     ModelPrReviewAdvanceCommand,
@@ -42,43 +40,25 @@ HANDLER_ID = "pr-review-fsm-reducer"
 
 
 class HandlerPrReviewFsm:
-    """Pure reducer: fold one phase-advance event into the FSM state projection."""
+    """Pure reducer: fold one phase-advance event into the FSM state projection.
+
+    ``handle`` is the runtime dispatch entrypoint (handler_wiring resolves
+    handle/handle_async, never __call__).
+    """
 
     async def handle(
-        self, envelope: ModelEventEnvelope[Any]
-    ) -> ModelHandlerOutput[None]:
-        """Advance the FSM by one phase and emit the new state as a projection."""
-        command = _coerce_command(envelope.payload)
+        self, payload: ModelPrReviewAdvanceCommand
+    ) -> ModelPrReviewBotState:
+        """Advance the FSM by one phase and return the new state."""
         new_state, _event = advance(
-            command.state,
-            phase_success=command.phase_success,
-            error_message=command.error_message,
-            diff_hunks=command.diff_hunks,
-            findings=command.findings,
-            thread_states=command.thread_states,
+            payload.state,
+            phase_success=payload.phase_success,
+            error_message=payload.error_message,
+            diff_hunks=payload.diff_hunks,
+            findings=payload.findings,
+            thread_states=payload.thread_states,
         )
-        return ModelHandlerOutput.for_reducer(
-            input_envelope_id=envelope.envelope_id,
-            correlation_id=(
-                envelope.correlation_id or command.state.correlation_id or uuid4()
-            ),
-            handler_id=HANDLER_ID,
-            projections=(new_state,),
-        )
-
-
-def _coerce_command(payload: Any) -> ModelPrReviewAdvanceCommand:
-    """Coerce the dispatched payload into a ``ModelPrReviewAdvanceCommand``."""
-    if isinstance(payload, ModelPrReviewAdvanceCommand):
-        return payload
-    if isinstance(payload, Mapping):
-        return ModelPrReviewAdvanceCommand.model_validate(dict(payload))
-    if hasattr(payload, "model_dump"):
-        return ModelPrReviewAdvanceCommand.model_validate(payload.model_dump())
-    raise TypeError(
-        "pr-review FSM payload must be ModelPrReviewAdvanceCommand or a mapping; "
-        f"got {type(payload).__name__}"
-    )
+        return new_state
 
 
 __all__: list[str] = [

@@ -35,7 +35,6 @@ from uuid import uuid4
 
 import pytest
 from omnibase_core.enums.enum_node_kind import EnumNodeKind
-from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 
 from omnimarket.models.model_review_finding import (
     EnumFindingCategory,
@@ -191,24 +190,18 @@ class TestPrReviewFsmReducerGoldenChain:
         assert state.consecutive_failures == 0
 
     async def test_reducer_handle_emits_state_projection(self) -> None:
-        """The REDUCER handler folds an advance event into a state projection."""
+        """The REDUCER handler folds an advance event into a state projection.
+
+        Thin contract+handler shape (OMN-14242): ``handle`` takes the typed
+        payload directly and returns the advanced state directly — no
+        ``ModelEventEnvelope`` parameter, no ``ModelHandlerOutput`` wrapper.
+        """
         handler = HandlerPrReviewFsm()
         state = start_state(_make_request())
         command = ModelPrReviewAdvanceCommand(state=state, phase_success=True)
-        envelope: ModelEventEnvelope[ModelPrReviewAdvanceCommand] = ModelEventEnvelope(
-            payload=command,
-            correlation_id=state.correlation_id,
-            event_type="onex.evt.omnimarket.pr-review-bot-phase-advance.v1",
-        )
-        output = await handler.handle(envelope)
-        assert output.node_kind == EnumNodeKind.REDUCER
-        assert len(output.projections) == 1
-        projected = output.projections[0]
+        projected = await handler.handle(command)
         assert isinstance(projected, ModelPrReviewBotState)
         assert projected.current_phase == EnumFsmPhase.FETCH_DIFF
-        assert output.events == ()
-        assert output.intents == ()
-        assert output.result is None
 
 
 # ---------------------------------------------------------------------------
