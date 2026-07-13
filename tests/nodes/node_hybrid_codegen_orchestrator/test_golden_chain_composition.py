@@ -20,6 +20,8 @@ mis-threaded source flips the run to REJECTED (mutation-discriminating).
 from __future__ import annotations
 
 import ast
+import importlib.util
+import sys
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from uuid import uuid4
@@ -27,6 +29,7 @@ from uuid import uuid4
 from omnibase_core.event_bus.event_bus_inmemory import EventBusInmemory
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 
+from omnimarket.codegen.emission import render_loadability_test
 from omnimarket.codegen.models import (
     EnumCodegenStatus,
     ModelCodegenCompleted,
@@ -38,6 +41,8 @@ from omnimarket.codegen.models import (
     ModelContractAssemblyRequestSeam,
     ModelLlmGenerateCommand,
     ModelMypyRequestSeam,
+    ModelTestGenerateCommand,
+    ModelTestGenerateResult,
     ModelValidatorRequestSeam,
 )
 from omnimarket.nodes.node_codegen_file_writer_effect.handlers.handler_codegen_file_writer import (
@@ -60,6 +65,8 @@ _T_TYPECHECK = "onex.cmd.omnimarket.mypy-check-requested.v1"
 _T_TYPECHECK_OUTCOME = "onex.evt.omnimarket.codegen-typecheck-outcome.v1"
 _T_SERIALIZE = "onex.cmd.omnimarket.contract-serialize-requested.v1"
 _T_SERIALIZE_OUTCOME = "onex.evt.omnimarket.codegen-serialize-outcome.v1"
+_T_TEST_GENERATE = "onex.cmd.omnimarket.codegen-test-generate.v1"
+_T_TEST_GENERATED = "onex.evt.omnimarket.codegen-test-generated.v1"
 _T_FILE_WRITE = "onex.cmd.omnimarket.codegen-file-write.v1"
 _T_FILES_WRITTEN = "onex.evt.omnimarket.codegen-files-written.v1"
 _T_COMPLETED = "onex.evt.omnimarket.hybrid-codegen-completed.v1"
@@ -70,6 +77,7 @@ _ORCHESTRATOR_SUBSCRIBE = (
     _T_VALIDATION_OUTCOME,
     _T_TYPECHECK_OUTCOME,
     _T_SERIALIZE_OUTCOME,
+    _T_TEST_GENERATED,
     _T_FILES_WRITTEN,
 )
 
@@ -228,6 +236,23 @@ async def test_bus_driven_factory_produces_compliant_node(
             _T_FILES_WRITTEN,
         )
 
+    async def test_gen_on_message(message: object) -> None:
+        # The loadability-test generator hop — a factory-owned node carrying state
+        # on its command, so it renders from command.state (no reducer needed). It
+        # invokes the SAME product renderer a live node would.
+        envelope = _decode(message)
+        command = ModelTestGenerateCommand.model_validate(envelope.payload)
+        test_source = render_loadability_test(command.state.spec)
+        result = ModelTestGenerateResult(state=command.state.with_test(test_source))
+        await event_bus.publish_envelope(
+            ModelEventEnvelope(
+                payload=result,
+                correlation_id=envelope.correlation_id,
+                event_type=_T_TEST_GENERATED,
+            ),
+            _T_TEST_GENERATED,
+        )
+
     async def terminal_on_message(message: object) -> None:
         completed.append(ModelCodegenCompleted.model_validate(_decode(message).payload))
 
@@ -237,6 +262,7 @@ async def test_bus_driven_factory_produces_compliant_node(
     for topic in _ORCHESTRATOR_SUBSCRIBE:
         await _sub(topic, orchestrator_on_message, "orchestrator")
     await _sub(_T_LLM_GENERATE, llm_on_message, "llm-effect")
+    await _sub(_T_TEST_GENERATE, test_gen_on_message, "test-gen")
     await _sub(_T_FILE_WRITE, file_writer_on_message, "file-writer-effect")
     await _sub(_T_VALIDATE, harness.on_validate, "validator-double")
     await _sub(_T_TYPECHECK, harness.on_typecheck, "mypy-double")
@@ -270,6 +296,32 @@ async def test_bus_driven_factory_produces_compliant_node(
     ).read_text().strip() == _GENERATED_NODE_SOURCE.strip()
     assert (target_root / "contract.yaml").exists()
     assert (target_root / "metadata.yaml").exists()
+
+    # G4: the landed package is a LOADABLE node — importable, registered, tested.
+    init_path = target_root / "__init__.py"
+    assert init_path.exists()
+    assert "from .handler import NodeGreeterCompute" in init_path.read_text()
+    registration = target_root / ".onex-node-registration.toml"
+    assert registration.exists()
+    assert '[project.entry-points."onex.nodes"]' in registration.read_text()
+    loadability_test = target_root / "test_node_greeter_compute_loadable.py"
+    assert loadability_test.exists()
+
+    # The emitted __init__ actually imports cleanly (submodule search on the
+    # package dir so the relative `from .handler import ...` resolves).
+    module_alias = "_g4_golden_chain_loadable"
+    spec_obj = importlib.util.spec_from_file_location(
+        module_alias, init_path, submodule_search_locations=[str(target_root)]
+    )
+    assert spec_obj is not None
+    assert spec_obj.loader is not None
+    module = importlib.util.module_from_spec(spec_obj)
+    sys.modules[module_alias] = module
+    try:
+        spec_obj.loader.exec_module(module)
+        assert hasattr(module, "NodeGreeterCompute")
+    finally:
+        sys.modules.pop(module_alias, None)
 
     for unsubscribe in unsubscribers:
         await unsubscribe()

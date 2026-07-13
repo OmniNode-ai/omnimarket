@@ -32,6 +32,8 @@ from omnimarket.codegen.models import (
     ModelLlmGenerateCommand,
     ModelLlmGenerateResult,
     ModelMypyRequestSeam,
+    ModelTestGenerateCommand,
+    ModelTestGenerateResult,
     ModelValidatorRequestSeam,
 )
 from omnimarket.nodes.node_hybrid_codegen_orchestrator.handlers.handler_hybrid_codegen_orchestrator import (
@@ -58,9 +60,14 @@ def _spec() -> ModelCodegenSpec:
     )
 
 
-def _state(source: str = "", contract_yaml: str = "") -> ModelCodegenPipelineState:
+def _state(
+    source: str = "", contract_yaml: str = "", test_source: str = ""
+) -> ModelCodegenPipelineState:
     return ModelCodegenPipelineState(
-        spec=_spec(), source_text=source, contract_yaml=contract_yaml
+        spec=_spec(),
+        source_text=source,
+        contract_yaml=contract_yaml,
+        test_source=test_source,
     )
 
 
@@ -140,19 +147,42 @@ class TestPhaseRouting:
         assert isinstance(event.payload, ModelCodegenCompleted)
         assert event.payload.status is EnumCodegenStatus.REJECTED_TYPECHECK
 
-    async def test_serialize_outcome_emits_file_write_with_files(self) -> None:
+    async def test_serialize_outcome_emits_test_generate(self) -> None:
         payload = ModelCodegenSerializeOutcome(
             state=_state(source="handler-src", contract_yaml="name: x\n")
         )
         event = await _handle(
             "onex.evt.omnimarket.codegen-serialize-outcome.v1", payload
         )
+        assert event.event_type.endswith("codegen-test-generate.v1")
+        assert isinstance(event.payload, ModelTestGenerateCommand)
+        assert event.payload.state.source_text == "handler-src"
+        assert event.payload.state.contract_yaml == "name: x\n"
+
+    async def test_test_generated_emits_file_write_with_full_batch(self) -> None:
+        payload = ModelTestGenerateResult(
+            state=_state(
+                source="handler-src",
+                contract_yaml="name: x\n",
+                test_source="# loadability test\n",
+            )
+        )
+        event = await _handle("onex.evt.omnimarket.codegen-test-generated.v1", payload)
         assert event.event_type.endswith("codegen-file-write.v1")
         assert isinstance(event.payload, ModelFileWriteCommand)
         by_path = {f.relative_path: f.content for f in event.payload.files}
         assert by_path["handler.py"] == "handler-src"
         assert by_path["contract.yaml"] == "name: x\n"
         assert "metadata.yaml" in by_path
+        # The loadable-package batch adds the importability + registration files.
+        assert f"from .handler import {_spec().node_name}" in by_path["__init__.py"]
+        assert (
+            '[project.entry-points."onex.nodes"]'
+            in by_path[".onex-node-registration.toml"]
+        )
+        assert by_path["test_node_greeter_compute_loadable.py"] == (
+            "# loadability test\n"
+        )
 
     async def test_files_written_emits_completed_terminal(self) -> None:
         payload = ModelFileWriteResult(

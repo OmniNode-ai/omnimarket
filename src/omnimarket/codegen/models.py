@@ -81,6 +81,9 @@ class ModelCodegenPipelineState(BaseModel):
     contract_yaml: str = Field(
         default="", description="Serialized contract; set post-serialize."
     )
+    test_source: str = Field(
+        default="", description="Generated loadability test; set post-test-generate."
+    )
 
     def with_source(self, source_text: str) -> ModelCodegenPipelineState:
         """Return a copy with the generated source recorded."""
@@ -89,6 +92,10 @@ class ModelCodegenPipelineState(BaseModel):
     def with_contract(self, contract_yaml: str) -> ModelCodegenPipelineState:
         """Return a copy with the serialized contract recorded."""
         return self.model_copy(update={"contract_yaml": contract_yaml})
+
+    def with_test(self, test_source: str) -> ModelCodegenPipelineState:
+        """Return a copy with the generated loadability test recorded."""
+        return self.model_copy(update={"test_source": test_source})
 
 
 # ---------------------------------------------------------------------------
@@ -184,6 +191,32 @@ class ModelLlmGenerateResult(BaseModel):
     state: ModelCodegenPipelineState
 
 
+class ModelTestGenerateCommand(BaseModel):
+    """Command to the factory's loadability-test generator (carries state).
+
+    Emitted on ``codegen-test-generate.v1``. The test-generation node renders the
+    loadability test for ``state.spec`` and echoes the state with
+    ``test_source`` populated. This is a factory-owned hop (like the llm and
+    file-writer effects), NOT one of the three composed pure downstream nodes.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    state: ModelCodegenPipelineState
+
+
+class ModelTestGenerateResult(BaseModel):
+    """Test-generation output — ``state.test_source`` populated.
+
+    Emitted on ``codegen-test-generated.v1``; the orchestrator threads
+    ``state.test_source`` into the file-write batch.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    state: ModelCodegenPipelineState
+
+
 class ModelCodegenValidationOutcome(BaseModel):
     """Validator outcome enriched with the retained pipeline state (via reducer)."""
 
@@ -260,6 +293,8 @@ __all__ = [
     "ModelMypyRequestSeam",
     "ModelNodeAnalysisSeam",
     "ModelSemVerSeam",
+    "ModelTestGenerateCommand",
+    "ModelTestGenerateResult",
     "ModelValidatorExpectedSeam",
     "ModelValidatorRequestSeam",
 ]

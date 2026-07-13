@@ -49,12 +49,14 @@ event_bus:
     - onex.evt.omnimarket.codegen-validation-outcome.v1
     - onex.evt.omnimarket.codegen-typecheck-outcome.v1
     - onex.evt.omnimarket.codegen-serialize-outcome.v1
+    - onex.evt.omnimarket.codegen-test-generated.v1
     - onex.evt.omnimarket.codegen-files-written.v1
   publish_topics:
     - onex.cmd.omnimarket.codegen-llm-generate.v1
     - onex.cmd.omnimarket.generated-code-validation-requested.v1
     - onex.cmd.omnimarket.mypy-check-requested.v1
     - onex.cmd.omnimarket.contract-serialize-requested.v1
+    - onex.cmd.omnimarket.codegen-test-generate.v1
     - onex.cmd.omnimarket.codegen-file-write.v1
     - onex.evt.omnimarket.hybrid-codegen-completed.v1
 

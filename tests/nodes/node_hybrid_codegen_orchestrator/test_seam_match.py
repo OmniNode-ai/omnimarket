@@ -31,6 +31,8 @@ from omnimarket.codegen.models import (
     ModelCodegenTypecheckOutcome,
     ModelCodegenValidationOutcome,
     ModelLlmGenerateResult,
+    ModelTestGenerateCommand,
+    ModelTestGenerateResult,
 )
 from omnimarket.nodes.node_hybrid_codegen_orchestrator.handlers.handler_hybrid_codegen_orchestrator import (
     HandlerHybridCodegenOrchestrator,
@@ -167,19 +169,37 @@ class TestSeamMatch:
         # nested analysis must match the consumer's ModelNodeAnalysis shape.
         assert set(dump["analysis"]) <= {"description", "tags", "version"}
 
-    async def test_serialize_outcome_drives_file_write_not_a_downstream_seam(
+    async def test_serialize_outcome_drives_test_generate_not_a_downstream_seam(
         self,
     ) -> None:
-        # The file-write command targets tier-4's OWN effect, so it legitimately
-        # carries pipeline state — assert the file set is assembled, not a seam.
+        # The test-generate command targets tier-4's OWN loadability-test hop, so
+        # it legitimately carries pipeline state — assert the state is threaded.
         emitted = await _emit_for(
             "onex.evt.omnimarket.codegen-serialize-outcome.v1",
             ModelCodegenSerializeOutcome(state=_state(source="SRC", contract_yaml="Y")),
+        )
+        assert emitted.event_type.endswith("codegen-test-generate.v1")
+        assert isinstance(emitted.payload, ModelTestGenerateCommand)
+        assert emitted.payload.state.source_text == "SRC"
+        assert emitted.payload.state.contract_yaml == "Y"
+
+    async def test_test_generated_drives_file_write_not_a_downstream_seam(
+        self,
+    ) -> None:
+        # The file-write command targets tier-4's OWN effect, so it legitimately
+        # carries pipeline state — assert the loadable-package set is assembled.
+        emitted = await _emit_for(
+            "onex.evt.omnimarket.codegen-test-generated.v1",
+            ModelTestGenerateResult(
+                state=_state(source="SRC", contract_yaml="Y").with_test("T")
+            ),
         )
         assert emitted.event_type.endswith("codegen-file-write.v1")
         by_path = {f.relative_path: f.content for f in emitted.payload.files}
         assert by_path["handler.py"] == "SRC"
         assert by_path["contract.yaml"] == "Y"
+        assert "__init__.py" in by_path
+        assert ".onex-node-registration.toml" in by_path
 
 
 @pytest.mark.unit

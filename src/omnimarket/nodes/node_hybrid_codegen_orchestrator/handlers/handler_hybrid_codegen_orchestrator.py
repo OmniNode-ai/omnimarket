@@ -21,9 +21,17 @@ Flow (event-driven, no in-process loop):
      ``mypy-check-requested.v1``; invalid -> terminal (REJECTED_VALIDATION).
   4. ``codegen-typecheck-outcome``: clean -> emit ``ModelContractAssemblyRequestSeam``
      on ``contract-serialize-requested.v1``; errors -> terminal (REJECTED_TYPECHECK).
-  5. ``codegen-serialize-outcome`` -> emit the file-write command (-> the
-     file-writer EFFECT, owned here).
-  6. ``codegen-files-written`` -> terminal ``hybrid-codegen-completed`` (COMPLETED).
+  5. ``codegen-serialize-outcome`` -> emit ``ModelTestGenerateCommand`` on
+     ``codegen-test-generate.v1`` (-> the loadability-test generator, a
+     factory-owned hop like the llm + file-writer effects).
+  6. ``codegen-test-generated`` -> emit the file-write command with the full
+     loadable-package batch (-> the file-writer EFFECT, owned here).
+  7. ``codegen-files-written`` -> terminal ``hybrid-codegen-completed`` (COMPLETED).
+
+The step-6 batch makes the output a LOADABLE node: beyond ``handler.py`` /
+``contract.yaml`` / ``metadata.yaml`` it carries ``__init__.py`` (re-exports the
+handler class), a package-internal ``.onex-node-registration.toml`` ``onex.nodes``
+fragment, and the generated loadability test.
 
 The seam commands (steps 2-4) mirror each downstream node's subscribe payload
 field-for-field and carry NO pipeline state (the pure consumers forbid extra
@@ -46,6 +54,12 @@ from omnibase_core.models.dispatch.model_handler_output import ModelHandlerOutpu
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from pydantic import BaseModel
 
+from omnimarket.codegen.emission import (
+    loadability_test_relative_path,
+    module_stem,
+    render_init_py,
+    render_registration_toml,
+)
 from omnimarket.codegen.models import (
     EnumCodegenStatus,
     ModelCodegenCompleted,
@@ -62,6 +76,8 @@ from omnimarket.codegen.models import (
     ModelLlmGenerateResult,
     ModelMypyRequestSeam,
     ModelNodeAnalysisSeam,
+    ModelTestGenerateCommand,
+    ModelTestGenerateResult,
     ModelValidatorExpectedSeam,
     ModelValidatorRequestSeam,
 )
@@ -88,6 +104,7 @@ TOPIC_LLM_GENERATE = _topic_with_suffix("codegen-llm-generate.v1")
 TOPIC_VALIDATE = _topic_with_suffix("generated-code-validation-requested.v1")
 TOPIC_TYPECHECK = _topic_with_suffix("mypy-check-requested.v1")
 TOPIC_SERIALIZE = _topic_with_suffix("contract-serialize-requested.v1")
+TOPIC_TEST_GENERATE = _topic_with_suffix("codegen-test-generate.v1")
 TOPIC_FILE_WRITE = _topic_with_suffix("codegen-file-write.v1")
 TOPIC_COMPLETED = _topic_with_suffix("hybrid-codegen-completed.v1")
 
@@ -101,19 +118,9 @@ def _coerce[T: BaseModel](payload: Any, model_cls: type[T]) -> T:
     return model_cls.model_validate(payload)
 
 
-def _module_stem(node_name: str) -> str:
-    """Convert a PascalCase node class name to a snake_case module stem."""
-    chars: list[str] = []
-    for index, char in enumerate(node_name):
-        if char.isupper() and index > 0:
-            chars.append("_")
-        chars.append(char.lower())
-    return "".join(chars)
-
-
 def _render_metadata_yaml(spec: ModelCodegenSpec) -> str:
     """Render a minimal, deterministic metadata.yaml for the generated node."""
-    stem = _module_stem(spec.node_name)
+    stem = module_stem(spec.node_name)
     description = spec.description or f"{spec.node_name} node"
     return (
         f"name: {stem}\n"
@@ -126,12 +133,29 @@ def _render_metadata_yaml(spec: ModelCodegenSpec) -> str:
 def _generated_files(
     state: ModelCodegenPipelineState,
 ) -> tuple[ModelGeneratedFile, ...]:
-    """Assemble the file set for the generated node from the pipeline state."""
+    """Assemble the file set for the generated node — a LOADABLE package.
+
+    Beyond the three source artifacts (handler / contract / metadata) the batch
+    also carries the files that make the output importable, registerable, and
+    tested: ``__init__.py`` (re-exports the handler class), the package-internal
+    ``.onex-node-registration.toml`` ``onex.nodes`` fragment, and the loadability
+    test threaded in from the test-generation hop (``state.test_source``).
+    """
+    spec = state.spec
     return (
         ModelGeneratedFile(relative_path="handler.py", content=state.source_text),
         ModelGeneratedFile(relative_path="contract.yaml", content=state.contract_yaml),
         ModelGeneratedFile(
-            relative_path="metadata.yaml", content=_render_metadata_yaml(state.spec)
+            relative_path="metadata.yaml", content=_render_metadata_yaml(spec)
+        ),
+        ModelGeneratedFile(relative_path="__init__.py", content=render_init_py(spec)),
+        ModelGeneratedFile(
+            relative_path=".onex-node-registration.toml",
+            content=render_registration_toml(spec),
+        ),
+        ModelGeneratedFile(
+            relative_path=loadability_test_relative_path(spec),
+            content=state.test_source,
         ),
     )
 
@@ -153,6 +177,8 @@ class HandlerHybridCodegenOrchestrator:
             events = self._on_typecheck_outcome(envelope, correlation_id)
         elif event_type.endswith("codegen-serialize-outcome.v1"):
             events = self._on_serialize_outcome(envelope, correlation_id)
+        elif event_type.endswith("codegen-test-generated.v1"):
+            events = self._on_test_generated(envelope, correlation_id)
         elif event_type.endswith("codegen-files-written.v1"):
             events = self._on_files_written(envelope, correlation_id)
         else:
@@ -236,10 +262,19 @@ class HandlerHybridCodegenOrchestrator:
         self, envelope: ModelEventEnvelope[Any], correlation_id: UUID
     ) -> list[ModelEventEnvelope[Any]]:
         outcome = _coerce(envelope.payload, ModelCodegenSerializeOutcome)
+        # The contract is serialized; request the loadability test before writing
+        # so the generated test lands in the same file-write batch.
+        command = ModelTestGenerateCommand(state=outcome.state)
+        return self._emit(command, correlation_id, TOPIC_TEST_GENERATE)
+
+    def _on_test_generated(
+        self, envelope: ModelEventEnvelope[Any], correlation_id: UUID
+    ) -> list[ModelEventEnvelope[Any]]:
+        result = _coerce(envelope.payload, ModelTestGenerateResult)
         command = ModelFileWriteCommand(
-            state=outcome.state,
-            target_root=outcome.state.spec.target_root,
-            files=_generated_files(outcome.state),
+            state=result.state,
+            target_root=result.state.spec.target_root,
+            files=_generated_files(result.state),
         )
         return self._emit(command, correlation_id, TOPIC_FILE_WRITE)
 
