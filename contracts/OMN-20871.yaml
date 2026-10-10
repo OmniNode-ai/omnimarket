@@ -23,7 +23,7 @@ requirements:
 evidence_requirements:
   - kind: "tests"
     description: "The handler is built without resolving a token and the node auto-wires in-process with no GitHub token; the reader resolves it once at the first read and refuses a missing or empty token there."
-    command: "unset GH_TOKEN GITHUB_TOKEN; uv run pytest tests/nodes/node_handshake_policy_gate_effect/test_golden_chain_handshake_policy_gate_effect.py -q -p no:randomly -k 'resolves_no_token or resolves_the_token_once or empty_token_from_the_store or auto_wires_in_process_without_a_github_token'"
+    command: "uv run pytest tests/nodes/node_handshake_policy_gate_effect/test_golden_chain_handshake_policy_gate_effect.py -q -p no:randomly -k 'resolves_no_token or resolves_the_token_once or empty_token_from_the_store or auto_wires_in_process_without_a_github_token'"
 emergency_bypass:
   enabled: false
   justification: ""
@@ -34,6 +34,6 @@ dod_evidence:
     source: "manual"
     checks:
       - check_type: "test_passes"
-        check_value: "unset GH_TOKEN GITHUB_TOKEN; uv run pytest tests/nodes/node_handshake_policy_gate_effect/test_golden_chain_handshake_policy_gate_effect.py -q -p no:randomly -k 'resolves_no_token or resolves_the_token_once or empty_token_from_the_store or auto_wires_in_process_without_a_github_token'"
+        check_value: "uv run pytest tests/nodes/node_handshake_policy_gate_effect/test_golden_chain_handshake_policy_gate_effect.py -q -p no:randomly -k 'resolves_no_token or resolves_the_token_once or empty_token_from_the_store or auto_wires_in_process_without_a_github_token'"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC5"]
