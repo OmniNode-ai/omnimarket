@@ -1,0 +1,117 @@
+---
+schema_version: 1.0.0
+ticket_id: OMN-21408
+title: Landing placement reads configured host rows through an effect node
+summary: Move placement into a canonical node with frozen transport models and overlay configuration. Plugin caller
+  repoints ship separately from omniclaude. The strict line audit remains unmet because the mandatory lint gate
+  rewrites the source test layout and compound assertions. This contract keeps that evidence check failing until
+  the slice adaptation rules are resolved.
+is_seam_ticket: false
+interface_change: true
+interfaces_touched:
+- public_api
+requirements:
+- id: req-omn21408-ac1
+  statement: 'AC1: the whole-file hygiene gate over the moved files and tests exits 0 and git grep -n -F OMNI_HOME
+    over them prints nothing -- falsifier: the gate exits 1 or 2, or the grep prints a line'
+  acceptance:
+  - id: AC1
+    statement: 'AC1: the whole-file hygiene gate over the moved files and tests exits 0 and git grep -n -F OMNI_HOME
+      over them prints nothing -- falsifier: the gate exits 1 or 2, or the grep prints a line'
+- id: req-omn21408-ac2
+  statement: 'AC2: the reverse-substitution diff of every moved test file contains only the enumerated wiring, assertion
+    and loader lines -- falsifier: any other added or changed line'
+  acceptance:
+  - id: AC2
+    statement: 'AC2: the reverse-substitution diff of every moved test file contains only the enumerated wiring,
+      assertion and loader lines -- falsifier: any other added or changed line'
+- id: req-omn21408-ac3
+  statement: 'AC3: with the overlay root empty and ONEX_LAB_RUN_HOSTS, LANDING_POOL_HOSTS and ONEX_REGISTRY_ROOT
+    unset a pool read exits 75 naming lab_hosts.hosts, and with LANDING_POOL_HOSTS=[] it runs local-only -- falsifier:
+    uv run pytest tests -q -k landing_placement_unconfigured fails'
+  acceptance:
+  - id: AC3
+    statement: 'AC3: with the overlay root empty and ONEX_LAB_RUN_HOSTS, LANDING_POOL_HOSTS and ONEX_REGISTRY_ROOT
+      unset a pool read exits 75 naming lab_hosts.hosts, and with LANDING_POOL_HOSTS=[] it runs local-only -- falsifier:
+      uv run pytest tests -q -k landing_placement_unconfigured fails'
+- id: req-omn21408-ac4
+  statement: 'AC4: one live pool read returns the same host names, engines, caps, slot counts and verdict strings
+    as the pre-slice plugin copy on the same minute -- falsifier: a difference in any field other than load, free
+    memory, temperature, ping loss and timestamps'
+  acceptance:
+  - id: AC4
+    statement: 'AC4: one live pool read returns the same host names, engines, caps, slot counts and verdict strings
+      as the pre-slice plugin copy on the same minute -- falsifier: a difference in any field other than load, free
+      memory, temperature, ping loss and timestamps'
+evidence_requirements:
+- kind: tests
+  description: Placement replays, refusal and overlay precedence tests.
+  command: uv run pytest tests/nodes/node_landing_placement_effect -q -n 0 --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn21408-ac1-hygiene
+  description: The required whole-file hygiene gate scans the explicit moved-file list. The focused guard also refuses
+    the retired registry variable in every moved Python file and neutral source baseline.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_landing_placement_effect/test_overlay_boundary.py::test_moved_files_have_no_retired_registry_variable
+      -q -n 0 --no-cov
+    cwd: .
+- id: dod-omn21408-ac2-strict-line-audit
+  description: 'Strict line audit after literal substitution and the enumerated fixture/loader adaptations. Known
+    failing evidence: mandatory lint formatting and assertion rewrites introduce further diffs. No bypass or suppression
+    is used.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: command
+    check_value: uv run python tests/nodes/node_landing_placement_effect/migration_audit.py --strict
+    cwd: .
+- id: dod-omn21408-ac3-unconfigured
+  description: The installed module refuses an empty overlay with exit 75 naming the hosts key and honors the explicit
+    empty-pool switch without reading other keys.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_landing_placement_effect/test_landing_placement_unconfigured.py
+      -q -n 0 --no-cov
+    cwd: .
+- id: dod-omn21408-ac4-pool-parity
+  description: A live comparison started both readers at 2026-10-26T17:59:22 UTC and compared four hosts. Host,
+    engine, cap, slot and refusal fields matched, but the complete verdict description lost the Claude pool status
+    in the new probe. AC4 is unmet. The redacted receipt preserves this failure; the raw readback remains in the
+    lane context. Remote registry-root rendering needs correction before landing.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: command
+    check_value: 'uv run python -c ''import json; from pathlib import Path; r=json.loads(Path("tests/nodes/node_landing_placement_effect/source_test_fixtures/live_comparison.json").read_text());
+      assert r["host_engine_cap_slot_fields_match"] and r["verdict_strings_match"], r["mismatch_fields"]'' '
+    cwd: .
+- id: dod-omn21408-deploy-package
+  description: Hosted installed-package deployment smoke, outside the checkout. It requires the registered entry
+    point, the retryable named refusal and the explicit local-only switch. No lab endpoint or private overlay is
+    needed. It proves package exposure, not host activation.
+  source: manual
+  checks:
+  - check_type: command
+    check_value: "uv run --locked python -c '\nimport os, subprocess, sys\nfrom tempfile import TemporaryDirectory\n\
+      from importlib.metadata import entry_points\nassert any(e.name == \"node_landing_placement_effect\" for e\
+      \ in entry_points(group=\"onex.nodes\"))\nwith TemporaryDirectory() as root:\n    env = dict(os.environ)\n\
+      \    for key in (\"ONEX_LAB_RUN_HOSTS\", \"LANDING_POOL_HOSTS\", \"ONEX_REGISTRY_ROOT\"):\n        env.pop(key,\
+      \ None)\n    env[\"ONEX_SKILL_OVERLAY_ROOTS\"] = root\n    command = [sys.executable, \"-m\", \"omnimarket.nodes.node_landing_placement_effect\"\
+      , \"--pool\"]\n    absent = subprocess.run(command, env=env, cwd=root, capture_output=True, text=True)\n \
+      \   assert absent.returncode == 75 and \"lab_hosts.hosts\" in absent.stderr, absent\n    env[\"LANDING_POOL_HOSTS\"\
+      ] = \"[]\"\n    local = subprocess.run(command, env=env, cwd=root, capture_output=True, text=True)\n    assert\
+      \ local.returncode == 0 and local.stdout.strip() == \"[]\", local\n' "
+    cwd: .

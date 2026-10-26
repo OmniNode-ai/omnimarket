@@ -5,6 +5,11 @@
 from __future__ import annotations
 
 from .handlers import HandlerCodexSandboxProbe
+from .models import ModelCodexSandboxProbeRequest
 from .node import NodeCodexSandboxProbeCompute
 
-__all__ = ["HandlerCodexSandboxProbe", "NodeCodexSandboxProbeCompute"]
+__all__ = [
+    "HandlerCodexSandboxProbe",
+    "ModelCodexSandboxProbeRequest",
+    "NodeCodexSandboxProbeCompute",
+]

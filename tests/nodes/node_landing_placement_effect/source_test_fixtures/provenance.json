@@ -1,0 +1,11 @@
+{
+  "source_revision": "ed748373569ebae177d287d7e4b89f3baa57faab",
+  "baselines": {
+    "test_landing_placement.py.txt": "9012be033ced40582c65174211570716b1f4fed85fbd43916a3d713a088d9767",
+    "test_landing_placement_load_bar.py.txt": "2a4271d9ee9fc7cbbc44e341cc92cf8beb397fb5b5c8ad9f6d0afa6c27600919",
+    "test_landing_placement_reserve.py.txt": "363e7cd4115917a5b04924b072536f393753214b95ab55658812f677e8d3fc6b",
+    "test_landing_placement_burst.py.txt": "05a861c600d06e312cff1e35a97c0e51fbc36bf12c4a6ad5b95beca387ebe8ec",
+    "test_landing_placement_mac_memory_bar.py.txt": "ceab4dfb2ecdca907a65a24b848108ce60a5b0f067f246a6924af946aa6f255a",
+    "test_landing_placement_mac_cpu_idle.py.txt": "7e548bb900b526f092eff4c6c039251947048f02e49d8ffc42fafa2798cd39b8"
+  }
+}

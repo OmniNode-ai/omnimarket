@@ -1,0 +1,15 @@
+{
+  "source_revision": "ed748373569ebae177d287d7e4b89f3baa57faab",
+  "started_utc": "2026-10-26T17:59:22Z",
+  "host_count": 4,
+  "readable_hosts": 1,
+  "matching_transport_refusals": 3,
+  "host_engine_cap_slot_fields_match": true,
+  "verdict_strings_match": false,
+  "mismatch_fields": [
+    "claude_pool_status",
+    "swap_input_rate"
+  ],
+  "status": "unmet",
+  "note": "The raw readback remains in the lane context. The rendered remote root list currently pins the launching root; remote-local expansion and configured fallback candidates need review."
+}

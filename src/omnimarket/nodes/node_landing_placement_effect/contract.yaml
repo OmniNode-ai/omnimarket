@@ -1,0 +1,50 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_landing_placement_effect
+lifecycle: experimental
+node_type: EFFECT_GENERIC
+runtime_profiles: []
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_version: 1.0.0
+description: Read pool hosts and probe admission using deployment overlays.
+input_model:
+  name: ModelLandingPlacementRequest
+  module: omnimarket.nodes.node_landing_placement_effect.models.model_landing_placement
+output_model:
+  name: ModelLandingPlacementResult
+  module: omnimarket.nodes.node_landing_placement_effect.models.model_landing_placement
+handler:
+  module: omnimarket.nodes.node_landing_placement_effect.handlers.handler_landing_placement
+  class: HandlerLandingPlacement
+  input_model: omnimarket.nodes.node_landing_placement_effect.models.model_landing_placement.ModelLandingPlacementRequest
+  output_model: omnimarket.nodes.node_landing_placement_effect.models.model_landing_placement.ModelLandingPlacementResult
+runtime_dispatch:
+  external_trigger: Direct Python invocation by the host placement caller with supplied
+    runtime ports.
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles: []
+  idempotent: false
+  timeout_ms: 120000
+replay:
+  requires_validator_version: true
+  timestamp_authority: ingest_sequence
+  deterministic: false
+metadata:
+  author: OmniNode Team
+  description: Read pool hosts and probe admission using deployment overlays.
+  tags:
+  - effect
+  - placement
+  transport_type: local
+  related_tickets:
+  - OMN-21408
+handler_routing:
+  default_handler: omnimarket.nodes.node_landing_placement_effect.handlers.handler_landing_placement:HandlerLandingPlacement
+event_bus:
+  subscribe_topics: []
+  publish_topics: []

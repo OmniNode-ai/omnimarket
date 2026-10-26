@@ -26,6 +26,9 @@ from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_delegatio
     HandlerDelegationModelCall,
     HandlerDelegationTarget,
 )
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_harness_login_probe import (
+    claude_login_probe_script,
+)
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_lab_job_delegation import (
     HandlerLabJobDelegation,
 )
@@ -60,6 +63,7 @@ __all__ = [
     "ModelLlmDelegationCallRequest",
     "ModelLlmDelegationCallResult",
     "NodeLlmDelegationCallEffect",
+    "claude_login_probe_script",
     "cloud_start_script",
     "current_call_observer",
 ]
