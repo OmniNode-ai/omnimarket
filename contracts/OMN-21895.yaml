@@ -20,6 +20,11 @@ requirements:
     statement: 'AC4: three new dev tags roll into one move and a second run in the same night updates the open PR in place -- falsifier: uv run pytest tests/nodes/node_dev_tag_pin_mover_compute/test_pin_train_omn21895.py -q -k one_pr_per_night'
   - id: AC5
     statement: 'AC5: no required context, ratchet baseline, allowlist or gate condition is widened or removed: the new workflow mints no pull_request context and the changed file list holds none -- falsifier: uv run pytest tests/nodes/node_dev_tag_pin_mover_compute/test_pin_train_omn21895.py -q -k gates_unchanged'
+- id: req-omn21895-memory-pin-floor
+  statement: The omninode-memory pin the nightly sibling-pin train moves never goes backwards, and uv.lock names the tag pyproject.toml pins.
+  acceptance:
+  - id: AC7
+    statement: 'AC7: the omninode-memory dev tag in pyproject.toml is no older than dev-20261103064302-5a663eea25f3 and uv.lock names that tag -- falsifier: uv run pytest tests/ci/test_memory_pin_floor_omn21895.py -q --no-cov fails at the merge base'
 evidence_requirements:
 - kind: tests
   description: The cited tests pass at the PR head.
@@ -89,3 +94,5 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/ci/test_memory_pin_floor_omn21895.py -q --no-cov
     cwd: ${OMNI_HOME}/omnimarket
+  binds_ac:
+  - AC7
