@@ -359,6 +359,8 @@ node_remote_lane_handoff_compute = "omnimarket.nodes.node_remote_lane_handoff_co
 node_remote_lane_compute = "omnimarket.nodes.node_remote_lane_compute"
 node_remote_lane_effect = "omnimarket.nodes.node_remote_lane_effect"
 node_remote_lane_stop_effect = "omnimarket.nodes.node_remote_lane_stop_effect"
+node_remote_lane_start_effect = "omnimarket.nodes.node_remote_lane_start_effect"
+node_remote_lane_start_orchestrator = "omnimarket.nodes.node_remote_lane_start_orchestrator"
 node_standalone_service_redeploy_effect = "omnimarket.nodes.node_standalone_service_redeploy_effect"
 node_dev_cause_lane_receiver_effect = "omnimarket.nodes.node_dev_cause_lane_receiver_effect"
 node_merge_sweep_plan_compute = "omnimarket.nodes.node_merge_sweep_plan_compute"
@@ -1822,6 +1824,7 @@ markers = [
     "integration: Integration tests that test multiple components together",
     "slow: Tests that take a long time to run (>1s)",
     "kafka: marks tests requiring a running Kafka broker",
+    "floor_fill_parity: floor-fill nodes decide the same on the in-memory bus and on a Redpanda bus (FLOOR_FILL_PARITY_BOOTSTRAP)",
     "e2e: End-to-end probe tests against a live lane (requires OMN_ALLOW_LIVE_E2E_PROBE=true)",
     "live_model: Tests that call live local LLM endpoints (requires OMN_ALLOW_LIVE_LADDER=1)",
     "local_chain: OMN-18698 golden+error chain pairs for the local-path MVP rows",

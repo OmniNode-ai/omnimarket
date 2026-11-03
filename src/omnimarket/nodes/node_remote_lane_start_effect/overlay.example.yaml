@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# Copy to <root>/remote_lane_start/overlay.yaml and set ONEX_SKILL_OVERLAY_ROOTS to that root.
+# Synthetic values only; supply your deployment's facts. Every key is required: a key no
+# overlay supplies refuses naming it (remote_lane_start.<key>). The orchestrator reads the
+# same document for its own keys (see node_remote_lane_start_orchestrator/overlay.example.yaml).
+ssh_argv: [ssh, -o, BatchMode=yes, "{target}", "{command}"]
+local_argv: [sh, -c]
+detach_argv: [setsid]
+home_candidates: ["{home}/registry", "{home}/work/registry"]
+engine_argv: [claude, -p, --model, "{model}", --add-dir, "{workdir}", "{brief_path}"]
+run_dir: "/var/tmp/lane-runs/{run_id}"
+start_timeout_seconds: 30
+prepare_timeout_seconds: 300
+stop_grace_seconds: 20
+receipt_dir: /var/tmp/lane-receipts

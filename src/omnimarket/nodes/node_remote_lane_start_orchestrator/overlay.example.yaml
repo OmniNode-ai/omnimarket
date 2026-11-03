@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# Copy to <root>/remote_lane_start/overlay.yaml (merged with the start effect's keys, see
+# node_remote_lane_start_effect/overlay.example.yaml) and set ONEX_SKILL_OVERLAY_ROOTS to that
+# root. Synthetic values only. Every key is required: a key no overlay supplies refuses naming
+# it (remote_lane_start.<key>). The ledger path has no default.
+ledger_path: /var/tmp/example-ledger/ROLLING_WORK_LEDGER.md
+ledger_command: [example-ledger-writer, --ledger, /var/tmp/example-ledger/ROLLING_WORK_LEDGER.md, --append]
+outbox_dir: /var/tmp/example-ledger/outbox
+pool_snapshot_path: /var/tmp/lane-placement/pool.json
+supported_engines: [claude_sonnet, claude_opus]
+supported_placements: [lab]
+poll_interval_seconds: 5
+writer_principal: example-lane-principal
+requesting_host: example-host
+claim_actor: "node:remote-lane-start"
+claim_displaces: a lane on the busy launching host
+claim_est_hours: 1
+# The leader's exit code per status. no-host 75, claim-refused and already-claimed 70,
+# start-unresolved 1, stopped and stop-refused 143 are the contract; the rest follow the runner.
+exit_codes:
+  done: 0
+  lane-error: 1
+  unsupported-shape: 2
+  no-host: 75
+  repo-unresolved: 70
+  claim-refused: 70
+  already-claimed: 70
+  setup-failed: 70
+  start-failed: 70
+  start-unresolved: 1
+  stopped: 143
+  stop-refused: 143

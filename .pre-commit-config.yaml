@@ -104,6 +104,47 @@ repos:
       - id: exposed-identifier-gate
         require_serial: true
         args: [--mode, blocking, --denylist, scripts/validation/exposed_identifiers_denylist.json]
+  # OMN-22198: the node gate G-NODE of the stopped-line fill plan, point 2. The five omnibase_core
+  # validators judge the directories of the nodes that plan creates (the globs below), so every
+  # later node of the plan inherits them. The rule code is omnibase_core's, run from the project
+  # environment (the installed omnibase-core carries all five); no baseline entry is added.
+  - repo: local
+    hooks:
+      - id: gnode-contracts-and-di
+        name: G-NODE validator_contracts_and_di on the stopped-line fill nodes
+        entry: env -u PYTHONPATH uv run --frozen python -m omnibase_core.nodes.node_validation_report_write_effect.runtime_validator_run omnibase_core.validation.validator_contracts_and_di:ValidatorContractsAndDi
+        language: system
+        files: &gnode_files '^src/omnimarket/nodes/(node_floor_fill_|node_floor_task_ticket_|node_lane_process_effect|node_remote_lane_start_)[^/]*/(?!tests/).*(\.py|contract\.yaml)$'
+        require_serial: true
+        stages: [pre-commit]
+      - id: gnode-handler-di
+        name: G-NODE validator_handler_di on the stopped-line fill nodes
+        entry: env -u PYTHONPATH uv run --frozen python -m omnibase_core.nodes.node_validation_report_write_effect.runtime_validator_run omnibase_core.validation.validator_handler_di:ValidatorHandlerDi
+        language: system
+        files: '^src/omnimarket/nodes/(node_floor_fill_|node_floor_task_ticket_|node_lane_process_effect|node_remote_lane_start_)[^/]*/(?!tests/).*\.py$'
+        require_serial: true
+        stages: [pre-commit]
+      - id: gnode-handler-shape
+        name: G-NODE validator_handler_shape on the stopped-line fill nodes
+        entry: env -u PYTHONPATH uv run --frozen python -m omnibase_core.nodes.node_validation_report_write_effect.runtime_validator_run omnibase_core.validation.validator_handler_shape:ValidatorHandlerShape
+        language: system
+        files: '^src/omnimarket/nodes/(node_floor_fill_|node_floor_task_ticket_|node_lane_process_effect|node_remote_lane_start_)[^/]*/(?!tests/).*\.py$'
+        require_serial: true
+        stages: [pre-commit]
+      - id: gnode-no-io-outside-effects
+        name: G-NODE validator_no_io_outside_effects on the stopped-line fill nodes
+        entry: env -u PYTHONPATH uv run --frozen python -m omnibase_core.nodes.node_validation_report_write_effect.runtime_validator_run omnibase_core.validation.validator_no_io_outside_effects:ValidatorNoIoOutsideEffects
+        language: system
+        files: *gnode_files
+        require_serial: true
+        stages: [pre-commit]
+      - id: gnode-binding-conformance
+        name: G-NODE validator_binding_conformance on the stopped-line fill nodes
+        entry: env -u PYTHONPATH uv run --frozen python -m omnibase_core.validation.validator_binding_conformance
+        language: system
+        files: '^src/omnimarket/nodes/(node_floor_fill_|node_floor_task_ticket_|node_lane_process_effect|node_remote_lane_start_)[^/]*/(handlers/[^/]+|(.*/)?handler_[^/]+)\.py$'
+        require_serial: true
+        stages: [pre-commit]
   # OMN-19998: public-repository runner placement (RULING 2026-10-16T07:07:09Z,
   # "Ci runners should be for private repos only"). CI twin job
   # public-runner-placement in .github/workflows/ci.yml; keep this rev equal to

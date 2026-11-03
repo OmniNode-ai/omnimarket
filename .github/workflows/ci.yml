@@ -386,6 +386,10 @@ jobs:
         run: uv run ruff format --check src/ tests/ benchmarks/
       - name: Delegation target and lab-job seam gate
         run: uv run --frozen pytest tests/unit/nodes/node_llm_delegation_call_effect/test_delegation_targets.py -q --no-cov
+      # OMN-22198: the lane start nodes' own tests live in their node directories, outside
+      # the default testpaths. SYNC with the gnode-* pre-commit hooks (same node globs).
+      - name: Remote lane start nodes
+        run: uv run --frozen pytest src/omnimarket/nodes/node_remote_lane_start_orchestrator src/omnimarket/nodes/node_remote_lane_start_effect -q --no-cov -m "not kafka"
       # OMN-20865: SYNC with the landing-decision-scenarios pre-commit hook.
       - name: Landing decision scenarios
         run: uv run --frozen pytest tests/unit/nodes/node_pr_landing_decision_compute/test_landing_decision_scenarios.py -q --no-cov

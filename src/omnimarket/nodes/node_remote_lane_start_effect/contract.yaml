@@ -1,0 +1,81 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Remote Lane Start Effect (OMN-22198)
+#
+# The host-facing half of the lane runner's lab start path: prepare the lane's worktree at a
+# sha, start the engine detached in a session of its own, read the engine's exit and log tail,
+# stop it, and write the lane's receipt. Every host call goes through the injected
+# ProtocolLaneHostTransport (omnibase_spi); every limit, argv and directory is a
+# remote_lane_start.* overlay key and a key no overlay supplies refuses naming it.
+#
+# WHO HOSTS THIS NODE. The lane's leader process (node_remote_lane_start_orchestrator runs it
+# in process). Shared runtimes must NOT attach it, so the contract declares runtime_dispatch
+# and NO event_bus block, as node_remote_lane_stop_effect does.
+name: "node_remote_lane_start_effect"
+lifecycle: experimental
+node_type: "EFFECT_GENERIC"
+runtime_profiles: [effects]
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version: "0.1.0"
+description: >
+  One action on a lane's host per request: prepare_worktree, start_engine, read_engine_exit,
+  stop_engine, read_log_tail, or write_receipt. A start that does not settle within
+  remote_lane_start.start_timeout_seconds is the typed outcome unresolved, never a guess.
+  Failures are typed results. Never edits or calls a script.
+input_model:
+  name: "ModelRemoteLaneStartRequest"
+  module: "omnimarket.nodes.node_remote_lane_start_effect.models.model_remote_lane_start_effect"
+  description: "The action, the host, the lane and run, and the action's own fields."
+output_model:
+  name: "ModelRemoteLaneStartResult"
+  module: "omnimarket.nodes.node_remote_lane_start_effect.models.model_remote_lane_start_effect"
+  description: "ok, failed, unresolved or refused, with the action's answer."
+handler:
+  module: "omnimarket.nodes.node_remote_lane_start_effect.handlers.handler_remote_lane_start"
+  class: "HandlerRemoteLaneStart"
+  input_model: "omnimarket.nodes.node_remote_lane_start_effect.models.model_remote_lane_start_effect.ModelRemoteLaneStartRequest"
+handler_routing:
+  routing_strategy: "operation_match"
+  default_handler: "omnimarket.nodes.node_remote_lane_start_effect.handlers.handler_remote_lane_start:HandlerRemoteLaneStart"
+  handlers:
+    - operation: "act_on_remote_lane_host"
+      handler:
+        name: "HandlerRemoteLaneStart"
+        module: "omnimarket.nodes.node_remote_lane_start_effect.handlers.handler_remote_lane_start"
+      input_model: "omnimarket.nodes.node_remote_lane_start_effect.models.model_remote_lane_start_effect.ModelRemoteLaneStartRequest"
+      output_model: "omnimarket.nodes.node_remote_lane_start_effect.models.model_remote_lane_start_effect.ModelRemoteLaneStartResult"
+protocol_dependencies:
+  - name: "ProtocolLaneHostTransport"
+    module: "omnibase_spi.protocols.lane.protocol_lane_host_transport"
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  idempotent: false
+  timeout_ms: 600000
+runtime_dispatch:
+  command_topic: "onex.cmd.omnimarket.remote-lane-start-action-requested.v1"
+  terminal_events:
+    success: "onex.evt.omnimarket.remote-lane-start-action-completed.v1"
+    failure: "onex.evt.omnimarket.remote-lane-start-action-failed.v1"
+published_events:
+  - event_type: ModelRemoteLaneStartResult
+    topic: onex.evt.omnimarket.remote-lane-start-action-completed.v1
+    description: "The typed outcome of one action, answered whatever happened."
+externally_consumed_topics:
+  - onex.evt.omnimarket.remote-lane-start-action-completed.v1
+  - onex.evt.omnimarket.remote-lane-start-action-failed.v1
+metadata:
+  transport_type: kafka
+  ticket: OMN-22198
+  description: "Remote-lane I/O: the host side of a lane's start"
+  author: "OmniNode Team"
+  tags:
+    - "effect"
+    - "lab"
+    - "remote-lane"
+    - "OMN-22198"
+  related_tickets:
+    - "OMN-22198"
