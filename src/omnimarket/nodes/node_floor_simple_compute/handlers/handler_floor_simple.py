@@ -500,6 +500,7 @@ class HandlerFloorSimple:
                 r, n, definition.reading_max_age_s, lab
             )
             state, why, lab_cause = self._with_lab_sources(r, n, lab, state, why)
+            state, why = self._with_joins(r, n, state, why)
             started = rc is not None and rc.started
             unread_go = go is None and not admitted
             # The reading as the writer wrote it; the strip draws it only when the piece counts. A piece the go does not
@@ -636,6 +637,7 @@ class HandlerFloorSimple:
                 r, n, definition.reading_max_age_s, lab
             )
             state, _why, _cause = cls._with_lab_sources(r, n, lab, state, why)
+            state, _why = cls._with_joins(r, n, state, _why)
             if state == "WORKING":
                 out.add(n)
         return frozenset(out)
@@ -709,6 +711,27 @@ class HandlerFloorSimple:
         elif state == "UNKNOWN" and not unread:
             state = "NOT WORKING"
         return state, merged, f"lab:{failing[0].id}"
+
+    @staticmethod
+    def _with_joins(
+        r: ModelFloorSimpleInput, piece: int, state: str | None, why: str
+    ) -> tuple[str | None, str]:
+        """Invalidate the reading of a piece whose listed join reads broken (OMN-22973).
+
+        A broken join is one the receipt fold names as broken: the from piece failed and the to piece started anyway, or
+        answered nothing in time. The piece's own reading, however fresh, then no longer stands: it reads NOT WORKING and
+        names the join. A join that is merely not run, golden only or error only invalidates nothing.
+        """
+        wanted = r.overlay.rebuild.piece_joins.get(piece, ())
+        if not wanted or r.receipts is None:
+            return state, why
+        broken = [
+            j.join for j in r.receipts.joins if j.join in wanted and j.state == "broken"
+        ]
+        if not broken:
+            return state, why
+        note = f"join {', '.join(broken)} broken"
+        return "NOT WORKING", f"{why}; {note}" if why else note
 
     @staticmethod
     def _join_row(

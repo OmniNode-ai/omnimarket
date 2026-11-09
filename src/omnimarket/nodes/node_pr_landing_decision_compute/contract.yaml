@@ -160,6 +160,22 @@ join_j8:
   superseded_failure_code: "upstream_lab_check_superseded"
   failed_failure_code: "upstream_lab_check_failed"
   not_merged_failure_code: "landing_not_merged"
+# OMN-22973, rebuild plan 4.1 join J-cycle (piece 14 to piece 9): the decision consumes the signed review receipt piece
+# 14's voters produced. The join handler answers piece 9's chain under the correlation id piece 14's review chain carries:
+# a typed `upstream_` refusal that never started when the receipt is missing, on another head, unsigned, blocked or
+# leaves a rung unnamed, and a start then a success or a typed failure otherwise. A rung that gave no vote is named in the
+# answer with its cause. The pure decision is unchanged for a PR that carries no review_receipt fact.
+join_j_cycle:
+  join_id: "J-cycle"
+  from_piece: 14
+  to_piece: 9
+  emission_node: "node_pr_landing_decision_compute"
+  missing_failure_code: "upstream_review_receipt_missing"
+  wrong_head_failure_code: "upstream_review_receipt_wrong_head"
+  unsigned_failure_code: "upstream_review_receipt_unsigned"
+  blocked_failure_code: "upstream_review_receipt_blocked"
+  untyped_rung_failure_code: "upstream_review_rung_untyped"
+  not_merged_failure_code: "landing_not_merged"
 # The in-process join handler, bound here and not in handler_routing so the
 # canonical-file-shape ratchet finds it inside this node while the auto-wiring,
 # which reads only handler_routing, never constructs it (OMN-23076).
@@ -172,3 +188,7 @@ in_process_handlers:
     handler:
       module: "omnimarket.nodes.node_pr_landing_decision_compute.handlers.handler_landing_join_j8_live"
       class: "HandlerLandingJoinJ8Live"
+  join_j_cycle:
+    handler:
+      module: "omnimarket.nodes.node_pr_landing_decision_compute.handlers.handler_landing_join_j_cycle"
+      class: "HandlerLandingJoinJCycle"

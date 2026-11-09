@@ -730,6 +730,9 @@ class ModelRebuildOverlay(_Frozen):
     lab_state_piece: int = Field(ge=1, le=18)
     # A piece whose own reading does not cover everything its name says also draws from these lab sources: piece -> ids.
     piece_lab_sources: dict[int, tuple[str, ...]] = Field(default_factory=dict)
+    # A piece whose reading is only as good as the joins it feeds: a broken join listed here invalidates the piece's reading
+    # (OMN-22973), so the piece cannot draw working while its join is broken: piece -> join ids.
+    piece_joins: dict[int, tuple[str, ...]] = Field(default_factory=dict)
     # How far back the golden and error events of each piece are counted for the main page's side panel (OMN-22478).
     event_window_s: int = Field(default=86400, gt=0)
 

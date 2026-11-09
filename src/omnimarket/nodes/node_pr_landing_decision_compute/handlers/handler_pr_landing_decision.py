@@ -149,6 +149,9 @@ from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_fact
 from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_lab_check import (
     EnumLabCheckVerdict,
 )
+from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_review_receipt import (
+    EnumReviewReceiptVerdict,
+)
 from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_state import (
     ModelLandingCauseAttempt,
     ModelLandingCausePair,
@@ -161,6 +164,10 @@ from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_stat
     ModelLandingRebuildRecord,
     ModelLandingUncovered,
     ModelLandingVerdictRerun,
+)
+from omnimarket.nodes.node_pr_landing_decision_compute.review_receipt import (
+    SKIP_FOR_REVIEW_VERDICT,
+    read_review_receipt,
 )
 
 _INVALID_REASON: dict[EnumLandingResultKind, EnumLandingOutcomeReason] = {
@@ -1679,11 +1686,16 @@ def _merge(t: _Tick, p: ModelLandingPrFacts) -> None:
     """Merge pinned to the head; a runtime PR lands only holding the token (R6).
 
     A PR that carries a lab-bound check lands only on a pass of the current attempt on this exact head (J8): any
-    other reading holds the head with its own named reason.
+    other reading holds the head with its own named reason. A PR that carries a review fact lands only on a signed, passed
+    receipt on this exact head with every rung typed (J-cycle).
     """
     reading = read_lab_check(p, t.now, t.facts.policy)
     if reading is not None and reading.verdict is not EnumLabCheckVerdict.PASS:
         t.skips[p.pr] = SKIP_FOR_VERDICT[reading.verdict]
+        return
+    review = read_review_receipt(p)
+    if review is not None and review.verdict is not EnumReviewReceiptVerdict.PASS:
+        t.skips[p.pr] = SKIP_FOR_REVIEW_VERDICT[review.verdict]
         return
     if p.runtime:
         in_open_companion = any(

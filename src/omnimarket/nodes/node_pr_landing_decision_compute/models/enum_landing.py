@@ -153,6 +153,11 @@ class EnumLandingLandSkipReason(StrEnum):
     LAB_CHECK_SUPERSEDED = "lab_check_superseded"
     LAB_CHECK_FAILED = "lab_check_failed"
     LAB_CHECK_PENDING = "lab_check_pending"
+    REVIEW_RECEIPT_MISSING = "review_receipt_missing"
+    REVIEW_RECEIPT_WRONG_HEAD = "review_receipt_wrong_head"
+    REVIEW_RECEIPT_UNSIGNED = "review_receipt_unsigned"
+    REVIEW_RECEIPT_BLOCKED = "review_receipt_blocked"
+    REVIEW_RUNG_UNTYPED = "review_rung_untyped"
 
 
 # A person's hold, a draft and do-not-land keep a PR out of every shared cause;

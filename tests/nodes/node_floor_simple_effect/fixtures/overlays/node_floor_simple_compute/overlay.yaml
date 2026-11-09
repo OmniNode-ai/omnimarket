@@ -66,6 +66,10 @@ rebuild:
   # Piece 8 is read from the central test harness's stored result; its CI runners are the lab source runner_groups.
   piece_lab_sources:
     8: [runner_groups]
+  # A piece whose reading is only as good as the join it feeds: a broken join invalidates the piece's reading (OMN-22973).
+  # Piece 14's review feeds landing through the J-cycle.
+  piece_joins:
+    14: [J-cycle]
 
 numbers:
   landing_goal_per_hour: 10

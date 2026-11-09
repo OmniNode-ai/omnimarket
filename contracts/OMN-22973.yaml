@@ -1,0 +1,53 @@
+schema_version: 1.0.0
+ticket_id: OMN-22973
+title: Contract and evidence for the J-cycle join, landing's decision consuming piece 14's signed review receipt
+summary: The landing decision node reads a review fact built from piece 14's signed receipt, the verifier's answer on its signature and the typed record of every rung the review chain called. HandlerLandingJoinJCycle answers piece 9's chain under piece 14's correlation id, and the floor invalidates piece 14's reading when the join reads broken. This contract binds the evidence so dod-verify can judge the pull request that adds it.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn22973-review-receipt-consumed
+  statement: The landing decision holds a head that carries a review fact unless piece 14's receipt is signed, passed and on that exact head, and a rung that gave no vote is named with its cause in the join's answer, never skipped silently.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: the decision node consumes a signed review receipt and an unavailable rung is typed in it, never skipped silently -- falsifier: uv run pytest tests/integration/test_j_cycle.py -q -k typed_absent_rung'
+- id: req-omn22973-join-failure-invalidates-reading
+  statement: A J-cycle that reads broken on the floor (piece 14 failed and piece 9 started anyway or answered nothing in time) draws piece 14 as NOT WORKING and names the join, while a typed refusal or a passing join leaves the reading standing.
+  acceptance:
+  - id: AC2
+    statement: 'AC2: a failure of the rebuilt 14-to-9 join invalidates piece 14''s reading -- falsifier: uv run pytest tests/integration/test_j_cycle.py -q -k invalidates_reading'
+evidence_requirements:
+- kind: tests
+  description: The J-cycle join tests over the real review dispatch, the real gate, the landing decision and the floor
+  command: uv run --frozen pytest tests/integration/test_j_cycle.py -q --no-cov -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn22973-typed-absent-rung
+  description: Runs the typed absent rung cases. A receipt signed and passed on the head merges and names the unavailable rung with its cause; a record that drops a called rung, or names an absent rung with no cause, holds the head with a typed upstream refusal; a missing, unsigned, wrong-head or blocked receipt holds it. The control test shows a decision that ignores the review fact merging an unsigned head. At the merge base the join handler is absent, so the command fails there.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/integration/test_j_cycle.py -q --no-cov -p no:randomly -k typed_absent_rung
+    cwd: .
+- id: dod-omn22973-invalidates-reading
+  description: Runs the reading invalidation cases on the floor record. A broken J-cycle (a start after piece 14 failed, or no answer inside the deadline) draws piece 14 NOT WORKING and names the join; a passing join and a typed refusal leave the reading WORKING; the control test shows the reading standing when the overlay lists no join for piece 14. At the merge base the overlay key is absent, so the command fails there.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/integration/test_j_cycle.py -q --no-cov -p no:randomly -k invalidates_reading
+    cwd: .
+- id: dod-omn22973-integration-proof-lab
+  description: Runs the J-cycle tests at the pushed head on a lab host through the lab work runner, so the join handler, the decision and the floor fold run on a lab host and not only on hosted CI. Hosted CI cannot reach the lab runner, so only the local Done gate runs this unbound item.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-22973 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/integration/test_j_cycle.py -q --no-cov -p no:randomly'
+    cwd: .

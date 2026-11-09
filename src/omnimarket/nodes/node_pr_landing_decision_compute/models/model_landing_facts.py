@@ -53,6 +53,9 @@ from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_exha
 from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_lab_check import (
     ModelLandingLabCheckFacts,
 )
+from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_review_receipt import (
+    ModelLandingReviewReceiptFacts,
+)
 from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_state import (
     CAUSE_KEY_PATTERN,
     KEY_PATTERN,
@@ -227,6 +230,16 @@ class ModelLandingPrFacts(BaseModel):
             "Only a run on this exact head carrying the current attempt's identity "
             "counts; a pass lets the head merge, a failing, running, missing or "
             "superseded one holds it with its own reason. Absent: decided as before."
+        ),
+    )
+    review_receipt: ModelLandingReviewReceiptFacts | None = Field(
+        default=None,
+        description=(
+            "The signed review receipt this PR needs before it lands (J-cycle, OMN-22973): "
+            "the receipt piece 14 posted, the verifier's answer on its signature and the "
+            "typed record of every rung the review chain called. A receipt on this exact "
+            "head, verified and passed, with every rung typed, lets the head merge; any "
+            "other reading holds it with its own reason. Absent: decided as before."
         ),
     )
     gate_since: datetime | None = Field(
