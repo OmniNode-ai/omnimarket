@@ -45,6 +45,11 @@ class ModelFloorFillLiveSettings(BaseModel):
 
     ``store_dsn_env`` is the NAME of the environment variable that holds the store DSN, never the DSN
     itself; the binding site reads it, so the secret never lands in the overlay.
+
+    ``store_dsn_env_file`` is optional: the absolute path of an environment file (``<store_dsn_env>=<value>`` lines)
+    that the rendered tick unit reads as ``EnvironmentFile=-<path>``, so a unit the schedule install writes can carry
+    the variable without the value ever entering the overlay, the unit text or the install's argv. Absent, the unit
+    carries no such line and the variable must come from the unit's own environment.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
