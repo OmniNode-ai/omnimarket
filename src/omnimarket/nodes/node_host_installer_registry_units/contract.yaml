@@ -1687,6 +1687,7 @@ units:
       - /usr/local/bin/python3.13
     module: omnimarket.nodes.node_review_gate_context_orchestrator.runtime_review_gate_context_sweep
     entry_file: src/omnimarket/nodes/node_review_gate_context_orchestrator/runtime_review_gate_context_sweep.py
+    probe_argv: ["--check-ledger-route"]
     project_path_override:
       request_field: project_path
       requires: clean git checkout that carries entry_file
@@ -1701,6 +1702,7 @@ units:
       ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
       # The onex in that venv hides its internal command groups, `ledger` among them, unless this is on (OMN-26578).
       ONEX_CLI_SHOW_ALL_COMMANDS: "1"
+      # The workspace config root owns the lane declaration that the read command resolves.
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
     evidence_file: .local/state/omni/review-gate-context-probe/last-run.json
     state_directory: .onex_state/review-gate-context-probe
