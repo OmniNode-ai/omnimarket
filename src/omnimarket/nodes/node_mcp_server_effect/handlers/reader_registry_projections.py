@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import os
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from omnimarket.handlers.container.container_overlay_dependencies import (
@@ -57,7 +58,14 @@ def _projections_from_environment() -> Sequence[Any]:
             EnumMcpServerRefusal.REGISTRY_UNREADABLE,
             f"the registry address is not set: environment variable {env_name} is empty",
         )
-    return asyncio.run(_read_every_projection(dsn))
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(_read_every_projection(dsn))
+    # The runtime calls the sync handler from inside its own event loop; a loop of
+    # its own on a worker thread keeps the read off that loop.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, _read_every_projection(dsn)).result()
 
 
 def build_registry_reader(

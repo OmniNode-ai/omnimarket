@@ -145,3 +145,26 @@ def test_projection_rows_pass_through_the_factory_reader() -> None:
         lambda: [projection]
     )
     assert [r.node_name for r in reader.read_registrations()] == ["node_x"]
+
+
+def test_database_read_runs_when_called_from_a_running_event_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The runtime calls the sync handler from inside its event loop (found on dev)."""
+    import asyncio
+
+    from omnimarket.nodes.node_mcp_server_effect.handlers import (
+        reader_registry_projections as module,
+    )
+
+    async def fake_read(dsn: str) -> list[object]:
+        return [dsn]
+
+    env_name = packaged_contract_value(PACKAGE, *DSN_ENV_KEY)
+    monkeypatch.setenv(env_name, "dsn-from-env")
+    monkeypatch.setattr(module, "_read_every_projection", fake_read)
+
+    async def call_from_loop() -> object:
+        return module._projections_from_environment()
+
+    assert asyncio.run(call_from_loop()) == ["dsn-from-env"]
