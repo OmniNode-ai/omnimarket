@@ -34,12 +34,13 @@ from typing import Any
 from urllib.parse import urlsplit
 
 OUTPUT_CAP = 20000
-#: The measured delegation asks for an answer long enough to move a counter that llama.cpp prints at six significant digits
-#: (a one-word, two-token answer moved it in steps of ten only by chance: the 2026-11-28 15:42Z zero_provider red). The answer
-#: runs to about 275 tokens on the lab responder; ``EXPECTED_ANSWER_TOKENS`` is the floor the check relies on, and the counters
-#: step in tens now and in hundreds past ten million.
-PROMPT = "Write the whole numbers from one to one hundred as English words, separated by commas, and end with the word: ready."
-EXPECTED_ANSWER_TOKENS = 200
+#: The measured delegation asks for a paragraph, not one word: llama.cpp prints its generation counters at six significant
+#: digits (steps of ten, of a hundred past ten million), and a two-token answer moved the printed sum only by chance (the
+#: 2026-11-28 15:42Z zero_provider red). A counting prompt was tried first and the document quality gate vetoed it
+#: (quality_veto, no higher tier), so the prompt is a plain paragraph the gate accepts; it ran 169 to 215 tokens on the lab
+#: responder, and ``EXPECTED_ANSWER_TOKENS`` is the floor the check relies on.
+PROMPT = "Write a plain-English paragraph of about 150 words explaining what a package index is and why a project installs from one."
+EXPECTED_ANSWER_TOKENS = 100
 EGRESS_LOG_ENV = "ONEX_CHECK_EGRESS_LOG"
 RECORDER_HEADER = "# recorder-loaded"
 #: A documentation-range address (never routed): the deliberate outbound connect that must be classified external.

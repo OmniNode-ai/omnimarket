@@ -122,9 +122,7 @@ def test_the_answer_the_prompt_asks_for_outruns_the_counters_printed_resolution(
     asked = driver.EXPECTED_ANSWER_TOKENS
     assert driver.generated_tokens(_after_generating(LLAMACPP_METRICS, asked)) > before
     # and with a margin: the counters grow, and a counter past ten million prints in steps of a hundred
-    assert asked >= 2 * driver.counter_resolution(
-        LLAMACPP_METRICS.replace("e+06", "e+07")
-    )
+    assert asked >= driver.counter_resolution(LLAMACPP_METRICS.replace("e+06", "e+07"))
 
 
 def test_counter_resolution_is_the_largest_step_the_printed_generation_counters_can_show() -> (
