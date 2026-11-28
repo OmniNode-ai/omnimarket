@@ -50,8 +50,9 @@ dod_evidence:
     check_value: 'bash -c ''P="19""2\.168\.|omni-""201|h""201|h""202|onex-""lab"; g() { gh api "repos/OmniNode-ai/omnibase_infra/contents/$1?ref=abfe0e1addb9572576713608a30f3d286c79eef0" -H "Accept: application/vnd.github.raw"; }; for f in contracts/llm_endpoints.yaml config/image/runner_fleet.yaml config/infisical_projects.yaml; do if g $f | grep -nE "$P"; then exit 1; fi; done; g config/runner_fleet.yaml | grep -qE "$P" && echo AC1_SHIPPED_FILES_CLEAN_LAB_FLEET_STILL_DETECTED'''
     cwd: .
 - id: dod-omn26709-cloud-mode-refuses-lab-address
-  description: The infra unit and entrypoint tests pass at the merged infra head - cloud mode refuses by setting name on a lab address, boots with none.
+  description: The infra unit and entrypoint tests pass at the merged infra head - cloud mode refuses by setting name on a lab address, boots with none. Hosted CI cannot reach the lab bus, so only the local Done gate runs this check.
   source: manual
+  execution_scope: local_done_gate
   binds_ac:
   - AC2
   checks:
