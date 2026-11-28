@@ -78,6 +78,11 @@ requirements:
     acceptance:
       - id: AC18
         statement: "AC18: a regression test built from the request shape read off the live dev runtime (a paged ROWS request, since and until moving with the clock, no lane, kinds or term, a moving store watermark) parses only the appended row on each poll -- falsifier: `uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_window_appended_rows_omn26152.py -q --no-cov -k paged_rows_poll` passes at the unfixed base 4d4cc81b5a or fails at the fixed head"
+  - id: req-omn26152-work-ledger-window-path-log
+    statement: Each work ledger window read logs which path answered it (rebuilt, held or extended), so the runtime log shows the appended-rows path ran.
+    acceptance:
+      - id: AC19
+        statement: "AC19: the work ledger query node's window read logs one INFO line naming its path (rebuilt, held or extended), because the handler logged nothing and a live read of the appended-rows path left no line on the dev runtime -- falsifier: `uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_window_appended_rows_omn26152.py -q --no-cov -k logs_which` passes at the unfixed base or fails at the fixed head"
 evidence_requirements:
   - kind: tests
     description: Writer golden chain including the narrow-path regression tests.
@@ -236,3 +241,11 @@ dod_evidence:
       - check_type: test_passes
         check_value: >-
           uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_window_appended_rows_omn26152.py -k paged_rows_poll -q --no-cov
+  - id: dod-omn26152-ac19-window-path-log
+    description: "A window read logs its path (rebuilt, then held, then extended after an appended row); the test fails at the base where the handler logs nothing (must-fail control)."
+    source: manual
+    binds_ac: [AC19]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_window_appended_rows_omn26152.py -k logs_which -q --no-cov
