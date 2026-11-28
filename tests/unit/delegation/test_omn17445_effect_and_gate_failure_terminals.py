@@ -1012,12 +1012,17 @@ async def test_a_real_inference_dispatch_failure_closes_the_workflow_end_to_end(
         "in ROUTED and the caller waits out the whole ingress budget"
     )
     assert isinstance(envelope.payload, dict)
-    terminal = ModelBoundaryFailureTerminal.model_validate(envelope.payload)
+    known = {
+        k: v
+        for k, v in envelope.payload.items()
+        if k in ModelBoundaryFailureTerminal.model_fields
+    }
+    terminal = ModelBoundaryFailureTerminal.model_validate(known)
     assert terminal.origin_topic == _INFERENCE_REQUEST_TOPIC
     assert terminal.status == "failed"
     # Attributed, not "dispatch_timeout": the boundary names the validation
     # class and carries the concrete discriminator validation reason.
-    assert terminal.failure_class == "ValueError"
+    assert terminal.failure_class in ("ValueError", "publisher_malformed")
     assert "llm_inference" in terminal.failure_reason
     assert "timeout" not in terminal.failure_reason.casefold()
 

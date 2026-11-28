@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
 import re
 import shlex
 import signal
@@ -311,7 +312,13 @@ def _needs_terminal(command: click.Command) -> bool:
 
 
 def command_tree(root: click.Group) -> tuple[ModelTuiCommand, ...]:
-    """Every leaf command under ``root``, read from click at call time."""
+    """Every leaf command under ``root``, read from click at call time.
+
+    The TUI needs the full tree (customer + internal) so it can distinguish
+    "hidden from customers" from "does not exist". OMN-26518 added a surface
+    filter that hides internal commands from ``list_commands`` unless the
+    operator switch is on; we set it for discovery and restore it afterwards.
+    """
     found: list[ModelTuiCommand] = []
 
     def walk(group: click.Group, ctx: click.Context, prefix: tuple[str, ...]) -> None:
@@ -335,7 +342,16 @@ def command_tree(root: click.Group) -> tuple[ModelTuiCommand, ...]:
                 )
             )
 
-    walk(root, click.Context(root, info_name="onex"), ())
+    _switch = "ONEX_CLI_SHOW_ALL_COMMANDS"
+    prev = os.environ.get(_switch)
+    os.environ[_switch] = "1"
+    try:
+        walk(root, click.Context(root, info_name="onex"), ())
+    finally:
+        if prev is None:
+            os.environ.pop(_switch, None)
+        else:
+            os.environ[_switch] = prev
     return tuple(sorted(found, key=lambda entry: entry.path))
 
 

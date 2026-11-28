@@ -60,6 +60,7 @@ def test_local_model_verify_uses_the_same_engine_without_installing(
             + os.pathsep
             + os.environ.get("PATH", "/usr/bin:/bin"),
             "ONEX_STATE_DIR": str(tmp_path / "state"),
+            "ONEX_CLI_SHOW_ALL_COMMANDS": "1",
         },
         cwd=workspace,
         capture_output=True,
@@ -117,6 +118,7 @@ def test_installed_verify_observes_empty_install_without_writes(
             + os.pathsep
             + os.environ.get("PATH", "/usr/bin:/bin"),
             "ONEX_STATE_DIR": str(tmp_path / "state"),
+            "ONEX_CLI_SHOW_ALL_COMMANDS": "1",
             **(
                 {"OMNIBASE_PATH": str(tmp_path / "inherited-other-workspace")}
                 if plan_file
@@ -186,6 +188,7 @@ def _conflicted_shell_home(tmp_path: Path) -> tuple[Path, dict[str, str]]:
         "PATH": str(shadow) + os.pathsep + str(Path(cli).parent) + ":/usr/bin:/bin",
         "ONEX_STATE_DIR": str(tmp_path / "state"),
         "OMNI_HOME": str(tmp_path / "inherited-elsewhere"),
+        "ONEX_CLI_SHOW_ALL_COMMANDS": "1",
     }
     return home, environment
 
@@ -326,6 +329,7 @@ def test_secret_bearing_plan_is_refused_before_writes(tmp_path: Path) -> None:
             "PATH": str(Path(sys.executable).parent)
             + os.pathsep
             + os.environ.get("PATH", "/usr/bin:/bin"),
+            "ONEX_CLI_SHOW_ALL_COMMANDS": "1",
         },
         cwd=tmp_path,
         capture_output=True,
@@ -366,6 +370,7 @@ def test_default_setup_uses_the_same_versioned_engine(tmp_path: Path) -> None:
             + os.pathsep
             + os.environ.get("PATH", "/usr/bin:/bin"),
             "ONEX_STATE_DIR": str(tmp_path / "state"),
+            "ONEX_CLI_SHOW_ALL_COMMANDS": "1",
         },
         cwd=tmp_path,
         capture_output=True,

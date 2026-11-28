@@ -130,6 +130,11 @@ else:
                 f"{_HERMETIC_GUARD_OVERRIDE_ENV}=1 to declare it explicitly."
             )
 
+# OMN-26518: omnibase_core 0.47.82 marks setup, models, tui and other operator
+# commands as "internal" surface, hidden unless the switch is on. The test suite
+# exercises those commands as the operator, matching Dockerfile.runtime.
+os.environ.setdefault("ONEX_CLI_SHOW_ALL_COMMANDS", "1")
+
 from omnibase_core.event_bus.event_bus_inmemory import EventBusInmemory  # noqa: E402
 from omnibase_infra.event_bus.event_bus_kafka import EventBusKafka  # noqa: E402
 from omnibase_infra.event_bus.models.config import (  # noqa: E402

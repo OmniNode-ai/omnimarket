@@ -54,6 +54,7 @@ def test_installed_models_discover_reads_server_catalog(tmp_path: Path) -> None:
                 "HOME": str(home),
                 "PATH": "/usr/bin:/bin",
                 "ONEX_STATE_DIR": str(home / "state"),
+                "ONEX_CLI_SHOW_ALL_COMMANDS": "1",
             },
             capture_output=True,
             text=True,

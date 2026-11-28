@@ -238,6 +238,7 @@ def test_actual_terminal_key_page_and_wrong_provider_refusal(tmp_path: Path):
             "TERM": "dumb",
             "HTTPS_PROXY": "http://127.0.0.1:9",
             "HTTP_PROXY": "http://127.0.0.1:9",
+            "ONEX_CLI_SHOW_ALL_COMMANDS": "1",
         },
     )
     os.close(slave)
