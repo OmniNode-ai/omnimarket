@@ -262,7 +262,9 @@ def test_the_red_main_alarm_lookup_with_a_new_term_each_call_finds_its_hold(
     parsed: list[int] = []
     real = replay.parse_rows
 
-    def counting(incoming):  # type: ignore[no-untyped-def]
+    def counting(
+        incoming: Iterable[ModelWorkLedgerRowRecord],
+    ) -> list[replay.LedgerRow]:
         records: tuple[ModelWorkLedgerRowRecord, ...] = tuple(incoming)
         parsed.append(len(records))
         return real(records)
