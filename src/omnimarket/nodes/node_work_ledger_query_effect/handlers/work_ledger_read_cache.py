@@ -191,7 +191,7 @@ class ReadCache:
         now = self._clock()
         with self._lock:
             self._entries[key] = (held, now)
-            while len(self._entries) > self._settings.max_windows:
+            while len(self._entries) > self._settings.max_read_windows:
                 oldest = min(self._entries, key=lambda k: self._entries[k][1])
                 del self._entries[oldest]
 
