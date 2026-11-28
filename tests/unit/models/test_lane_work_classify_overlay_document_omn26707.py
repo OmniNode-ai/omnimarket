@@ -119,7 +119,7 @@ def test_the_model_is_frozen() -> None:
     doc = ModelLaneWorkClassifyOverlay.model_validate(_DOC)
 
     with pytest.raises(ValidationError):
-        setattr(doc, "rules", ())  # noqa: B010
+        doc.__setattr__("rules", ())
 
 
 def test_the_evidence_limit_and_the_log_timestamp_pattern_load() -> None:
