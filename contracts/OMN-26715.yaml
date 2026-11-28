@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-26715"
+title: "A runtime integration branch carries every open launch change, builds one image, and runs on the stability lane for testing"
+summary: >-
+  The omnimarket integration branch takes dev merged in, with the merge conflicts resolved to dev's version of every
+  file whose change has since landed on dev, and its probe's bus ticket writer repaired for the ticket write node's
+  answer pair. The image build (AC2) and the stability run (AC3) are not part of this change.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn26715-integration-branch-image-stability"
+    statement: "One integration branch per repository carries the open launch changes, builds one image and runs on the stability lane."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: an integration branch exists in each of the three repositories off current dev, holding every in-scope pull request head that merges cleanly or with a recorded conflict resolution; each pull request left out is named with its reason -- falsifier: a listing of the branch's merge commits matches the in-scope list minus the named exclusions"
+      - id: "AC2"
+        statement: "AC2: one runtime image is built from those branches (infra with the marketplace layer, core pinned to the core integration branch) and answers /health within 5 minutes in an isolated run on a lab host -- falsifier: the isolated run's /health reading with its time from start"
+      - id: "AC3"
+        statement: "AC3: the image runs on the stability lane through its declared deploy path with the previous stability image recorded as the rollback target, and one delegation end to end through the stability gateway returns a receipt naming the answering model -- falsifier: the stability runtime's image digest equals the built one and the receipt reading; a failed health check rolls back to the recorded image"
+evidence_requirements:
+  - kind: tests
+    description: The bus ticket writer reads the completion from the answer pair and sends a request that carries its own correlation id.
+    command: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_bus_ticket_writer_tuple_answer.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn26715-bus-ticket-writer-pair
+    description: "After the dev merge the probe's bus ticket writer reads the completion out of the ticket write node's answer pair, still reads a lone completion, raises the cause of a refusal, and sends a request that carries its own correlation id (before the change the first call raised a duplicate keyword error and mypy refused the merge). It binds no criterion: it is the repair the merge needed."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_bus_ticket_writer_tuple_answer.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
