@@ -40,3 +40,21 @@ dod_evidence:
     reason: OMN-26709 carries no AC4 on the ticket now (AC1, AC2 and AC3 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.
     retired_by: q-close26709x-181500
     retired_at: '2026-11-28T13:55:00Z'
+- id: dod-omn26709-shipped-files-carry-no-lab-address
+  description: The three files the runtime image copies carry no lab address at the merged infra head, and the lab fleet file still does (positive control).
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: command
+    check_value: 'bash -c ''P="19""2\.168\.|omni-""201|h""201|h""202|onex-""lab"; g() { gh api "repos/OmniNode-ai/omnibase_infra/contents/$1?ref=abfe0e1addb9572576713608a30f3d286c79eef0" -H "Accept: application/vnd.github.raw"; }; for f in contracts/llm_endpoints.yaml config/image/runner_fleet.yaml config/infisical_projects.yaml; do if g $f | grep -nE "$P"; then exit 1; fi; done; g config/runner_fleet.yaml | grep -qE "$P" && echo AC1_SHIPPED_FILES_CLEAN_LAB_FLEET_STILL_DETECTED'''
+    cwd: .
+- id: dod-omn26709-cloud-mode-refuses-lab-address
+  description: The infra unit and entrypoint tests pass at the merged infra head - cloud mode refuses by setting name on a lab address, boots with none.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run onex lab-work run --repo OmniNode-ai/omnibase_infra --sha abfe0e1addb9572576713608a30f3d286c79eef0 --lane q-unblk26709-1911c -- uv run pytest tests/unit/runtime/test_cloud_mode_lab_address_guard_omn26709.py tests/integration/runtime/test_cloud_lab_guard_entrypoint_integration_omn26709.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
