@@ -84,3 +84,19 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn_26725_multi_contract_local_receipts.py -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
+  - id: "dod-omn26725-integration-proof-declared-budget"
+    description: "An onex lab-work run command declares its own wait with --timeout and the verifier reads it as that item's ceiling (capped at 900 s, clamped by the dispatch budget), while a command that declares none keeps the global per-check ceiling; the tests fail before the change, where the proof module does not exist and a proof over the global ceiling gets no verdict."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn26725_clone_refresh_and_proof_budget.py -q -n 0 --no-cov -p no:cacheprovider -k 'timeout or budget or ceiling or declared'"
+        cwd: "."
+  - id: "dod-omn26725-behind-clone-fast-forwarded"
+    description: "When the runtime declares DOD_VERIFY_REFRESH_PRODUCT_CLONE, a clean product clone that is only behind its upstream is fast-forwarded before the verdict and the check runs; a dirty clone, a diverged clone and a runtime that declares no refresh are still refused with PRODUCT_CLONE_NOT_FRESH and left as they were."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn26725_clone_refresh_and_proof_budget.py -q -n 0 --no-cov -p no:cacheprovider -k 'clone'"
+        cwd: "."
