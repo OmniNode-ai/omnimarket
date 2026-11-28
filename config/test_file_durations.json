@@ -286,6 +286,7 @@
   "tests/e2e/test_endpoint_catalog_bounds.py": 3.29,
   "tests/e2e/test_endpoint_catalog_cli.py": 3.21,
   "tests/e2e/test_named_connections_cli.py": 65.83,
+  "tests/e2e/test_omn26616_customer_doctor_health_e2e.py": 12.04,
   "tests/e2e/test_prompt_delegation_real_evidence.py": 1.37,
   "tests/e2e/test_prompt_hook_lifecycle.py": 20.29,
   "tests/e2e/test_setup_claude_hook_component.py": 0.32,

@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-26616"
+title: "On a working customer install, onex doctor and onex health exit 0"
+summary: >-
+  Acceptance for OMN-26616 AC4 in omnimarket. A hermetic E2E test builds a
+  customer HOME with onex local init and a stub local model, then asserts both
+  onex doctor and onex health exit 0. The positive control confirms doctor
+  exits 1 without a configured model.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn26616-ac4-doctor-health"
+    statement: >-
+      On a set-up customer install with a configured local model, onex doctor
+      and onex health both exit 0 with no raw error text.
+    acceptance:
+      - id: "AC4"
+        statement: >-
+          A hermetic E2E test mints a tenant identity, configures a stub local
+          model on 127.0.0.1, and asserts onex doctor exit 0 and onex health
+          exit 0. The positive control (no model) asserts doctor exit 1.
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn26616-ac4-customer-doctor-health"
+    description: >-
+      AC4: the hermetic customer doctor/health E2E passes with the stub model
+      and fails without it.
+    source: "manual"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/e2e/test_omn26616_customer_doctor_health_e2e.py -q -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
