@@ -42,10 +42,15 @@ requirements:
     acceptance:
       - id: "AC7"
         statement: "The 0.4.330 bump leaves dev at version 0.4.330 or later with no release CHANGELOG.md in the tree."
+  - id: "req-auto-tag-reads-remote-tag"
+    statement: "The auto-tag job treats a tag the release cut already pushed as present, so reopen-dev runs."
+    acceptance:
+      - id: "AC8"
+        statement: "auto-tag-on-merge.yml checks tag existence with git ls-remote against origin, not a local ref, and dev is bumped to 0.4.331 with no release CHANGELOG.md."
   - id: "req-post-release-0-4-331-bump"
     statement: "The 0.4.330 release cut's CHANGELOG.md leaves with the 0.4.331 bump."
     acceptance:
-      - id: "AC8"
+      - id: "AC9"
         statement: "The 0.4.331 bump leaves dev at version 0.4.331 or later with no release CHANGELOG.md in the tree."
 evidence_requirements:
   - kind: "tests"
@@ -146,10 +151,18 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/ci/test_post_release_dev_bump_omn18010.py -q -k 0_4_330"
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn18010-auto-tag-remote-read"
+    description: "The auto-tag existence check reads the remote tag and the 0.4.330 release left no CHANGELOG.md; the workflow test fails when the local-ref read returns."
+    source: "manual"
+    binds_ac: ["AC8"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_post_release_dev_bump_omn18010.py tests/ci/test_changelog_absent_omn26488.py -q -k 'remote_tag or 0_4_330 or changelog_md_is_absent'"
+        cwd: "${OMNI_HOME}/omnimarket"
   - id: "dod-omn18010-0-4-331-bump"
     description: "The tree is at 0.4.331 or later and carries no release CHANGELOG.md; the test fails when the changelog is left behind or the version is below 0.4.331."
     source: "manual"
-    binds_ac: ["AC8"]
+    binds_ac: ["AC9"]
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/ci/test_post_release_dev_bump_omn18010.py -q -k 0_4_331"
