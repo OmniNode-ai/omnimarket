@@ -141,6 +141,9 @@ externally_consumed_topics:
   - onex.cmd.omnimarket.lane-work-help-requested.v1
   - onex.evt.omnimarket.lane-work-step-completed.v1
   - onex.evt.omnimarket.lane-work-terminal.v1
+  # The ledger host's append node consumes the request through its runtime_dispatch command topic, which the
+  # dependency sweep does not read as an event_bus subscription.
+  - onex.cmd.omnimarket.work-ledger-append-requested.v1
 # The broker grants the node's topics need (OMN-24005 coverage gate): the runtime login reads the topics it
 # consumes and writes the topics it publishes. A caller's login is declared where that login is declared.
 broker_acl_grants:
