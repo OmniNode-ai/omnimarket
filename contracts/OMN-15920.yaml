@@ -67,6 +67,13 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_mcp_server_effect/test_contract_wiring.py -q -p no:cacheprovider"
+  - id: "dod-omn15920-delegate-contract-exposes-tool"
+    description: "The delegate node's contract carries an mcp block (expose plus a tools list) with one entry named delegate whose models resolve and whose topics are the ones the contract already routes; the tools/list handler lists it from that entry"
+    source: "manual"
+    binds_ac: [AC3]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_delegate_skill_orchestrator/test_mcp_exposure.py -q -p no:cacheprovider"
   - id: "dod-omn15920-tools-list-integration-proof"
     description: "Local Done gate only, so it binds no criterion here: the tools/list handler tests run on a lab host at the pushed sha (host, sha and exit code in the pull request body)"
     source: "manual"
