@@ -9,6 +9,7 @@ verifier never counted the lab-only item verified. Shape followed: test_local_do
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Mapping
 from typing import Any
 
@@ -20,8 +21,8 @@ from omnimarket.models.model_dod_verify_state import (
     ModelEvidenceCheckResult,
 )
 from omnimarket.nodes.node_dod_verify import __main__ as cli
-from omnimarket.nodes.node_dod_verify.handlers.handler_dod_verify import (
-    HandlerDodVerify,
+from omnimarket.nodes.node_dod_verify.handlers.handler_dod_verify_publishing_verdict import (
+    HandlerDodVerifyPublishingVerdict,
 )
 from omnimarket.nodes.node_dod_verify.models.model_dod_contract_subject import (
     ModelDodContractSubject,
@@ -51,6 +52,9 @@ class _Recorder:
         return True
 
 
+_RECORDER: Any = None
+
+
 class _Stub:
     contract_subject = ModelDodContractSubject(
         source=EnumDodContractSource.PRODUCT_REPOSITORY,
@@ -72,15 +76,18 @@ class _Stub:
         ]
 
 
-class _Handler(HandlerDodVerify):
+class _Handler(HandlerDodVerifyPublishingVerdict):
     def _make_collector(self) -> Any:
         return _Stub()
+
+    def _verdict_publisher(self) -> Any:
+        return _RECORDER
 
 
 def _run(monkeypatch: pytest.MonkeyPatch, audience: str, *extra: str) -> _Recorder:
     recorder = _Recorder()
-    monkeypatch.setattr(cli, "HandlerDodVerify", _Handler)
-    monkeypatch.setattr(cli, "_verdict_publisher", lambda: recorder)
+    monkeypatch.setattr(cli, "HandlerDodVerifyPublishingVerdict", _Handler)
+    monkeypatch.setattr(sys.modules[__name__], "_RECORDER", recorder)
     monkeypatch.delenv("ONEX_EVIDENCE_ROOT", raising=False)
     monkeypatch.setattr(
         "sys.argv",
