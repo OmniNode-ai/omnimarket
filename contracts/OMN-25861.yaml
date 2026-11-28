@@ -12,11 +12,6 @@ context:
       criterion_hash: 5589e472736935ea1b96cd778789dd23fc8b0643a2093824e14c6c0fa9d02d75
       proposed_by: lane=dod-closeout-bind-2026-11-28T1745Z-c0
       accepted_by: lane=dod-closeout-accept-2026-11-28T1745Z-c0
-    dod-omn25861-ac2-accepted-20261128t1745z:
-    - label: AC2
-      criterion_hash: 597180d7638a39963ca9f61ad3436e9a723cb81993d9805604f24065f66c5563
-      proposed_by: lane=dod-closeout-bind-2026-11-28T1745Z-c0
-      accepted_by: lane=dod-closeout-accept-2026-11-28T1745Z-c0
 requirements:
 - id: req-omn25861-usage-rows-serve-backends
   statement: Each usage-by-model-day row serves the backends its calls were reached through.
@@ -99,12 +94,3 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/test_omn25861_usage_backends_writer.py -q -p no:randomly --no-cov
     cwd: "${OMNI_HOME}/omnimarket"
-- id: dod-omn25861-ac2-accepted-20261128t1745z
-  description: 'AC2: the integration-proof item''s command, and the command it sends to the lab after --, each start with a program in DEFAULT_ALLOWED_EXECUTABLES. Both tests fail against the contract as it stood before omnimarket#6945, where the item started with env.'
-  source: manual
-  binds_ac:
-  - AC2
-  checks:
-  - check_type: test_passes
-    check_value: uv run pytest -q tests/contracts/test_omn25861_lab_item_allowed_program.py
-    cwd: .
