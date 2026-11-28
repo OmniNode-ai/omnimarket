@@ -10,6 +10,7 @@ at least once, and the envelope's ``correlation_id`` lets the consumer drop the 
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from datetime import UTC, datetime
 from importlib import resources
@@ -35,6 +36,7 @@ from omnimarket.nodes.node_tenant_outbox_flush_effect.protocols.protocol_tenant_
 )
 
 _NODE = "node_tenant_outbox_flush_effect"
+_LOG = logging.getLogger(__name__)
 _MAX_ERROR_CHARS = 200
 
 
@@ -228,17 +230,29 @@ class HandlerTenantOutboxFlushOnBuild:
         command_id = uuid5(NAMESPACE_URL, f"{_NODE}:{request.git_sha}")
         refusal = self._refusal(request)
         if refusal is not None:
+            _LOG.info(
+                "tenant outbox flush on build %s: nothing flushed (%s)",
+                request.git_sha or "<no sha>",
+                refusal,
+            )
             return ModelTenantOutboxFlushResult(
                 command_id=command_id,
                 outcome=EnumTenantOutboxFlushOutcome.NOTHING_TO_FLUSH,
                 detail=refusal,
                 emitted_at=self._flush.now(),
             )
-        return await self._flush.handle(
+        result = await self._flush.handle(
             ModelTenantOutboxFlushCommand(
                 command_id=command_id, batch_limit=self._trigger.batch_limit
             )
         )
+        _LOG.info(
+            "tenant outbox flush on build %s: %s (%s)",
+            request.git_sha,
+            result.outcome.value,
+            result.detail,
+        )
+        return result
 
     def _refusal(self, request: ModelRebuildCompletedObserved) -> str | None:
         if request.runtime_lane != self._trigger.lane:

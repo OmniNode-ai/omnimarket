@@ -10,7 +10,9 @@ either: ``event_bus`` names the lane whose declared broker the publisher dials.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Mapping
+import contextlib
+import os
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 
 from omnimarket.handlers.node_overlay_reader import load_structured_overlay
 from omnimarket.models.overlay_documents.model_tenant_outbox_flush_overlay import (
@@ -30,6 +32,25 @@ from omnimarket.nodes.node_tenant_outbox_flush_effect.handlers.tenant_outbox_pos
 )
 
 NODE_NAME = "node_tenant_outbox_flush_effect"
+_CONFIG_ROOT_ENV = "ONEX_WORKSPACE_CONFIG_ROOT"
+
+
+@contextlib.contextmanager
+def _config_root_declared(root: str | None) -> Iterator[None]:
+    """Name the overlay's mounted config root for the lane resolver while the broker resolves.
+
+    The dev runtime mounts the lane declaration but exports no ONEX_WORKSPACE_CONFIG_ROOT, so the resolver found no
+    config/lab/ci_bus_lanes.yaml and every publish failed. A root the environment already names wins; the variable is
+    put back as it was once the broker is resolved, because only the resolve reads it.
+    """
+    if root is None or os.environ.get(_CONFIG_ROOT_ENV, "").strip():
+        yield
+        return
+    os.environ[_CONFIG_ROOT_ENV] = root
+    try:
+        yield
+    finally:
+        os.environ.pop(_CONFIG_ROOT_ENV, None)
 
 
 def load_overlay(
@@ -39,13 +60,16 @@ def load_overlay(
     return load_structured_overlay(NODE_NAME, ModelTenantOutboxFlushOverlay, environ)
 
 
-async def _build_producer() -> ProtocolKafkaProducer:
+async def _build_producer(
+    workspace_config_root: str | None = None,
+) -> ProtocolKafkaProducer:
     """The producer for the broker this node's overlay ``event_bus`` declares; the SASL password stays in the object."""
     from aiokafka import AIOKafkaProducer
 
     from omnimarket.handlers.bus_binding.node_broker import resolve_dialable_broker
 
-    broker = resolve_dialable_broker(NODE_NAME)
+    with _config_root_declared(workspace_config_root):
+        broker = resolve_dialable_broker(NODE_NAME)
     options: dict[str, str] = {}
     if broker.sasl_mechanism is not None:
         options["sasl_mechanism"] = broker.sasl_mechanism
@@ -84,7 +108,11 @@ def build_flush(
         max_pool_size=database.max_pool_size,
         query_timeout_seconds=database.query_timeout_seconds,
     )
-    publisher = KafkaTenantEventPublisher(_build_producer)
+
+    async def producer() -> ProtocolKafkaProducer:
+        return await _build_producer(overlay.workspace_config_root)
+
+    publisher = KafkaTenantEventPublisher(producer)
     handler = HandlerTenantOutboxFlush(store, publisher, topic=topic)
     return handler, [store.close, publisher.close]
 

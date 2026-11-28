@@ -145,3 +145,10 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_tenant_outbox_flush_effect/test_build_trigger.py tests/nodes/node_tenant_outbox_flush_effect/test_contract_shape.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
+- id: dod-omn26476-flush-broker-config-root
+  description: 'The outbox flush resolves the dev broker inside the runtime: the overlay names the mounted config root, a root the environment names wins, and a pass logs its build sha and outcome.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_tenant_outbox_flush_effect/test_config_root_broker_omn26476.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
