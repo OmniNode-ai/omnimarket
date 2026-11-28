@@ -34,7 +34,12 @@ from typing import Any
 from urllib.parse import urlsplit
 
 OUTPUT_CAP = 20000
-PROMPT = "Reply with the single word: ready."
+#: The measured delegation asks for an answer long enough to move a counter that llama.cpp prints at six significant digits
+#: (a one-word, two-token answer moved it in steps of ten only by chance: the 2026-11-28 15:42Z zero_provider red). The answer
+#: runs to about 275 tokens on the lab responder; ``EXPECTED_ANSWER_TOKENS`` is the floor the check relies on, and the counters
+#: step in tens now and in hundreds past ten million.
+PROMPT = "Write the whole numbers from one to one hundred as English words, separated by commas, and end with the word: ready."
+EXPECTED_ANSWER_TOKENS = 200
 EGRESS_LOG_ENV = "ONEX_CHECK_EGRESS_LOG"
 RECORDER_HEADER = "# recorder-loaded"
 #: A documentation-range address (never routed): the deliberate outbound connect that must be classified external.
@@ -143,6 +148,19 @@ def generated_tokens(metrics_text: str) -> float:
     digit; ``n_decode_total`` counts decode calls exactly and moves with every generated token.
     """
     return sum(float(m.group("value")) for m in GENERATED_TOKENS.finditer(metrics_text))
+
+
+def counter_resolution(metrics_text: str) -> float:
+    """The largest step the generation counters of a ``/metrics`` page can show: llama.cpp prints them at six significant digits.
+
+    A counter past a million moves in tens, past ten million in hundreds; an answer shorter than that step can leave the
+    printed sum where it was, which reads as a responder that generated nothing.
+    """
+    step = 0.0
+    for m in GENERATED_TOKENS.finditer(metrics_text):
+        whole = int(float(m.group("value")))
+        step = max(step, float(10 ** max(0, len(str(whole)) - 6)))
+    return step
 
 
 def _json_file(path: Path) -> dict[str, Any] | None:
