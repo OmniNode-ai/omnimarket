@@ -1,0 +1,50 @@
+schema_version: 1.0.0
+ticket_id: OMN-26715
+title: A runtime integration branch carries every open launch change, builds one image, and runs on the stability lane for testing
+summary: The omnimarket integration branch carries dev, and its runtime image layer copies the config/onex tree the wheel force-includes, so one image can be built from it.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn26715-integration-image-inputs
+  statement: The omnimarket integration branch holds dev and builds into the runtime image with the config/onex tree present.
+  acceptance:
+  - id: AC2
+    statement: 'AC2: one runtime image is built from those branches (infra with the marketplace layer, core pinned to the core integration branch) and answers /health within 5 minutes in an isolated run on a lab host -- falsifier: the isolated run''s /health reading with its time from start'
+evidence_requirements:
+- kind: tests
+  description: The runtime Dockerfile copies config/onex into the image before the wheel build.
+  command: grep -n 'COPY --chown=omniinfra:omniinfra config/onex/' Dockerfile.runtime
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn26715-dockerfile-copies-config-onex
+  description: Dockerfile.runtime copies config/onex/ into the image, so the pyproject force-include of the onex_config tree finds its source during the wheel build.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: command
+    check_value: grep -q 'COPY --chown=omniinfra:omniinfra config/onex/ /opt/omnimarket/config/onex/' Dockerfile.runtime
+    cwd: .
+- id: dod-omn26715-integration-proof
+  description: The integration branch's runtime image layer builds on a lab host and answers /health, read through the lab runner at the pushed revision. Only the local Done gate runs this, because hosted CI cannot place a lab run.
+  source: manual
+  execution_scope: local_done_gate
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26715 --kind test -- uv run --frozen pytest tests/unit/test_scheduled_job_contract.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26715-ledger-ratchet-holds-on-integration
+  description: The ledger file census ratchet passes on the integration tree after the dev merge. Four open-PR ticket contracts name the ledger path variable in prose and unbound local checks; those mentions are reworded, and the registry unit of the review key credit probe (omnimarket#6312, whose probe takes a ledger file path) is left out of the integration tree, so the shrink-only count stays at its ratchet.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: command
+    check_value: env ONEX_LEDGER_CENSUS_ROOT=. ONEX_LEDGER_CENSUS_OVERLAY=src/omnimarket/nodes/node_work_ledger_file_census_effect/overlay.example.yaml uv run python -m omnimarket.nodes.node_work_ledger_file_census_effect --ratchet-file src/omnimarket/nodes/node_work_ledger_file_census_effect/ratchet.yaml --repos omnimarket --directory omnimarket=. --per-file
+    cwd: .

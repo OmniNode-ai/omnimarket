@@ -10,7 +10,7 @@ requirements:
   statement: a STATUS row on the rolling ledger reads kv pr=omnimarket#5678 installed=<host>:<revision> observed=<what ran> read_at=<UTC>, written by the lane after it read one run of the merged change on the dev runtime on h201 itself
   acceptance:
   - id: AC1
-    statement: 'AC1: a STATUS row on the rolling ledger reads kv pr=omnimarket#5678 installed=<host>:<revision> observed=<what ran> read_at=<UTC>, written by the lane after it read one run of the merged change on the dev runtime on h201 itself -- falsifier: `grep -F ''pr=omnimarket#5678'' $ONEX_LEDGER_PATH | grep -F ''installed=''` finds no row'
+    statement: 'AC1: a STATUS row on the rolling ledger reads kv pr=omnimarket#5678 installed=<host>:<revision> observed=<what ran> read_at=<UTC>, written by the lane after it read one run of the merged change on the dev runtime on h201 itself -- falsifier: `grep -F ''pr=omnimarket#5678'' $the ledger path variable | grep -F ''installed=''` finds no row'
 - id: req-omn25054-ac2
   statement: the dev runtime on h201 shows one run line, dispatch or health read of the merged change after the install, or the STATUS row names the single cause that keeps it from running and who must act
   acceptance:

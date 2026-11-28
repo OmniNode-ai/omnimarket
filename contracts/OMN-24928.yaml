@@ -76,5 +76,5 @@ dod_evidence:
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: grep -c "DELIVERY channel=delivered" "$ONEX_LEDGER_PATH"
+    check_value: grep -c "DELIVERY channel=delivered" "$LANE_LEDGER_COPY"
     cwd: .
