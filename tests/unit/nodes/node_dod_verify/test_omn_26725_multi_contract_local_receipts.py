@@ -142,11 +142,7 @@ def test_hosted_gate_counts_each_skipped_item_from_its_own_contract_receipt(
     store = FilesystemLocalDoneGateReceiptStore(tmp_path / "receipts")
     assert HandlerLocalDoneGateReceiptStore(store=store).handle(state).stored is True
 
-    class _Source:
-        def receipts_for(self, ticket_id: str) -> list:  # type: ignore[type-arg]
-            return store.receipts_for(ticket_id)
-
-    hosted = EvidenceCollector(local_done_gate_receipts=_Source())
+    hosted = EvidenceCollector(local_done_gate_receipts=store)
     results = hosted.collect(
         TICKET, execution_audience=EnumDodVerifyExecutionAudience.HOSTED
     )
