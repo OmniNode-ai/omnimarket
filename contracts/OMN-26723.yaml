@@ -89,6 +89,16 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_beta_board_effect/test_scheduled_run_reading.py -k spent_stage_deadline -q --no-cov -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26723-board-equals-scheduled-run"
+    description: >-
+      AC3: with a mixed scheduled run on the bus (two checks failing, eight passing) and a stale cloud failure for every check, the board
+      shows each of the ten checks the verdict of the scheduled run. The test is new on this pull request.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_beta_board_effect/test_scheduled_run_reading.py -k newest_scheduled_run -q --no-cov -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
   - id: "dod-omn26723-deployment-reads-all-ten-checks"
     description: >-
       AC3: the deployment settings the board loads declare each of the ten checks (C11 to C17, C28 to C30) as a probe read from its
