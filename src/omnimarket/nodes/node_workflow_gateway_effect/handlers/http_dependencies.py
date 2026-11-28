@@ -11,6 +11,7 @@ answered 503, never served unauthenticated.
 from __future__ import annotations
 
 import logging
+import os
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -26,6 +27,7 @@ from omnimarket.handlers.edge_bearer_jwt_identity import (
     JwksSigningKeyProvider,
 )
 from omnimarket.handlers.node_overlay_reader import (
+    OVERLAY_ROOTS_ENV,
     NodeOverlayError,
     NodeOverlayNotFoundError,
     load_structured_overlay,
@@ -35,6 +37,9 @@ from omnimarket.nodes.node_workflow_gateway_effect.handlers.adapters_memory impo
 )
 from omnimarket.nodes.node_workflow_gateway_effect.handlers.caller_identity import (
     CompositeCallerIdentity,
+)
+from omnimarket.nodes.node_workflow_gateway_effect.handlers.handler_tenant_key_register import (
+    HandlerTenantKeyRegister,
 )
 from omnimarket.nodes.node_workflow_gateway_effect.handlers.handler_workflow_contracts_read import (
     HandlerWorkflowContractsRead,
@@ -49,7 +54,7 @@ from omnimarket.nodes.node_workflow_gateway_effect.handlers.handler_workflow_sub
     HandlerWorkflowSubmit,
 )
 from omnimarket.nodes.node_workflow_gateway_effect.handlers.identity_api_key_postgres import (
-    build_api_key_identity,
+    DeferredApiKeyTenantIdentity,
 )
 from omnimarket.nodes.node_workflow_gateway_effect.handlers.publisher_bus import (
     KafkaWorkflowPublisher,
@@ -72,9 +77,6 @@ from omnimarket.nodes.node_workflow_gateway_effect.models.model_workflow_handler
 )
 from omnimarket.nodes.node_workflow_gateway_effect.models.model_workflow_http_route import (
     ModelWorkflowHttpRoute,
-)
-from omnimarket.nodes.node_workflow_gateway_effect.protocols.protocol_workflow_store import (
-    WorkflowStoreUnavailableError,
 )
 from omnimarket.protocols.protocol_http_tenant_identity import (
     ProtocolHttpTenantIdentity,
@@ -120,6 +122,7 @@ class WorkflowGatewayDependencies:
     receipt: HandlerWorkflowReceiptRead
     contracts: HandlerWorkflowContractsRead
     max_body_bytes: int
+    tenant_keys: HandlerTenantKeyRegister | None = None
     closers: tuple[Callable[[], Awaitable[None]], ...] = ()
 
 
@@ -153,14 +156,31 @@ class OverlayWorkflowGatewayDependencies:
     not cached.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, settings_mount: Path | None = None) -> None:
         self._deps: WorkflowGatewayDependencies | None = None
+        self._settings_mount = (
+            settings_mount
+            if settings_mount is not None
+            else Path(load_contract_config()["settings_mount"]["path"])
+        )
+
+    def _environ(self) -> dict[str, str]:
+        """The process environment with the contract's settings mount after the declared roots."""
+        env = dict(os.environ)
+        roots = [
+            root for root in env.get(OVERLAY_ROOTS_ENV, "").split(os.pathsep) if root
+        ]
+        roots.append(str(self._settings_mount))
+        env[OVERLAY_ROOTS_ENV] = os.pathsep.join(roots)
+        return env
 
     async def get(self) -> WorkflowGatewayDependencies | None:
         if self._deps is not None:
             return self._deps
         try:
-            overlay = load_structured_overlay(OVERLAY_ID, ModelWorkflowGatewayOverlay)
+            overlay = load_structured_overlay(
+                OVERLAY_ID, ModelWorkflowGatewayOverlay, self._environ()
+            )
         except NodeOverlayNotFoundError:
             return None
         except NodeOverlayError as exc:
@@ -173,16 +193,11 @@ class OverlayWorkflowGatewayDependencies:
         except WorkflowCatalogError as exc:
             logger.warning("workflow gateway catalog refused (%s)", type(exc).__name__)
             return None
-        try:
-            self._deps = await self._build(overlay, catalog)
-        except WorkflowStoreUnavailableError as exc:
-            # The key store could not be probed: not cached, so the next request builds again.
-            logger.warning("workflow gateway key store unavailable (%s)", exc)
-            return None
+        self._deps = self._build(overlay, catalog)
         return self._deps
 
     @staticmethod
-    async def _build(
+    def _build(
         overlay: ModelWorkflowGatewayOverlay, catalog: WorkflowCatalog
     ) -> WorkflowGatewayDependencies:
         config = load_contract_config()
@@ -202,14 +217,6 @@ class OverlayWorkflowGatewayDependencies:
             rpm_window_key=overlay.quota.rpm_window_key,
             clock=lambda: datetime.now(UTC),
         )
-        # The probe runs at build through the resolver's own pool; an absent expires_at column binds the 503 variant.
-        try:
-            api_key = await build_api_key_identity(
-                pool=pool, header=overlay.api_key.header, prefix=overlay.api_key.prefix
-            )
-        except WorkflowStoreUnavailableError:
-            await pool.close()
-            raise
         publisher = KafkaWorkflowPublisher(
             bootstrap_servers_env=config["broker"]["bootstrap_servers_env"],
             timeout_seconds=overlay.publish_timeout_seconds,
@@ -218,7 +225,9 @@ class OverlayWorkflowGatewayDependencies:
             bearer=BearerJwtTenantIdentity(
                 overlay.identity, JwksSigningKeyProvider(overlay.identity)
             ),
-            api_key=api_key,
+            api_key=DeferredApiKeyTenantIdentity(
+                pool=pool, header=overlay.api_key.header, prefix=overlay.api_key.prefix
+            ),
             api_key_header=overlay.api_key.header,
         )
         settings = ModelWorkflowSubmitSettings(
@@ -243,6 +252,8 @@ class OverlayWorkflowGatewayDependencies:
             receipt=HandlerWorkflowReceiptRead(store=store),
             contracts=HandlerWorkflowContractsRead(catalog=catalog),
             max_body_bytes=int(config["http"]["max_body_bytes"]),
+            # No injected store or bus: the intake builds its own, with its writer identity.
+            tenant_keys=HandlerTenantKeyRegister(),
             closers=(publisher.close, pool.close),
         )
 
