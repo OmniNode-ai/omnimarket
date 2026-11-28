@@ -19,6 +19,7 @@ pytestmark = pytest.mark.unit
 
 CONTRACT = Path(__file__).resolve().parents[1] / "contracts" / "OMN-26656.yaml"
 LIVE_ID = "dod-omn26656-seven-day-count-live"
+OWN_ID = "dod-omn26656-live-count-runs-under-uv"
 
 
 def _commands() -> list[tuple[str, str]]:
@@ -48,6 +49,15 @@ def test_no_omnimarket_module_command_is_bare_python() -> None:
         if _imports_omnimarket(command) and not command.startswith("uv run ")
     ]
     assert bare == []
+
+
+def test_the_item_for_this_fix_binds_a_criterion() -> None:
+    """The hosted base control reads only bound checks: an item binding no criterion leaves it
+    with zero bound checks and the Repo Evidence Gate refuses the change."""
+    document: dict[str, Any] = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
+    own = [i for i in document["dod_evidence"] if i["id"] == OWN_ID]
+    assert len(own) == 1
+    assert own[0].get("binds_ac"), own[0]
 
 
 def test_check_rejects_a_bare_python_module_command() -> None:

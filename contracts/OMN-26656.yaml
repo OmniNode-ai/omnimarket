@@ -244,6 +244,8 @@ dod_evidence:
 - id: dod-omn26656-live-count-runs-under-uv
   description: The live seven-day count command names uv run, because the Done gate's bare python3 finds no omnimarket module and failed that item while the twenty-one other items passed; the test fails on the merge base's bare python3 command and on any later bare module command.
   source: manual
+  binds_ac:
+  - AC4
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/test_omn26656_live_count_item_runs_under_uv.py -q --no-cov -n 0 -p no:randomly
