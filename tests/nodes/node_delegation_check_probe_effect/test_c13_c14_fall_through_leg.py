@@ -257,7 +257,7 @@ def test_an_overlay_block_answers_before_the_contract_declaration() -> None:
         "responder_timeout_s": 1,
     }
     own = ModelFallThroughSettings(
-        checks=("C14",), secret_ref="llm.x.api_key", key_env="K_ENV"
+        checks=("C14",), secret_ref="llm.x.api_key", key_env="K_ENV", model="v/m"
     )
     with_block = ModelDelegationCheckProbeOverlay.model_validate(
         {**base, "fall_through": own.model_dump()}
@@ -271,3 +271,4 @@ def test_an_overlay_block_answers_before_the_contract_declaration() -> None:
     key = tick._fall_through_key(with_block)
     assert key is not None
     assert key.secret_ref == "llm.x.api_key"
+    assert key.model == "v/m"

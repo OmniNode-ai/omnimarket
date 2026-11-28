@@ -287,6 +287,7 @@ def _fall_through_key(
     return FallThroughKey(
         env_name=settings.key_env,
         secret_ref=settings.secret_ref,
+        model=settings.model,
         resolve=lambda: _resolve_secret(settings.secret_ref),
     )
 

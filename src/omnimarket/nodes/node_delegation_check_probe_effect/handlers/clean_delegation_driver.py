@@ -155,6 +155,14 @@ def _json_file(path: Path) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
+def _rung(attempt: Mapping[str, Any]) -> str:
+    return (
+        "openrouter"
+        if attempt.get("provider_id") == "openrouter"
+        else str(attempt.get("tier"))
+    )
+
+
 def read_run(
     run_dir: Path,
     packages: Sequence[str] = ("omnibase_core", "omnibase_infra", "omnimarket"),
@@ -166,8 +174,13 @@ def read_run(
     inner = (receipt or {}).get("receipt") or {}
     result = inner.get("result") or {}
     attempts = result.get("attempts") or []
-    tiers = [str(a.get("tier")) for a in attempts if isinstance(a, dict)]
+    # The routing ladder files OpenRouter under its own tier name (cheap_frontier); the chain the checks declare names the rung
+    # by its provider, so an attempt the openrouter provider answered reads as that rung.
+    tiers = [_rung(a) for a in attempts if isinstance(a, dict)]
     last = attempts[-1] if attempts and isinstance(attempts[-1], dict) else {}
+    receipt_tier = (receipt or {}).get("routing_tier")
+    if last.get("provider_id") == "openrouter":
+        receipt_tier = "openrouter"
     agree = bool(
         receipt
         and run_doc
@@ -185,7 +198,7 @@ def read_run(
     cost = metrics.get("cost_usd")
     return {
         "three_files_agree": agree,
-        "receipt_tier": (receipt or {}).get("routing_tier"),
+        "receipt_tier": receipt_tier,
         "receipt_model": (receipt or {}).get("model"),
         "receipt_endpoint": (receipt or {}).get("endpoint"),
         "attempt_tiers": tiers,
@@ -335,7 +348,7 @@ def drive_fall_through(args: Mapping[str, Any]) -> dict[str, Any]:
         return {"rc": -1}
     declare_model(closed_loopback_url(), "c13-unreachable-local")
     stored = run(
-        [onex, "secret", "set", args["secret_ref"]],
+        [onex, "secret", "set", args["secret_ref"], "--model", args["model"]],
         env=env,
         cwd=str(work),
         timeout=120,
@@ -393,7 +406,7 @@ def read_arguments(argv: list[str]) -> dict[str, Any]:
     if out.get("fall_through"):
         out["key_env"] = out.pop("key-env", None)
         out["secret_ref"] = out.pop("secret-ref", None)
-        for needed in ("onex", "key_env", "secret_ref"):
+        for needed in ("onex", "key_env", "secret_ref", "model"):
             if not out.get(needed):
                 raise SystemExit(f"--{needed.replace('_', '-')} is required")
         out.setdefault("packages", [])

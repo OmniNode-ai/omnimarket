@@ -23,3 +23,5 @@ fall_through:
   checks: [C13, C14]
   secret_ref: llm.openrouter.api_key
   key_env: ONEX_CHECK_FALLTHROUGH_KEY
+  # The provider model id the customer chooses for the key (required for the leg to run; absent, it reads PRECONDITION-ABSENT).
+  model: <provider model id>
