@@ -232,3 +232,43 @@ def test_the_routing_handler_fails_closed_when_no_key_resolves(
         _handler_route_ref(
             monkeypatch, {STALE}, refs, "00000001-0000-4000-8000-000000000000"
         )
+
+
+# --- the check reads the deployed store's own not-found error ---------------------
+
+
+def _probe_with(monkeypatch: pytest.MonkeyPatch, exc: Exception) -> bool:
+    import omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_routing_intent as hri
+
+    def _raise(ref: str | None, **_: Any) -> None:
+        raise exc
+
+    monkeypatch.setattr(hri, "resolve_api_key_loop_safe", _raise)
+    return hri._tenant_key_secret_resolves(STALE)
+
+
+class SecretResolutionError(RuntimeError):
+    """Same name as the infra runtime's class, which the market does not import."""
+
+
+def test_the_deployed_stores_not_found_error_reads_as_unresolved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The recorded dev error: the infra class, with the not-found code."""
+    recorded = SecretResolutionError(
+        "[ONEX_CORE_085_RESOURCE_NOT_FOUND] Failed to resolve secret from Infisical "
+        "(SecretResolutionError)"
+    )
+    assert _probe_with(monkeypatch, recorded) is False
+
+
+def test_an_unreadable_store_keeps_the_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Control: an outage is not a missing secret, so the pool is never emptied."""
+    assert _probe_with(monkeypatch, ConnectionError("store unreachable")) is True
+    assert (
+        _probe_with(
+            monkeypatch,
+            SecretResolutionError("[ONEX_CORE_086_CONNECTION] store unreachable"),
+        )
+        is True
+    )

@@ -90,6 +90,14 @@ def _get_routing_decision_topic() -> str:
 TOPIC_ROUTING_DECISION: str = _get_routing_decision_topic()
 
 
+_NOT_FOUND_CODE = "ONEX_CORE_085_RESOURCE_NOT_FOUND"
+
+
+def _is_secret_not_found(exc: Exception) -> bool:
+    """Whether ``exc`` is the store's own refusal that no secret exists."""
+    return type(exc).__name__ == "SecretResolutionError" and _NOT_FOUND_CODE in str(exc)
+
+
 def _tenant_key_secret_resolves(api_key_ref: str) -> bool:
     """Whether a pool key's secret resolves in the lane's store (OMN-26043).
 
@@ -103,7 +111,13 @@ def _tenant_key_secret_resolves(api_key_ref: str) -> bool:
         return True
     except SecretResolutionError:
         return False
-    except Exception:
+    except Exception as exc:
+        # The deployed store raises its own ``SecretResolutionError`` (the
+        # infra runtime's class, not the market one) with the not-found code
+        # when the lane store holds no secret for the reference. That is a
+        # completed read that found nothing; any other failure is unknown.
+        if _is_secret_not_found(exc):
+            return False
         logger.warning(
             "pool key secret check could not read the store; keeping the key",
             exc_info=True,
