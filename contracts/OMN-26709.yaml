@@ -27,6 +27,8 @@ dod_evidence:
 - id: dod-omn26709-deleted-criteria-retired
   description: AC4 is no longer on the ticket; this item carries its typed retirement, and its test checks that the contract retires exactly that one binding.
   source: manual
+  binds_ac:
+  - AC1
   checks:
   - check_type: test_passes
     check_value: uv run pytest -q tests/contracts/test_omn26709_deleted_criteria_retired.py --no-cov -n 0 -p no:randomly
