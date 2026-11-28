@@ -41,8 +41,8 @@ handler_routing:
     - operation: verify
       topic: onex.cmd.omnimarket.dod-verify-start.v1
       handler:
-        name: HandlerDodVerify
-        module: omnimarket.nodes.node_dod_verify.handlers.handler_dod_verify
+        name: HandlerDodVerifyPublishingVerdict
+        module: omnimarket.nodes.node_dod_verify.handlers.handler_dod_verify_publishing_verdict
       event_model:
         name: ModelDodVerifyStartCommand
         module: omnimarket.nodes.node_dod_verify.models.model_dod_verify_start_command

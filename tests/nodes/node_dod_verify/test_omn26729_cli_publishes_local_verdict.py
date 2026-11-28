@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 from omnimarket.enums.enum_dod_contract_source import EnumDodContractSource
 from omnimarket.models.model_dod_verify_state import (
@@ -112,3 +114,20 @@ def test_local_done_gate_run_publishes_its_verdict(
 def test_hosted_and_dry_runs_publish_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     assert _run(monkeypatch, "hosted").sent == []
     assert _run(monkeypatch, "local_done_gate", "--dry-run").sent == []
+
+
+def test_contract_routes_the_verify_operation_to_the_publishing_handler() -> None:
+    contract = yaml.safe_load(
+        (Path(cli.__file__).resolve().parent / "contract.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+    verify = [
+        h for h in contract["handler_routing"]["handlers"] if h["operation"] == "verify"
+    ]
+    assert [(h["handler"]["name"], h["handler"]["module"]) for h in verify] == [
+        (
+            contract["handler"]["class"],
+            contract["handler"]["module"],
+        )
+    ]
