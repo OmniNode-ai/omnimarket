@@ -108,6 +108,8 @@ def _handler(
         bifrost_config_path=_BIFROST,
         bifrost_overlay_path=tmp / "no-overlay.yaml",
         refused_repositories=(_digest(_REFUSED_NAME),),
+        # OMN-26715: no overlay root of this host decides the engine; the contract's backend does.
+        overlay_environ={},
     )
 
 
@@ -264,6 +266,7 @@ def test_the_contract_refuses_by_digest_and_has_no_public_requirement(
         ),
         bifrost_config_path=_BIFROST,
         bifrost_overlay_path=tmp_path / "no-overlay.yaml",
+        overlay_environ={},
     )
     # The contract's own list is loaded: a synthetic name is admitted by it.
     assert (
