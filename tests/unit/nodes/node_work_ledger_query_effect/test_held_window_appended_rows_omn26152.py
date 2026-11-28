@@ -167,3 +167,40 @@ def test_a_sliding_since_finds_the_held_window_and_parses_only_appended_rows(
             _ask(since=later + timedelta(minutes=1))
         ),
     )
+
+
+def test_a_paged_rows_poll_with_a_clock_moving_since_and_until_finds_its_hold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The shape the dev runtime's query handler was reading (py-spy locals, 2026-11-28): a ROWS
+    page request, a ``since`` and an ``until`` that both move with the clock, no lane, kinds or
+    term, a store watermark that moves between polls. Every poll must extend the hold."""
+    clock = _Clock()
+    reader, _ = _setup(clock)
+    now = {"value": NOW}
+    node = HandlerWorkLedgerQuery(reader=reader, now=lambda: now["value"])
+
+    def poll(since: datetime) -> ModelWorkLedgerQueryResult:
+        return node.handle(_ask(since=since, page_size=50))
+
+    assert poll(datetime(2026, 11, 9, 10, 0, 0, tzinfo=UTC)).matched == 12
+    parsed: list[int] = []
+    real = replay.parse_rows
+
+    def counting(incoming):  # type: ignore[no-untyped-def]
+        records: tuple[ModelWorkLedgerRowRecord, ...] = tuple(incoming)
+        parsed.append(len(records))
+        return real(records)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(replay, "parse_rows", counting)
+        for n in range(1, 4):
+            now["value"] += timedelta(seconds=30)
+            clock.tick()
+            assert reader.ingest(
+                {"row_id": f"row-poll-{n}", "raw_row": _row(40 + n, lane=f"lane-{n}")}
+            )
+            answer = poll(datetime(2026, 11, 9, 10, n, 0, tzinfo=UTC))
+            assert answer.matched == 12  # 12 - n held rows in window + n appended
+    # a full read parses the whole window; each poll may parse only its own appended row
+    assert max(parsed, default=0) <= 1

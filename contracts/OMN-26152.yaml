@@ -68,6 +68,11 @@ requirements:
     acceptance:
       - id: AC16
         statement: "AC16: the work ledger query node's held read, keyed on the value of the request's since so a poller whose since moves with the clock (the lab alarm's newest read) never found its hold and rebuilt the window on every call, is keyed on whether a start was asked, one pull request for that cause, with tests -- falsifier: `uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_window_appended_rows_omn26152.py -q --no-cov -k sliding_since` passes at the unfixed base or fails at the fixed head"
+  - id: req-omn26152-work-ledger-paged-poll-shape
+    statement: A paged rows poll whose since and until both move with the clock and whose store watermark moves between polls extends its held window, the shape the dev runtime's query handler was read serving.
+    acceptance:
+      - id: AC17
+        statement: "AC17: a regression test built from the request shape read off the live dev runtime (a paged ROWS request, since and until moving with the clock, no lane, kinds or term, a moving store watermark) parses only the appended row on each poll -- falsifier: `uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_window_appended_rows_omn26152.py -q --no-cov -k paged_rows_poll` passes at the unfixed base 4d4cc81b5a or fails at the fixed head"
 evidence_requirements:
   - kind: tests
     description: Writer golden chain including the narrow-path regression tests.
@@ -210,3 +215,11 @@ dod_evidence:
       - check_type: test_passes
         check_value: >-
           uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_window_appended_rows_omn26152.py -k sliding_since -q --no-cov
+  - id: dod-omn26152-ac17-paged-poll
+    description: "A paged rows poll with a clock-moving since and until parses only the appended row on each poll; the check fails at 4d4cc81b5a where each poll parses the whole window (must-fail control)."
+    source: manual
+    binds_ac: [AC17]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_window_appended_rows_omn26152.py -k paged_rows_poll -q --no-cov
