@@ -89,19 +89,19 @@ def _writer() -> tuple[
 ]:
     writer = LaneWorkProjectionWriter()
     db = _FakeDb()
-    cast("Any", writer)._db = db
+    cast(Any, writer)._db = db
     published: list[tuple[str, dict[str, Any]]] = []
 
     async def _capture(exposure: Any, **kwargs: Any) -> bool:
         published.append((exposure.topic, kwargs["row"]))
         return True
 
-    cast("Any", writer).publish_snapshot_delta = _capture
+    cast(Any, writer).publish_snapshot_delta = _capture
 
     async def _no_producer() -> None:
         return None
 
-    cast("Any", writer)._stop_producer = _no_producer
+    cast(Any, writer)._stop_producer = _no_producer
     return writer, db, published
 
 

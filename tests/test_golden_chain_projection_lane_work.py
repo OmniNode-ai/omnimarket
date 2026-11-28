@@ -61,7 +61,7 @@ def test_hop3_the_writer_republishes_the_row_and_the_terminal_declares_its_event
     None
 ):
     writer = LaneWorkProjectionWriter()
-    cast("Any", writer)._db = _FakeDb()
+    cast(Any, writer)._db = _FakeDb()
     published: list[str] = []
 
     async def _capture(exposure: Any, **_kwargs: Any) -> bool:
@@ -71,8 +71,8 @@ def test_hop3_the_writer_republishes_the_row_and_the_terminal_declares_its_event
     async def _no_producer() -> None:
         return None
 
-    cast("Any", writer).publish_snapshot_delta = _capture
-    cast("Any", writer)._stop_producer = _no_producer
+    cast(Any, writer).publish_snapshot_delta = _capture
+    cast(Any, writer)._stop_producer = _no_producer
     for offset, receipt in enumerate(handed_off_workflow("b-2-1")):
         writer.project_request(
             ModelProjectionRequest(
@@ -87,3 +87,7 @@ def test_hop3_the_writer_republishes_the_row_and_the_terminal_declares_its_event
     assert published.count(TOPIC_EXPOSURE_WORKFLOW) == 8
     assert published.count(TOPIC_EXPOSURE_TERMINAL) == 1
     assert _contract()["terminal_event"] == TOPIC_PROJECTION_APPLIED
+    assert (
+        _contract()["terminal_event"]
+        == "onex.evt.omnimarket.projection-lane-work-applied.v1"
+    )
