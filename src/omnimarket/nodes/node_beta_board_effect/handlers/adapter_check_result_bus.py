@@ -47,7 +47,7 @@ def decode_record(value: bytes) -> ModelCheckResultRecord | None:
 
 
 async def _read(topic: str, since: datetime) -> list[ModelCheckResultRecord]:
-    from aiokafka import AIOKafkaConsumer, TopicPartition
+    from aiokafka import AIOKafkaConsumer
 
     broker = resolve_dialable_broker(NODE)
     options: dict[str, str] = {}
@@ -57,7 +57,10 @@ async def _read(topic: str, since: datetime) -> list[ModelCheckResultRecord]:
         options["sasl_plain_username"] = broker.sasl_username
     if broker.sasl_password is not None:
         options["sasl_plain_password"] = broker.sasl_password.get_secret_value()
+    name = apply_topic_namespace(topic)
+    # a topic named at construction with no group is assigned every partition at start
     consumer: Any = AIOKafkaConsumer(
+        name,
         bootstrap_servers=broker.bootstrap_servers,
         security_protocol=broker.security_protocol or "PLAINTEXT",
         group_id=None,
@@ -67,15 +70,9 @@ async def _read(topic: str, since: datetime) -> list[ModelCheckResultRecord]:
     await consumer.start()
     found: list[ModelCheckResultRecord] = []
     try:
-        name = apply_topic_namespace(topic)
-        await consumer.topics()
-        # the listing does not load a topic's partitions: request the one topic so its metadata is held
-        await consumer._client.add_topic(name)  # noqa: SLF001 - aiokafka has no public call that loads one topic's partitions
-        partitions = consumer.partitions_for_topic(name)
-        if not partitions:
+        tps = sorted(consumer.assignment(), key=lambda tp: tp.partition)
+        if not tps:
             raise LookupError(f"topic {name} has no partitions")
-        tps = [TopicPartition(name, p) for p in sorted(partitions)]
-        consumer.assign(tps)
         ends = await consumer.end_offsets(tps)
         starts = await consumer.offsets_for_times(
             {tp: int(since.timestamp() * 1000) for tp in tps}
