@@ -138,3 +138,10 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26476 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_dev_identity_provision_effect -m 'not e2e' -q -n 0 --no-cov --refuse-skips
     cwd: .
+- id: dod-omn26476-dev-build-flush-trigger
+  description: 'The tenant outbox flush is a declared trigger on every successful dev rebuild, so a tenant created on dev reaches tenant_registry_mirror; a build of another lane, a failed build and a build with no sha flush nothing.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_tenant_outbox_flush_effect/test_build_trigger.py tests/nodes/node_tenant_outbox_flush_effect/test_contract_shape.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
