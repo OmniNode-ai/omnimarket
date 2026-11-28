@@ -421,23 +421,25 @@ def refresh_probes(
             kept[p.id].read_at if p.id in kept else datetime.min.replace(tzinfo=UTC)
         ),
     )
+    # One read of the contract's topic serves every probe naming a gateway check: no source-control round trip, so no refresh window,
+    # cache or stage deadline applies, and it is read before the deadline-bound probes so a spent deadline never leaves it unread.
+    # With no source the probe is unread, never a pass.
     bus: ModelCheckResultRead | None = None
     for probe in ordered:
-        if probe.gateway_check:
-            # One read of the contract's topic serves every such probe: no source-control round trip, so no refresh window, cache or
-            # stage deadline applies. With no source the probe is unread, never a pass.
-            if bus is None:
-                bus = (
-                    check_results.read(
-                        rt.check_result_topic,
-                        now - timedelta(seconds=rt.gateway_reading_max_age_seconds),
-                    )
-                    if check_results is not None
-                    else ModelCheckResultRead(
-                        error="no bus source for the check results"
-                    )
+        if not probe.gateway_check:
+            continue
+        if bus is None:
+            bus = (
+                check_results.read(
+                    rt.check_result_topic,
+                    now - timedelta(seconds=rt.gateway_reading_max_age_seconds),
                 )
-            result[probe.id] = read_scheduled_run(probe, rt, bus, now)
+                if check_results is not None
+                else ModelCheckResultRead(error="no bus source for the check results")
+            )
+        result[probe.id] = read_scheduled_run(probe, rt, bus, now)
+    for probe in ordered:
+        if probe.gateway_check:
             continue
         previous = kept.get(probe.id)
         if (

@@ -191,3 +191,63 @@ def test_one_scheduled_run_of_ten_passes_shows_ten_of_ten(tmp_path: Path) -> Non
     board = build_board(rt.overlay, {r.source_id: r for r in reads.reads}, NOW)
     assert [c.state for c in board.criteria] == ["pass"] * 10
     assert source.calls == [rt.check_result_topic]
+
+
+def test_a_spent_stage_deadline_never_starves_a_scheduled_run_probe(
+    tmp_path: Path,
+) -> None:
+    """The bus read has no source-control round trip, so the deadline that cuts workflow probes short never skips it.
+
+    Live (2026-11-28): six workflow probes spent the stage deadline before C16 and C30 came up in the list, and both showed unread
+    beside scheduled runs that read PASS on the bus.
+    """
+    doc = copy.deepcopy(OVERLAY)
+    doc["criteria"] = [
+        {
+            "id": "C16",
+            "condition": "c",
+            "proof": "p",
+            "owner_ticket": "OMN-1",
+            "probes": ["c16-probe"],
+        }
+    ]
+    doc["probes"] = [
+        {
+            "id": "wf-probe",
+            "repository": "Org/cloudrepo",
+            "workflow": "wf.yml",
+            "max_age_seconds": 7200,
+        },
+        {
+            "id": "c16-probe",
+            "repository": "Org/cloudrepo",
+            "workflow": "cloud.yml",
+            "max_age_seconds": 7200,
+            "gateway_check": "C16",
+            "events": ["schedule"],
+        },
+    ]
+    doc["ledger_readings"] = []
+    rt = load_runtime(
+        OWN_CONTRACT, environ={}, overlay=ModelBetaBoardOverlay.model_validate(doc)
+    )
+    ticks = iter(range(1_000_000))
+
+    def clock():
+        # every reading of the clock is one stage deadline later than the last
+        return NOW + timedelta(seconds=next(ticks) * rt.stage_deadline_seconds)
+
+    source = FakeCheckResultSource(
+        records=[
+            _result("C16", EnumCheckVerdict.PASS, 10).model_dump(
+                mode="json", exclude={"emitted"}
+            )
+        ]
+    )
+
+    def run(argv, _timeout):
+        raise AssertionError("the deadline was spent before any workflow probe")
+
+    reads = refresh_probes(rt, tmp_path, NOW, run, clock, check_results=source)
+    board = build_board(rt.overlay, {r.source_id: r for r in reads.reads}, NOW)
+    assert board.criteria[0].state == "pass"
