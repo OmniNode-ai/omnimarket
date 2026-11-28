@@ -69,6 +69,8 @@ async def _read(topic: str, since: datetime) -> list[ModelCheckResultRecord]:
     try:
         name = apply_topic_namespace(topic)
         await consumer.topics()
+        # the listing does not load a topic's partitions: request the one topic so its metadata is held
+        await consumer._client.add_topic(name)  # noqa: SLF001 - aiokafka has no public call that loads one topic's partitions
         partitions = consumer.partitions_for_topic(name)
         if not partitions:
             raise LookupError(f"topic {name} has no partitions")
