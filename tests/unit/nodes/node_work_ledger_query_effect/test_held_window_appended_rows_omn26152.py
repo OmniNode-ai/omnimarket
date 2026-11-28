@@ -213,3 +213,22 @@ def test_a_paged_rows_poll_with_a_clock_moving_since_and_until_finds_its_hold(
             assert answer.matched == 12  # 12 - n held rows in window + n appended
     # a full read parses the whole window; each poll may parse only its own appended row
     assert max(parsed, default=0) <= 1
+
+
+def test_window_read_logs_which_path_ran(caplog: pytest.LogCaptureFixture) -> None:
+    """Each window read names its path (rebuilt, held, extended) so a live runtime shows it ran."""
+    clock = _Clock()
+    reader, node = _setup(clock)
+    logger_name = "omnimarket.nodes.node_work_ledger_query_effect.handlers.handler_work_ledger_query"
+    with caplog.at_level("INFO", logger=logger_name):
+        node.handle(_ask())
+        node.handle(_ask())
+        clock.tick()
+        assert reader.ingest({"row_id": "row-late", "raw_row": _row(40)})
+        node.handle(_ask())
+    paths = [
+        r.getMessage().split("path=")[1].split()[0]
+        for r in caplog.records
+        if "work ledger window read" in r.getMessage()
+    ]
+    assert paths == ["rebuilt", "held", "extended"]
