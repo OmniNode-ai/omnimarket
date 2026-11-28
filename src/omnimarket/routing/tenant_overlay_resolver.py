@@ -217,9 +217,7 @@ def resolve_tenant_overlay(
     routing tenant-zero's endpoint to a mis-shapen tenant row would be worse
     than failing loudly.
     """
-    if not tenant_id:
-        return None
-    if db is None:
+    if not tenant_id or db is None:
         return None
     try:
         rows = db.query(
@@ -295,9 +293,7 @@ def _optional_int(value: object) -> int | None:
         return None
     if isinstance(value, bool):
         raise ValueError(f"expected an int-like value, got bool: {value!r}")
-    if isinstance(value, int):
-        return value
-    if isinstance(value, str):
+    if isinstance(value, int | str):
         return int(value)
     raise ValueError(
         f"expected an int-like value, got {type(value).__name__}: {value!r}"
