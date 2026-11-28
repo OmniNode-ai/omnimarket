@@ -66,6 +66,12 @@ from omnimarket.events.dod_verify_retry import (
     ModelDodVerifyRetryState,
     reconcile_abandoned_attempt,
 )
+from omnimarket.handlers.bus_binding.declared_broker_publisher import (
+    DeclaredBrokerPublisher,
+)
+from omnimarket.models.model_dod_verify_completed_event import (
+    ModelDodVerifyCompletedEvent,
+)
 from omnimarket.nodes.node_dod_verify.handlers.handler_dod_verify import (
     HandlerDodVerify,
 )
@@ -484,6 +490,43 @@ def _occ_difference_main() -> None:
     sys.exit(0 if result.passed else 1)
 
 
+_VERDICT_TOPIC: Final = "onex.evt.omnimarket.dod-verify-completed.v1"
+_VERDICT_EVENT_TYPE: Final = "dod_verify.completed"
+
+
+def _verdict_publisher() -> DeclaredBrokerPublisher:
+    """The publisher that sends a verdict on the broker this node's overlay declares."""
+    return DeclaredBrokerPublisher(node="node_dod_verify")
+
+
+def _publish_local_done_gate_verdict(
+    event: ModelDodVerifyCompletedEvent,
+    command: ModelDodVerifyStartCommand,
+) -> bool:
+    """Put a local_done_gate run's verdict on the bus so the receipt store keeps its receipt (OMN-26729).
+
+    A run on a lab host returned its completed event and dropped it, so the receipt reached no store
+    and the hosted verifier never counted the lab-only item verified. A hosted or dry run publishes
+    nothing, and a verdict with no receipt has nothing for the store.
+    """
+    if (
+        command.dry_run
+        or command.execution_audience
+        is not EnumDodVerifyExecutionAudience.LOCAL_DONE_GATE
+        or (
+            event.local_done_gate_receipt is None and not event.local_done_gate_receipts
+        )
+    ):
+        return False
+    return _verdict_publisher().publish(
+        topic=_VERDICT_TOPIC,
+        event_type=_VERDICT_EVENT_TYPE,
+        payload=event.model_dump(mode="json"),
+        event_id=str(event.correlation_id),
+        correlation_id=str(event.correlation_id),
+    )
+
+
 def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "occ-difference":
         _occ_difference_main()
@@ -571,7 +614,7 @@ def main() -> None:
 
     handler = HandlerDodVerify()
     try:
-        state, _event = handler.run_verification(command)
+        state, event = handler.run_verification(command)
     except BaseException as exc:
         # A killed or faulting run is recorded as the typed run fault it is,
         # then re-raised unchanged. Without this the process leaves an
@@ -596,6 +639,8 @@ def main() -> None:
         )
 
     sys.stdout.write(state.model_dump_json(indent=2) + "\n")
+    if _publish_local_done_gate_verdict(event, command):
+        sys.stderr.write(f"verdict published on {_VERDICT_TOPIC}\n")
     if state.error_message:
         sys.stderr.write(state.error_message + "\n")
 
