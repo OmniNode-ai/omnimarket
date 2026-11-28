@@ -196,6 +196,19 @@ def test_dockerfile_copies_every_wheel_force_include(dockerfile: str) -> None:
 
 
 @pytest.mark.unit
+def test_dockerfile_copy_sources_exist_in_build_context(dockerfile: str) -> None:
+    """OMN-26715: a COPY of a path the checkout lacks fails the image build."""
+    missing = [
+        src
+        for line in dockerfile.splitlines()
+        if line.startswith("COPY ")
+        for src in line.split()[1:-1]
+        if not src.startswith("--") and not (ROOT / src).exists()
+    ]
+    assert missing == []
+
+
+@pytest.mark.unit
 def test_workflow_consumers_and_health_controls(job: dict[str, Any]) -> None:
     probe = step(job, "Delegate-skill command topic has a live consumer group")["run"]
     for required in (

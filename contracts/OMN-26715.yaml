@@ -4,33 +4,33 @@
 schema_version: "1.0.0"
 ticket_id: OMN-26715
 title: "A runtime integration branch carries every open launch change, builds one image, and runs on the stability lane for testing"
-summary: "The omnimarket integration branch carries current dev, and its runtime Dockerfile copies config/onex into the image so the wheel force-include resolves."
+summary: "The omnimarket integration branch carries current dev, and its runtime Dockerfile copies only paths the checkout holds, so the composed image builds."
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
   - id: req-omn26715-omnimarket-branch-carries-dev
-    statement: "The omnimarket integration branch holds current dev and its runtime layer copies config/onex."
+    statement: "The omnimarket integration branch holds current dev and its runtime layer copies only paths the checkout holds."
     acceptance:
       - id: AC1
         statement: "AC1: an integration branch exists in each of the three repositories off current dev, holding every in-scope pull request head that merges cleanly or with a recorded conflict resolution; each pull request left out is named with its reason -- falsifier: a listing of the branch's merge commits matches the in-scope list minus the named exclusions"
 evidence_requirements:
   - kind: manual
-    description: "Dockerfile.runtime copies config/onex into the runtime layer."
-    command: "grep -n 'COPY --chown=omniinfra:omniinfra config/onex/ /opt/omnimarket/config/onex/' Dockerfile.runtime"
+    description: "Every COPY source in Dockerfile.runtime exists in the checkout."
+    command: "uv run pytest tests/unit/docker/test_composed_runtime_image_omn21279.py -q -k copy_sources"
 emergency_bypass:
   enabled: false
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
-  - id: dod-omn26715-dockerfile-copies-config-onex
-    description: "Dockerfile.runtime carries the COPY of config/onex that the pyproject wheel force-include needs; a Dockerfile without it fails the image build."
+  - id: dod-omn26715-dockerfile-copy-sources-exist
+    description: "Every COPY source in Dockerfile.runtime exists in the checkout; the stale COPY of config/onex (absent after dev's merge, no wheel force-include left) failed the composed image build."
     source: manual
     binds_ac: [AC1]
     checks:
       - check_type: command
         check_value: >-
-          grep -n 'COPY --chown=omniinfra:omniinfra config/onex/ /opt/omnimarket/config/onex/' Dockerfile.runtime
+          uv run pytest tests/unit/docker/test_composed_runtime_image_omn21279.py -q -k copy_sources
         cwd: .
   - id: dod-omn26715-branch-carries-dev-head
     description: "The integration branch holds origin/dev at the head this merge was cut from (dev 6517487519 is an ancestor of the branch head)."
