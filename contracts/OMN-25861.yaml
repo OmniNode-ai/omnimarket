@@ -5,6 +5,18 @@ summary: 'usage-by-model-day.v1 grouped calls by the model called and served no 
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn25861-ac1-accepted-20261128t1745z:
+    - label: AC1
+      criterion_hash: 5589e472736935ea1b96cd778789dd23fc8b0643a2093824e14c6c0fa9d02d75
+      proposed_by: lane=dod-closeout-bind-2026-11-28T1745Z-c0
+      accepted_by: lane=dod-closeout-accept-2026-11-28T1745Z-c0
+    dod-omn25861-ac2-accepted-20261128t1745z:
+    - label: AC2
+      criterion_hash: 597180d7638a39963ca9f61ad3436e9a723cb81993d9805604f24065f66c5563
+      proposed_by: lane=dod-closeout-bind-2026-11-28T1745Z-c0
+      accepted_by: lane=dod-closeout-accept-2026-11-28T1745Z-c0
 requirements:
 - id: req-omn25861-usage-rows-serve-backends
   statement: Each usage-by-model-day row serves the backends its calls were reached through.
@@ -69,3 +81,30 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest -q tests/contracts/test_omn25861_lab_item_bus_lane.py
     cwd: "${OMNI_HOME}/omnimarket"
+- id: dod-omn25861-ac1-accepted-20261128t1745z
+  description: 'AC1: two calls to one model, one through byok-reflection and one direct, give one row whose backends is ["byok-reflection"] on the local store and through the real local delegate producer; a call with no stated backend makes its row unknown and each row lists only its own calls'' backends; the writer sends the statements each 0004 column state needs. Six of the seven selected tests fail with the product changes of omnimarket#6869 reverted.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/projection/test_omn25861_usage_backends.py -q -p no:randomly --no-cov -k a_model_reached_through_byok_reflection_serves_it
+    cwd: "${OMNI_HOME}/omnimarket"
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_omn25861_local_dispatch_usage_backend.py -q -p no:randomly --no-cov -k serves_it_from_the_real_producer
+    cwd: "${OMNI_HOME}/omnimarket"
+  - check_type: test_passes
+    check_value: uv run pytest tests/projection/test_omn25861_usage_backends.py -q -p no:randomly --no-cov -k "no_stated_backend_makes_the_row_unknown or each_row_lists_only_its_own_calls_backends"
+    cwd: "${OMNI_HOME}/omnimarket"
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_omn25861_usage_backends_writer.py -q -p no:randomly --no-cov
+    cwd: "${OMNI_HOME}/omnimarket"
+- id: dod-omn25861-ac2-accepted-20261128t1745z
+  description: 'AC2: the integration-proof item''s command, and the command it sends to the lab after --, each start with a program in DEFAULT_ALLOWED_EXECUTABLES. Both tests fail against the contract as it stood before omnimarket#6945, where the item started with env.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/contracts/test_omn25861_lab_item_allowed_program.py
+    cwd: .
