@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Protocol, runtime_checkable
 
@@ -73,6 +74,7 @@ def _select_pool_secret_ref(
     selector_key: str | None,
     now: datetime,
     exact_ref_only: bool = False,
+    secret_resolvable: Callable[[str], bool] | None = None,
 ) -> str | None:
     """Choose the key this request runs on from the tenant's pool (OMN-20992).
 
@@ -97,6 +99,13 @@ def _select_pool_secret_ref(
       of it over the candidates sorted by ref: stable for one request, spread
       across the pool over many, and independent of the order a read returns.
     * Without one, the overlay's own ref is kept while it is a candidate.
+    * With ``secret_resolvable`` (OMN-26043, operator ruling 2026-11-28T21:48:49Z)
+      a live key whose secret cannot be resolved is skipped: the hash's own
+      pick is tried first and the next live keys after it in sorted order are
+      tried until one resolves, so a failing key never ends the run while a
+      sibling key of the same provider works. The pool stays the customer's own
+      provider: when no live key resolves the result is ``None`` and the call
+      fails closed.
     * Catalogued keys with none live: ``None``. The row is kept, so the tenant
       fails closed at the effect boundary instead of falling back to a house
       key (OMN-17372 ruling 3).
@@ -162,9 +171,35 @@ def _select_pool_secret_ref(
         )
         return None
     if selector_key is None:
-        return overlay_secret_ref if overlay_secret_ref in live else live[0]
-    digest = hashlib.sha256(selector_key.encode("utf-8")).digest()
-    return live[int.from_bytes(digest[:8], "big") % len(live)]
+        start = live.index(overlay_secret_ref) if overlay_secret_ref in live else 0
+    else:
+        digest = hashlib.sha256(selector_key.encode("utf-8")).digest()
+        start = int.from_bytes(digest[:8], "big") % len(live)
+    if secret_resolvable is None:
+        return live[start]
+    for offset in range(len(live)):
+        ref = live[(start + offset) % len(live)]
+        if secret_resolvable(ref):
+            if offset:
+                logger.warning(
+                    "tenant key pool skipped %d key(s) with no resolvable "
+                    "secret: tenant_id=%s provider=%s skipped_first=%s chosen=%s",
+                    offset,
+                    tenant_id,
+                    provider,
+                    live[start],
+                    ref,
+                )
+            return ref
+    logger.warning(
+        "tenant key pool has no key with a resolvable secret: tenant_id=%s "
+        "provider=%s live=%d; the route is kept with no key so the call fails "
+        "closed",
+        tenant_id,
+        provider,
+        len(live),
+    )
+    return None
 
 
 def _not_expired(value: object, now: datetime) -> bool:

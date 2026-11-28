@@ -52,6 +52,7 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 from omnimarket.handlers.tenant_model_candidates import selected_key_models
@@ -160,6 +161,7 @@ def resolve_tenant_overlay(
     task_type: str,
     selector_key: str | None = None,
     now: datetime | None = None,
+    secret_resolvable: Callable[[str], bool] | None = None,
 ) -> ModelTenantRoutingOverlayBackend | None:
     """Resolve a tenant's routing overlay for one ``task_type``, or ``None``.
 
@@ -254,6 +256,7 @@ def resolve_tenant_overlay(
         overlay_secret_ref=_optional_str(row.get("secret_ref")),
         selector_key=selector_key,
         now=now if now is not None else datetime.now(UTC),
+        secret_resolvable=secret_resolvable,
     )
     models = selected_key_models(
         db,
