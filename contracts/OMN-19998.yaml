@@ -266,6 +266,11 @@ requirements:
     acceptance:
       - id: AC134
         statement: 'AC134: the accepted bindings of OMN-22621 AC1 and OMN-22623 AC2 use check_type test_passes, every repo contract binds every criterion, and no command check hides a pytest run behind uv run --frozen -- falsifier: uv run --frozen pytest tests/ci/test_repo_evidence_caller_workflow.py -q --no-cov -n 0 -p no:randomly -k "every_repo_contract_binds_every_criterion or hides_a_pytest_run or accepted_pytest_bindings"'
+  - id: req-omn19998-codex-model-brief-overlay
+    statement: The Codex model node loads its deployed overlay and takes the runner's brief, so a Codex lane gets a model instead of a failed node run.
+    acceptance:
+      - id: AC135
+        statement: 'AC135: node_codex_model_compute loads an overlay with initial_model, escalation_model and escalation_round_threshold, accepts a brief, and returns the escalation model for Security scope yes or a round at the threshold and the initial model otherwise -- falsifier: uv run --frozen pytest tests/nodes/node_codex_model_compute -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: Recorded gate subject spellings and named causes run through the production ledger parser and contract handler.
@@ -1013,4 +1018,12 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/ci/test_repo_evidence_caller_workflow.py -q --no-cov -n 0 -p no:randomly -k "every_repo_contract_binds_every_criterion or hides_a_pytest_run or accepted_pytest_bindings"
+        cwd: .
+  - id: dod-omn19998-codex-model-brief-overlay
+    description: The Codex model node loads the deployed overlay shape (initial, escalation and threshold keys beside the declared ids) and accepts the runner's brief. A brief with Security scope yes or Round at the threshold gets the escalation model, any other brief the initial model, and an asked declared id wins; at the pre-fix node six of these tests fail. This scoped proof binds the Codex model node tests and does not assert the landing controller criteria of the ticket.
+    source: manual
+    binds_ac: [AC135]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_codex_model_compute -q --no-cov -n 0 -p no:randomly
         cwd: .
