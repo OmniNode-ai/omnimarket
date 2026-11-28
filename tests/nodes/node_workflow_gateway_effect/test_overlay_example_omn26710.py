@@ -16,6 +16,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
+from omnimarket.nodes.node_workflow_gateway_effect.handlers import http_dependencies
 from omnimarket.nodes.node_workflow_gateway_effect.handlers.http_app import create_app
 from omnimarket.nodes.node_workflow_gateway_effect.handlers.http_dependencies import (
     OVERLAY_ID,
@@ -77,12 +78,24 @@ async def _status(app_root: Path | None, monkeypatch: pytest.MonkeyPatch) -> int
     return answer.status_code
 
 
+class _NobodyIdentity:
+    async def resolve(self, headers: Any) -> None:
+        return None
+
+
+async def _no_key_identity(**_: Any) -> _NobodyIdentity:
+    return _NobodyIdentity()
+
+
 async def test_settings_from_the_mount_configure_the_gateway(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     folder = tmp_path / OVERLAY_ID
     folder.mkdir()
     (folder / "overlay.yaml").write_text(EXAMPLE.read_text(encoding="utf-8"))
+    # The key store is probed once at build; this test has no database, so the probe answers an identity that
+    # resolves nobody and the request is refused at authentication.
+    monkeypatch.setattr(http_dependencies, "build_api_key_identity", _no_key_identity)
     # Configured: the request reaches authentication and is refused there, not with 503.
     assert await _status(tmp_path, monkeypatch) == 401
 
