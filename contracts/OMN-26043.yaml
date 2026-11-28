@@ -330,3 +330,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_dev_tenant_overlay_seam.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26043-gateway-recreate-settle
+  description: "A gateway check whose request gets no answer waits up to settle_s for the gateway's /health to answer and then grades once, so a dev recreate no longer reads NOT_MEASURED (the 15Z run of 2026-11-28 read 7 of 10 NOT_MEASURED, every reason 'the gateway did not answer', across the 15:13Z recreate); a gateway still down after the window reads NOT_MEASURED as before. The two new tests fail on the previous commit (settle_s is not a setting) and pass after: a gateway that returns mid-run grades PASS, one that never returns stays NOT_MEASURED within the bounded window. This binds AC5."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_gateway_checks.py -q --no-cov -n 0 -p no:randomly -k "recreating or never_returns or cannot_be_reached"
+    cwd: .
