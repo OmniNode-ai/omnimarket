@@ -99,7 +99,7 @@ dod_evidence:
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: python3 -m omnimarket.nodes.node_delegation_orchestrator.governed_code_count "$OMNI_HOME/.onex_state/runs"
+    check_value: uv run --frozen python -m omnimarket.nodes.node_delegation_orchestrator.governed_code_count "$OMNI_HOME/.onex_state/runs"
     cwd: .
 - id: dod-omn26656-hosted-deploy-check
   description: 'Deploy check the hosted runner can run: the shared authority names the check set a contract leaves in force and the gate evaluates the executed-test check beside the schema. This binds no criterion by itself.'
@@ -240,4 +240,11 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/delegation/test_response_contract_adds_code_checks_omn26656.py -q --no-cov -n 0 -p no:randomly -k "gate_refuses or gate_accepts or bus or local_path or checks_in_force"
+    cwd: .
+- id: dod-omn26656-live-count-runs-under-uv
+  description: The live seven-day count command names uv run, because the Done gate's bare python3 finds no omnimarket module and failed that item while the twenty-one other items passed; the test fails on the merge base's bare python3 command and on any later bare module command.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_omn26656_live_count_item_runs_under_uv.py -q --no-cov -n 0 -p no:randomly
     cwd: .
