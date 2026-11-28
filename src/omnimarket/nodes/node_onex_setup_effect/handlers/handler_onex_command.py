@@ -18,6 +18,11 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
+#: omnibase_core#2362 lists only its customer groups to a child `onex` unless this
+#: is on; the TUI filters by its own customer_commands, so the commands it runs
+#: must resolve the same groups its tree listed.
+_SHOW_ALL_COMMANDS = {"ONEX_CLI_SHOW_ALL_COMMANDS": "1"}
+
 
 def _stop(process: asyncio.subprocess.Process) -> None:
     """End a cancelled onex run and every process it started, so none keeps working.
@@ -58,6 +63,7 @@ class HandlerOnexCommand:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
             start_new_session=True,
+            env={**os.environ, **_SHOW_ALL_COMMANDS},
         )
         assert process.stdout is not None
         if stdin is not None and process.stdin is not None:
@@ -84,6 +90,7 @@ class HandlerOnexCommand:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             start_new_session=True,
+            env={**os.environ, **_SHOW_ALL_COMMANDS},
         )
         try:
             out, err = await process.communicate(
@@ -99,4 +106,8 @@ class HandlerOnexCommand:
         )
 
     def in_terminal(self, argv: tuple[str, ...]) -> int:
-        return subprocess.run([self._onex, *argv], check=False).returncode
+        return subprocess.run(
+            [self._onex, *argv],
+            check=False,
+            env={**os.environ, **_SHOW_ALL_COMMANDS},
+        ).returncode

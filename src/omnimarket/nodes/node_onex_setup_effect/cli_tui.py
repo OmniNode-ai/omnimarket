@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
 import re
 import shlex
 import signal
@@ -311,6 +312,10 @@ def _needs_terminal(command: click.Command) -> bool:
     return False
 
 
+#: The operator switch of omnibase_core#2362 (``OPERATOR_SWITCH_ENV``).
+_SHOW_ALL_COMMANDS = "ONEX_CLI_SHOW_ALL_COMMANDS"
+
+
 def command_tree(root: click.Group) -> tuple[ModelTuiCommand, ...]:
     """Every leaf command under ``root``, read from click at call time."""
     found: list[ModelTuiCommand] = []
@@ -336,7 +341,17 @@ def command_tree(root: click.Group) -> tuple[ModelTuiCommand, ...]:
                 )
             )
 
-    walk(root, click.Context(root, info_name="onex"), ())
+    # omnibase_core#2362 lists only its customer groups unless the operator switch
+    # is on; the TUI filters by its own customer_commands, so it reads the whole tree.
+    previous = os.environ.get(_SHOW_ALL_COMMANDS)
+    os.environ[_SHOW_ALL_COMMANDS] = "1"
+    try:
+        walk(root, click.Context(root, info_name="onex"), ())
+    finally:
+        if previous is None:
+            os.environ.pop(_SHOW_ALL_COMMANDS, None)
+        else:
+            os.environ[_SHOW_ALL_COMMANDS] = previous
     return tuple(sorted(found, key=lambda entry: entry.path))
 
 
