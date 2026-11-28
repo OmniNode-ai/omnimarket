@@ -68,6 +68,13 @@ dod_evidence:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26044 --kind test -- uv run --frozen pytest tests/nodes/node_onex_setup_effect/test_customer_surface_no_omni_home_omn26044.py -q --no-cov
         cwd: .
+  - id: dod-omn26044-no-inner-env-in-lab-commands
+    description: "The lab host refuses env as an executable, so no lab-work command in this contract may carry an inner env after the double dash. The check fails if any line of this contract still has one."
+    source: manual
+    checks:
+      - check_type: command
+        check_value: bash -c '! grep -nE -- "--kind test -- en[v] " contracts/OMN-26044.yaml'
+        cwd: .
   - id: dod-omn26044-c17-collector-tests
     description: "AC6: the collector's guide read, install-line parse, parameter audit with its seeded controls, the in-machine driver against an onex that hides an undeclared group unless the switch is on, and the machine over a fake runner (clean install reads PASS, a run without the switch reads FAIL naming it, a failed install reads FAIL, an unreadable guide or a host without uv reads PRECONDITION-ABSENT and installs nothing)."
     source: manual
