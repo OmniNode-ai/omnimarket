@@ -140,9 +140,7 @@ def test_cli_carries_the_explicit_delegation_link_to_the_verdict(
     monkeypatch.delenv("ONEX_EVIDENCE_ROOT", raising=False)
 
     def run_verification(
-        self: HandlerDodVerify,
-        command: ModelDodVerifyStartCommand,
-        evidence_results: list[ModelEvidenceCheckResult] | None = None,
+        self: HandlerDodVerify, command: ModelDodVerifyStartCommand
     ) -> tuple[ModelDodVerifyState, object]:
         assert command.correlation_id == verification
         assert command.delegation_correlation_id == delegation
@@ -201,9 +199,7 @@ def test_cli_rejects_a_malformed_delegation_link_before_verification(
     def unexpected_handler() -> HandlerDodVerify:
         pytest.fail("malformed delegation link reached verification")
 
-    monkeypatch.setattr(
-        dod_main, "HandlerDodVerifyPublishingVerdict", unexpected_handler
-    )
+    monkeypatch.setattr(dod_main, "HandlerDodVerify", unexpected_handler)
     with pytest.raises(SystemExit) as exc:
         dod_main.main()
     assert exc.value.code == 2

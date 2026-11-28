@@ -66,8 +66,8 @@ from omnimarket.events.dod_verify_retry import (
     ModelDodVerifyRetryState,
     reconcile_abandoned_attempt,
 )
-from omnimarket.nodes.node_dod_verify.handlers.handler_dod_verify_publishing_verdict import (
-    HandlerDodVerifyPublishingVerdict,
+from omnimarket.nodes.node_dod_verify.handlers.handler_dod_verify import (
+    HandlerDodVerify,
 )
 from omnimarket.nodes.node_dod_verify.models.model_dod_verify_start_command import (
     ModelDodVerifyStartCommand,
@@ -569,7 +569,7 @@ def main() -> None:
         attempt = _open_attempt(ledger, args.ticket_id)
         ledger.write(attempt)
 
-    handler = HandlerDodVerifyPublishingVerdict()
+    handler = HandlerDodVerify()
     try:
         state, _event = handler.run_verification(command)
     except BaseException as exc:

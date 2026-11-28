@@ -128,7 +128,7 @@ class TestDodVerifyOnMerge:
             for entry in contract.handler_routing.handlers
         }
         assert wired == {
-            "HandlerDodVerifyPublishingVerdict": (_START_TOPIC,),
+            "HandlerDodVerify": (_START_TOPIC,),
             "HandlerDodVerifyOnMerge": (_MERGED_TOPIC,),
         }
 

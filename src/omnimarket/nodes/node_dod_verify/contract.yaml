@@ -15,11 +15,9 @@ description: >
   evidence checks against it, and emits a structured verification report.
   Simple single-shot computation, not a multi-phase FSM.
 
-# OMN-26729: the node's own handler is the one the command line runs; it adds the local_done_gate
-# verdict publish and leaves a hosted or dry run as HandlerDodVerify ran it.
 handler:
-  module: omnimarket.nodes.node_dod_verify.handlers.handler_dod_verify_publishing_verdict
-  class: HandlerDodVerifyPublishingVerdict
+  module: omnimarket.nodes.node_dod_verify.handlers.handler_dod_verify
+  class: HandlerDodVerify
   input_model: omnimarket.nodes.node_dod_verify.models.model_dod_verify_start_command.ModelDodVerifyStartCommand
 
 # OMN-12420: single-handler operation_match with an inline event_model so the
@@ -41,8 +39,8 @@ handler_routing:
     - operation: verify
       topic: onex.cmd.omnimarket.dod-verify-start.v1
       handler:
-        name: HandlerDodVerifyPublishingVerdict
-        module: omnimarket.nodes.node_dod_verify.handlers.handler_dod_verify_publishing_verdict
+        name: HandlerDodVerify
+        module: omnimarket.nodes.node_dod_verify.handlers.handler_dod_verify
       event_model:
         name: ModelDodVerifyStartCommand
         module: omnimarket.nodes.node_dod_verify.models.model_dod_verify_start_command

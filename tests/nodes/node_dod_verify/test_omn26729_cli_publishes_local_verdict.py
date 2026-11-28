@@ -23,8 +23,8 @@ from omnimarket.models.model_dod_verify_state import (
     ModelEvidenceCheckResult,
 )
 from omnimarket.nodes.node_dod_verify import __main__ as cli
-from omnimarket.nodes.node_dod_verify.handlers.handler_dod_verify_publishing_verdict import (
-    HandlerDodVerifyPublishingVerdict,
+from omnimarket.nodes.node_dod_verify.handlers.handler_dod_verify import (
+    HandlerDodVerify,
 )
 from omnimarket.nodes.node_dod_verify.models.model_dod_contract_subject import (
     ModelDodContractSubject,
@@ -78,7 +78,7 @@ class _Stub:
         ]
 
 
-class _Handler(HandlerDodVerifyPublishingVerdict):
+class _Handler(HandlerDodVerify):
     def _make_collector(self) -> Any:
         return _Stub()
 
@@ -88,7 +88,7 @@ class _Handler(HandlerDodVerifyPublishingVerdict):
 
 def _run(monkeypatch: pytest.MonkeyPatch, audience: str, *extra: str) -> _Recorder:
     recorder = _Recorder()
-    monkeypatch.setattr(cli, "HandlerDodVerifyPublishingVerdict", _Handler)
+    monkeypatch.setattr(cli, "HandlerDodVerify", _Handler)
     monkeypatch.setattr(sys.modules[__name__], "_RECORDER", recorder)
     monkeypatch.delenv("ONEX_EVIDENCE_ROOT", raising=False)
     monkeypatch.setattr(
@@ -116,7 +116,7 @@ def test_hosted_and_dry_runs_publish_nothing(monkeypatch: pytest.MonkeyPatch) ->
     assert _run(monkeypatch, "local_done_gate", "--dry-run").sent == []
 
 
-def test_contract_routes_the_verify_operation_to_the_publishing_handler() -> None:
+def test_contract_binds_the_handler_that_publishes() -> None:
     contract = yaml.safe_load(
         (Path(cli.__file__).resolve().parent / "contract.yaml").read_text(
             encoding="utf-8"
