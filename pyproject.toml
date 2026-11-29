@@ -1517,6 +1517,8 @@ node_team_identity_compute = "omnimarket.nodes.node_team_identity_compute"
 node_tech_debt_sweep_orchestrator = "omnimarket.nodes.node_tech_debt_sweep_orchestrator"
 node_temp_retention_effect = "omnimarket.nodes.node_temp_retention_effect"
 node_temporal_health_alarm_effect = "omnimarket.nodes.node_temporal_health_alarm_effect"
+node_tenant_api_key_effect = "omnimarket.nodes.node_tenant_api_key_effect"
+node_tenant_cli_effect = "omnimarket.nodes.node_tenant_cli_effect"
 node_tenant_delegations_read_effect = "omnimarket.nodes.node_tenant_delegations_read_effect"
 node_tenant_outbox_flush_effect = "omnimarket.nodes.node_tenant_outbox_flush_effect"
 node_tenant_provision_effect = "omnimarket.nodes.node_tenant_provision_effect"
@@ -1699,6 +1701,8 @@ test-loop = "omnimarket.cli.cli_test_loop:test_loop_group"
 # projection, refusing a stale row; registered here for the same reason as
 # "cloud" and "local".
 pr-state = "omnimarket.nodes.node_pr_state_read_effect.cli:pr_state_group"
+# `onex tenant` -- create a tenant and mint and revoke its gateway key over the bus; registered here for the same reason as "cloud".
+tenant = "omnimarket.nodes.node_tenant_cli_effect.cli:tenant_group"
 # `onex agent-message` -- send and read agent messages from any platform, and serve them as MCP tools.
 agent-message = "omnimarket.nodes.node_agent_message_client_effect.cli:agent_message_group"
 # OMN-19976: `onex dashboard` -- serve this install's projection exposures to the
@@ -1798,6 +1802,7 @@ bus-binding = "The bus binding a command used, and the outbox it holds while deg
 secret = "Manage the provider credentials this machine resolves references to."
 models = "Set up the models delegation can use: Google Gemini, OpenRouter, OpenAI, Reflection AI, Anthropic, GLM (z.ai), or a Local Model: any model server you run, by its endpoint URL."
 seed = "Seed labelled fixture delegations through the real projection."
+tenant = "Create a tenant and mint and revoke its gateway keys, over the event bus."
 scm = "GitHub work through the source-control nodes: one verb, one typed answer."
 settings = "Set, read and list the settings the central store holds."
 ticket = "Create, read, comment on or transition Linear tickets over the event bus."
