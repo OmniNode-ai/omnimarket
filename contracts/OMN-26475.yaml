@@ -34,13 +34,6 @@ requirements:
       - id: "AC4"
         statement: |-
           AC4: the gateway_key reference maps to its folder and key -- falsifier: the test in `tests/nodes/node_secret_store_effect/` asserting `_load_namespaces` maps `gateway_key/<name>` to `/tenant-gateway-keys` and the key fails
-  - id: "req-omn26475-shared-overlay"
-    statement: |-
-      The tenant key node reads the shared overlay document model and keeps no node-local copy.
-    acceptance:
-      - id: "AC5"
-        statement: |-
-          AC5: the tenant key node's handler and test support use the shared ModelTenantApiKeyOverlay and the node holds no local copy -- falsifier: `uv run pytest tests/nodes/node_tenant_api_key_effect/test_shared_overlay_model.py -q -n 0 --no-cov` fails, or the node's models package still defines or exports ModelTenantApiKeyOverlay
 evidence_requirements:
   - kind: "tests"
     description: "The CLI, entry point registration and namespace tests pass at the pushed head."
@@ -112,3 +105,18 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_tenant_provision_effect -q -n 0 --no-cov"
         cwd: "."
+  - id: "dod-omn26475-ac5-retired"
+    description: "OMN-26475 carries AC1 to AC4 on the ticket now; the AC5 binding of dod-omn26475-ac5-shared-overlay claims a criterion the ticket no longer has, and is retired with a typed entry. The retired item still runs its own tests."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/contracts/test_omn26475_deleted_criteria_retired.py -q --no-cov -n 0 -p no:cacheprovider"
+        cwd: "."
+    supersedes_ac_binding:
+      - item: "dod-omn26475-ac5-shared-overlay"
+        label: "AC5"
+        reason_kind: no_longer_applicable
+        reason: "OMN-26475 carries no AC5 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has."
+        retired_by: "q-close26475-1920c"
+        retired_at: "2026-11-29T19:50:00Z"
