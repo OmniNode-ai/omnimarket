@@ -78,7 +78,6 @@ from omnimarket.models.model_local_server_details import ModelLocalServerDetails
 from omnimarket.nodes.node_onex_setup_effect.cli_model_table import (
     ModelTable,
     entry_key,
-    keycaps,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import (
     active_colours,
@@ -2731,7 +2730,7 @@ class DockerScreen(_TabbedScreen[None]):
             yield Label(Text(words.title, style=_style("primary", "bold")))
             yield Static(Text(words.idle, style=_style("muted")), id="xstate")
             yield Static("", id="xnote")
-            yield Static(keycaps(tui_design().model_table.help["docker"]), id="xkeys")
+            yield Static(_tab_hint("tab_hint_docker"), id="xkeys")
             with Horizontal(id="xbuttons"):
                 for label, button_id in (
                     ("button_start", "xstart"),

@@ -126,29 +126,6 @@ class ModelTuiTheme(BaseModel):
         )
 
 
-class ModelTuiBannerWord(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    text: str = Field(min_length=1)
-    gradient: str
-
-
-class ModelTuiTip(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    key: str
-    text: str
-
-
-class ModelTuiBanner(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    greeting: str = ""
-    words: tuple[ModelTuiBannerWord, ...] = Field(min_length=1)
-    tagline: str
-    tips: tuple[ModelTuiTip, ...]
-
-
 class ModelTuiWordmark(BaseModel):
     """The ONEX wordmark: the same number of rows, all of one width."""
 
@@ -716,7 +693,6 @@ class ModelTuiDesign(BaseModel):
     themes: dict[str, ModelTuiTheme] = Field(default_factory=dict)
     header: ModelTuiHeader
     welcome: ModelTuiWelcome
-    banner: ModelTuiBanner
     task_card: ModelTuiTaskCard
     footer: ModelTuiFooter
     doctor_page: ModelTuiDoctorPage

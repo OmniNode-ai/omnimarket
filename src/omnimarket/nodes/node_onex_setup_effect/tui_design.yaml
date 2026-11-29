@@ -77,20 +77,6 @@ welcome:
     E: ["#####", "#....", "####.", "#....", "#####"]
     X: ["#...#", ".#.#.", "..#..", ".#.#.", "#...#"]
 
-banner:
-  greeting: ""
-  words:
-    - {text: WELCOME TO, gradient: fresh}
-    - {text: OMNINODE, gradient: cool}
-    - {text: DELEGATION, gradient: warm}
-  tagline: "Your tasks, your models: run them where it costs least."
-  tips:
-    - {key: type a task, text: and press Enter to delegate it}
-    - {key: /config, text: "providers, keys and models"}
-    - {key: /model, text: pick the model to use first}
-    - {key: /delegation, text: Claude Code on or off}
-    - {key: /, text: "the commands   ·   ↑↓ history   ·   ctrl+c quit"}
-
 # Shortcuts are the TUI's own commands; customer_commands below picks what / lists.
 shortcuts:
   - {path: [config], action: config, help: "Manage providers, keys and models or run guided setup."}
@@ -611,7 +597,7 @@ words:
   tab_hint_delegation: "space switch · ctrl+s save · esc close"
   tab_hint_dashboard_stopped: "s start · esc close"
   tab_hint_dashboard_running: "enter open · s stop · esc close"
-  tab_hint_docker: "Tab next screen · S start · X stop · Esc back"
+  tab_hint_docker: "s start · x stop · esc back"
   # The one line under the tabs: how many models, on how many servers, and the first.
   summary: "{dot} {models} · {servers} · {first}"
   summary_no_servers: "{dot} {models} · {first}"
