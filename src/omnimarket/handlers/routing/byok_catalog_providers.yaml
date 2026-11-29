@@ -342,7 +342,6 @@ providers:
 - id: hetzner
   name: Hetzner
   api: https://inference.hetzner.com/v1
-  doc: https://experiments.hetzner.com/docs/inference
 - id: hopper
   name: Hopper
   api: https://api.withhopper.com/v1
