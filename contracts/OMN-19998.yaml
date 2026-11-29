@@ -276,6 +276,11 @@ requirements:
     acceptance:
       - id: AC135
         statement: 'AC135: a lab-agent backend with a bound local rung answers through it with the local model named on the receipt, and with none bound still returns launch_failed; the local rung adapter takes the local tier pick from the routing authority and runs the local dispatch port pinned to it -- falsifier: uv run --frozen pytest tests/unit/delegation/test_harness_lab_agent_local_rung.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-locked-pydantic-advisory
+    statement: The locked pydantic is outside the range the Dependency Security Scan's advisory SFTY-20261029-23230 affects.
+    acceptance:
+      - id: AC137
+        statement: 'AC137: the locked pydantic is 2.14.0 or newer and the range check fails a lock that pins 2.13.5 -- falsifier: uv run --frozen pytest tests/ci/test_locked_pydantic_advisory.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: Recorded gate subject spellings and named causes run through the production ledger parser and contract handler.
@@ -1049,4 +1054,13 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_lab_work_unit_effect/test_bare_cache_origin_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+
+  - id: dod-omn19998-locked-pydantic-advisory
+    description: At the base uv.lock pins pydantic 2.13.5, which the Dependency Security Scan reports under SFTY-20261029-23230 (affected >=2.0.0,<2.14.0); with the lock at 2.14.4 the locked-version test passes and the range check still fails a lock that pins 2.13.5.
+    source: manual
+    binds_ac: [AC137]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_locked_pydantic_advisory.py -q --no-cov -n 0 -p no:randomly
         cwd: .
