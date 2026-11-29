@@ -19,11 +19,13 @@ Failure modes:
 from __future__ import annotations
 
 import asyncio
+import subprocess
 import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import click
 import pytest
 from textual.pilot import Pilot
 from textual.widgets import Static
@@ -70,17 +72,37 @@ async def _type[T](pilot: Pilot[T], text: str) -> None:
 
 
 class _Spy:
-    """Counts the `onex` programs the real runner starts."""
+    """Counts the `onex` programs the real runner starts (async and sync)."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.started: list[tuple[str, ...]] = []
-        real = asyncio.create_subprocess_exec
+        self._depth = 0
+        real_async = asyncio.create_subprocess_exec
+        real_run = subprocess.run
+        real_popen = subprocess.Popen
 
-        async def spy(*args: str, **kwargs: Any) -> asyncio.subprocess.Process:
+        async def spy_async(*args: str, **kwargs: Any) -> asyncio.subprocess.Process:
             self.started.append(args)
-            return await real(*args, **kwargs)
+            return await real_async(*args, **kwargs)
 
-        monkeypatch.setattr(asyncio, "create_subprocess_exec", spy)
+        def spy_run(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[Any]:
+            cmd = args[0] if args else kwargs.get("args", ())
+            self.started.append(tuple(cmd) if not isinstance(cmd, str) else (cmd,))
+            self._depth += 1
+            try:
+                return real_run(*args, **kwargs)
+            finally:
+                self._depth -= 1
+
+        def spy_popen(*args: Any, **kwargs: Any) -> subprocess.Popen[Any]:
+            if self._depth == 0:
+                cmd = args[0] if args else kwargs.get("args", ())
+                self.started.append(tuple(cmd) if not isinstance(cmd, str) else (cmd,))
+            return real_popen(*args, **kwargs)
+
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", spy_async)
+        monkeypatch.setattr(subprocess, "run", spy_run)
+        monkeypatch.setattr(subprocess, "Popen", spy_popen)
 
 
 class _Counting(HandlerOnexCommand):
@@ -138,7 +160,8 @@ async def test_a_tab_runs_its_commands_in_the_running_tui(
     """AC1 / S1: no new onex program for any read the four tabs make."""
     spy = _Spy(monkeypatch)
     await _open(name, _Counting())
-    assert spy.started == []
+    onex = [cmd for cmd in spy.started if cmd and Path(cmd[0]).name == "onex"]
+    assert onex == []
 
 
 @pytest.mark.parametrize("name", _TABS)
@@ -332,3 +355,53 @@ async def test_the_model_list_opens_from_saved_data_and_refreshes_in_the_backgro
         )
         assert landed is not None, "the background refresh never filled the table"
         assert time.monotonic() - start >= slow_seconds - 0.5
+
+
+# Esc on real commands (finding 4) ------------------------------------------
+
+
+async def test_esc_stops_a_subprocess_command_not_just_its_wait() -> None:
+    """AC2 / S3: Esc on a command running as a separate process must kill it.
+
+    Uses the real HandlerOnexCommand with a click group whose `doctor` writes a
+    marker after a short sleep. If Esc truly stops the command, the marker never
+    appears. If the command keeps running in the background (finding 1), the
+    marker appears after the sleep finishes and the test fails."""
+    marker = Path(f"{Path.home()}/scratch/w7098/esc_marker_{time.monotonic_ns()}")
+    marker.parent.mkdir(parents=True, exist_ok=True)
+
+    @click.group()
+    def slow_root() -> None:
+        pass
+
+    @slow_root.command("doctor")
+    def _doctor() -> None:
+        time.sleep(1.5)
+        marker.write_text("done")
+
+    runner = HandlerOnexCommand(root=slow_root)
+    app = OnexTui(root=slow_root, runner=runner, load_status=_status)
+    async with app.run_test(size=(140, 45)) as pilot:
+        await _type(pilot, "/doctor")
+        await pilot.press("enter")
+        took = await _wait_for(pilot, lambda: _spinning(_live_line(app), "doctor"), 1.0)
+        assert took is not None, f"no spinner: {_live_line(app)!r}"
+        await pilot.press("escape")
+        await asyncio.sleep(2.5)
+        assert not marker.exists(), "command kept running after Esc (finding 1)"
+
+
+# Spy positive control (finding 5) ------------------------------------------
+
+
+def test_spy_sees_synchronous_spawns_positive_control(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The spy must catch subprocess.run and Popen so it can prove no tab
+    starts a new onex program.  Without this, _Spy's assert [] is vacuous."""
+    spy = _Spy(monkeypatch)
+    subprocess.run(["true"], check=False)
+    assert len(spy.started) == 1, "spy did not see subprocess.run"
+    spy.started.clear()
+    subprocess.Popen(["true"]).wait()
+    assert len(spy.started) == 1, "spy did not see subprocess.Popen"

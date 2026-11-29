@@ -99,13 +99,8 @@ replaced_commands:
 in_process:
   - [models, list]
   - [models, connections]
-  - [models, first]
-  - [models, remove]
   - [delegation, status]
-  - [delegation, "on"]
-  - [delegation, "off"]
   - [dashboard, status]
-  - [doctor]
   - [metering]
 
 # Marks used in the output pane.

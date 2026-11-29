@@ -807,18 +807,26 @@ class _TabbedScreen(ModalScreen[_ResultT]):
         self._spin(step or _say("working"))
 
         async def go() -> None:
+            outcome: Text | str | None = None
             try:
                 outcome = await action(app)
-                self._stop_spin()
                 self._selection = await app.load_selection()
+                self._stop_spin()
                 self._show_selection()
                 if outcome is not None:
                     self._note(outcome)
             except asyncio.CancelledError:
                 self._stop_spin()
-                self._note(
-                    _say("task_cancelled", seconds=int(time.monotonic() - started))
-                )
+                if outcome is not None:
+                    self._show_selection()
+                    self._note(outcome)
+                else:
+                    self._note(
+                        _say(
+                            "task_cancelled",
+                            seconds=int(time.monotonic() - started),
+                        )
+                    )
                 raise
             finally:
                 self._stop_spin()
