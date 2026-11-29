@@ -25,6 +25,7 @@ class EnumCloserAction(StrEnum):
     COMMENT_MISSING = "comment_missing"
     COMMENT_EVIDENCE = "comment_evidence"
     NO_CHANGE = "no_change"
+    WRITE_FAILED = "write_failed"
 
 
 class ModelCheckResult(BaseModel):
@@ -103,6 +104,10 @@ class ModelTicketOutcome(BaseModel):
     evidence: tuple[str, ...] = ()
     commented: bool = False
     state_set: str | None = None
+    failure: str | None = Field(
+        default=None,
+        description="Why the ticket activity ended failed after its retries; set only for write_failed.",
+    )
     dry_run: bool = True
 
 

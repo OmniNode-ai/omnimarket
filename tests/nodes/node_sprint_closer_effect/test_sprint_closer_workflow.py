@@ -225,6 +225,33 @@ async def test_repeatedly_failing_ticket_resumes_without_rerunning_finished(
     assert await _ticket_activity_count(env.client, wf_id) == 3
 
 
+async def test_a_ticket_that_exhausts_its_retries_is_recorded_failed_and_the_rest_still_close(
+    env: WorkflowEnvironment,
+) -> None:
+    linear = FakeLinear({"OMN-1": "Owner", "OMN-2": "Owner", "OMN-3": "Owner"})
+    dod = FakeDod({"OMN-1": PASS, "OMN-2": PASS, "OMN-3": PASS})
+    dod.gated = {"OMN-2"}  # the gate is never opened: every attempt on OMN-2 fails
+    sources = LiveSprintCloserSources(
+        linear=cast(Any, linear), dod=cast(Any, dod), ledger_read_argv=()
+    )
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        async with _worker(env.client, sources, pool):
+            raw = await env.client.execute_workflow(
+                WORKFLOW_NAME,
+                _plan(activity_max_attempts=2),
+                id=f"closer-{uuid.uuid4()}",
+                task_queue=QUEUE,
+            )
+    result = ModelSprintCloserRunResult.model_validate_json(raw)
+    outcomes = {o.ticket_id: o for o in result.outcomes}
+    assert outcomes["OMN-2"].action == EnumCloserAction.WRITE_FAILED
+    assert "waits for the gate" in (outcomes["OMN-2"].failure or "")
+    assert outcomes["OMN-1"].action == EnumCloserAction.SET_DONE
+    assert outcomes["OMN-3"].action == EnumCloserAction.SET_DONE
+    assert sorted(linear.states) == ["OMN-1", "OMN-3"]
+    assert dod.calls["OMN-2"] == 2
+
+
 async def test_seen_running_signal_start_records_the_mark(
     env: WorkflowEnvironment,
 ) -> None:
