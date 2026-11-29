@@ -42,6 +42,13 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.setup_contract_values impo
 
 pytestmark = pytest.mark.unit
 
+
+@pytest.fixture(autouse=True)
+def _show_all_commands(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The command tree hides setup and models unless this switch is set (OMN-26707)."""
+    monkeypatch.setenv("ONEX_CLI_SHOW_ALL_COMMANDS", "1")
+
+
 #: models.dev as the fixture states it: no test reaches the network.
 _MODELS_DEV = {
     ("openrouter", "qwen/qwen3.8-27b"): {

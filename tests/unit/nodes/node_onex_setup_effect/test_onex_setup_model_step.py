@@ -54,6 +54,13 @@ from tests.helpers.setup_shell_environment import isolate_setup_shell
 
 pytestmark = pytest.mark.unit
 
+
+@pytest.fixture(autouse=True)
+def _show_all_commands(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The command tree hides setup and models unless this switch is set (OMN-26707)."""
+    monkeypatch.setenv("ONEX_CLI_SHOW_ALL_COMMANDS", "1")
+
+
 MODEL = "stub-model-7b"
 GOOD_KEY = f"sk-stub-good-{uuid.uuid4().hex}"
 WRONG_KEY = f"sk-stub-wrong-{uuid.uuid4().hex}"

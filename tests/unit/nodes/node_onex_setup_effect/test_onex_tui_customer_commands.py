@@ -54,8 +54,8 @@ _CUSTOMER = [
 
 @pytest.fixture(autouse=True)
 def _customer_view(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Every test starts as a customer; the switch test turns it on itself."""
-    monkeypatch.delenv(_SWITCH, raising=False)
+    """The command tree lists every command (the TUI itself ignores the switch)."""
+    monkeypatch.setenv(_SWITCH, "1")
 
 
 def _app(runner: _Runner) -> OnexTui:
