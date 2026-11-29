@@ -45,3 +45,12 @@ dod_evidence:
           uv run --frozen pytest tests/settings_store/test_settings_store_acl_apply.py
           -q --no-cov
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26774-store-acl-apply-adapter-entry"
+    description: >-
+      AC4: the secret adapter wraps the secret store create-only (an existing secret is refused, never overwritten) and the command entry builds the handler from the adapters the contract names; the handler constructs no store.
+    source: "manual"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/settings_store/test_settings_store_acl_apply_entry.py -q -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"

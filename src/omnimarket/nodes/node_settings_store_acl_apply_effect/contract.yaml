@@ -22,7 +22,10 @@ descriptor:
   timeout_ms: 60000
   runtime_profiles: [effects]
 runtime_dispatch:
-  external_trigger: "a lane runs this node once per lane after the store is deployed, with the host's bootstrap inputs; the secret-store adapter and command entry follow in the next change"
+  external_trigger: "a lane runs this node once per lane after the store is deployed, with the host's bootstrap inputs"
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_settings_store_acl_apply_effect --bootstrap-file <bootstrap.env> [--dry-run]; the entry is settings_store_acl_apply, which builds the contract's adapters and runs the handler
+    owner: OmniNode Platform Team
 event_bus:
   subscribe_topics: []
   publish_topics: []
@@ -37,6 +40,10 @@ acl_apply:
     - ONEX_SETTINGS_STORE_READER_LOGIN
     - ONEX_SETTINGS_STORE_CACHE_LOGIN
     - ONEX_SETTINGS_STORE_CACHE_KEY_PATTERN
+  adapters:
+    secrets: omnimarket.nodes.node_settings_store_acl_apply_effect.adapters.adapter_acl_secrets.AdapterAclSecrets
+    valkey_client_factory: omnimarket.nodes.node_settings_store_acl_apply_effect.adapters.adapter_acl_secrets.connect_valkey_admin
+    secret_folder: /settings-store
   secrets_read: [SETTINGS_STORE_ADMIN_PASSWORD]
   secrets_created: [SETTINGS_STORE_WRITER_PASSWORD, SETTINGS_STORE_READER_PASSWORD, SETTINGS_STORE_CACHE_PASSWORD]
 metadata:
