@@ -438,6 +438,15 @@ claim_grounding:
 cause_grounding:
   policy_version: "cause-grounding.v1"
   check_name: "causes_grounded"
+  # The check runs only when the input asks for a cause. A prompt that asks to
+  # explain or design something is answered with reasoning ("because ...") that
+  # the input cannot hold word for word, and the research class directs that
+  # reasoning (methodical_analysis); refusing it would refuse the class. An input
+  # that does not ask is recorded skipped, never passed.
+  applies_when_source_matches:
+    - '\bwhy\b'
+    - '\b(?:what|which)\s+(?:is\s+)?(?:the\s+)?(?:cause|reason)\b'
+    - '\bhow\s+come\b'
   cause_patterns:
     - '\b(?:because(?:\s+of)?|due\s+to|owing\s+to|caused\s+by|result(?:s|ed)?\s+from|stems?\s+from)\s+(?P<cause>[^,.;\n]+)'
     - '\b(?:the\s+)?(?:cause|reason|culprit|explanation)\s+(?:is|was|may\s+be|might\s+be|could\s+be)\s+(?:that\s+)?(?P<cause>[^,.;\n]+)'

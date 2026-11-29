@@ -569,10 +569,14 @@ def evaluate_cause_grounding(
     be taken from the input: at least the declared share of its content words
     must occur in the source. A statement that discloses the cause is not known
     or not given, or marks it unverified, states no cause and is not held to
-    this. ``None`` -- a gate input with no source -- yields an unevaluated
-    verdict, recorded by the caller as skipped, never as a pass.
+    this. ``None`` -- a gate input with no source -- and an input that does not
+    ask for a cause yield an unevaluated verdict, recorded by the caller as
+    skipped, never as a pass.
     """
-    if grounding_source is None:
+    if grounding_source is None or not any(
+        _compiled(pattern, re.IGNORECASE).search(grounding_source)
+        for pattern in policy.applies_when_source_matches
+    ):
         return ModelCauseGroundingVerdict(evaluated=False)
 
     terminator = (

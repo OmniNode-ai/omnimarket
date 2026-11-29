@@ -29,6 +29,16 @@ class ModelCauseGroundingPolicy(BaseModel):
 
     policy_version: str = Field(..., min_length=1)
     check_name: str = Field(..., min_length=1)
+    applies_when_source_matches: tuple[str, ...] = Field(
+        ...,
+        min_length=1,
+        description=(
+            "Python re patterns. The check runs only when the input matches one: "
+            "a prompt that asks for a cause. A prompt that asks to explain or "
+            "design something is answered with reasoning ('because ...') that "
+            "the input cannot hold, and refusing it would refuse the class."
+        ),
+    )
     cause_patterns: tuple[str, ...] = Field(
         ...,
         min_length=1,

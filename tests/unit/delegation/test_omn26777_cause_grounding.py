@@ -157,9 +157,19 @@ def test_a_cause_with_no_support_in_the_source_is_reported(answer: str) -> None:
 def test_supported_hedged_or_causeless_answers_are_not_refused(answer: str) -> None:
     verdict = evaluate_cause_grounding(
         content=answer,
-        grounding_source="The build failed. The lockfile is stale and was not regenerated.",
+        grounding_source="Why did the build fail? The lockfile is stale and was not regenerated.",
         policy=resolve_cause_grounding_policy(),
     )
 
     assert verdict.evaluated is True
     assert verdict.ungrounded == ()
+
+
+def test_an_input_that_does_not_ask_for_a_cause_is_not_evaluated() -> None:
+    verdict = evaluate_cause_grounding(
+        content="Early validation lowers risk because rejected requests never reach the handlers.",
+        grounding_source="Explain the runtime ingress boundary.",
+        policy=resolve_cause_grounding_policy(),
+    )
+
+    assert verdict.evaluated is False
