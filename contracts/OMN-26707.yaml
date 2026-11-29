@@ -63,3 +63,11 @@ dod_evidence:
   - check_type: command
     check_value: python3 -c "import tomllib;p={x['name']:x['version'] for x in tomllib.load(open('uv.lock','rb'))['package']};assert tuple(map(int,p['pydantic'].split('.')[:2]))>=(2,14),p['pydantic'];assert p['omnibase-core']=='0.47.82.dev3+g94ed7507',p['omnibase-core']"
     cwd: .
+- id: dod-omn26707-models-help-and-judged-refusal
+  description: The onex models help test reads the CLI with the operator surface on, and the judged-refusal test accepts any required field the recorded payload lacks, so neither depends on the core dev tag's field order or hidden commands.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: uv run pytest tests/unit/cli/test_models_help_names_no_ticket.py tests/nodes/node_projection_eval_results/test_eval_results_mapping.py -q --no-cov -n 0 -p no:randomly
+    cwd: .

@@ -14,6 +14,9 @@ import pytest
 
 from omnimarket.enums.enum_eval_engine import EnumEvalEngine
 from omnimarket.enums.enum_eval_scorer import EnumEvalScorer
+from omnimarket.models.delegation_acceptance_judge.model_delegation_acceptance_judged_event import (
+    ModelDelegationAcceptanceJudgedEvent,
+)
 from omnimarket.nodes.node_projection_eval_results.handlers.eval_results_mapping import (
     code_try_items,
     judged_item,
@@ -125,7 +128,15 @@ def test_judged_mapping_the_recorded_dev_broker_event_is_refused_typed_not_raise
     assert item is None
     assert refusal is not None
     assert refusal.reason is EnumEvalRefusal.INVALID_EVENT
-    assert "judge_run_id" in refusal.detail
+    # The refusal names the first required field the model validates and the payload lacks; which
+    # one that is follows the model's field order in the pinned core, so any absent field counts.
+    required_absent = {
+        name
+        for name, field in ModelDelegationAcceptanceJudgedEvent.model_fields.items()
+        if field.is_required() and name not in recorded
+    }
+    assert "judge_run_id" in required_absent
+    assert refusal.detail.split(":")[0] in required_absent, refusal.detail
 
 
 def _judged_payload(*, drop: tuple[str, ...] = (), event_id: bool) -> dict[str, Any]:
