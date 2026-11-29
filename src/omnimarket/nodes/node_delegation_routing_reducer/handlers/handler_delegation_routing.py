@@ -2032,18 +2032,14 @@ def backend_id_for_tier(
 ) -> str | None:
     """Return the bifrost ``backend_id`` ``tier_name`` would select for ``task_type``.
 
-    ``exclude_backend_refs`` (OMN-26775) names backends the caller found dead; they are never
-    selected, so the next live member of the tier is returned.
+    ``exclude_backend_refs`` (OMN-26775) names backends the caller found dead.
 
     Single parsing path for tier→backend resolution on escalation (OMN-13849): a
     caller that escalated to ``tier_name`` via :func:`next_eligible_tier` resolves
-    the concrete backend for that tier here, using the SAME model-selection logic
-    ``delta`` applies (``_select_model_for_task`` with a 0-token availability
-    probe + the contract model override). This keeps the tier→backend mapping in
-    the routing authority instead of re-deriving it in a dispatch port — the local
-    bus-less path can then re-resolve the escalated backend through
-    ``resolve_delegation_backend(task_type, backend_id=...)`` without reaching into
-    the reducer's private selection helpers.
+    the concrete backend here with the SAME model-selection logic ``delta`` applies
+    (``_select_model_for_task``, 0-token availability probe + contract model
+    override), so the mapping stays in the routing authority and the local
+    bus-less path can re-resolve it via ``resolve_delegation_backend``.
 
     Returns the selected model's ``backend_ref`` (the bifrost ``backend_id``), or
     ``None`` when the tier is unknown or declares no model that can route the task
