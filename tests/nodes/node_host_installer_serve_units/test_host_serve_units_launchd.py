@@ -1,0 +1,185 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""node_host_installer_serve_units on a launchd (macOS) host: the plist, the install and the restart of a serve behind its clone (OMN-19998)."""
+
+from __future__ import annotations
+
+import plistlib
+import subprocess
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from omnimarket.nodes.node_host_installer_serve_units.models.model_serve_units import (
+    ModelServeUnitsRequest,
+)
+from tests.nodes.node_host_installer_serve_units.test_host_serve_units import (
+    SERVE_ENV,
+    SERVE_UNIT,
+    Host,
+)
+
+LABEL = "ai.omninode." + SERVE_UNIT.removesuffix(".service")
+NOW = 10_000
+UID = 501
+SERVE_PID = 777
+
+
+class MacHost(Host):
+    """A launchd host: ``launchctl print`` answers the serve's pid, ``ps`` how long it has run."""
+
+    def __init__(self, tmp_path: Path, *, loaded: bool = True) -> None:
+        super().__init__(tmp_path)
+        self.loaded = loaded
+
+    def run(
+        self, argv: Sequence[str], cwd: Path | None = None, unset: Sequence[str] = ()
+    ) -> subprocess.CompletedProcess[str]:
+        argv = list(argv)
+        if argv[:2] == ["launchctl", "print"]:
+            self.commands.append(argv)
+            if not self.loaded:
+                return subprocess.CompletedProcess(argv, 113, "", "not found")
+            return subprocess.CompletedProcess(
+                argv, 0, f"state = running\n\tpid = {SERVE_PID}\n", ""
+            )
+        if argv[:1] == ["ps"]:
+            self.commands.append(argv)
+            return subprocess.CompletedProcess(argv, 0, f"{NOW - self.started}\n", "")
+        if argv[:1] == ["systemctl"] or argv[:1] == ["loginctl"]:
+            raise AssertionError(f"a launchd host ran {argv}")
+        return super().run(argv, cwd, unset)
+
+    def launchctl(self, verb: str) -> list[list[str]]:
+        return [c for c in self.commands if c[:2] == ["launchctl", verb]]
+
+    def wiring(self, **kw: object) -> dict[str, object]:
+        return {**super().wiring(**kw), "uid": lambda: UID, "clock": lambda: NOW}
+
+    def plist_request(self, **kw: Any) -> ModelServeUnitsRequest:
+        return self.request(platform="launchd", **kw)
+
+
+def test_launchd_dry_run_renders_one_plist_for_the_serve_and_none_for_clone_refresh(
+    tmp_path: Path,
+) -> None:
+    host = MacHost(tmp_path)
+    result = host.handler().handle(host.plist_request())
+    assert result.status == "success", result.stderr
+    assert set(result.environments) == {f"{LABEL}.plist"}
+    plist = plistlib.loads(result.environments[f"{LABEL}.plist"].encode())
+    assert plist["Label"] == LABEL
+    assert plist["KeepAlive"] is True
+    assert plist["ProgramArguments"][:2] == ["/bin/bash", "-c"]
+    assert "omnimarket.lab_work.cli serve" in plist["ProgramArguments"][2]
+    env = plist["EnvironmentVariables"]
+    assert env["LAB_WORK_HOST_NAME"] == "pool-a"
+    assert env["LAB_WORK_BUS_LANE"] == "test-lane"
+    assert env["OMNIBASE_PATH"] == str(host.root)
+    assert env["ONEX_SKILL_OVERLAY_ROOTS"].startswith(str(host.root))
+    assert not host.launchctl("bootstrap")
+
+
+def test_launchd_install_never_runs_a_systemd_command(tmp_path: Path) -> None:
+    host = MacHost(tmp_path)
+    result = host.handler().handle(host.plist_request(mode="install"))
+    assert result.status == "success", result.stderr
+    assert not [c for c in host.commands if c[0] in ("systemctl", "loginctl")]
+
+
+def test_launchd_install_writes_the_plist_and_bootstraps_an_unloaded_serve(
+    tmp_path: Path,
+) -> None:
+    host = MacHost(tmp_path, loaded=False)
+    result = host.handler().handle(host.plist_request(mode="install"))
+    assert result.status == "success", result.stderr
+    assert result.changed is True
+    path = host.home / "Library/LaunchAgents" / f"{LABEL}.plist"
+    assert plistlib.loads(path.read_bytes())["Label"] == LABEL
+    assert host.launchctl("bootstrap") == [
+        ["launchctl", "bootstrap", f"gui/{UID}", str(path)]
+    ]
+
+
+def test_launchd_install_of_an_unchanged_up_to_date_serve_changes_nothing(
+    tmp_path: Path,
+) -> None:
+    host = MacHost(tmp_path)
+    host.handler().handle(host.plist_request(mode="install"))
+    host.commands.clear()
+    result = host.handler().handle(host.plist_request(mode="install"))
+    assert result.status == "success", result.stderr
+    assert result.changed is False
+    assert not host.launchctl("kickstart")
+    assert not host.launchctl("bootstrap")
+
+
+def test_launchd_install_restarts_a_serve_that_started_before_its_clone_head(
+    tmp_path: Path,
+) -> None:
+    host = MacHost(tmp_path)
+    host.handler().handle(host.plist_request(mode="install"))
+    host.commands.clear()
+    host.started, host.head_time = 1_000, 2_000
+    result = host.handler().handle(host.plist_request(mode="install"))
+    assert result.status == "success", result.stderr
+    assert result.changed is True
+    assert host.launchctl("kickstart") == [
+        ["launchctl", "kickstart", "-k", f"gui/{UID}/{LABEL}"]
+    ]
+
+
+def test_launchd_install_holds_the_restart_while_a_lab_work_unit_runs(
+    tmp_path: Path,
+) -> None:
+    host = MacHost(tmp_path)
+    host.handler().handle(host.plist_request(mode="install"))
+    host.commands.clear()
+    host.started, host.head_time, host.children = 1_000, 2_000, 1
+    result = host.handler().handle(host.plist_request(mode="install"))
+    assert result.status == "success", result.stderr
+    assert result.reason == "serve-restart-held"
+    assert not host.launchctl("kickstart")
+    assert ["pgrep", "-P", str(SERVE_PID)] in host.commands
+
+
+def test_launchd_install_of_a_changed_plist_restarts_the_serve(tmp_path: Path) -> None:
+    host = MacHost(tmp_path)
+    host.handler().handle(host.plist_request(mode="install"))
+    path = host.home / "Library/LaunchAgents" / f"{LABEL}.plist"
+    path.write_bytes(b"stale")
+    host.commands.clear()
+    result = host.handler().handle(host.plist_request(mode="install"))
+    assert result.changed is True
+    assert plistlib.loads(path.read_bytes())["Label"] == LABEL
+    assert host.launchctl("bootout")
+    assert host.launchctl("bootstrap")
+
+
+def test_launchd_uninstall_boots_out_and_removes_the_plist(tmp_path: Path) -> None:
+    host = MacHost(tmp_path)
+    host.handler().handle(host.plist_request(mode="install"))
+    host.commands.clear()
+    result = host.handler().handle(host.plist_request(mode="uninstall"))
+    assert result.status == "success", result.stderr
+    assert not (host.home / "Library/LaunchAgents" / f"{LABEL}.plist").exists()
+    assert host.launchctl("bootout") == [["launchctl", "bootout", f"gui/{UID}/{LABEL}"]]
+
+
+def test_systemd_platform_still_refuses_a_local_host(tmp_path: Path) -> None:
+    host = Host(tmp_path)
+    result = host.handler(hosts=lambda: host.table(local=True)).handle(host.request())
+    assert result.reason == "local-host"
+
+
+def test_launchd_platform_accepts_the_local_launching_host(tmp_path: Path) -> None:
+    host = MacHost(tmp_path)
+    result = host.handler(hosts=lambda: host.table(local=True)).handle(
+        host.plist_request()
+    )
+    assert result.status == "success", result.stderr
+
+
+def test_serve_env_name_is_still_used_by_the_systemd_path(tmp_path: Path) -> None:
+    host = Host(tmp_path)
+    assert SERVE_ENV in host.handler().handle(host.request()).environments

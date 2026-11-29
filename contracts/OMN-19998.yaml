@@ -1046,3 +1046,12 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_host_installer_serve_units/test_host_serve_units.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+
+  - id: dod-omn19998-serve-launchd-path
+    description: The declared serve installer renders and installs a launchd property list for the serve of a macOS host (platform launchd), restarts a running serve that started before its clone's HEAD commit with kickstart, holds that restart while the serve has a lab work unit running, and runs no systemd command. At the base the request has no platform field and every launchd test fails; with the change they pass.
+    source: manual
+    binds_ac: [AC136]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_host_installer_serve_units/test_host_serve_units_launchd.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
