@@ -45,6 +45,7 @@ from omnimarket.nodes.node_omnidash_host_effect.handlers.adapter_omnidash_host_i
 )
 from omnimarket.nodes.node_omnidash_host_effect.handlers.adapter_omnidash_host_system import (
     SystemOmnidashHostPorts,
+    health_path_of,
     node_archive,
     serve_candidate,
 )
@@ -841,3 +842,13 @@ def test_omnidash_host_row_may_take_over_a_named_service_unit(tmp_path: Path) ->
     assert "taken-over.service" in {p.name for p in units.iterdir()}
     assert "omnidash-host.service" not in {p.name for p in units.iterdir()}
     assert ["systemctl", "--user", "enable", "taken-over.service"] in systemd.commands
+
+
+def test_omnidash_host_serve_mode_health_reads_the_probe_route_not_the_signed_in_page(
+    tmp_path: Path,
+) -> None:
+    schedule = load_schedule()
+    contract = yaml.safe_load((NODE_DIR / "contract.yaml").read_text(encoding="utf-8"))
+    assert contract["schedule"]["serve_health_path"] == "/api/health-probe"
+    assert health_path_of(serve_row(tmp_path), schedule) == "/api/health-probe"
+    assert health_path_of(row(tmp_path), schedule) == schedule.health_path == "/"

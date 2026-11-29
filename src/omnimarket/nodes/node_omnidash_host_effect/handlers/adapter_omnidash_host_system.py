@@ -98,6 +98,13 @@ def read_env_file(path: Path) -> dict[str, str]:
     return values
 
 
+def health_path_of(
+    host: ModelOmnidashHostRow, schedule: ModelOmnidashHostSchedule
+) -> str:
+    """The route a health check reads: the probe route in serve mode, the page otherwise."""
+    return schedule.serve_health_path if host.mode == "serve" else schedule.health_path
+
+
 def serve_candidate(
     host: ModelOmnidashHostRow, schedule: ModelOmnidashHostSchedule, target: Path
 ) -> tuple[list[str], dict[str, str]]:
@@ -353,7 +360,7 @@ class SystemOmnidashHostPorts:
         )
         try:
             return self._wait_ok(
-                f"http://{host.bind_address}:{host.scratch_port}{schedule.health_path}",
+                f"http://{host.bind_address}:{host.scratch_port}{health_path_of(host, schedule)}",
                 header,
                 schedule.health_timeout_seconds,
                 process,
@@ -432,7 +439,7 @@ class SystemOmnidashHostPorts:
             return f"systemctl restart failed (exit {done.returncode}): {_tail(done)}"
         serve = urlsplit(host.serve_url)
         return self._wait_ok(
-            f"http://{host.bind_address}:{host.port}{schedule.health_path}",
+            f"http://{host.bind_address}:{host.port}{health_path_of(host, schedule)}",
             f"{serve.hostname}:{host.port}",
             schedule.health_timeout_seconds,
             None,

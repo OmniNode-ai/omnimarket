@@ -62,6 +62,8 @@ schedule:
   # generate:config, then the build script) and the row's serve_ref names the commit or branch served.
   serve_runner: node_modules/.bin/tsx
   serve_entry: server/index.ts
+  # The dashboard answers 401 at / to a probe once sign-in is on; its probe route answers 200 unauthenticated.
+  serve_health_path: /api/health-probe
   current_link: current
   schedulers:
     systemd-user: installed by this node (install) as a systemd user service, updater service and timer

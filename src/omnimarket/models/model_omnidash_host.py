@@ -57,6 +57,8 @@ class ModelOmnidashHostSchedule(_Frozen):
     # Serve mode: the server entry run by the build's own runner (relative to the build directory).
     serve_runner: NonEmptyStr = "node_modules/.bin/tsx"
     serve_entry: NonEmptyStr = "server/index.ts"
+    # Serve mode: the route that answers 200 with no sign-in (the page at ``/`` answers 401 to a probe).
+    serve_health_path: NonEmptyStr = "/api/health-probe"
     schedulers: dict[Literal["systemd-user"], NonEmptyStr] = Field(min_length=1)
 
 
