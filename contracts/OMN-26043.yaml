@@ -469,3 +469,11 @@ dod_evidence:
   - check_type: command
     check_value: uv run python -m omnimarket.nodes.node_trigger_declaration_check_effect --root . --contract src/omnimarket/nodes/node_remote_lane_start_effect/contract.yaml
     cwd: .
+
+- id: dod-omn26043-lock-pydantic-patched
+  description: "uv.lock resolves pydantic at 2.14.4 (pydantic-core 2.50.5), outside the affected range >=2.0.0,<2.14.0 of advisory SFTY-20261029-23230 that the Dependency Security Scan reported on pydantic 2.13.5 at head b104a52eb7. The check reads the locked pydantic version and exits non-zero below 2.14.0; against the previous lock (2.13.5) it exits 1. This binds no criterion of this ticket."
+  source: manual
+  checks:
+  - check_type: command
+    check_value: python3 -c "import tomllib,sys; d=tomllib.load(open('uv.lock','rb')); v=[p['version'] for p in d['package'] if p['name']=='pydantic'][0]; print(v); sys.exit(0 if tuple(map(int,v.split('.')[:2]))>=(2,14) else 1)"
+    cwd: .
