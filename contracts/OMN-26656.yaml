@@ -117,7 +117,7 @@ dod_evidence:
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: uv run --frozen onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26656 --kind test -- uv run --frozen pytest tests/unit/delegation/test_response_contract_adds_code_checks_omn26656.py -q --no-cov -n 0 -p no:randomly
+    check_value: uv run --frozen onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26656 --kind test -- uv run --frozen pytest tests/unit/delegation/test_response_contract_adds_code_checks_omn26656.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26656-eval-loop-real-check-and-context
   description: The code-eval trial's draft unit can carry the repository context and the contract's own test command as the loop's check, with the test file seeded into the worktree and kept out of the unit's diff; the held answer and the contract path are never sent. This binds no criterion of this ticket.
@@ -162,7 +162,7 @@ dod_evidence:
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: uv run --frozen onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26656-ownkey --kind test -- uv run --frozen pytest tests/chains/local/test_chain_l12_own_key_never_leaves_provider_omn26656.py -q --no-cov -n 0 -p no:randomly
+    check_value: uv run --frozen onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26656-ownkey --kind test -- uv run --frozen pytest tests/chains/local/test_chain_l12_own_key_never_leaves_provider_omn26656.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26656-lab-proof-commands-run-on-lab
   description: No lab-work item of this contract wraps its inner command in an env prefix, which the lab work runner refuses before running anything; the test reads every lab-work command in this contract and checks its inner executable against the runner's allowlist, and it fails on the merge base's env-prefixed own-key proof command.

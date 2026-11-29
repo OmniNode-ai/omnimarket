@@ -78,3 +78,15 @@ def test_every_lab_work_item_opens_with_uv_so_the_gate_resolves_it() -> None:
     for item_id, command in commands:
         assert shlex.split(command)[:3] == ["uv", "run", "--frozen"], item_id
         assert "onex" in shlex.split(command)[:5], item_id
+
+
+def test_every_lab_work_item_names_the_workspace_root() -> None:
+    """``uv run onex`` is not the sanctioned wrapper, which binds OMNIBASE_PATH.
+
+    Without ``--omnibase-path`` the lab bus lane declaration cannot be read and the
+    command exits before placing anything.
+    """
+    commands = _lab_work_commands(_document())
+    assert commands
+    for item_id, command in commands:
+        assert "--omnibase-path" in shlex.split(command), item_id
