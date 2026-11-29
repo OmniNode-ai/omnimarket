@@ -52,7 +52,11 @@ from omnimarket.nodes.node_runtime_bus_forward_effect.adapter_core_forwarder imp
 )
 from tests.helpers.setup_shell_environment import isolate_setup_shell
 
-_UNSET_ENV: dict[str, str | None] = {"OMNIBASE_PATH": None, "OMNI_HOME": None}
+_UNSET_ENV: dict[str, str | None] = {
+    "OMNIBASE_PATH": None,
+    "OMNI_HOME": None,
+    "ONEX_CLI_SHOW_ALL_COMMANDS": "1",
+}
 # The model step has its own tests (tests/unit/nodes/node_onex_setup_effect); here it
 # is a stand-in that answers for whatever provider and model the walk was given.
 _MODEL_ARGS = ["--provider", "local", "--url", "http://127.0.0.1:9", "--model", "m"]
@@ -591,6 +595,10 @@ _SETUP_JOB = "set up this machine"
 @pytest.mark.unit
 class TestSetupHelpText:
     """AC5, setup half: setup owns machine setup and no core command claims it."""
+
+    @pytest.fixture(autouse=True)
+    def _all_commands_visible(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("ONEX_CLI_SHOW_ALL_COMMANDS", "1")
 
     def test_setup_is_registered_on_the_onex_cli(self) -> None:
         assert "setup" in cli.list_commands(click.Context(cli))
