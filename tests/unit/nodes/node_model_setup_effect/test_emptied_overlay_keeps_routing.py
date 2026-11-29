@@ -180,6 +180,7 @@ def test_remove_last_local_then_delegate(tmp_path: Path) -> None:
     onex = Path(sys.executable).with_name("onex")
     env = {
         "HOME": str(isolated),
+        "ONEX_CLI_SHOW_ALL_COMMANDS": "1",
         "PATH": f"{onex.parent}:/usr/bin:/bin",
         "LANG": "C.UTF-8",
         "ONEX_STATE_DIR": str(tmp_path / "state"),

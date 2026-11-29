@@ -99,6 +99,7 @@ def test_named_connection_commands_from_installed_cli(
     home.mkdir()
     env = {
         "HOME": str(home),
+        "ONEX_CLI_SHOW_ALL_COMMANDS": "1",
         "PATH": "/usr/bin:/bin",
         "ONEX_STATE_DIR": str(tmp_path / "state"),
     }

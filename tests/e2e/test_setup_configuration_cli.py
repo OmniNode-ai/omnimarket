@@ -143,6 +143,7 @@ def test_exported_profile_is_accepted_by_setup_without_apply(tmp_path: Path) -> 
         cwd=home,
         env={
             "HOME": str(home),
+            "ONEX_CLI_SHOW_ALL_COMMANDS": "1",
             "PATH": str(Path(sys.executable).parent)
             + os.pathsep
             + os.environ.get("PATH", "/usr/bin:/bin"),

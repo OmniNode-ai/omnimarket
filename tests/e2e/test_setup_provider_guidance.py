@@ -233,6 +233,7 @@ def test_actual_terminal_key_page_and_wrong_provider_refusal(tmp_path: Path):
         stderr=slave,
         env={
             "HOME": str(home),
+            "ONEX_CLI_SHOW_ALL_COMMANDS": "1",
             "PATH": str(Path(cli).parent) + ":/usr/bin:/bin",
             "ONEX_STATE_DIR": str(tmp_path / "state"),
             "TERM": "dumb",
