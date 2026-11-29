@@ -452,3 +452,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_gateway_checks.py tests/nodes/node_delegation_check_probe_effect/test_golden_answers_gateway_graders.py -q --no-cov -n 0 -p no:randomly -k "503 or positive_control or surface_answers"
     cwd: .
+- id: dod-omn26043-engine-exit-read-race
+  description: "The lane host transport's engine exit read checks the exit file, then liveness, and read an engine that ended between the two checks as signalled (exit 143) with its exit file already written; it was the one red of Tests (Split 9/20) at head 32548b9be1 (test_the_engine_runs_on_the_drawn_token_and_no_token_leaves_the_host, assert 143 == 0). The read now looks at the exit file once more before it answers gone, so an engine gone with no exit file still reads 143. The race test fails on the previous commit (143 == 0) and passes after; a control shows a gone engine with no exit file still reads 143. This binds AC5."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_remote_lane_start_orchestrator/test_remote_lane_start_pool_login.py -q --no-cov -n 0 -p no:randomly -k "between_the_two or gone_with_no"
+    cwd: .
