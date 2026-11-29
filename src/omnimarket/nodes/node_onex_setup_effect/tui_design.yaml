@@ -720,6 +720,12 @@ task_card:
     done: success
     fallback: route_fallback
     failed: error
+  # AC10: a card on the Claude fallback is drawn in its own role, so its bar
+  # tells it from a cheap-model card while it runs and once it is done. A
+  # failed card keeps the error colour on either route.
+  route_bar_colours:
+    fallback: route_fallback
+  route_bar_states: [running, done, fallback]
 
 # Spinner (OMN-26620 AC11).
 spinner:

@@ -463,6 +463,10 @@ class ModelTuiTaskCard(BaseModel):
     #: The word after the glyph, by state.
     labels: dict[str, str]
     bar_colours: dict[str, str] = Field(default_factory=dict)
+    #: The theme role a route's bar takes in place of its state's (AC10).
+    route_bar_colours: dict[str, str] = Field(default_factory=dict)
+    #: The states whose bar follows the route; any other keeps its state's role.
+    route_bar_states: tuple[str, ...] = ()
 
     @property
     def state_glyphs(self) -> dict[str, str]:

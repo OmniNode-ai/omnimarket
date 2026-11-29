@@ -3393,7 +3393,14 @@ class TaskCard:
         return glyphs.get(self.state, glyphs.get("done", ""))
 
     def bar_colour_token(self) -> str:
+        """The bar's theme role (AC3, AC10): a route named in the design file
+        colours the bar of the states it lists, so a card on the Claude fallback
+        is told from a cheap-model one; any other card keeps its state's role."""
         card = tui_design().task_card
+        if self.state in card.route_bar_states:
+            by_route = card.route_bar_colours.get(self.route)
+            if by_route:
+                return by_route
         return card.bar_colours.get(self.state, card.state_bar_colour)
 
     def bar_colour(self) -> str:

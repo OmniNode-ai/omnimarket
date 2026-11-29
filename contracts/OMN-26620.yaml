@@ -26,6 +26,18 @@ requirements:
     statement: 'AC7: the status bar shows the last known state at once while a slow reader runs; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_status_seeded.py::test_status_seeded_from_last_known'
   - id: AC8
     statement: 'AC8: no new colour, word or glyph is written in code, with a planted-word positive control; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_literal_scan.py::test_literal_scan_positive_control'
+  - id: AC9
+    statement: 'AC9: no customer message shows a raw error: each problem line says what is wrong and the next step in plain words; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_tabs_config.py::test_no_raw_error_on_screen_when_the_list_cannot_be_read'
+  - id: AC10
+    statement: 'AC10: the onex-dark theme is true black, built from named colour roles in tui_design.yaml, and a task card''s bar colour tells the cheap-model route from the Claude fallback; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_card_bar_by_route.py::test_card_bar_by_route'
+  - id: AC11
+    statement: 'AC11: a running task''s spinner frames and ASCII fallback come from tui_design.yaml, and the fallback is used when the terminal cannot draw the spinner; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_spinner_ascii_fallback.py::test_spinner_ascii_fallback'
+  - id: AC12
+    statement: 'AC12: the tabs match the approved mockups in layout and wording, the / list holds only the customer commands, and the word every command is gone; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_onex_tui_customer_commands.py::test_first_launch_tip_does_not_promise_every_command'
+  - id: AC14
+    statement: 'AC14: the Config tab''s provider list is data, A-Z with the providers already set up first, and a search box narrows it as you type; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_provider_search.py::test_set_up_providers_come_first_then_a_to_z'
+  - id: AC17
+    statement: 'AC17: the model lists share the same columns and muted titles, and the end-to-end pass findings are fixed; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_uniform_model_columns.py::test_shared_facts_read_the_same_in_both_tabs'
 evidence_requirements:
 - kind: tests
   description: The twelve OMN-26620 test files pass.
@@ -126,4 +138,64 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_welcome_screen.py::test_a_small_terminal_keeps_the_compact_header tests/unit/nodes/node_onex_setup_effect/test_welcome_screen.py::test_the_welcome_has_no_cards -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac9
+  description: 'AC9: no customer message shows a raw error: each problem line says what is wrong and the next step in plain words.'
+  source: manual
+  binds_ac:
+  - AC9
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_tabs_config.py::test_no_raw_error_on_screen_when_the_list_cannot_be_read tests/unit/nodes/node_onex_setup_effect/test_tabs_config.py::test_no_raw_error_on_screen_when_saving_fails tests/unit/nodes/node_onex_setup_effect/test_tabs_dashboard.py::test_a_failed_start_says_it_in_plain_words tests/unit/nodes/node_onex_setup_effect/test_tabs_dashboard.py::test_no_raw_error_on_screen_when_the_state_cannot_be_read tests/unit/nodes/node_onex_setup_effect/test_tabs_model.py::test_no_raw_error_on_screen_when_the_change_is_refused tests/unit/nodes/node_onex_setup_effect/test_tabs_delegation.py::test_no_raw_error_on_screen_when_saving_fails -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac10
+  description: 'AC10: the onex-dark theme is true black, built from named colour roles in tui_design.yaml, and a task card''s bar colour tells the cheap-model route from the Claude fallback.'
+  source: manual
+  binds_ac:
+  - AC10
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_redesign_start.py::test_the_default_theme_is_onex_dark_on_the_terminal_background tests/unit/nodes/node_onex_setup_effect/test_card_bar_by_route.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac11
+  description: 'AC11: a running task''s spinner frames and ASCII fallback come from tui_design.yaml, and the fallback is used when the terminal cannot draw the spinner.'
+  source: manual
+  binds_ac:
+  - AC11
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_answer_layout.py::test_the_spinner_is_the_four_circle_halves tests/unit/nodes/node_onex_setup_effect/test_spinner_ascii_fallback.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac12
+  description: 'AC12: the tabs match the approved mockups in layout and wording, the / list holds only the customer commands, and the word every command is gone.'
+  source: manual
+  binds_ac:
+  - AC12
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_tabs_config.py tests/unit/nodes/node_onex_setup_effect/test_tabs_dashboard.py tests/unit/nodes/node_onex_setup_effect/test_tabs_model.py tests/unit/nodes/node_onex_setup_effect/test_tabs_delegation.py tests/unit/nodes/node_onex_setup_effect/test_onex_tui_customer_commands.py::test_slash_lists_exactly_the_customer_commands_in_order tests/unit/nodes/node_onex_setup_effect/test_onex_tui_customer_commands.py::test_first_launch_tip_does_not_promise_every_command -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac14
+  description: 'AC14: the Config tab''s provider list is data, A-Z with the providers already set up first, and a search box narrows it as you type.'
+  source: manual
+  binds_ac:
+  - AC14
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_provider_search.py::test_set_up_providers_come_first_then_a_to_z tests/unit/nodes/node_onex_setup_effect/test_provider_search.py::test_typing_narrows_the_providers tests/unit/nodes/node_onex_setup_effect/test_provider_search.py::test_an_added_provider_row_shows_with_no_code_change -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac17
+  description: 'AC17: the model lists share the same columns and muted titles, and the end-to-end pass findings are fixed.'
+  source: manual
+  binds_ac:
+  - AC17
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_uniform_model_columns.py tests/unit/nodes/node_onex_setup_effect/test_model_list_header_style.py tests/unit/nodes/node_onex_setup_effect/test_e2e_findings.py tests/unit/nodes/node_onex_setup_effect/test_doctor_rows.py tests/unit/nodes/node_onex_setup_effect/test_status_line_fits.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
