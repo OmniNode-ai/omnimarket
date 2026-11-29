@@ -64,7 +64,7 @@ def test_reflection_is_in_the_customer_catalogue() -> None:
     assert "reflection" in customer_provider_catalogue()
 
 
-def test_onex_models_add_accepts_reflection() -> None:
+def test_onex_models_add_accepts_reflection(operator_command_surface: None) -> None:
     """P1: the installed `onex`, whose provider choice is built from the catalogue."""
     onex = Path(sys.executable).parent / "onex"
     shown = subprocess.run(
