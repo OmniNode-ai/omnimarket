@@ -54,6 +54,7 @@ _FALL = {
     "checks": ["C13", "C14"],
     "secret_ref": "llm.openrouter.api_key",
     "key_env": "ONEX_CHECK_FALLTHROUGH_KEY",
+    "model": "openai/gpt-oss-120b",
 }
 
 

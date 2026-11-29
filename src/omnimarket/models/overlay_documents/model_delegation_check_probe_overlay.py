@@ -46,6 +46,9 @@ class ModelFallThroughSettings(BaseModel):
     secret_ref: str = Field(pattern=r"^llm\.[a-z0-9_-]+\.[a-z0-9_]+$")
     # The environment variable NAME the host hands the key to the clean machine's driver under; never a value.
     key_env: str = Field(pattern=r"^[A-Z][A-Z0-9_]*$")
+    # The provider model id the customer's key runs: `onex secret set` refuses a provider key with none chosen (BYOK_MODEL_NOT_CHOSEN).
+    # Declared in the deployment's overlay, never in a source file of the checks; absent, the leg reads PRECONDITION-ABSENT.
+    model: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._:/-]+$")
 
 
 class ModelDelegationCheckProbeOverlay(BaseModel):

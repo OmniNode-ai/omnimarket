@@ -272,7 +272,12 @@ def test_with_the_contract_setting_on_and_no_resolvable_key_the_run_reads_the_cr
         contract_fall_through,
     )
 
-    monkeypatch.setattr(tick, "contract_fall_through", contract_fall_through)
+    # The deployment's overlay names the provider model; the contract's own setting never does.
+    monkeypatch.setattr(
+        tick,
+        "contract_fall_through",
+        lambda: contract_fall_through().model_copy(update={"model": "vendor/model"}),
+    )
     monkeypatch.setattr(tick, "_resolve_secret", lambda _ref: None)
     _, pub = _run(tmp_path, monkeypatch, "--check", "C13")
     payload = pub.events[0]["payload"]

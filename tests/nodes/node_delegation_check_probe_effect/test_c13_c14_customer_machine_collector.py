@@ -156,6 +156,30 @@ def test_a_run_directory_with_three_agreeing_files_reads_local_and_free(
     assert read["no_checkout"] is True
 
 
+def test_an_attempt_answered_by_the_openrouter_provider_reads_as_the_openrouter_rung(
+    tmp_path: Path,
+) -> None:
+    """The routing ladder names OpenRouter's tier cheap_frontier; the chain overlay and the grader name the rung openrouter."""
+    attempt = {
+        "tier": "cheap_frontier",
+        "provider_id": "openrouter",
+        "acceptance_decision": "accept",
+    }
+    run_dir = _write_run(
+        tmp_path,
+        routing_tier="cheap_frontier",
+        receipt={
+            "correlation_id": "corr-1",
+            "result": {"attempts": [attempt], "escalation_count": 0},
+            "runtime_identity": {"packages": {}},
+        },
+    )
+    read = driver.read_run(run_dir)
+    assert read["receipt_tier"] == "openrouter"
+    assert read["attempt_tiers"] == ["openrouter"]
+    assert read["accepted_last"] is True
+
+
 def test_a_checkout_package_or_a_disagreeing_run_id_reads_red(tmp_path: Path) -> None:
     run_dir = _write_run(tmp_path)
     receipt = json.loads((run_dir / "receipt.json").read_text())
@@ -442,6 +466,7 @@ def _fall_machine(
         fall_through_key=FallThroughKey(
             env_name=KEY_ENV,
             secret_ref="llm.openrouter.api_key",
+            model="vendor/chosen-model",
             resolve=lambda: value,
         ),
     )
@@ -456,6 +481,7 @@ def test_the_fall_through_run_hands_the_key_by_env_name_only_and_reads_the_recei
     argv, env, _stdin = driver_call
     assert "--fall-through" in argv
     assert argv[argv.index("--secret-ref") + 1] == "llm.openrouter.api_key"
+    assert argv[argv.index("--model") + 1] == "vendor/chosen-model"
     assert env[KEY_ENV] == SECRET
     assert not any(SECRET in a for a in argv)
     assert not any(SECRET in a for _, _, a in runner.calls if a)
@@ -503,15 +529,66 @@ def test_the_driver_reads_its_fall_through_arguments() -> None:
             "K",
             "--secret-ref",
             "llm.a.b",
+            "--model",
+            "vendor/m",
         ]
     )
     assert args["fall_through"] is True
-    assert (args["key_env"], args["secret_ref"]) == ("K", "llm.a.b")
+    assert (args["key_env"], args["secret_ref"], args["model"]) == (
+        "K",
+        "llm.a.b",
+        "vendor/m",
+    )
     with pytest.raises(SystemExit):
         driver.read_arguments(["--onex", "/x/onex", "--fall-through"])
+
+
+def test_the_key_is_stored_with_the_customers_chosen_model() -> None:
+    """`onex secret set` refuses a provider key with no chosen model (BYOK_MODEL_NOT_CHOSEN), so the driver names it."""
+    calls: list[list[str]] = []
+
+    def fake_run(argv: list[str], **kw: Any) -> dict[str, Any]:
+        calls.append(list(argv))
+        return {"rc": 0, "stdout": "", "stderr": ""}
+
+    args = {
+        "onex": "/x/onex",
+        "key_env": "K_ENV_FOR_TEST",
+        "secret_ref": "llm.a.b",
+        "model": "vendor/m",
+    }
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("K_ENV_FOR_TEST", "v")
+        mp.setattr(driver, "run", fake_run)
+        mp.setattr(driver, "declare_model", lambda _url, _model: None)
+        driver.drive_fall_through(args)
+    stored = next(c for c in calls if c[1:3] == ["secret", "set"])
+    assert stored[stored.index("--model") + 1] == "vendor/m"
 
 
 def test_the_local_rung_is_declared_at_an_address_nothing_listens_on() -> None:
     url = driver.closed_loopback_url()
     host, port = url.removeprefix("http://").rsplit(":", 1)
     assert driver.endpoint_state(host, int(port)) == "unreachable"
+
+
+def test_a_setting_with_no_model_is_a_collector_absent_and_launches_nothing(
+    tmp_path: Path,
+) -> None:
+    runner = _Runner(FALL_RECORD)
+    machine = CleanInstallCustomerMachine(
+        sources=_Sources(),
+        runner=runner,
+        uv=_uv(tmp_path),
+        host_env={},
+        fall_through_key=FallThroughKey(
+            env_name=KEY_ENV,
+            secret_ref="llm.openrouter.api_key",
+            model=None,
+            resolve=lambda: SECRET,
+        ),
+    )
+    with pytest.raises(CollectorAbsentError) as raised:
+        machine.run_fall_through("C13", RESPONDER)
+    assert raised.value.name == "fall_through_model"
+    assert runner.calls == []

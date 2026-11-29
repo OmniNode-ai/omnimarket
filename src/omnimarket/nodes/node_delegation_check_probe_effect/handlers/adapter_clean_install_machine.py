@@ -80,6 +80,7 @@ class FallThroughKey:
 
     env_name: str
     secret_ref: str
+    model: str | None
     resolve: Callable[[], str | None]
 
 
@@ -285,6 +286,11 @@ class CleanInstallCustomerMachine:
                 "fall_through_setting",
                 "the overlay declares no fall_through setting, so no credential path is known",
             )
+        if not self._fall_through_key.model:
+            raise CollectorAbsentError(
+                "fall_through_model",
+                "the fall_through setting names no provider model, and `onex secret set` refuses a provider key with none chosen",
+            )
         value = self._fall_through_key.resolve()
         if not value:
             raise CollectorAbsentError(
@@ -326,6 +332,8 @@ class CleanInstallCustomerMachine:
                     self._fall_through_key.env_name,
                     "--secret-ref",
                     self._fall_through_key.secret_ref,
+                    "--model",
+                    self._fall_through_key.model,
                 ],
                 env={**env, self._fall_through_key.env_name: value},
                 cwd=root,
