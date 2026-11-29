@@ -83,3 +83,11 @@ def test_every_lab_work_item_opens_with_uv_so_the_gate_resolves_it() -> None:
     assert commands
     for item_id, command in commands:
         assert shlex.split(command)[:4] == ["uv", "run", "--frozen", "onex"], item_id
+
+
+def test_the_proof_item_fits_gate_budget_with_a_short_placement_window() -> None:
+    """The verifier kills a check at 30 s; the default placement listen window alone cost most of that."""
+    command = dict(_commands(_document()))[PROOF_ID]
+    words = shlex.split(command)
+    assert "--window" in words
+    assert float(words[words.index("--window") + 1]) <= 3
