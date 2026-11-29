@@ -250,3 +250,10 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/test_omn26656_live_count_item_runs_under_uv.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26656-own-key-proof-fits-verifier-budget
+  description: The own-key no-swap tests record the port's customer-route retry wait instead of sleeping it, so the item that runs them finishes inside the verifier's 30 s per-check budget (about 7 s warm, against 126 s when the three tests slept the catalogue's wait), and each test asserts the wait was recorded. The assertions on the provider call log and the attempts' backend are unchanged.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/chains/local/test_chain_l12_own_key_never_leaves_provider_omn26656.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
