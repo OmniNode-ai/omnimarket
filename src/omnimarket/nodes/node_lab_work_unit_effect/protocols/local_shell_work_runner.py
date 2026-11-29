@@ -111,6 +111,24 @@ class LocalShellLabWorkExecutor:
             env=env,
         )
 
+    def _ensure_origin(self, bare: Path, url: str, env: dict[str, str]) -> str:
+        """Give the bare cache the repository's ``origin`` when it has none (OMN-19998).
+
+        ``git init --bare`` plus a fetch by URL leaves no remote, and a worktree
+        shares its cache's config, so every lane tree had no ``origin`` and its
+        push died with "'origin' does not appear to be a git repository". An
+        origin already set is left alone, so an existing cache is repaired and a
+        good one is not rewritten; the ssh lab-run path applies the same rule.
+        Returns the failure detail, empty on success.
+        """
+        has = self._git("-C", str(bare), "remote", "get-url", "origin", env=env)
+        if has.returncode == 0:
+            return ""
+        added = self._git("-C", str(bare), "remote", "add", "origin", url, env=env)
+        if added.returncode != 0:
+            return f"git remote add origin failed: {added.stderr.strip()[:500]}"
+        return ""
+
     def _staged_diff(
         self,
         tree: Path,
@@ -256,6 +274,11 @@ class LocalShellLabWorkExecutor:
                         EnumLabWorkUnitStatus.INFRA_ERROR,
                         detail=f"git init --bare failed: {made.stderr.strip()}",
                     )
+            origin_failure = self._ensure_origin(
+                bare, f"{self._url_base}/{request.repo}.git", env
+            )
+            if origin_failure:
+                return receipt(EnumLabWorkUnitStatus.INFRA_ERROR, detail=origin_failure)
             has = self._git(
                 "-C",
                 str(bare),

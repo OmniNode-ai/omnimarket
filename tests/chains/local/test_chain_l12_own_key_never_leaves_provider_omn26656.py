@@ -50,6 +50,22 @@ _CUSTOMER_KEY_VALUE = "sk-or-omn26656-customer-supplied-value"
 _DEAD_URL = "http://127.0.0.1:1/v1/chat/completions"
 
 
+class _RecordedWaits:
+    """The port's wait between same-route re-issues, recorded and not slept (OMN-23176).
+
+    The catalogue's throttle window is real wall time on a real route (about 42 s per
+    test here), which put the Done gate's 30 s per-check ceiling out of reach. The
+    waits are asserted by the tests that read them, so the injected sleep skips the
+    wall time and keeps the evidence.
+    """
+
+    def __init__(self) -> None:
+        self.seconds: list[float] = []
+
+    async def __call__(self, seconds: float) -> None:
+        self.seconds.append(seconds)
+
+
 @pytest.mark.parametrize("status", [429, 503])
 async def test_a_failing_chosen_provider_never_reaches_another_provider(
     status: int,
@@ -60,6 +76,7 @@ async def test_a_failing_chosen_provider_never_reaches_another_provider(
 ) -> None:
     provider_stub.completion_status = status
     provider_stub.completion_error_body = {"error": {"message": "unavailable"}}
+    waits = _RecordedWaits()
     with no_ambient_provider_credentials(monkeypatch):
         db_path = use_local_store(monkeypatch, tmp_path)
         local_byok_catalogue(monkeypatch, tmp_path, provider_stub.completions_url)
@@ -79,6 +96,7 @@ async def test_a_failing_chosen_provider_never_reaches_another_provider(
             db_path=db_path,
             correlation_id=uuid4(),
             backend_id=None,
+            sleep=waits,
         )
 
     call_log = [("chosen", a) for a in provider_stub.authorizations] + [
@@ -87,6 +105,9 @@ async def test_a_failing_chosen_provider_never_reaches_another_provider(
     assert call_log, "positive control: the chosen provider was called"
     assert {who for who, _ in call_log} == {"chosen"}, call_log
     assert {a for _, a in call_log} == {f"Bearer {_CUSTOMER_KEY_VALUE}"}
+    assert waits.seconds, (
+        "positive control: the retry wait ran and was recorded, not slept"
+    )
     assert response.status == "failed"
     assert {a.backend_id for a in response.attempts} == {BYOK_BACKEND_ID}
 
@@ -96,6 +117,7 @@ async def test_an_unreachable_chosen_provider_never_reaches_another_provider(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
+    waits = _RecordedWaits()
     with no_ambient_provider_credentials(monkeypatch):
         db_path = use_local_store(monkeypatch, tmp_path)
         local_byok_catalogue(monkeypatch, tmp_path, _DEAD_URL)
@@ -115,8 +137,12 @@ async def test_an_unreachable_chosen_provider_never_reaches_another_provider(
             db_path=db_path,
             correlation_id=uuid4(),
             backend_id=None,
+            sleep=waits,
         )
 
+    assert waits.seconds, (
+        "positive control: the retry wait ran and was recorded, not slept"
+    )
     assert response.status == "failed"
     assert {a.backend_id for a in response.attempts} == {BYOK_BACKEND_ID}
     assert next_rung_provider.authorizations == []
