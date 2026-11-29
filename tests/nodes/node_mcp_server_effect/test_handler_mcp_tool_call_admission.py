@@ -25,6 +25,7 @@ from omnimarket.nodes.node_mcp_server_effect.models.model_mcp_tools_list import 
     ModelMcpGrant,
     ModelMcpOverlay,
     ModelMcpRegistryRow,
+    ModelMcpToolCallAdmission,
     ModelMcpToolCallRequest,
     ModelMcpToolEntry,
     ModelMcpToolsListRequest,
@@ -80,8 +81,12 @@ def _names(grant: ModelMcpGrant | None) -> list[str]:
     return [t.tool_name for t in result.tools]
 
 
-def _admit(tool: str, grant: ModelMcpGrant | None, rows: object = ROWS) -> object:
-    handler = HandlerMcpToolCallAdmission(HandlerMcpToolsList(_Reader(rows)))  # type: ignore[arg-type]
+def _admit(
+    tool: str,
+    grant: ModelMcpGrant | None,
+    rows: Sequence[ModelMcpRegistryRow] | Exception = ROWS,
+) -> ModelMcpToolCallAdmission:
+    handler = HandlerMcpToolCallAdmission(HandlerMcpToolsList(_Reader(rows)))
     return handler.handle(
         ModelMcpToolCallRequest(tool_name=tool, overlay=OVERLAY, grant=grant)
     )
@@ -114,7 +119,7 @@ def test_a_grant_cannot_add_a_tool_the_overlay_denies() -> None:
 @pytest.mark.unit
 def test_admission_returns_the_declared_route_for_a_listed_tool() -> None:
     admitted = _admit("send", GRANT_B)
-    route = admitted.route  # type: ignore[attr-defined]
+    route = admitted.route
     assert route.node_name == "n1"
     assert route.command_topic == "onex.cmd.test.send.v1"
     assert route.completed_topic == "onex.evt.test.send-completed.v1"
