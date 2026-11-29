@@ -10,6 +10,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Any, cast
 
 import pytest
 
@@ -19,6 +20,12 @@ from omnimarket.handlers.savings_priced_models_fill import (
 from omnimarket.models.model_metering_summary_refresh_requested import (
     EnumMeteringRefreshReason,
     ModelMeteringSummaryRefreshRequested,
+)
+from omnimarket.nodes.node_projection_metering_summary import (
+    ModelMeteringSummaryFoldRequest,
+)
+from omnimarket.nodes.node_projection_metering_summary.handlers.handler_metering_summary_writer import (
+    MeteringSummaryProjectionWriter,
 )
 from omnimarket.nodes.node_projection_metering_summary.metering_incremental_refresh import (
     refresh_incrementally,
@@ -32,6 +39,7 @@ from tests.test_omn17426_savings_aggregate_views_per_tenant import (
     SAVINGS,
 )
 
+# INTEGRATION_POSTGRES: real Postgres through conftest postgres_fixture.
 pytestmark = pytest.mark.integration
 
 WHEN = datetime(2026, 10, 15, 12, tzinfo=UTC)
@@ -281,9 +289,27 @@ async def test_unpriced_run_with_a_priced_saving_counts_in_both(store) -> None:
 
 @pytest.mark.integration
 async def test_fold_path_refresh_populates_table(store):
-    """Gate companion (INTEGRATION_POSTGRES): the fill that _project now calls
-    lands rows on real Postgres through the same adapter surface."""
-    count = await store.fetchval("SELECT count(*) FROM savings_priced_models")
-    assert count > 0, (
-        "positive control: refresh_shared_priced_models populated the table"
+    """F1: _project fills savings_priced_models on real Postgres through the
+    writer's own adapter, starting from an empty table so the fixture's earlier
+    fill is not what we measure."""
+    await store.execute("TRUNCATE savings_priced_models")
+    assert await store.fetchval("SELECT count(*) FROM savings_priced_models") == 0
+
+    writer = MeteringSummaryProjectionWriter.__new__(MeteringSummaryProjectionWriter)
+    writer._db = cast(Any, _Reads(store))
+    writer._standalone_bindings = None
+    writer._coalescer = None
+    writer._clock = None
+    writer._run_blocking = None
+
+    tenant, _ = CASES["priced_positive"]
+    request = ModelMeteringSummaryFoldRequest(
+        tenant_id=str(tenant),
+        records=(),
+        baseline_model=PRICED,
+        as_of=WHEN,
     )
+    await writer._project(request)
+
+    count = await store.fetchval("SELECT count(*) FROM savings_priced_models")
+    assert count > 0, "the fold path must fill savings_priced_models from the manifest"

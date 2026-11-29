@@ -3,12 +3,18 @@
 """OMN-26444 (FILL-26444): the shared metering refresh fills savings_priced_models
 from the pricing manifest through the writer's own adapter, with no tenant,
 before it reads any run, so the shared savings view and the refresh read one
-manifest; a failed fill stops the refresh before anything is folded."""
+manifest; a failed fill stops the refresh before anything is folded.
+
+The fold path (_project) also fills savings_priced_models before folding, and a
+failed fill there is caught and logged without breaking the fold (F1, F2)."""
 
 from __future__ import annotations
 
 import asyncio
+import logging
+from datetime import UTC, datetime
 from typing import Any, cast
+from unittest.mock import patch
 
 import pytest
 
@@ -16,12 +22,21 @@ from omnimarket.models.model_local_install_schema import local_priced_models_row
 from omnimarket.models.model_metering_summary_refresh_requested import (
     ModelMeteringSummaryRefreshRequested,
 )
+from omnimarket.nodes.node_projection_metering_summary import (
+    ModelMeteringSummaryFoldRequest,
+)
 from omnimarket.nodes.node_projection_metering_summary.handlers.handler_metering_summary_store_refresh import (
     RECORDS_SQL,
     VISIBLE_TENANTS_SQL,
 )
 from omnimarket.nodes.node_projection_metering_summary.handlers.handler_metering_summary_writer import (
     MeteringSummaryProjectionWriter,
+)
+from omnimarket.nodes.node_projection_metering_summary.handlers.handler_projection_metering_summary import (
+    HandlerProjectionMeteringSummary,
+)
+from omnimarket.nodes.node_projection_metering_summary.models import (
+    ModelMeteringSummaryFoldResult,
 )
 
 _TENANT = "a6666666-6666-4666-8666-666666666666"
@@ -116,3 +131,49 @@ def test_a_failed_fill_stops_the_refresh_before_anything_is_read() -> None:
     with pytest.raises(RuntimeError, match="fill failed"):
         asyncio.run(writer._refresh(_request()))
     assert not any(s[0] in (RECORDS_SQL, VISIBLE_TENANTS_SQL) for s in store.statements)
+
+
+_EMPTY_FOLD_RESULT = ModelMeteringSummaryFoldResult(rows=())
+
+
+def _fold_request() -> ModelMeteringSummaryFoldRequest:
+    return ModelMeteringSummaryFoldRequest(
+        tenant_id=_TENANT,
+        records=(),
+        baseline_model="gpt-4o",
+        as_of=datetime(2026, 11, 1, tzinfo=UTC),
+    )
+
+
+def test_the_fold_path_fills_priced_models() -> None:
+    """F1: _project calls refresh_shared_priced_models before folding."""
+    store = FakeStore()
+    writer = _writer(store)
+    with patch.object(
+        HandlerProjectionMeteringSummary, "handle", return_value=_EMPTY_FOLD_RESULT
+    ):
+        asyncio.run(writer._project(_fold_request()))
+    fills = _fills(store)
+    assert len(fills) == 1, f"expected one fill call, got {len(fills)}"
+    _, _, tenant = fills[0]
+    assert tenant is None, "the fill must carry no tenant"
+
+
+def test_a_failed_fold_fill_logs_and_completes(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """F2: a fill failure in _project is caught, logged, and the fold still completes."""
+    store = FakeStore(fail_fill=True)
+    writer = _writer(store)
+    with (
+        caplog.at_level(logging.ERROR),
+        patch.object(
+            HandlerProjectionMeteringSummary, "handle", return_value=_EMPTY_FOLD_RESULT
+        ),
+    ):
+        result = asyncio.run(writer._project(_fold_request()))
+    assert "rows_upserted" in result, "fold must complete"
+    assert result["tenant_id"] == _TENANT
+    assert any(
+        "refresh_shared_priced_models failed" in r.message for r in caplog.records
+    ), "the fill failure must be logged"
