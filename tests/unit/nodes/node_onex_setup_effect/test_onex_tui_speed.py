@@ -19,13 +19,13 @@ Failure modes:
 from __future__ import annotations
 
 import asyncio
+import stat
 import subprocess
 import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import click
 import pytest
 from textual.pilot import Pilot
 from textual.widgets import Static
@@ -360,35 +360,51 @@ async def test_the_model_list_opens_from_saved_data_and_refreshes_in_the_backgro
 # Esc on real commands (finding 4) ------------------------------------------
 
 
-async def test_esc_stops_a_subprocess_command_not_just_its_wait() -> None:
-    """AC2 / S3: Esc on a command running as a separate process must kill it.
+async def test_esc_stops_a_subprocess_command_not_just_its_wait(
+    tmp_path: Path,
+) -> None:
+    """AC2 / S3: Esc on a command running as a subprocess must kill it.
 
-    Uses the real HandlerOnexCommand with a click group whose `doctor` writes a
-    marker after a short sleep. If Esc truly stops the command, the marker never
-    appears. If the command keeps running in the background (finding 1), the
-    marker appears after the sleep finishes and the test fails."""
-    marker = Path(f"{Path.home()}/scratch/w7098/esc_marker_{time.monotonic_ns()}")
-    marker.parent.mkdir(parents=True, exist_ok=True)
+    A stand-in script sleeps then writes a marker. HandlerOnexCommand spawns it
+    as a subprocess (doctor is not in_process). After Esc the process group is
+    killed so the marker never appears.
 
-    @click.group()
-    def slow_root() -> None:
-        pass
-
-    @slow_root.command("doctor")
-    def _doctor() -> None:
-        time.sleep(1.5)
-        marker.write_text("done")
-
-    runner = HandlerOnexCommand(root=slow_root)
-    app = OnexTui(root=slow_root, runner=runner, load_status=_status)
+    Controls: fails without the Esc press, fails if os.killpg is neutered."""
+    marker = tmp_path / "esc_marker"
+    script = tmp_path / "onex"
+    script.write_text(
+        "#!/usr/bin/env bash\nsleep 2\nprintf done > " + str(marker) + "\n"
+    )
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    runner = HandlerOnexCommand(root=_root)
+    runner._onex = str(script)
+    app = OnexTui(root=_root, runner=runner, load_status=_status)
     async with app.run_test(size=(140, 45)) as pilot:
         await _type(pilot, "/doctor")
         await pilot.press("enter")
         took = await _wait_for(pilot, lambda: _spinning(_live_line(app), "doctor"), 1.0)
         assert took is not None, f"no spinner: {_live_line(app)!r}"
         await pilot.press("escape")
-        await asyncio.sleep(2.5)
-        assert not marker.exists(), "command kept running after Esc (finding 1)"
+        await asyncio.sleep(3.0)
+        assert not marker.exists(), "command kept running after Esc"
+
+
+async def test_esc_test_negative_control_no_esc(tmp_path: Path) -> None:
+    """N1 control: without Esc the marker IS written."""
+    marker = tmp_path / "marker"
+    script = tmp_path / "onex"
+    script.write_text(
+        "#!/usr/bin/env bash\nsleep 0.3\nprintf done > " + str(marker) + "\n"
+    )
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    runner = HandlerOnexCommand(root=_root)
+    runner._onex = str(script)
+    app = OnexTui(root=_root, runner=runner, load_status=_status)
+    async with app.run_test(size=(140, 45)) as pilot:
+        await _type(pilot, "/doctor")
+        await pilot.press("enter")
+        await asyncio.sleep(1.5)
+        assert marker.exists(), "positive control: command should have finished"
 
 
 # Spy positive control (finding 5) ------------------------------------------
@@ -430,3 +446,122 @@ async def test_a_tab_opens_while_a_delegated_task_runs(name: str) -> None:
         assert isinstance(app.screen, _TabbedScreen), (
             f"/{name} did not open while a delegated task was running"
         )
+
+
+# N2: palette commands during a task ----------------------------------------
+
+
+async def test_a_palette_command_runs_while_a_delegated_task_runs() -> None:
+    """N2: /doctor must run even when a delegated task is in progress."""
+    runner = _Slow(
+        lambda argv: argv[:1] == ("delegate",),
+        seconds=30,
+        by_command={("delegate",): '{"result":{"response":"ok"}}'},
+    )
+    app = OnexTui(root=_root, runner=runner, load_status=_status)
+    async with app.run_test(size=(140, 45)) as pilot:
+        await _type(pilot, "hello")
+        await pilot.press("enter")
+        await pilot.pause(0.1)
+        await _type(pilot, "/doctor")
+        await pilot.press("enter")
+        await pilot.pause(0.3)
+        assert ("doctor",) in runner.calls, (
+            "/doctor was refused while a delegated task was running"
+        )
+
+
+# Finding 3: spinner through the reread ------------------------------------
+
+
+async def test_spinner_stays_on_during_post_action_reread() -> None:
+    """Finding 3: the spinner timer must keep ticking through load_selection
+    after the action completes; on 79a1abe1 it was stopped before the reread."""
+    spinner_alive_during_reread = False
+    real_load: Callable[..., Any] | None = None
+
+    async def slow_load(*args: Any, **kwargs: Any) -> Any:
+        nonlocal spinner_alive_during_reread
+        assert real_load is not None
+        spinner_alive_during_reread = screen._spinner is not None
+        await asyncio.sleep(0.3)
+        return await real_load(*args, **kwargs)
+
+    runner = _Slow(lambda _: False)
+    app = OnexTui(root=_root, runner=runner, load_status=_status)
+    async with app.run_test(size=(140, 45)) as pilot:
+        await _type(pilot, "/dashboard")
+        await pilot.press("enter")
+        await pilot.pause(0.3)
+        assert isinstance(app.screen, DashboardScreen)
+        screen = app.screen
+        real_load = app.load_selection
+        app.load_selection = slow_load  # type: ignore[assignment]
+        await pilot.press("s")
+        await pilot.pause(0.5)
+        assert spinner_alive_during_reread, (
+            "spinner timer stopped before load_selection finished"
+        )
+
+
+# N3: exit_on_error=False for tab-open during a task -----------------------
+
+
+async def test_tab_error_during_task_does_not_exit_the_tui() -> None:
+    """N3: a tab read error while a task runs must not crash the whole TUI."""
+    runner = _Slow(
+        lambda argv: argv[:1] == ("delegate",),
+        seconds=30,
+        by_command={("delegate",): '{"result":{"response":"ok"}}'},
+    )
+    app = OnexTui(root=_root, runner=runner, load_status=_status)
+    async with app.run_test(size=(140, 45)) as pilot:
+        await _type(pilot, "hello")
+        await pilot.press("enter")
+        await pilot.pause(0.1)
+
+        async def broken_tab(*args: Any, **kwargs: Any) -> Any:
+            raise RuntimeError("simulated tab read error")
+
+        app.tab_screen = broken_tab  # type: ignore[assignment]
+        await _type(pilot, "/model")
+        await pilot.press("enter")
+        await pilot.pause(0.3)
+        assert app.return_code is None, (
+            f"TUI exited with code {app.return_code} instead of staying up"
+        )
+
+
+# N4: Esc during reread must not show stale selection ----------------------
+
+
+async def test_esc_during_reread_does_not_show_stale_selection() -> None:
+    """N4: after a successful action, Esc during load_selection must not draw
+    the pre-action selection table."""
+    showed_selection = False
+
+    async def slow_load(*args: Any, **kwargs: Any) -> Any:
+        await asyncio.sleep(30)
+
+    runner = _Slow(lambda _: False)
+    app = OnexTui(root=_root, runner=runner, load_status=_status)
+    async with app.run_test(size=(140, 45)) as pilot:
+        await _type(pilot, "/dashboard")
+        await pilot.press("enter")
+        await pilot.pause(0.3)
+        assert isinstance(app.screen, DashboardScreen)
+        screen = app.screen
+        real_show = screen._show_selection
+
+        def spy_show() -> None:
+            nonlocal showed_selection
+            showed_selection = True
+            real_show()
+
+        screen._show_selection = spy_show  # type: ignore[assignment]
+        app.load_selection = slow_load  # type: ignore[assignment]
+        await pilot.press("s")
+        await pilot.pause(0.2)
+        await pilot.press("escape")
+        await pilot.pause(0.2)
+        assert not showed_selection, "stale selection was drawn after Esc during reread"

@@ -818,7 +818,6 @@ class _TabbedScreen(ModalScreen[_ResultT]):
             except asyncio.CancelledError:
                 self._stop_spin()
                 if outcome is not None:
-                    self._show_selection()
                     self._note(outcome)
                 else:
                     self._note(
@@ -2406,8 +2405,14 @@ class OnexTui(App[int]):
 
     def _start_command(self, entry: ModelTuiCommand, argv: tuple[str, ...]) -> None:
         """Run a command with the live line naming it, so a wait is never silent
-        and Esc cancels it (OMN-26611)."""
-        if self._task_is_running():
+        and Esc cancels it (OMN-26611). Commands run even during a task (N2)."""
+        if self._active_task is not None:
+            self.run_worker(
+                self._run(entry, argv),
+                group="command",
+                exclusive=True,
+                exit_on_error=False,
+            )
             return
         self._start_task(
             self._run(entry, argv),
@@ -2419,7 +2424,12 @@ class OnexTui(App[int]):
         Tabs open even while a delegated task runs (finding 6)."""
         label = next((t.label.strip() for t in tui_design().tabs if t.id == name), name)
         if self._active_task is not None:
-            self.run_worker(self._shortcut(name), group="tab-open", exclusive=True)
+            self.run_worker(
+                self._shortcut(name),
+                group="tab-open",
+                exclusive=True,
+                exit_on_error=False,
+            )
             return
         self._start_task(self._shortcut(name), _say("step_open_tab", tab=label))
 
