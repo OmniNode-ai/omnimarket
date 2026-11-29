@@ -111,11 +111,18 @@ cell_rows AS (
     JOIN bounds ON bounds.tenant_id = cells.tenant_id
 )
 SELECT
-    tenants.tenant_id AS tenant_id,
-    json_group_array(json_object('iso_week', cell_rows.iso_week, 'week_start', cell_rows.week_start, 'task_type', cell_rows.task_type, 'model_id', cell_rows.model_id, 'runs', cell_rows.runs, 'first_try_passes', cell_rows.first_try_passes, 'moved_down_chain', cell_rows.moved_down_chain, 'first_try_pass_rate', cell_rows.first_try_pass_rate, 'moved_down_chain_rate', cell_rows.moved_down_chain_rate)) FILTER (WHERE cell_rows.iso_week IS NOT NULL) AS cells,
-    COALESCE(SUM(cell_rows.runs), 0) AS total_runs,
-    COALESCE(MAX(cell_rows.latest_projection_updated_at), MAX(tenants.latest_projection_updated_at)) AS latest_projection_updated_at
-FROM tenants
-LEFT JOIN (SELECT * FROM cell_rows ORDER BY tenant_id, week_start DESC, task_type, model_id) AS cell_rows
-  ON cell_rows.tenant_id = tenants.tenant_id
-GROUP BY tenants.tenant_id;
+    ordered.tenant_id AS tenant_id,
+    json_group_array(json_object('iso_week', ordered.iso_week, 'week_start', ordered.week_start, 'task_type', ordered.task_type, 'model_id', ordered.model_id, 'runs', ordered.runs, 'first_try_passes', ordered.first_try_passes, 'moved_down_chain', ordered.moved_down_chain, 'first_try_pass_rate', ordered.first_try_pass_rate, 'moved_down_chain_rate', ordered.moved_down_chain_rate)) FILTER (WHERE ordered.iso_week IS NOT NULL) AS cells,
+    COALESCE(SUM(ordered.runs), 0) AS total_runs,
+    COALESCE(MAX(ordered.latest_projection_updated_at), MAX(ordered.tenant_latest)) AS latest_projection_updated_at
+FROM (
+    SELECT tenants.tenant_id, cell_rows.iso_week, cell_rows.week_start, cell_rows.task_type,
+           cell_rows.model_id, cell_rows.runs, cell_rows.first_try_passes,
+           cell_rows.moved_down_chain, cell_rows.first_try_pass_rate,
+           cell_rows.moved_down_chain_rate, cell_rows.latest_projection_updated_at,
+           tenants.latest_projection_updated_at AS tenant_latest
+    FROM tenants
+    LEFT JOIN cell_rows ON cell_rows.tenant_id = tenants.tenant_id
+    ORDER BY tenants.tenant_id, cell_rows.week_start DESC, cell_rows.task_type, cell_rows.model_id
+) AS ordered
+GROUP BY ordered.tenant_id;
