@@ -201,7 +201,7 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: >-
-          sh -c 'uv python install 3.11 && d="$(mktemp -d)" && uv build --wheel --out-dir "$d" packages/omninode-onex && ONEX_TEST_ONEX_WHEEL="$(ls "$d"/omninode_onex-*.whl)" ONEX_E2E_REQUIRE_COMPLETE=1 uv run pytest tests/e2e/test_setup_packaged_journey.py -q --no-cov -k one_package_uv_and_pipx'
+          sh -c 'uv python install 3.11 3.12 && d="$(mktemp -d)" && uv build --wheel --out-dir "$d" packages/omninode-onex && ONEX_TEST_ONEX_WHEEL="$(ls "$d"/omninode_onex-*.whl)" ONEX_E2E_REQUIRE_COMPLETE=1 uv run pytest tests/e2e/test_setup_packaged_journey.py -q --no-cov -k one_package_uv_and_pipx'
         cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-hidden-launcher-control
     description: >-
