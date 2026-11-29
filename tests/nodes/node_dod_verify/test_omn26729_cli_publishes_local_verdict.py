@@ -18,6 +18,9 @@ import pytest
 import yaml
 
 from omnimarket.enums.enum_dod_contract_source import EnumDodContractSource
+from omnimarket.handlers.bus_binding.declared_broker_publisher import (
+    DeclaredBrokerPublisher,
+)
 from omnimarket.models.model_dod_verify_state import (
     EnumEvidenceCheckStatus,
     ModelEvidenceCheckResult,
@@ -79,11 +82,13 @@ class _Stub:
 
 
 class _Handler(HandlerDodVerify):
+    def __init__(self, **kwargs: Any) -> None:
+        # the CLI injects the real broker publisher; the test swaps in a recorder
+        assert isinstance(kwargs["verdict_publisher"], DeclaredBrokerPublisher)
+        super().__init__(verdict_publisher=_RECORDER)
+
     def _make_collector(self) -> Any:
         return _Stub()
-
-    def _verdict_publisher(self) -> Any:
-        return _RECORDER
 
 
 def _run(monkeypatch: pytest.MonkeyPatch, audience: str, *extra: str) -> _Recorder:

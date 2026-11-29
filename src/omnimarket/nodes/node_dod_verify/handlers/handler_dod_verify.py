@@ -14,10 +14,11 @@ from __future__ import annotations
 import json
 import logging
 import sys
+from collections.abc import Mapping
 from contextlib import ExitStack
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, Protocol
 
 import yaml
 
@@ -28,9 +29,6 @@ from omnimarket.enums.enum_dod_verify_execution_audience import (
 )
 from omnimarket.enums.enum_dod_verify_unresolved_cause import (
     EnumDodVerifyUnresolvedCause,
-)
-from omnimarket.handlers.bus_binding.declared_broker_publisher import (
-    DeclaredBrokerPublisher,
 )
 from omnimarket.models.model_criteria_drift import (
     ModelCriteriaCheck,
@@ -131,6 +129,21 @@ _CONTRACT: Final = Path(__file__).resolve().parents[1] / "contract.yaml"
 _VERDICT_EVENT_TYPE: Final = "dod_verify.completed"
 
 
+class ProtocolVerdictPublisher(Protocol):
+    """Sends a verdict on the bus; the caller that owns the broker injects it (OMN-26729)."""
+
+    def publish(
+        self,
+        *,
+        topic: str,
+        event_type: str,
+        payload: Mapping[str, object],
+        event_id: str,
+        correlation_id: str | None = None,
+        partition_key: str | None = None,
+    ) -> bool: ...
+
+
 class HandlerDodVerify:
     """Handler for DoD evidence verification.
 
@@ -140,11 +153,16 @@ class HandlerDodVerify:
     """
 
     def __init__(
-        self, *, ticket_reader: ProtocolDodTicketCriteriaReader | None = None
+        self,
+        *,
+        ticket_reader: ProtocolDodTicketCriteriaReader | None = None,
+        verdict_publisher: ProtocolVerdictPublisher | None = None,
     ) -> None:
         """``ticket_reader`` reads the live ticket for the criteria-drift check
-        (OMN-20858); None means the Linear effect."""
+        (OMN-20858); None means the Linear effect. ``verdict_publisher`` sends a
+        local_done_gate verdict on the bus (OMN-26729); None publishes nothing."""
         self._ticket_reader = ticket_reader
+        self._verdict_publisher = verdict_publisher
 
     def handle(
         self,
@@ -977,10 +995,6 @@ class HandlerDodVerify:
         self._publish_local_verdict(command, completed)
         return state, completed
 
-    def _verdict_publisher(self) -> DeclaredBrokerPublisher:
-        """The publisher that sends a verdict on the broker this node's overlay declares."""
-        return DeclaredBrokerPublisher(node="node_dod_verify")
-
     def _publish_local_verdict(
         self,
         command: ModelDodVerifyStartCommand,
@@ -991,7 +1005,7 @@ class HandlerDodVerify:
         A hosted or dry run publishes nothing, and a verdict with no receipt has
         nothing for the receipt store. The topic is the one this node's contract declares.
         """
-        if (
+        if self._verdict_publisher is None or (
             command.dry_run
             or command.execution_audience
             is not EnumDodVerifyExecutionAudience.LOCAL_DONE_GATE
@@ -1003,7 +1017,7 @@ class HandlerDodVerify:
             return
         contract = yaml.safe_load(_CONTRACT.read_text(encoding="utf-8"))
         topic = str(contract["event_bus"]["publish_topics"][0])
-        if self._verdict_publisher().publish(
+        if self._verdict_publisher.publish(
             topic=topic,
             event_type=_VERDICT_EVENT_TYPE,
             payload=completed.model_dump(mode="json"),
