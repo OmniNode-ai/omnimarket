@@ -653,6 +653,13 @@ def test_the_bound_never_undercounts_what_the_inkling_endpoint_metered(
 ) -> None:
     assert set(INKLING_METERED) == set(DENSE_READINGS)
     assert input_token_upper_bound(reading_text(key)) >= INKLING_METERED[key], key
+    # The table is what the router enforces: each 5090 rung's bound must admit the
+    # reading the endpoint counted (the retired 64512 bound sat below the larger ones).
+    for backend in ("local-coder", "local-heavy-reasoning"):
+        assert LOCAL_MEMBER_INPUT_BOUNDS[backend] >= INKLING_METERED[key], (
+            backend,
+            key,
+        )
 
 
 @pytest.mark.parametrize("key", AT_OLD_BUDGET)
