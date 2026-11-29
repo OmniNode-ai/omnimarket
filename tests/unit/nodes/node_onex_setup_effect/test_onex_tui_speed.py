@@ -405,3 +405,28 @@ def test_spy_sees_synchronous_spawns_positive_control(
     spy.started.clear()
     subprocess.Popen(["true"]).wait()
     assert len(spy.started) == 1, "spy did not see subprocess.Popen"
+
+
+# Finding 6: tabs open while a delegated task runs -------------------------
+
+
+@pytest.mark.parametrize("name", _TABS)
+async def test_a_tab_opens_while_a_delegated_task_runs(name: str) -> None:
+    """Finding 6: on dev, tabs opened while a task ran. The branch must keep
+    that behaviour so the user can browse setup without cancelling a task."""
+    runner = _Slow(
+        lambda argv: argv[:1] == ("delegate",),
+        seconds=30,
+        by_command={("delegate",): '{"result":{"response":"ok"}}'},
+    )
+    app = OnexTui(root=_root, runner=runner, load_status=_status)
+    async with app.run_test(size=(140, 45)) as pilot:
+        await _type(pilot, "hello")
+        await pilot.press("enter")
+        await pilot.pause(0.1)
+        await _type(pilot, f"/{name}")
+        await pilot.press("enter")
+        await pilot.pause(0.3)
+        assert isinstance(app.screen, _TabbedScreen), (
+            f"/{name} did not open while a delegated task was running"
+        )

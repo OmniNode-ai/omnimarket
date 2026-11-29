@@ -2415,10 +2415,12 @@ class OnexTui(App[int]):
         )
 
     def _open_tab_shown(self, name: str) -> None:
-        """Open a tab with the live line saying so while it is read (OMN-26611)."""
-        if self._task_is_running():
-            return
+        """Open a tab with the live line saying so while it is read (OMN-26611).
+        Tabs open even while a delegated task runs (finding 6)."""
         label = next((t.label.strip() for t in tui_design().tabs if t.id == name), name)
+        if self._active_task is not None:
+            self.run_worker(self._shortcut(name), group="tab-open", exclusive=True)
+            return
         self._start_task(self._shortcut(name), _say("step_open_tab", tab=label))
 
     def _in_terminal(self, argv: tuple[str, ...]) -> int:
