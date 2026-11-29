@@ -5,6 +5,23 @@ summary: The build delegation checks node (node_build_delegation_checks) takes i
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn26678-ac1-state-root-from-config:
+    - label: AC1
+      criterion_hash: ee09c0335b2b4d992230b4e1c0aae3a5efa7d24184539a7f90d1c38890435965
+      proposed_by: lane=dod-closeout-bind-2026-11-29T1945Z-c0
+      accepted_by: lane=dod-closeout-accept-2026-11-29T1945Z-c0
+    dod-omn26678-ac2-named-refusal:
+    - label: AC2
+      criterion_hash: c498c4088eaf54d9727db0c0186e4a6545d9e97e8bf79ae19987aa02d0e61d30
+      proposed_by: lane=dod-closeout-bind-2026-11-29T1945Z-c0
+      accepted_by: lane=dod-closeout-accept-2026-11-29T1945Z-c0
+    dod-omn26678-ac2-unreadable-history-named-refusal:
+    - label: AC2
+      criterion_hash: c498c4088eaf54d9727db0c0186e4a6545d9e97e8bf79ae19987aa02d0e61d30
+      proposed_by: lane=dod-closeout-bind-2026-11-29T1945Z-c0
+      accepted_by: lane=dod-closeout-accept-2026-11-29T1945Z-c0
 requirements:
 - id: req-omn26678-state-root-and-named-refusal
   statement: The node that runs the delegation checks after each dev build writes its history under the runtime's declared state root, refuses a build by name when that root is unwritable, and records one result row per check on a writable root.
