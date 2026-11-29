@@ -11,7 +11,13 @@ contract's ``schedule`` block owns only the non-host defaults, among them the po
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
 NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 UnitName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")]
@@ -48,6 +54,9 @@ class ModelOmnidashHostSchedule(_Frozen):
     keep_builds: int = Field(ge=0)
     mirror_directory: NonEmptyStr
     current_link: NonEmptyStr
+    # Serve mode: the server entry run by the build's own runner (relative to the build directory).
+    serve_runner: NonEmptyStr = "node_modules/.bin/tsx"
+    serve_entry: NonEmptyStr = "server/index.ts"
     schedulers: dict[Literal["systemd-user"], NonEmptyStr] = Field(min_length=1)
 
 
@@ -81,6 +90,36 @@ class ModelOmnidashHostRow(_Frozen):
     omnimarket_src: str = ""
     # Dispatch venv interpreter the updater unit runs with.
     python: NonEmptyStr
+    # ``dev`` runs the dashboard's Vite dev server; ``serve`` pins ``serve_ref`` and runs the server entry.
+    mode: Literal["dev", "serve"] = "dev"
+    # The service unit this row owns; empty means the contract's ``service_unit``. A row names the unit a
+    # hand-made setup already uses so the install rewrites that unit rather than starting a second one.
+    service_unit: Annotated[
+        str, StringConstraints(pattern=r"^([A-Za-z0-9][A-Za-z0-9_.-]*)?$")
+    ] = ""
+    # Serve mode: the commit or branch the host serves (a full or abbreviated commit, or a branch name).
+    serve_ref: str = ""
+    # Serve mode: absolute env files the unit reads, in order (a later file wins); never read by the node's output.
+    env_files: tuple[NonEmptyStr, ...] = ()
+
+    @model_validator(mode="after")
+    def _serve_fields(self) -> "ModelOmnidashHostRow":
+        if self.mode == "serve":
+            if not self.serve_ref.strip():
+                raise ValueError("serve mode needs a serve_ref")
+            for path in self.env_files:
+                if not path.startswith("/"):
+                    raise ValueError(f"env file {path!r} is not an absolute path")
+        elif self.serve_ref or self.env_files:
+            raise ValueError("serve_ref and env_files belong to serve mode only")
+        return self
+
+
+def service_unit_of(
+    row: "ModelOmnidashHostRow", schedule: ModelOmnidashHostSchedule
+) -> str:
+    """The service unit of a host row: its own name when the row declares one, else the contract's."""
+    return row.service_unit or schedule.service_unit
 
 
 class ModelOmnidashHostOverlay(_Frozen):

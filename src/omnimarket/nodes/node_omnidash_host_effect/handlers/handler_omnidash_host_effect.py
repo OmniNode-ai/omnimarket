@@ -134,8 +134,9 @@ class HandlerOmnidashHostEffect:
 
         try:
             tips = self._ports.list_branches(host, schedule)
-            if request.pin_sha is not None:
-                pinned = self._ports.resolve_commit(host, schedule, request.pin_sha)
+            pin = request.pin_sha or (host.serve_ref if host.mode == "serve" else None)
+            if pin is not None:
+                pinned = self._ports.resolve_commit(host, schedule, pin)
                 tips = (pinned,) if pinned is not None else ()
         except OmnidashPollError as exc:
             status = base.model_copy(

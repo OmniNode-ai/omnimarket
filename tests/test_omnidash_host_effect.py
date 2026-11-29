@@ -46,6 +46,7 @@ from omnimarket.nodes.node_omnidash_host_effect.handlers.adapter_omnidash_host_i
 from omnimarket.nodes.node_omnidash_host_effect.handlers.adapter_omnidash_host_system import (
     SystemOmnidashHostPorts,
     node_archive,
+    serve_candidate,
 )
 from omnimarket.nodes.node_omnidash_host_effect.handlers.handler_omnidash_host_effect import (
     HandlerOmnidashHostEffect,
@@ -702,3 +703,141 @@ def test_omnidash_host_node_archive_refuses_an_unknown_system(
     monkeypatch.setattr(platform, "machine", lambda: "x86_64")
     with pytest.raises(ValueError, match="no node distribution for system"):
         node_archive(row(tmp_path))
+
+
+# -- serve mode: a pinned ref, the server entry, the declared env files and port --------------
+def serve_row(tmp_path: Path, **overrides: object) -> ModelOmnidashHostRow:
+    values: dict[str, object] = {
+        "mode": "serve",
+        "serve_ref": SHA_A,
+        "env_files": [str(tmp_path / "a.env"), str(tmp_path / "b.env")],
+    }
+    values.update(overrides)
+    return row(tmp_path, **values)
+
+
+def test_omnidash_host_serve_unit_runs_the_server_entry_with_env_files_and_port(
+    tmp_path: Path,
+) -> None:
+    schedule = load_schedule()
+    host = serve_row(tmp_path)
+    service, _updater, _timer = render_units(
+        schedule, host, overlay_path=tmp_path / "overlay.yaml", home=tmp_path
+    )
+    assert f"ExecStart=/{schedule.current_link}" not in service
+    assert (
+        f"ExecStart={host.build_root}/{schedule.current_link}/{schedule.serve_runner} "
+        f"{schedule.serve_entry}\n" in service
+    )
+    assert f"EnvironmentFile={tmp_path / 'a.env'}\n" in service
+    assert f"EnvironmentFile={tmp_path / 'b.env'}\n" in service
+    assert service.index("a.env") < service.index("b.env")
+    assert 'Environment="PORT=18080"' in service
+    assert "npm run dev" not in service
+    assert "--strictPort" not in service
+
+
+def test_omnidash_host_dev_unit_is_unchanged_by_serve_mode(tmp_path: Path) -> None:
+    service = render_units(
+        load_schedule(), row(tmp_path), overlay_path=tmp_path / "o.yaml", home=tmp_path
+    )[0]
+    assert "npm run dev" in service
+    assert "EnvironmentFile" not in service
+    assert "PORT=" not in service
+
+
+def test_omnidash_host_serve_row_needs_a_ref_and_absolute_env_files(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ValueError, match="serve_ref"):
+        serve_row(tmp_path, serve_ref="")
+    with pytest.raises(ValueError, match="absolute"):
+        serve_row(tmp_path, env_files=["relative.env"])
+    with pytest.raises(ValueError, match="serve mode"):
+        row(tmp_path, serve_ref="dev")
+
+
+class RefPorts(FakePorts):
+    """Resolves a ref name the way the mirror does: a branch name or a commit."""
+
+    def resolve_commit(
+        self,
+        host: ModelOmnidashHostRow,
+        schedule: ModelOmnidashHostSchedule,
+        sha: str,
+    ) -> ModelOmnidashBranchTip | None:
+        self.calls.append(("resolve", sha))
+        return next((t for t in self.tips if sha in (t.sha, t.branch)), None)
+
+
+def test_omnidash_host_serve_mode_serves_its_ref_not_the_newest_branch(
+    tmp_path: Path,
+) -> None:
+    ports = RefPorts([tip("pr-branch", SHA_A, 100), tip("newer", SHA_B, 900)])
+    host = serve_row(tmp_path, serve_ref="pr-branch")
+    result = HandlerOmnidashHostEffect(ports, clock=Clock()).handle(
+        ModelOmnidashHostUpdateCommand(host=host, schedule=load_schedule())
+    )
+    assert result.outcome == "switched"
+    assert ports.serving == SHA_A
+    assert ("build", SHA_B) not in ports.calls
+
+
+def test_omnidash_host_serve_mode_unresolvable_ref_changes_nothing_served(
+    tmp_path: Path,
+) -> None:
+    ports = RefPorts([tip("newer", SHA_B, 900)])
+    host = serve_row(tmp_path, serve_ref="gone")
+    result = HandlerOmnidashHostEffect(ports, clock=Clock()).handle(
+        ModelOmnidashHostUpdateCommand(host=host, schedule=load_schedule())
+    )
+    assert result.outcome == "no-branches"
+    assert ports.serving is None
+
+
+def test_omnidash_host_serve_candidate_runs_the_server_entry_on_the_scratch_port(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "a.env").write_text("# note\nFIRST=1\nexport SECOND='two'\n")
+    (tmp_path / "b.env").write_text('FIRST="override"\n\nTHIRD=3\n')
+    schedule = load_schedule()
+    host = serve_row(tmp_path)
+    argv, env = serve_candidate(host, schedule, tmp_path / "build")
+    assert argv == [
+        str(tmp_path / "build" / schedule.serve_runner),
+        schedule.serve_entry,
+    ]
+    assert env["PORT"] == "18081"
+    assert (env["FIRST"], env["SECOND"], env["THIRD"]) == ("override", "two", "3")
+
+
+def test_omnidash_host_serve_contract_declares_the_server_entry_and_runner() -> None:
+    contract = yaml.safe_load((NODE_DIR / "contract.yaml").read_text(encoding="utf-8"))
+    assert contract["schedule"]["serve_entry"] == "server/index.ts"
+    assert contract["schedule"]["serve_runner"].endswith("tsx")
+
+
+def test_omnidash_host_row_may_take_over_a_named_service_unit(tmp_path: Path) -> None:
+    host = serve_row(tmp_path, service_unit="taken-over")
+    assert (
+        "SyslogIdentifier=taken-over\n"
+        in render_units(
+            load_schedule(), host, overlay_path=tmp_path / "o.yaml", home=tmp_path
+        )[0]
+    )
+    systemd = FakeSystemd()
+    blob, sums = node_tarball("22.13.0")
+    adopter = OmnidashHostInstaller(
+        schedule=load_schedule(),
+        overlay=ModelOmnidashHostOverlay(hosts=(host,)),
+        home=tmp_path / "home",
+        overlay_path=tmp_path / "overlay.yaml",
+        run=systemd,
+        fetch=lambda url: sums.encode() if url.endswith("SHASUMS256.txt") else blob,
+        user="tester",
+    )
+    assert adopter.install("host-a").exit_code == 0
+    units = tmp_path / "home/.config/systemd/user"
+    assert "taken-over.service" in {p.name for p in units.iterdir()}
+    assert "omnidash-host.service" not in {p.name for p in units.iterdir()}
+    assert ["systemctl", "--user", "enable", "taken-over.service"] in systemd.commands
