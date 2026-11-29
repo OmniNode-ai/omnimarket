@@ -285,7 +285,7 @@ requirements:
     statement: The overlay key field adapter type-checks under the locked pydantic 2.14.4 and still enforces the field's constraints.
     acceptance:
       - id: AC138
-        statement: 'AC138: mypy --strict reports no error in src/omnimarket/handlers/overlay_keys.py with pydantic 2.14.4 locked -- falsifier: uv run --frozen mypy src/omnimarket/handlers/overlay_keys.py --strict'
+        statement: 'AC138: mypy --strict reports no error in src/omnimarket/handlers/overlay_keys.py with pydantic 2.14.4 locked -- falsifier: uv run --frozen pytest tests/ci/test_overlay_keys_typeform.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: Recorded gate subject spellings and named causes run through the production ledger parser and contract handler.
@@ -1076,5 +1076,5 @@ dod_evidence:
     binds_ac: [AC138]
     checks:
       - check_type: test_passes
-        check_value: uv run --frozen mypy src/omnimarket/handlers/overlay_keys.py --strict
+        check_value: uv run --frozen pytest tests/ci/test_overlay_keys_typeform.py -q --no-cov -n 0 -p no:randomly
         cwd: .
