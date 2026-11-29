@@ -249,10 +249,19 @@ def judged_item(
     except ValidationError as exc:
         first = exc.errors()[0]
         field = ".".join(str(part) for part in first["loc"])
+        detail = f"{field}: {first['msg']}" if field else str(first["msg"])
+        operation = request.payload.get("operation")
+        if isinstance(operation, str) and "judge_run_id" not in request.payload:
+            # pydantic 2.14 reports every missing field instead of raising KeyError from the
+            # event_id default, so name the judge result here as the KeyError path does.
+            detail += (
+                "; judge_run_id is missing, the payload is a judge "
+                f"{operation} result, not a judged event"
+            )
         return None, ModelEvalRefusedPart(
             reason=EnumEvalRefusal.INVALID_EVENT,
             subject="judged",
-            detail=f"{field}: {first['msg']}" if field else str(first["msg"]),
+            detail=detail,
         )
     except (KeyError, TypeError, AttributeError) as exc:
         return None, ModelEvalRefusedPart(
