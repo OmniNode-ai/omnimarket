@@ -26,6 +26,8 @@ requirements:
     statement: 'AC7: the status bar shows the last known state at once while a slow reader runs; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_status_seeded.py::test_status_seeded_from_last_known'
   - id: AC8
     statement: 'AC8: no new colour, word or glyph is written in code, with a planted-word positive control; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_literal_scan.py::test_literal_scan_positive_control'
+  - id: AC13
+    statement: 'AC13: any code copied from an open-source project is MIT, Apache-2.0 or BSD licensed, keeps its licence header, and is listed with its source, licence and commit in THIRD_PARTY_NOTICES; Falsifier: a test fails when a copied file has no notice line, no licence header, or a licence other than these three'
 evidence_requirements:
 - kind: tests
   description: The twelve OMN-26620 test files pass.
