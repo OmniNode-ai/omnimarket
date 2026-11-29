@@ -103,6 +103,13 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/ci/test_omn26678_lab_proof_declares_wait.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26678-judged-refusal-names-every-field
+  description: A judged payload that fails on several fields is refused with a detail naming every failing field in a fixed order, so the refusal reads the same under pydantic 2.13 and 2.14.4 (the lock this change carries). The new test fails on a detail that names only the first error the validator lists. This binds no criterion by itself.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_projection_eval_results/test_eval_results_mapping.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn26678-integration-proof-lab
   description: On a lab host, with the branch checked out at its pushed sha, the state root test runs the contract-bound handler with a known good root (history written and read back) and an unwritable root (refused by name). Hosted CI holds no lab host, so only the local Done gate runs this unbound check (the lab reading is in the PR's Lab comment). The command starts with env, a resolvable executable, with onex lab-work run in command position so the verifier reads its own --timeout as the item's wait; behind uv run it read as a plain check and was killed at 30 s.
   source: manual
