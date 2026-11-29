@@ -373,3 +373,11 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/contracts/test_node_trigger_declarations.py -k workspace_config_root -q -n 0 --no-cov -p no:randomly
     cwd: .
+
+- id: dod-omn24562-goal-trace-failure-notice
+  description: 'The goal-trace writer declines the runtime boundary failure notice that rides the dod-verify-completed topic, and a payload of no known source raises a validation error the runtime dead-letters instead of a bare ValueError that withheld the offset (354 redeliveries in 40 minutes on the dev runtime of 2026-11-29). Failing control: at the merge base both new tests fail.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_golden_chain_projection_goal_trace_writer.py -k "failure_notice or no_known_source" -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
