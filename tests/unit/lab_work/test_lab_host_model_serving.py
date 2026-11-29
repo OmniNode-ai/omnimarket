@@ -134,3 +134,62 @@ def test_unknown_host_field_is_still_refused(tmp_path: Path) -> None:
     )
     with pytest.raises(NodeOverlayError, match=r"hosts\.0\.serving_typo"):
         resolve_lab_hosts_table({"ONEX_LAB_RUN_HOSTS": str(path)})
+
+
+def test_a_row_missing_only_required_fields_names_no_serving_field(
+    tmp_path: Path,
+) -> None:
+    """Omitted serving is not reported as a failure of its own when only a required field is absent.
+
+    Pydantic 2.14 adds a ``default_factory_not_called`` error for the inherited serving value; the
+    refusal must name the same fields as it does on 2.13, where the default was still derived.
+    """
+    path = tmp_path / "hosts.yaml"
+    path.write_text(
+        yaml.safe_dump({"hosts": [{"target": "192.0.2.10"}]}),
+        encoding="utf-8",
+    )
+    with pytest.raises(NodeOverlayError) as refused:
+        resolve_lab_hosts_table({"ONEX_LAB_RUN_HOSTS": str(path)})
+    assert str(refused.value).endswith("is invalid: fields ['hosts', 'hosts.0.name']")
+
+
+@pytest.mark.parametrize(
+    ("row", "expected"),
+    [
+        ({"target": "192.0.2.10"}, [("name",), "missing"]),
+        ({}, [("name",), "missing", ("target",), "missing"]),
+        (
+            {"target": "192.0.2.10", "serving_typo": True},
+            [("name",), "missing", ("serving_typo",), "extra_forbidden"],
+        ),
+        (
+            {"name": "host-a", "target": ""},
+            [
+                ("target",),
+                "string_too_short",
+                ("model_serving",),
+                "default_factory_not_called",
+            ],
+        ),
+        (
+            {"name": "host-a", "target": "192.0.2.10", "available": "maybe"},
+            [
+                ("available",),
+                "bool_parsing",
+                ("model_serving",),
+                "default_factory_not_called",
+            ],
+        ),
+    ],
+)
+def test_host_row_errors_are_the_same_on_every_pydantic_version(
+    row: dict[str, object], expected: list[object]
+) -> None:
+    """The errors of a bad row: only a non-missing failure before serving reports serving as skipped."""
+    with pytest.raises(ValidationError) as refused:
+        ModelLabHostRow.model_validate(row)
+    got: list[object] = []
+    for error in refused.value.errors():
+        got += [error["loc"], error["type"]]
+    assert got == expected

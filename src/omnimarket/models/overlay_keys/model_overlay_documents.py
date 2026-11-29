@@ -10,7 +10,8 @@ role (``plugin_source``, ``private_data``, ``deploy``, ``knowledge_base``) and t
 overlay resolves a role to a directory name.
 """
 
-from typing import Annotated, Literal
+from collections.abc import Sequence
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     AfterValidator,
@@ -18,8 +19,11 @@ from pydantic import (
     ConfigDict,
     Field,
     StringConstraints,
+    ValidationError,
+    ValidatorFunctionWrapHandler,
     model_validator,
 )
+from pydantic_core import InitErrorDetails, PydanticCustomError
 
 from omnimarket.models.lab_host_key import public_key_parts
 from omnimarket.models.model_host_role import EnumHostRole
@@ -113,6 +117,51 @@ RepoRole = Literal["plugin_source", "private_data", "deploy", "knowledge_base"]
 
 class _ModelOverlayBase(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+def _without_skipped_factory(
+    exc: ValidationError, field: str, order: Sequence[str]
+) -> ValidationError | None:
+    """``exc`` without the ``default_factory_not_called`` error pydantic 2.14 adds where 2.13 did not.
+
+    A data-taking default factory is skipped, with that error on ``field``, once a field declared
+    before it has failed. Before 2.14 pydantic still called the factory when every such failure was
+    a plain ``missing``. In that case the error is dropped here, so the refusal names the same
+    fields on both versions; ``None`` (keep ``exc``) in every other case.
+    """
+    errors = exc.errors(include_url=False)
+    earlier = set(order[: order.index(field)])
+    skipped = [
+        error
+        for error in errors
+        if error["type"] == "default_factory_not_called"
+        and tuple(error["loc"]) == (field,)
+    ]
+    if not skipped or any(
+        error["type"] != "missing"
+        for error in errors
+        if error["loc"] and error["loc"][0] in earlier
+    ):
+        return None
+    kept: list[InitErrorDetails] = []
+    for error in errors:
+        if error in skipped:
+            continue
+        line: InitErrorDetails = {
+            "type": error["type"],
+            "loc": error["loc"],
+            "input": error["input"],
+        }
+        if "ctx" in error:
+            line["ctx"] = error["ctx"]
+        try:
+            ValidationError.from_exception_data(exc.title, [line])
+        except (KeyError, TypeError, ValueError):
+            # Not a built-in error type (a validator's own): keep its type and message as they are.
+            line["type"] = PydanticCustomError(error["type"], error["msg"])
+            line.pop("ctx", None)
+        kept.append(line)
+    return ValidationError.from_exception_data(exc.title, kept)
 
 
 class ModelLabHostClone(_ModelOverlayBase):
@@ -247,6 +296,22 @@ class ModelLabHostRow(_ModelOverlayBase):
     max_weight: NonEmptyStr | None = None
     # ``speed``: a measured figure, relative to h101 on the same suite (1.0); ranks the host.
     speed: float | None = Field(default=None, gt=0)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _serving_skip_reported_as_on_2_13(
+        cls, data: Any, handler: ValidatorFunctionWrapHandler
+    ) -> "ModelLabHostRow":
+        try:
+            row: ModelLabHostRow = handler(data)
+        except ValidationError as exc:
+            rebuilt = _without_skipped_factory(
+                exc, "model_serving", list(cls.model_fields)
+            )
+            if rebuilt is None:
+                raise
+            raise rebuilt from None
+        return row
 
     @model_validator(mode="after")
     def _roles_are_compatible(self) -> "ModelLabHostRow":
