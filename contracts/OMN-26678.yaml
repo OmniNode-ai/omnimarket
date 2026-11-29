@@ -111,16 +111,12 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26678-state-root --kind test --timeout 600 -- uv run --frozen pytest tests/nodes/node_build_delegation_checks/test_state_root.py -q --no-cov -n 0 -p no:randomly
     cwd: .
-  supersedes_ac_binding:
-  - item: omnibase_infra:dod-omn26678-retry-sha
-    label: AC2667801
-    reason_kind: no_longer_applicable
-    reason: The live ticket OMN-26678 carries AC1 to AC3 only; AC2667801 was a criterion the omnibase_infra contract declared for the publish retry sha change and is no longer on the ticket.
-    retired_by: q-close26678-0327
-    retired_at: '2026-11-28T03:40:00Z'
-  - item: omnibase_infra:dod-omn26678-retry-sha-control
-    label: AC2667802
-    reason_kind: no_longer_applicable
-    reason: The live ticket OMN-26678 carries AC1 to AC3 only; AC2667802 was a criterion the omnibase_infra contract declared for the publish retry sha change and is no longer on the ticket.
-    retired_by: q-close26678-0327
-    retired_at: '2026-11-28T03:40:00Z'
+- id: dod-omn26678-no-retirement-of-vanished-items
+  description: The contract retires no omnibase_infra item that the infra contract no longer carries, because the verifier refuses each such retirement and the Done gate then cannot read the contract. The test fails on a contract that still lists the two retry sha retirements.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omn26678_no_stale_retirements.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
