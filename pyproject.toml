@@ -1899,8 +1899,8 @@ omnimarket = "omnimarket.handlers.bus_binding.node_contract_overlay_resolver:Nod
 # OMN-25103: infra moves to dev-20261121195628-0f7f2b730399, which carries omnibase_infra#6129 (the runtime account's grant on floor_integration_pass); the core pin is unchanged.
 # OMN-26495: infra moves to dev-20261124065450-0ecba67c8fee, which carries omnibase_infra#6201 (the vendored overlay store migration 0002_add_operator_paths.sql); the core pin is unchanged.
 # OMN-26635: infra moves to dev-20261125090037-c2bc2ccf8f10, which carries omnibase_infra#6274 (the runtime account's grants on the four overlay store write tables, so the local topology resolves the overlay_store_revision write binding); the core pin is unchanged.
-# OMN-26698: infra moves to dev-20261127114051-8a0554e6d4d4, which carries omnibase_infra#6337 (the runtime account's grants on omninode_internal.lane_work_workflow in the topology profiles, so the lane work projection binding resolves); the core pin is unchanged.
-omnibase-infra ={ git = "https://github.com/OmniNode-ai/omnibase_infra.git", tag = "dev-20261127114051-8a0554e6d4d4" }
+# OMN-26698: infra moves to dev-20261129071602-bbf32068f990, the first infra dev tag whose lock names the core tag above (dev-20261129034636-6b3bad5d9476): the composed runtime image takes its omnibase-core from infra and the tag before it (dev-20261127114051) locked dev-20261126053711-ce48c176d269, which has no omnibase_core.models.lane_work, so the lane work projection writer failed to import and the omninode-runtime kernel restarted. It still carries omnibase_infra#6337 (the runtime account's grants on omninode_internal.lane_work_workflow in the topology profiles).
+omnibase-infra ={ git = "https://github.com/OmniNode-ai/omnibase_infra.git", tag = "dev-20261129071602-bbf32068f990" }
 # OMN-21478, RULINGs 2026-10-16T07:34:18Z and 2026-10-16T09:35:49Z: core, spi and
 # memory are read from their dev merge tags too, as infra is, and the
 # Internal Sibling Pins check (internal-sibling-pins.yml) refuses any other form.

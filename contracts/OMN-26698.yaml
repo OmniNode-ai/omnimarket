@@ -59,6 +59,17 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_lane_work_reducer/test_spike3_replay.py tests/unit/nodes/node_lane_work_reducer/test_transitions.py -m unit -q -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26698-infra-pin-lane-work-core"
+    description: >-
+      The omnibase-infra pin locks an omnibase-core that carries the lane work models, so the composed runtime
+      image imports the lane work projection writer and the kernel does not restart. A known bad (the previous
+      infra tag, dev-20261127114051-8a0554e6d4d4) is refused; the pin at dev-20261129071602-bbf32068f990 passes.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/test_infra_pin_carries_lane_work_core.py -m unit -q -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
   - id: "dod-omn26698-integration-proof"
     description: >-
       Run the reducer and classifier tests, including the spike 3 replay of the recorded #6573 and #7030 job logs,
