@@ -44,12 +44,11 @@ dod_evidence:
         check_value: uv run pytest tests/unit/cli/test_onex_cli_help_table_omn26615.py::test_a_help_table_exists_when_there_are_commands tests/unit/cli/test_onex_cli_help_table_omn26615.py::test_every_help_entry_names_a_command_of_this_package -q -n 0 --no-cov -p no:cacheprovider
         cwd: .
   - id: dod-omn26615-market-ac1-reader-pinned
-    description: "AC1: the omnibase_core this repository pins carries the reader of the onex.cli.help group, so the declared lines are what onex --help prints instead of dead metadata. Negative control: on the merge base's pin (dev-20261120075721-2a9efbda3548, core 0.47.76) the group name is absent from cli_commands.py, so this check fails there."
+    description: "AC1: the omnibase_core this repository pins reads the onex.cli.help group, so the declared lines are what onex --help prints instead of dead metadata. The bound test fails at the merge base, whose pin (dev-20261120075721-2a9efbda3548, core 0.47.76) never names the group in cli_commands.py, and passes at this head's dev-20261129034636-6b3bad5d9476."
     source: manual
     binds_ac:
       - AC1
     checks:
-      - check_type: command
-        check_value: |-
-          uv run python -c "import inspect, sys; import omnibase_core.cli.cli_commands as c; sys.exit(0 if 'onex.cli.help' in inspect.getsource(c) else 1)"
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/cli/test_core_pin_reads_the_help_group_omn26615.py -q -n 0 --no-cov -p no:cacheprovider
         cwd: .
