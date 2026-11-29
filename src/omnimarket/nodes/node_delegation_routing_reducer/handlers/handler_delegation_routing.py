@@ -2028,8 +2028,12 @@ def backend_id_for_tier(
     byok_backends: tuple[ModelResolvedDelegationBackend, ...] = (),
     prompt: str,
     load_state: ModelEndpointLoadSnapshot | None = None,
+    exclude_backend_refs: frozenset[str] = frozenset(),
 ) -> str | None:
     """Return the bifrost ``backend_id`` ``tier_name`` would select for ``task_type``.
+
+    ``exclude_backend_refs`` (OMN-26775) names backends the caller found dead; they are never
+    selected, so the next live member of the tier is returned.
 
     Single parsing path for tier→backend resolution on escalation (OMN-13849): a
     caller that escalated to ``tier_name`` via :func:`next_eligible_tier` resolves
@@ -2090,6 +2094,7 @@ def backend_id_for_tier(
             task_type, contract
         ),
         require_credential=require_credential,
+        exclude_backend_refs=exclude_backend_refs,
         spread_key=spread_key,
         spread_peers=_spread_peers_for(config),
         spread_member_weights=_spread_weights_for(config),

@@ -47,6 +47,16 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/delegation/test_local_tier_lab_job_engine_omn26775.py -q -p no:randomly -k 'runner'"
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26775-dead-local-backend-skipped"
+    description: >-
+      AC1: a dead local backend (model_unavailable) is skipped and the next live local backend answers; with
+      every backend dead the rung ends launch_failed naming each; a non-availability failure does not fail over.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation/test_harness_lab_agent_local_rung.py tests/nodes/node_delegation_routing_reducer/test_same_tier_fallback_reachability_omn15180.py -q -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
   - id: "dod-omn26775-integration-proof"
     description: >-
       Run the local-tier lane tests on a lab host at the pushed head through the lab work node: the lab-job
