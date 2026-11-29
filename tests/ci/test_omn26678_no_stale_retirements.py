@@ -11,6 +11,7 @@ retirement (``RETIREMENT_TARGET_UNKNOWN``) and the Done gate cannot read the con
 
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,8 @@ pytestmark = pytest.mark.unit
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONTRACT = REPO_ROOT / "contracts" / "OMN-26678.yaml"
+LOCK = REPO_ROOT / "uv.lock"
+PYDANTIC_ADVISORY_FIXED_IN = (2, 14, 4)
 GONE_ITEMS = {
     "omnibase_infra:dod-omn26678-retry-sha",
     "omnibase_infra:dod-omn26678-retry-sha-control",
@@ -56,3 +59,22 @@ def test_control_a_retirement_of_a_gone_item_is_found() -> None:
     assert stale_retirements(synthetic) == [
         "x retires omnibase_infra:dod-omn26678-retry-sha"
     ]
+
+
+def locked_version(lock: dict[str, Any], name: str) -> tuple[int, ...]:
+    """The locked version of one package, as a tuple of ints."""
+    for package in lock.get("package") or []:
+        if package.get("name") == name:
+            return tuple(int(part) for part in str(package["version"]).split("."))
+    raise AssertionError(f"{name} is not in the lock")
+
+
+def test_lock_carries_the_pydantic_advisory_fix() -> None:
+    """The dependency security scan refuses pydantic below 2.14.4; the change carries the lock that clears it."""
+    lock = tomllib.loads(LOCK.read_text(encoding="utf-8"))
+    assert locked_version(lock, "pydantic") >= PYDANTIC_ADVISORY_FIXED_IN
+
+
+def test_control_an_old_pydantic_lock_is_found() -> None:
+    synthetic = {"package": [{"name": "pydantic", "version": "2.13.5"}]}
+    assert locked_version(synthetic, "pydantic") < PYDANTIC_ADVISORY_FIXED_IN
