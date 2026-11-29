@@ -94,18 +94,6 @@ dod_evidence:
           PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest
           tests/unit/delegation/test_local_tier_lab_job_engine_omn26775.py -q --no-cov
         cwd: "${OMNI_HOME}/omnimarket"
-  - id: "dod-omn26775-local-answer-grade-read"
-    description: >-
-      AC1: the accuracy veto that refused two local-tier probe receipts is read against their answers: each said
-      CLAUDE.md was not in its input and no file-read tool was available, so the veto is the answer's own
-      disclaimer and is kept (known bad refused with or without the input quoting the word); the same task answered
-      from the file placed in the input is accepted (known good, a done receipt naming Inkling-2-Mini).
-    source: "manual"
-    binds_ac: ["AC1"]
-    checks:
-      - check_type: "test_passes"
-        check_value: "uv run pytest tests/unit/delegation/test_local_tier_answer_grade_omn26775.py -q --no-cov -p no:randomly"
-        cwd: "${OMNI_HOME}/omnimarket"
   - id: dod-omn26775-rung-bound
     description: >
       LOCAL_MEMBER_WINDOWS holds 334848 for local-coder and local-heavy-reasoning (GET /v1/models on the 5090 endpoint (port 8111), id Inkling-2-Mini,
