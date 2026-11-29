@@ -46,12 +46,14 @@ def _completed_terminal(llm_call_id: str) -> ModelDelegationCompleted:
     cid = uuid4()
     handler = HandlerDelegationWorkflow()
     handler.handle_delegation_request(
-        ModelDelegationRequest(
-            prompt="Say ok.",
-            task_type="test",  # type: ignore[arg-type]
-            correlation_id=cid,
-            emitted_at=datetime.now(UTC),
-            tenant_id="acme",
+        ModelDelegationRequest.model_validate(
+            {
+                "prompt": "Say ok.",
+                "task_type": "test",
+                "correlation_id": cid,
+                "emitted_at": datetime.now(UTC),
+                "tenant_id": "acme",
+            }
         )
     )
     handler.handle_routing_decision(
