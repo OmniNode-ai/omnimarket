@@ -54,3 +54,12 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/settings_store/test_settings_store_acl_apply_entry.py -q -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26774-bootstrap-overlay-model"
+    description: >-
+      AC4: the settings_store_bootstrap overlay has a typed model (extra fields refused, each of the six inputs and three secret refs required) that the overlay pin names, and the command entry reads the store address, port, database and key prefix through it.
+    source: "manual"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/settings_store/test_settings_store_bootstrap_overlay_model.py -q -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"

@@ -18,7 +18,11 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from pydantic import ValidationError
 
+from omnimarket.models.overlay_documents.model_settings_store_bootstrap_overlay import (
+    ModelSettingsStoreBootstrapOverlay,
+)
 from omnimarket.nodes.node_secret_store_effect.handlers.handler_secret_store import (
     HandlerSecretStore,
 )
@@ -61,13 +65,39 @@ def read_bootstrap_file(path: Path) -> dict[str, str]:
     return values
 
 
+def store_inputs_from_overlay(path: Path) -> dict[str, str]:
+    """Where the store is, read through the overlay's typed model; the address is never written in code."""
+    document = ModelSettingsStoreBootstrapOverlay.model_validate(
+        yaml.safe_load(path.read_text(encoding="utf-8"))
+    )
+    inputs = document.bootstrap
+    return {
+        "ONEX_SETTINGS_STORE_ADDRESS": inputs.address,
+        "ONEX_SETTINGS_STORE_PORT": str(inputs.port),
+        "ONEX_SETTINGS_STORE_DATABASE": inputs.database,
+        "ONEX_SETTINGS_STORE_KEY_PREFIX": inputs.key_prefix,
+    }
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bootstrap-file", type=Path, required=True)
+    parser.add_argument(
+        "--overlay-file",
+        type=Path,
+        help="the settings_store_bootstrap overlay; its store address, port, database and key prefix are read through its model",
+    )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
+    bootstrap = read_bootstrap_file(args.bootstrap_file)
+    if args.overlay_file is not None:
+        try:
+            bootstrap.update(store_inputs_from_overlay(args.overlay_file))
+        except ValidationError as error:
+            sys.stderr.write(f"the overlay {args.overlay_file} is refused: {error}\n")
+            return 2
     request = ModelSettingsStoreAclApplyRequest(
-        bootstrap=read_bootstrap_file(args.bootstrap_file), dry_run=args.dry_run
+        bootstrap=bootstrap, dry_run=args.dry_run
     )
     try:
         result = asyncio.run(build_handler().handle(request))
@@ -78,4 +108,4 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 0
 
 
-__all__ = ["build_handler", "main", "read_bootstrap_file"]
+__all__ = ["build_handler", "main", "read_bootstrap_file", "store_inputs_from_overlay"]
