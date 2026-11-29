@@ -565,3 +565,115 @@ async def test_esc_during_reread_does_not_show_stale_selection() -> None:
         await pilot.press("escape")
         await pilot.pause(0.2)
         assert not showed_selection, "stale selection was drawn after Esc during reread"
+
+
+# M1: Esc cancels the command, not the delegate (X1) -------------------------
+
+
+async def test_m1_esc_cancels_command_not_delegate() -> None:
+    """M1 / X1: Esc during a palette command started under a delegated task
+    must cancel the command first, not the delegate."""
+    runner = _Slow(
+        lambda _argv: True,
+        seconds=30,
+        by_command={("delegate",): '{"result":{"response":"ok"}}'},
+    )
+    app = OnexTui(root=_root, runner=runner, load_status=_status)
+    async with app.run_test(size=(140, 45)) as pilot:
+        await _type(pilot, "hello")
+        await pilot.press("enter")
+        await pilot.pause(0.1)
+        await _type(pilot, "/doctor")
+        await pilot.press("enter")
+        took = await _wait_for(pilot, lambda: ("doctor",) in runner.calls, 1.0)
+        assert took is not None, "/doctor did not start"
+        await pilot.press("escape")
+        await pilot.pause(0.3)
+        assert ("doctor",) in runner.cancelled, "Esc did not cancel the command"
+        assert ("delegate", "hello", "--json") not in runner.cancelled, (
+            "Esc cancelled the delegate instead of the command (M1)"
+        )
+        await pilot.press("escape")
+        await pilot.pause(0.3)
+        assert ("delegate", "hello", "--json") in runner.cancelled, (
+            "second Esc did not cancel the delegate"
+        )
+
+
+# M2: second palette command refused (X7) ------------------------------------
+
+
+async def test_m2_second_command_refused_while_one_runs() -> None:
+    """M2 / X7: a second palette command during a task must be refused with
+    a visible note, not silently cancel the first."""
+    runner = _Slow(
+        lambda _argv: True,
+        seconds=30,
+        by_command={("delegate",): '{"result":{"response":"ok"}}'},
+    )
+    app = OnexTui(root=_root, runner=runner, load_status=_status)
+    async with app.run_test(size=(140, 45)) as pilot:
+        await _type(pilot, "hello")
+        await pilot.press("enter")
+        await pilot.pause(0.1)
+        await _type(pilot, "/doctor")
+        await pilot.press("enter")
+        await pilot.pause(0.1)
+        assert ("doctor",) in runner.calls, "/doctor did not start"
+        runner.calls.clear()
+        await _type(pilot, "/doctor")
+        await pilot.press("enter")
+        await pilot.pause(0.1)
+        assert ("doctor",) not in runner.calls, (
+            "a second command started while the first was still running (M2)"
+        )
+        assert ("doctor",) not in runner.cancelled, (
+            "the first command was silently cancelled by the second (M2)"
+        )
+
+
+# M3: Esc during reread runs subclass redraw (X4) ----------------------------
+
+
+async def test_m3_esc_during_reread_runs_subclass_show_selection() -> None:
+    """M3 / X4: after a successful tab action, Esc during the reread must
+    still run _show_selection() so every subclass override fires."""
+    showed = False
+    call_count = 0
+
+    runner = _Slow(lambda _argv: False)
+    app = OnexTui(root=_root, runner=runner, load_status=_status)
+    async with app.run_test(size=(140, 45)) as pilot:
+        await _type(pilot, "/dashboard")
+        await pilot.press("enter")
+        await pilot.pause(0.3)
+        assert isinstance(app.screen, DashboardScreen)
+        screen = app.screen
+
+        real_show = screen._show_selection
+
+        def spy_show() -> None:
+            nonlocal showed
+            showed = True
+            real_show()
+
+        screen._show_selection = spy_show  # type: ignore[assignment]
+
+        real_load = app.load_selection
+
+        async def counting_load(*args: Any, **kwargs: Any) -> Any:
+            nonlocal call_count
+            call_count += 1
+            if call_count == 1:
+                await asyncio.sleep(30)
+            return await real_load(*args, **kwargs)
+
+        app.load_selection = counting_load  # type: ignore[assignment]
+        await pilot.press("s")
+        await pilot.pause(0.2)
+        await pilot.press("escape")
+        await _wait_for(pilot, lambda: showed, 3.0)
+        assert showed, (
+            "_show_selection() never ran after Esc during the reread; "
+            "every subclass override is skipped (M3)"
+        )

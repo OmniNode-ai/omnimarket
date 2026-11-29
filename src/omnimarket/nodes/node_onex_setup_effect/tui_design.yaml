@@ -393,6 +393,7 @@ words:
   delegation_failed: "delegation failed: {reason}"
   no_answer: "no answer"
   task_running: "a task is still running: Esc or Ctrl+C cancels it"
+  command_running: "a command is still running: Esc cancels it"
   task_cancelled: "cancelled after {seconds}s"
   unreadable_command: "could not read that command: {error}"
   exit_code: "exit {code}"

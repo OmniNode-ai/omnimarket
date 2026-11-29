@@ -808,8 +808,11 @@ class _TabbedScreen(ModalScreen[_ResultT]):
 
         async def go() -> None:
             outcome: Text | str | None = None
+            action_completed = False
+            reread_deferred = False
             try:
                 outcome = await action(app)
+                action_completed = True
                 self._selection = await app.load_selection()
                 self._stop_spin()
                 self._show_selection()
@@ -817,8 +820,25 @@ class _TabbedScreen(ModalScreen[_ResultT]):
                     self._note(outcome)
             except asyncio.CancelledError:
                 self._stop_spin()
-                if outcome is not None:
-                    self._note(outcome)
+                if action_completed:
+                    if outcome is not None:
+                        self._note(outcome)
+                    reread_deferred = True
+
+                    async def _finish_reread() -> None:
+                        try:
+                            self._selection = await app.load_selection()
+                            self._show_selection()
+                        except Exception:
+                            pass
+                        finally:
+                            self._busy = False
+
+                    self.run_worker(
+                        _finish_reread(),
+                        group="tab-reread",
+                        exit_on_error=False,
+                    )
                 else:
                     self._note(
                         _say(
@@ -826,10 +846,11 @@ class _TabbedScreen(ModalScreen[_ResultT]):
                             seconds=int(time.monotonic() - started),
                         )
                     )
-                raise
+                    raise
             finally:
                 self._stop_spin()
-                self._busy = False
+                if not reread_deferred:
+                    self._busy = False
 
         self.run_worker(go(), exclusive=True, group="tab-action")
 
@@ -2012,6 +2033,7 @@ class OnexTui(App[int]):
         self._status = ModelTuiStatus()
         self._last_run = ""
         self._active_task: Worker[None] | None = None
+        self._active_command: Worker[None] | None = None
         self._task_started = 0.0
         self._ticker: Timer | None = None
         self._spinner: Timer | None = None
@@ -2190,10 +2212,12 @@ class OnexTui(App[int]):
             palette.highlighted = 0
 
     def action_escape(self) -> None:
-        """Esc closes the palette, or else cancels the running task."""
+        """Esc closes the palette, cancels the running command, or cancels the task."""
         palette = self.query_one("#palette", OptionList)
         if palette.display:
             palette.display = False
+        elif self._active_command is not None:
+            self._active_command.cancel()
         elif self._active_task is not None:
             self._active_task.cancel()
 
@@ -2407,10 +2431,24 @@ class OnexTui(App[int]):
         """Run a command with the live line naming it, so a wait is never silent
         and Esc cancels it (OMN-26611). Commands run even during a task (N2)."""
         if self._active_task is not None:
-            self.run_worker(
-                self._run(entry, argv),
+            if self._active_command is not None:
+                self._write(Text(_say("command_running"), style=_style("warning")))
+                return
+            saved_verb = self._task_verb
+            self._task_verb = _say("step_run", command=shlex.join(argv))
+
+            async def _command_then_restore() -> None:
+                try:
+                    await self._run(entry, argv)
+                finally:
+                    self._active_command = None
+                    if self._active_task is not None:
+                        self._task_verb = saved_verb
+
+            self._active_command = self.run_worker(
+                _command_then_restore(),
                 group="command",
-                exclusive=True,
+                exclusive=False,
                 exit_on_error=False,
             )
             return
