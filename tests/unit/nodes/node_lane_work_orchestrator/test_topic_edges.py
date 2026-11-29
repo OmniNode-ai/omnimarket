@@ -7,6 +7,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import yaml
 
 from omnimarket.nodes.node_dependency_health_sweep.engine.contract_topology import (
     ContractTopologyParser,
@@ -16,6 +17,14 @@ pytestmark = pytest.mark.unit
 
 NODES = Path(__file__).resolve().parents[4] / "src" / "omnimarket" / "nodes"
 LEDGER_APPEND = "onex.cmd.omnimarket.work-ledger-append-requested.v1"
+
+
+def test_orchestrator_publishes_the_ledger_append_topic() -> None:
+    """Positive control: the no-orphan check below is vacuous unless the node publishes the topic."""
+    contract = yaml.safe_load(
+        (NODES / "node_lane_work_orchestrator" / "contract.yaml").read_text()
+    )
+    assert LEDGER_APPEND in contract["event_bus"]["publish_topics"]
 
 
 def test_ledger_append_topic_is_not_an_orphan() -> None:
