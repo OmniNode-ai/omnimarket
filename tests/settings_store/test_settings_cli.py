@@ -294,3 +294,30 @@ def test_a_set_with_no_local_overlay_file_succeeds_and_says_nothing_was_rewritte
     )
     assert result.exit_code == 0, result.output
     assert "no local overlay file" in result.output
+
+
+class _LoopBoundStore:
+    """A store whose connection binds to the first event loop that reads it, as a pooled network client does."""
+
+    def __init__(self, inner: InMemoryOverlayStore) -> None:
+        self._inner = inner
+        self._loop: asyncio.AbstractEventLoop | None = None
+
+    async def read_current(self, overlay_id: str) -> object:
+        loop = asyncio.get_running_loop()
+        if self._loop is None:
+            self._loop = loop
+        elif self._loop is not loop:
+            raise RuntimeError("Event loop is closed")
+        return await self._inner.read_current(overlay_id)
+
+
+@pytest.mark.parametrize("stored", [False, True])
+def test_list_exits_zero_with_a_store_bound_to_one_event_loop(stored: bool) -> None:
+    inner = _store_with_responders() if stored else InMemoryOverlayStore()
+    result = CliRunner().invoke(
+        settings_group, ["list"], obj={"store": _LoopBoundStore(inner)}
+    )
+    assert result.exit_code == 0, f"{result.output} {result.exception!r}"
+    assert result.output.count("\n") > 1
+    assert ("delegation_check_responders\tresponders\t[" in result.output) is stored

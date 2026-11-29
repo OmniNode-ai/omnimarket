@@ -112,9 +112,7 @@ async def _read(store: ProtocolOverlayStore, overlay: str) -> Mapping[str, Any] 
     return await store.read_current(overlay)
 
 
-def _current(store: ProtocolOverlayStore, path: str, overlay: str) -> JsonValue | None:
-    """The stored value at ``path``, or ``None`` when the store holds no record or the path holds nothing."""
-    record = asyncio.run(_read(store, overlay))
+def _stored_value(record: Mapping[str, Any] | None, path: str) -> JsonValue | None:
     if record is None:
         return None
     document = record.get("document")
@@ -122,6 +120,24 @@ def _current(store: ProtocolOverlayStore, path: str, overlay: str) -> JsonValue 
         return None
     found = get_at(document, path)
     return None if found is MISSING else cast(JsonValue, found)
+
+
+async def _read_all(
+    store: ProtocolOverlayStore, settings: list[ModelSettableSetting]
+) -> list[JsonValue | None]:
+    values: list[JsonValue | None] = []
+    for setting in settings:
+        if "{" in setting.path:  # a placeholder key has no one value to show
+            values.append(None)
+            continue
+        record = await store.read_current(setting.overlay_id)
+        values.append(_stored_value(record, setting.path))
+    return values
+
+
+def _current(store: ProtocolOverlayStore, path: str, overlay: str) -> JsonValue | None:
+    """The stored value at ``path``, or ``None`` when the store holds no record or the path holds nothing."""
+    return _stored_value(asyncio.run(_read(store, overlay)), path)
 
 
 bootstrap_option = click.option(
@@ -167,12 +183,14 @@ def list_command(
 ) -> None:
     """List each declared setting, tab-separated: overlay, key, current value (or <unset>)."""
     store = _store(ctx, bootstrap_file)
-    for setting in _declared():
-        if overlay is not None and setting.overlay_id != overlay:
-            continue
-        value: JsonValue | None = None
-        if "{" not in setting.path:  # a placeholder key has no one value to show
-            value = _current(store, setting.path, setting.overlay_id)
+    chosen = [
+        setting
+        for setting in _declared()
+        if overlay is None or setting.overlay_id == overlay
+    ]
+    # one event loop for every read: a store's connection binds to the loop that opened it
+    values = asyncio.run(_read_all(store, chosen))
+    for setting, value in zip(chosen, values, strict=True):
         shown = UNSET if value is None else json.dumps(value)
         click.echo(f"{setting.overlay_id}\t{setting.key}\t{shown}")
 

@@ -72,3 +72,12 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/settings_store/test_settings_store_bootstrap_overlay_model.py tests/settings_store/test_settings_store_acl_apply_entry.py -q -p no:randomly -k 'declared or overlay or paths or location'"
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26774-settings-list-one-loop"
+    description: >-
+      AC4: onex settings list reads every value in one event loop, so it exits 0 with the store empty and with one value stored, against a store whose connection binds to the loop that opened it.
+    source: "manual"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/settings_store/test_settings_cli.py -q -p no:randomly -k event_loop"
+        cwd: "${OMNI_HOME}/omnimarket"
