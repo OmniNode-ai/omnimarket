@@ -13,6 +13,7 @@ onex doctor exit 1 (the local-model check is UNHEALTHY).
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import subprocess
 import sys
@@ -24,6 +25,11 @@ import pytest
 import yaml
 
 pytestmark = pytest.mark.integration
+
+_HAS_DOCTOR_REGISTRY_EFFECT = (
+    importlib.util.find_spec("omnibase_core.nodes.node_doctor_registry_effect")
+    is not None
+)
 
 STUB_MODEL_ID = "stub-test-model"
 
@@ -73,6 +79,10 @@ def _run_onex(
 class TestCustomerDoctorHealthAC4:
     """AC4: on a working customer install, onex doctor and onex health exit 0."""
 
+    @pytest.mark.skipif(
+        not _HAS_DOCTOR_REGISTRY_EFFECT,
+        reason="needs omnibase-core with node_doctor_registry_effect (core#2382)",
+    )
     def test_doctor_and_health_exit_zero_with_local_model(self, tmp_path: Path) -> None:
         cli = str(Path(sys.executable).parent / "onex")
         home = tmp_path / "home"
