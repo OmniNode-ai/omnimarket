@@ -162,3 +162,21 @@ async def test_lab_agent_target_with_a_failing_rung_is_failed() -> None:
     got = await _handler(failing).handle(_request())
     assert got.status == "failed"
     assert got.exit_code == 1
+
+
+def test_lane_dispatch_models_accept_the_local_engine_and_refuse_an_unknown_one() -> (
+    None
+):
+    """The placement-side model enum (opus, sonnet, codex, glm, code-edit, shell) gains local."""
+    from omnimarket.models.lane_dispatch.model_lane_dispatch import (
+        ModelLaneDispatchModelRequirement,
+    )
+
+    got = ModelLaneDispatchModelRequirement.model_validate(
+        {"model": "local", "fields": ["task"]}
+    )
+    assert got.model.value == "local"
+    with pytest.raises(ValidationError):
+        ModelLaneDispatchModelRequirement.model_validate(
+            {"model": "not-a-tier", "fields": ["task"]}
+        )
