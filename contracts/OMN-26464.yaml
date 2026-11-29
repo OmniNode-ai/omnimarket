@@ -28,6 +28,11 @@ requirements:
   acceptance:
   - id: AC4
     statement: 'AC4: the first failure, if any, is fixed to a pull request that is green on every required check -- falsifier: onex scm pr-checks lists a required check red at the fix head'
+- id: req-omn26464-batch-door-wired
+  statement: The batch ingest door is discovered and mounted on the dev runtime, whose active package allowlist is omnibase_infra,omnimarket, so POST /v1/gateway/batch-ingest answers the bearer check instead of 404.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: one workflow batch is accepted by POST /v1/gateway/batch-ingest and its receipt, read back through the tenant''s own read path, names the model that answered -- falsifier: the receipt read returns no model name or a 4xx/5xx'
 evidence_requirements:
 - kind: tests
   description: The terminal writer unit tests and the store SQL tests pass at the pushed head.
@@ -92,4 +97,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/handlers/routing/test_omn26464_gateway_rung_chain.py -q -m unit --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26464-ac1-door-discovered
+  description: 'AC1 (door half): the runtime discovery gate, driven with its own parser under the dev allowlist omnibase_infra,omnimarket, accepts node_gateway_batch_ingest_effect, and refuses it when compatibility_publish_topics is dropped (known bad). The dev 404 on POST /v1/gateway/batch-ingest, read 2026-11-29 on omni-201, came from the omniclaude publish topic. The accepted batch and its receipt read are not claimed here.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_gateway_batch_ingest_effect/test_discovery_on_dev_allowlist.py -q --no-cov -n 0 -p no:randomly
     cwd: .
