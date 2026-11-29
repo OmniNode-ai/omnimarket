@@ -53,19 +53,21 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import datetime
 
-from omnimarket.handlers.tenant_model_candidates import selected_key_models
 from omnimarket.models.model_tenant_routing_overlay_backend import (
     ModelTenantRoutingOverlayBackend as ModelTenantRoutingOverlayBackend,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.tenant_key_selection import (
     TENANT_CREDENTIALS_TABLE,
     ProtocolTenantOverlayReader,
-    _select_pool_secret_ref,
+    _select_pool_key_and_models,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.tenant_key_selection import (
     _not_expired as _not_expired,
+)
+from omnimarket.nodes.node_delegation_routing_reducer.tenant_key_selection import (
+    _select_pool_secret_ref as _select_pool_secret_ref,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.tenant_key_selection import (
     _selected_key_model as _selected_key_model,
@@ -247,22 +249,19 @@ def resolve_tenant_overlay(
         return None
     row = rows[0]
     provider = _optional_str(row.get("provider"))
-    secret_ref = _select_pool_secret_ref(
+    picked = _select_pool_key_and_models(
         db,
         tenant_id=tenant_id,
         provider=provider,
         overlay_secret_ref=_optional_str(row.get("secret_ref")),
+        overlay_model=str(row["model_name"]),
         selector_key=selector_key,
-        now=now if now is not None else datetime.now(UTC),
+        now=now,
         secret_resolvable=secret_resolvable,
     )
-    models = selected_key_models(
-        db,
-        tenant_id=tenant_id,
-        provider=provider,
-        secret_ref=secret_ref,
-        overlay_model=str(row["model_name"]),
-    )
+    if picked is None:
+        return None
+    secret_ref, models = picked
     return ModelTenantRoutingOverlayBackend(
         tenant_id=str(row["tenant_id"]),
         # OMN-17372: the REQUESTED task type, not the stored one. A sentinel
