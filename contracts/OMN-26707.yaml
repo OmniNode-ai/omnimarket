@@ -55,3 +55,11 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/delegation/test_omn17445_effect_and_gate_failure_terminals.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26707-lock-reds-cleared
+  description: The lock names pydantic at 2.14 or later (the safety advisory affects below 2.14.0) and the omnibase-core lock version equals the version its pinned tag installs (0.47.82.dev3+g94ed7507).
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: python3 -c "import tomllib;p={x['name']:x['version'] for x in tomllib.load(open('uv.lock','rb'))['package']};assert tuple(map(int,p['pydantic'].split('.')[:2]))>=(2,14),p['pydantic'];assert p['omnibase-core']=='0.47.82.dev3+g94ed7507',p['omnibase-core']"
+    cwd: .
