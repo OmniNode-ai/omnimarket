@@ -19,7 +19,11 @@ from typing import Any, Final, Protocol
 from pydantic import SecretStr
 
 from omnimarket.handlers.delegation_scenario_settings import SecretStoreSettingsReader
-from omnimarket.handlers.node_overlay_reader import load_structured_overlay
+from omnimarket.handlers.node_overlay_reader import (
+    OVERLAY_ROOTS_ENV,
+    NodeOverlayNotFoundError,
+    load_structured_overlay,
+)
 from omnimarket.models.overlay_documents.model_delegation_check_gateway_overlay import (
     ModelDelegationCheckGatewayOverlay,
     ModelDevTenantTokenSource,
@@ -77,9 +81,14 @@ class DevTenantCredential:
         try:
             declared = self._declared()
         except ValueError as exc:
+            where = (
+                f"; no {DEV_TENANT_NODE}/overlay.yaml under a root in {OVERLAY_ROOTS_ENV}"
+                if isinstance(exc, NodeOverlayNotFoundError)
+                else ""
+            )
             raise CollectorAbsentError(
                 "tenant_credential",
-                f"the dev tenant node's overlay cannot be read: {type(exc).__name__}",
+                f"the dev tenant node's overlay cannot be read: {type(exc).__name__}{where}",
             ) from None
         secret_name = self._secret_name
         if secret_name is None:
@@ -117,12 +126,17 @@ class HttpGatewayCaller:
         row: ModelDelegationCheckGatewayOverlay,
         credential: ProtocolTenantCredential,
         timeout_s: float,
+        submit_timeout_s: float | None = None,
     ) -> None:
         self.gateway_url = row.gateway_url
         self.tenant_slug = row.tenant_slug
         self._credential_kind = row.credential_kind
         self._credential = credential
         self._timeout_s = timeout_s
+        # The workflow submit has its own cap (overlay ``submit_timeout_s``); absent, it shares the responder cap.
+        self._submit_timeout_s = (
+            timeout_s if submit_timeout_s is None else submit_timeout_s
+        )
 
     def _credential_headers(self, value: str) -> dict[str, str]:
         """An API key goes in the API key header; a signed JWT goes in the Authorization header as a bearer token."""
@@ -152,8 +166,13 @@ class HttpGatewayCaller:
         request = urllib.request.Request(
             self.gateway_url + path, data=data, headers=headers, method=method
         )
+        timeout_s = (
+            self._submit_timeout_s
+            if method == "POST" and path == "/v1/workflows"
+            else self._timeout_s
+        )
         try:
-            with urllib.request.urlopen(request, timeout=self._timeout_s) as response:
+            with urllib.request.urlopen(request, timeout=timeout_s) as response:
                 return ModelGatewayObservation(
                     status=response.status, body=_parse(response.read(BODY_LIMIT))
                 )
@@ -175,17 +194,21 @@ def _parse(raw: bytes) -> Any:
 
 def load_gateway_row(
     environ: Mapping[str, str] | None = None,
+    *,
+    explicit: object | None = None,
 ) -> ModelDelegationCheckGatewayOverlay:
     """The settings store's gateway row; with none served the node loads no gateway and its checks read PRECONDITION-ABSENT."""
     return load_structured_overlay(
         GATEWAY_OVERLAY_ID,
         ModelDelegationCheckGatewayOverlay,
         environ,
+        explicit=explicit,
         file_env=GATEWAY_FILE_ENV,
     )
 
 
 __all__ = [
+    "GATEWAY_OVERLAY_ID",
     "DevTenantCredential",
     "HttpGatewayCaller",
     "ProtocolSecretReader",

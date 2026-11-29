@@ -3,8 +3,8 @@
 """The onex terminal UI (OMN-23413 Amendments 2 and 3), driven headless.
 
 Failure modes:
-  F1. The `/` palette lists a hand-kept subset, so a command a package adds
-      through an entry point never appears (AC17).
+  F1. The `/` palette lists more or fewer commands than
+      ``tui_design.yaml``'s ``customer_commands`` declares (AC17).
   F2. A palette command runs something other than the CLI command it names.
   F3. Free text is not delegated, or its answer, model, cost and run id are lost
       (AC18).
@@ -129,6 +129,17 @@ def _connect(yes: bool) -> None:
     """Connect a model server."""
 
 
+@_root.command("doctor")
+def _doctor() -> None:
+    """Check this install."""
+
+
+@_root.command("metering")
+@click.option("--key", prompt=True)
+def _metering(key: str) -> None:
+    """Show metering (prompts, so it runs in the real terminal)."""
+
+
 @_root.command("setup")
 @click.option("--interactive/--no-interactive", default=True)
 def _setup(interactive: bool) -> None:
@@ -138,7 +149,14 @@ def _setup(interactive: bool) -> None:
 def test_command_tree_lists_every_leaf_with_help_and_terminal_need() -> None:
     """F1, F5."""
     tree = {entry.path: entry for entry in command_tree(_root)}
-    assert set(tree) == {("models", "connections"), ("models", "connect"), ("setup",)}
+    assert set(tree) == {
+        ("models", "connections"),
+        ("models", "connect"),
+        ("doctor",),
+        ("metering",),
+        ("setup",),
+    }
+    assert tree[("metering",)].needs_terminal
     assert tree[("models", "connections")].help == "List named model connections."
     assert not tree[("models", "connections")].needs_terminal
     assert tree[("models", "connect")].needs_terminal
@@ -257,12 +275,11 @@ async def test_slash_opens_a_filtered_palette_and_escape_closes_it() -> None:
     """F1, F6."""
     app = _app(_Runner([]))
     async with app.run_test() as pilot:
-        await pilot.press("slash", "c", "o", "n", "n")
+        await pilot.press("slash", "d", "o", "c", "t")
         palette = app.query_one("#palette")
         assert palette.display
         shown = [str(option.prompt) for option in palette.options]
-        assert any("models connections" in text for text in shown)
-        assert any("models connect " in text for text in shown)
+        assert [text.split()[0] for text in shown] == ["/doctor"]
         assert not any(text.startswith("/setup") for text in shown)
         await pilot.press("escape")
         assert not palette.display
@@ -273,11 +290,11 @@ async def test_enter_runs_the_named_cli_command_and_shows_its_output() -> None:
     runner = _Runner(["openrouter  ready  qwen/qwen3.8-27b"])
     app = _app(runner)
     async with app.run_test() as pilot:
-        for key in "/models connections":
+        for key in "/doctor":
             await pilot.press("space" if key == " " else "slash" if key == "/" else key)
         await pilot.press("enter")
         await pilot.pause()
-        assert _commands(runner) == [("models", "connections")]
+        assert _commands(runner) == [("doctor",)]
         assert "qwen/qwen3.8-27b" in _log_text(app)
 
 
@@ -379,11 +396,11 @@ async def test_a_prompting_command_runs_in_the_real_terminal() -> None:
     runner = _Runner([])
     app = _app(runner)
     async with app.run_test() as pilot:
-        for key in "/models connect":
+        for key in "/metering":
             await pilot.press("space" if key == " " else "slash" if key == "/" else key)
         await pilot.press("enter")
         await pilot.pause()
-        assert runner.terminal_calls == [("models", "connect")]
+        assert runner.terminal_calls == [("metering",)]
         assert _commands(runner) == []
 
 
@@ -440,15 +457,14 @@ async def test_shortcuts_lead_the_palette_like_coding_agent_tuis() -> None:
     async with app.run_test() as pilot:
         await pilot.press("slash")
         shown = [str(option.prompt) for option in app.query_one("#palette").options]
-        assert [text.split()[0] for text in shown[:5]] == [
+        assert [text.split()[0] for text in shown[:4]] == [
             "/config",
             "/model",
             "/delegation",
             "/dashboard",
-            "/clear",
         ]
         assert not any(text.split()[0] == "/setup" for text in shown)
-        assert any(text.startswith("/models connections") for text in shown)
+        assert not any(text.startswith("/models connections") for text in shown)
 
 
 async def _press[T](pilot: Pilot[T], app: OnexTui, button_id: str) -> None:
@@ -1423,6 +1439,7 @@ async def test_tab_and_shift_tab_cycle_the_three_screens_and_a_click_opens_one()
     from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
         DashboardScreen,
         DelegationScreen,
+        DockerScreen,
         ModelPickScreen,
         SetupScreen,
     )
@@ -1431,7 +1448,7 @@ async def test_tab_and_shift_tab_cycle_the_three_screens_and_a_click_opens_one()
     async with app.run_test(size=(140, 44)) as pilot:
         await _open_config(pilot, app)
         seen = [type(app.screen)]
-        for _ in range(4):  # four tabs, then round to the first again
+        for _ in range(5):  # five tabs, then round to the first again
             await pilot.press("tab")
             for _ in range(4):
                 await pilot.pause()
@@ -1441,12 +1458,13 @@ async def test_tab_and_shift_tab_cycle_the_three_screens_and_a_click_opens_one()
             ModelPickScreen,
             DelegationScreen,
             DashboardScreen,
+            DockerScreen,
             SetupScreen,
         ]
         await pilot.press("shift+tab")  # back from the first is the last
         for _ in range(4):
             await pilot.pause()
-        assert isinstance(app.screen, DashboardScreen)
+        assert isinstance(app.screen, DockerScreen)
         await pilot.click("#tab-model")
         await pilot.pause()
         await pilot.pause()

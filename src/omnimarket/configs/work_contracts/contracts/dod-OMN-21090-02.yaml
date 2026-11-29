@@ -32,7 +32,7 @@ acceptance:
     - '{answer}'
     environment:
       path: uv.lock
-      sha256: ee25a5d527798c38fa96693a93eca81b37b5d1a3752f326de2da78dc4bb3bd73
+      sha256: 591d888b3b5afb34f1a504891a0000f0c6df2506f11dbaedd6c11340d59db6c2
     expected_exit: 0
     ticket: OMN-21090
     evidence_id: dod-omn21090-ac5-measurement-accounting
