@@ -179,6 +179,9 @@ from omnimarket.nodes.node_dod_verify.services.durable_evidence_gate import (
     default_contract_path,
     resolve_repo_contracts,
 )
+from omnimarket.nodes.node_dod_verify.services.integration_proof_budget import (
+    integration_proof_ceiling_s,
+)
 from omnimarket.nodes.node_dod_verify.services.local_gh_reads import (
     REAL_GH_ENV,
     install_gh_shim,
@@ -444,6 +447,9 @@ def _check_timeout_s() -> float:
 # check as unverifiable rather than
 # pretending the tree was current.
 _ALLOW_STALE_PRODUCT_CLONE_ENV = "DOD_VERIFY_ALLOW_STALE_PRODUCT_CLONE"
+# OMN-26725: the runtime declares that a clean, behind-only product clone is
+# fast-forwarded before its verdict instead of being refused.
+_REFRESH_PRODUCT_CLONE_ENV = "DOD_VERIFY_REFRESH_PRODUCT_CLONE"
 
 # OMN-20858: set by the OCC replay (``handler_occ_replay``) on the verifier it
 # runs against an already-merged head. The live ticket's criteria today are not
@@ -5785,6 +5791,16 @@ class EvidenceCollector:
                 ),
             )
 
+        if env_flag(_REFRESH_PRODUCT_CLONE_ENV, safe_default=False):
+            self._fast_forward_product_clone(cwd_path, upstream)
+            rc, head_sha, stderr = self._run_git(cwd_path, "rev-parse", "HEAD")
+            if rc != 0 or not head_sha:
+                return ModelProductCloneResolution(
+                    repo_root=repo_root,
+                    freshness=EnumProductCloneFreshness.UNKNOWN,
+                    detail=f"HEAD could not be resolved: {stderr or f'exit {rc}'}",
+                )
+
         rc, behind_raw, stderr = self._run_git(
             cwd_path, "rev-list", "--count", f"HEAD..{upstream}"
         )
@@ -5814,6 +5830,34 @@ class EvidenceCollector:
             comparison_pinned=False,
             behind=behind,
         )
+
+    def _fast_forward_product_clone(self, cwd_path: Path, upstream: str) -> bool:
+        """Fast-forward a clean clone that is only behind ``upstream`` (OMN-26725).
+
+        Runs after the fetch, before the verdict, and only when the runtime
+        declares ``DOD_VERIFY_REFRESH_PRODUCT_CLONE``. Never forces: a dirty
+        tree, a diverged HEAD (local commits upstream lacks) and a failed
+        merge leave the clone as it was, and the caller then measures and
+        refuses it as before.
+        """
+        rc, dirty, _stderr = self._run_git(cwd_path, "status", "--porcelain")
+        if rc != 0 or dirty:
+            return False
+        rc, _out, _stderr = self._run_git(
+            cwd_path, "merge-base", "--is-ancestor", "HEAD", upstream
+        )
+        if rc != 0:
+            return False
+        rc, _out, stderr = self._run_git(cwd_path, "merge", "--ff-only", upstream)
+        if rc != 0:
+            logger.warning(
+                "OMN-26725: fast-forward of %s to %s failed: %s",
+                cwd_path,
+                upstream,
+                stderr,
+            )
+            return False
+        return True
 
     def _is_deployed_product_clone(self, cwd: Path) -> bool:
         owner_tree = (
@@ -6750,7 +6794,10 @@ class EvidenceCollector:
                 run_env if run_env is not None else os.environ
             )
 
-        timeout_s = clamp_to_budget(_check_timeout_s())
+        # OMN-26725: an integration proof declares its own wait; every other
+        # command keeps the global ceiling, and the dispatch budget still clamps.
+        proof_ceiling_s = integration_proof_ceiling_s(cmd_str)
+        timeout_s = clamp_to_budget(max(_check_timeout_s(), proof_ceiling_s or 0.0))
         start = time.monotonic()
         try:
             # OMN-15382: list-form + explicit pipefail (not shell=True /
