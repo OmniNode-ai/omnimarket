@@ -152,3 +152,11 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-26706 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_lane_work_reducer/test_transitions.py tests/unit/nodes/node_lane_work_reducer/test_golden_chain.py -q --no-cov -n 0 -p no:randomly"
         cwd: "."
+  - id: "dod-omn26706-cli-surface-and-malformed-terminal"
+    description: >-
+      The setup and models tests name the operator command surface (ONEX_CLI_SHOW_ALL_COMMANDS) so they pass on the locked core, and the renamed-discriminator delegation test reads the typed publisher-malformed terminal the locked infra emits.
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation/test_omn17445_effect_and_gate_failure_terminals.py tests/unit/cli/test_setup_command.py tests/unit/cli/test_setup_step_inventory.py tests/e2e/test_setup_json_errors.py tests/e2e/test_setup_preflight_cli.py -q -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
