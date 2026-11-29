@@ -58,9 +58,9 @@ dod_evidence:
   - id: "dod-omn26723-probe-check-lines"
     description: >-
       The probe tick prints one line per check with the check id, the verdict and the correlation id the run went on the bus under,
-      and writes a NOT PUBLISHED line to stderr for a check the bus refused. The test file is new on this pull request.
+      and writes a NOT PUBLISHED line to stderr for a check the bus refused. The test file is new on this pull request. Bound to AC1, the criterion whose gateway_leg history line the tick writes.
     source: "manual"
-    binds_ac: ["AC4"]
+    binds_ac: ["AC1"]
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_delegation_check_probe_effect/test_tick_check_lines.py -q --no-cov -p no:randomly"
@@ -111,19 +111,3 @@ dod_evidence:
           p = {x.gateway_check: x.max_age_seconds for x in o.probes if x.gateway_check};
           assert ten <= set(p) and all(v <= 7200 for v in p.values()), sorted(ten - set(p))"
         cwd: "${OMNI_HOME}/omnimarket"
-  - id: "dod-omn26723-retire-ac4"
-    description: >-
-      The ticket carries three acceptance criteria; AC4 was a contract-only criterion for the probe tick's per-check lines and is not on
-      the ticket. This item retires the AC4 claim of dod-omn26723-probe-check-lines, and keeps the tick-lines test running as a plain check.
-    source: "manual"
-    checks:
-      - check_type: "test_passes"
-        check_value: "uv run pytest tests/nodes/node_delegation_check_probe_effect/test_tick_check_lines.py -q --no-cov -p no:randomly"
-        cwd: "${OMNI_HOME}/omnimarket"
-    supersedes_ac_binding:
-      - item: "dod-omn26723-probe-check-lines"
-        label: "AC4"
-        reason_kind: "no_longer_applicable"
-        reason: "The ticket carries three acceptance criteria; AC4 was a contract-only criterion for the probe tick's per-check lines and is not on the ticket."
-        retired_by: "q-unblk26723-0231"
-        retired_at: "2026-11-29T02:45:00Z"
