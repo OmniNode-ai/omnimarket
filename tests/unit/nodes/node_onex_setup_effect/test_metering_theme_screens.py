@@ -105,6 +105,7 @@ async def test_metering_and_theme_are_not_tabs(command: str) -> None:
         "model",
         "delegation",
         "dashboard",
+        "docker",
     ]
 
 

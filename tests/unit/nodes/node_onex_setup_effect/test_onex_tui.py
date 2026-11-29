@@ -3,8 +3,8 @@
 """The onex terminal UI (OMN-23413 Amendments 2 and 3), driven headless.
 
 Failure modes:
-  F1. The `/` palette lists a hand-kept subset, so a command a package adds
-      through an entry point never appears (AC17).
+  F1. The `/` palette lists more or fewer commands than
+      ``tui_design.yaml``'s ``customer_commands`` declares (AC17).
   F2. A palette command runs something other than the CLI command it names.
   F3. Free text is not delegated, or its answer, model, cost and run id are lost
       (AC18).
@@ -276,7 +276,7 @@ async def test_slash_opens_a_filtered_palette_and_escape_closes_it() -> None:
     """F1, F6."""
     app = _app(_Runner([]))
     async with app.run_test() as pilot:
-        await pilot.press("slash", "d", "o", "c")
+        await pilot.press("slash", "d", "o", "c", "t")
         palette = app.query_one("#palette")
         assert palette.display
         shown = [str(option.prompt) for option in palette.options]
@@ -1412,6 +1412,7 @@ async def test_tab_and_shift_tab_cycle_the_three_screens_and_a_click_opens_one()
     from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
         DashboardScreen,
         DelegationScreen,
+        DockerScreen,
         ModelPickScreen,
         ProvidersScreen,
         SetupScreen,
@@ -1421,7 +1422,7 @@ async def test_tab_and_shift_tab_cycle_the_three_screens_and_a_click_opens_one()
     async with app.run_test(size=(140, 44)) as pilot:
         await _open_config(pilot, app)  # adding models, on the Model tab
         seen = [type(app.screen)]
-        for _ in range(4):  # four tabs, then round to the first again
+        for _ in range(5):  # five tabs, then round to the first again
             await pilot.press("tab")
             for _ in range(4):
                 await pilot.pause()
@@ -1430,6 +1431,7 @@ async def test_tab_and_shift_tab_cycle_the_three_screens_and_a_click_opens_one()
             SetupScreen,
             DelegationScreen,
             DashboardScreen,
+            DockerScreen,
             ProvidersScreen,
             ModelPickScreen,
         ]
