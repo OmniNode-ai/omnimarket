@@ -83,6 +83,7 @@ from omnibase_infra.runtime.contract_terminal_events import (
     resolve_terminal_verdict,
 )
 from omnibase_infra.runtime.message_dispatch_engine import MessageDispatchEngine
+from pydantic import ValidationError
 
 from omnimarket.nodes.node_delegation_orchestrator.enums import EnumDelegationState
 from omnimarket.nodes.node_delegation_orchestrator.handlers.handler_delegation_workflow import (
@@ -95,6 +96,9 @@ from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_reque
 )
 from omnimarket.nodes.node_delegation_orchestrator.models.model_delegation_result import (
     ModelDelegationResult,
+)
+from omnimarket.nodes.node_delegation_orchestrator.models.model_leg_failure_terminal import (
+    ModelDelegationLegFailureTerminal,
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_quality_gate_result import (
     ModelQualityGateResult,
@@ -420,12 +424,14 @@ def test_the_orchestrator_gives_each_failure_terminal_an_addressee(
     )
     entry = entries[0]
     assert entry["handler"]["name"] == "HandlerDelegationWorkflow"
-    assert entry["event_model"]["name"] == "ModelBoundaryFailureTerminal"
+    assert entry["event_model"]["name"] == "ModelDelegationLegFailureTerminal"
     assert (
         entry["event_model"]["module"]
-        == "omnibase_infra.runtime.boundary_failure_terminal"
+        == "omnimarket.nodes.node_delegation_orchestrator.models."
+        "model_leg_failure_terminal"
     ), (
-        "the event_model must name the SAME class the boundary publishes — a "
+        "the event_model must accept BOTH shapes infra publishes on a failure "
+        "topic (the boundary terminal and the malformed-command terminal) — a "
         "repo-local copy of the wire shape is the drift that lets a field "
         "rename re-open this stall silently"
     )
@@ -943,7 +949,7 @@ async def test_a_real_gate_raise_closes_the_workflow_end_to_end(
         "DLQ'd, the caller is never told, and the gateway row stays 'published'"
     )
     assert isinstance(envelope.payload, dict)
-    terminal = ModelBoundaryFailureTerminal.model_validate(envelope.payload)
+    terminal = ModelDelegationLegFailureTerminal.model_validate(envelope.payload)
     assert terminal.failure_class == _LIVE_FAILURE_CLASS
     assert terminal.retryable is False
     assert terminal.origin_topic == _GATE_REQUEST_TOPIC
@@ -1012,12 +1018,13 @@ async def test_a_real_inference_dispatch_failure_closes_the_workflow_end_to_end(
         "in ROUTED and the caller waits out the whole ingress budget"
     )
     assert isinstance(envelope.payload, dict)
-    terminal = ModelBoundaryFailureTerminal.model_validate(envelope.payload)
+    terminal = ModelDelegationLegFailureTerminal.model_validate(envelope.payload)
     assert terminal.origin_topic == _INFERENCE_REQUEST_TOPIC
     assert terminal.status == "failed"
-    # Attributed, not "dispatch_timeout": the boundary names the validation
-    # class and carries the concrete discriminator validation reason.
-    assert terminal.failure_class == "ValueError"
+    # Attributed, not "dispatch_timeout": the dispatch engine names the failure
+    # class (publisher_malformed, infra OMN-26026) and carries the concrete
+    # discriminator validation reason.
+    assert terminal.failure_class == "publisher_malformed"
     assert "llm_inference" in terminal.failure_reason
     assert "timeout" not in terminal.failure_reason.casefold()
 
@@ -1413,3 +1420,45 @@ async def test_sibling_handler_error_preserves_inference_without_a_republish_loo
     assert type(canonical[0]).__name__ == "ModelDelegationCompleted"
     assert canonical[0].model_used == response.model_used
     assert canonical[0].total_tokens == 300
+
+
+def test_the_leg_failure_terminal_accepts_both_shapes_infra_publishes() -> None:
+    """The failure topic carries the boundary terminal and the malformed-command one.
+
+    Known good: the boundary's own payload and the dispatch engine's
+    ``ModelMalformedCommandTerminal`` payload (extra ``topic`` and
+    ``workflow_id``) both validate, and both resolve to the one handler method.
+    Known bad: ``ModelBoundaryFailureTerminal`` refuses the second shape, which
+    is what stalled the workflow in ROUTED.
+    """
+    from omnibase_infra.models.dispatch.model_malformed_command_terminal import (
+        ModelMalformedCommandTerminal,
+    )
+
+    correlation_id = uuid4()
+    malformed = ModelMalformedCommandTerminal(
+        topic=_INFERENCE_FAILED_TOPIC,
+        correlation_id=correlation_id,
+        failure_reason="intent: Input should be 'llm_inference'",
+        origin_topic=_INFERENCE_REQUEST_TOPIC,
+    ).model_dump(mode="json")
+    with pytest.raises(ValidationError):
+        ModelBoundaryFailureTerminal.model_validate(malformed)
+    accepted = ModelDelegationLegFailureTerminal.model_validate(malformed)
+    assert accepted.origin_topic == _INFERENCE_REQUEST_TOPIC
+
+    boundary = ModelBoundaryFailureTerminal(
+        correlation_id=correlation_id,
+        failure_class="ValueError",
+        retryable=False,
+        failure_reason="x",
+        origin_topic=_INFERENCE_REQUEST_TOPIC,
+    ).model_dump(mode="json")
+    assert (
+        ModelDelegationLegFailureTerminal.model_validate(boundary).correlation_id
+        == correlation_id
+    )
+    handler = HandlerDelegationWorkflow(workflows={})
+    assert handler._resolve_per_step_handler(ModelDelegationLegFailureTerminal) == (
+        handler.handle_boundary_failure_terminal
+    )

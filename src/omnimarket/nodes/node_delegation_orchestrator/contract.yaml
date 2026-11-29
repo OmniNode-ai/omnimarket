@@ -444,8 +444,8 @@ handler_routing:
         name: "HandlerDelegationWorkflow"
         module: "omnimarket.nodes.node_delegation_orchestrator.handlers.handler_delegation_workflow"
       event_model:
-        name: "ModelBoundaryFailureTerminal"
-        module: "omnibase_infra.runtime.boundary_failure_terminal"
+        name: "ModelDelegationLegFailureTerminal"
+        module: "omnimarket.nodes.node_delegation_orchestrator.models.model_leg_failure_terminal"
       event_type: "omnibase-infra.routing-decision-failed"
       topic: "onex.evt.omnibase-infra.routing-decision-failed.v1"
       description: "Terminalize the workflow when the routing leg's consume boundary failed the record for good (OMN-17397)."
@@ -464,8 +464,8 @@ handler_routing:
         name: "HandlerDelegationWorkflow"
         module: "omnimarket.nodes.node_delegation_orchestrator.handlers.handler_delegation_workflow"
       event_model:
-        name: "ModelBoundaryFailureTerminal"
-        module: "omnibase_infra.runtime.boundary_failure_terminal"
+        name: "ModelDelegationLegFailureTerminal"
+        module: "omnimarket.nodes.node_delegation_orchestrator.models.model_leg_failure_terminal"
       event_type: "omnibase-infra.inference-response-failed"
       topic: "onex.evt.omnibase-infra.inference-response-failed.v1"
       description: "Terminalize the workflow when the inference leg's consume boundary failed the record for good (OMN-17445)."
@@ -475,8 +475,8 @@ handler_routing:
         name: "HandlerDelegationWorkflow"
         module: "omnimarket.nodes.node_delegation_orchestrator.handlers.handler_delegation_workflow"
       event_model:
-        name: "ModelBoundaryFailureTerminal"
-        module: "omnibase_infra.runtime.boundary_failure_terminal"
+        name: "ModelDelegationLegFailureTerminal"
+        module: "omnimarket.nodes.node_delegation_orchestrator.models.model_leg_failure_terminal"
       event_type: "omnibase-infra.quality-gate-result-failed"
       topic: "onex.evt.omnibase-infra.quality-gate-result-failed.v1"
       description: "Terminalize the workflow when the quality-gate leg's consume boundary failed the record for good (OMN-17445)."

@@ -25,6 +25,7 @@ the live path must reach the same FSM state and emit the same terminal events.
 from __future__ import annotations
 
 import ast
+import importlib
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import NAMESPACE_DNS, UUID, uuid4, uuid5
@@ -234,15 +235,27 @@ class TestPerStepDispatch:
             ).read_text(encoding="utf-8")
         )
         declared_models = {
-            h["event_model"]["name"] for h in contract["handler_routing"]["handlers"]
+            h["event_model"]["name"]: h["event_model"]["module"]
+            for h in contract["handler_routing"]["handlers"]
         }
-        dispatch_models = {t.__name__ for t in _PER_STEP_DISPATCH}
-        # Every payload the dispatch table handles is a declared event_model.
+        declared_classes = [
+            getattr(importlib.import_module(module), name)
+            for name, module in declared_models.items()
+        ]
+        # Every payload the dispatch table handles is a declared event_model, or
+        # the base of one: a failure topic's declared model may extend the
+        # infra boundary terminal (ModelDelegationLegFailureTerminal), and the
+        # base stays routable for in-process callers.
         # (ModelInferenceResponseData is declared via the wire alias of the same
-        # class name; assert by class name to stay decoupled from import path.)
-        assert dispatch_models <= declared_models, (
+        # class name; assert by class to stay decoupled from import path.)
+        undeclared = sorted(
+            t.__name__
+            for t in _PER_STEP_DISPATCH
+            if not any(issubclass(c, t) for c in declared_classes)
+        )
+        assert not undeclared, (
             "dispatch table routes payloads with no declared handler_routing "
-            f"event_model: {sorted(dispatch_models - declared_models)}"
+            f"event_model: {undeclared}"
         )
 
     async def test_handle_raises_on_undeclared_payload_type(self) -> None:

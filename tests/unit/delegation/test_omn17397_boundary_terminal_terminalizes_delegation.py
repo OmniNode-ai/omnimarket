@@ -205,12 +205,14 @@ def test_orchestrator_routes_the_boundary_terminal_to_the_workflow_handler() -> 
     )
     entry = entries[0]
     assert entry["handler"]["name"] == "HandlerDelegationWorkflow"
-    assert entry["event_model"]["name"] == "ModelBoundaryFailureTerminal"
+    assert entry["event_model"]["name"] == "ModelDelegationLegFailureTerminal"
     assert (
         entry["event_model"]["module"]
-        == "omnibase_infra.runtime.boundary_failure_terminal"
+        == "omnimarket.nodes.node_delegation_orchestrator.models."
+        "model_leg_failure_terminal"
     ), (
-        "the event_model must name the SAME class the boundary publishes — a "
+        "the event_model must accept BOTH shapes infra publishes on a failure "
+        "topic (the boundary terminal and the malformed-command terminal) — a "
         "repo-local copy of the wire shape is exactly the drift that lets a "
         "field rename re-open this stall silently"
     )

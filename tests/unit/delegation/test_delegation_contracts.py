@@ -123,8 +123,9 @@ class TestOrchestratorContract:
             # consume boundary that publishes it (OMN-16812), and a repo-local
             # copy of the shape would be free to drift out of agreement with
             # the publisher.
-            "ModelBoundaryFailureTerminal": (
-                "omnibase_infra.runtime.boundary_failure_terminal"
+            "ModelDelegationLegFailureTerminal": (
+                "omnimarket.nodes.node_delegation_orchestrator.models."
+                "model_leg_failure_terminal"
             ),
         }
         assert categories == {
@@ -134,7 +135,7 @@ class TestOrchestratorContract:
             "ModelInferenceResponseData": "event",
             "ModelAgentTaskLifecycleEvent": "event",
             "ModelQualityGateResult": "event",
-            "ModelBoundaryFailureTerminal": "event",
+            "ModelDelegationLegFailureTerminal": "event",
         }
 
     def test_orchestrator_quality_gate_result_model_matches_reducer_output(
