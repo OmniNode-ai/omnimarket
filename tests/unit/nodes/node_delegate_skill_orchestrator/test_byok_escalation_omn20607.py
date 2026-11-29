@@ -40,6 +40,11 @@ ANSWER = "### ANSWER\n1. Inspect the current configuration before changing it.\n
 def profile(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     """Use the shipped ladder and real resolver with isolated local/lab endpoints."""
     use_local_store(monkeypatch, tmp_path)
+    # The overlay-roots resolver also reads the registry root and the home directory, so a
+    # host that holds a real overlay there must not reach this ladder.
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("OMNI_HOME", raising=False)
+    monkeypatch.delenv("OMNIBASE_PATH", raising=False)
     monkeypatch.setenv("ONEX_DELEGATION_ALLOW_PAID", "true")
     bifrost = yaml.safe_load((CONFIGS / "bifrost_delegation.yaml").read_text())
     for row in bifrost["backends"]:
