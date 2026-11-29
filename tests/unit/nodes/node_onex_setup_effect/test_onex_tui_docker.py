@@ -31,7 +31,10 @@ async def test_docker_is_in_the_palette_and_the_tab_bar_from_the_design(
     app = _app(_Runner([]))
     async with app.run_test(size=size) as pilot:
         await pilot.press("slash")
-        shown = [str(o.prompt).split()[0] for o in app.query_one("#palette").options]
+        shown = [
+            next(word for word in str(o.prompt).split() if word.startswith("/"))
+            for o in app.query_one("#palette").options
+        ]
         assert "/docker" in shown
     app = _app(_Runner([]))
     async with app.run_test(size=size) as pilot:
