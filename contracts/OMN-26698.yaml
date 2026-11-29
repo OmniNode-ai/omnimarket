@@ -49,7 +49,7 @@ dod_evidence:
         cwd: "${OMNI_HOME}/omnimarket"
   - id: "dod-omn26698-overlay-pr-needed-event"
     description: >-
-      The overlay_pr_needed event kind (core enum value, pinned by revision) is named by the classifier from the
+      The overlay_pr_needed event kind from the pinned core dev tag is named by the classifier from the
       recorded #7030 and #6700 overlay refusal logs and routes from red to help_requested in the reducer, with a
       blocked edge when help is exhausted; the #6802 document_invalid refusal stays a log_read and goes to
       diagnosing. A known bad (the previous contract and overlay) fails eight of these tests.
@@ -58,6 +58,16 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_lane_work_reducer/test_spike3_replay.py tests/unit/nodes/node_lane_work_reducer/test_transitions.py -m unit -q -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26698-core-tag-ci-clone"
+    description: >-
+      CI's lock-derived clone command selects the pinned core dev tag containing the overlay_pr_needed event kind.
+      The regression test rejects the previous raw revision because CI selected a nonexistent version tag.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_sibling_clone_ref_omn19998.py -m unit -q -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
   - id: "dod-omn26698-integration-proof"
     description: >-

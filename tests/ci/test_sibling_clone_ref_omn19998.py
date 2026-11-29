@@ -8,14 +8,16 @@ A ``uv.lock`` git source pinned to a lab dev tag locks a ``version`` that has no
 128 ("Remote branch v... not found") in every job that clones the sibling. The
 clone ref expression the workflows run prints the pinned tag for a tag pin and
 ``v<version>`` for any other entry. The tests run that expression, taken from
-``ci.yml``, against fixture lock files.
+``ci.yml``, against fixture lock files and this repository's core pin.
 """
 
 from __future__ import annotations
 
 import re
 import subprocess
+import tomllib
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -51,8 +53,8 @@ def _ref_expression() -> str:
     return match.group(0)
 
 
-def _clone_ref(package: str, tmp_path: Path) -> str:
-    (tmp_path / "uv.lock").write_text(LOCK, encoding="utf-8")
+def _clone_ref(package: str, tmp_path: Path, *, lock: str = LOCK) -> str:
+    (tmp_path / "uv.lock").write_text(lock, encoding="utf-8")
     expression = _ref_expression().replace("p=omnibase-core", f"p={package}")
     done = subprocess.run(
         ["bash", "-c", f"printf %s {expression}"],
@@ -66,6 +68,23 @@ def _clone_ref(package: str, tmp_path: Path) -> str:
 
 def test_git_tag_pin_clones_the_pinned_tag(tmp_path: Path) -> None:
     assert _clone_ref("omnibase-core", tmp_path) == DEV_TAG
+
+
+def test_core_lock_selects_a_clone_tag(tmp_path: Path) -> None:
+    lock = (REPO_ROOT / "uv.lock").read_text(encoding="utf-8")
+    core = next(
+        package
+        for package in tomllib.loads(lock)["package"]
+        if package["name"] == "omnibase-core"
+    )
+    ref = _clone_ref("omnibase-core", tmp_path, lock=lock)
+    git_source = core["source"].get("git")
+    if git_source is None:
+        assert ref == f"v{core['version']}"
+        return
+
+    tags = parse_qs(urlsplit(git_source).query).get("tag", [])
+    assert tags == [ref], f"CI selected {ref!r}. Pin Git-sourced omnibase-core by tag."
 
 
 def test_registry_release_clones_its_version_tag(tmp_path: Path) -> None:
