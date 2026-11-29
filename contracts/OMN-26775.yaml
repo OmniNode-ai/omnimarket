@@ -57,6 +57,16 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/delegation/test_harness_lab_agent_local_rung.py tests/nodes/node_delegation_routing_reducer/test_same_tier_fallback_reachability_omn15180.py -q -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26775-pinned-terminal-class-attempt"
+    description: >-
+      AC1: the rung reads the failure class from the last attempt when a pinned run's terminal carries none, so a
+      dead pinned local backend (terminal pinned_backend_failed) is skipped and the next live one answers.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation/test_harness_lab_agent_local_rung.py -q -p no:randomly -k pinned_terminal"
+        cwd: "${OMNI_HOME}/omnimarket"
   - id: "dod-omn26775-integration-proof"
     description: >-
       Run the local-tier lane tests on a lab host at the pushed head through the lab work node: the lab-job

@@ -236,3 +236,48 @@ async def test_a_non_availability_failure_does_not_fail_over(
     )
     assert calls == ["only"]
     assert got.exit_cause == "turn_failed"
+
+
+async def test_a_pinned_terminal_names_its_failure_class_on_the_attempt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OMN-26775: the port's terminal for a pinned run that failed carries no top-level class.
+
+    Read live on a host with one local server down: the terminal is ``status=failed`` with
+    ``terminal_failure_reason=pinned_backend_failed`` and the ``model_unavailable`` class only on
+    ``attempts[-1]``. The rung must read the class there, skip the backend and ask for the next.
+    """
+    from omnimarket.nodes.node_delegation_routing_reducer.handlers import (
+        handler_delegation_routing as routing,
+    )
+    from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
+        handler_lab_agent_local_rung as mod,
+    )
+
+    def fake_pick(tier: str, task_type: str, **kwargs: Any) -> str | None:
+        excluded = kwargs.get("exclude_backend_refs", frozenset())
+        return next(
+            (b for b in ("local-dead", "local-live") if b not in excluded), None
+        )
+
+    monkeypatch.setattr(routing, "backend_id_for_tier", fake_pick)
+    monkeypatch.setattr(mod, "read_spread_load_snapshot", lambda: None)
+    called: list[str] = []
+
+    class Port:
+        async def dispatch(self, **kwargs: Any) -> dict[str, object]:
+            called.append(kwargs["backend_id"])
+            if kwargs["backend_id"] == "local-dead":
+                return {
+                    "status": "failed",
+                    "terminal_failure_reason": "pinned_backend_failed",
+                    "error_message": "pinned_backend_failed: endpoint failed health probe",
+                    "attempts": [{"failure_class": "model_unavailable"}],
+                }
+            return {"status": "completed", "content": "ok", "model_name": "m3"}
+
+    got = await mod.HandlerLabAgentLocalRung(Port()).dispatch(
+        prompt="p", task_type="document", timeout_seconds=30
+    )
+    assert called == ["local-dead", "local-live"]
+    assert (got.exit_cause, got.answer, got.model) == ("completed", "ok", "m3")

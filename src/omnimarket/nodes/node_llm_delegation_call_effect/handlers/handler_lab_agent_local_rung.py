@@ -22,6 +22,20 @@ _TERMINAL_MARGIN_SECONDS = 5
 _DEAD_FAILURE_CLASS = "model_unavailable"
 
 
+def _failure_class(result: dict[str, Any]) -> object:
+    """The terminal's failure class: its own, else the last attempt's.
+
+    A run pinned to one backend ends ``pinned_backend_failed`` with the class only on the attempt.
+    """
+    own = result.get("failure_class")
+    if own:
+        return own
+    attempts = result.get("attempts")
+    if isinstance(attempts, list) and attempts and isinstance(attempts[-1], dict):
+        return attempts[-1].get("failure_class")
+    return None
+
+
 def _count(value: object) -> int | None:
     return (
         value
@@ -91,7 +105,7 @@ class HandlerLabAgentLocalRung:
             )
             if (
                 result.get("status") != "completed"
-                and result.get("failure_class") == _DEAD_FAILURE_CLASS
+                and _failure_class(result) == _DEAD_FAILURE_CLASS
             ):
                 # RULING 2026-11-28T21:54:27Z: a dead rung is skipped, never the end of the run.
                 dead[backend_id] = str(result.get("error_message") or "unavailable")[
