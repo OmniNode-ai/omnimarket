@@ -1,10 +1,12 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Every lab-work item of contracts/OMN-26711.yaml names the dev bus lane and the workspace root.
+"""Every lab-work item of contracts/OMN-26711.yaml names the dev bus lane, the workspace root and its own wait.
 
 ``onex lab-work run`` with no ``--bus-lane`` refuses to publish ("names no broker"), and with no
 ``--omnibase-path`` it cannot find the lane declaration, so an integration proof item without both
 flags can never pass the local Done gate.
+
+The verifier recognizes the lab-work command and uses its declared wait for the receipt.
 """
 
 from __future__ import annotations
@@ -15,6 +17,10 @@ from typing import Any
 
 import pytest
 import yaml
+
+from omnimarket.nodes.node_dod_verify.services.integration_proof_budget import (
+    integration_proof_ceiling_s,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -32,9 +38,13 @@ def _lab_work_commands(document: dict[str, Any]) -> list[tuple[str, str]]:
     return found
 
 
-def _missing_flags(command: str) -> list[str]:
+def _outer_arguments(command: str) -> list[str]:
     words = shlex.split(command)
-    outer = words[: words.index("--")] if "--" in words else words
+    return words[: words.index("--")] if "--" in words else words
+
+
+def _missing_flags(command: str) -> list[str]:
+    outer = _outer_arguments(command)
     return [flag for flag in ("--bus-lane", "--omnibase-path") if flag not in outer]
 
 
@@ -56,6 +66,21 @@ def test_every_lab_work_command_names_bus_lane_and_workspace_root() -> None:
         assert not _missing_flags(command), (
             f"{item_id}: lab-work run lacks {_missing_flags(command)}"
         )
+
+
+def test_integration_proof_declares_a_wait_above_the_plain_ceiling() -> None:
+    commands = _lab_work_commands(_document())
+    assert commands
+    for item_id, command in commands:
+        ceiling = integration_proof_ceiling_s(command)
+        assert ceiling is not None, (
+            f"{item_id}: the verifier sees no integration-proof ceiling"
+        )
+        assert ceiling > 30.0, item_id
+        outer = _outer_arguments(command)
+        assert "--timeout" in outer, item_id
+        timeout_index = outer.index("--timeout")
+        assert outer[timeout_index + 1 : timeout_index + 2] == ["600"], item_id
 
 
 def test_check_rejects_a_command_without_bus_lane_or_workspace_root() -> None:
