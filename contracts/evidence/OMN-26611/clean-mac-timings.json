@@ -1,0 +1,20 @@
+{
+  "platform": "Darwin",
+  "machine": "arm64",
+  "measured_at": "2026-11-29T04:39:48Z",
+  "dev_sha": "66e081ea39a851d52d853c1de9d76fccd139cc1b",
+  "branch_sha": "7f54acb8c24b57d1d1c581137fe574af88a1ed21",
+  "method": "fresh gh clone of omnimarket plus uv sync --all-extras (not a fresh onex install); pytest -k opens_in_under_one_second -s --no-cov -p no:randomly",
+  "before": {
+    "config": {"shown": 3.32, "settled": 3.32},
+    "model": {"shown": 1.85, "settled": 1.85},
+    "delegation": {"shown": 2.01, "settled": 4.40},
+    "dashboard": {"shown": 1.69, "settled": 3.78}
+  },
+  "after": {
+    "config": {"shown": 0.27, "settled": 0.27},
+    "model": {"shown": 0.17, "settled": 0.17},
+    "delegation": {"shown": 0.22, "settled": 0.22},
+    "dashboard": {"shown": 0.30, "settled": 0.30}
+  }
+}
