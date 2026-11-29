@@ -41,6 +41,10 @@ class ProtocolTenantOverlayReader(Protocol):
 TENANT_CREDENTIALS_TABLE = "tenant_inference_credentials"
 
 
+class TenantKeyPoolDeadError(Exception):
+    """The pool holds catalogued keys and none is usable (house rung is dead)."""
+
+
 def _selected_key_model(
     db: ProtocolTenantOverlayReader,
     *,
@@ -75,6 +79,7 @@ def _select_pool_secret_ref(
     now: datetime,
     exact_ref_only: bool = False,
     secret_resolvable: Callable[[str], bool] | None = None,
+    raise_on_dead_pool: bool = False,
 ) -> str | None:
     """Choose the key this request runs on from the tenant's pool (OMN-20992).
 
@@ -106,6 +111,11 @@ def _select_pool_secret_ref(
       sibling key of the same provider works. The pool stays the customer's own
       provider: when no live key resolves the result is ``None`` and the call
       fails closed.
+    * With ``raise_on_dead_pool`` (the house tenant, OMN-26043, operator rulings
+      2026-11-28T21:54:27Z and 2026-11-29T00:24:56Z) a pool with catalogued keys
+      and none usable raises :class:`TenantKeyPoolDeadError` without a warning, so the
+      caller drops that dead rung and the next live one answers. Only a
+      customer's own-key session keeps failing closed.
     * Catalogued keys with none live: ``None``. The row is kept, so the tenant
       fails closed at the effect boundary instead of falling back to a house
       key (OMN-17372 ruling 3).
@@ -161,6 +171,8 @@ def _select_pool_secret_ref(
         and (not exact_ref_only or row.get("api_key_ref") == overlay_secret_ref)
     )
     if not live:
+        if raise_on_dead_pool:
+            raise TenantKeyPoolDeadError(provider)
         logger.warning(
             "tenant key pool has no live key: tenant_id=%s provider=%s "
             "catalogued=%d; the route is kept with no key so the call fails "
@@ -189,6 +201,8 @@ def _select_pool_secret_ref(
                     provider,
                 )
             return ref
+    if raise_on_dead_pool:
+        raise TenantKeyPoolDeadError(provider)
     logger.warning(
         "tenant key pool has no key with a resolvable secret: tenant_id=%s "
         "provider=%s live=%d; the route is kept with no key so the call fails "
