@@ -147,6 +147,8 @@ def test_exported_profile_is_accepted_by_setup_without_apply(tmp_path: Path) -> 
             + os.pathsep
             + os.environ.get("PATH", "/usr/bin:/bin"),
             "ONEX_STATE_DIR": str(tmp_path / "state"),
+            # the operator command groups are INTERNAL (omnibase_core#2362): the closed env names the switch
+            "ONEX_CLI_SHOW_ALL_COMMANDS": "1",
         },
         capture_output=True,
         text=True,
