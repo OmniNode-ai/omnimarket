@@ -281,6 +281,11 @@ requirements:
     acceptance:
       - id: AC137
         statement: 'AC137: the locked pydantic is 2.14.0 or newer and the range check fails a lock that pins 2.13.5 -- falsifier: uv run --frozen pytest tests/ci/test_locked_pydantic_advisory.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-overlay-key-typeform
+    statement: The overlay key field adapter type-checks under the locked pydantic 2.14.4 and still enforces the field's constraints.
+    acceptance:
+      - id: AC138
+        statement: 'AC138: mypy --strict reports no error in src/omnimarket/handlers/overlay_keys.py with pydantic 2.14.4 locked -- falsifier: uv run --frozen mypy src/omnimarket/handlers/overlay_keys.py --strict'
 evidence_requirements:
   - kind: tests
     description: Recorded gate subject spellings and named causes run through the production ledger parser and contract handler.
@@ -1063,4 +1068,13 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/ci/test_locked_pydantic_advisory.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+
+  - id: dod-omn19998-overlay-key-typeform
+    description: With pydantic 2.14.4 locked, mypy --strict reported 'Argument 1 to "TypeAdapter" has incompatible type "<typing special form>"' at overlay_keys.py:115 (the typecheck shadow job failed); after the change the same command reports no error.
+    source: manual
+    binds_ac: [AC138]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen mypy src/omnimarket/handlers/overlay_keys.py --strict
         cwd: .

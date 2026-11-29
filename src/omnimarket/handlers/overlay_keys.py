@@ -23,7 +23,7 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 import yaml
 from pydantic import BaseModel, TypeAdapter, ValidationError
@@ -112,7 +112,8 @@ def _field_adapter(spec: OverlayKeySpec) -> TypeAdapter[Any]:
     model = OVERLAY_DOCUMENT_MODELS[spec.overlay_id]
     info = model.model_fields[spec.field]
     # The field's constraints (length, pattern) ride in ``metadata``, not in the bare annotation.
-    return TypeAdapter(Annotated[info.annotation, *info.metadata])
+    # pydantic 2.14 types TypeAdapter's argument as TypeForm; a starred Annotated is only a special form.
+    return TypeAdapter(cast("Any", Annotated[info.annotation, *info.metadata]))
 
 
 def _validate_explicit(spec: OverlayKeySpec, value: object) -> Any:
