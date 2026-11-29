@@ -26,6 +26,13 @@ from tests.unit.nodes.node_onex_setup_effect.test_onex_setup_model_step import (
 
 pytestmark = pytest.mark.unit
 
+
+@pytest.fixture(autouse=True)
+def _show_all_commands(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The command tree hides setup and models unless this switch is set (OMN-26707)."""
+    monkeypatch.setenv("ONEX_CLI_SHOW_ALL_COMMANDS", "1")
+
+
 LADDER_NOTICE = getattr(onex_setup_cli, "LADDER_NOTICE", None)
 
 
