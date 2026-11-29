@@ -322,6 +322,7 @@ class MeteringSummaryProjectionWriter(BaseProjectionRunner):
     async def _project(
         self, request: ModelMeteringSummaryFoldRequest
     ) -> dict[str, Any]:
+        await refresh_shared_priced_models(self.db_for("metering_summary"))
         result = await self._blocking(
             HandlerProjectionMeteringSummary().handle, request
         )

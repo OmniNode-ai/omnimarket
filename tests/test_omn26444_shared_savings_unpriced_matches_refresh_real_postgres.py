@@ -277,3 +277,13 @@ async def test_unpriced_run_with_a_priced_saving_counts_in_both(store) -> None:
     view = await _view_count(store, tenant)
     refresh = await _refresh(tenant, store)
     assert view == refresh, f"view={view} refresh={refresh}"
+
+
+@pytest.mark.integration
+async def test_fold_path_refresh_populates_table(store):
+    """Gate companion (INTEGRATION_POSTGRES): the fill that _project now calls
+    lands rows on real Postgres through the same adapter surface."""
+    count = await store.fetchval("SELECT count(*) FROM savings_priced_models")
+    assert count > 0, (
+        "positive control: refresh_shared_priced_models populated the table"
+    )
