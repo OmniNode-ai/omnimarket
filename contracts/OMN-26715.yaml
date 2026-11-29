@@ -1,0 +1,31 @@
+schema_version: 1.0.0
+ticket_id: OMN-26715
+title: A runtime integration branch carries every open launch change, builds one image, and runs on the stability lane for testing
+summary: The omnimarket integration branch takes the current dev merge with each conflict resolved on record, so the one runtime image can be built from it.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn26715-integration-branch-current-with-dev
+  statement: The omnimarket integration branch holds dev and every in-scope open pull request head that merges, with each resolution and each exclusion named.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: an integration branch exists in each of the three repositories off current dev, holding every in-scope pull request head that merges cleanly or with a recorded conflict resolution; each pull request left out is named with its reason -- falsifier: a listing of the branch''s merge commits matches the in-scope list minus the named exclusions'
+evidence_requirements:
+- kind: tests
+  description: The relation inventory evidence file is regenerated for the merged tree and the census test reads it current.
+  command: uv run pytest tests/unit/scripts/test_application_relation_inventory.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn26715-relation-inventory-current-after-dev-merge
+  description: After the dev merge the generated relation inventory matches the merged sources (147 created and 160 declared tables); at the pre-merge integration head the checked-in inventory is stale against dev's table additions.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/scripts/test_application_relation_inventory.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
