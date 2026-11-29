@@ -101,6 +101,8 @@ async def test_esc_then_another_command_while_the_setup_is_read() -> None:
 
 async def test_the_open_tab_fills_in_when_the_read_lands() -> None:
     """F2."""
+    import time
+
     gate = asyncio.Event()
     app = _gated_app(gate)
     async with app.run_test(size=(120, 36)) as pilot:
@@ -108,9 +110,11 @@ async def test_the_open_tab_fills_in_when_the_read_lands() -> None:
         await pilot.press("enter")
         await _settle(pilot)
         gate.set()
-        await _settle(pilot, 8)
         table = app.screen.query_one("#models")
-        assert not table.loading
+        deadline = time.monotonic() + 10.0
+        while table.loading:
+            assert time.monotonic() < deadline, "selection_read never cleared loading"
+            await pilot.pause(0.05)
         assert table.query_one(DataTable).row_count > 0
         note = str(app.screen.query_one("#pnote", Static).render())
         assert cli_tui._say("nothing_set_up") not in note, note
