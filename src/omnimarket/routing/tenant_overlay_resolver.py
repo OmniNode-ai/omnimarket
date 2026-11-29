@@ -53,17 +53,18 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import datetime
 
-from omnimarket.handlers.tenant_model_candidates import selected_key_models
+from omnimarket.handlers.tenant_model_candidates import (
+    selected_key_models as selected_key_models,
+)
 from omnimarket.models.model_tenant_routing_overlay_backend import (
     ModelTenantRoutingOverlayBackend as ModelTenantRoutingOverlayBackend,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.tenant_key_selection import (
     TENANT_CREDENTIALS_TABLE,
     ProtocolTenantOverlayReader,
-    TenantKeyPoolDeadError,
-    _select_pool_secret_ref,
+    _select_pool_key_and_models,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.tenant_key_selection import (
     _not_expired as _not_expired,
@@ -71,14 +72,9 @@ from omnimarket.nodes.node_delegation_routing_reducer.tenant_key_selection impor
 from omnimarket.nodes.node_delegation_routing_reducer.tenant_key_selection import (
     _selected_key_model as _selected_key_model,
 )
-from omnimarket.projection.tenant_isolation import (
-    HOUSE_TENANT_SLUG,
-    HOUSE_TENANT_UUID,
-)
+from omnimarket.projection.tenant_isolation import HOUSE_TENANT_SLUG
 
 logger = logging.getLogger(__name__)
-
-_HOUSE_TENANT_FORMS = frozenset({HOUSE_TENANT_SLUG, str(HOUSE_TENANT_UUID)})
 
 #: Same DSN the sibling ROI overlay reads (omnimarket.routing.roi_overlay) --
 #: one canonical Postgres this package talks to for routing-time reads.
@@ -253,34 +249,19 @@ def resolve_tenant_overlay(
         return None
     row = rows[0]
     provider = _optional_str(row.get("provider"))
-    try:
-        secret_ref = _select_pool_secret_ref(
-            db,
-            tenant_id=tenant_id,
-            provider=provider,
-            overlay_secret_ref=_optional_str(row.get("secret_ref")),
-            selector_key=selector_key,
-            now=now if now is not None else datetime.now(UTC),
-            secret_resolvable=secret_resolvable,
-            raise_on_dead_pool=tenant_id in _HOUSE_TENANT_FORMS,
-        )
-    except TenantKeyPoolDeadError:
-        # OMN-26043: the house rung for this provider has no usable key, so it
-        # is skipped and the platform default chain answers. A customer's own-key
-        # session never reaches this branch and still fails closed.
-        logger.info(
-            "house tenant overlay for provider=%s skipped: its key pool has no "
-            "usable key",
-            provider,
-        )
-        return None
-    models = selected_key_models(
+    picked = _select_pool_key_and_models(
         db,
         tenant_id=tenant_id,
         provider=provider,
-        secret_ref=secret_ref,
+        overlay_secret_ref=_optional_str(row.get("secret_ref")),
         overlay_model=str(row["model_name"]),
+        selector_key=selector_key,
+        now=now,
+        secret_resolvable=secret_resolvable,
     )
+    if picked is None:
+        return None
+    secret_ref, models = picked
     return ModelTenantRoutingOverlayBackend(
         tenant_id=str(row["tenant_id"]),
         # OMN-17372: the REQUESTED task type, not the stored one. A sentinel

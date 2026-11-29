@@ -19,6 +19,10 @@ from omnimarket.handlers.routing.byok_provider_backends import (
 )
 from omnimarket.handlers.tenant_identity_forms import sync_tenant_identity_forms
 from omnimarket.handlers.tenant_model_candidates import selected_key_models
+from omnimarket.projection.tenant_isolation import (
+    HOUSE_TENANT_SLUG,
+    HOUSE_TENANT_UUID,
+)
 
 # The resolver's logger name, so these warnings read exactly as before the move.
 logger = logging.getLogger("omnimarket.routing.tenant_overlay_resolver")
@@ -233,3 +237,51 @@ def _not_expired(value: object, now: datetime) -> bool:
     if expires_at.tzinfo is None:
         expires_at = expires_at.replace(tzinfo=UTC)
     return expires_at > now
+
+
+_HOUSE_TENANT_FORMS = frozenset({HOUSE_TENANT_SLUG, str(HOUSE_TENANT_UUID)})
+
+
+def _select_pool_key_and_models(
+    db: ProtocolTenantOverlayReader,
+    *,
+    tenant_id: str,
+    provider: str | None,
+    overlay_secret_ref: str | None,
+    overlay_model: str,
+    selector_key: str | None,
+    now: datetime | None,
+    secret_resolvable: Callable[[str], bool] | None,
+) -> tuple[str | None, tuple[str, ...]] | None:
+    """Pick the pooled key and its models, or ``None`` to drop the house rung.
+
+    OMN-26043 (operator rulings 2026-11-28T21:54:27Z and 2026-11-29T00:24:56Z):
+    the house tenant whose pool has no usable key returns ``None`` so the next
+    live rung answers. A customer's own-key session keeps failing closed.
+    """
+    try:
+        secret_ref = _select_pool_secret_ref(
+            db,
+            tenant_id=tenant_id,
+            provider=provider,
+            overlay_secret_ref=overlay_secret_ref,
+            selector_key=selector_key,
+            now=now if now is not None else datetime.now(UTC),
+            secret_resolvable=secret_resolvable,
+            raise_on_dead_pool=tenant_id in _HOUSE_TENANT_FORMS,
+        )
+    except TenantKeyPoolDeadError:
+        logger.info(
+            "house tenant overlay for provider=%s skipped: its key pool has no "
+            "usable key",
+            provider,
+        )
+        return None
+    models = selected_key_models(
+        db,
+        tenant_id=tenant_id,
+        provider=provider,
+        secret_ref=secret_ref,
+        overlay_model=overlay_model,
+    )
+    return secret_ref, models
