@@ -2950,7 +2950,15 @@ class DashboardScreen(_TabbedScreen[None]):
         cause goes to the log (OMN-26620 AC9)."""
         words = tui_design().dashboard
         argv = {"start": words.start, "open": words.open, "stop": words.stop}[name]
-        code, out, err = await app.capture_command(tuple(argv))
+        try:
+            code, out, err = await app.capture_command(tuple(argv))
+        except Exception:
+            # The tab says the problem; the state goes back from starting to
+            # the state it was in (review 2026-11-29, AC17).
+            if name == "start":
+                with contextlib.suppress(NoMatches):
+                    self.query_one("#bstate", Static).update(self._state_line({}))
+            raise
         document = _last_json_object(out) or {}
         if code or document.get("status") != "success":
             _LOG.warning(
@@ -2976,10 +2984,13 @@ class DashboardScreen(_TabbedScreen[None]):
         # The reply says what is running now: show it at once, rather than
         # "Stopped" until the state is read again (end-to-end pass 2026-11-26).
         app.remember_dashboard(document)
+        done = words.note_started if name == "start" else words.note_stopped
+        said = Text(f"{tui_design().glyphs.done} {done}", style=_style("success"))
         with contextlib.suppress(NoMatches):
             self._show_state(document)
-        done = words.note_started if name == "start" else words.note_stopped
-        return Text(f"{tui_design().glyphs.done} {done}", style=_style("success"))
+            # At once, beside the new state, not after the setup is read again.
+            self._note(said)
+        return said
 
     def action_start_or_stop(self) -> None:
         if self._dash_running is None:
