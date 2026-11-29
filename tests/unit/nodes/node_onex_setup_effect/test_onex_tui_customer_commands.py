@@ -43,6 +43,7 @@ _CUSTOMER = [
     "/model",
     "/delegation",
     "/dashboard",
+    "/docker",
     "/doctor",
     "/metering",
     "/theme",
@@ -77,7 +78,7 @@ def test_first_launch_tip_does_not_promise_every_command() -> None:
     assert "every command" not in tip
 
 
-async def test_slash_lists_exactly_the_nine_customer_commands_in_order() -> None:
+async def test_slash_lists_exactly_the_customer_commands_in_order() -> None:
     """C1, AC1."""
     app = _app(_Runner([]))
     async with app.run_test() as pilot:

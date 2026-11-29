@@ -298,6 +298,52 @@ def test_a_gateway_that_cannot_be_reached_is_not_measured_never_green() -> None:
     assert reading.verdict() is EnumCheckVerdict.NOT_MEASURED
 
 
+@pytest.mark.unit
+def test_a_gateway_recreating_during_the_run_is_waited_out_not_read_not_measured() -> (
+    None
+):
+    """A dev recreate takes the gateway away for minutes; the 15Z run of 2026-11-28 read 7 of 10 NOT_MEASURED across one."""
+    gateway = FakeGateway()
+    down = {"left": 40}  # unanswered calls: the recreate window, in clock seconds
+
+    def recreate(m: str, p: str, a: str, b: Any) -> ModelGatewayObservation | None:
+        if down["left"] > 0:
+            down["left"] -= 1
+            return ModelGatewayObservation(status=None, error="URLError")
+        return None
+
+    gateway.override = recreate
+    clock = FakeClock()
+    reading = run_gateway_check(
+        "C11",
+        gateway,
+        GatewayRunSettings(run_budget_s=5.0, poll_interval_s=0.0, settle_s=120.0),
+        sleep=clock.sleep,
+        monotonic=clock.monotonic,
+    )
+    assert reading.verdict() is EnumCheckVerdict.PASS
+
+
+@pytest.mark.unit
+def test_a_gateway_that_never_returns_is_still_not_measured_after_the_settle_window() -> (
+    None
+):
+    gateway = FakeGateway()
+    gateway.override = lambda _m, _p, _a, _b: ModelGatewayObservation(
+        status=None, error="URLError"
+    )
+    clock = FakeClock()
+    reading = run_gateway_check(
+        "C11",
+        gateway,
+        GatewayRunSettings(run_budget_s=5.0, poll_interval_s=0.0, settle_s=30.0),
+        sleep=clock.sleep,
+        monotonic=clock.monotonic,
+    )
+    assert reading.verdict() is EnumCheckVerdict.NOT_MEASURED
+    assert clock.now <= 40.0  # the wait is bounded by settle_s, not unbounded
+
+
 _CLOCK = FakeClock()
 
 

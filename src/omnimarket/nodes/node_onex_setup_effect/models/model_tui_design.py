@@ -24,6 +24,7 @@ EnumTuiAction = Literal[
     "model",
     "delegation",
     "dashboard",
+    "docker",
     "metering",
     "themes",
     "clear",
@@ -123,6 +124,29 @@ class ModelTuiTheme(BaseModel):
             panel=self.panel,
             ansi=False,
         )
+
+
+class ModelTuiBannerWord(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    text: str = Field(min_length=1)
+    gradient: str
+
+
+class ModelTuiTip(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    key: str
+    text: str
+
+
+class ModelTuiBanner(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    greeting: str = ""
+    words: tuple[ModelTuiBannerWord, ...] = Field(min_length=1)
+    tagline: str
+    tips: tuple[ModelTuiTip, ...]
 
 
 class ModelTuiWordmark(BaseModel):
@@ -373,6 +397,39 @@ class ModelTuiDashboard(BaseModel):
     note_stopped: str
     could_not: str
     could_not_read: str
+
+
+class ModelTuiDockerCause(BaseModel):
+    """One reason Start cannot run: the phrases a failed run's output holds
+    (matched without case) and the plain sentence the tab shows instead."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    match: tuple[str, ...] = Field(min_length=1)
+    say: str = Field(min_length=1)
+
+
+class ModelTuiDocker(BaseModel):
+    """/docker (OMN-26689): the self-hosted stack's tab. The onex command Start
+    runs and every sentence are data here; the screen holds none of them."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    title: str
+    start: tuple[str, ...] = Field(min_length=1)
+    #: The stack's per-service state read, and the stop command (OMN-26689).
+    status: tuple[str, ...] = Field(min_length=1)
+    stop: tuple[str, ...] = Field(min_length=1)
+    idle: str
+    started: str
+    stopped: str
+    failed: str
+    #: One service on the tab: ``{name}`` and ``{state}`` are filled in.
+    service: str
+    none_listed: str
+    #: Tried in order against a failed Start's output; the first match is shown
+    #: alone and the raw text never is.
+    causes: tuple[ModelTuiDockerCause, ...] = Field(min_length=1)
 
 
 class ModelTuiActivity(BaseModel):
@@ -659,6 +716,7 @@ class ModelTuiDesign(BaseModel):
     themes: dict[str, ModelTuiTheme] = Field(default_factory=dict)
     header: ModelTuiHeader
     welcome: ModelTuiWelcome
+    banner: ModelTuiBanner
     task_card: ModelTuiTaskCard
     footer: ModelTuiFooter
     doctor_page: ModelTuiDoctorPage
@@ -677,6 +735,7 @@ class ModelTuiDesign(BaseModel):
     model_table: ModelTuiModelTable
     delegation: ModelTuiDelegation
     dashboard: ModelTuiDashboard
+    docker: ModelTuiDocker
     activity: ModelTuiActivity
     spinner: ModelTuiSpinner = Field(default_factory=ModelTuiSpinner)
     tabs: tuple[ModelTuiTabSpec, ...] = Field(min_length=1)
