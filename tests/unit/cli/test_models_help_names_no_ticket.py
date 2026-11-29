@@ -14,6 +14,7 @@ Failure modes:
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -49,6 +50,10 @@ def helps() -> dict[str, str]:
         text=True,
         check=False,
         timeout=120,
+        # A module-scoped fixture runs before the function-scoped
+        # ``operator_command_surface`` switch, so it names the switch itself:
+        # omnibase_core#2362 hides the ``models`` group without it.
+        env={**os.environ, "ONEX_CLI_SHOW_ALL_COMMANDS": "1"},
     )
     assert shown.returncode == 0, shown.stderr[-2000:]
     return dict(json.loads(shown.stdout.strip().splitlines()[-1]))
