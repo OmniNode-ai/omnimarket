@@ -16,6 +16,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
+from omnimarket.nodes.node_workflow_gateway_effect.handlers import http_dependencies
 from omnimarket.nodes.node_workflow_gateway_effect.handlers.http_app import create_app
 from omnimarket.nodes.node_workflow_gateway_effect.handlers.http_dependencies import (
     OVERLAY_ID,
@@ -80,6 +81,18 @@ async def _status(app_root: Path | None, monkeypatch: pytest.MonkeyPatch) -> int
 async def test_settings_from_the_mount_configure_the_gateway(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # The build probes the key table; this test has no database, so the probe is answered by a
+    # resolver that finds no key (the request still reaches authentication and is refused there).
+    class _NoKey:
+        async def resolve(self, headers: Any) -> None:
+            return None
+
+    async def _build_without_database(**_: Any) -> _NoKey:
+        return _NoKey()
+
+    monkeypatch.setattr(
+        http_dependencies, "build_api_key_identity", _build_without_database
+    )
     folder = tmp_path / OVERLAY_ID
     folder.mkdir()
     (folder / "overlay.yaml").write_text(EXAMPLE.read_text(encoding="utf-8"))

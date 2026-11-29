@@ -82,6 +82,14 @@ from omnimarket.models.model_criteria_drift import (
 from omnimarket.models.model_criteria_pins import (
     ModelCriteriaPins,
 )
+from omnimarket.models.model_local_done_gate_receipt import (
+    ModelLocalDoneGateReceipt,
+)
+from omnimarket.models.model_local_done_gate_receipt_store import (
+    ProtocolLocalDoneGateReceiptSource,
+    default_receipt_source,
+    receipt_reads_verified,
+)
 from omnimarket.nodes.node_dod_verify.handlers.dod_evidence_local_source import (
     SCM_CACHE_DIR_ENV,
 )
@@ -544,7 +552,15 @@ _HERMETIC_ENV_FAILURE_MARKER = "HERMETIC_ENV_UNAVAILABLE:"
 # Anything else (``gh api ...``, ``grep``, ``./verify.sh``) is unaffected, so
 # the blast radius of this routing is exactly the commands that resolve a uv
 # project environment.
-_UV_INVOCATION_RE = re.compile(r"(?:^|[;&|(]\s*|\bthen\s+|\bdo\s+)uv\s", re.MULTILINE)
+# OMN-26725: ``uv`` may sit behind an ``env`` prefix (``env -u OMNI_HOME uv run``,
+# ``env NAME=value uv run``) or bare ``NAME=value`` assignments. Those commands
+# resolve the same project environment, and on the runtime, where every product
+# clone is mounted read-only, skipping the hermetic environment made uv try to
+# rebuild ``.venv`` inside the clone and fail the item.
+_UV_ENV_PREFIX = r"(?:env\s+(?:(?:-u\s+\S+|-\S+|\w+=\S*)\s+)*|(?:\w+=\S*\s+)+)?"
+_UV_INVOCATION_RE = re.compile(
+    r"(?:^|[;&|(]\s*|\bthen\s+|\bdo\s+)" + _UV_ENV_PREFIX + r"uv\s", re.MULTILINE
+)
 
 
 def _hermetic_sync_timeout_s() -> float:
@@ -729,6 +745,16 @@ _HERMETIC_NODE_ROOT_ENV = "DOD_VERIFY_HERMETIC_NODE_ROOT"
 _PNPM_INVOCATION_RE = re.compile(
     r"(?:^|[;&|(]\s*|\bthen\s+|\bdo\s+)pnpm\s", re.MULTILINE
 )
+
+# OMN-26725: a command check that runs ``onex lab-work`` gets the verifier's bus lane in
+# ``ONEX_LAB_WORK_BUS_LANE``; the lane is the one its SCM reads use (``ONEX_DOD_VERIFY_SCM_BUS_LANE``,
+# default ``dev``).
+_LAB_WORK_INVOCATION_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<![\w./-])onex\s+lab-work(?![\w-])"
+)
+LAB_WORK_BUS_LANE_ENV: Final[str] = "ONEX_LAB_WORK_BUS_LANE"
+_VERIFIER_BUS_LANE_ENV: Final[str] = "ONEX_DOD_VERIFY_SCM_BUS_LANE"
+_VERIFIER_DEFAULT_BUS_LANE: Final[str] = "dev"
 
 # OMN-20768: a command check that runs ``gh pr ...`` or ``gh api ...`` gets the
 # local ``gh`` shim first on its PATH (see ``local_gh_reads``).
@@ -2310,7 +2336,11 @@ class EvidenceCollector:
         *,
         must_fail_runner: ProtocolMustFailTreeRunner | None = None,
         ticket_reader: ProtocolDodTicketCriteriaReader | None = None,
+        local_done_gate_receipts: ProtocolLocalDoneGateReceiptSource | None = None,
     ) -> None:
+        # Receipts local Done gate runs published on the bus; None reads the
+        # store under the evidence home, built on first use.
+        self._local_done_gate_receipts = local_done_gate_receipts
         # OMN-20032 (GC.9): runs one changed test file against the code before
         # the PR. None means the local runner, built on first use from this
         # collector's own lock-exact environments.
@@ -2435,6 +2465,13 @@ class EvidenceCollector:
         self.acceptance_summary: ModelDodAcceptanceSummary | None = None
         # OMN-20696: subject of the contract loaded for the current verdict.
         self.contract_subject: ModelDodContractSubject | None = None
+        # OMN-26725: one (subject, results) pair per governing contract of a
+        # multi-contract ticket, results under their own unprefixed item ids.
+        # Empty for any other run: the aggregate subject of a multi-contract
+        # run is UNBOUND, so a receipt is built per contract from these.
+        self.contract_groups: list[
+            tuple[ModelDodContractSubject, list[ModelEvidenceCheckResult]]
+        ] = []
         # OMN-20945: why the last ``_load_yaml`` returned None (file, line, key
         # for a duplicate mapping key); read when reporting a contract that
         # failed to parse.
@@ -2599,42 +2636,14 @@ class EvidenceCollector:
                 ticket_id,
                 resolved.detail,
             )
-            return self._collect_merged_pr_repo_contracts(ticket_id, execution_audience)
+            return None
 
         governing = sorted(resolved, key=lambda engaged: engaged.pr.repo)
-        results = self._run_governing_contracts(
-            ticket_id,
-            execution_audience,
-            [
-                (
-                    engaged.pr.repo,
-                    engaged.pr.pr_number,
-                    engaged.pr.merge_commit_sha,
-                    dict(engaged.contract),
-                )
-                for engaged in governing
-            ],
-        )
-        self._durable_gate_inputs = ModelDurableEvidenceGateRunCommand(
-            ticket_id=ticket_id,
-            contract=dict(governing[0].contract),
-            merged_prs=self._repo_merged_prs,
-        )
-        return results
-
-    def _run_governing_contracts(
-        self,
-        ticket_id: str,
-        execution_audience: EnumDodVerifyExecutionAudience,
-        governing: list[tuple[str, int, str, dict[str, Any]]],
-    ) -> list[ModelEvidenceCheckResult]:
-        """Run the checks of each ``(repo, pr_number, commit, contract)`` entry.
-
-        One verdict per repository, kept apart by repository name when more than
-        one contract governs.
-        """
         multi = len(governing) > 1
         results: list[ModelEvidenceCheckResult] = []
+        groups: list[
+            tuple[ModelDodContractSubject, list[ModelEvidenceCheckResult]]
+        ] = []
         summaries: list[ModelDodAcceptanceSummary] = []
         subjects: list[ModelDodContractSubject] = []
         # OMN-20886: each contract's collection resets the criteria pins, so the
@@ -2642,25 +2651,28 @@ class EvidenceCollector:
         pin_parts: list[tuple[str, ModelCriteriaPins]] = []
         first_criteria_read: ModelTicketCriteriaRead | None = None
         any_delegated = False
-        for repo, pr_number, commit_sha, contract in governing:
+        for engaged in governing:
+            pr = engaged.pr
             logger.info(
-                "Resolved %s contract for %s from %s#%d at %s",
-                repo,
+                "Resolved %s contract for %s from %s#%d at merge %s",
+                pr.repo,
                 ticket_id,
-                repo,
-                pr_number,
-                commit_sha,
+                pr.repo,
+                pr.pr_number,
+                pr.merge_commit_sha,
             )
             item_results = self._collect_impl(
                 ticket_id,
                 None,
                 execution_audience,
                 loaded_contract=(
-                    dict(contract),
-                    _repo_contract_subject(repo, commit_sha, ticket_id),
+                    dict(engaged.contract),
+                    _repo_contract_subject(pr.repo, pr.merge_commit_sha, ticket_id),
                 ),
             )
-            name = repo.split("/", 1)[-1]
+            name = pr.repo.split("/", 1)[-1]
+            if self.contract_subject is not None:
+                groups.append((self.contract_subject, list(item_results)))
             if self._criteria_pins is not None:
                 pin_parts.append((name, self._criteria_pins))
                 if first_criteria_read is None:
@@ -2693,147 +2705,15 @@ class EvidenceCollector:
             self.acceptance_summary = _merge_acceptance_summaries(summaries)
             self._criteria_pins = merge_criteria_pins(pin_parts)
             self._criteria_read_before = first_criteria_read if pin_parts else None
+            self.contract_groups = groups
         elif subjects:
             self.contract_subject = subjects[0]
+        self._durable_gate_inputs = ModelDurableEvidenceGateRunCommand(
+            ticket_id=ticket_id,
+            contract=dict(governing[0].contract),
+            merged_prs=self._repo_merged_prs,
+        )
         return results
-
-    def _collect_merged_pr_repo_contracts(
-        self,
-        ticket_id: str,
-        execution_audience: EnumDodVerifyExecutionAudience,
-    ) -> list[ModelEvidenceCheckResult] | None:
-        """OMN-25366: the contract of the repository a ticket's merged PR landed in.
-
-        Reached only when :func:`resolve_repo_contracts` engaged nothing: no
-        repository's default branch carried a contract for the ticket, or the
-        deciding PR's head ran no ``repo-evidence / dod-verify`` check. That
-        resolution answers the Done gate's question (has the repository adopted
-        the repo-evidence path); this one answers the closeout's (what does the
-        ticket's contract say, wherever its merged PR lives).
-
-        Every merged PR naming the ticket in any product clone is listed. Per
-        repository, the newest PR's merge commit is read first, then the head of
-        the repository's default branch. A contract found runs through the node's
-        own checks, so the verdict stays the contract's; the durable gate is not
-        run on this path, because it never resolved the repository. When none is
-        found the result is CONTRACT_MISSING naming which of the two it is: no
-        merged PR, or a merged PR in a repository holding no contract for it.
-        """
-        listed = self._github_lookup(
-            ModelDodEvidenceGithubLookupCommand(
-                operation=EnumDodEvidenceGithubOperation.LIST_TICKET_MERGED_PRS,
-                ticket_id=ticket_id,
-            )
-        )
-        if not listed.resolved:
-            return [self._repo_contract_refusal(ticket_id, listed.detail or "")]
-        if not listed.merged_prs:
-            return [
-                self._contract_missing_result(
-                    ticket_id,
-                    f"no merged pull request names {ticket_id} in any product "
-                    "repository clone.",
-                )
-            ]
-        by_repo: dict[str, list[ModelTicketMergedPr]] = {}
-        for pr in listed.merged_prs:
-            by_repo.setdefault(pr.repo, []).append(pr)
-        found: list[tuple[str, int, str, dict[str, Any]]] = []
-        absent: list[str] = []
-        for repo in sorted(by_repo):
-            prs = sorted(by_repo[repo], key=lambda p: (p.merged_at, p.pr_number))
-            prs.reverse()
-            hit: tuple[str, int, str, dict[str, Any]] | None = None
-            for pr in prs:
-                read = self._read_repo_contract(repo, pr.merge_commit_sha, ticket_id)
-                if read.status is EnumRepoContractReadStatus.ABSENT:
-                    continue
-                if read.status is not EnumRepoContractReadStatus.FOUND or (
-                    read.contract is None
-                ):
-                    return [
-                        self._repo_contract_refusal(
-                            ticket_id,
-                            f"{repo}#{pr.pr_number} at merge {pr.merge_commit_sha}: "
-                            f"contract read is {read.status.value} "
-                            f"({read.error or 'no contract returned'}).",
-                        )
-                    ]
-                hit = (repo, pr.pr_number, pr.merge_commit_sha, dict(read.contract))
-                break
-            if hit is None:
-                head = self._github_lookup(
-                    ModelDodEvidenceGithubLookupCommand(
-                        operation=(
-                            EnumDodEvidenceGithubOperation.READ_REPO_DEFAULT_BRANCH_CONTRACT
-                        ),
-                        repo=repo,
-                        ticket_id=ticket_id,
-                    )
-                )
-                head_read = head.repo_contract
-                if (
-                    head_read is None
-                    or head_read.status is EnumRepoContractReadStatus.ERROR
-                ):
-                    detail = head_read.error if head_read else None
-                    return [
-                        self._repo_contract_refusal(
-                            ticket_id,
-                            f"{repo} default branch: "
-                            f"{detail or 'contract read returned nothing'}.",
-                        )
-                    ]
-                if (
-                    head_read.status is EnumRepoContractReadStatus.FOUND
-                    and head_read.contract
-                ):
-                    hit = (
-                        repo,
-                        prs[0].pr_number,
-                        head.read_commit_sha,
-                        dict(head_read.contract),
-                    )
-            if hit is None:
-                absent.append(
-                    f"{repo}#{prs[0].pr_number} merged at {prs[0].merge_commit_sha[:12]}"
-                )
-                continue
-            named = hit[3].get("ticket_id")
-            if named is not None and named != ticket_id:
-                return [
-                    self._repo_contract_refusal(
-                        ticket_id,
-                        f"{hit[0]}: contract names ticket_id {named!r}, not "
-                        f"{ticket_id}; correct the ticket binding.",
-                    )
-                ]
-            found.append(hit)
-        if not found:
-            return [
-                self._contract_missing_result(
-                    ticket_id,
-                    "merged pull request(s) name the ticket but their repository "
-                    f"holds no contracts/{ticket_id}.yaml at the merge commit or on "
-                    f"its default branch: {'; '.join(absent)}.",
-                )
-            ]
-        return self._run_governing_contracts(ticket_id, execution_audience, found)
-
-    @staticmethod
-    def _contract_missing_result(
-        ticket_id: str, reason: str
-    ) -> ModelEvidenceCheckResult:
-        return ModelEvidenceCheckResult(
-            evidence_id="contract",
-            description=f"No product-repository contract found for {ticket_id}",
-            status=EnumEvidenceCheckStatus.FAILED,
-            message=(
-                "CONTRACT_MISSING: no product repository carries "
-                f"contracts/{ticket_id}.yaml in a merged pull request for "
-                f"{ticket_id}; onex_change_control is not consulted. Reason: {reason}"
-            ),
-        )
 
     @staticmethod
     def _repo_contract_refusal(ticket_id: str, detail: str) -> ModelEvidenceCheckResult:
@@ -2886,6 +2766,7 @@ class EvidenceCollector:
         """
         self.acceptance_summary = None
         self.contract_subject = None
+        self.contract_groups = []
         self.contract_load_error = None
         self.criteria_check = None
         self._criteria_pins = None
@@ -3394,6 +3275,31 @@ class EvidenceCollector:
 
         return failures
 
+    def _local_done_gate_receipt_for(
+        self, ticket_id: str, item_id: str
+    ) -> ModelLocalDoneGateReceipt | None:
+        """The receipt that clears a skipped local_done_gate item, or None.
+
+        Cleared only by a receipt for this ticket, this item id and the contract
+        revision this run resolved, whose latest verdict reads VERIFIED.
+        """
+        subject = self.contract_subject
+        sha = subject.commit_sha if subject is not None else None
+        if sha is None:
+            return None
+        source = self._local_done_gate_receipts
+        if source is None:
+            source = default_receipt_source()
+            if source is None:
+                return None
+            self._local_done_gate_receipts = source
+        return receipt_reads_verified(
+            source.receipts_for(ticket_id),
+            ticket_id=ticket_id,
+            contract_sha=sha,
+            item_id=item_id,
+        )
+
     def _execute_item(
         self,
         item: Any,
@@ -3441,6 +3347,21 @@ class EvidenceCollector:
                     if isinstance(checks, list)
                     else EnumCheckProofClass.INDETERMINATE
                 )
+                receipt = self._local_done_gate_receipt_for(ticket_id, skipped_label)
+                if receipt is not None:
+                    return [
+                        ModelEvidenceCheckResult(
+                            evidence_id=skipped_label,
+                            description=str(item.get("description", skipped_label)),
+                            status=EnumEvidenceCheckStatus.VERIFIED,
+                            proof_class=proof_class,
+                            message=(
+                                "VERIFIED [local_done_gate receipt] -- local Done "
+                                f"gate run {receipt.run_id} on {receipt.host} read "
+                                f"this item verified at contract {receipt.contract_sha}."
+                            ),
+                        )
+                    ]
                 return [
                     ModelEvidenceCheckResult(
                         evidence_id=skipped_label,
@@ -6791,6 +6712,18 @@ class EvidenceCollector:
             run_env["UV_NO_SYNC"] = "1"
             run_env.pop("PYTHONPATH", None)
             run_env.pop("VIRTUAL_ENV", None)
+
+        # OMN-26725: an item that runs ``onex lab-work`` names no broker of its own, and the CLI
+        # refuses a kafka bus with no lane. The verifier hands the item its own bus lane, the one
+        # it already uses for its SCM reads; a lane the caller set stays, and so does a --bus-lane
+        # flag in the command (the flag beats the environment).
+        if _LAB_WORK_INVOCATION_RE.search(cmd_str) is not None:
+            if run_env is None:
+                run_env = dict(os.environ)
+            if not run_env.get(LAB_WORK_BUS_LANE_ENV):
+                run_env[LAB_WORK_BUS_LANE_ENV] = (
+                    os.environ.get(_VERIFIER_BUS_LANE_ENV) or _VERIFIER_DEFAULT_BUS_LANE
+                )
 
         # OMN-20768: a command that reads PR facts through ``gh`` runs against a
         # shim that answers the clone-held shapes locally (see local_gh_reads).
