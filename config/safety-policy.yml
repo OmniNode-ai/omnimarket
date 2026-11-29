@@ -14,3 +14,11 @@ security:
         Temporary one-week exception while the dependency range change that
         admits the patched release is made (OMN-25587).
       expires: '2026-11-25'
+    SFTY-20261030-22035:
+      reason: >-
+        websockets 15.0.1, affected <17.4. The only consumer is realtime 2.31.0
+        (via supabase, via omninode-memory), which requires websockets>=11,<16,
+        so the patched release cannot resolve from this repository's lock.
+        Temporary one-week exception until the sibling package admits it
+        (OMN-25912).
+      expires: '2026-12-06'
