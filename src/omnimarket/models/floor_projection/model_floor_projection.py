@@ -123,15 +123,22 @@ class ModelFloorProjectionPublishOverlay(_Frozen):
         return self
 
     def for_event(self) -> ModelFloorProjectionPublishOverlay:
-        """The overlay the event copy publishes with: the event broker when one is named, else this overlay."""
-        if not (self.event_bus_lane or self.event_kafka_bootstrap):
-            return self
-        return self.model_copy(
-            update={
-                "bus_lane": self.event_bus_lane,
-                "kafka_bootstrap": self.event_kafka_bootstrap,
-            }
-        )
+        """The overlay the event copy publishes with.
+
+        The event's broker is the one the overlay names for it; else the lane's broker when the overlay names a lane
+        (the runtime's projection writer subscribes on the lane, while a bootstrap serves the snapshot's reader);
+        else the overlay's own broker.
+        """
+        if self.event_bus_lane or self.event_kafka_bootstrap:
+            return self.model_copy(
+                update={
+                    "bus_lane": self.event_bus_lane,
+                    "kafka_bootstrap": self.event_kafka_bootstrap,
+                }
+            )
+        if self.bus == "kafka" and self.bus_lane and self.kafka_bootstrap:
+            return self.model_copy(update={"kafka_bootstrap": None})
+        return self
 
 
 class ModelFloorProjectionPublishRequest(_Frozen):

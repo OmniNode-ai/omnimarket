@@ -87,14 +87,36 @@ def test_event_goes_to_the_broker_the_overlay_names_for_it(
     assert event.kafka_bootstrap is None
 
 
-def test_event_follows_the_snapshot_broker_when_the_overlay_names_none(
+def test_event_goes_to_the_lane_broker_when_the_overlay_names_a_lane_and_a_bootstrap(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    """The deployed overlay names bus_lane dev and the floor's bootstrap; the writer reads the lane's broker."""
     seen = _run_main(monkeypatch, tmp_path, _overlay_text())
 
     event = seen[EVENT_TOPIC]
-    assert event.kafka_bootstrap == SNAPSHOT_BROKER
     assert event.bus_lane == "dev"
+    assert event.kafka_bootstrap is None
+    snapshot = seen[_contract(NODE)["runtime"]["topic"]]
+    assert snapshot.kafka_bootstrap == SNAPSHOT_BROKER
+
+
+def test_event_follows_the_bootstrap_when_the_overlay_names_no_lane(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen = _run_main(
+        monkeypatch,
+        tmp_path,
+        yaml.safe_dump(
+            {
+                "bus": "kafka",
+                "kafka_bootstrap": SNAPSHOT_BROKER,
+                "projection_id": "integration",
+            }
+        ),
+    )
+
+    event = seen[EVENT_TOPIC]
+    assert event.kafka_bootstrap == SNAPSHOT_BROKER
 
 
 def test_an_event_broker_needs_a_kafka_bus() -> None:

@@ -79,8 +79,24 @@ dod_evidence:
   - id: dod-omn25103-ac4-event-broker
     description: >-
       The pass event goes to the broker the publisher overlay names for it (event_bus_lane, event_kafka_bootstrap),
-      and follows the snapshot's broker when the overlay names none. On dev the pass topic held no record because
+      and follows the lane's broker (else the bootstrap) when the overlay names none. On dev the pass topic held no record because
       the overlay sent both topics to the floor's snapshot broker; the first case of the new file fails at the merge base.
+    source: manual
+    binds_ac:
+      - AC4
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run --frozen pytest
+          tests/nodes/node_integration_reading_publish_effect/test_integration_pass_event_broker_omn25103.py
+          -q -n 0 -p no:randomly --no-cov
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: dod-omn25103-ac4-event-lane-default
+    description: >-
+      A publisher overlay that names bus_lane dev and the floor's bootstrap (the deployed one, which carries no event
+      broker key) sends the pass event to the lane's broker, where the runtime's projection writer subscribes, while
+      the snapshot keeps the bootstrap. On dev the pass topic stayed at offset 0 after a pass published at the
+      branch head with that overlay; the lane-broker case of the broker test file fails at the previous head.
     source: manual
     binds_ac:
       - AC4
