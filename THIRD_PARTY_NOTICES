@@ -1,11 +1,15 @@
 Third-party notices
 ============
 
-Design references (no code copied)
-----------------------------------
+Copied code
+-----------
 
-The spinner frames and their plain-text fallback follow the common braille
-sequence and the ASCII fallback idea seen in opencode (MIT), aider (Apache-2.0)
-and Kimi CLI (Apache-2.0). Only the frame characters are used; no source code
-was taken from those projects. This section is a reference list and carries no
-copied-code entry.
+File: src/omnimarket/nodes/node_onex_setup_effect/tui_design.yaml
+Source: opencode
+Licence: MIT
+Commit: 4427df587f3c636002b66dba467a338fe948c828
+
+The spinner frames (◐ ◓ ◑ ◒) and their ASCII fallback (|/-\) follow the
+common sequence seen in opencode (MIT), aider (Apache-2.0) and Kimi CLI
+(Apache-2.0).  The frame characters and fallback idea are used; the MIT licence
+header is kept in the YAML file next to the frames.

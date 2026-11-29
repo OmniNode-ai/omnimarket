@@ -8,14 +8,20 @@ The copied-file marker is a comment line matching::
 
     # Copied from: <project> (<licence>) at <commit-sha>
 
-The test scans every ``.py`` file under the node's source directory for that
-marker.  For each file that carries one, the THIRD_PARTY_NOTICES file at the
-repo root must contain a matching entry with the file's path, source project,
-a licence that is MIT, Apache-2.0 or BSD-*, and a commit hash.
+The test scans every text file under ``src/`` for that marker.
 
-Failure modes:
-  AC13-F1  a file has a copied-file marker but no matching notice entry.
-  AC13-F2  a notice entry names a licence that is not MIT, Apache-2.0 or BSD.
+Checks (both directions):
+  AC13-M1  every file with a marker has a matching THIRD_PARTY_NOTICES entry
+           with valid licence, source and commit.
+  AC13-M2  the licence in the marker matches the licence in the entry.
+  AC13-M3  the file keeps the upstream licence header (the word ``License``
+           or ``Licence`` appears in a comment within 20 lines of the marker).
+  AC13-E1  every THIRD_PARTY_NOTICES ``File:`` entry names a file that exists
+           and carries a matching marker and licence header.
+  AC13-PC  positive control — at least one marker and one entry exist, so the
+           test never passes vacuously.
+
+Allowed licences: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, 0BSD, BSD.
 """
 
 from __future__ import annotations
@@ -27,31 +33,81 @@ import pytest
 
 pytestmark = pytest.mark.unit
 
-_NODE_PKG = (
-    Path(__file__).resolve().parents[4]
-    / "src"
-    / "omnimarket"
-    / "nodes"
-    / "node_onex_setup_effect"
-)
 _REPO_ROOT = Path(__file__).resolve().parents[4]
+_SRC_ROOT = _REPO_ROOT / "src"
 _NOTICES_PATH = _REPO_ROOT / "THIRD_PARTY_NOTICES"
-_MARKER_RE = re.compile(r"#\s*Copied from:\s*(.+)")
-_ALLOWED_LICENCES = {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause"}
+_MARKER_RE = re.compile(r"#\s*Copied from:\s*(\S+)\s*\(([^)]+)\)\s*at\s*(\S+)")
+_LICENCE_RE = re.compile(r"(?:License|Licence)", re.IGNORECASE)
+_ALLOWED_LICENCES = {
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "0BSD",
+    "BSD",
+}
+
+_TEXT_EXTENSIONS = frozenset(
+    {
+        ".py",
+        ".yaml",
+        ".yml",
+        ".toml",
+        ".cfg",
+        ".ini",
+        ".json",
+        ".txt",
+        ".md",
+        ".rst",
+        ".sh",
+        ".bash",
+        ".css",
+        ".js",
+        ".ts",
+        ".html",
+        ".xml",
+        ".sql",
+        ".graphql",
+    }
+)
 
 
-def _find_markers(root: Path) -> dict[Path, list[str]]:
-    """Return {file: [marker_lines]} for every .py file under *root*."""
-    found: dict[Path, list[str]] = {}
-    for py in sorted(root.rglob("*.py")):
-        markers = []
-        for line in py.read_text(errors="replace").splitlines():
+def _text_files(root: Path) -> list[Path]:
+    """Return every text file under *root* by extension."""
+    return sorted(
+        p for ext in _TEXT_EXTENSIONS for p in root.rglob(f"*{ext}") if p.is_file()
+    )
+
+
+def _find_markers(root: Path) -> dict[Path, list[tuple[int, str, str, str]]]:
+    """Return {file: [(lineno, project, licence, commit)]} for text files."""
+    found: dict[Path, list[tuple[int, str, str, str]]] = {}
+    for filepath in _text_files(root):
+        try:
+            lines = filepath.read_text(errors="replace").splitlines()
+        except (OSError, UnicodeDecodeError):
+            continue
+        markers: list[tuple[int, str, str, str]] = []
+        for i, line in enumerate(lines, 1):
             m = _MARKER_RE.search(line)
             if m:
-                markers.append(m.group(1).strip())
+                markers.append(
+                    (i, m.group(1).strip(), m.group(2).strip(), m.group(3).strip())
+                )
         if markers:
-            found[py] = markers
+            found[filepath] = markers
     return found
+
+
+def _has_licence_header(filepath: Path, marker_lineno: int) -> bool:
+    """Check the licence header appears within 20 lines after the marker."""
+    try:
+        lines = filepath.read_text(errors="replace").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return False
+    start = marker_lineno  # 1-indexed; check lines after the marker
+    end = min(marker_lineno + 20, len(lines))
+    return any(_LICENCE_RE.search(line) for line in lines[start:end])
 
 
 def _parse_notices(path: Path) -> list[dict[str, str]]:
@@ -85,39 +141,86 @@ def _parse_notices(path: Path) -> list[dict[str, str]]:
     return entries
 
 
-def _notices_for_file(
-    entries: list[dict[str, str]], rel_path: str
-) -> list[dict[str, str]]:
-    return [e for e in entries if e.get("file") == rel_path]
-
-
 def test_third_party_notices() -> None:
-    """AC13: every copied-file marker has a valid THIRD_PARTY_NOTICES entry."""
-    markers = _find_markers(_NODE_PKG)
-    if not markers:
-        return
-
+    """AC13: every copied-file marker has a valid THIRD_PARTY_NOTICES entry,
+    every entry points to a real file with a marker and licence header, and
+    the codebase has at least one of each (positive control)."""
+    markers = _find_markers(_SRC_ROOT)
     entries = _parse_notices(_NOTICES_PATH)
+    entries_by_file: dict[str, list[dict[str, str]]] = {}
+    for e in entries:
+        entries_by_file.setdefault(e.get("file", ""), []).append(e)
+
     problems: list[str] = []
 
-    for filepath, _marker_lines in markers.items():
+    # --- Positive control (AC13-PC) ---
+    if not markers and not entries:
+        problems.append(
+            "AC13-PC: no copied-file markers in src/ and no File: entries in "
+            "THIRD_PARTY_NOTICES; the codebase has copied spinner frames from "
+            "opencode that must be tracked"
+        )
+
+    # --- Direction 1: marker → entry (AC13-M1, M2, M3) ---
+    for filepath, file_markers in markers.items():
         rel = str(filepath.relative_to(_REPO_ROOT))
-        matching = _notices_for_file(entries, rel)
+        matching = entries_by_file.get(rel, [])
         if not matching:
             problems.append(
-                f"AC13-F1: {rel} has a copied-file marker but no entry in THIRD_PARTY_NOTICES"
+                f"AC13-M1: {rel} has a copied-file marker but no entry in "
+                f"THIRD_PARTY_NOTICES"
             )
             continue
-        for entry in matching:
-            licence = entry.get("licence", "")
-            if licence not in _ALLOWED_LICENCES:
+        for lineno, _project, marker_licence, _commit in file_markers:
+            for entry in matching:
+                entry_licence = entry.get("licence", "")
+                if entry_licence not in _ALLOWED_LICENCES:
+                    problems.append(
+                        f"AC13-M1: {rel} notice has licence {entry_licence!r}, "
+                        f"not one of {sorted(_ALLOWED_LICENCES)}"
+                    )
+                if marker_licence not in _ALLOWED_LICENCES:
+                    problems.append(
+                        f"AC13-M2: {rel}:{lineno} marker names licence "
+                        f"{marker_licence!r}, not one of {sorted(_ALLOWED_LICENCES)}"
+                    )
+                if marker_licence != entry_licence:
+                    problems.append(
+                        f"AC13-M2: {rel}:{lineno} marker says {marker_licence!r} "
+                        f"but the notice says {entry_licence!r}"
+                    )
+                if not entry.get("source"):
+                    problems.append(f"AC13-M1: {rel} notice is missing Source")
+                if not entry.get("commit"):
+                    problems.append(f"AC13-M1: {rel} notice is missing Commit")
+            if not _has_licence_header(filepath, lineno):
                 problems.append(
-                    f"AC13-F2: {rel} notice has licence {licence!r}, "
-                    f"not one of {sorted(_ALLOWED_LICENCES)}"
+                    f"AC13-M3: {rel}:{lineno} has a copied-file marker but no "
+                    f"licence header within 20 lines after it"
                 )
-            if not entry.get("source"):
-                problems.append(f"AC13-F1: {rel} notice is missing Source")
-            if not entry.get("commit"):
-                problems.append(f"AC13-F1: {rel} notice is missing Commit")
+
+    # --- Direction 2: entry → file (AC13-E1) ---
+    for entry in entries:
+        rel = entry.get("file", "")
+        filepath = _REPO_ROOT / rel
+        if not filepath.is_file():
+            problems.append(
+                f"AC13-E1: THIRD_PARTY_NOTICES lists {rel!r} but the file "
+                f"does not exist"
+            )
+            continue
+        file_markers = markers.get(filepath, [])
+        if not file_markers:
+            problems.append(
+                f"AC13-E1: THIRD_PARTY_NOTICES lists {rel!r} but it has no "
+                f"copied-file marker"
+            )
+            continue
+        marker_lineno = file_markers[0][0]
+        if not _has_licence_header(filepath, marker_lineno):
+            problems.append(
+                f"AC13-E1: THIRD_PARTY_NOTICES lists {rel!r} but the file has "
+                f"no licence header near its marker"
+            )
 
     assert not problems, "\n".join(problems)
