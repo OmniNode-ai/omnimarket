@@ -33,6 +33,7 @@ from omnimarket.models.model_omnidash_host import (
     ModelOmnidashHostOverlay,
     ModelOmnidashHostRow,
     ModelOmnidashHostSchedule,
+    service_unit_of,
 )
 from omnimarket.models.overlay_keys import ModelLabHostsTable
 
@@ -142,21 +143,41 @@ def render_units(
     updater_timeout = (
         schedule.build_timeout_seconds * 2 + schedule.health_timeout_seconds
     )
-    service = (
-        "# Rendered by the omnidash host node (install); the node overlay owns every value.\n"
-        "[Unit]\nDescription=OmniDash from the omnidash repository's own dev script, newest-branch build\n"
-        f"ConditionPathExists={root}/{schedule.current_link}\n"
-        "\n[Service]\nType=simple\n"
-        f"WorkingDirectory={root}/{schedule.current_link}\n"
-        + _env("HOME", str(home))
-        + _env("PATH", path)
-        + _env("__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS", hostname)
-        + f"ExecStart={bin_dir}/npm run dev -- --host {_safe(row.bind_address, 'bind_address')} "
-        f"--port {row.port} --strictPort\n"
-        "Restart=on-failure\nRestartSec=10\n"
-        f"SyslogIdentifier={schedule.service_unit}\n"
-        "\n[Install]\nWantedBy=default.target\n"
-    )
+    if row.mode == "serve":
+        service = (
+            "# Rendered by the omnidash host node (install); the node overlay owns every value.\n"
+            "[Unit]\nDescription=OmniDash server entry from a pinned ref\n"
+            f"ConditionPathExists={root}/{schedule.current_link}\n"
+            "\n[Service]\nType=simple\n"
+            f"WorkingDirectory={root}/{schedule.current_link}\n"
+            + _env("HOME", str(home))
+            + _env("PATH", path)
+            + _env("PORT", str(row.port))
+            + "".join(
+                f"EnvironmentFile={_safe(file, 'env file')}\n" for file in row.env_files
+            )
+            + f"ExecStart={root}/{schedule.current_link}/{_safe(schedule.serve_runner, 'serve_runner')} "
+            f"{_safe(schedule.serve_entry, 'serve_entry')}\n"
+            "Restart=on-failure\nRestartSec=10\n"
+            f"SyslogIdentifier={service_unit_of(row, schedule)}\n"
+            "\n[Install]\nWantedBy=default.target\n"
+        )
+    else:
+        service = (
+            "# Rendered by the omnidash host node (install); the node overlay owns every value.\n"
+            "[Unit]\nDescription=OmniDash from the omnidash repository's own dev script, newest-branch build\n"
+            f"ConditionPathExists={root}/{schedule.current_link}\n"
+            "\n[Service]\nType=simple\n"
+            f"WorkingDirectory={root}/{schedule.current_link}\n"
+            + _env("HOME", str(home))
+            + _env("PATH", path)
+            + _env("__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS", hostname)
+            + f"ExecStart={bin_dir}/npm run dev -- --host {_safe(row.bind_address, 'bind_address')} "
+            f"--port {row.port} --strictPort\n"
+            "Restart=on-failure\nRestartSec=10\n"
+            f"SyslogIdentifier={service_unit_of(row, schedule)}\n"
+            "\n[Install]\nWantedBy=default.target\n"
+        )
     updater_env = [
         _env("HOME", str(home)),
         _env("PATH", path),
@@ -304,7 +325,7 @@ class OmnidashHostInstaller:
         Path(row.status_path).parent.mkdir(parents=True, exist_ok=True)
         self.unit_dir.mkdir(parents=True, exist_ok=True)
         units = (
-            (f"{self.schedule.service_unit}.service", service),
+            (f"{service_unit_of(row, self.schedule)}.service", service),
             (f"{self.schedule.updater_unit}.service", updater),
             (f"{self.schedule.updater_unit}.timer", timer),
         )
@@ -328,7 +349,7 @@ class OmnidashHostInstaller:
                     changed=True,
                 )
         for unit, command in (
-            (f"{self.schedule.service_unit}.service", ["enable"]),
+            (f"{service_unit_of(row, self.schedule)}.service", ["enable"]),
             (f"{self.schedule.updater_unit}.timer", ["enable", "--now"]),
         ):
             enabled = self.run(["systemctl", "--user", "is-enabled", unit])

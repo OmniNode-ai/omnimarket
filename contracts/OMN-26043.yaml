@@ -348,3 +348,21 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_c13_c14_customer_machine_collector.py -q --no-cov -n 0 -p no:randomly -k "counter or answer"
     cwd: .
+- id: dod-omn26043-dead-key-skipped
+  description: A delegation rung whose key cannot be resolved is skipped (operator rulings 2026-11-28T21:48:49Z and 2026-11-28T21:54:27Z). Within a tenant pool a key with no resolvable secret falls over to the next live key of the same provider; a house or platform rung whose secret is unresolved climbs to the next rung and the attempt row records the failed call as a climb; a customer's own-key route with no resolvable key still fails closed. The tests fail on the base, where the pool hash picked the dead key and the run ended failed with Failed to resolve secret.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_omn26043_unresolvable_pool_key_skipped.py tests/unit/delegation/test_omn26043_dead_key_rung_skipped.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-house-dead-pool-rung-skipped
+  description: The house tenant (slug omninode, registry UUID 820272f9-4aaf-5add-a2df-0af942852ab2) whose anthropic key pool holds only revoked or host-bound keys drops that overlay rung with no per-request 'has no live key' warning, so the platform default chain answers (operator rulings 2026-11-28T21:54:27Z and 2026-11-29T00:24:56Z); a customer's own-key pool with no usable key still fails closed. The house tests fail on the base, where the resolver kept the route with no key and logged a warning on every request.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/routing/test_omn20992_key_pool_selection.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
