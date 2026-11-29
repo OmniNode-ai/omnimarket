@@ -1980,6 +1980,10 @@ omninode-memory = { git = "https://github.com/OmniNode-ai/omnimemory.git", tag =
 # current resolvable ranges (core>=0.46.7, spi>=0.23.0) — same override
 # function, no foreign URLs.
 override-dependencies = [
+    # websockets 15.0.1 carries SFTY-20261030-22035 (affected <17.4); realtime
+    # (via supabase via omninode-memory) caps it below 16, so the override is what
+    # lifts the resolve.
+    "websockets>=17.4",
     # OMN-14280 / OMN-15539: the tenant_id inference-wire feature and the
     # delegation wire contracts both need core 0.46.8, now published on PyPI.
     # OMN-16858: floor raised 0.46.8 -> 0.46.13 in lockstep with the
