@@ -809,7 +809,6 @@ class _TabbedScreen(ModalScreen[_ResultT]):
         async def go() -> None:
             outcome: Text | str | None = None
             action_completed = False
-            reread_deferred = False
             try:
                 outcome = await action(app)
                 action_completed = True
@@ -823,7 +822,6 @@ class _TabbedScreen(ModalScreen[_ResultT]):
                 if action_completed:
                     if outcome is not None:
                         self._note(outcome)
-                    reread_deferred = True
 
                     async def _finish_reread() -> None:
                         try:
@@ -831,8 +829,6 @@ class _TabbedScreen(ModalScreen[_ResultT]):
                             self._show_selection()
                         except Exception:
                             pass
-                        finally:
-                            self._busy = False
 
                     self.run_worker(
                         _finish_reread(),
@@ -849,8 +845,7 @@ class _TabbedScreen(ModalScreen[_ResultT]):
                     raise
             finally:
                 self._stop_spin()
-                if not reread_deferred:
-                    self._busy = False
+                self._busy = False
 
         self.run_worker(go(), exclusive=True, group="tab-action")
 
@@ -2253,14 +2248,15 @@ class OnexTui(App[int]):
             raise
         finally:
             self._active_task = None
-            self._task_verb = None
-            if self._ticker is not None:
-                self._ticker.stop()
-            if self._spinner is not None:
-                self._spinner.stop()
-                self._spinner = None
-            self._main().query_one("#activity", Static).display = False
-            self._fit_log()
+            if self._active_command is None:
+                self._task_verb = None
+                if self._ticker is not None:
+                    self._ticker.stop()
+                if self._spinner is not None:
+                    self._spinner.stop()
+                    self._spinner = None
+                self._main().query_one("#activity", Static).display = False
+                self._fit_log()
             self._render_status()
 
     def _fit_log(self) -> None:
@@ -2430,20 +2426,40 @@ class OnexTui(App[int]):
     def _start_command(self, entry: ModelTuiCommand, argv: tuple[str, ...]) -> None:
         """Run a command with the live line naming it, so a wait is never silent
         and Esc cancels it (OMN-26611). Commands run even during a task (N2)."""
+        if self._active_command is not None:
+            self._write(Text(_say("command_running"), style=_style("warning")))
+            return
         if self._active_task is not None:
-            if self._active_command is not None:
-                self._write(Text(_say("command_running"), style=_style("warning")))
-                return
             saved_verb = self._task_verb
             self._task_verb = _say("step_run", command=shlex.join(argv))
+            cmd_started = time.monotonic()
 
             async def _command_then_restore() -> None:
                 try:
                     await self._run(entry, argv)
+                except asyncio.CancelledError:
+                    seconds = int(time.monotonic() - cmd_started)
+                    self._write(
+                        Text(
+                            _say("task_cancelled", seconds=seconds),
+                            style=_style("muted"),
+                        )
+                    )
+                    raise
                 finally:
                     self._active_command = None
                     if self._active_task is not None:
                         self._task_verb = saved_verb
+                    else:
+                        self._task_verb = None
+                        if self._ticker is not None:
+                            self._ticker.stop()
+                        if self._spinner is not None:
+                            self._spinner.stop()
+                            self._spinner = None
+                        self._main().query_one("#activity", Static).display = False
+                        self._fit_log()
+                        self._render_status()
 
             self._active_command = self.run_worker(
                 _command_then_restore(),

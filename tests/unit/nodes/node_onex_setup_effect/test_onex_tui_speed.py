@@ -677,3 +677,149 @@ async def test_m3_esc_during_reread_runs_subclass_show_selection() -> None:
             "_show_selection() never ran after Esc during the reread; "
             "every subclass override is skipped (M3)"
         )
+
+
+# P1: Esc during the post-action reread must not lock the tab ----------------
+
+
+async def test_p1_esc_during_reread_does_not_lock_the_tab() -> None:
+    """P1 / Y1: Esc during the post-action reread must not keep the tab busy.
+    The deferred reread runs without holding _busy, so a further Esc closes
+    the tab.  Fails on 55ce3d9a: _busy stays True while _finish_reread hangs,
+    and the second Esc cancels the already-finished tab-action group."""
+    runner = _Slow(lambda _: False)
+    app = OnexTui(root=_root, runner=runner, load_status=_status)
+    async with app.run_test(size=(140, 45)) as pilot:
+        await _type(pilot, "/dashboard")
+        await pilot.press("enter")
+        await pilot.pause(0.3)
+        assert isinstance(app.screen, DashboardScreen)
+        screen = app.screen
+
+        async def hung_load(*args: Any, **kwargs: Any) -> Any:
+            await asyncio.sleep(300)
+
+        app.load_selection = hung_load  # type: ignore[assignment]
+        await pilot.press("s")
+        await pilot.pause(0.2)
+        await pilot.press("escape")
+        await pilot.pause(0.2)
+        assert not screen._busy, "tab is locked during the deferred reread (P1)"
+        await pilot.press("escape")
+        await pilot.pause(0.2)
+        assert not isinstance(app.screen, DashboardScreen), (
+            "Esc did not close the tab after the deferred reread (P1)"
+        )
+
+
+# P2: Esc on a palette command under a task writes a cancelled note ----------
+
+
+async def test_p2_esc_on_command_under_task_writes_cancelled_note() -> None:
+    """P2 / X1: Esc on a palette command started under a delegated task must
+    write 'cancelled after Ns', as the task path does.  Fails on 55ce3d9a:
+    _command_then_restore has no CancelledError branch, so the output ends at
+    '$ onex doctor' with no cancelled line."""
+    runner = _Slow(
+        lambda _argv: True,
+        seconds=30,
+        by_command={("delegate",): '{"result":{"response":"ok"}}'},
+    )
+    writes: list[str] = []
+    app = OnexTui(root=_root, runner=runner, load_status=_status)
+    async with app.run_test(size=(140, 45)) as pilot:
+        real_write = app._write
+
+        def spy_write(text: object) -> object:
+            writes.append(str(text))
+            return real_write(text)
+
+        app._write = spy_write  # type: ignore[assignment]
+        await _type(pilot, "hello")
+        await pilot.press("enter")
+        await pilot.pause(0.1)
+        await _type(pilot, "/doctor")
+        await pilot.press("enter")
+        took = await _wait_for(pilot, lambda: ("doctor",) in runner.calls, 1.0)
+        assert took is not None, "/doctor did not start"
+        await pilot.press("escape")
+        await pilot.pause(0.3)
+        assert ("doctor",) in runner.cancelled, "Esc did not cancel the command"
+        assert any("cancelled" in w for w in writes), (
+            f"no 'cancelled' note after Esc on a command under a task (P2); "
+            f"writes: {writes}"
+        )
+
+
+# P3: command survives delegate end ------------------------------------------
+
+
+async def test_p3_command_survives_delegate_end() -> None:
+    """P3 / Y2: once the delegate ends while a command still runs, the live
+    line must stay visible, a second command must be refused, and Esc must
+    cancel the running command.  Fails on 55ce3d9a: _guarded's finally hides
+    the live line when _active_task ends, regardless of _active_command."""
+    calls: list[tuple[str, ...]] = []
+    cancelled: list[tuple[str, ...]] = []
+    doctor_started = asyncio.Event()
+
+    class _ShortDelegate:
+        """Delegate waits for doctor to start, then finishes; doctor hangs."""
+
+        async def capture(
+            self, argv: tuple[str, ...], stdin: str | None = None
+        ) -> tuple[int, str, str]:
+            calls.append(argv)
+            if argv[:1] == ("delegate",):
+                try:
+                    await doctor_started.wait()
+                    await asyncio.sleep(0.3)
+                except asyncio.CancelledError:
+                    cancelled.append(argv)
+                    raise
+                return 0, '{"result":{"response":"ok"}}', ""
+            return 0, "", ""
+
+        async def stream(
+            self,
+            argv: tuple[str, ...],
+            emit: Callable[[str], None],
+            stdin: str | None = None,
+        ) -> int:
+            calls.append(argv)
+            doctor_started.set()
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                cancelled.append(argv)
+                raise
+            return 0
+
+        def in_terminal(self, argv: tuple[str, ...]) -> int:
+            return 0
+
+    runner = _ShortDelegate()
+    app = OnexTui(root=_root, runner=runner, load_status=_status)
+    async with app.run_test(size=(140, 45)) as pilot:
+        await _type(pilot, "hello")
+        await pilot.press("enter")
+        await pilot.pause(0.1)
+        await _type(pilot, "/doctor")
+        await pilot.press("enter")
+        took = await _wait_for(pilot, lambda: ("doctor",) in calls, 1.0)
+        assert took is not None, "/doctor did not start"
+        await _wait_for(pilot, lambda: app._active_task is None, 3.0)
+        assert app._active_task is None, "delegate did not finish"
+        assert _live_line(app) != "", (
+            "live line disappeared while command is still running (P3)"
+        )
+        calls.clear()
+        await _type(pilot, "/doctor")
+        await pilot.press("enter")
+        await pilot.pause(0.1)
+        assert ("doctor",) not in calls, (
+            "a second command was accepted after delegate ended (P3)"
+        )
+        await pilot.press("escape")
+        await pilot.pause(0.3)
+        assert ("doctor",) in cancelled, "Esc did not cancel the running command (P3)"
