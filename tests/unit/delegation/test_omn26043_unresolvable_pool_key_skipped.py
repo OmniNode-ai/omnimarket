@@ -272,3 +272,31 @@ def test_an_unreadable_store_keeps_the_key(monkeypatch: pytest.MonkeyPatch) -> N
         )
         is True
     )
+
+
+def test_the_skip_log_names_counts_never_a_key_reference(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The skip warning carries no pool key reference (CodeQL clear-text-logging)."""
+    refs = sorted([STALE, LIVE_A, LIVE_B])
+    selector = _selector_landing_on(refs, STALE)
+    with caplog.at_level("WARNING"):
+        chosen = _pick(refs, {LIVE_A, LIVE_B}, selector)
+    assert chosen in {LIVE_A, LIVE_B}
+    assert caplog.records, "the skip must still be logged"
+    text = "\n".join(r.getMessage() for r in caplog.records)
+    for ref in refs:
+        assert ref not in text
+    assert "skipped 1 key" in text
+
+
+def test_the_no_resolvable_key_log_carries_no_key_reference(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    refs = sorted([STALE, LIVE_A])
+    with caplog.at_level("WARNING"):
+        assert _pick(refs, set(), "any-selector") is None
+    text = "\n".join(r.getMessage() for r in caplog.records)
+    assert "no key with a resolvable" in text
+    for ref in refs:
+        assert ref not in text

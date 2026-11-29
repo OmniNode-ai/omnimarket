@@ -183,12 +183,10 @@ def _select_pool_secret_ref(
             if offset:
                 logger.warning(
                     "tenant key pool skipped %d key(s) with no resolvable "
-                    "secret: tenant_id=%s provider=%s skipped_first=%s chosen=%s",
+                    "secret: tenant_id=%s provider=%s",
                     offset,
                     tenant_id,
                     provider,
-                    live[start],
-                    ref,
                 )
             return ref
     logger.warning(
