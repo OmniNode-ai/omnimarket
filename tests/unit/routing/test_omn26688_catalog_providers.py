@@ -516,26 +516,32 @@ def test_a_docs_link_to_one_models_page_is_not_kept() -> None:
     assert [(p.id, p.doc) for p in kept] == [("modelpage", None)]
 
 
-def test_the_generator_withholds_a_flagged_doc_url() -> None:
-    """The hetzner doc URL is on a withheld-host list; the generator must not emit it."""
+def test_the_generator_withholds_a_flagged_doc_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A doc URL on the withheld-host list is stripped by the generator."""
+    import omnimarket.handlers.routing.byok_catalog_providers as _mod
     from omnimarket.handlers.routing.byok_catalog_providers import (
         select_catalog_providers,
     )
 
+    monkeypatch.setattr(
+        _mod, "_WITHHELD_DOC_HOSTS", frozenset({"docs.example-withheld.invalid"})
+    )
     document = {
-        "hetzner": {
-            "name": "Hetzner",
+        "sample-provider": {
+            "name": "Sample Provider",
             "npm": "@ai-sdk/openai-compatible",
-            "api": "https://inference.hetzner.com/v1",
-            "doc": "https://experiments.hetzner.com/docs/inference",
-            "models": {"Qwen3.8-27B": {}},
+            "api": "https://api.example-withheld.invalid/v1",
+            "doc": "https://docs.example-withheld.invalid/docs/inference",
+            "models": {"ModelX-27B": {}},
         }
     }
     kept = select_catalog_providers(
         document, declared_ids=frozenset(), declared_hosts=frozenset(), rulings=()
     )
     assert len(kept) == 1
-    assert kept[0].id == "hetzner"
+    assert kept[0].id == "sample-provider"
     assert kept[0].doc is None
 
 

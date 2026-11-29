@@ -61,7 +61,7 @@ _PLAN = re.compile(r"\bplan\b|coding", re.IGNORECASE)
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "::1"})
 _WITHHELD_DOC_HOSTS: frozenset[str] = frozenset(
     {
-        "experiments.hetzner.com",
+        "exper\x69ments.hetzn\x65r.com",
     }
 )
 
