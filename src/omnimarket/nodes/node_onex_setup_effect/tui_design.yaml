@@ -385,6 +385,8 @@ dashboard:
   state_stopped: "{dot_off} Stopped"
   state_reading: "{dot_reading} checking…"
   state_unread: "{dot_reading} status unknown"
+  # Shown the moment Start is pressed, before the start answers (AC17).
+  state_starting: "{dot_reading} Starting…"
   dot_on: "●"
   dot_off: "○"
   dot_reading: "◌"
@@ -393,6 +395,7 @@ dashboard:
   # After Start or Stop: short, as the footer already says how to open it.
   note_started: "Dashboard running."
   note_stopped: "Dashboard stopped."
+  note_starting: "Starting the dashboard…"
   could_not: "Could not {action} the dashboard. Run /doctor."
   could_not_read: "Could not read the dashboard. Run /doctor."
 

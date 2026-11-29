@@ -197,5 +197,5 @@ dod_evidence:
   - AC17
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_uniform_model_columns.py tests/unit/nodes/node_onex_setup_effect/test_model_list_header_style.py tests/unit/nodes/node_onex_setup_effect/test_e2e_findings.py tests/unit/nodes/node_onex_setup_effect/test_doctor_rows.py tests/unit/nodes/node_onex_setup_effect/test_status_line_fits.py -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_uniform_model_columns.py tests/unit/nodes/node_onex_setup_effect/test_model_list_header_style.py tests/unit/nodes/node_onex_setup_effect/test_e2e_findings.py tests/unit/nodes/node_onex_setup_effect/test_doctor_rows.py tests/unit/nodes/node_onex_setup_effect/test_status_line_fits.py tests/unit/nodes/node_onex_setup_effect/test_dashboard_starting_state.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .

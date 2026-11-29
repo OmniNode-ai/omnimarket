@@ -2959,6 +2959,11 @@ class DashboardScreen(_TabbedScreen[None]):
                 document.get("fix") or _last_line(out, err),
             )
             line = Text(words.could_not.format(action=name), style=_style("error"))
+            if name == "start":  # no longer starting: the state it was in, and
+                # the failure at once, not after the setup is read again (AC17)
+                with contextlib.suppress(NoMatches):
+                    self.query_one("#bstate", Static).update(self._state_line({}))
+                    self._note(line)
             self.app.notify(
                 line.plain,
                 title=_say("toast_failed"),
@@ -2985,7 +2990,22 @@ class DashboardScreen(_TabbedScreen[None]):
             self.action_start()
 
     def action_start(self) -> None:
+        if self._busy:
+            return
         self._run(lambda app: self._act(app, "start"))
+        if self._busy:  # the start runs in a worker; say so at once (AC17)
+            self._show_starting()
+
+    def _show_starting(self) -> None:
+        """The starting state and note, drawn before the start is awaited."""
+        words = tui_design().dashboard
+        self.query_one("#bstate", Static).update(
+            Text(
+                words.state_starting.format(dot_reading=words.dot_reading),
+                style=_style("muted", "bold"),
+            )
+        )
+        self._note(Text(words.note_starting, style=_style("muted")))
 
     def action_open(self) -> None:
         if self._dash_running:

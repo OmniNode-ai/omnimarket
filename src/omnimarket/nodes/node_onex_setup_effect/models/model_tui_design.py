@@ -365,6 +365,8 @@ class ModelTuiDashboard(BaseModel):
     state_stopped: str
     state_reading: str
     state_unread: str
+    #: Beside the title from the moment Start is pressed (AC17).
+    state_starting: str = Field(min_length=1)
     dot_on: str = Field(min_length=1)
     dot_off: str = Field(min_length=1)
     dot_reading: str = Field(min_length=1)
@@ -372,6 +374,8 @@ class ModelTuiDashboard(BaseModel):
     note_opened: str
     note_started: str
     note_stopped: str
+    #: The note while a start runs (AC17).
+    note_starting: str = Field(min_length=1)
     could_not: str
     could_not_read: str
 
