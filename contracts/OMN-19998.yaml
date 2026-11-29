@@ -1037,3 +1037,12 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_lab_work_unit_effect/test_bare_cache_origin_omn19998.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+
+  - id: dod-omn19998-scratch-postgres-packaged-binaries
+    description: With no initdb or pg_ctl on PATH or under /usr/lib/postgresql, the scratch Postgres fixture resolves both from the pixeltable-pgserver wheel in the dev group, and the six api-key-expiry tests that start a private cluster pass. At the base both resolution tests fail (the fixture returns none) and the expiry tests fail with "no scratch Postgres" on a host with no Postgres.
+    source: manual
+    binds_ac: [AC137]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/test_scratch_identity_postgres_binaries.py tests/nodes/node_workflow_gateway_effect/test_identity_api_key_expiry.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
