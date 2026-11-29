@@ -9,10 +9,12 @@ code row carries no time of its own, so the envelope's event time is its ``score
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic_core import ErrorDetails
 
 from omnimarket.enums.enum_eval_engine import EnumEvalEngine
 from omnimarket.enums.enum_eval_scorer import EnumEvalScorer
@@ -234,6 +236,35 @@ def _unwrapped_failure_detail(exc: Exception, payload: dict[str, Any]) -> str:
     return f"{type(exc).__name__}: {exc}"
 
 
+def _event_id_factory_skipped(errors: Sequence[ErrorDetails]) -> KeyError | None:
+    """The ``KeyError`` pydantic before 2.14 raised for a judged payload, rebuilt from 2.14's errors.
+
+    A data-taking default factory is skipped, with a ``default_factory_not_called`` error on
+    ``event_id``, once an earlier field has failed. Before 2.14 pydantic still called it when every
+    earlier failure was a plain ``missing``; the factory then raised ``KeyError`` for the first
+    of ``judge_run_id`` and ``correlation_id`` that was absent, and that escaped
+    ``model_validate``. 2.14 skips it in that case too. Unknown keys (``extra_forbidden``) are
+    checked after the fields, so they never stopped the factory. The key returned here is the one
+    the older versions raised, so both give the same refusal detail; ``None`` in every other case.
+    """
+    others = []
+    skipped = False
+    for error in errors:
+        if error["type"] == "default_factory_not_called" and tuple(error["loc"]) == (
+            "event_id",
+        ):
+            skipped = True
+        elif error["type"] != "extra_forbidden":
+            others.append(error)
+    if not skipped or any(error["type"] != "missing" for error in others):
+        return None
+    absent = {error["loc"][0] for error in others if len(error["loc"]) == 1}
+    for name in ("judge_run_id", "correlation_id"):
+        if name in absent:
+            return KeyError(name)
+    return None
+
+
 def judged_item(
     request: ModelEvalProjectionRequest,
 ) -> tuple[ModelEvalItemRow | None, ModelEvalRefusedPart | None]:
@@ -247,7 +278,15 @@ def judged_item(
     try:
         event = ModelDelegationAcceptanceJudgedEvent.model_validate(request.payload)
     except ValidationError as exc:
-        first = exc.errors()[0]
+        errors = exc.errors()
+        skipped = _event_id_factory_skipped(errors)
+        if skipped is not None:
+            return None, ModelEvalRefusedPart(
+                reason=EnumEvalRefusal.INVALID_EVENT,
+                subject="judged",
+                detail=_unwrapped_failure_detail(skipped, request.payload),
+            )
+        first = errors[0]
         field = ".".join(str(part) for part in first["loc"])
         return None, ModelEvalRefusedPart(
             reason=EnumEvalRefusal.INVALID_EVENT,

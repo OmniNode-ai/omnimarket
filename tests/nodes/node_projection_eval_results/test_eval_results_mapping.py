@@ -160,6 +160,31 @@ def test_judged_mapping_a_missing_event_id_input_is_refused_naming_the_field(
     assert field in refusal.detail
 
 
+@pytest.mark.parametrize(
+    ("drop", "named"),
+    [
+        (("judge_run_id", "correlation_id"), "judge_run_id"),
+        (("task_type", "judge_run_id"), "judge_run_id"),
+        (("task_type", "correlation_id"), "correlation_id"),
+    ],
+)
+def test_judged_mapping_absent_ids_name_the_first_one_the_event_id_needs(
+    drop: tuple[str, ...], named: str
+) -> None:
+    """Only missing fields and no event_id: the detail names the id the event_id is derived from first.
+
+    Pydantic 2.14 reports the first missing field instead; the detail must not depend on the version.
+    """
+    payload = {**_judged_payload(drop=drop, event_id=False), "unknown": 1}
+    item, refusal = judged_item(_judged_request(payload))
+    assert item is None
+    assert refusal is not None
+    assert refusal.reason is EnumEvalRefusal.INVALID_EVENT
+    assert refusal.detail == (
+        f"{named} is missing or invalid, so the judged event has no event_id"
+    )
+
+
 def test_judged_mapping_a_bad_field_other_than_the_id_inputs_is_still_a_typed_refusal() -> (
     None
 ):

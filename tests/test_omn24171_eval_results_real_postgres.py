@@ -342,6 +342,12 @@ async def test_a_judged_delivery_with_no_judge_run_id_writes_no_row_and_reaches_
         refused = await deliver_judged(recorded_judged_render_result())
         assert refused["dlq_routed"] == 1
         assert [r["reason"] for r in refused["refused"]] == ["invalid_event"]
+        # The dead-lettered refusal names the absent id and what the payload is, on every
+        # pydantic version (2.14 stopped calling the event_id factory that raised it).
+        assert refused["refused"][0]["detail"] == (
+            "judge_run_id is missing or invalid, so the judged event has no event_id;"
+            " the payload is a judge render result, not a judged event"
+        )
         assert (await _counts(db))["eval_item_scores"] == 0
         assert [topic for topic, _ in published] == [
             "onex.dlq.omnimarket.projection-eval-results-malformed.v1"
