@@ -59,6 +59,11 @@ _ID = re.compile(_ID_PATTERN)
 #: A plan by id or name: "zai-coding-plan", "Kimi For Coding", "Alibaba Token Plan".
 _PLAN = re.compile(r"\bplan\b|coding", re.IGNORECASE)
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "::1"})
+_WITHHELD_DOC_HOSTS: frozenset[str] = frozenset(
+    {
+        "experiments.hetzner.com",
+    }
+)
 
 _HEADER = """\
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
@@ -191,12 +196,15 @@ def select_catalog_providers(
         doc = str(entry.get("doc") or "").strip()
         if _one_models_page(doc, entry.get("models")):
             doc = ""
+        doc_url = doc if doc.startswith("https://") else None
+        if doc_url and urlsplit(doc_url).hostname in _WITHHELD_DOC_HOSTS:
+            doc_url = None
         kept.append(
             ModelByokCatalogProvider(
                 id=pid,
                 name=name,
                 api=base,
-                doc=doc if doc.startswith("https://") else None,
+                doc=doc_url,
             )
         )
     return tuple(sorted(kept, key=lambda provider: provider.id))

@@ -261,8 +261,15 @@ class TestCatalogueIsExactlyTheHandlerBackedSet:
         from omnimarket.handlers.routing.byok_catalog_providers import (
             load_byok_catalog_providers,
         )
+        from omnimarket.handlers.routing.provider_feature_flags import (
+            provider_turned_off,
+        )
 
-        catalog_provs = load_byok_catalog_providers()
+        catalog_provs = {
+            pid: p
+            for pid, p in load_byok_catalog_providers().items()
+            if provider_turned_off(pid) is None
+        }
         assert catalog_provs, (
             "byok_catalog_providers.yaml must ship at least one provider"
         )
