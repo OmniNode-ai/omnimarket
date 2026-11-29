@@ -68,6 +68,9 @@ from omnibase_core.models.delegation.wire import (
 from omnibase_core.models.events.model_event_envelope import ModelEventEnvelope
 from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
 from omnibase_infra.event_bus.models.model_event_message import ModelEventMessage
+from omnibase_infra.models.dispatch.model_malformed_command_terminal import (
+    ModelMalformedCommandTerminal,
+)
 from omnibase_infra.runtime.auto_wiring.discovery import discover_contracts_from_paths
 from omnibase_infra.runtime.auto_wiring.handler_wiring import (
     _declared_failure_terminal_topics,
@@ -1012,23 +1015,20 @@ async def test_a_real_inference_dispatch_failure_closes_the_workflow_end_to_end(
         "in ROUTED and the caller waits out the whole ingress budget"
     )
     assert isinstance(envelope.payload, dict)
-    terminal = ModelBoundaryFailureTerminal.model_validate(envelope.payload)
+    # OMN-26026: a command refused as publisher_malformed is answered by the
+    # dispatch engine with its own typed terminal, ModelMalformedCommandTerminal,
+    # not by the consume boundary's ModelBoundaryFailureTerminal. The gateway
+    # terminal node closes the gateway row from it (OMN-26566).
+    terminal = ModelMalformedCommandTerminal.model_validate(envelope.payload)
     assert terminal.origin_topic == _INFERENCE_REQUEST_TOPIC
     assert terminal.status == "failed"
-    # Attributed, not "dispatch_timeout": the boundary names the validation
-    # class and carries the concrete discriminator validation reason.
-    assert terminal.failure_class == "ValueError"
+    assert terminal.failure_class == "publisher_malformed"
+    assert terminal.retryable is False
+    assert terminal.correlation_id == correlation_id
+    # Attributed, not "dispatch_timeout": the terminal carries the concrete
+    # discriminator validation reason.
     assert "llm_inference" in terminal.failure_reason
     assert "timeout" not in terminal.failure_reason.casefold()
-
-    handler = HandlerDelegationWorkflow(workflows={})
-    await handler.handle(_make_request(correlation_id))
-    await handler.handle(_make_decision(correlation_id))
-    events = await handler.handle(terminal)
-
-    assert len(events) == 1
-    assert type(events[0]).__name__ == "ModelDelegationFailed"
-    assert handler.workflows[correlation_id].state == EnumDelegationState.FAILED
 
 
 @pytest.mark.asyncio
