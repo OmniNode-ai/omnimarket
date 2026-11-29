@@ -133,7 +133,7 @@ emergency_bypass:
   follow_up_ticket_id: ''
 dod_evidence:
   - id: dod-omn25070-customer-package
-    description: The customer package declares the two launchers, pins its distributions with == and
+    description: The customer package declares the onex launcher, pins its distributions with == and
       ships no code. The bound test fails on dev, where the package does not exist.
     source: manual
     binds_ac: [AC2]
