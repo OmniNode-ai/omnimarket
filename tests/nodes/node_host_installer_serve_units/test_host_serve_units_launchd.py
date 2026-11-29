@@ -11,12 +11,14 @@ from pathlib import Path
 from typing import Any
 
 from omnimarket.nodes.node_host_installer_serve_units.models.model_serve_units import (
+    ModelServeUnitsOverlay,
     ModelServeUnitsRequest,
 )
 from tests.nodes.node_host_installer_serve_units.test_host_serve_units import (
     SERVE_ENV,
     SERVE_UNIT,
     Host,
+    _overlay,
 )
 
 LABEL = "ai.omninode." + SERVE_UNIT.removesuffix(".service")
@@ -183,3 +185,16 @@ def test_launchd_platform_accepts_the_local_launching_host(tmp_path: Path) -> No
 def test_serve_env_name_is_still_used_by_the_systemd_path(tmp_path: Path) -> None:
     host = Host(tmp_path)
     assert SERVE_ENV in host.handler().handle(host.request()).environments
+
+
+def test_launchd_label_drops_the_onex_word_of_the_declared_unit_name(
+    tmp_path: Path,
+) -> None:
+    """A macOS host runs its serve under a label without the word onex-; the declared unit name must take that label over."""
+    host = MacHost(tmp_path)
+    base = _overlay(host.roots).model_dump()
+    base["serve"]["name"] = "onex-unit-a.service"
+    base["clone_refresh"]["name"] = "onex-unit-b.service"
+    declared = ModelServeUnitsOverlay.model_validate(base)
+    result = host.handler(overlay=lambda: declared).handle(host.plist_request())
+    assert set(result.environments) == {"ai.omninode.unit-a.plist"}

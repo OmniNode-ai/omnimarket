@@ -648,8 +648,11 @@ class HandlerServeUnits:
         ]
 
     def _label(self, entry: ModelUnitDeclaration) -> str:
-        prefix = str(self._unit["launchd"]["label_prefix"])
-        return f"{prefix}.{entry.name.removesuffix('.service')}"
+        launchd = self._unit["launchd"]
+        name = entry.name.removesuffix(".service").removeprefix(
+            str(launchd["label_strip_prefix"])
+        )
+        return f"{launchd['label_prefix']}.{name}"
 
     def _plists(
         self,
