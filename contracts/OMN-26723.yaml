@@ -58,12 +58,12 @@ dod_evidence:
   - id: "dod-omn26723-probe-check-lines"
     description: >-
       The probe tick prints one line per check with the check id, the verdict and the correlation id the run went on the bus under,
-      and writes a NOT PUBLISHED line to stderr for a check the bus refused. The test file is new on this pull request. Bound to AC1, the criterion whose gateway_leg history line the tick writes.
+      and writes a NOT PUBLISHED line to stderr for a check the bus refused. The test file is new on this pull request. Bound to AC1, the criterion whose gateway_leg history line the tick writes; the same command also runs the gateway-probe-before-deadline test of merged fix #7114, so the must-fail control at the merge base with that fix reverted has a test that fails.
     source: "manual"
     binds_ac: ["AC1"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/nodes/node_delegation_check_probe_effect/test_tick_check_lines.py -q --no-cov -p no:randomly"
+        check_value: "uv run pytest tests/nodes/node_delegation_check_probe_effect/test_tick_check_lines.py tests/nodes/node_beta_board_effect/test_scheduled_run_reading.py::test_a_spent_stage_deadline_never_starves_a_scheduled_run_probe -q --no-cov -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
   - id: "dod-omn26723-board-reads-the-bus"
     description: >-
