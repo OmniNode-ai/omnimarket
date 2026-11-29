@@ -9,6 +9,12 @@ summary: >-
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+requirements:
+  - id: req-omn26718-dirty-clone-names-paths
+    statement: A dirty product clone's reading names the modified tracked paths, so the Done gate's refusal can be traced to a file.
+    acceptance:
+      - id: AC4
+        statement: "AC4: a product clone with a modified tracked file reads dirty and its detail names that file -- falsifier: uv run pytest tests/unit/nodes/node_dod_verify/test_omn_16846_product_clone_freshness.py -k modified_tracked exits 0 on the base, where the detail is a count only"
 evidence_requirements:
   - kind: tests
     description: A dirty product clone's reading names the modified tracked path.
@@ -21,6 +27,7 @@ dod_evidence:
   - id: dod-omn26718-dirty-clone-names-paths
     description: A modified tracked file makes the clone read dirty and the reading names that file.
     source: manual
+    binds_ac: [AC4]
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn_16846_product_clone_freshness.py -k modified_tracked -q -p no:cacheprovider
