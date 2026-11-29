@@ -193,6 +193,59 @@ def test_one_scheduled_run_of_ten_passes_shows_ten_of_ten(tmp_path: Path) -> Non
     assert source.calls == [rt.check_result_topic]
 
 
+def test_the_board_shows_each_check_the_verdict_of_the_newest_scheduled_run(
+    tmp_path: Path,
+) -> None:
+    """AC3: with a mixed scheduled run on the bus and a stale cloud failure for every check, the board equals the scheduled run, check by check."""
+    checks = [f"C{n}" for n in (11, 12, 13, 14, 15, 16, 17, 28, 29, 30)]
+    failing = {"C13", "C30"}
+    doc = copy.deepcopy(OVERLAY)
+    doc["criteria"] = [
+        {
+            "id": c,
+            "condition": "c",
+            "proof": "p",
+            "owner_ticket": "OMN-1",
+            "probes": [f"{c}-probe"],
+        }
+        for c in checks
+    ]
+    doc["probes"] = [
+        {
+            "id": f"{c}-probe",
+            "repository": "Org/cloudrepo",
+            "workflow": "cloud.yml",
+            "max_age_seconds": 7200,
+            "gateway_check": c,
+            "events": ["schedule"],
+        }
+        for c in checks
+    ]
+    doc["ledger_readings"] = []
+    rt = load_runtime(
+        OWN_CONTRACT, environ={}, overlay=ModelBetaBoardOverlay.model_validate(doc)
+    )
+    scheduled = {
+        c: EnumCheckVerdict.FAIL if c in failing else EnumCheckVerdict.PASS
+        for c in checks
+    }
+    source = FakeCheckResultSource(
+        records=[
+            _result(c, v, 10).model_dump(mode="json", exclude={"emitted"})
+            for c, v in scheduled.items()
+        ]
+    )
+
+    def run(argv, _timeout):
+        raise AssertionError("no cloud read")
+
+    reads = refresh_probes(rt, tmp_path, NOW, run, lambda: NOW, check_results=source)
+    board = build_board(rt.overlay, {r.source_id: r for r in reads.reads}, NOW)
+    assert {c.id: c.state for c in board.criteria} == {
+        c: "fail" if c in failing else "pass" for c in checks
+    }
+
+
 def test_a_spent_stage_deadline_never_starves_a_scheduled_run_probe(
     tmp_path: Path,
 ) -> None:
