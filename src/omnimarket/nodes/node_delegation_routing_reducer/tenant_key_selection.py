@@ -19,6 +19,10 @@ from omnimarket.handlers.routing.byok_provider_backends import (
 )
 from omnimarket.handlers.tenant_identity_forms import sync_tenant_identity_forms
 from omnimarket.handlers.tenant_model_candidates import selected_key_models
+from omnimarket.projection.tenant_isolation import (
+    HOUSE_TENANT_SLUG,
+    HOUSE_TENANT_UUID,
+)
 
 # The resolver's logger name, so these warnings read exactly as before the move.
 logger = logging.getLogger("omnimarket.routing.tenant_overlay_resolver")
@@ -39,6 +43,10 @@ class ProtocolTenantOverlayReader(Protocol):
 #: OMN-20992: the pool the router chooses from. One row per registered key,
 #: keyed by ``api_key_ref``, with ``revoked_at`` and (since 0006) ``expires_at``.
 TENANT_CREDENTIALS_TABLE = "tenant_inference_credentials"
+
+
+class TenantKeyPoolDeadError(Exception):
+    """The pool holds catalogued keys and none is usable (house rung is dead)."""
 
 
 def _selected_key_model(
@@ -75,6 +83,7 @@ def _select_pool_secret_ref(
     now: datetime,
     exact_ref_only: bool = False,
     secret_resolvable: Callable[[str], bool] | None = None,
+    raise_on_dead_pool: bool = False,
 ) -> str | None:
     """Choose the key this request runs on from the tenant's pool (OMN-20992).
 
@@ -106,6 +115,11 @@ def _select_pool_secret_ref(
       sibling key of the same provider works. The pool stays the customer's own
       provider: when no live key resolves the result is ``None`` and the call
       fails closed.
+    * With ``raise_on_dead_pool`` (the house tenant, OMN-26043, operator rulings
+      2026-11-28T21:54:27Z and 2026-11-29T00:24:56Z) a pool with catalogued keys
+      and none usable raises :class:`TenantKeyPoolDeadError` without a warning, so the
+      caller drops that dead rung and the next live one answers. Only a
+      customer's own-key session keeps failing closed.
     * Catalogued keys with none live: ``None``. The row is kept, so the tenant
       fails closed at the effect boundary instead of falling back to a house
       key (OMN-17372 ruling 3).
@@ -161,6 +175,8 @@ def _select_pool_secret_ref(
         and (not exact_ref_only or row.get("api_key_ref") == overlay_secret_ref)
     )
     if not live:
+        if raise_on_dead_pool:
+            raise TenantKeyPoolDeadError(provider)
         logger.warning(
             "tenant key pool has no live key: tenant_id=%s provider=%s "
             "catalogued=%d; the route is kept with no key so the call fails "
@@ -189,6 +205,8 @@ def _select_pool_secret_ref(
                     provider,
                 )
             return ref
+    if raise_on_dead_pool:
+        raise TenantKeyPoolDeadError(provider)
     logger.warning(
         "tenant key pool has no key with a resolvable secret: tenant_id=%s "
         "provider=%s live=%d; the route is kept with no key so the call fails "
@@ -219,3 +237,51 @@ def _not_expired(value: object, now: datetime) -> bool:
     if expires_at.tzinfo is None:
         expires_at = expires_at.replace(tzinfo=UTC)
     return expires_at > now
+
+
+_HOUSE_TENANT_FORMS = frozenset({HOUSE_TENANT_SLUG, str(HOUSE_TENANT_UUID)})
+
+
+def _select_pool_key_and_models(
+    db: ProtocolTenantOverlayReader,
+    *,
+    tenant_id: str,
+    provider: str | None,
+    overlay_secret_ref: str | None,
+    overlay_model: str,
+    selector_key: str | None,
+    now: datetime | None,
+    secret_resolvable: Callable[[str], bool] | None,
+) -> tuple[str | None, tuple[str, ...]] | None:
+    """Pick the pooled key and its models, or ``None`` to drop the house rung.
+
+    OMN-26043 (operator rulings 2026-11-28T21:54:27Z and 2026-11-29T00:24:56Z):
+    the house tenant whose pool has no usable key returns ``None`` so the next
+    live rung answers. A customer's own-key session keeps failing closed.
+    """
+    try:
+        secret_ref = _select_pool_secret_ref(
+            db,
+            tenant_id=tenant_id,
+            provider=provider,
+            overlay_secret_ref=overlay_secret_ref,
+            selector_key=selector_key,
+            now=now if now is not None else datetime.now(UTC),
+            secret_resolvable=secret_resolvable,
+            raise_on_dead_pool=tenant_id in _HOUSE_TENANT_FORMS,
+        )
+    except TenantKeyPoolDeadError:
+        logger.info(
+            "house tenant overlay for provider=%s skipped: its key pool has no "
+            "usable key",
+            provider,
+        )
+        return None
+    models = selected_key_models(
+        db,
+        tenant_id=tenant_id,
+        provider=provider,
+        secret_ref=secret_ref,
+        overlay_model=overlay_model,
+    )
+    return secret_ref, models
