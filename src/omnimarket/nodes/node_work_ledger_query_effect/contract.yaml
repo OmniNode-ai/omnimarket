@@ -103,6 +103,11 @@ work_ledger_query:
   rows_window_cache:
     ttl_seconds: 600
     max_windows: 2
+    # Held whole-window reads (OMN-26152), one per request shape (query, whether a start was asked,
+    # lane, kinds, term, principal). Pollers ask for more distinct shapes than max_windows holds;
+    # at 2 each new shape evicted the one asked next, so every read on dev logged path=rebuilt and
+    # the append path never ran. The overlay field rows_window_cache_max_read_windows replaces it.
+    max_read_windows: 16
   # A latest-state query with no page_size reads this many entries (OMN-23606): entries are small, so the
   # default page is larger than a point query's, and the answer bound below still refuses an answer over it.
   latest_default_page_size: 1000

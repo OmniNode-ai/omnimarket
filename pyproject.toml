@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "omnimarket"
-version = "0.4.330"
+version = "0.4.331"
 description = "OmniMarket - Portable ONEX workflow package registry"
 authors = [
     {name = "OmniNode.ai", email = "contact@omninode.ai"}
@@ -516,6 +516,7 @@ node_compaction_score_compute = "omnimarket.nodes.node_compaction_score_compute"
 node_compaction_verdict_compute = "omnimarket.nodes.node_compaction_verdict_compute"
 node_compliance_sweep = "omnimarket.nodes.node_compliance_sweep"
 node_compose_project_census_compute = "omnimarket.nodes.node_compose_project_census_compute"
+node_composed_boot_loop_hold_check = "omnimarket.nodes.node_composed_boot_loop_hold_check"
 node_conflict_hunk_effect = "omnimarket.nodes.node_conflict_hunk_effect"
 node_consumer_flow_prune_effect = "omnimarket.nodes.node_consumer_flow_prune_effect"
 node_consumer_flow_stall_alert_effect = "omnimarket.nodes.node_consumer_flow_stall_alert_effect"
@@ -1706,6 +1707,8 @@ agent-message = "omnimarket.nodes.node_agent_message_client_effect.cli:agent_mes
 # local dashboard through the read node (plan T2.3). Registered here for the same
 # reason as "cloud" and "local".
 dashboard = "omnimarket.cli.cli_local:dashboard_command"
+# OMN-26689: `onex stack` -- read and stop the self-hosted stack the /docker tab starts.
+stack = "omnimarket.nodes.node_onex_setup_effect.cli_stack:stack_group"
 # OMN-20290: `onex code-edit` -- run the delegated code edit loop over a git
 # worktree, each model turn one onex delegate run. Discovered over installed
 # distributions like the groups above.
@@ -1786,6 +1789,7 @@ test-loop = "Run the delegated test loop; serve its focused runs on a lab host."
 pr-state = "Read pull request state from the projection, never from GitHub."
 agent-message = "Send and read messages between agents on any platform, over the event bus."
 dashboard = "Serve this install's projection exposures to the local dashboard (OMN-19976)."
+stack = "The self-hosted stack that /docker starts."
 code-edit = "Run the delegated code edit loop over a git worktree."
 lab-work = "Place heavy work on the pool host with the most free capacity, over the bus."
 repo-state = "Answer repository state from this host's mirror, pulling first only when it is behind."
@@ -2185,9 +2189,9 @@ force-include = { "config/ci_bus_lanes.yaml" = "omnimarket/config/ci_bus_lanes.y
 # the pin means replacing those parts too: delete the old ones, then run
 # `split -b 720000 -d <asset> <asset>.part-` in that directory. A test names the
 # pin and the parts that disagree.
-version = "v1.1.16"
-sha256 = "61ff53566dd17948abe3be398d0a995d9414a81f9ca8399b61966e769fc48cef"
-asset = "omnidash-bundle-v1.1.16.tar.gz"
+version = "v1.1.17"
+sha256 = "51cb5486a086a6aa35e968055c171adf80081007018312816f7fc14f8bf76def"
+asset = "omnidash-bundle-v1.1.17.tar.gz"
 repository = "OmniNode-ai/omnidash"
 
 [tool.hatch.build]

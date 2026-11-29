@@ -80,15 +80,65 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26316 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_deploy_agent_unit.py tests/nodes/node_lab_alarm/test_lab_alarm_dev_tag_heartbeat.py -q --no-cov
-- id: dod-omn26316-hygiene-tick-publishes
-  description: 'The host hygiene tick publishes its units and returns, the receipts settle the run, and the in_memory, on-demand and existing scheduled cases are unchanged.'
+- id: dod-omn26316-hygiene-unit-a
+  description: 'The host hygiene tick publishes its units and returns, the receipts settle the run, and the in_memory, on-demand and existing scheduled cases are unchanged: unit cases for the contract seams, dispatch, hold reader and disk readings.'
   source: manual
   binds_ac:
   - AC6
   - AC7
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/unit/nodes/node_host_hygiene_orchestrator tests/chains/host_hygiene -q --no-cov -p no:randomly
+    check_value: uv run --frozen pytest tests/unit/nodes/node_host_hygiene_orchestrator/test_contract_seams.py tests/unit/nodes/node_host_hygiene_orchestrator/test_dispatch_host_hygiene.py tests/unit/nodes/node_host_hygiene_orchestrator/test_hold_reader.py tests/unit/nodes/node_host_hygiene_orchestrator/test_host_disk_readings.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn26316-hygiene-unit-b
+  description: 'The host hygiene tick publishes its units and returns, the receipts settle the run, and the in_memory, on-demand and existing scheduled cases are unchanged: unit cases for the on-demand run and seam, the overlay model and the run outcome.'
+  source: manual
+  binds_ac:
+  - AC6
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_host_hygiene_orchestrator/test_on_demand_run.py tests/unit/nodes/node_host_hygiene_orchestrator/test_on_demand_seam.py tests/unit/nodes/node_host_hygiene_orchestrator/test_overlay_model.py tests/unit/nodes/node_host_hygiene_orchestrator/test_run_outcome.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn26316-hygiene-unit-c
+  description: 'The host hygiene tick publishes its units and returns, the receipts settle the run, and the in_memory, on-demand and existing scheduled cases are unchanged: unit cases for the scheduled run and the tick that publishes its units and returns.'
+  source: manual
+  binds_ac:
+  - AC6
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_host_hygiene_orchestrator/test_scheduled_run.py tests/unit/nodes/node_host_hygiene_orchestrator/test_tick_leaves_loop_free.py tests/unit/nodes/node_host_hygiene_orchestrator/test_tick_publishes_units_and_returns.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn26316-hygiene-chain-a
+  description: 'The host hygiene tick publishes its units and returns, the receipts settle the run, and the in_memory, on-demand and existing scheduled cases are unchanged: golden chain cases.'
+  source: manual
+  binds_ac:
+  - AC6
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/chains/host_hygiene/test_golden_chain_host_hygiene_orchestrator.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn26316-hygiene-chain-b
+  description: 'The host hygiene tick publishes its units and returns, the receipts settle the run, and the in_memory, on-demand and existing scheduled cases are unchanged: on-demand chain cases.'
+  source: manual
+  binds_ac:
+  - AC6
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/chains/host_hygiene/test_on_demand_chain_host_hygiene_orchestrator.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn26316-hygiene-chain-c
+  description: 'The host hygiene tick publishes its units and returns, the receipts settle the run, and the in_memory, on-demand and existing scheduled cases are unchanged: tick receipt chain cases that settle the run.'
+  source: manual
+  binds_ac:
+  - AC6
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/chains/host_hygiene/test_tick_receipt_chain_host_hygiene_orchestrator.py -q --no-cov -p no:randomly
     cwd: .
 - id: dod-omn26316-goal-check-trigger
   description: 'The goal check trigger: the contract declares a runtime-tick schedule routed to a real handler, one fire per interval window, the command route and the two existing operations keep their routes; the control contracts with no schedule or no tick route name no trigger.'
