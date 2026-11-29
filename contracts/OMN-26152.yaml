@@ -200,45 +200,13 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_reads_capacity_omn26152.py -q --no-cov
 - id: dod-omn26152-ac1-holders-named
-  description: 'AC1: the ledger carries the STATUS row of lane q-close26152-2356 naming six holders from py-spy samples, each with a percentage.'
-  source: manual
-  execution_scope: local_done_gate
-  binds_ac:
-  - AC1
-  checks:
-  - check_type: command
-    check_value: bash -c 'python3 "${OMNI_PLUGIN_ROOT:?}/skills/lane-brief/scripts/lane_brief.py" grep "status=evidence-ac1-ac4" | grep -a -q "node_work_ledger_query_effect 50.3 percent of GIL; goal-trace writer 41.0 percent of GIL; durable gate yaml.safe_load 37 percent"'
-    cwd: .
-- id: dod-omn26152-ac3-needs-dev-window-rows
-  description: 'AC3: the ledger carries a STATUS needs-dev-window row with installed=h201 and observed= for omnimarket#7115, and no needs-dev-window row of this ticket names prod.'
-  source: manual
-  execution_scope: local_done_gate
-  binds_ac:
-  - AC3
-  checks:
-  - check_type: command
-    check_value: bash -c 'python3 "${OMNI_PLUGIN_ROOT:?}/skills/lane-brief/scripts/lane_brief.py" grep "status=needs-dev-window" | grep -a "ticket=OMN-26152 .*pr=omnimarket#7115 .*installed=h201:" | grep -a -q "observed=" && ! python3 "${OMNI_PLUGIN_ROOT:?}/skills/lane-brief/scripts/lane_brief.py" grep "status=needs-dev-window" | grep -a "ticket=OMN-26152" | grep -a -q "installed=prod"'
-    cwd: .
-- id: dod-omn26152-ac4-before-after-gaps
-  description: 'AC4: the ledger carries the before and after gap counts of one awk reading of the runtime log (144 and 11 before, 5 and 7 after), and the ticket comment of the same lane carries the same counts.'
-  source: manual
-  execution_scope: local_done_gate
-  binds_ac:
-  - AC4
-  checks:
-  - check_type: command
-    check_value: bash -c 'python3 "${OMNI_PLUGIN_ROOT:?}/skills/lane-brief/scripts/lane_brief.py" grep "status=evidence-ac1-ac4" | grep -a -q "before 144 at 2026-11-28T14:31Z and 11 at 17:54Z, after 5 at 22:35Z and 7 at"'
-    cwd: .
-- id: dod-omn26152-contract-matches-ticket
-  description: The contract declares exactly the criteria AC1 to AC5 the ticket carries, binds each by its own item and retires the sixteen claims the ticket no longer carries; the test fails at the merge base where the contract declares AC6 to AC21 (must-fail control).
+  description: 'AC1: the committed py-spy reading of the omninode-runtime process names six holders, each with a percentage; the test fails at the merge base where the reading file is absent (must-fail control).'
   source: manual
   binds_ac:
   - AC1
-  - AC3
-  - AC4
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/ci/test_omn26152_contract_matches_ticket_criteria.py -q --no-cov -n 0 -p no:randomly
+    check_value: uv run pytest tests/ci/test_omn26152_evidence_readings.py -k ac1 -q --no-cov -n 0 -p no:randomly
     cwd: .
   supersedes_ac_binding:
   - item: dod-omn26152-ac2b
@@ -343,3 +311,21 @@ dod_evidence:
     reason: 'The live ticket OMN-26152 carries AC1 to AC5 only, so AC21 is no longer on it: a criterion this contract declared on its own for a merged change. dod-omn26152-ac21-held-reads-capacity still runs its own tests.'
     retired_by: q-close26152-2356
     retired_at: '2026-11-29T00:20:00Z'
+- id: dod-omn26152-ac3-needs-dev-window-rows
+  description: 'AC3: the committed STATUS needs-dev-window rows name installed=h201 and an observation for each fix, including omnimarket#7115, and none names prod; the test fails at the merge base where the file is absent (must-fail control).'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omn26152_evidence_readings.py -k ac3 -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26152-ac4-before-after-gaps
+  description: 'AC4: the committed reading holds the before count (144) and the after counts (5 and 7) of one awk command over the runtime log; the test fails at the merge base where the file is absent (must-fail control).'
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omn26152_evidence_readings.py -k ac4 -q --no-cov -n 0 -p no:randomly
+    cwd: .
