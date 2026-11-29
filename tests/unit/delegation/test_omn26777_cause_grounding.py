@@ -22,7 +22,7 @@ from uuid import uuid4
 
 import pytest
 
-from omnimarket.delegation.content_grounding import (
+from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.grounding_checks import (
     evaluate_cause_grounding,
     resolve_cause_grounding_policy,
 )

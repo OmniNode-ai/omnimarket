@@ -118,9 +118,7 @@ def _entry_errors(index: int, entry: object) -> tuple[str | None, list[str]]:
             f"{check_id}: declares no class; every check is a gate or a range"
         ]
     if check_class not in _CLASSES:
-        return check_id, [
-            f"{check_id}: class {check_class!r} is neither gate nor range"
-        ]
+        return check_id, [f"{check_id}: class {check_class!r} is not gate or range"]
     try:
         declaration = ModelCheckDeclaration.model_validate(entry)
     except ValidationError as exc:
