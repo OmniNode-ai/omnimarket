@@ -12,6 +12,13 @@ summary: >-
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn26767-ac3-bundle-pin-1117:
+    - label: AC3
+      criterion_hash: 55728052ac3d5278cf2480ce7f2df162b39dd548767f7f72014120a3c9d50e49
+      proposed_by: lane=dod-closeout-bind-2026-11-28T2345Z-c0
+      accepted_by: lane=dod-closeout-accept-2026-11-28T2345Z-c0
 requirements:
   - id: "req-omn26767-omnimarket-pin-1117"
     statement: >-
