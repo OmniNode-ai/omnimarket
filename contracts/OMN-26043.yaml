@@ -357,3 +357,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/delegation/test_omn26043_unresolvable_pool_key_skipped.py tests/unit/delegation/test_omn26043_dead_key_rung_skipped.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26043-house-dead-pool-rung-skipped
+  description: The house tenant (slug omninode, registry UUID 820272f9-4aaf-5add-a2df-0af942852ab2) whose anthropic key pool holds only revoked or host-bound keys drops that overlay rung with no per-request 'has no live key' warning, so the platform default chain answers (operator rulings 2026-11-28T21:54:27Z and 2026-11-29T00:24:56Z); a customer's own-key pool with no usable key still fails closed. The house tests fail on the base, where the resolver kept the route with no key and logged a warning on every request.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/routing/test_omn20992_key_pool_selection.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
