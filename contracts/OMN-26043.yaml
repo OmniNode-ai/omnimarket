@@ -321,3 +321,30 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/delegation/test_deployed_named_tests_omn17427.py -q --no-cov -n 0 -p no:randomly -k never_returns
     cwd: .
+- id: dod-omn26043-dev-tenant-overlay-named-when-absent
+  description: "When no overlay of the dev tenant node is served, the dev tenant credential's absence names the overlay file and the roots variable that was searched (naming no value), and an overlay in the declared place is read; the new test fails on the previous commit, where the absence named only the error type. On the lab, with the overlay served under a root of the probe unit's roots, C29 and C30 read the tenant credential and grade the gateway (FAIL on product clauses), and without it they read PRECONDITION-ABSENT absent=[tenant_credential]. This binds AC5: the credential is the precondition of the gateway-graded runs."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_dev_tenant_overlay_seam.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-gateway-recreate-settle
+  description: "A gateway check whose request gets no answer waits up to settle_s for the gateway's /health to answer and then grades once, so a dev recreate no longer reads NOT_MEASURED (the 15Z run of 2026-11-28 read 7 of 10 NOT_MEASURED, every reason 'the gateway did not answer', across the 15:13Z recreate); a gateway still down after the window reads NOT_MEASURED as before. The two new tests fail on the previous commit (settle_s is not a setting) and pass after: a gateway that returns mid-run grades PASS, one that never returns stays NOT_MEASURED within the bounded window. This binds AC5."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_gateway_checks.py -q --no-cov -n 0 -p no:randomly -k "recreating or never_returns or cannot_be_reached"
+    cwd: .
+- id: dod-omn26043-c13-answer-outruns-counter-resolution
+  description: "C13 zero_provider read red on a manual run at 2026-11-28T15:42Z (and green on the 15:09Z scheduled run and the 16:07Z manual run) with the connect seen (three connects to the responder) and the responder answering: the measured delegation asked for one word (two tokens) and llama.cpp prints its generation counters at six significant digits (steps of ten), so the token counter moved only by chance (13 of 20 direct two-token requests on the lab responder read a moved counter, 7 read none). The measured delegation now asks for a paragraph of 169 to 215 tokens on the lab responder (a counting prompt was tried first and the quality gate vetoed it) and the driver names the floor it relies on and the counter step; the clause is unchanged. The new tests fail on the previous commit (no such floor or step) and a control shows a two-token answer leaves the printed sum where it was. This binds AC5: C13 reads green by what it measures, not by chance."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_c13_c14_customer_machine_collector.py -q --no-cov -n 0 -p no:randomly -k "counter or answer"
+    cwd: .
