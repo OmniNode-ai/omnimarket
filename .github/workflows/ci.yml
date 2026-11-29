@@ -3067,8 +3067,8 @@ jobs:
   # LATEST-CORE SMOKE (OMN-26215)
   # CI installs the lockfile's core while dispatch venvs resolve the newest, so a
   # core removal (core#2335 dropped run_node_in_process) was seen first about 43
-  # hours later, in the field. This job installs the newest published
-  # omnibase-core with NO lockfile into a throwaway venv and imports every
+  # hours later, in the field. This job installs the omnibase-core this
+  # change pins (its dev merge tag, tests/ci/latest_core_pin.py) with NO lockfile into a throwaway venv and imports every
   # `onex.nodes` entry point and its non-test submodules, naming each failing
   # module and symbol. Strict CI Summary gate (ci_summary_rules.json). A core PR
   # runs the same steps through latest-core-smoke-reusable.yml (keep them in sync).
@@ -3091,9 +3091,12 @@ jobs:
         run: |
           uv venv --python 3.12 "$RUNNER_TEMP/smoke-venv"
           uv pip install --python "$RUNNER_TEMP/smoke-venv/bin/python" -e .
-      - name: Replace core with the newest published release
+      - name: Replace core with the core this change pins
         run: |
-          uv pip install --python "$RUNNER_TEMP/smoke-venv/bin/python" --upgrade --no-deps omnibase-core
+          # Same value the reusable twin takes as core_spec: the pinned dev merge
+          # tag from [tool.uv.sources]; empty (a published pin) = newest release.
+          CORE_SPEC="$(python3 tests/ci/latest_core_pin.py pyproject.toml)"
+          uv pip install --python "$RUNNER_TEMP/smoke-venv/bin/python" --upgrade --no-deps "${CORE_SPEC:-omnibase-core}"
           "$RUNNER_TEMP/smoke-venv/bin/python" -c "import importlib.metadata as m; print('omnibase-core', m.version('omnibase-core'))"
       - name: Import every node entry point
         env:
