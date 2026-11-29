@@ -347,6 +347,57 @@ def test_a_gateway_that_never_returns_is_still_not_measured_after_the_settle_win
     assert clock.now <= 40.0  # the wait is bounded by settle_s, not unbounded
 
 
+@pytest.mark.unit
+def test_a_gateway_answering_503_while_starting_is_waited_out_before_c11_reads_its_positive_control() -> (
+    None
+):
+    """The 05:12:14Z run: /health answered 503 76 s after the recreate, so C11's positive control read FAIL."""
+    gateway = FakeGateway()
+    starting = {"left": 10}  # /health answers 503 for this many calls, other routes too
+
+    def booting(m: str, p: str, a: str, b: Any) -> ModelGatewayObservation | None:
+        if starting["left"] > 0:
+            starting["left"] -= 1
+            return ModelGatewayObservation(status=503, body={"status": "starting"})
+        return None
+
+    gateway.override = booting
+    clock = FakeClock()
+    reading = run_gateway_check(
+        "C11",
+        gateway,
+        GatewayRunSettings(run_budget_s=5.0, poll_interval_s=0.0, settle_s=120.0),
+        sleep=clock.sleep,
+        monotonic=clock.monotonic,
+    )
+    assert reading.verdict() is EnumCheckVerdict.PASS
+    assert all(c.ok for c in reading.clauses)
+
+
+@pytest.mark.unit
+def test_a_gateway_that_stays_503_is_not_ready_never_a_pass_and_never_a_c11_fail() -> (
+    None
+):
+    gateway = FakeGateway()
+    gateway.override = lambda _m, _p, _a, _b: ModelGatewayObservation(
+        status=503, body={"status": "starting"}
+    )
+    clock = FakeClock()
+    reading = run_gateway_check(
+        "C11",
+        gateway,
+        GatewayRunSettings(run_budget_s=5.0, poll_interval_s=0.0, settle_s=30.0),
+        sleep=clock.sleep,
+        monotonic=clock.monotonic,
+    )
+    assert reading.verdict() is EnumCheckVerdict.NOT_MEASURED
+    assert reading.not_measured_cause == "gateway"
+    assert reading.not_measured is not None
+    assert "not ready" in reading.not_measured
+    assert not reading.clauses
+    assert clock.now <= 40.0
+
+
 _CLOCK = FakeClock()
 
 

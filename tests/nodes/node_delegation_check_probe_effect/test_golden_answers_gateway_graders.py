@@ -161,7 +161,7 @@ bad_code = _body("receipt_dying", "terminal_failure_code", "bad code")
 HOUSE = "llm.openrouter.house"
 
 REMOVALS: list[tuple[str, str, Callable[[dict[str, Any]], None]]] = [
-    ("C11", "positive_control", _status("health", 503)),
+    ("C11", "positive_control", _status("health", 500)),
     ("C11", "wrong_key", _status("wrong_key", 200)),
     ("C11", "absent_key", _status("absent_key", 200)),
     ("C11", "wrong_tenant", _status("wrong_tenant", 200)),
@@ -184,7 +184,7 @@ REMOVALS: list[tuple[str, str, Callable[[dict[str, Any]], None]]] = [
     ("C16", "receipt_identity_present", no_provider),
     ("C16", "rules_evaluated", _body("receipt_healthy", "rule_evaluations", [])),
     ("C16", "dead_run_typed_failure", bad_code),
-    ("C17", "gateway_surface_answers", _status("health", 503)),
+    ("C17", "gateway_surface_answers", _status("health", 500)),
     (
         "C17",
         "gateway_refusals_typed",

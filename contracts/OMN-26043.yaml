@@ -443,3 +443,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_receipt_hops_chain_order.py tests/nodes/node_delegation_check_probe_effect/test_golden_answers_graders.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26043-gateway-starting-503-wait
+  description: "A delegation check run that begins while the runtime is still starting (GET /health answers 503, as it did at the 05:12:14Z scheduled run 76 s after the dev recreate, which read C11 positive_control FAIL) waits up to settle_s for /health to leave 503 or silence before grading, then grades; a runtime still on 503 after the window reads NOT_MEASURED with cause gateway and no clause, never a pass and never a clause read against a starting runtime. A /health that answers another non-200 status (401, 500) is still graded, so the C11 positive control and the C17 surface clause still FAIL on it. The two new tests fail on the previous commit and pass after. This binds AC5."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_gateway_checks.py tests/nodes/node_delegation_check_probe_effect/test_golden_answers_gateway_graders.py -q --no-cov -n 0 -p no:randomly -k "503 or positive_control or surface_answers"
+    cwd: .
