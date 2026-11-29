@@ -86,3 +86,11 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/test_omn26594_lab_proof_item_runnable.py -q --no-cov -n 0 -p no:cacheprovider
         cwd: .
+  - id: dod-omn26594-gateway-model-import-weight
+    description: "The composed-runtime boot of omnimarket#7125 went red with a 1.07 s event-loop hold in a module import (the stack ended in the gateway models importing the credential publisher). The two review gateway models took one host-name pattern from the 804-line credential publisher module; they now take it from the model module that defines it, so importing them no longer loads the publisher. The test fails on dev's imports and passes with this change; it does not claim to remove a disk-stall hold."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_claude_review_gateway_effect/test_models_import_weight_omn26594.py -q --no-cov -n 0 -p no:cacheprovider
+        cwd: .
