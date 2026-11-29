@@ -102,6 +102,11 @@ class GatewayRunSettings(BaseModel):
 
     run_budget_s: float = Field(default=240.0, gt=0)
     poll_interval_s: float = Field(default=2.0, ge=0)
+    # A dev recreate takes the gateway away for minutes (the 15Z run of 2026-11-28 read 7 of 10 NOT_MEASURED across one): a
+    # check whose request gets no answer waits this long for /health to answer, then grades once; only a gateway still down
+    # after the window reads NOT_MEASURED.
+    settle_s: float = Field(default=420.0, ge=0)
+    settle_poll_s: float = Field(default=5.0, ge=0)
 
 
 class GatewayUnreachableError(RuntimeError):
@@ -675,6 +680,21 @@ assert set(_GRADERS) == set(GATEWAY_CHECKS)
 assert set(get_args(CheckId)) >= set(GATEWAY_CHECKS) | set(CUSTOMER_LOCAL_CHECKS)
 
 
+def _settled(
+    client: ProtocolGatewayClient,
+    settings: GatewayRunSettings,
+    sleep: Callable[[float], None],
+    monotonic: Callable[[], float],
+) -> bool:
+    """Wait up to ``settle_s`` for GET /health to answer; True when it did, so the check is graded rather than read unmeasured."""
+    deadline = monotonic() + settings.settle_s
+    while monotonic() < deadline:
+        if client.call("GET", "/health", auth="none").status is not None:
+            return True
+        sleep(settings.settle_poll_s)
+    return client.call("GET", "/health", auth="none").status is not None
+
+
 def run_gateway_check(
     check_id: CheckId,
     client: ProtocolGatewayClient,
@@ -685,16 +705,21 @@ def run_gateway_check(
     new_uuid: Callable[[], uuid.UUID] = uuid.uuid4,
 ) -> ModelDelegationCheckReading:
     """Grade one check, or the gateway leg of a customer-local check, by requests to ``client`` alone."""
-    session = _Session(client, settings, check_id, sleep, monotonic, new_uuid)
     head = {"endpoint": client.gateway_url, "tenant_slug": client.tenant_slug}
-    try:
-        clauses = _GRADERS[cast("str", check_id)](session)
-    except GatewayUnreachableError as exc:
-        return ModelDelegationCheckReading(
-            **head,
-            not_measured=f"the gateway did not answer: {exc}",
-            not_measured_cause="gateway",
-        )
+    waited = False
+    while True:
+        session = _Session(client, settings, check_id, sleep, monotonic, new_uuid)
+        try:
+            clauses = _GRADERS[cast("str", check_id)](session)
+            break
+        except GatewayUnreachableError as exc:
+            if waited or not _settled(client, settings, sleep, monotonic):
+                return ModelDelegationCheckReading(
+                    **head,
+                    not_measured=f"the gateway did not answer: {exc}",
+                    not_measured_cause="gateway",
+                )
+            waited = True
     return ModelDelegationCheckReading(
         **head, clauses=clauses, preconditions=tuple(session.preconditions)
     )

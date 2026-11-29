@@ -145,3 +145,12 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_projection_lane_work/test_lane_work_migration_shape.py tests/unit/nodes/node_projection_lane_work/test_lane_work_acl.py -q --no-cov -n 0 -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26721-lock-pydantic-clear-of-advisory"
+    description: >-
+      The locked pydantic is 2.14 or later, outside the range the dependency scan reports as affected (a known bad lock at 2.13.5 fails the scan and this row).
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "command"
+        check_value: "grep -A1 '^name = \"pydantic\"$' uv.lock | grep -q 'version = \"2\\.14'"
+        cwd: "${OMNI_HOME}/omnimarket"
