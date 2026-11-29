@@ -23,6 +23,9 @@ from omnibase_core.enums.enum_announce_refusal_reason import EnumAnnounceRefusal
 from omnibase_core.enums.enum_announcement_operation import EnumAnnouncementOperation
 from omnibase_core.enums.enum_core_error_code import EnumCoreErrorCode
 from omnibase_core.errors.model_onex_error import ModelOnexError
+from omnibase_core.models.contracts.model_contract_mcp_config import (
+    ModelContractMcpConfig,
+)
 from omnibase_core.models.contracts.subcontracts.model_fsm_state_transition import (
     ModelFSMStateTransition,
 )
@@ -96,6 +99,14 @@ def _handler_dependencies(contract: dict[object, object]) -> tuple[str, ...]:
     if isinstance(declared, list):
         return tuple(sorted(d for d in declared if isinstance(d, str)))
     return ()
+
+
+def _mcp_block(contract: dict[object, object]) -> ModelContractMcpConfig | None:
+    """The contract's own ``mcp`` section as core's typed block, or ``None`` when absent."""
+    declared = contract.get("mcp")
+    if declared is None:
+        return None
+    return ModelContractMcpConfig.model_validate(declared)
 
 
 class PackageAnnouncer:
@@ -231,6 +242,7 @@ class PackageAnnouncer:
             node_kind=item.node_kind,
             declared_topics=_declared_topics(contract),
             handler_dependencies=_handler_dependencies(contract),
+            mcp=_mcp_block(contract),
             announcer_id=self._overlay.announcer_id,
             generation=generations[distribution],
             announced_at=self._clock(),
@@ -288,6 +300,7 @@ class PackageAnnouncer:
             contract = load_yaml_mapping_no_duplicates(
                 raw.decode("utf-8"), source=str(path)
             )
+            _mcp_block(contract)
         except (OSError, ValueError, YAMLError):
             return EnumAnnounceRefusalReason.CONTRACT_UNREADABLE
         name = contract.get("name")
