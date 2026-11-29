@@ -34,8 +34,7 @@ dod_evidence:
 - id: dod-omn26707-cli-surface-switch-tests
   description: The tests that run the installed onex command in a subprocess with a hand-built environment carry ONEX_CLI_SHOW_ALL_COMMANDS=1, because the core dev tag this change pins hides internal command groups such as models and setup unless that switch is on; named_connections_cli fails with "No such command 'models'" without it and passes with it.
   source: manual
-  binds_ac:
-  - AC8
+  execution_scope: local_done_gate
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/e2e/test_named_connections_cli.py tests/e2e/test_endpoint_catalog_cli.py tests/unit/routing/test_reflection_provider.py -q --no-cov -n 0 -p no:randomly
