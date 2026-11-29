@@ -55,9 +55,6 @@ import os
 from collections.abc import Callable
 from datetime import datetime
 
-from omnimarket.handlers.tenant_model_candidates import (
-    selected_key_models as selected_key_models,
-)
 from omnimarket.models.model_tenant_routing_overlay_backend import (
     ModelTenantRoutingOverlayBackend as ModelTenantRoutingOverlayBackend,
 )
@@ -68,6 +65,9 @@ from omnimarket.nodes.node_delegation_routing_reducer.tenant_key_selection impor
 )
 from omnimarket.nodes.node_delegation_routing_reducer.tenant_key_selection import (
     _not_expired as _not_expired,
+)
+from omnimarket.nodes.node_delegation_routing_reducer.tenant_key_selection import (
+    _select_pool_secret_ref as _select_pool_secret_ref,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.tenant_key_selection import (
     _selected_key_model as _selected_key_model,
