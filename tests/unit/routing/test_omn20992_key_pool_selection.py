@@ -29,7 +29,7 @@ from omnimarket.routing.tenant_overlay_resolver import (
 
 pytestmark = pytest.mark.unit
 
-_TENANT = "omninode"
+_TENANT = "acme"
 _TASK = "code_review"
 _NOW = datetime(2026, 10, 11, 12, 0, tzinfo=UTC)
 _JAN_1 = datetime(2027, 1, 1, tzinfo=UTC)
@@ -179,6 +179,36 @@ def test_key_pool_skips_expired_and_fails_closed_when_none_is_live() -> None:
     assert overlay is not None, "the row is kept so the tenant never falls back"
     assert overlay.secret_ref is None
     assert overlay.backend_id == "byok-anthropic"
+
+
+@pytest.mark.parametrize("house", ["omninode", "820272f9-4aaf-5add-a2df-0af942852ab2"])
+def test_house_pool_with_no_usable_key_drops_the_rung_quietly(
+    house: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """OMN-26043: the house's dead rung is skipped, with no per-request warning."""
+    reader = _Reader(
+        [{**_overlay(None), "tenant_id": house}],
+        [_cred(_ref(1, tenant=house), tenant=house, revoked_at=_NOW)],
+    )
+    with caplog.at_level("WARNING"):
+        overlay = resolve_tenant_overlay(
+            reader, tenant_id=house, task_type=_TASK, selector_key="c", now=_NOW
+        )
+    assert overlay is None
+    assert "has no live key" not in caplog.text
+
+
+def test_customer_pool_with_no_usable_key_still_fails_closed() -> None:
+    """A customer's own-key session keeps its failure: no fallback by rule."""
+    reader = _Reader(
+        [{**_overlay(None), "tenant_id": "acme"}],
+        [_cred(_ref(1, tenant="acme"), tenant="acme", revoked_at=_NOW)],
+    )
+    overlay = resolve_tenant_overlay(
+        reader, tenant_id="acme", task_type=_TASK, selector_key="c", now=_NOW
+    )
+    assert overlay is not None
+    assert overlay.secret_ref is None
 
 
 def test_key_pool_keeps_an_undated_key_live() -> None:
