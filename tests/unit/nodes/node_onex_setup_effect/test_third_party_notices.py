@@ -18,8 +18,12 @@ Checks (both directions):
            or ``Licence`` appears in a comment within 20 lines of the marker).
   AC13-E1  every THIRD_PARTY_NOTICES ``File:`` entry names a file that exists
            and carries a matching marker and licence header.
-  AC13-PC  positive control — at least one marker and one entry exist, so the
-           test never passes vacuously.
+  AC13-PC  positive control: a marker and an entry planted in a fixture tree
+           under the pytest basetemp pass the same check, and the check fails
+           once the fixture's entry is removed, so the real-tree test cannot
+           pass only because the scan finds nothing. No false marker is kept in
+           ``src/``: no code there was copied (opencode at 4427df587 holds
+           neither the spinner frames nor the ASCII fallback).
 
 Allowed licences: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, 0BSD, BSD.
 """
@@ -34,8 +38,6 @@ import pytest
 pytestmark = pytest.mark.unit
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
-_SRC_ROOT = _REPO_ROOT / "src"
-_NOTICES_PATH = _REPO_ROOT / "THIRD_PARTY_NOTICES"
 _MARKER_RE = re.compile(r"#\s*Copied from:\s*(\S+)\s*\(([^)]+)\)\s*at\s*(\S+)")
 _LICENCE_RE = re.compile(r"(?:License|Licence)", re.IGNORECASE)
 _ALLOWED_LICENCES = {
@@ -141,29 +143,20 @@ def _parse_notices(path: Path) -> list[dict[str, str]]:
     return entries
 
 
-def test_third_party_notices() -> None:
-    """AC13: every copied-file marker has a valid THIRD_PARTY_NOTICES entry,
-    every entry points to a real file with a marker and licence header, and
-    the codebase has at least one of each (positive control)."""
-    markers = _find_markers(_SRC_ROOT)
-    entries = _parse_notices(_NOTICES_PATH)
+def _problems(repo_root: Path) -> list[str]:
+    """Every AC13 problem in the tree at *repo_root* (its ``src/`` and its
+    ``THIRD_PARTY_NOTICES``)."""
+    markers = _find_markers(repo_root / "src")
+    entries = _parse_notices(repo_root / "THIRD_PARTY_NOTICES")
     entries_by_file: dict[str, list[dict[str, str]]] = {}
     for e in entries:
         entries_by_file.setdefault(e.get("file", ""), []).append(e)
 
     problems: list[str] = []
 
-    # --- Positive control (AC13-PC) ---
-    if not markers and not entries:
-        problems.append(
-            "AC13-PC: no copied-file markers in src/ and no File: entries in "
-            "THIRD_PARTY_NOTICES; the codebase has copied spinner frames from "
-            "opencode that must be tracked"
-        )
-
     # --- Direction 1: marker → entry (AC13-M1, M2, M3) ---
     for filepath, file_markers in markers.items():
-        rel = str(filepath.relative_to(_REPO_ROOT))
+        rel = str(filepath.relative_to(repo_root))
         matching = entries_by_file.get(rel, [])
         if not matching:
             problems.append(
@@ -202,7 +195,7 @@ def test_third_party_notices() -> None:
     # --- Direction 2: entry → file (AC13-E1) ---
     for entry in entries:
         rel = entry.get("file", "")
-        filepath = _REPO_ROOT / rel
+        filepath = repo_root / rel
         if not filepath.is_file():
             problems.append(
                 f"AC13-E1: THIRD_PARTY_NOTICES lists {rel!r} but the file "
@@ -223,4 +216,53 @@ def test_third_party_notices() -> None:
                 f"no licence header near its marker"
             )
 
+    return problems
+
+
+def test_third_party_notices() -> None:
+    """AC13 on the real tree: every copied-file marker has a valid
+    THIRD_PARTY_NOTICES entry, and every entry points to a real file with a
+    marker and licence header."""
+    problems = _problems(_REPO_ROOT)
     assert not problems, "\n".join(problems)
+
+
+_PLANTED_FILE = "src/planted/spinner.yaml"
+_PLANTED_SHA = "0" * 40
+
+
+def _planted_tree(root: Path, *, with_entry: bool = True) -> Path:
+    """A fixture tree under the pytest basetemp: one file with a planted
+    copied-file marker and MIT header, and (unless ``with_entry`` is False) its
+    THIRD_PARTY_NOTICES entry."""
+    planted = root / _PLANTED_FILE
+    planted.parent.mkdir(parents=True)
+    planted.write_text(
+        f"# Copied from: example (MIT) at {_PLANTED_SHA}\n"
+        "# MIT License, Copyright (c) example contributors\n"
+        "frames: [a, b]\n"
+    )
+    notices = "Third-party notices\n\n"
+    if with_entry:
+        notices += (
+            f"File: {_PLANTED_FILE}\nSource: example\nLicence: MIT\n"
+            f"Commit: {_PLANTED_SHA}\n"
+        )
+    (root / "THIRD_PARTY_NOTICES").write_text(notices)
+    return root
+
+
+def test_a_planted_marker_with_its_entry_passes(tmp_path: Path) -> None:
+    """AC13-PC: the check finds the planted marker and accepts its entry."""
+    root = _planted_tree(tmp_path)
+    assert list(_find_markers(root / "src")) == [root / _PLANTED_FILE]
+    assert _problems(root) == []
+
+
+def test_a_planted_marker_without_its_entry_fails(tmp_path: Path) -> None:
+    """AC13-PC: removing the fixture's entry makes the check fail (AC13-M1)."""
+    root = _planted_tree(tmp_path, with_entry=False)
+    problems = _problems(root)
+    assert any(p.startswith("AC13-M1") and _PLANTED_FILE in p for p in problems), (
+        problems
+    )

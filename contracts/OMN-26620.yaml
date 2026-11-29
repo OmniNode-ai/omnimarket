@@ -129,11 +129,11 @@ dod_evidence:
     cwd: .
 
 - id: dod-omn26620-ac13
-  description: 'AC13: copied open-source code is MIT, Apache-2.0 or BSD, keeps its licence header, and is listed in THIRD_PARTY_NOTICES; red on dev, green on branch.'
+  description: 'AC13: copied open-source code is MIT, Apache-2.0 or BSD, keeps its licence header, and is listed in THIRD_PARTY_NOTICES; the check passes on the real tree and is proved by a marker and entry planted in a fixture tree, failing once the entry is removed.'
   source: manual
   binds_ac:
   - AC13
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_third_party_notices.py::test_third_party_notices -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_third_party_notices.py::test_third_party_notices tests/unit/nodes/node_onex_setup_effect/test_third_party_notices.py::test_a_planted_marker_with_its_entry_passes tests/unit/nodes/node_onex_setup_effect/test_third_party_notices.py::test_a_planted_marker_without_its_entry_fails -q -n 0 --no-cov -p no:cacheprovider
     cwd: .

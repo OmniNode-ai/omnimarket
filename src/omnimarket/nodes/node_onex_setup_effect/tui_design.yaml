@@ -722,17 +722,6 @@ task_card:
     failed: error
 
 # Spinner (OMN-26620 AC11).
-# Copied from: opencode (MIT) at 4427df587f3c636002b66dba467a338fe948c828
-# MIT License — Copyright (c) 2025 opencode contributors
-# Permission is hereby granted, free of charge, to any person obtaining a copy
-# of this software and associated documentation files (the "Software"), to deal
-# in the Software without restriction, including without limitation the rights
-# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-# copies of the Software, and to permit persons to whom the Software is
-# furnished to do so, subject to the following conditions:
-#
-# The above copyright notice and this permission notice shall be included in all
-# copies or substantial portions of the Software.
 spinner:
   frames: ["◐", "◓", "◑", "◒"]
   fallback_frames: ["|", "/", "-", "\\"]
