@@ -852,3 +852,16 @@ def test_omnidash_host_serve_mode_health_reads_the_probe_route_not_the_signed_in
     assert contract["schedule"]["serve_health_path"] == "/api/health-probe"
     assert health_path_of(serve_row(tmp_path), schedule) == "/api/health-probe"
     assert health_path_of(row(tmp_path), schedule) == schedule.health_path == "/"
+
+
+def test_omnidash_host_serve_mode_retries_a_refused_pin_on_the_next_poll(
+    tmp_path: Path,
+) -> None:
+    ports = RefPorts([tip("pr-branch", SHA_A, 100)], health_fails={SHA_A})
+    host = serve_row(tmp_path, serve_ref="pr-branch")
+    handler = HandlerOmnidashHostEffect(ports, clock=Clock())
+    command = ModelOmnidashHostUpdateCommand(host=host, schedule=load_schedule())
+    assert handler.handle(command).outcome == "refused-health"
+    ports.health_fails = set()
+    assert handler.handle(command).outcome == "switched"
+    assert ports.serving == SHA_A

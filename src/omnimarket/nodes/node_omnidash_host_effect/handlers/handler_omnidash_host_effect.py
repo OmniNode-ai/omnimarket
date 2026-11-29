@@ -168,7 +168,8 @@ class HandlerOmnidashHostEffect:
             write_status(status_path, status)
             return ModelOmnidashHostUpdateResult(outcome="unchanged", status=status)
 
-        if target.sha == previous.refused_sha:
+        # A serve-mode pin never moves, so a refusal is retried each poll or it would wedge for good.
+        if target.sha == previous.refused_sha and host.mode != "serve":
             status = seen.model_copy(update={"last_result": "refused-already"})
             write_status(status_path, status)
             return ModelOmnidashHostUpdateResult(
