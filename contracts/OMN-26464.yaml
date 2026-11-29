@@ -105,5 +105,5 @@ dod_evidence:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_gateway_batch_ingest_effect/test_discovery_on_dev_allowlist.py -q --no-cov -n 0 -p no:randomly
+    check_value: uv run --frozen pytest tests/nodes/node_gateway_batch_ingest_effect/test_discovery_on_dev_packages.py -q --no-cov -n 0 -p no:randomly
     cwd: .
