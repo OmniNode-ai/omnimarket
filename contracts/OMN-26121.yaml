@@ -132,3 +132,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/ci/test_omn26121_bus_lane_contract.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
+- id: dod-omn26121-work-contract-uv-lock-pin
+  description: 'The 70 work contracts that pin uv.lock carry the sha256 of the uv.lock at the head (the pydantic bump changed it); at the previous head tests/nodes/test_work_contract_checks.py failed at collection with input_pin_mismatch: uv.lock, and it passes at this head.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/test_work_contract_checks.py -q -n 0 --no-cov -p no:cacheprovider -k test_controls_and_evaluator_immutability_tampering
+    cwd: .
