@@ -23,13 +23,15 @@ import pytest
 import yaml
 
 from omnimarket.delegation.content_grounding import (
-    resolve_cause_grounding_policy,
     resolve_claim_grounding_policy,
     resolve_evidence_comment_policy,
     resolve_numeric_grounding_policy,
 )
 from omnimarket.delegation.identifier_grounding import (
     resolve_identifier_grounding_policy,
+)
+from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.grounding_checks import (
+    resolve_cause_grounding_policy,
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_quality_gate import (
     _HEURISTIC_CONTAINS_ANY_CHECKS,
