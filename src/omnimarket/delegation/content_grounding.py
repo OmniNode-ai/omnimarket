@@ -40,6 +40,11 @@ from omnimarket.delegation.identifier_grounding import (
 )
 from omnimarket.inference.delegation_config_provenance import resolve_path_config
 from omnimarket.inference.request_instruction import instruction_text, is_negated
+from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_cause_grounding import (
+    ModelCauseGroundingPolicy,
+    ModelCauseGroundingVerdict,
+    ModelUngroundedCause,
+)
 from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_claim_grounding import (
     ModelClaimGroundingPolicy,
     ModelClaimGroundingVerdict,
@@ -73,6 +78,7 @@ _NUMERIC_SECTION = "numeric_grounding"
 _CLAIM_GROUP = "token"
 _NAME_SECTION = "name_resolution"
 _CLAIM_SECTION = "claim_grounding"
+_CAUSE_SECTION = "cause_grounding"
 _EVIDENCE_SECTION = "evidence_comment"
 
 _FENCE_WITH_LANG_RE = re.compile(r"```([^\r\n]*)\r?\n(.*?)```", re.DOTALL)
@@ -117,6 +123,12 @@ def resolve_numeric_grounding_policy() -> ModelNumericGroundingPolicy:
 def resolve_claim_grounding_policy() -> ModelClaimGroundingPolicy:
     """Load the contract's ``claim_grounding`` block. Fail-closed."""
     return ModelClaimGroundingPolicy.model_validate(_contract_section(_CLAIM_SECTION))
+
+
+@lru_cache(maxsize=1)
+def resolve_cause_grounding_policy() -> ModelCauseGroundingPolicy:
+    """Load the contract's ``cause_grounding`` block. Fail-closed."""
+    return ModelCauseGroundingPolicy.model_validate(_contract_section(_CAUSE_SECTION))
 
 
 @lru_cache(maxsize=1)
@@ -519,6 +531,93 @@ def evaluate_claim_grounding(
             )
 
     return ModelClaimGroundingVerdict(
+        evaluated=True,
+        checked_count=checked,
+        ungrounded=tuple(ungrounded[: policy.failure_policy.max_reported]),
+    )
+
+
+# ---------------------------------------------------------------------------
+# causes_grounded (OMN-26777)
+# ---------------------------------------------------------------------------
+
+_WORD_RE = re.compile(r"[a-z][a-z0-9]*")
+
+
+def _cause_stems(text: str, policy: ModelCauseGroundingPolicy) -> list[str]:
+    """The content words of ``text``, each cut to its declared stem length."""
+    stop = set(policy.stop_words)
+    return [
+        word[: policy.stem_length]
+        for word in _WORD_RE.findall(text.lower())
+        if len(word) >= policy.min_word_length and word not in stop
+    ]
+
+
+def evaluate_cause_grounding(
+    *,
+    content: str,
+    grounding_source: str | None,
+    policy: ModelCauseGroundingPolicy,
+) -> ModelCauseGroundingVerdict:
+    """Check every cause the answer states against the source.
+
+    OMN-26777. Identifier, number and claim grounding all anchor on a token the
+    answer repeats from the input. A cause is a sentence about no identifier at
+    all ("it is a theme setting"), so none of them sees an invented one. Each
+    cause the answer states ("because ...", "due to ...", "probably ...") must
+    be taken from the input: at least the declared share of its content words
+    must occur in the source. A statement that discloses the cause is not known
+    or not given, or marks it unverified, states no cause and is not held to
+    this. ``None`` -- a gate input with no source -- yields an unevaluated
+    verdict, recorded by the caller as skipped, never as a pass.
+    """
+    if grounding_source is None:
+        return ModelCauseGroundingVerdict(evaluated=False)
+
+    terminator = (
+        resolve_identifier_grounding_policy().answer_segment.stray_trace_terminator
+    )
+    answer = answer_segment(content, terminator=terminator)
+    for pattern in policy.excluded_answer_spans:
+        answer = _compiled(pattern, re.DOTALL).sub(" ", answer)
+    answer = _MARKUP_RE.sub("", answer)
+    source_stems = set(_cause_stems(grounding_source, policy))
+    checked = 0
+    ungrounded: list[ModelUngroundedCause] = []
+    seen: set[str] = set()
+    for statement in _compiled(policy.statement_split, re.IGNORECASE).split(answer):
+        if not statement or not statement.strip():
+            continue
+        if any(
+            _compiled(marker, re.IGNORECASE).search(statement)
+            for marker in policy.disclosure_markers
+        ):
+            continue
+        for pattern in policy.cause_patterns:
+            for match in _compiled(pattern, re.IGNORECASE).finditer(statement):
+                cause = match.group("cause").strip()
+                stems = _cause_stems(cause, policy)
+                if not stems:
+                    continue
+                checked += 1
+                held = sum(1 for stem in stems if stem in source_stems)
+                if held / len(stems) >= policy.min_grounded_fraction:
+                    continue
+                key = cause.lower()
+                if key in seen:
+                    continue
+                seen.add(key)
+                ungrounded.append(
+                    ModelUngroundedCause(
+                        cause=cause,
+                        grounded_words=held,
+                        content_words=len(stems),
+                        statement=statement.strip()[:200],
+                    )
+                )
+
+    return ModelCauseGroundingVerdict(
         evaluated=True,
         checked_count=checked,
         ungrounded=tuple(ungrounded[: policy.failure_policy.max_reported]),

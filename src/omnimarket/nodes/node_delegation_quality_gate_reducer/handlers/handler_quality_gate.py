@@ -75,12 +75,14 @@ from io import BytesIO
 import yaml
 
 from omnimarket.delegation.content_grounding import (
+    evaluate_cause_grounding,
     evaluate_claim_grounding,
     evaluate_criteria_covered,
     evaluate_entry_cites_evidence,
     evaluate_name_resolution,
     evaluate_numeric_grounding,
     evaluate_required_input_content,
+    resolve_cause_grounding_policy,
     resolve_claim_grounding_policy,
     resolve_evidence_comment_policy,
     resolve_name_resolution_policy,
@@ -2269,6 +2271,47 @@ def _claim_grounding_check_name() -> str:
     return resolve_claim_grounding_policy().check_name
 
 
+def _cause_grounding_check_name() -> str:
+    """The contract-declared DoD name that arms the cause-grounding check."""
+    return resolve_cause_grounding_policy().check_name
+
+
+def _check_causes_grounded(
+    content: str,
+    grounding_source: str | None,
+) -> tuple[str | None, bool, tuple[ModelUngroundedIdentifier, ...]]:
+    """Run the contract-declared cause-grounding check (OMN-26777).
+
+    Returns ``(failure_reason_or_None, evaluated, ungrounded)``. Each cause the
+    source does not hold is carried as a ``ModelUngroundedIdentifier`` row of
+    class ``cause``, rendered ``cause:a theme setting (0 of 2 words ...)``.
+    """
+    verdict = evaluate_cause_grounding(
+        content=content,
+        grounding_source=grounding_source,
+        policy=resolve_cause_grounding_policy(),
+    )
+    if not verdict.evaluated:
+        return None, False, ()
+    rows = tuple(
+        ModelUngroundedIdentifier(
+            class_name="cause",
+            identifier=item.rendered(),
+            looked_up_as=item.cause,
+        )
+        for item in verdict.ungrounded
+    )
+    if not rows:
+        return None, True, ()
+    rendered = "; ".join(item.rendered() for item in verdict.ungrounded)
+    reason = (
+        f"{_UNGROUNDED_PREFIX}: {len(rows)} cause(s) stated by the response "
+        f"are not taken from the input and are not marked unknown or "
+        f"unverified: {rendered}"
+    )
+    return reason, True, rows
+
+
 def _check_claims_grounded(
     content: str,
     grounding_source: str | None,
@@ -2430,6 +2473,7 @@ def _evaluate_heuristic_checks(
     grounding_check = _identifier_grounding_check_name()
     numbers_check = _numeric_grounding_check_name()
     claims_check = _claim_grounding_check_name()
+    causes_check = _cause_grounding_check_name()
     operator_voice_check = operator_voice_check_name()
     evidence_policy = resolve_evidence_comment_policy()
     evidence_checks = {
@@ -2485,6 +2529,17 @@ def _evaluate_heuristic_checks(
                 skipped_heuristic.append(check)
                 continue
             ungrounded = ungrounded + claim_rows
+            _record_failure(check, reason)
+            evaluations.append(_rule_evaluation(check, reason))
+            continue
+        if check == causes_check:
+            reason, evaluated, cause_rows = _check_causes_grounded(
+                content, grounding_source
+            )
+            if not evaluated:
+                skipped_heuristic.append(check)
+                continue
+            ungrounded = ungrounded + cause_rows
             _record_failure(check, reason)
             evaluations.append(_rule_evaluation(check, reason))
             continue
@@ -3089,6 +3144,7 @@ def _is_reject_only_heuristic_check(check: str) -> bool:
         or check == _identifier_grounding_check_name()
         or check == _numeric_grounding_check_name()
         or check == _claim_grounding_check_name()
+        or check == _cause_grounding_check_name()
         or check == operator_voice_check_name()
         or bool(_MIN_LENGTH_CHECK_RE.match(check))
     )

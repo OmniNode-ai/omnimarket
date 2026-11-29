@@ -50,6 +50,7 @@ REQUIRED_FALSE_PASS_CLASSES: tuple[str, ...] = (
 REQUIRED_GATE_CHECKS: tuple[str, ...] = (
     "accurate",
     "accurate_summary",
+    "causes_grounded",
     "cites_sources",
     "cites_specific_lines",
     "claims_grounded",
