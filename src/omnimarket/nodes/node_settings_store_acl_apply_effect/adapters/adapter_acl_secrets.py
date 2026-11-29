@@ -51,20 +51,34 @@ def _run[T](coro: Awaitable[T]) -> T:
 
 class AdapterAclSecrets:
     def __init__(
-        self, *, store_handler: ProtocolSecretStoreHandler, folder: str
+        self,
+        *,
+        store_handler: ProtocolSecretStoreHandler,
+        folder: str,
+        read_paths: Mapping[str, str] | None = None,
     ) -> None:
         self._store = store_handler
         self._folder = folder
+        self._read_paths = dict(read_paths or {})
+
+    def _location(self, name: str) -> tuple[str, str]:
+        """The folder and key a read of ``name`` takes: its declared path, or the node's folder."""
+        path = self._read_paths.get(name)
+        if path is None:
+            return self._folder, name
+        folder, _, key = path.rpartition("/")
+        return folder or "/", key
 
     def read(self, names: tuple[str, ...]) -> Mapping[str, str]:
         values: dict[str, str] = {}
         for name in names:
+            folder, key = self._location(name)
             result = _run(
                 self._store.handle(
                     ModelSecretStoreRequest(
                         operation=EnumSecretStoreOperation.RESOLVE,
-                        folder=self._folder,
-                        key=name,
+                        folder=folder,
+                        key=key,
                     )
                 )
             )

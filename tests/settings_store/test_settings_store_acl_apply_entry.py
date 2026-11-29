@@ -159,3 +159,44 @@ def test_main_refuses_a_missing_bootstrap_input_by_name(
     f.write_text("ONEX_SETTINGS_STORE_ADDRESS=a\n", encoding="utf-8")
     assert main(["--bootstrap-file", str(f), "--dry-run"]) != 0
     assert "ONEX_SETTINGS_STORE_PORT" in capsys.readouterr().err
+
+
+def test_read_takes_a_declared_secret_from_its_declared_path() -> None:
+    store = FakeStoreHandler(EnumSecretStoreOutcome.RESOLVED, value="pw")
+    adapter = AdapterAclSecrets(
+        store_handler=store,
+        folder="/f",
+        read_paths={"A": "/shared/valkey/VALKEY_PASSWORD"},
+    )
+    assert adapter.read(("A", "B")) == {"A": "pw", "B": "pw"}
+    assert [(r.folder, r.key) for r in store.requests] == [
+        ("/shared/valkey", "VALKEY_PASSWORD"),
+        ("/f", "B"),
+    ]
+
+
+def test_build_handler_points_the_secret_store_at_the_overlays_location() -> None:
+    from omnimarket.models.overlay_documents.model_settings_store_bootstrap_overlay import (
+        ModelSettingsStoreSecretStoreLocation,
+    )
+
+    location = ModelSettingsStoreSecretStoreLocation.model_validate(
+        {
+            "provider": "infisical",
+            "address": "http://192.0.2.20:8880",
+            "project_id": "872e00f4-1279-49a4-8e16-a2bd961f4996",
+            "environment": "dev",
+            "plain_http_hosts": ["192.0.2.20"],
+            "identity_file": ".omnibase/.env",
+            "client_id_ref": "INFISICAL_CLIENT_ID",
+            "client_secret_ref": "INFISICAL_CLIENT_SECRET",
+        }
+    )
+    handler = build_handler(secret_store=location, admin_path="/shared/valkey/X")
+    store = handler._secrets._store
+    assert store._overlay is not None
+    assert store._overlay.provider == "infisical"
+    assert store._overlay.client_secret_ref == "INFISICAL_CLIENT_SECRET"
+    assert handler._secrets._read_paths == {
+        "SETTINGS_STORE_ADMIN_PASSWORD": "/shared/valkey/X"
+    }
