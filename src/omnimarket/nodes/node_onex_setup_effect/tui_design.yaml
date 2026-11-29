@@ -597,7 +597,7 @@ words:
   tab_hint_delegation: "space switch · ctrl+s save · esc close"
   tab_hint_dashboard_stopped: "s start · esc close"
   tab_hint_dashboard_running: "enter open · s stop · esc close"
-  tab_hint_docker: "s start · x stop · esc back"
+  tab_hint_docker: "s start · x stop · esc close"
   # The one line under the tabs: how many models, on how many servers, and the first.
   summary: "{dot} {models} · {servers} · {first}"
   summary_no_servers: "{dot} {models} · {first}"
