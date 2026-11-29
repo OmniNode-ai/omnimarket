@@ -179,6 +179,9 @@ from omnimarket.nodes.node_dod_verify.services.durable_evidence_gate import (
     default_contract_path,
     resolve_repo_contracts,
 )
+from omnimarket.nodes.node_dod_verify.services.integration_proof_budget import (
+    integration_proof_ceiling_s,
+)
 from omnimarket.nodes.node_dod_verify.services.local_gh_reads import (
     REAL_GH_ENV,
     install_gh_shim,
@@ -444,6 +447,9 @@ def _check_timeout_s() -> float:
 # check as unverifiable rather than
 # pretending the tree was current.
 _ALLOW_STALE_PRODUCT_CLONE_ENV = "DOD_VERIFY_ALLOW_STALE_PRODUCT_CLONE"
+# OMN-26725: the runtime declares that a clean, behind-only product clone is
+# fast-forwarded before its verdict instead of being refused.
+_REFRESH_PRODUCT_CLONE_ENV = "DOD_VERIFY_REFRESH_PRODUCT_CLONE"
 
 # OMN-20858: set by the OCC replay (``handler_occ_replay``) on the verifier it
 # runs against an already-merged head. The live ticket's criteria today are not
@@ -2465,6 +2471,13 @@ class EvidenceCollector:
         self.acceptance_summary: ModelDodAcceptanceSummary | None = None
         # OMN-20696: subject of the contract loaded for the current verdict.
         self.contract_subject: ModelDodContractSubject | None = None
+        # OMN-26725: one (subject, results) pair per governing contract of a
+        # multi-contract ticket, results under their own unprefixed item ids.
+        # Empty for any other run: the aggregate subject of a multi-contract
+        # run is UNBOUND, so a receipt is built per contract from these.
+        self.contract_groups: list[
+            tuple[ModelDodContractSubject, list[ModelEvidenceCheckResult]]
+        ] = []
         # OMN-20945: why the last ``_load_yaml`` returned None (file, line, key
         # for a duplicate mapping key); read when reporting a contract that
         # failed to parse.
@@ -2634,6 +2647,9 @@ class EvidenceCollector:
         governing = sorted(resolved, key=lambda engaged: engaged.pr.repo)
         multi = len(governing) > 1
         results: list[ModelEvidenceCheckResult] = []
+        groups: list[
+            tuple[ModelDodContractSubject, list[ModelEvidenceCheckResult]]
+        ] = []
         summaries: list[ModelDodAcceptanceSummary] = []
         subjects: list[ModelDodContractSubject] = []
         # OMN-20886: each contract's collection resets the criteria pins, so the
@@ -2661,6 +2677,8 @@ class EvidenceCollector:
                 ),
             )
             name = pr.repo.split("/", 1)[-1]
+            if self.contract_subject is not None:
+                groups.append((self.contract_subject, list(item_results)))
             if self._criteria_pins is not None:
                 pin_parts.append((name, self._criteria_pins))
                 if first_criteria_read is None:
@@ -2693,6 +2711,7 @@ class EvidenceCollector:
             self.acceptance_summary = _merge_acceptance_summaries(summaries)
             self._criteria_pins = merge_criteria_pins(pin_parts)
             self._criteria_read_before = first_criteria_read if pin_parts else None
+            self.contract_groups = groups
         elif subjects:
             self.contract_subject = subjects[0]
         self._durable_gate_inputs = ModelDurableEvidenceGateRunCommand(
@@ -2753,6 +2772,7 @@ class EvidenceCollector:
         """
         self.acceptance_summary = None
         self.contract_subject = None
+        self.contract_groups = []
         self.contract_load_error = None
         self.criteria_check = None
         self._criteria_pins = None
@@ -5771,6 +5791,16 @@ class EvidenceCollector:
                 ),
             )
 
+        if env_flag(_REFRESH_PRODUCT_CLONE_ENV, safe_default=False):
+            self._fast_forward_product_clone(cwd_path, upstream)
+            rc, head_sha, stderr = self._run_git(cwd_path, "rev-parse", "HEAD")
+            if rc != 0 or not head_sha:
+                return ModelProductCloneResolution(
+                    repo_root=repo_root,
+                    freshness=EnumProductCloneFreshness.UNKNOWN,
+                    detail=f"HEAD could not be resolved: {stderr or f'exit {rc}'}",
+                )
+
         rc, behind_raw, stderr = self._run_git(
             cwd_path, "rev-list", "--count", f"HEAD..{upstream}"
         )
@@ -5800,6 +5830,34 @@ class EvidenceCollector:
             comparison_pinned=False,
             behind=behind,
         )
+
+    def _fast_forward_product_clone(self, cwd_path: Path, upstream: str) -> bool:
+        """Fast-forward a clean clone that is only behind ``upstream`` (OMN-26725).
+
+        Runs after the fetch, before the verdict, and only when the runtime
+        declares ``DOD_VERIFY_REFRESH_PRODUCT_CLONE``. Never forces: a dirty
+        tree, a diverged HEAD (local commits upstream lacks) and a failed
+        merge leave the clone as it was, and the caller then measures and
+        refuses it as before.
+        """
+        rc, dirty, _stderr = self._run_git(cwd_path, "status", "--porcelain")
+        if rc != 0 or dirty:
+            return False
+        rc, _out, _stderr = self._run_git(
+            cwd_path, "merge-base", "--is-ancestor", "HEAD", upstream
+        )
+        if rc != 0:
+            return False
+        rc, _out, stderr = self._run_git(cwd_path, "merge", "--ff-only", upstream)
+        if rc != 0:
+            logger.warning(
+                "OMN-26725: fast-forward of %s to %s failed: %s",
+                cwd_path,
+                upstream,
+                stderr,
+            )
+            return False
+        return True
 
     def _is_deployed_product_clone(self, cwd: Path) -> bool:
         owner_tree = (
@@ -6736,7 +6794,10 @@ class EvidenceCollector:
                 run_env if run_env is not None else os.environ
             )
 
-        timeout_s = clamp_to_budget(_check_timeout_s())
+        # OMN-26725: an integration proof declares its own wait; every other
+        # command keeps the global ceiling, and the dispatch budget still clamps.
+        proof_ceiling_s = integration_proof_ceiling_s(cmd_str)
+        timeout_s = clamp_to_budget(max(_check_timeout_s(), proof_ceiling_s or 0.0))
         start = time.monotonic()
         try:
             # OMN-15382: list-form + explicit pipefail (not shell=True /
