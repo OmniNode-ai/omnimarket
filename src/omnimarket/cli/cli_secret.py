@@ -233,9 +233,13 @@ def _tenant_key_store() -> LocalByokCredentialStore:
     return LocalByokCredentialStore()
 
 
-def _central_secret_handler() -> HandlerSecretStore:
-    """The secret store node's handler, store and identity from this machine's overlay."""
-    return HandlerSecretStore()
+def _central_secret_handler(environment: str | None = None) -> HandlerSecretStore:
+    """The secret store node's handler, store and identity from this machine's overlay.
+
+    ``environment`` names the store environment of the write (OMN-26566); with
+    none, the overlay's own.
+    """
+    return HandlerSecretStore(environment=environment)
 
 
 _signed_in_gateway = signed_in_gateway
@@ -366,6 +370,22 @@ def _resolve_bound_host(declared: str | None) -> str | None:
     return None
 
 
+def _check_secret_environment(
+    secret_environment: str | None, store_choice: str, done: str
+) -> None:
+    """``--secret-environment`` names a central store environment; refuse it otherwise."""
+    if secret_environment is None:
+        return
+    if not secret_environment.strip():
+        raise click.ClickException(
+            f"--secret-environment must not be empty; nothing was {done}."
+        )
+    if store_choice != "central":
+        raise click.ClickException(
+            f"--secret-environment needs --store central; nothing was {done}."
+        )
+
+
 @secret_group.command("register-tenant-key")
 @click.argument("provider")
 @click.option(
@@ -438,6 +458,16 @@ def _resolve_bound_host(declared: str | None) -> str | None:
         "lab host resolves it; this machine's store is left untouched."
     ),
 )
+@click.option(
+    "--secret-environment",
+    "secret_environment",
+    default=None,
+    help=(
+        "The central store environment the key is written to (for example stability, "
+        "where the stability lane reads). Omit it and the machine overlay's "
+        "environment is used. Needs --store central."
+    ),
+)
 def register_tenant_key(
     provider: str,
     tenant: str | None,
@@ -449,6 +479,7 @@ def register_tenant_key(
     host: str | None,
     workspace_id: str | None,
     store_choice: str,
+    secret_environment: str | None,
     base_url: str | None,
     connection_id: str | None,
 ) -> None:
@@ -460,6 +491,7 @@ def register_tenant_key(
     """
     if tenant is not None and not tenant.strip():
         raise click.ClickException("--tenant must not be empty; nothing was stored.")
+    _check_secret_environment(secret_environment, store_choice, "stored")
     expires_at = parse_expires(expires)
     signed_in = (
         _signed_in_gateway() if host is None and store_choice == "local" else None
@@ -510,7 +542,7 @@ def register_tenant_key(
             workspace_id=workspace_id,
         )
         secret_store = (
-            CentralTenantKeyStore(_central_secret_handler())
+            CentralTenantKeyStore(_central_secret_handler(secret_environment))
             if central
             else _tenant_key_store()
         )
@@ -548,15 +580,30 @@ def register_tenant_key(
     show_default=True,
     help="Where the value is held: this machine's store, or the shared tenant folder.",
 )
+@click.option(
+    "--secret-environment",
+    "secret_environment",
+    default=None,
+    help=(
+        "The central store environment the key is deleted from (for example stability, "
+        "where the stability lane reads). Omit it and the machine overlay's "
+        "environment is used. Needs --store central."
+    ),
+)
 def revoke_tenant_key(
-    api_key_ref: str, tenant: str, host: str | None, store_choice: str
+    api_key_ref: str,
+    tenant: str,
+    host: str | None,
+    store_choice: str,
+    secret_environment: str | None,
 ) -> None:
     """Revoke a tenant's provider key: publish credential-revoked, then delete it."""
     if not tenant.strip():
         raise click.ClickException("--tenant must not be empty; nothing was revoked.")
+    _check_secret_environment(secret_environment, store_choice, "revoked")
     lane_host = _resolve_bound_host(host)
     secret_store = (
-        CentralTenantKeyStore(_central_secret_handler())
+        CentralTenantKeyStore(_central_secret_handler(secret_environment))
         if store_choice == "central"
         else _tenant_key_store()
     )
