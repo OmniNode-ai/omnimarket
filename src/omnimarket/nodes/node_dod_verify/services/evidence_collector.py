@@ -146,6 +146,7 @@ from omnimarket.nodes.node_dod_verify.services.ac_falsifier_checks import (
 )
 from omnimarket.nodes.node_dod_verify.services.behavior_check_execution import (
     command_failure,
+    scrub_broker_environment,
     scrub_database_environment,
 )
 from omnimarket.nodes.node_dod_verify.services.check_proof_class import (
@@ -6801,6 +6802,10 @@ class EvidenceCollector:
             run_env = scrub_database_environment(
                 run_env if run_env is not None else os.environ
             )
+            # OMN-26725: the verifier's broker login is withheld the same way, except
+            # from a lab-work item, which reaches the bus with it.
+            if _LAB_WORK_INVOCATION_RE.search(cmd_str) is None:
+                run_env = scrub_broker_environment(run_env)
 
         # OMN-26725: an integration proof declares its own wait; every other
         # command keeps the global ceiling, and the dispatch budget still clamps.
