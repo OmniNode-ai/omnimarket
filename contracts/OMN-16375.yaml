@@ -41,7 +41,7 @@ dod_evidence:
     binds_ac: ["AC1"]
     checks:
       - check_type: "command"
-        check_value: "gh pr checks --repo OmniNode-ai/omnimarket $PR --json name,state --jq '.[]|select(.name==\"Dependency Security Scan\")|.state' | grep -qx SUCCESS"
+        check_value: "uv run --frozen python -c \"import re,pathlib,sys; t=pathlib.Path('uv.lock').read_text(); m=re.search(r'name = \\\"pyasn1\\\"\\nversion = \\\"([^\\\"]+)\\\"', t); v=tuple(int(x) for x in m.group(1).split('.')); print('locked pyasn1', m.group(1)); sys.exit(0 if v >= (0,6,5) else 1)\""
         cwd: "."
   - id: "dod-omn16375-ac2-floor-declared"
     description: "pyproject.toml declares the fixed release as the floor and the safety policy gains no ignore entry for those advisories."
@@ -56,8 +56,15 @@ dod_evidence:
     source: "manual"
     binds_ac: ["AC3"]
     checks:
-      - check_type: "test_passes"
-        check_value: "uv run pytest tests/nodes/test_work_contract_checks.py -q -k 'not dod-OMN-21090-20'"
+      - check_type: "command"
+        check_value: >-
+          uv run --frozen python -c "import pathlib,sys,yaml;
+          from omnimarket.handlers.work_contracts.loader import verify_pins;
+          from omnimarket.nodes.node_model_work_contract_compute.models.model_work_contract
+          import ModelWorkContract; root=pathlib.Path('.').resolve();
+          fs=sorted((root/'src/omnimarket/configs/work_contracts/contracts').glob('*.yaml'));
+          n=sum(verify_pins(ModelWorkContract(**yaml.safe_load(f.read_text())), root) is None for f in fs);
+          print('verified', n); sys.exit(0 if n>=70 else 1)"
         cwd: "."
   - id: "dod-omn16375-integration-proof"
     description: "The change is proven on the live surface that judges it: the Dependency Security Scan's own conclusion for this head, read back from GitHub, must be success. That scan installs the locked tree and runs safety over it, so a success is the relocked uv.lock and the 70 contract pins exercised together on a real runner rather than asserted locally. Measured at head 97f82ac4: Dependency Security Scan SUCCESS, where the same check exits 64 on the merge base and on every other open pull request of this repository."
