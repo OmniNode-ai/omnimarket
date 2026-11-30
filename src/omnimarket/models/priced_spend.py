@@ -266,7 +266,9 @@ def priced_spend(row: Mapping[str, object]) -> Decimal | None:
                 models_dev_price=model_catalog.models_dev_price_with_read_time,
             )
             if priced is not None:
-                return spend
+                prices, _, _ = priced
+                free = prices == (Decimal("0"), Decimal("0"))
+                return None if free and spend > 0 else spend
         return None
     free = entry.input_cost_per_1k == 0 and entry.output_cost_per_1k == 0
     return None if free and spend > 0 else spend

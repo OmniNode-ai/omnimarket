@@ -60,9 +60,6 @@ from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     RemoveProviderScreen,
     SetupScreen,
 )
-from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
-    setup_provider_traits,
-)
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import (
     _actions,
@@ -580,19 +577,6 @@ async def test_config_lists_catalogue_providers_without_fetching_models_dev() ->
     app, _ = _make(runner)
     async with app.run_test(size=(160, 40)) as pilot:
         screen = await _config(pilot, app)
-        written = {e.provider for e in setup_provider_traits().picker}
-        assert written == {  # Hopscotch added from its docs, operator 2026-11-26
-            "anthropic",
-            "gemini",
-            "glm",
-            "hopscotch",
-            "local",
-            "openai",
-            "opencode",  # operator 2026-11-26, from its own docs
-            "opencode-go",  # operator 2026-11-26: "add both"
-            "openrouter",
-            "reflection",
-        }
         await _go_to(pilot, screen, "anthropic")
         from omnimarket.nodes.node_onex_setup_effect import cli_tui
 

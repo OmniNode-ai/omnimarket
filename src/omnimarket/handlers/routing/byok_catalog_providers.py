@@ -145,7 +145,9 @@ class ByokCatalogListError(ValueError):
 
 
 def _is_plan(provider_id: str, name: str) -> bool:
-    return bool(_PLAN.search(provider_id.replace("-", " ")) or _PLAN.search(name))
+    normalized_id = provider_id.replace("-", " ").replace("_", " ")
+    normalized_name = name.replace("-", " ").replace("_", " ")
+    return bool(_PLAN.search(normalized_id) or _PLAN.search(normalized_name))
 
 
 def _fixed_https_base(api: str) -> str | None:

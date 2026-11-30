@@ -170,10 +170,11 @@ def _arrange(
 
 
 def _add(provider: str) -> Any:
+    key = _KEYS.get(provider, f"sk-synthetic-omn26688-{provider}-never-printed")
     return CliRunner().invoke(
         models_group,
         ["add", provider, "--model", "fixture-model-1"],
-        input=f"{_KEYS[provider]}\n",
+        input=f"{key}\n",
     )
 
 
@@ -183,11 +184,25 @@ def _add(provider: str) -> Any:
 def test_onex_models_add_takes_a_catalogue_provider(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """C1."""
+    """AC1: every shipped OpenAI-compatible provider accepts its own key and URL."""
     _arrange(monkeypatch, tmp_path)
-    result = _add("deepseek")
-    assert result.exit_code == 0, result.output
-    assert "deepseek" in customer_provider_catalogue()
+    from omnimarket.handlers.routing.byok_catalog_providers import (
+        load_byok_catalog_providers,
+    )
+
+    providers = load_byok_catalog_providers()
+    assert providers
+    store = LocalByokCredentialStore()
+    for provider, catalog_row in providers.items():
+        key = _KEYS.get(provider, f"sk-synthetic-omn26688-{provider}-never-printed")
+        result = _add(provider)
+        assert result.exit_code == 0, (provider, result.output)
+        assert provider in customer_provider_catalogue()
+        route = resolve_byok_provider_backend(provider)
+        assert route is not None, provider
+        assert route.models_url == f"{catalog_row.api}/models", provider
+        assert route.endpoint_url == f"{catalog_row.api}/chat/completions", provider
+        assert asyncio.run(store.get_secret(f"llm.{provider}.api_key")) == key
 
 
 def test_two_catalogue_providers_keep_their_own_keys(
@@ -217,6 +232,14 @@ def test_each_key_goes_only_to_its_own_listed_url(
     assert _KEYS["deepseek"] in by_url[f"{_DEEPSEEK[2]}/models"]
     assert _KEYS["fireworks-ai"] in by_url[f"{_FIREWORKS[2]}/models"]
     assert delegate.pins == ["byok-deepseek", "byok-fireworks-ai"]
+    for provider, (_, _, base) in (
+        ("deepseek", _DEEPSEEK),
+        ("fireworks-ai", _FIREWORKS),
+    ):
+        route = resolve_byok_provider_backend(provider)
+        assert route is not None
+        assert route.models_url == f"{base}/models"
+        assert route.endpoint_url == f"{base}/chat/completions"
 
 
 @pytest.mark.parametrize("provider", [_DEEPSEEK, _FIREWORKS], ids=lambda p: p[0])
@@ -235,6 +258,75 @@ def test_a_catalogue_provider_routes_to_its_listed_url(
     assert row.customer_chooses_model is True
 
 
+@pytest.mark.parametrize("provider", ["deepseek", "fireworks-ai"])
+def test_delegation_posts_to_catalogue_provider_endpoint_with_its_own_key(
+    provider: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AC2: the delegation handler sends each key to its provider's listed URL."""
+    from uuid import uuid4
+
+    from pydantic import SecretStr
+
+    from omnimarket.enums.enum_secret_source import EnumSecretSource
+    from omnimarket.events.llm_delegation_call import ModelLlmDelegationCallRequest
+    from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
+        handler_llm_delegation_call as effect,
+    )
+    from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
+        transport,
+    )
+
+    row = resolve_byok_provider_backend(provider)
+    assert row is not None
+    key = _KEYS[provider]
+    calls: list[tuple[str, dict[str, str]]] = []
+
+    def post_chat_completion(
+        *,
+        endpoint_url: str,
+        payload: dict[str, Any],
+        extra_headers: dict[str, str],
+        **_: Any,
+    ) -> Any:
+        calls.append((endpoint_url, dict(extra_headers)))
+        return transport.ModelTransportResponse(
+            status_code=200,
+            json_body={
+                "model": payload["model"],
+                "choices": [{"message": {"content": "hello"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            },
+            latency_ms=1,
+        )
+
+    monkeypatch.setattr(transport, "post_chat_completion", post_chat_completion)
+    monkeypatch.setattr(effect, "_is_endpoint_healthy", lambda _: True)
+    monkeypatch.setattr(effect, "_get_served_model_ids", lambda _: None)
+    monkeypatch.setattr(
+        effect,
+        "resolve_api_key_with_source_loop_safe",
+        lambda *_args, **_kwargs: (SecretStr(key), EnumSecretSource.LOCAL_STORE),
+    )
+    result = effect.HandlerLlmDelegationCall().handle(
+        ModelLlmDelegationCallRequest(
+            request_id=str(uuid4()),
+            correlation_id=str(uuid4()),
+            causation_id=str(uuid4()),
+            model_id="fixture-model-1",
+            endpoint_ref=row.endpoint_url,
+            prompt="say hello",
+            prompt_hash="0" * 64,
+            timeout_seconds=5,
+            secret_ref=f"llm.{provider}.api_key",
+            api_key_env=None,
+        )
+    )
+
+    assert result.success, result.error_message
+    assert calls == [(row.endpoint_url, {"Authorization": f"Bearer {key}"})]
+
+
 # --------------------------------------------------------------------------- C4-C5
 
 
@@ -246,7 +338,13 @@ def test_an_id_not_on_the_list_still_has_no_route() -> None:
 
 
 @pytest.mark.parametrize(
-    "plan_id", ["zai-coding-plan", "kimi-code-plan-global", "alibaba-token-plan"]
+    "plan_id",
+    [
+        "zai-coding-plan",
+        "kimi-code-plan-global",
+        "alibaba-token-plan",
+        "acme_token_plan",
+    ],
 )
 def test_a_coding_or_token_plan_has_no_route_and_is_not_offered(plan_id: str) -> None:
     """C5: this ticket ships with the rulings file empty, so no plan is offered."""
@@ -319,6 +417,13 @@ _DOC = {
         "doc": "https://acme.example",
         "models": {"m": {}},
     },
+    "acme_token_plan": {
+        "name": "Acme Special",
+        "npm": "@ai-sdk/openai-compatible",
+        "api": "https://api.acme.example/special/v1",
+        "doc": "https://acme.example",
+        "models": {"m": {}},
+    },
     "dup-of-declared": {
         "name": "Duplicate",
         "npm": "@ai-sdk/openai-compatible",
@@ -359,25 +464,71 @@ def test_the_generator_keeps_only_fixed_https_openai_compatible_providers() -> N
 
 
 def test_a_plan_is_kept_only_with_a_ruling_row() -> None:
-    """C5, C6: positive control: the same plan with a ruling row is kept."""
+    """AC4: plan ids, including underscore-separated ones, need a ruling."""
     from omnimarket.handlers.routing.byok_catalog_providers import (
         ModelByokCatalogPlanRuling,
         select_catalog_providers,
     )
 
-    ruling = ModelByokCatalogPlanRuling(
-        provider="acme-coding-plan",
-        doc_url="https://acme.example/terms",
-        quote="API keys may be used in third-party tools.",
-        read_on="2026-11-26",
+    unrulled = select_catalog_providers(
+        _DOC,
+        declared_ids=frozenset(),
+        declared_hosts=frozenset({"api.declared.example"}),
+        rulings=(),
+    )
+    assert [p.id for p in unrulled] == ["keepme"]
+    rulings = tuple(
+        ModelByokCatalogPlanRuling(
+            provider=provider,
+            doc_url="https://acme.example/terms",
+            quote="API keys may be used in third-party tools.",
+            read_on="2026-11-26",
+        )
+        for provider in ("acme-coding-plan", "acme_token_plan")
     )
     kept = select_catalog_providers(
         _DOC,
         declared_ids=frozenset(),
         declared_hosts=frozenset({"api.declared.example"}),
+        rulings=rulings,
+    )
+    assert [p.id for p in kept] == [
+        "acme-coding-plan",
+        "acme_token_plan",
+        "keepme",
+    ]
+
+
+def test_underscore_token_plan_is_kept_only_with_a_ruling() -> None:
+    """AC4: an underscore is a word separator in a provider id."""
+    from omnimarket.handlers.routing.byok_catalog_providers import (
+        ModelByokCatalogPlanRuling,
+        select_catalog_providers,
+    )
+
+    row = {"acme_token_plan": _DOC["acme_token_plan"]}
+    assert (
+        select_catalog_providers(
+            row,
+            declared_ids=frozenset(),
+            declared_hosts=frozenset(),
+            rulings=(),
+        )
+        == ()
+    )
+    ruling = ModelByokCatalogPlanRuling(
+        provider="acme_token_plan",
+        doc_url="https://acme.example/terms",
+        quote="API keys may be used in third-party tools.",
+        read_on="2026-11-26",
+    )
+    kept = select_catalog_providers(
+        row,
+        declared_ids=frozenset(),
+        declared_hosts=frozenset(),
         rulings=(ruling,),
     )
-    assert [p.id for p in kept] == ["acme-coding-plan", "keepme"]
+    assert [provider.id for provider in kept] == ["acme_token_plan"]
 
 
 def test_the_shipped_list_follows_every_rule() -> None:
@@ -454,6 +605,31 @@ def test_metering_names_and_prices_a_catalogue_provider(
             "delegated_to": "byok-deepseek",
         }
     ) == Decimal("0.00000227")
+
+
+def test_byok_free_model_with_positive_spend_is_unpriced(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """C7: the BYOK fallback preserves the free-model guard."""
+    from omnimarket.models.priced_spend import priced_spend
+
+    index = model_catalog.ModelsDevIndex(
+        models={("deepseek", "deepseek-chat"): {"cost": {"input": 0, "output": 0}}},
+        fetched_at="2026-11-26T06:08:00Z",
+        stale=False,
+        error=None,
+    )
+    monkeypatch.setattr(model_catalog, "pricing_models_dev_index", lambda: index)
+    assert (
+        priced_spend(
+            {
+                "cost_usd": "0.00000227",
+                "model_name": "deepseek-chat",
+                "delegated_to": "byok-deepseek",
+            }
+        )
+        is None
+    )
 
 
 def test_the_models_dev_index_keeps_catalogue_providers() -> None:
