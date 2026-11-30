@@ -1287,6 +1287,8 @@ class SetupScreen(_TabbedScreen[None]):
         self._basket: dict[str, ModelTuiSetupChoice] = {}
         self._find_timer: Timer | None = None
         self._loading = False
+        # The provider and key or URL a list read is in flight for, if one is.
+        self._finding: tuple[str, str] | None = None
         # The provider and key or URL the shown model list was read for.
         self._listed: tuple[str, str] | None = None
 
@@ -1833,6 +1835,7 @@ class SetupScreen(_TabbedScreen[None]):
         wanted = self._source()
         note.update(_say("loading", provider=_label(provider)))
         self._loading = True
+        self._finding = wanted
         try:
             await self._fetch(note, provider, wanted)
         except NoMatches:  # the user left this tab while the list was loading
@@ -1842,6 +1845,8 @@ class SetupScreen(_TabbedScreen[None]):
             self._mark_key(None)
         finally:
             self._loading = False
+            if self._finding == wanted:
+                self._finding = None
 
     async def _fetch(
         self, note: Static, provider: str, wanted: tuple[str, str]
@@ -1943,7 +1948,7 @@ class SetupScreen(_TabbedScreen[None]):
         table = self.query_one("#found", ModelTable)
         if table.entries and self._listed == self._source():
             table.focus_rows()
-        else:
+        elif self._finding != self._source():  # the same read in flight is enough
             self.run_worker(self._find(), exclusive=True, group="find")
 
     def _add_current(self) -> bool:

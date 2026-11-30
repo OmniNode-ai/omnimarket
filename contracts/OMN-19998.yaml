@@ -301,6 +301,11 @@ requirements:
     acceptance:
       - id: AC142
         statement: 'AC142: importing omnimarket.inference.provider_response_error or the BYOK model discovery module loads none of the heavy sibling modules, every name in omnimarket.inference.__all__ still resolves on first use, and an unknown name raises AttributeError -- falsifier: uv run --frozen pytest tests/unit/inference/test_inference_package_lazy_exports_omn19998.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-tui-enter-in-flight-search
+    statement: Enter in the TUI key or URL field starts no second model search while the typing-scheduled search for the same provider and source is already in flight.
+    acceptance:
+      - id: AC143
+        statement: 'AC143: with the scheduled search already in flight, Enter in the URL field starts no second discovery, and Enter with no search in flight still searches once -- falsifier: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_late_reads.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: Recorded gate subject spellings and named causes run through the production ledger parser and contract handler.
@@ -1149,4 +1154,12 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_hook_parse_probe_compute -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-tui-enter-in-flight-search
+    description: With the scheduled model search in flight (a loaded runner), Enter in the URL field starts no second discovery. At the base the in-flight test fails with two discover calls, the assertion Tests split 9 showed on dev; with the change it passes next to the existing Enter test.
+    source: manual
+    binds_ac: [AC143]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_late_reads.py -q --no-cov -n 0 -p no:randomly
         cwd: .
