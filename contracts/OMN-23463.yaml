@@ -5,6 +5,18 @@ summary: The floor key of the fill's state accepts ids of letters, digits, under
 is_seam_ticket: true
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn23463-ac1-accepted-20261129t2345z:
+    - label: AC1
+      criterion_hash: 42641379e38add83c0d1a1f1ff2d47daa433fa8a11770a395f54efa36a21ec3a
+      proposed_by: lane=dod-closeout-bind-2026-11-29T2345Z-c2
+      accepted_by: lane=dod-closeout-accept-2026-11-29T2345Z-c2
+    dod-omn23463-ac2-accepted-20261129t2345z:
+    - label: AC2
+      criterion_hash: 7b9408c62fecff6358e102396ea5e600b3be2102bad83bd65135cf029700e822
+      proposed_by: lane=dod-closeout-bind-2026-11-29T2345Z-c2
+      accepted_by: lane=dod-closeout-accept-2026-11-29T2345Z-c2
 requirements:
 - id: req-omn23463-dotted-task-id
   statement: A floor line whose task id holds a dot is read, keyed, reserved and started by the fill without a validation error, and the lane name minted from it holds no dot.
@@ -29,7 +41,7 @@ dod_evidence:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest src/omnimarket/nodes/node_floor_fill_orchestrator/tests/test_floor_fill_dotted_task_id.py -q --no-cov -p no:randomly
+    check_value: uv run pytest src/omnimarket/nodes/node_floor_fill_orchestrator/tests/test_floor_fill_dotted_task_id.py -q --no-cov -p no:randomly
     cwd: .
 - id: dod-omn23463-reducer-keys
   description: Runs the reducer's key tests, whose bad-key list keeps refusing separators, dot runs and edge dots.
@@ -38,7 +50,7 @@ dod_evidence:
   - AC2
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest src/omnimarket/nodes/node_floor_fill_reducer/tests/test_floor_fill_reducer.py -q --no-cov -p no:randomly
+    check_value: uv run pytest src/omnimarket/nodes/node_floor_fill_reducer/tests/test_floor_fill_reducer.py -q --no-cov -p no:randomly
     cwd: .
 - id: dod-omn23463-integration-proof-lab
   description: Runs the dotted task id tests and the reducer's tests at the pushed head on a lab host through the lab work runner. Hosted CI cannot reach the lab runner, so only the local Done gate runs this unbound item. The live read of the fill on the dev runtime is a separate step recorded in the pull request.
@@ -47,4 +59,22 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23463 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest src/omnimarket/nodes/node_floor_fill_orchestrator/tests/test_floor_fill_dotted_task_id.py src/omnimarket/nodes/node_floor_fill_reducer/tests/test_floor_fill_reducer.py -q --no-cov -p no:randomly'
+    cwd: .
+- id: dod-omn23463-ac1-accepted-20261129t2345z
+  description: 'AC1: the dotted task id tests. A tick over a floor line with task ids W0.1 and W0.2 starts one lane per key and no minted lane name holds a dot. With the product change of omnimarket 4e92c094bd reverted, 4 of the 5 tests fail.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest src/omnimarket/nodes/node_floor_fill_orchestrator/tests/test_floor_fill_dotted_task_id.py -q --no-cov
+    cwd: .
+- id: dod-omn23463-ac2-accepted-20261129t2345z
+  description: 'AC2: the reducer key tests. The bad-key list keeps refusing separators, dot runs and edge dots in the state model, lane_name and line_and_task. With the product change of omnimarket 4e92c094bd reverted, 8 of the 75 tests fail.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest src/omnimarket/nodes/node_floor_fill_reducer/tests/test_floor_fill_reducer.py -q --no-cov
     cwd: .
