@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from urllib.parse import urlsplit
 
 import pytest
 from pydantic import SecretStr
@@ -252,6 +253,17 @@ async def test_a_new_user_opens_on_available_and_search_finds_either_tab() -> No
         await _settle(pilot, 3)
         assert screen.view == "available"
         assert _rows(screen) == ["anthropic"]
+        available_count = len(
+            {entry.provider for entry in cli_tui._picker()} - {"openrouter", "ollama"}
+        )
+        assert _text(screen.query_one("#cfg-count")) == f"1 of {available_count}"
+        await pilot.press("enter")
+        await _settle(pilot, 3)
+        assert screen.current() == "anthropic"
+        assert _table(screen).has_focus
+        await pilot.press("enter")
+        await _settle(pilot)
+        assert isinstance(app.screen, KeyScreen)
 
 
 async def test_enter_on_a_provider_with_no_key_asks_in_a_window() -> None:
@@ -267,8 +279,22 @@ async def test_enter_on_a_provider_with_no_key_asks_in_a_window() -> None:
         assert "Anthropic" in str(app.screen.query_one("#ks-box").border_title)
         assert app.focused is app.screen.query_one("#ks-field", Input)
         said = _box_text(app.screen.query_one("#ks-box"))
-        assert "api.anthropic.com" in said, said
-        assert "platform.claude.com/settings/keys" in said, said
+        links = [
+            urlsplit(token.rstrip(".,;:)"))
+            if "://" in token
+            else urlsplit(f"https://{token.rstrip('.,;:)')}")
+            for token in said.split()
+        ]
+        assert any(
+            link.scheme == "https" and link.hostname == "api.anthropic.com"
+            for link in links
+        ), said
+        assert any(
+            link.scheme == "https"
+            and link.hostname == "platform.claude.com"
+            and link.path == "/settings/keys"
+            for link in links
+        ), said
         await pilot.press("escape")
         await _settle(pilot)
         assert app.screen is screen
@@ -415,6 +441,33 @@ async def test_test_and_remove_act_on_your_provider_and_remove_asks() -> None:
     assert ("models", "remove", "openrouter") in runner.calls
 
 
+async def test_a_refused_provider_remove_says_why_and_keeps_the_screen() -> None:
+    reason = "OpenRouter is the last model delegation can use"
+
+    class _RefusedRemove(_Runner):
+        async def capture(self, argv, stdin=None):
+            if argv[:2] == ("models", "remove"):
+                self.calls.append(argv)
+                self.stdins.append(stdin)
+                return 1, "", f"Error: {reason}. Nothing was changed."
+            return await super().capture(argv, stdin)
+
+    runner = _RefusedRemove([], by_command=_selected_rows(connection=False))
+    app, _ = _make(runner)
+    async with app.run_test(size=(160, 40)) as pilot:
+        screen = await _config(pilot, app)
+        await _go_to(pilot, screen, "openrouter")
+        await pilot.press("x")
+        await _settle(pilot)
+        app.screen.query_one("#rm-yes", Button).press()
+        await _settle(pilot, 12)
+        note = _text(screen.query_one("#note"))
+        assert reason in note, note
+        assert "Error:" not in note
+        assert app.screen is screen
+    assert ("models", "remove", "openrouter") in runner.calls
+
+
 async def test_plus_on_the_model_tab_opens_the_providers() -> None:
     """T9: providers are chosen on Config; + takes the Model tab there."""
     app, _ = _make(_runner())
@@ -503,6 +556,10 @@ async def test_typing_on_the_table_searches_and_up_reaches_the_search() -> None:
         assert "openrouter" not in rows
         search.value = ""
         await _settle(pilot, 3)
+        search.focus()
+        await pilot.press("down")
+        await _settle(pilot, 3)
+        assert app.focused is _table(screen)
         table = _table(screen)
         table.focus()
         table.move_cursor(row=0)

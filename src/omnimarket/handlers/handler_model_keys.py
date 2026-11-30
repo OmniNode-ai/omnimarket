@@ -49,6 +49,7 @@ from omnimarket.handlers.routing.byok_provider_backends import (
     require_byok_plan_permitted,
     resolve_byok_provider_backend,
 )
+from omnimarket.handlers.routing.provider_feature_flags import provider_turned_off
 from omnimarket.inference.local_byok_credential_adapter import (
     LocalByokCredentialStore,
     resolve_local_byok_credential_plan,
@@ -746,7 +747,12 @@ def add_key(
 
 def list_providers() -> tuple[ModelModelStatus, ...]:
     """Each provider: set up or not, its models and its last test result."""
-    return model_handler().handle(ModelModelSetupRequest(operation="status")).providers
+    statuses = (
+        model_handler().handle(ModelModelSetupRequest(operation="status")).providers
+    )
+    return tuple(
+        status for status in statuses if provider_turned_off(status.provider) is None
+    )
 
 
 def _usable(status: ModelModelStatus) -> bool:

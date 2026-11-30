@@ -36,9 +36,15 @@ from omnimarket.handlers.routing import byok_model_listing
 from omnimarket.handlers.routing.byok_model_listing import list_byok_models
 
 _RECORDED = json.loads(
-    (Path(__file__).parent / "fixtures" / "opencode_models_2026-11-26.json").read_text(
-        encoding="utf-8"
-    )
+    (
+        Path(__file__).resolve().parents[3]
+        / "evidence"
+        / "OMN-26688"
+        / "opencode_models_2026-11-26.json"
+    ).read_text(encoding="utf-8")
+)
+_RECORDED_DEEPSEEK_ID = next(
+    entry["id"] for entry in _RECORDED["data"] if entry["id"].startswith("deepseek-")
 )
 
 
@@ -54,13 +60,13 @@ def test_only_paid_chat_models_are_offered() -> None:
     """P1."""
     recorded = {entry["id"] for entry in _RECORDED["data"]}
     assert {"big-pickle", "text-embedding-3-small", "gpt-live-1"} <= recorded
-    assert sorted(_listing()) == ["claude-sonnet-5-5", "deepseek-v4-pro"]
+    assert sorted(_listing()) == ["claude-sonnet-5-5", _RECORDED_DEEPSEEK_ID]
 
 
 def test_each_detail_is_read_as_opencode_states_it() -> None:
     """P2."""
     models = _listing()
-    deepseek = models["deepseek-v4-pro"]
+    deepseek = models[_RECORDED_DEEPSEEK_ID]
     assert deepseek.name == "DeepSeek V4 Pro"
     assert deepseek.context_tokens == 1_000_000
     assert deepseek.max_output_tokens == 384_000
@@ -83,9 +89,9 @@ def test_each_detail_is_read_as_opencode_states_it() -> None:
 def test_an_unstated_price_is_unknown_not_free() -> None:
     """P3."""
     body = copy.deepcopy(_RECORDED)
-    entry = next(e for e in body["data"] if e["id"] == "deepseek-v4-pro")
+    entry = next(e for e in body["data"] if e["id"] == _RECORDED_DEEPSEEK_ID)
     del entry["cost"]
-    model = _listing(body)["deepseek-v4-pro"]  # still offered: not stated free
+    model = _listing(body)[_RECORDED_DEEPSEEK_ID]  # still offered: not stated free
     assert model.input_usd_per_million is None
     assert model.output_usd_per_million is None
 

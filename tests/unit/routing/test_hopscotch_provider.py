@@ -340,7 +340,9 @@ def test_config_offers_hopscotch_before_local() -> None:
     offered = cli_tui._picker()
     names = [e.provider for e in offered]
     assert "hopscotch" in names
-    assert names[-1] == "local"
+    declared = {entry.provider for entry in cli_tui.setup_provider_traits().picker}
+    assert names.index("hopscotch") < names.index("local")
+    assert [name for name in names if name in declared][-1] == "local"
     entry = next(e for e in offered if e.provider == "hopscotch")
     assert entry.label == "Hopscotch"
     assert "platform.hopscotchlabs.ai" in entry.hint

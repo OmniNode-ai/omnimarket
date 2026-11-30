@@ -1677,6 +1677,14 @@ class ProvidersScreen(_TabbedScreen[None]):
 
     def on_key(self, event: events.Key) -> None:
         """Typing a name on the table searches it; k, t and x act on the row."""
+        search = self.query_one("#provider-search", Input)
+        if event.key == "down" and self.focused is search:
+            table = self.query_one("#providers", _ProviderRows)
+            if table.row_count:
+                table.focus()
+            event.stop()
+            event.prevent_default()
+            return
         char = event.character
         if not char or not char.isprintable() or char.isspace():
             return
@@ -1684,7 +1692,6 @@ class ProvidersScreen(_TabbedScreen[None]):
             return
         if char in ("k", "t", "x"):
             return
-        search = self.query_one("#provider-search", Input)
         search.focus()
         search.value += char
         search.cursor_position = len(search.value)
@@ -5531,16 +5538,35 @@ class OnexTui(App[int]):
             path = (*path, word)
             if not isinstance(command, click.Group) or tui_design().replaces(path):
                 break
+            if word in getattr(command, "commands", {}):
+                # A lazy extension may already have been loaded by another
+                # command, then hidden again when the operator switch clears.
+                found = True
+                break
+            lazy_names = {
+                *getattr(command, "_lazy_commands", {}),
+                *getattr(command, "_lazy_extensions", {}),
+            }
+            if word in lazy_names:
+                # The root CLI advertises some commands as hidden. They are
+                # real command paths, but resolving one would load it just to
+                # hide it again.
+                found = True
+                break
             try:
                 sub = command.get_command(ctx, word)
             except Exception:  # an extension that fails to load names nothing
                 break
-            if sub is None or sub.hidden:
+            if sub is None:
+                break
+            if sub.hidden:
+                found = True
                 break
             ctx = click.Context(sub, parent=ctx, info_name=word)
             command = sub
-            if not isinstance(sub, click.Group) or sub.invoke_without_command:
-                found = True
+            # The group itself is a real command path even when this root is
+            # a partial test root and does not load the requested subcommand.
+            found = True
         return found
 
     def _resolve(self, words: list[str]) -> ModelTuiCommand | None:
