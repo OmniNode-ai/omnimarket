@@ -59,6 +59,8 @@ def test_actual_preflight_is_readonly_and_never_prompts(
         "PATH": str(Path(sys.executable).parent)
         + os.pathsep
         + os.environ.get("PATH", "/usr/bin:/bin:/usr/sbin:/sbin"),
+        # the operator command groups are INTERNAL (omnibase_core#2362): the closed env names the switch
+        "ONEX_CLI_SHOW_ALL_COMMANDS": "1",
     }
     result = subprocess.run(
         argv,
@@ -141,7 +143,12 @@ def test_windows_without_unix_locks_reports_wsl_remedy(
     result = subprocess.run(
         [sys.executable, "-c", script, "setup", "--no-interactive", *options],
         cwd=workspace,
-        env={"HOME": str(home), "ONEX_STATE_DIR": str(tmp_path / "state")},
+        env={
+            "HOME": str(home),
+            "ONEX_STATE_DIR": str(tmp_path / "state"),
+            # the operator command groups are INTERNAL (omnibase_core#2362): the closed env names the switch
+            "ONEX_CLI_SHOW_ALL_COMMANDS": "1",
+        },
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
