@@ -10,13 +10,13 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Protocol
 
-from omnimarket.nodes.node_delegation_check_regression_effect.models.model_regression import (
+from omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression import (
     EnumChangeKind,
     ModelChange,
     ModelChangeMarker,
     ModelMergeSource,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.protocols import (
+from omnimarket.nodes.node_delegation_check_transition_effect.protocols import (
     ProtocolChangeSource,
 )
 from omnimarket.nodes.node_reading_writer_effect.protocols import (

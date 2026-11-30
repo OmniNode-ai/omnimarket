@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-name: node_delegation_check_regression_effect
+name: node_delegation_check_transition_effect
 version: "0.1.0"
 description: "Raise one regression event, one alarm and one fix lane request when a delegation check goes green to red in the probes' own results; alarm the second flap in 24 hours."
 pack: operator_tooling
@@ -9,7 +9,7 @@ display_name: "Delegation Check Regression Alarm"
 omnibase_core_compat: ">=0.47.31,<0.48.0"
 entry_points:
   onex.nodes:
-    node_delegation_check_regression_effect: "omnimarket.nodes.node_delegation_check_regression_effect"
+    node_delegation_check_transition_effect: "omnimarket.nodes.node_delegation_check_transition_effect"
 capabilities:
   standalone: false
   full_runtime: true

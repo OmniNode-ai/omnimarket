@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-# The deployment overlay of node_delegation_check_regression_effect: the checks watched, who is alarmed, the thresholds, and
+# The deployment overlay of node_delegation_check_transition_effect: the checks watched, who is alarmed, the thresholds, and
 # where changes between two runs are read from. The values below are tested defaults; a deployment's overlay names its own
 # repositories, workflows and owner.
 alarm_lane: example-orchestrator-lane

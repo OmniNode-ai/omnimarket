@@ -10,33 +10,33 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from omnimarket.nodes.node_delegation_check_regression_effect.adapters.bus_publisher import (
+from omnimarket.nodes.node_delegation_check_transition_effect.adapters.bus_publisher import (
     BusRegressionPublisher,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.adapters.change_sources import (
+from omnimarket.nodes.node_delegation_check_transition_effect.adapters.change_sources import (
     CompositeChangeSource,
     GitMergeChangeSource,
     LedgerMarkerChangeSource,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.adapters.claims import (
+from omnimarket.nodes.node_delegation_check_transition_effect.adapters.claims import (
     LedgerClaimHolders,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.adapters.gateway_runs import (
+from omnimarket.nodes.node_delegation_check_transition_effect.adapters.gateway_runs import (
     GatewayProbeRunSource,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.adapters.inmemory_adapters import (
+from omnimarket.nodes.node_delegation_check_transition_effect.adapters.inmemory_adapters import (
     InMemorySeenStore,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.adapters.state_files import (
+from omnimarket.nodes.node_delegation_check_transition_effect.adapters.state_files import (
     FileDevBuildStore,
     FileSeenStore,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.models.model_regression import (
+from omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression import (
     ModelProbeRun,
     ModelRegressionSettings,
     ModelWatchedCheck,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.protocols import (
+from omnimarket.nodes.node_delegation_check_transition_effect.protocols import (
     ProtocolChangeSource,
     ProtocolLiveClaims,
     ProtocolProbeRunSource,

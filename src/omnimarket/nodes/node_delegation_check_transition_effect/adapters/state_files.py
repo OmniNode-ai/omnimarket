@@ -9,7 +9,7 @@ import os
 from datetime import datetime
 from pathlib import Path
 
-from omnimarket.nodes.node_delegation_check_regression_effect.models.model_regression import (
+from omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression import (
     EnumChangeKind,
     ModelChange,
     ModelRebuildCompletedObserved,

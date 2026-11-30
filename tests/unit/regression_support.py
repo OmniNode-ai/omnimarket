@@ -9,24 +9,24 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from omnimarket.nodes.node_delegation_check_regression_effect.adapters.inmemory_adapters import (
+from omnimarket.nodes.node_delegation_check_transition_effect.adapters.inmemory_adapters import (
     InMemoryChangeSource,
     InMemoryClaims,
     InMemoryRunSource,
     InMemorySeenStore,
     RecordingPublisher,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.handlers.handler_delegation_check_regression import (
+from omnimarket.nodes.node_delegation_check_transition_effect.handlers.handler_delegation_check_regression import (
     HandlerDelegationCheckRegression,
     load_topics,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.models.model_regression import (
+from omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression import (
     EnumRunVerdict,
     ModelChange,
     ModelProbeRun,
     ModelRegressionSettings,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.protocols import (
+from omnimarket.nodes.node_delegation_check_transition_effect.protocols import (
     ProtocolChangeSource,
 )
 

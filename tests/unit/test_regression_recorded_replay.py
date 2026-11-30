@@ -14,10 +14,10 @@ from datetime import UTC, datetime
 import pytest
 
 from omnimarket.models.lab_alarm_delivery import ModelLabAlarmDeliveryRequest
-from omnimarket.nodes.node_delegation_check_regression_effect.adapters.change_sources import (
+from omnimarket.nodes.node_delegation_check_transition_effect.adapters.change_sources import (
     LedgerMarkerChangeSource,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.models.model_regression import (
+from omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression import (
     EnumChangeKind,
     ModelRegressionScanRequest,
 )
@@ -107,7 +107,7 @@ def test_replay_with_no_transition_detection_would_raise_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Positive control: the same fixture through a detector that finds no transition raises no event, so the test above fails on it."""
-    import omnimarket.nodes.node_delegation_check_regression_effect.handlers.handler_delegation_check_regression as module
+    import omnimarket.nodes.node_delegation_check_transition_effect.handlers.handler_delegation_check_regression as module
 
     monkeypatch.setattr(module, "find_transitions", lambda _runs: [])
     result = _rig().handler.handle(ModelRegressionScanRequest(now=REPLAY_AT))

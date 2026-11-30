@@ -12,7 +12,7 @@ from omnimarket.models.lab_alarm_delivery import (
     EnumDeliveryCondition,
     ModelLabAlarmDeliveryRequest,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.models.model_regression import (
+from omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression import (
     ModelFixLaneRequest,
     ModelRegressionScanRequest,
     ModelRegressionScanResult,

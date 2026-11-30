@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Run the delegation check regression alarm on this host."""
 
-from omnimarket.nodes.node_delegation_check_regression_effect.runtime_delegation_check_regression import (
+from omnimarket.nodes.node_delegation_check_transition_effect.runtime_delegation_check_regression import (
     main,
 )
 

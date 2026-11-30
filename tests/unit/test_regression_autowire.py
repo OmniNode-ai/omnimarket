@@ -16,20 +16,20 @@ import pytest
 import yaml
 
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
-from omnimarket.nodes.node_delegation_check_regression_effect.adapters.inmemory_adapters import (
+from omnimarket.nodes.node_delegation_check_transition_effect.adapters.inmemory_adapters import (
     InMemoryChangeSource,
     InMemoryClaims,
     InMemoryRunSource,
     InMemorySeenStore,
     RecordingPublisher,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.handlers.handler_delegation_check_regression import (
+from omnimarket.nodes.node_delegation_check_transition_effect.handlers.handler_delegation_check_regression import (
     HandlerDelegationCheckRegression,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.handlers.handler_dev_build_record import (
+from omnimarket.nodes.node_delegation_check_transition_effect.handlers.handler_dev_build_record import (
     HandlerDevBuildRecord,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.models.model_regression import (
+from omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression import (
     ModelRebuildCompletedObserved,
     ModelRegressionScanRequest,
 )
@@ -42,7 +42,7 @@ NODE = (
     / "src"
     / "omnimarket"
     / "nodes"
-    / "node_delegation_check_regression_effect"
+    / "node_delegation_check_transition_effect"
 )
 OVERLAY_FILE_ENV = "ONEX_DELEGATION_CHECK_REGRESSION_OVERLAY"
 NOW = datetime(2026, 11, 23, 14, 45, tzinfo=UTC)

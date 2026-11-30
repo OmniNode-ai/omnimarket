@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""``python -m omnimarket.nodes.node_delegation_check_regression_effect <verb>``.
+"""``python -m omnimarket.nodes.node_delegation_check_transition_effect <verb>``.
 
 ``scan``    read every watched check's finished runs now, raise each new green to red transition and each second flap.
 ``probe``   the same read, writing nothing: no event, no alarm, no fix lane, no seen record.
@@ -21,17 +21,17 @@ from pathlib import Path
 from typing import TextIO
 
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
-from omnimarket.nodes.node_delegation_check_regression_effect.adapters.ports import (
+from omnimarket.nodes.node_delegation_check_transition_effect.adapters.ports import (
     open_ports,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.handlers.handler_delegation_check_regression import (
+from omnimarket.nodes.node_delegation_check_transition_effect.handlers.handler_delegation_check_regression import (
     HandlerDelegationCheckRegression,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.models.model_regression import (
+from omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression import (
     ModelRegressionScanRequest,
     ModelRegressionSettings,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.overlay import (
+from omnimarket.nodes.node_delegation_check_transition_effect.overlay import (
     load_settings,
 )
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
@@ -71,7 +71,7 @@ def run_scan(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="node_delegation_check_regression_effect")
+    parser = argparse.ArgumentParser(prog="node_delegation_check_transition_effect")
     parser.add_argument("verb", choices=("scan", "probe", "replay"))
     parser.add_argument(
         "--at", help="replay: the ISO-8601 UTC moment the scan is run at"

@@ -20,12 +20,12 @@ from omnimarket.models.model_github_gateway_io import (
     ModelGithubGatewayRequest,
     ModelWorkflowRunsResult,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.models.model_regression import (
+from omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression import (
     EnumRunVerdict,
     ModelProbeRun,
     ModelWatchedCheck,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.protocols import (
+from omnimarket.nodes.node_delegation_check_transition_effect.protocols import (
     ProbeRunsUnreadableError,
 )
 

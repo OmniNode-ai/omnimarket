@@ -30,10 +30,10 @@ from omnimarket.models.lab_alarm_delivery import (
     ModelLabAlarm,
     ModelLabAlarmDeliveryRequest,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.adapters.ports import (
+from omnimarket.nodes.node_delegation_check_transition_effect.adapters.ports import (
     open_ports,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.models.model_regression import (
+from omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression import (
     EnumRunVerdict,
     ModelFixLaneRequest,
     ModelFlap,
@@ -48,10 +48,10 @@ from omnimarket.nodes.node_delegation_check_regression_effect.models.model_regre
     ModelUnreadCheck,
     ModelWatchedCheck,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.overlay import (
+from omnimarket.nodes.node_delegation_check_transition_effect.overlay import (
     load_settings,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.protocols import (
+from omnimarket.nodes.node_delegation_check_transition_effect.protocols import (
     ProbeRunsUnreadableError,
     ProtocolChangeSource,
     ProtocolLiveClaims,

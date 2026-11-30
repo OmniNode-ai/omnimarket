@@ -5,17 +5,17 @@
 from __future__ import annotations
 
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
-from omnimarket.nodes.node_delegation_check_regression_effect.adapters.state_files import (
+from omnimarket.nodes.node_delegation_check_transition_effect.adapters.state_files import (
     FileDevBuildStore,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.models.model_regression import (
+from omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression import (
     ModelDevBuildRecorded,
     ModelRebuildCompletedObserved,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.overlay import (
+from omnimarket.nodes.node_delegation_check_transition_effect.overlay import (
     load_settings,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.protocols import (
+from omnimarket.nodes.node_delegation_check_transition_effect.protocols import (
     ProtocolDevBuildStore,
 )
 

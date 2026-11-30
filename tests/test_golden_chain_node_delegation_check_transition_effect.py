@@ -18,7 +18,7 @@ import pytest
 import yaml
 
 from omnimarket.models.lab_alarm_delivery import ModelLabAlarmDeliveryRequest
-from omnimarket.nodes.node_delegation_check_regression_effect.models.model_regression import (
+from omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression import (
     ModelFixLaneRequest,
     ModelRegressionEvent,
     ModelRegressionScanRequest,
@@ -49,7 +49,7 @@ def _contract(node: str) -> dict[str, Any]:
 
 
 def test_hop1_a_runtime_tick_starts_the_scan_and_a_rebuild_event_is_recorded() -> None:
-    contract = _contract("node_delegation_check_regression_effect")
+    contract = _contract("node_delegation_check_transition_effect")
     assert contract["topics"]["scan_tick"] in contract["event_bus"]["subscribe_topics"]
     assert (
         contract["topics"]["rebuild_completed"]
@@ -77,7 +77,7 @@ def test_hop2_a_scan_publishes_the_event_the_alarm_and_the_fix_lane_on_declared_
         until=REPLAY_AT,
     )
     result = rig.handler.handle(ModelRegressionScanRequest(now=REPLAY_AT))
-    contract = _contract("node_delegation_check_regression_effect")
+    contract = _contract("node_delegation_check_transition_effect")
     published = {topic for topic, _, _ in rig.publisher.published}
     assert published <= set(contract["event_bus"]["publish_topics"])
     assert published == {
@@ -122,6 +122,6 @@ def test_hop3_the_alarm_command_is_the_topic_the_lab_alarm_delivery_node_subscri
 
 
 def test_hop4_the_scan_result_is_the_declared_terminal_state() -> None:
-    contract = _contract("node_delegation_check_regression_effect")
+    contract = _contract("node_delegation_check_transition_effect")
     assert contract["terminal_event"] == contract["topics"]["scan_completed"]
     assert contract["terminal_event"] in contract["event_bus"]["publish_topics"]

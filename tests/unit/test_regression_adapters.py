@@ -14,28 +14,28 @@ from omnimarket.models.model_github_gateway_io import (
     ModelWorkflowRunsResult,
     ModelWorkflowRunSummary,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.adapters.change_sources import (
+from omnimarket.nodes.node_delegation_check_transition_effect.adapters.change_sources import (
     CompositeChangeSource,
     GitMergeChangeSource,
     LedgerMarkerChangeSource,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.adapters.claims import (
+from omnimarket.nodes.node_delegation_check_transition_effect.adapters.claims import (
     LedgerClaimHolders,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.adapters.gateway_runs import (
+from omnimarket.nodes.node_delegation_check_transition_effect.adapters.gateway_runs import (
     GatewayProbeRunSource,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.adapters.inmemory_adapters import (
+from omnimarket.nodes.node_delegation_check_transition_effect.adapters.inmemory_adapters import (
     InMemoryDevBuildStore,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.adapters.state_files import (
+from omnimarket.nodes.node_delegation_check_transition_effect.adapters.state_files import (
     FileDevBuildStore,
     FileSeenStore,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.handlers.handler_dev_build_record import (
+from omnimarket.nodes.node_delegation_check_transition_effect.handlers.handler_dev_build_record import (
     HandlerDevBuildRecord,
 )
-from omnimarket.nodes.node_delegation_check_regression_effect.models.model_regression import (
+from omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression import (
     EnumChangeKind,
     EnumRunVerdict,
     ModelChangeMarker,
@@ -50,7 +50,7 @@ from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import
 
 NODE_DIR = (
     Path(__file__).resolve().parents[2]
-    / "src/omnimarket/nodes/node_delegation_check_regression_effect"
+    / "src/omnimarket/nodes/node_delegation_check_transition_effect"
 )
 T = datetime(2026, 11, 23, 14, 0, tzinfo=UTC)
 
@@ -268,10 +268,10 @@ def test_both_alarm_conditions_are_declared_with_a_page_severity_in_the_lab_alar
 
 
 def test_the_bus_publisher_opens_publishes_and_closes_on_one_context() -> None:
-    from omnimarket.nodes.node_delegation_check_regression_effect.adapters.bus_publisher import (
+    from omnimarket.nodes.node_delegation_check_transition_effect.adapters.bus_publisher import (
         BusRegressionPublisher,
     )
-    from omnimarket.nodes.node_delegation_check_regression_effect.models.model_regression import (
+    from omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression import (
         ModelDevBuildRecorded,
     )
 

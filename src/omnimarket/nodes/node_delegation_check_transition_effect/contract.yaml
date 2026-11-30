@@ -6,9 +6,9 @@
 # merges, dev builds, host or model setting changes), one alarm to the orchestrator lane through the lab alarm delivery path
 # with a named owner, and one fix lane request unless a live CLAIM already holds the check. A red run followed by a green run
 # inside one interval is a flap; the second flap of a check inside 24 hours raises a flap alarm.
-name: node_delegation_check_regression_effect
-contract_name: node_delegation_check_regression_effect
-node_name: node_delegation_check_regression_effect
+name: node_delegation_check_transition_effect
+contract_name: node_delegation_check_transition_effect
+node_name: node_delegation_check_transition_effect
 contract_version: {major: 0, minor: 1, patch: 0}
 node_version: {major: 0, minor: 1, patch: 0}
 node_type: effect
@@ -21,10 +21,10 @@ description: >
   markers are the node's overlay.
 
 handler:
-  module: omnimarket.nodes.node_delegation_check_regression_effect.handlers.handler_delegation_check_regression
+  module: omnimarket.nodes.node_delegation_check_transition_effect.handlers.handler_delegation_check_regression
   class: HandlerDelegationCheckRegression
-  input_model: omnimarket.nodes.node_delegation_check_regression_effect.models.model_regression.ModelRegressionScanRequest
-  output_model: omnimarket.nodes.node_delegation_check_regression_effect.models.model_regression.ModelRegressionScanResult
+  input_model: omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression.ModelRegressionScanRequest
+  output_model: omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression.ModelRegressionScanResult
 
 # The runtime builds both handlers with no argument; each makes its ports (the run source, change source, claims, seen store,
 # publisher and dev build store) from the node's overlay on a request. A caller that passes every port gets exactly those ports.
@@ -35,16 +35,16 @@ handler_routing:
       topic: onex.intent.platform.runtime-tick.v1
       handler:
         name: HandlerDelegationCheckRegression
-        module: omnimarket.nodes.node_delegation_check_regression_effect.handlers.handler_delegation_check_regression
-      input_model: omnimarket.nodes.node_delegation_check_regression_effect.models.model_regression.ModelRegressionScanRequest
-      output_model: omnimarket.nodes.node_delegation_check_regression_effect.models.model_regression.ModelRegressionScanResult
+        module: omnimarket.nodes.node_delegation_check_transition_effect.handlers.handler_delegation_check_regression
+      input_model: omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression.ModelRegressionScanRequest
+      output_model: omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression.ModelRegressionScanResult
     - operation: delegation_check_regression.record_dev_build
       topic: onex.evt.deploy.rebuild-completed.v1
       handler:
         name: HandlerDevBuildRecord
-        module: omnimarket.nodes.node_delegation_check_regression_effect.handlers.handler_dev_build_record
-      input_model: omnimarket.nodes.node_delegation_check_regression_effect.models.model_regression.ModelRebuildCompletedObserved
-      output_model: omnimarket.nodes.node_delegation_check_regression_effect.models.model_regression.ModelDevBuildRecorded
+        module: omnimarket.nodes.node_delegation_check_transition_effect.handlers.handler_dev_build_record
+      input_model: omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression.ModelRebuildCompletedObserved
+      output_model: omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression.ModelDevBuildRecorded
 
 descriptor:
   node_archetype: effect
@@ -56,11 +56,11 @@ descriptor:
 
 input_model:
   name: ModelRegressionScanRequest
-  module: omnimarket.nodes.node_delegation_check_regression_effect.models.model_regression
+  module: omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression
   description: One scan; now is the detection time.
 output_model:
   name: ModelRegressionScanResult
-  module: omnimarket.nodes.node_delegation_check_regression_effect.models.model_regression
+  module: omnimarket.nodes.node_delegation_check_transition_effect.models.model_regression
   description: The regression events, flap counts, alarm requests, fix lane requests, held fixes and unread checks of one scan.
 
 topics:
@@ -121,7 +121,7 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.delegation-check-regression-scan-completed.v1, operation: DESCRIBE}
 
 overlay:
-  id: node_delegation_check_regression_effect
+  id: node_delegation_check_transition_effect
   file_env: ONEX_DELEGATION_CHECK_REGRESSION_OVERLAY
   example: overlay.example.yaml
 
