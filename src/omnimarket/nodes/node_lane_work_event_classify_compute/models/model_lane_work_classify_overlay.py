@@ -11,7 +11,7 @@ from omnibase_core.enums.enum_lane_work_event import EnumLaneWorkEvent
 from omnibase_core.models.lane_work.model_lane_work_event import EVENT_CLASSES
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from omnimarket.nodes.node_ci_red_kind_rule_compute.models.model_ci_red_kind_rule_overlay import (
+from omnimarket.models.model_ci_red_kind_rule_overlay import (
     ModelCiRedKindRuleOverlay,
 )
 

@@ -31,7 +31,7 @@ reducer:
 # is pinned to and the harness, model and effort that backend must run with. The first responder is
 # the tier above the worker's own; a worker tier outside this chain refuses start.
 help_tiers:
-  - {name: local, backend_id: local-coder, harness: local, model: qwen3.8-27b, effort: high}
+  - {name: local, backend_id: local-coder, harness: local, model: local-served-model, effort: high}
   - {name: glm-small, backend_id: harness-claude-glm-small, harness: claude-glm, model: glm-5.3-flash, effort: high}
   - {name: glm-medium, backend_id: harness-claude-glm-medium, harness: claude-glm, model: glm-5.3, effort: high}
   - {name: glm-large, backend_id: harness-claude-glm-large, harness: claude-glm, model: glm-5.3, effort: max}

@@ -41,28 +41,28 @@ from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayNotFoundError,
     load_structured_overlay,
 )
+from omnimarket.models.model_ci_red_kind_rule_answer import (
+    ModelCiRedKindRuleAnswer,
+)
+from omnimarket.models.model_ci_red_kind_rule_request import (
+    ModelCiRedKindRuleRequest,
+)
 from omnimarket.models.model_harness_backend_call import (
     ModelHarnessAttemptRecord,
     ModelHarnessBackendCallResult,
 )
+from omnimarket.models.model_lane_work_classify_request import (
+    RAW_TEXT,
+    ModelLaneWorkClassifyRequest,
+)
 from omnimarket.nodes.node_ci_red_kind_rule_compute.handlers.handler_ci_red_kind_rule import (
     HandlerCiRedKindRule,
-)
-from omnimarket.nodes.node_ci_red_kind_rule_compute.models.model_ci_red_kind_rule_answer import (
-    ModelCiRedKindRuleAnswer,
-)
-from omnimarket.nodes.node_ci_red_kind_rule_compute.models.model_ci_red_kind_rule_request import (
-    ModelCiRedKindRuleRequest,
 )
 from omnimarket.nodes.node_lane_work_event_classify_compute.models.model_lane_work_classify_answer import (
     ModelLaneWorkClassifyAnswer,
 )
 from omnimarket.nodes.node_lane_work_event_classify_compute.models.model_lane_work_classify_overlay import (
     ModelLaneWorkClassifyOverlay,
-)
-from omnimarket.nodes.node_lane_work_event_classify_compute.models.model_lane_work_classify_request import (
-    RAW_TEXT,
-    ModelLaneWorkClassifyRequest,
 )
 
 OVERLAY_NODE_NAME = "node_lane_work_event_classify_compute"

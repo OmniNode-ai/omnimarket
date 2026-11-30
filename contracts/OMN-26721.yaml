@@ -148,3 +148,12 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/test_market_node_runtime_dogfood.py tests/unit/nodes/node_lane_work_event_classify_compute/test_lane_work_event_classify_trigger.py -q --no-cov -n 0 -p no:randomly -k 'classifies_all_entry_points or valid_local_invocation'"
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26721-shared-models-and-ratchet-counts"
+    description: >-
+      The lane work nodes import no other node's model package (the cross-node reach-in ratchet holds with no new exception), the lane work writer is on the pinned in-process roster, and the projection, cursor and relation counts read the two lane work exposures.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_no_cross_node_reach_in.py tests/test_omn16874_consumer_flow_writer_dispatch.py tests/unit/validation/test_omn_18043_cursor_declared_ratchet.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"

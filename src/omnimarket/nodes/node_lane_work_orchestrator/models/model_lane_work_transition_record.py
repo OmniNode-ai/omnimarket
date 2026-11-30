@@ -10,11 +10,11 @@ from uuid import UUID
 from omnibase_core.models.lane_work import ModelLaneWorkAction, ModelLaneWorkReceipt
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.models.model_lane_work_reducer_state import (
+    ModelLaneWorkReducerState,
+)
 from omnimarket.nodes.node_lane_work_orchestrator.models.model_lane_work_output import (
     ModelLaneWorkOutput,
-)
-from omnimarket.nodes.node_lane_work_reducer.models.model_lane_work_reducer_state import (
-    ModelLaneWorkReducerState,
 )
 
 
