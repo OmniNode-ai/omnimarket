@@ -516,6 +516,7 @@ node_compaction_score_compute = "omnimarket.nodes.node_compaction_score_compute"
 node_compaction_verdict_compute = "omnimarket.nodes.node_compaction_verdict_compute"
 node_compliance_sweep = "omnimarket.nodes.node_compliance_sweep"
 node_compose_project_census_compute = "omnimarket.nodes.node_compose_project_census_compute"
+node_composed_boot_loop_hold_check = "omnimarket.nodes.node_composed_boot_loop_hold_check"
 node_conflict_hunk_effect = "omnimarket.nodes.node_conflict_hunk_effect"
 node_consumer_flow_prune_effect = "omnimarket.nodes.node_consumer_flow_prune_effect"
 node_consumer_flow_stall_alert_effect = "omnimarket.nodes.node_consumer_flow_stall_alert_effect"
@@ -1708,6 +1709,8 @@ agent-message = "omnimarket.nodes.node_agent_message_client_effect.cli:agent_mes
 # local dashboard through the read node (plan T2.3). Registered here for the same
 # reason as "cloud" and "local".
 dashboard = "omnimarket.cli.cli_local:dashboard_command"
+# OMN-26689: `onex stack` -- read and stop the self-hosted stack the /docker tab starts.
+stack = "omnimarket.nodes.node_onex_setup_effect.cli_stack:stack_group"
 # OMN-20290: `onex code-edit` -- run the delegated code edit loop over a git
 # worktree, each model turn one onex delegate run. Discovered over installed
 # distributions like the groups above.
@@ -1788,6 +1791,7 @@ test-loop = "Run the delegated test loop; serve its focused runs on a lab host."
 pr-state = "Read pull request state from the projection, never from GitHub."
 agent-message = "Send and read messages between agents on any platform, over the event bus."
 dashboard = "Serve this install's projection exposures to the local dashboard (OMN-19976)."
+stack = "The self-hosted stack that /docker starts."
 code-edit = "Run the delegated code edit loop over a git worktree."
 lab-work = "Place heavy work on the pool host with the most free capacity, over the bus."
 repo-state = "Answer repository state from this host's mirror, pulling first only when it is behind."
@@ -1909,7 +1913,7 @@ omnibase-infra ={ git = "https://github.com/OmniNode-ai/omnibase_infra.git", tag
 # is gone from every later core. Infra moves with it (the two tags move together).
 # OMN-26286: core moves to dev-20261120075721-2a9efbda3548 (core 0.47.76), the tag omnibase_infra dev-20261120235610-e1c7b1f075d2 (omnibase_infra#6116) and omnimemory dev-20261120144838-db14a337f1ab both lock.
 # OMN-26706: core moves to dev-20261126163618-6baa5af6b65d, the dev tag that carries the lane work types (omnibase_core#2381).
-omnibase-core = { git = "https://github.com/OmniNode-ai/omnibase_core.git", rev = "653fbb7040e82d3f74643baecf3a414a4ea6e437" } # raw-override-ok: OMN-26698
+omnibase-core = { git = "https://github.com/OmniNode-ai/omnibase_core.git", tag = "dev-20261126163618-6baa5af6b65d" }
 omnibase-spi = { git = "https://github.com/OmniNode-ai/omnibase_spi.git", tag = "dev-20261108170744-52946639a23a" }
 # OMN-26286: omnimemory moves to dev-20261120144838-db14a337f1ab, which locks the core tag above (omnibase-core dev-20261126163618-6baa5af6b65d).
 omninode-memory = { git = "https://github.com/OmniNode-ai/omnimemory.git", tag = "dev-20261120144838-db14a337f1ab" }

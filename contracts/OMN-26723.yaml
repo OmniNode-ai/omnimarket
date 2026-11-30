@@ -76,3 +76,13 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_beta_board_effect/test_scheduled_run_reading.py tests/nodes/node_beta_board_effect/test_gateway_leg_reading.py tests/nodes/node_beta_board_effect/test_check_result_bus_decode.py -q --no-cov -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26723-gateway-probe-outside-deadline"
+    description: >-
+      AC1: a probe naming a gateway check is read from the bus before the deadline-bound workflow probes, so a stage deadline spent on
+      workflow probes leaves C16 and C30 reading the newest scheduled run, never unread. The test is new on this pull request.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_beta_board_effect/test_scheduled_run_reading.py -k spent_stage_deadline -q --no-cov -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
