@@ -9,9 +9,11 @@ version, poll interval, status path, bus lane) is a deployment fact: the node ov
 contract's ``schedule`` block owns only the non-host defaults, among them the poll interval.
 """
 
+import hashlib
 import re
 from typing import Annotated, Literal
 
+import yaml
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -205,6 +207,8 @@ class ModelOmnidashHostStatus(_Frozen):
     # Set when the newest branch was not switched to; the last good build keeps serving.
     refusal_reason: str | None = None
     refused_sha: str | None = None
+    # Digest of the contract.local.yaml the served build was rendered from; a different rendering rebuilds the same sha.
+    served_contract_digest: str | None = None
 
 
 class ModelOmnidashHostUpdateCommand(_Frozen):
@@ -229,3 +233,31 @@ class ModelOmnidashHostInstallResult(_Frozen):
     stdout: str = ""
     stderr: str = ""
     changed: bool = False
+
+
+def contract_local_text(host: ModelOmnidashHostRow) -> str:
+    """The build's contract.local.yaml: the projection target (same-origin for a serve row with a declared bridge) and, when declared, the secret reference."""
+    # A serve row that declares the server's own upstream (OMNIDASH_BRIDGE_URL) has the browser read the projection
+    # through the dashboard's same-origin routes: an empty URL means same-origin, and the projection API sends no
+    # CORS headers, so the absolute URL baked into the page is blocked in the browser.
+    browser_url = (
+        ""
+        if host.mode == "serve" and "OMNIDASH_BRIDGE_URL" in host.env
+        else host.projection_api_url
+    )
+    contract: dict[str, dict[str, str]] = {
+        "data_source": {
+            "url": browser_url,
+            "projection_tenant_id": host.projection_tenant_id,
+        }
+    }
+    if host.keycloak_client_secret_ref:
+        contract["auth"] = {
+            "keycloak_client_secret_ref": host.keycloak_client_secret_ref
+        }
+    return yaml.safe_dump(contract, sort_keys=True)
+
+
+def contract_digest(host: "ModelOmnidashHostRow") -> str:
+    """Digest of the rendered contract.local.yaml: part of the key of a build, with the source sha."""
+    return hashlib.sha256(contract_local_text(host).encode("utf-8")).hexdigest()

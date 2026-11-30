@@ -29,7 +29,9 @@ from omnimarket.models.model_omnidash_host import (
     ModelOmnidashHostOverlay,
     ModelOmnidashHostRow,
     ModelOmnidashHostSchedule,
+    ModelOmnidashHostStatus,
     ModelOmnidashHostUpdateCommand,
+    contract_local_text,
     declared_env_file_of,
 )
 from omnimarket.models.overlay_keys import ModelLabHostRow, ModelLabHostsTable
@@ -46,7 +48,7 @@ from omnimarket.nodes.node_omnidash_host_effect.handlers.adapter_omnidash_host_i
 )
 from omnimarket.nodes.node_omnidash_host_effect.handlers.adapter_omnidash_host_system import (
     SystemOmnidashHostPorts,
-    contract_local_text,
+    build_dir_name,
     health_path_of,
     node_archive,
     serve_candidate,
@@ -56,6 +58,7 @@ from omnimarket.nodes.node_omnidash_host_effect.handlers.handler_omnidash_host_e
     OmnidashPollError,
     newest_branch,
     read_status,
+    write_status,
 )
 
 pytestmark = pytest.mark.unit
@@ -1079,3 +1082,65 @@ def test_omnidash_host_install_rewrites_the_served_builds_contract_and_restarts(
     calls.clear()
     assert installer.install(host.name).changed is False
     assert not [c for c in calls if c[:3] == ["systemctl", "--user", "restart"]]
+
+
+# -- a changed rendered contract rebuilds even when the source sha is the same ---------------------
+def test_omnidash_host_changed_rendered_contract_rebuilds_the_same_sha(
+    tmp_path: Path,
+) -> None:
+    # Five whys: the page still fetched the absolute projection URL -> the build kept the old contract.local.yaml ->
+    # the updater answered "unchanged" because the sha equalled served_sha -> its only key was the sha -> a
+    # rendered-config change was never part of the key. The digest of the rendered contract is part of it now.
+    clock = Clock()
+    ports = RefPorts([tip("pr-branch", SHA_A, 100)])
+    before = serve_row(tmp_path, serve_ref="pr-branch")
+    after = serve_row(
+        tmp_path,
+        serve_ref="pr-branch",
+        env={"OMNIDASH_BRIDGE_URL": "http://projection.example:8085/projection-api"},
+    )
+    schedule = load_schedule()
+
+    def run(host: ModelOmnidashHostRow) -> str:
+        return (
+            HandlerOmnidashHostEffect(ports, clock=clock)
+            .handle(ModelOmnidashHostUpdateCommand(host=host, schedule=schedule))
+            .outcome
+        )
+
+    assert run(before) == "switched"
+    assert run(before) == "unchanged"
+    ports.calls.clear()
+    assert run(after) == "switched"
+    assert ("build", SHA_A) in ports.calls
+    assert ("switch", SHA_A) in ports.calls
+    assert run(after) == "unchanged"
+
+
+def test_omnidash_host_status_without_a_contract_digest_rebuilds_once(
+    tmp_path: Path,
+) -> None:
+    # A status written before the digest existed cannot say what contract the served build holds.
+    ports = RefPorts([tip("pr-branch", SHA_A, 100)])
+    host = serve_row(tmp_path, serve_ref="pr-branch")
+    write_status(
+        Path(host.status_path),
+        ModelOmnidashHostStatus(served_branch="pr-branch", served_sha=SHA_A),
+    )
+    result = HandlerOmnidashHostEffect(ports, clock=Clock()).handle(
+        ModelOmnidashHostUpdateCommand(host=host, schedule=load_schedule())
+    )
+    assert result.outcome == "switched"
+    assert result.status.served_contract_digest is not None
+
+
+def test_omnidash_host_build_directory_follows_the_rendered_contract(
+    tmp_path: Path,
+) -> None:
+    plain = serve_row(tmp_path)
+    bridged = serve_row(
+        tmp_path, env={"OMNIDASH_BRIDGE_URL": "http://projection.example:8085/p"}
+    )
+    assert build_dir_name(plain, SHA_A) != build_dir_name(bridged, SHA_A)
+    assert build_dir_name(plain, SHA_A) == build_dir_name(plain, SHA_A)
+    assert build_dir_name(plain, SHA_A).startswith(SHA_A)

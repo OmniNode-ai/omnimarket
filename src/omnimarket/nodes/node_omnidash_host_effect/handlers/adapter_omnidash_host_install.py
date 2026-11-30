@@ -33,13 +33,13 @@ from omnimarket.models.model_omnidash_host import (
     ModelOmnidashHostOverlay,
     ModelOmnidashHostRow,
     ModelOmnidashHostSchedule,
+    contract_local_text,
     declared_env_file_of,
     service_unit_of,
 )
 from omnimarket.models.overlay_keys import ModelLabHostsTable
 
 from .adapter_omnidash_host_system import (
-    contract_local_text,
     node_archive,
     node_bin,
     serve_hostname,

@@ -147,3 +147,12 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest -q tests/test_omnidash_host_effect.py --no-cov -k 'same_origin or keeps_the_url_without_a_declared_bridge'
         cwd: .
+  - id: dod-omn25104-updater-contract-digest
+    description: AC3 shows the Done figure in the dev dashboard, whose page keeps the old absolute projection URL when the updater answers unchanged because the source sha equals the served sha. The updater's key is the sha and the digest of the rendered contract.local.yaml, a changed rendering builds a new folder and switches to it, and a status with no recorded digest rebuilds once. The rendered-contract cases fail on the merge base, where the sha alone decides unchanged.
+    source: manual
+    binds_ac:
+      - AC3
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest -q tests/test_omnidash_host_effect.py --no-cov -k 'rendered_contract or contract_digest or follows_the_rendered'
+        cwd: .

@@ -22,7 +22,6 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from urllib.parse import urlsplit
 
-import yaml
 from omnibase_core.validators.no_unguarded_git_subprocess import (
     scrub_git_location_env,
 )
@@ -31,12 +30,22 @@ from omnimarket.models.model_omnidash_host import (
     ModelOmnidashBranchTip,
     ModelOmnidashHostRow,
     ModelOmnidashHostSchedule,
+    contract_digest,
+    contract_local_text,
     service_unit_of,
 )
 
 from .handler_omnidash_host_effect import OmnidashPollError
 
 BUILD_OK_MARKER = ".omnidash-host-build-ok"
+_DIGEST_CHARS = 12
+
+
+def build_dir_name(host: ModelOmnidashHostRow, sha: str) -> str:
+    """A build folder is keyed by the source sha and the digest of its rendered contract, so a changed contract is a new folder and the served one is never rebuilt under the running unit."""
+    return f"{sha}-{contract_digest(host)[:_DIGEST_CHARS]}"
+
+
 # Vite 6 answers only IP and localhost Host headers unless the serving name is added here.
 ALLOWED_HOSTS_ENV = "__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS"
 _NODE_DIST_OS: Mapping[str, str] = {"Linux": "linux", "Darwin": "darwin"}
@@ -80,29 +89,6 @@ def service_env(host: ModelOmnidashHostRow) -> dict[str, str]:
         ALLOWED_HOSTS_ENV: serve_hostname(host),
         "CI": "1",
     }
-
-
-def contract_local_text(host: ModelOmnidashHostRow) -> str:
-    """The build's contract.local.yaml: the projection target (same-origin for a serve row with a declared bridge) and, when declared, the secret reference."""
-    # A serve row that declares the server's own upstream (OMNIDASH_BRIDGE_URL) has the browser read the projection
-    # through the dashboard's same-origin routes: an empty URL means same-origin, and the projection API sends no
-    # CORS headers, so the absolute URL baked into the page is blocked in the browser.
-    browser_url = (
-        ""
-        if host.mode == "serve" and "OMNIDASH_BRIDGE_URL" in host.env
-        else host.projection_api_url
-    )
-    contract: dict[str, dict[str, str]] = {
-        "data_source": {
-            "url": browser_url,
-            "projection_tenant_id": host.projection_tenant_id,
-        }
-    }
-    if host.keycloak_client_secret_ref:
-        contract["auth"] = {
-            "keycloak_client_secret_ref": host.keycloak_client_secret_ref
-        }
-    return yaml.safe_dump(contract, sort_keys=True)
 
 
 def read_env_file(path: Path) -> dict[str, str]:
@@ -299,7 +285,7 @@ class SystemOmnidashHostPorts:
         schedule: ModelOmnidashHostSchedule,
         sha: str,
     ) -> str | None:
-        target = self.builds_dir(host) / sha
+        target = self.builds_dir(host) / build_dir_name(host, sha)
         if (target / BUILD_OK_MARKER).is_file():
             return None
         shutil.rmtree(target, ignore_errors=True)
@@ -348,7 +334,7 @@ class SystemOmnidashHostPorts:
         schedule: ModelOmnidashHostSchedule,
         sha: str,
     ) -> str | None:
-        target = self.builds_dir(host) / sha
+        target = self.builds_dir(host) / build_dir_name(host, sha)
         env = {**os.environ, **service_env(host)}
         serve = urlsplit(host.serve_url)
         header = f"{serve.hostname}:{host.scratch_port}"
@@ -417,7 +403,7 @@ class SystemOmnidashHostPorts:
         root = Path(host.build_root)
         link = root / schedule.current_link
         previous = os.readlink(link) if link.is_symlink() else None
-        self._point(link, str(self.builds_dir(host) / sha))
+        self._point(link, str(self.builds_dir(host) / build_dir_name(host, sha)))
         failure = self._restart_and_probe(host, schedule)
         if failure is None:
             return None
@@ -471,7 +457,11 @@ class SystemOmnidashHostPorts:
         if not builds.is_dir():
             return
         others = sorted(
-            (child for child in builds.iterdir() if child.name not in keep),
+            (
+                child
+                for child in builds.iterdir()
+                if child.name.partition("-")[0] not in keep
+            ),
             key=lambda child: child.stat().st_mtime,
             reverse=True,
         )
