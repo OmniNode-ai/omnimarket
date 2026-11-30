@@ -91,3 +91,41 @@ def test_overlay_refuses_a_relative_store_folder() -> None:
     document = overlay().model_dump() | {"agent_key_secret_folder": "relative"}
     with pytest.raises(ValidationError):
         ModelDeployAgentKeyCheckOverlay.model_validate(document)
+
+
+async def test_runtime_built_handler_reads_the_store_the_overlay_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The runtime builds the handler with no store; a store-naming overlay makes it use the real secret store reader."""
+    store = FakeStore({("/dev/env", "STORE_HELD_NAME"): AGENT_KEY})
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_deploy_agent_key_check_effect.handlers.handler_deploy_agent_key_check.SecretStoreSettingsReader",
+        lambda: store,
+    )
+    named = overlay().model_copy(
+        update={
+            "agent_key_secret_key": "STORE_HELD_NAME",
+            "agent_key_secret_folder": "/dev/env",
+        }
+    )
+    result = await HandlerDeployAgentKeyCheck(overlay=named, environ={}).handle(
+        request()
+    )
+    assert result.status == "served"
+    assert result.key_check == key_check_value(AGENT_KEY)
+    assert store.asked == [("/dev/env", "STORE_HELD_NAME")]
+
+
+async def test_runtime_built_handler_asks_no_store_when_overlay_names_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = FakeStore({("/shared/env", AGENT_KEY_ENV): AGENT_KEY})
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_deploy_agent_key_check_effect.handlers.handler_deploy_agent_key_check.SecretStoreSettingsReader",
+        lambda: store,
+    )
+    result = await HandlerDeployAgentKeyCheck(overlay=overlay(), environ={}).handle(
+        request()
+    )
+    assert result.status == "refused"
+    assert store.asked == []

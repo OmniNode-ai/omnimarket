@@ -13,7 +13,10 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 
-from omnimarket.handlers.delegation_scenario_settings import ProtocolSettingStore
+from omnimarket.handlers.delegation_scenario_settings import (
+    ProtocolSettingStore,
+    SecretStoreSettingsReader,
+)
 from omnimarket.models.model_deploy_agent_key_check import (
     ModelDeployAgentKeyCheckRequest,
     ModelDeployAgentKeyCheckResult,
@@ -51,9 +54,17 @@ class HandlerDeployAgentKeyCheck:
         """The key: the environment first, then the injected secret store's folder and key the overlay names (OMN-19998)."""
         name = overlay.agent_key_secret_env
         value = self._environ.get(name, "")
-        if value or self._settings_store is None:
+        if value:
             return value
-        stored = await self._settings_store.read(
+        store = self._settings_store
+        if store is None and (
+            overlay.agent_key_secret_folder or overlay.agent_key_secret_key
+        ):
+            # The runtime builds this handler with no store: an overlay that names a store location opts in to the real reader.
+            store = SecretStoreSettingsReader()
+        if store is None:
+            return ""
+        stored = await store.read(
             overlay.agent_key_secret_folder or DEFAULT_AGENT_KEY_FOLDER,
             overlay.agent_key_secret_key or name,
         )
