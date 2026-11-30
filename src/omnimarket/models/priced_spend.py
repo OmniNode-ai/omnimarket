@@ -227,7 +227,11 @@ def _declared_free(name: str) -> bool:
 
 
 def priced_spend(row: Mapping[str, object]) -> Decimal | None:
-    """The row's ``cost_usd`` as spend, or None when no named price stands behind it."""
+    """The row's ``cost_usd`` as spend, or None when no named price stands behind it.
+
+    BYOK rows may also be named by their provider catalogue or models.dev entry,
+    using the row's ``delegated_to`` backend id.
+    """
     raw = row.get("cost_usd")
     if raw is None:
         return None
@@ -241,6 +245,28 @@ def priced_spend(row: Mapping[str, object]) -> Decimal | None:
     table = _load_table()
     entry = table.get_entry(model) or table.get_entry(model.lower())
     if entry is None:
+        from omnimarket.handlers import model_catalog
+        from omnimarket.handlers.routing.byok_provider_backends import (
+            byok_model_price_with_source,
+            resolve_byok_backend_by_id,
+        )
+
+        backend_ids = (
+            str(row.get("backend_id") or ""),
+            str(row.get("delegated_to") or ""),
+        )
+        for backend_id in backend_ids:
+            backend = resolve_byok_backend_by_id(backend_id)
+            if backend is None:
+                continue
+            priced = byok_model_price_with_source(
+                backend_id,
+                backend.endpoint_url,
+                model,
+                models_dev_price=model_catalog.models_dev_price_with_read_time,
+            )
+            if priced is not None:
+                return spend
         return None
     free = entry.input_cost_per_1k == 0 and entry.output_cost_per_1k == 0
     return None if free and spend > 0 else spend

@@ -421,6 +421,8 @@ def test_metering_names_and_prices_a_catalogue_provider(
 ) -> None:
     """C7: one recorded call on DeepSeek is attributed to it and priced from models.dev."""
     from omnimarket.handlers.model_provider_labels import MODEL_LABELS
+    from omnimarket.models.priced_spend import priced_spend
+    from omnimarket.nodes.node_onex_setup_effect import cli_tui
 
     index = model_catalog.ModelsDevIndex(
         models={
@@ -433,6 +435,7 @@ def test_metering_names_and_prices_a_catalogue_provider(
     monkeypatch.setattr(model_catalog, "pricing_models_dev_index", lambda: index)
     assert byok_backend_provider("byok-deepseek") == "deepseek"
     assert MODEL_LABELS["deepseek"] == "DeepSeek"
+    assert cli_tui._label("deepseek") == "DeepSeek"
     priced = byok_model_price_with_source(
         "byok-deepseek",
         f"{_DEEPSEEK[2]}/chat/completions",
@@ -444,6 +447,13 @@ def test_metering_names_and_prices_a_catalogue_provider(
         "models.dev",
         "2026-11-26T06:08:00Z",
     )
+    assert priced_spend(
+        {
+            "cost_usd": "0.00000227",
+            "model_name": "deepseek-chat",
+            "delegated_to": "byok-deepseek",
+        }
+    ) == Decimal("0.00000227")
 
 
 def test_the_models_dev_index_keeps_catalogue_providers() -> None:
@@ -457,18 +467,26 @@ def test_the_models_dev_index_keeps_catalogue_providers() -> None:
 # --------------------------------------------------------------------------- C8
 
 
-def test_the_config_picker_lists_catalogue_providers_after_the_declared_ones() -> None:
-    """C8: OMN-26620's list sorts them A-Z; this only needs them offered."""
+def test_the_config_picker_lists_catalogue_providers_after_the_declared_ones(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """C8: the Config tab's picker lists all declared providers before catalog."""
+    from omnimarket.nodes.node_onex_setup_effect import cli_tui
     from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
         setup_provider_traits,
     )
 
+    monkeypatch.setattr(cli_tui, "provider_turned_off", lambda _provider: None)
     traits = setup_provider_traits()
-    picker = traits.picker_providers()
+    picker = cli_tui._picker()
     names = [p.provider for p in picker]
     declared = [p.provider for p in traits.picker]
-    assert [n for n in names if n in declared] == declared  # the file's own order
-    assert names[-1] == "local"  # a server the user runs stays last
+    catalog = [n for n in names if n not in declared]
+    assert [names.index(n) for n in declared] == sorted(
+        names.index(n) for n in declared
+    )
+    assert max(names.index(n) for n in declared) < min(names.index(n) for n in catalog)
+    assert "local" in declared
     assert len(names) == len(declared) + len(set(names) - set(declared))
     by_id = {p.provider: p for p in picker}
     assert by_id["deepseek"].label == "DeepSeek"

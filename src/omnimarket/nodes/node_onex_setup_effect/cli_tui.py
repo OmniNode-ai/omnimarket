@@ -224,12 +224,11 @@ _LOG = logging.getLogger(__name__)
 
 
 def _picker() -> tuple[ModelSetupPickerProvider, ...]:
-    """What /config offers: the providers setup_provider_traits.yaml writes from
-    each one's official docs, a server the user runs last. No list from
-    models.dev or anywhere else (operator 2026-11-26: "just use offcial docs")."""
+    """What /config offers: declared providers followed by listed providers."""
     traits = setup_provider_traits()
-    offered = (p for p in traits.picker if provider_turned_off(p.provider) is None)
-    return tuple(sorted(offered, key=lambda p: traits.needs_url(p.provider)))
+    return tuple(
+        p for p in traits.picker_providers() if provider_turned_off(p.provider) is None
+    )
 
 
 def _usd(amount: float) -> str:

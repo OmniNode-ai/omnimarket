@@ -256,7 +256,7 @@ def answer_output(
     it (OMN-26688).
     """
     text = (
-        f"Answered by onex with {model}. Claude was not used.\n"
+        f"Answered by onex with {model}.\n"
         "\n"
         + answer.strip("\n")
         + "\n\n"

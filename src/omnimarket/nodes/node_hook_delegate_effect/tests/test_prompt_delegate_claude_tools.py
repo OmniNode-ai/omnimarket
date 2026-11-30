@@ -141,7 +141,7 @@ def test_the_answer_says_first_who_answered() -> None:
     result = _ask(_Cli(doc), "Explain how a mutex differs from a semaphore")
     answer = _answer_text(result.hook_output)
     lines = answer.splitlines()
-    assert lines[0] == "Answered by onex with Qwen3.8-27B. Claude was not used."
+    assert lines[0] == "Answered by onex with Qwen3.8-27B."
     assert lines[1] == ""
     assert lines[2] == _ANSWER
     assert "/workflow?" not in answer
