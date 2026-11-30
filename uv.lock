@@ -3236,7 +3236,7 @@ requires-dist = [
     { name = "packaging", specifier = ">=24.0" },
     { name = "pixeltable-pgserver", specifier = ">=0.4.0" },
     { name = "psycopg2-binary", specifier = ">=2.9.10" },
-    { name = "pyasn1", specifier = ">=0.6.4" },
+    { name = "pyasn1", specifier = ">=0.6.5" },
     { name = "pydantic", specifier = ">=2.12.5,<3.0.0" },
     { name = "pydantic-settings", specifier = ">=2.0.0,<3.0.0" },
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.15.1" },
