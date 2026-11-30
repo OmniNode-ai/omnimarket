@@ -156,3 +156,12 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest -q tests/test_omnidash_host_effect.py --no-cov -k 'rendered_contract or contract_digest or follows_the_rendered'
         cwd: .
+  - id: dod-omn25104-empty-url-double-quoted
+    description: AC3 shows the Done figure in the dev dashboard, whose build reads contract.local.yaml line by line and strips only double quotes, so a single-quoted empty data_source.url was baked as the two characters '' and the page fetched ''/projections and answered "Dashboard is unavailable" (read on h201, 2026-11-30). The rendered contract writes the empty same-origin URL double-quoted. The case fails on the merge base, where the empty string is dumped single-quoted.
+    source: manual
+    binds_ac:
+      - AC3
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest -q tests/test_omnidash_host_effect.py --no-cov -k 'empty_url_is_a_double_quoted'
+        cwd: .

@@ -1015,6 +1015,26 @@ def test_omnidash_serve_contract_local_reads_projection_same_origin_when_bridge_
     assert written["data_source"]["projection_tenant_id"] == host.projection_tenant_id
 
 
+def test_omnidash_serve_contract_local_empty_url_is_a_double_quoted_empty_string(
+    tmp_path: Path,
+) -> None:
+    # The dashboard's own generate:config reads contract.local.yaml line by line with
+    # /^\s+(\w+):\s+"?([^"]*)"?\s*$/ and strips only double quotes: a single-quoted empty string ('') is read as
+    # the two characters '' and the built page fetched "''/projections" (read live on h201, 2026-11-30).
+    host = serve_row(
+        tmp_path,
+        env={"OMNIDASH_BRIDGE_URL": "http://projection.example:8085/projection-api"},
+    )
+    text = contract_local_text(host)
+    url_line = next(
+        line for line in text.splitlines() if line.lstrip().startswith("url:")
+    )
+    match = re.match(r'^\s+(\w+):\s+"?([^"]*)"?\s*$', url_line)
+    assert match is not None
+    assert match.group(2) == ""
+    assert yaml.safe_load(text)["data_source"]["url"] == ""
+
+
 def test_omnidash_serve_contract_local_keeps_the_url_without_a_declared_bridge(
     tmp_path: Path,
 ) -> None:

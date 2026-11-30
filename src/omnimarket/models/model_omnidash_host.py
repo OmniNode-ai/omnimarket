@@ -235,6 +235,19 @@ class ModelOmnidashHostInstallResult(_Frozen):
     changed: bool = False
 
 
+class _ContractLocalDumper(yaml.SafeDumper):
+    """Writes an empty string double-quoted: the dashboard's line reader strips only double quotes, so '' would be read as two characters."""
+
+
+def _represent_str(dumper: yaml.SafeDumper, data: str) -> yaml.ScalarNode:
+    return dumper.represent_scalar(
+        "tag:yaml.org,2002:str", data, style='"' if data == "" else None
+    )
+
+
+_ContractLocalDumper.add_representer(str, _represent_str)
+
+
 def contract_local_text(host: ModelOmnidashHostRow) -> str:
     """The build's contract.local.yaml: the projection target (same-origin for a serve row with a declared bridge) and, when declared, the secret reference."""
     # A serve row that declares the server's own upstream (OMNIDASH_BRIDGE_URL) has the browser read the projection
@@ -255,7 +268,7 @@ def contract_local_text(host: ModelOmnidashHostRow) -> str:
         contract["auth"] = {
             "keycloak_client_secret_ref": host.keycloak_client_secret_ref
         }
-    return yaml.safe_dump(contract, sort_keys=True)
+    return yaml.dump(contract, Dumper=_ContractLocalDumper, sort_keys=True)
 
 
 def contract_digest(host: "ModelOmnidashHostRow") -> str:
