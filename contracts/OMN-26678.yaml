@@ -22,6 +22,11 @@ context:
       criterion_hash: c498c4088eaf54d9727db0c0186e4a6545d9e97e8bf79ae19987aa02d0e61d30
       proposed_by: lane=dod-closeout-bind-2026-11-29T1945Z-c0
       accepted_by: lane=dod-closeout-accept-2026-11-29T1945Z-c0
+    dod-omn26678-ac3-result-row-per-check:
+    - label: AC3
+      criterion_hash: 712b85bbf9243cb4363448da438e77a922a21982c19db7424cc17ac78250ba19
+      proposed_by: lane=dod-closeout-bind-2026-11-30T1545Z-c0
+      accepted_by: lane=dod-closeout-accept-2026-11-30T1545Z-c0
 requirements:
 - id: req-omn26678-state-root-and-named-refusal
   statement: The node that runs the delegation checks after each dev build writes its history under the runtime's declared state root, refuses a build by name when that root is unwritable, and records one result row per check on a writable root.
