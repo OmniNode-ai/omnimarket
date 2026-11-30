@@ -514,26 +514,86 @@ class HandlerServeUnits:
         out = ""
         if changed:
             self._checked(["systemctl", "--user", "daemon-reload"])
+        held: list[str] = []
         for _role, entry in self._declared_units(declared):
             self._checked(["systemctl", "--user", "enable", entry.name])
             active = self._run(["systemctl", "--user", "is-active", entry.name])
-            if changed or (active.stdout or "").strip() != "active":
+            running = (active.stdout or "").strip() == "active"
+            behind = running and not changed and self._behind_clone(request, entry)
+            if behind and self._work_units(entry):
+                held.append(entry.name)
+                behind = False
+            if changed or not running or behind:
                 self._checked(["systemctl", "--user", "restart", entry.name])
                 changed = True
             out += self._checked(
                 ["systemctl", "--user", "status", entry.name, "--no-pager"]
             )
-        if not changed:
+        for name in held:
+            out = (
+                f"held: {name} runs lab work units and started before its clone's HEAD; install again when idle\n"
+                + out
+            )
+        if not changed and not held:
             out = "no change\n" + out
         return ModelServeUnitsResult(
             unit=request.unit,
             mode=request.mode,
             status="success",
+            reason="serve-restart-held" if held else "",
             stdout=out,
             changed=changed or linked,
             environments=texts,
             worktree_root=worktrees.state(dry_run=False),
         )
+
+    def _unit_value(self, unit_name: str, prop: str) -> str:
+        done = self._run(
+            [
+                "systemctl",
+                "--user",
+                "show",
+                "--timestamp=unix",
+                "-p",
+                prop,
+                "--value",
+                unit_name,
+            ]
+        )
+        return (done.stdout or "").strip()
+
+    def _behind_clone(
+        self, request: ModelServeUnitsRequest, entry: ModelUnitDeclaration
+    ) -> bool:
+        """Whether the running unit started before the commit its serve clone's HEAD stands on, so it runs older code.
+
+        A service that stays up never reloads what a merge brought into its clone, and the unit files did not change, so
+        without this an install of an up-to-date unit restarted nothing (OMN-19998). A reading that cannot be made
+        counts as not behind: no restart on a guess.
+        """
+        started = self._unit_value(entry.name, "ExecMainStartTimestamp").removeprefix(
+            "@"
+        )
+        head = self._run(
+            [
+                "git",
+                "-C",
+                f"{request.serve_root}/omnimarket",
+                "log",
+                "-1",
+                "--format=%ct",
+                "HEAD",
+            ]
+        )
+        stamp = (head.stdout or "").strip()
+        return started.isdigit() and stamp.isdigit() and int(started) < int(stamp)
+
+    def _work_units(self, entry: ModelUnitDeclaration) -> bool:
+        """Whether the unit's serve has a child process: a running lab work unit a restart would cut off."""
+        pid = self._unit_value(entry.name, "MainPID")
+        if not pid.isdigit() or pid == "0":
+            return False
+        return bool((self._run(["pgrep", "-P", pid]).stdout or "").strip())
 
     # -- status and uninstall -----------------------------------------------------------------
 
