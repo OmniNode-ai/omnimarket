@@ -128,9 +128,39 @@ async def build_api_key_identity(
     return PostgresApiKeyTenantIdentity(pool=pool, header=header, prefix=prefix)
 
 
+class DeferredApiKeyTenantIdentity:
+    """The API-key path with the key-table probe deferred to the first request that presents a key.
+
+    The gateway builds without touching the key store, so a request with no key reaches authentication (401) even when
+    the store is down. A probe failure is raised, never cached; the next keyed request probes again.
+    """
+
+    def __init__(self, *, pool: WorkflowPostgresPool, header: str, prefix: str) -> None:
+        self._pool = pool
+        self._header = header
+        self._prefix = prefix
+        self.bound: ProtocolHttpTenantIdentity | None = None
+
+    async def resolve(
+        self, headers: Mapping[str, str]
+    ) -> ModelHttpTenantIdentity | None:
+        presented = any(
+            key.lower() == self._header.lower() and bool(val)
+            for key, val in headers.items()
+        )
+        if not presented:
+            return None
+        if self.bound is None:
+            self.bound = await build_api_key_identity(
+                pool=self._pool, header=self._header, prefix=self._prefix
+            )
+        return await self.bound.resolve(headers)
+
+
 __all__: list[str] = [
     "SCHEMA_OUTDATED_CODE",
     "ApiKeyStoreSchemaOutdatedError",
+    "DeferredApiKeyTenantIdentity",
     "PostgresApiKeyTenantIdentity",
     "SchemaOutdatedApiKeyTenantIdentity",
     "build_api_key_identity",

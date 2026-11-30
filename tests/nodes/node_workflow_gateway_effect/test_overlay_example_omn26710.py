@@ -16,14 +16,10 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from omnimarket.nodes.node_workflow_gateway_effect.handlers import http_dependencies
 from omnimarket.nodes.node_workflow_gateway_effect.handlers.http_app import create_app
 from omnimarket.nodes.node_workflow_gateway_effect.handlers.http_dependencies import (
     OVERLAY_ID,
     load_contract_config,
-)
-from omnimarket.nodes.node_workflow_gateway_effect.handlers.identity_api_key_postgres import (
-    SchemaOutdatedApiKeyTenantIdentity,
 )
 from omnimarket.nodes.node_workflow_gateway_effect.models.model_workflow_gateway_overlay import (
     ModelWorkflowGatewayOverlay,
@@ -88,12 +84,6 @@ async def test_settings_from_the_mount_configure_the_gateway(
     folder.mkdir()
     (folder / "overlay.yaml").write_text(EXAMPLE.read_text(encoding="utf-8"))
 
-    # The gateway probes the API-key table at build; this test has no database, so the probe answers with the real
-    # resolver variant that needs no pool.
-    async def _no_database_probe(**_: Any) -> SchemaOutdatedApiKeyTenantIdentity:
-        return SchemaOutdatedApiKeyTenantIdentity()
-
-    monkeypatch.setattr(http_dependencies, "build_api_key_identity", _no_database_probe)
     # Configured: the request reaches authentication and is refused there, not with 503.
     assert await _status(tmp_path, monkeypatch) == 401
 
