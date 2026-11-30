@@ -286,6 +286,11 @@ requirements:
     acceptance:
       - id: AC138
         statement: 'AC138: mypy --strict reports no error in src/omnimarket/handlers/overlay_keys.py with pydantic 2.14.4 locked -- falsifier: uv run --frozen pytest tests/ci/test_overlay_keys_typeform.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-pydantic-work-contract-lock
+    statement: The work contract corpus loads with the security-fixed pydantic lock.
+    acceptance:
+      - id: AC139
+        statement: 'AC139: every packaged work contract environment pin matches uv.lock and the locked pydantic is outside the affected range -- falsifier: uv run --frozen pytest tests/nodes/test_work_contract_pins_current.py tests/ci/test_locked_pydantic_advisory.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: Recorded gate subject spellings and named causes run through the production ledger parser and contract handler.
@@ -1077,4 +1082,13 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/ci/test_overlay_keys_typeform.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+
+  - id: dod-omn19998-pydantic-work-contract-lock
+    description: The corpus loader and lock digest checks reject stale environment pins. The advisory test reads the same lock and fails at the merge base with pydantic 2.13.5.
+    source: manual
+    binds_ac: [AC139]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/test_work_contract_pins_current.py tests/ci/test_locked_pydantic_advisory.py -q --no-cov -n 0 -p no:randomly
         cwd: .
