@@ -136,7 +136,13 @@ dod_evidence:
   source: manual
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/nodes/node_code_eval_trial_orchestrator/test_code_eval_suite_admission.py tests/nodes/node_code_eval_trial_orchestrator/test_code_draft_hidden_check_never_sent.py tests/nodes/node_lab_work_unit_effect/test_code_draft_kind.py -q --no-cov -n 0 -p no:randomly
+    check_value: uv run pytest tests/nodes/node_code_eval_trial_orchestrator/test_code_eval_suite_admission.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_code_eval_trial_orchestrator/test_code_draft_hidden_check_never_sent.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_work_unit_effect/test_code_draft_kind.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26656-loop-wall-and-turn-cap-declared
   description: The code-eval trial's loop wall budget (loop_wall_budget_seconds, 3600 in the example overlay) is an overlay value (default 3600 when omitted) that reaches the loop request, so a code attempt is bounded by an executed check inside a declared wall rather than an implicit 300 s; an overlay with a turn cap over 100 refuses to load. The tests fail at the base, where the key does not exist.
@@ -327,4 +333,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/test_omn26656_proof_checks_fit_check_budget.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26656-eval-loop-item-fits-check-budget
+  description: The eval-loop item runs one check per test file, because its three files in one check took 35 s on a host at load 21 against the verifier's 30 s per-check ceiling and ended CHECK_BUDGET_EXCEEDED; the test fails on the single-check item at the merge base.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_omn26656_eval_loop_item_fits_check_budget.py -q --no-cov -n 0 -p no:randomly
     cwd: .
