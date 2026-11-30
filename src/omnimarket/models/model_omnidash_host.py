@@ -120,7 +120,12 @@ class ModelOmnidashHostRow(_Frozen):
                 if not path.startswith("/"):
                     raise ValueError(f"env file {path!r} is not an absolute path")
             for name, value in self.env.items():
-                if not _ENV_NAME.match(name) or _SECRET_NAME.search(name):
+                if name in _STORE_PATH_NAMES:
+                    if not _STORE_PATH_VALUE.match(value):
+                        raise ValueError(
+                            f"declared env {name!r} is a store path and takes an absolute path"
+                        )
+                elif not _ENV_NAME.match(name) or _SECRET_NAME.search(name):
                     raise ValueError(
                         f"declared env name {name!r} is malformed or names a secret"
                     )
@@ -146,6 +151,9 @@ class ModelOmnidashHostRow(_Frozen):
 
 _ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
 _SECRET_REF = re.compile(r"^(store|env):[A-Z][A-Z0-9_]*$")
+# Names that contain a secret word yet hold a store location, not a secret; the value must be an absolute path.
+_STORE_PATH_NAMES = frozenset({"OMNIDASH_SECRET_STORE_PATH"})
+_STORE_PATH_VALUE = re.compile(r"^/[^\s]*$")
 _SECRET_NAME = re.compile(r"SECRET|PASSWORD|TOKEN|DSN|_KEY|DB_URL|CREDENTIAL")
 
 

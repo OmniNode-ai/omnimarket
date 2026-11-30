@@ -129,3 +129,12 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest -q tests/test_omnidash_host_effect.py --no-cov -k 'declared_env or contract_local or secret_ref'
         cwd: .
+  - id: dod-omn25104-declared-env-store-path
+    description: AC3 signs in to the dev dashboard, whose host row declares OMNIDASH_SECRET_STORE_PATH so the dashboard resolves its Keycloak client secret from the settings store. The declared-env validator accepts that name only with an absolute store path and still refuses a literal value for it and every other secret-named variable. The store-path cases fail on the merge base, where the name is refused as a secret.
+    source: manual
+    binds_ac:
+      - AC3
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest -q tests/test_omnidash_host_effect.py --no-cov -k 'store_path or declared_env'
+        cwd: .

@@ -905,6 +905,19 @@ def test_omnidash_host_declared_env_refuses_a_secret_looking_or_malformed_name(
         serve_row(tmp_path, env={name: "x"})
 
 
+def test_omnidash_host_declared_env_accepts_a_secret_store_path(tmp_path: Path) -> None:
+    host = serve_row(tmp_path, env={"OMNIDASH_SECRET_STORE_PATH": "/shared/env"})
+    assert host.env == {"OMNIDASH_SECRET_STORE_PATH": "/shared/env"}
+
+
+@pytest.mark.parametrize("value", ["hunter2-literal-secret", "relative/path", "/a b"])
+def test_omnidash_host_declared_env_refuses_a_literal_value_for_the_store_path_name(
+    tmp_path: Path, value: str
+) -> None:
+    with pytest.raises(ValueError, match="store path"):
+        serve_row(tmp_path, env={"OMNIDASH_SECRET_STORE_PATH": value})
+
+
 def test_omnidash_host_declared_env_belongs_to_serve_mode_only(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="serve mode only"):
         row(tmp_path, env={"OMNIDASH_DATA_SOURCE": "http"})
