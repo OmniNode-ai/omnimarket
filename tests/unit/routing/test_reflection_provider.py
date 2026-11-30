@@ -69,6 +69,8 @@ def test_onex_models_add_accepts_reflection() -> None:
     onex = Path(sys.executable).parent / "onex"
     shown = subprocess.run(
         [str(onex), "models", "add", "--help"],
+        # omnibase_core hides the `models` group (undecided surface) unless the operator switch is on.
+        env={**os.environ, "ONEX_CLI_SHOW_ALL_COMMANDS": "1"},
         capture_output=True,
         text=True,
         check=False,

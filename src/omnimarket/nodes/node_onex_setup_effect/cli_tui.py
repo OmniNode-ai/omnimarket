@@ -19,6 +19,7 @@ import importlib.metadata
 import json
 import logging
 import math
+import os
 import re
 import shlex
 import signal
@@ -433,6 +434,9 @@ class ProtocolTuiRunner(Protocol):
     def in_terminal(self, argv: tuple[str, ...]) -> int: ...
 
 
+_CORE_SURFACE_SWITCH = "ONEX_CLI_SHOW_ALL_COMMANDS"
+
+
 def _needs_terminal(command: click.Command) -> bool:
     """A command that can prompt runs in the real terminal, not the output pane."""
     for param in command.params:
@@ -476,7 +480,19 @@ def command_tree(
                 )
             )
 
-    walk(root, click.Context(root, info_name="onex"), ())
+    # The locked core lists and resolves a group it classes INTERNAL (config,
+    # delegation, models) only with this switch on, and /config and /delegation
+    # are customer commands here. What the TUI lists and runs is the customer
+    # list in tui_design.yaml, so it reads the whole tree and filters itself.
+    previous = os.environ.get(_CORE_SURFACE_SWITCH)
+    os.environ[_CORE_SURFACE_SWITCH] = "1"
+    try:
+        walk(root, click.Context(root, info_name="onex"), ())
+    finally:
+        if previous is None:
+            os.environ.pop(_CORE_SURFACE_SWITCH, None)
+        else:
+            os.environ[_CORE_SURFACE_SWITCH] = previous
     return tuple(sorted(found, key=lambda entry: entry.path))
 
 

@@ -241,25 +241,35 @@ def transcript_excerpt(path: str, limit: int = CONTEXT_CHARS) -> str:
     return cut_turns(transcript_turns(path), limit)[0]
 
 
-def block_output(answer: str, model: str, run_id: str, correlation_id: str = "") -> str:
-    """decision "block" stops Claude Code before any model call (verified
-    2026-11-13: num_turns 0, total_cost_usd 0) and shows the reason to the user.
+def answer_output(
+    answer: str, model: str, run_id: str, correlation_id: str = ""
+) -> str:
+    """The delegated answer as non-blocking context that Claude replies with.
 
-    Claude Code puts "UserPromptSubmit operation blocked by hook:" above it, so
-    the first line says who answered (interactive test 2026-11-26, OMN-26688).
+    decision "block" skips the model call (verified 2026-11-13: num_turns 0,
+    total_cost_usd 0) but Claude Code draws every blocked prompt as a yellow
+    "UserPromptSubmit operation blocked by hook" warning, so a working
+    delegation read as an error (OMN-26776). The answer, with the footer naming
+    the model and run, goes out as additionalContext, the documented non-blocking
+    output, with the order to reply with exactly that text.
     """
-    details = f"Details: run {run_id}" + (
-        f", or open it with: onex dashboard open --correlation-id {correlation_id}"
-        if correlation_id
-        else ""
+    text = (
+        answer.rstrip("\n") + f"\n\n[Answered by {model} through ONEX delegation, "
+        f"run {run_id}"
+        + (
+            f", correlation {correlation_id}. Dashboard: /workflow?correlation_id={correlation_id}"
+            f" (onex dashboard open --correlation-id {correlation_id})"
+            if correlation_id
+            else ""
+        )
+        + f". Start a prompt with {SKIP_PREFIX} to ask Claude instead.]"
     )
-    reason = (
-        f"Answered by onex with {model}. Claude was not used.\n\n"
-        + answer.strip("\n")
-        + f"\n\n{details}\n"
-        f"To ask Claude instead, start your prompt with {SKIP_PREFIX}."
+    return context_output(
+        "ONEX delegation already answered the user's prompt. Reply with exactly "
+        "the text between the markers, including its bracketed footer, and "
+        "nothing else: no tool calls, no preface, no comment of your own.\n"
+        f"<delegated-answer>\n{text}\n</delegated-answer>"
     )
-    return json.dumps({"decision": "block", "reason": reason})
 
 
 def context_output(context: str) -> str:
@@ -331,7 +341,7 @@ class HandlerPromptDelegate:
             run_id=result.run_id,
             correlation_id=result.correlation_id,
             excerpt=excerpt,
-            hook_output=block_output(
+            hook_output=answer_output(
                 result.answer, result.model, result.run_id, result.correlation_id
             ),
         )
