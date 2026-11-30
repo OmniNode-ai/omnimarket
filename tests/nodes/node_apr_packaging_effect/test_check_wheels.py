@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.apr_packaging.check_wheels import (
+from omnimarket.nodes.node_apr_packaging_effect.handlers.handler_check_wheels import (
     EXPECTED_NODES,
     VerificationError,
     verify_wheels,

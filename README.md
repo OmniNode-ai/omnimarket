@@ -14,8 +14,8 @@ The builder checks both input wheels before staging any files. Market 0.4.324 la
 Use Python 3.12 and uv. Run the commands from the repository root. Supply trusted release wheels and verify their published digests first.
 
 ```sh
-uv run python -m scripts.apr_packaging.build_light "$MARKET_WHEEL" "$CUSTOMER_WHEEL" --out dist
-uv run python -m scripts.apr_packaging.check_wheels \
+uv run python -m omnimarket.nodes.node_apr_packaging_effect.runtime_build_light "$MARKET_WHEEL" "$CUSTOMER_WHEEL" --out dist
+uv run python -m omnimarket.nodes.node_apr_packaging_effect.runtime_check_wheels \
   --full-market "$MARKET_WHEEL" --customer-onex "$CUSTOMER_WHEEL" --slim-apr "$APR_WHEEL"
 ```
 
@@ -26,7 +26,7 @@ The builder copies the five node subtrees and shared Market files. It generates 
 Use the customer release’s installer JSON and the published SHA-256 of the Market wheel. The renderer verifies the wheel set and digest, then runs the installer renderer from that Market wheel. It keeps the customer’s uv settings and selects the APR package, its version and the `onex` launcher.
 
 ```sh
-uv run python -m scripts.apr_packaging.render_installer \
+uv run python -m omnimarket.nodes.node_apr_packaging_effect.runtime_render_installer \
   --full-market "$MARKET_WHEEL" --customer-onex "$CUSTOMER_WHEEL" --slim-apr "$APR_WHEEL" \
   --customer-installer-json "$CUSTOMER_INSTALLER_JSON" --full-market-sha256 "$MARKET_SHA256" \
   --out dist/install-apr.sh
@@ -37,4 +37,4 @@ Use a separate uv tool directory and launcher directory for APR because both pac
 
 ### Tests
 
-Run `uv run pytest tests/unit/scripts/apr_packaging`. The tests use synthetic wheels. They exercise release selection, archive verification, installer rendering from the matched wheel, offline installation into a temporary tool directory and preservation of an existing launcher.
+Run `uv run pytest tests/nodes/node_apr_packaging_effect`. The tests use synthetic wheels. They exercise release selection, archive verification, installer rendering from the matched wheel, offline installation into a temporary tool directory and preservation of an existing launcher.

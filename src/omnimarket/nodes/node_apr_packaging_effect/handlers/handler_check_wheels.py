@@ -8,9 +8,7 @@ resolve dependencies, import modules, or contact an index.
 
 from __future__ import annotations
 
-import argparse
 import configparser
-import sys
 import zipfile
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -18,8 +16,13 @@ from email.message import Message
 from email.parser import BytesParser
 from pathlib import Path
 
-from packaging.requirements import InvalidRequirement, Requirement
+from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
+
+from omnimarket.nodes.node_apr_packaging_effect.models.model_apr_packaging import (
+    ModelCheckRequest,
+    ModelCheckResult,
+)
 
 FULL_NAME = "omnimarket"
 CUSTOMER_NAME = "omninode-onex"
@@ -388,40 +391,10 @@ def verify_wheels(
     }
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--full-market", required=True, type=Path, help="full omnimarket wheel"
-    )
-    parser.add_argument(
-        "--customer-onex", required=True, type=Path, help="customer omninode-onex wheel"
-    )
-    parser.add_argument(
-        "--slim-apr", required=True, type=Path, help="proposed omninode-apr wheel"
-    )
-    args = parser.parse_args(argv)
-    try:
-        result = verify_wheels(args.full_market, args.customer_onex, args.slim_apr)
-    except (VerificationError, InvalidRequirement) as exc:
-        print(f"wheel verification failed: {exc}", file=sys.stderr)
-        return 1
-    print("wheel verification passed")
-    print(
-        f"versions: omnimarket={result['full_version']}, "
-        f"omninode-onex={result['customer_version']}, "
-        f"omninode-apr={result['slim_version']}"
-    )
-    print(
-        f"compressed size: full={result['full_size']} bytes, "
-        f"slim={result['slim_size']} bytes"
-    )
-    print(
-        f"slim payload: {result['namespace_file_count']} omnimarket files, "
-        f"{result['node_entry_point_count']} node entries, "
-        f"{result['cli_entry_point_count']} CLI entries"
-    )
-    return 0
+class HandlerCheckAprWheels:
+    """Verify the three matched wheels and report their contents."""
 
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+    def handle(self, request: ModelCheckRequest) -> ModelCheckResult:
+        return ModelCheckResult.model_validate(
+            verify_wheels(request.market, request.customer, request.slim)
+        )

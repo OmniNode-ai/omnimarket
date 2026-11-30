@@ -14,8 +14,12 @@ from unittest.mock import patch
 
 import pytest
 
-from scripts.apr_packaging import render_installer as renderer
-from scripts.apr_packaging.render_installer import InstallerRenderError
+from omnimarket.nodes.node_apr_packaging_effect.handlers import (
+    handler_render_installer as renderer,
+)
+from omnimarket.nodes.node_apr_packaging_effect.handlers.handler_render_installer import (
+    InstallerRenderError,
+)
 
 CUSTOMER_CONFIG = {
     "package": "omninode-onex",

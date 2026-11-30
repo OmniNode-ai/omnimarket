@@ -16,8 +16,14 @@ from pathlib import Path
 
 import pytest
 
-from scripts.apr_packaging.build_light import COMMANDS, NODES, stage
-from scripts.apr_packaging.check_wheels import verify_wheels
+from omnimarket.nodes.node_apr_packaging_effect.handlers.handler_build_light import (
+    COMMANDS,
+    NODES,
+    stage,
+)
+from omnimarket.nodes.node_apr_packaging_effect.handlers.handler_check_wheels import (
+    verify_wheels,
+)
 
 MARKET_VERSION = "0.4.327"
 CUSTOMER_VERSION = "0.0.1.post1"
@@ -209,7 +215,7 @@ class BuildLightTests(unittest.TestCase):
             [
                 sys.executable,
                 "-m",
-                "scripts.apr_packaging.build_light",
+                "omnimarket.nodes.node_apr_packaging_effect.runtime_build_light",
                 "--release-config",
                 str(self.config),
                 str(self.market_path),

@@ -4,14 +4,20 @@
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import subprocess
 import sys
 from pathlib import Path
 
-from scripts.apr_packaging.check_wheels import read_wheel, verify_wheels
+from omnimarket.nodes.node_apr_packaging_effect.handlers.handler_check_wheels import (
+    read_wheel,
+    verify_wheels,
+)
+from omnimarket.nodes.node_apr_packaging_effect.models.model_apr_packaging import (
+    ModelRenderRequest,
+    ModelRenderResult,
+)
 
 CUSTOMER_NAME = "omninode-onex"
 SLIM_NAME = "omninode-apr"
@@ -207,30 +213,16 @@ def render_installer(
     return output, digest
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--full-market", required=True, type=Path)
-    parser.add_argument("--customer-onex", required=True, type=Path)
-    parser.add_argument("--slim-apr", required=True, type=Path)
-    parser.add_argument("--customer-installer-json", required=True, type=Path)
-    parser.add_argument("--full-market-sha256", required=True)
-    parser.add_argument("--out", required=True, type=Path)
-    args = parser.parse_args(argv)
-    try:
-        output, digest = render_installer(
-            args.full_market,
-            args.customer_onex,
-            args.slim_apr,
-            args.customer_installer_json,
-            args.full_market_sha256,
-            args.out,
+class HandlerRenderAprInstaller:
+    """Render the release installer from verified wheel inputs."""
+
+    def handle(self, request: ModelRenderRequest) -> ModelRenderResult:
+        installer, digest = render_installer(
+            request.market,
+            request.customer,
+            request.slim,
+            request.installer_json,
+            request.market_sha256,
+            request.output,
         )
-    except (InstallerRenderError, ValueError, OSError) as exc:
-        print(f"installer render failed: {exc}", file=sys.stderr)
-        return 1
-    print(f"{output}  sha256={digest}")
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+        return ModelRenderResult(installer=installer, sha256=digest)

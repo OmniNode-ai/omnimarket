@@ -17,7 +17,10 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from scripts.apr_packaging.render_installer import render_installer
+from omnimarket.nodes.node_apr_packaging_effect import (
+    runtime_check_wheels,
+    runtime_render_installer,
+)
 
 from . import test_check_wheels as wheel_fixtures
 from .test_build_light import write_release_config
@@ -157,7 +160,7 @@ class SlimInstallerIntegrationTests(unittest.TestCase):
             [
                 sys.executable,
                 "-m",
-                "scripts.apr_packaging.build_light",
+                "omnimarket.nodes.node_apr_packaging_effect.runtime_build_light",
                 "--release-config",
                 str(release_config),
                 str(self.full_path),
@@ -177,18 +180,33 @@ class SlimInstallerIntegrationTests(unittest.TestCase):
         self.installer_config = self.root / "customer-installer.json"
         self.installer_config.write_text(json.dumps(CUSTOMER_INSTALLER_CONFIG))
         self.install_script = self.root / "install.sh"
-        render_installer(
-            self.full_path,
-            self.customer_path,
-            self.slim_wheel,
-            self.installer_config,
-            _sha256(self.full_path),
-            self.install_script,
+        wheels = [
+            "--full-market",
+            str(self.full_path),
+            "--customer-onex",
+            str(self.customer_path),
+            "--slim-apr",
+            str(self.slim_wheel),
+        ]
+        assert runtime_check_wheels.main(wheels) == 0
+        assert (
+            runtime_render_installer.main(
+                [
+                    *wheels,
+                    "--customer-installer-json",
+                    str(self.installer_config),
+                    "--full-market-sha256",
+                    _sha256(self.full_path),
+                    "--out",
+                    str(self.install_script),
+                ]
+            )
+            == 0
         )
         self.install_script.chmod(0o700)
 
     def _renderer_files(self) -> dict[str, bytes]:
-        src = Path(__file__).resolve().parents[4] / "src"
+        src = Path(__file__).resolve().parents[3] / "src"
         members = [src / member for member in MARKET_PACKAGE_FILES]
         members.extend((src / RENDERER_NODE).rglob("*.py"))
         files = {

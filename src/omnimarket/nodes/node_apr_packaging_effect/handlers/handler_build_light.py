@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: MIT
 """Build an isolated APR installation from a matched pair of upstream release wheels."""
 
-import argparse
 import configparser
 import json
 import os
@@ -13,21 +12,25 @@ import tomllib
 from email import message_from_bytes
 from email.message import Message
 from pathlib import Path, PurePosixPath
-from zipfile import BadZipFile, ZipFile
+from zipfile import ZipFile
 
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
-from scripts.apr_packaging.check_wheels import EXPECTED_CLI as COMMANDS
-from scripts.apr_packaging.check_wheels import EXPECTED_NODES as NODES
-from scripts.apr_packaging.check_wheels import (
+from omnimarket.nodes.node_apr_packaging_effect.handlers.handler_check_wheels import (
+    EXPECTED_CLI as COMMANDS,
+)
+from omnimarket.nodes.node_apr_packaging_effect.handlers.handler_check_wheels import (
+    EXPECTED_NODES as NODES,
+)
+from omnimarket.nodes.node_apr_packaging_effect.handlers.handler_check_wheels import (
     REQUIRED_FORM_FILES,
     require_market_pin,
     verify_wheels,
 )
-
-RELEASE_CONFIG = (
-    Path(__file__).resolve().parents[2] / "packages/omninode-onex/pyproject.toml"
+from omnimarket.nodes.node_apr_packaging_effect.models.model_apr_packaging import (
+    ModelBuildRequest,
+    ModelBuildResult,
 )
 
 
@@ -152,47 +155,29 @@ def stage(market: ZipFile, customer: ZipFile, dest: Path, release_config: Path) 
     (dest / "pyproject.toml").write_text("\n".join(lines) + "\n")
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("market", type=Path)
-    parser.add_argument("customer", type=Path)
-    parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument(
-        "--release-config",
-        type=Path,
-        default=RELEASE_CONFIG,
-        help="customer release pyproject.toml (defaults to packages/omninode-onex/pyproject.toml)",
-    )
-    args = parser.parse_args()
-    try:
+class HandlerBuildAprWheel:
+    """Build and verify the light wheel before creating its output file."""
+
+    def handle(self, request: ModelBuildRequest) -> ModelBuildResult:
         with tempfile.TemporaryDirectory(prefix="apr-wheel-") as temp:
             root = Path(temp)
-            with ZipFile(args.market) as market, ZipFile(args.customer) as customer:
-                stage(market, customer, root, args.release_config)
+            with (
+                ZipFile(request.market) as market,
+                ZipFile(request.customer) as customer,
+            ):
+                stage(market, customer, root, request.release_config)
             out = root / "dist"
             subprocess.run(
                 ["uv", "build", "--wheel", "--out-dir", str(out), str(root)], check=True
             )
             (wheel,) = out.glob("*.whl")
-            verify_wheels(args.market, args.customer, wheel)
-            args.out.mkdir(parents=True, exist_ok=True)
+            verify_wheels(request.market, request.customer, wheel)
+            request.output_dir.mkdir(parents=True, exist_ok=True)
             with (
-                tempfile.NamedTemporaryFile(dir=args.out) as dest,
+                tempfile.NamedTemporaryFile(dir=request.output_dir) as dest,
                 wheel.open("rb") as src,
             ):
                 shutil.copyfileobj(src, dest)
                 dest.flush()
-                os.link(dest.name, args.out / wheel.name)
-            print(args.out / wheel.name)
-    except (
-        ValueError,
-        OSError,
-        KeyError,
-        BadZipFile,
-        subprocess.CalledProcessError,
-    ) as exc:
-        parser.exit(1, f"{exc}\n")
-
-
-if __name__ == "__main__":
-    main()
+                os.link(dest.name, request.output_dir / wheel.name)
+            return ModelBuildResult(wheel=request.output_dir / wheel.name)
