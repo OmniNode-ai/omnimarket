@@ -34,6 +34,7 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 
 pytestmark = pytest.mark.unit
 
@@ -225,6 +226,51 @@ def test_third_party_notices() -> None:
     marker and licence header."""
     problems = _problems(_REPO_ROOT)
     assert not problems, "\n".join(problems)
+
+
+_DESIGN_REFERENCES_HEADING = "Design references (no code copied)"
+_TUI_DESIGN = _REPO_ROOT / "src/omnimarket/nodes/node_onex_setup_effect/tui_design.yaml"
+_PROJECT_LICENCE_RE = re.compile(r"\w \(([A-Za-z0-9.\-]+)\)")
+
+
+def _design_references(notices: str) -> str:
+    """The text of the ``Design references (no code copied)`` section, up to
+    the next underlined heading, on one line with single spaces."""
+    lines = notices.splitlines()
+    try:
+        start = lines.index(_DESIGN_REFERENCES_HEADING)
+    except ValueError:
+        return ""
+    body: list[str] = []
+    for i in range(start + 2, len(lines)):
+        if i + 1 < len(lines) and re.fullmatch(r"[-=]{3,}", lines[i + 1].strip()):
+            break
+        body.append(lines[i])
+    return " ".join(" ".join(body).split())
+
+
+def test_the_design_reference_names_the_spinner_that_ships() -> None:
+    """AC13 on the real THIRD_PARTY_NOTICES: what the notices say was taken
+    from other projects is true. The design-reference section says only the
+    spinner's frame characters were used and no code was copied, so it must
+    name the frames and the plain fallback that tui_design.yaml ships, and
+    every project it names must carry MIT, Apache-2.0 or BSD."""
+    section = _design_references((_REPO_ROOT / "THIRD_PARTY_NOTICES").read_text())
+    assert section, f"THIRD_PARTY_NOTICES has no {_DESIGN_REFERENCES_HEADING!r}"
+    spinner = yaml.safe_load(_TUI_DESIGN.read_text())["spinner"]
+    for key in ("frames", "fallback_frames"):
+        shipped = " ".join(spinner[key])
+        assert shipped in section, (
+            f"THIRD_PARTY_NOTICES names a spinner other than the one "
+            f"tui_design.yaml ships: spinner.{key} {shipped!r} is not in "
+            f"{section!r}"
+        )
+    licences = _PROJECT_LICENCE_RE.findall(section)
+    assert licences, f"the design reference names no project licence: {section!r}"
+    assert set(licences) <= _ALLOWED_LICENCES, (
+        f"a referenced project's licence is not one of "
+        f"{sorted(_ALLOWED_LICENCES)}: {licences}"
+    )
 
 
 _PLANTED_FILE = "src/planted/spinner.yaml"
