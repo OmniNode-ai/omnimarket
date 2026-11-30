@@ -676,6 +676,7 @@ def test_retained_live_census_gap_fails_closed() -> None:
     # +1 for OMN-25103's floor_integration_rows, declared and created by node_projection_floor_integration = 141.
     # +1 for OMN-25103's floor_integration_pass, the held-pass marker, declared and created in the same PR = 142.
     # +4 for OMN-26635's overlay_store_revision, _write, _provenance and _audit, declared and created in the same PR = 146.
+    # +1 for OMN-26708's lane_work_workflow, declared and created by node_projection_lane_work = 147.
     assert census["source_created_tables"] == 147
     # 63 as of OMN-15631 (rebased onto OMN-16316/OMN-16293): 59 as of
     # OMN-16146, +2 for OMN-16293's two omnibase_infra#2818 catalog
@@ -875,6 +876,7 @@ def test_retained_live_census_gap_fails_closed() -> None:
     # +1 for OMN-25103's floor_integration_rows, declared with its CREATE in the same change = 154.
     # +1 for OMN-25103's floor_integration_pass, declared with its CREATE in the same change = 155.
     # +4 for OMN-26635's overlay_store_revision, _write, _provenance and _audit = 159.
+    # +1 for OMN-26708's lane_work_workflow, declared with its CREATE in the same change = 160.
     assert census["source_declared_tables"] == 160
     # 27 as of OMN-15631. This figure is arithmetic, not an observation:
     # the generator computes max(0, 86 - source_created_tables), so each

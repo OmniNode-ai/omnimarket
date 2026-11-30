@@ -75,6 +75,22 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_projection_lane_work -q -n 0 --no-cov -k terminal"
         cwd: "."
+  - id: "dod-omn26708-migration-parity"
+    description: "The node's migrations create the one relation lane_work_workflow and no view, matching the migrations omnibase_infra vendors, and both exposures read that relation."
+    source: "manual"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_projection_lane_work/test_lane_work_migration_shape.py -q -n 0 --no-cov"
+        cwd: "."
+  - id: "dod-omn26708-writer-acl"
+    description: "The runtime principal holds WRITE and DESCRIBE on both snapshot exposures and the dead-letter topic the writer publishes to, beside READ on the transition topic."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_projection_lane_work/test_lane_work_acl.py -q -n 0 --no-cov"
+        cwd: "."
   - id: "dod-omn26708-deploy-probe"
     description: "Deploy probe: the node contract GitHub serves at the checked-out commit names LaneWorkProjectionWriter, which the merge base lacks."
     source: "manual"
@@ -89,4 +105,18 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: 'uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane lwo8-85200 --bus-lane dev -- uv run --frozen pytest tests/unit/nodes/node_projection_lane_work -q --no-cov'
+        cwd: "."
+  - id: "dod-omn26708-operator-surface-closed-env"
+    description: "With the locked core that lists only its customer groups, the setup and models end-to-end tests run their closed subprocess envs with the operator switch on, and the TUI reads and runs the whole command tree."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/e2e/test_setup_json_errors.py tests/e2e/test_setup_preflight_cli.py tests/e2e/test_setup_model_probe_cli.py tests/e2e/test_named_connections_cli.py tests/unit/nodes/node_onex_setup_effect/test_onex_tui_customer_commands.py -q -n 0 --no-cov"
+        cwd: "."
+  - id: "dod-omn26708-leg-failure-terminal"
+    description: "A delegation leg's failure topic carries both shapes the pinned infra publishes: the boundary terminal and the malformed-command terminal with its extra topic and workflow id. A publisher-malformed inference command closes the workflow, and the boundary terminal's own model refuses the second shape."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/delegation/test_omn17445_effect_and_gate_failure_terminals.py tests/unit/delegation/test_delegation_per_step_dispatch_omn13477.py -q -n 0 --no-cov"
         cwd: "."
