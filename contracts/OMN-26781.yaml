@@ -44,6 +44,13 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_mcp_server_effect/test_handler_mcp_tools_list.py -q -p no:cacheprovider"
+  - id: "dod-omn26781-mcp-mount-declared"
+    description: "The contract declares the /mcp http_mount (factory create_mounted_app) with its auth and dependency settings, and the runtime's mount reader finds it"
+    source: "manual"
+    binds_ac: [AC1]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_mcp_server_effect/test_http_mount_omn26781.py -q -p no:cacheprovider"
   - id: "dod-omn26781-tools-list-integration-proof"
     description: "Local Done gate only, so it binds no criterion here: the tools/list handler tests run on a lab host at the pushed sha (host, sha and exit code in the pull request comment)"
     source: "manual"

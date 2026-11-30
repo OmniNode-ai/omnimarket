@@ -48,12 +48,27 @@ dependencies:
 config:
   registry_factory: "omnimarket.nodes.node_mcp_server_effect.handlers.reader_registry_projections:build_registry_reader"
   projection_dsn_env: "OMNIBASE_INFRA_DB_URL"
+  # The /mcp mount's settings (OMN-26781), as the names of environment variables, never values.
+  # credentials_env holds a JSON list: sha256 of the bearer value, credential_id, tenant_id,
+  # agent_id and optionally tool_names (the grant). Unset, every caller is refused (401).
+  mount:
+    path: "/mcp"
+    allowed_hosts_env: "ONEX_MCP_ALLOWED_HOSTS"
+    allowed_origins_env: "ONEX_MCP_ALLOWED_ORIGINS"
+    credentials_env: "ONEX_MCP_CREDENTIALS"
   # Bootstrap overlay: the tools the server lists until a settings store carries the allow list.
   # `delegate` is the first tool of the one-MCP-server plan; the node that owns it declares it
   # in its own contract's mcp block. A request that carries an overlay replaces this one.
   overlay:
     allowed_tools:
       - delegate
+
+# The ASGI app the runtime serves on its HTTP port (OMN-26781). Without this block the runtime
+# mounted nothing for the node and POST /mcp answered 404. A mount is never the root of the
+# port; the mounted app sees the request path unchanged.
+http_mount:
+  factory: "omnimarket.nodes.node_mcp_server_effect.handlers.http_app:create_mounted_app"
+  path_prefix: "/mcp"
 
 descriptor:
   node_archetype: effect
