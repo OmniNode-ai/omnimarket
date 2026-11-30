@@ -69,6 +69,8 @@ def _run(
     tokens_out=10,
     data_source="real",
     cause=None,
+    delegated_to=None,
+    model_name=None,
 ):
     return conn.execute(
         """
@@ -77,22 +79,24 @@ def _run(
             model_name, quality_gate_passed, cost_usd, cost_savings_usd,
             tokens_input, tokens_output, timestamp, created_at,
             cost_measurement_source, data_source, terminal_failure_cause
-        ) VALUES ($1, $1, $2, 'research', $3, $3, TRUE, $4::numeric, 0, $5, $6, $7, $7, 'metered', $8, $9)
+        ) VALUES ($1, $1, $2, 'research', $3, $10, TRUE, $4::numeric, 0, $5, $6, $7, $7, 'metered', $8, $9)
         """,
         str(run),
         str(tenant),
-        model,
+        model if delegated_to is None else delegated_to,
         cost,
         tokens_in,
         tokens_out,
         WHEN,
         data_source,
         cause,
+        model if model_name is None else model_name,
     )
 
 
-# The four population cases store a NULL cost, so dev's stored-NULL rule counts them and
-# the refresh, which leaves them out, does not: each fails until the view filters them.
+# The tenant cases cover the refresh predicate inputs against one run per tenant. The
+# NULL-cost cases also expose the old view's stored-NULL rule, which counted rows the
+# shared refresh excludes.
 CASES: dict[str, tuple[uuid.UUID, list[dict]]] = {
     "null_cost_listed": (uuid.uuid4(), [{"model": PRICED, "cost": None}]),
     "unlisted_zero": (uuid.uuid4(), [{"model": UNLISTED, "cost": Decimal("0")}]),
@@ -106,9 +110,32 @@ CASES: dict[str, tuple[uuid.UUID, list[dict]]] = {
         uuid.uuid4(),
         [{"model": UNLISTED, "cost": None, "tokens_in": 0, "tokens_out": 0}],
     ),
+    "input_only_tokens": (
+        uuid.uuid4(),
+        [{"model": UNLISTED, "cost": None, "tokens_in": 10, "tokens_out": 0}],
+    ),
+    "output_only_tokens": (
+        uuid.uuid4(),
+        [{"model": UNLISTED, "cost": None, "tokens_in": 0, "tokens_out": 10}],
+    ),
+    "empty_model_name_falls_back_to_delegated_to": (
+        uuid.uuid4(),
+        [
+            {
+                "model": UNLISTED,
+                "model_name": "",
+                "delegated_to": UNLISTED,
+                "cost": None,
+            }
+        ],
+    ),
     "returned_to_caller": (
         uuid.uuid4(),
         [{"model": UNLISTED, "cost": None, "cause": "returned_to_caller"}],
+    ),
+    "other_terminal_failure": (
+        uuid.uuid4(),
+        [{"model": UNLISTED, "cost": None, "cause": "timeout"}],
     ),
     "fixture": (
         uuid.uuid4(),

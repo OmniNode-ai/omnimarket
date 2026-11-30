@@ -422,13 +422,7 @@ def _needs_terminal(command: click.Command) -> bool:
 
 
 def command_tree(root: click.Group) -> tuple[ModelTuiCommand, ...]:
-    """Every leaf command under ``root``, read from click at call time.
-
-    The TUI needs the full tree (customer + internal) so it can distinguish
-    "hidden from customers" from "does not exist". OMN-26518 added a surface
-    filter that hides internal commands from ``list_commands`` unless the
-    operator switch is on; we set it for discovery and restore it afterwards.
-    """
+    """Every leaf command under ``root``, read from click at call time."""
     found: list[ModelTuiCommand] = []
 
     def walk(group: click.Group, ctx: click.Context, prefix: tuple[str, ...]) -> None:

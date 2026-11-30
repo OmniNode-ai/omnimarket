@@ -37,6 +37,15 @@ def writer():
 
 @pytest.mark.asyncio
 async def test_fold_path_calls_refresh_shared_priced_models(writer):
+    call_order = []
+
+    async def refresh(*args, **kwargs):
+        call_order.append("refresh")
+
+    def handle(*args, **kwargs):
+        call_order.append("handle")
+        return ModelMeteringSummaryFoldResult(rows=())
+
     with (
         patch(
             "omnimarket.nodes.node_projection_metering_summary.handlers"
@@ -46,11 +55,10 @@ async def test_fold_path_calls_refresh_shared_priced_models(writer):
             "omnimarket.nodes.node_projection_metering_summary.handlers"
             ".handler_metering_summary_writer.refresh_shared_priced_models",
             new_callable=AsyncMock,
+            side_effect=refresh,
         ) as mock_refresh,
     ):
-        mock_handler_cls.return_value.handle.return_value = (
-            ModelMeteringSummaryFoldResult(rows=())
-        )
+        mock_handler_cls.return_value.handle.side_effect = handle
         # A fold that carries a run: one with none reads no run and sends no fill.
         request = ModelMeteringSummaryFoldRequest(
             tenant_id="test-tenant",
@@ -64,6 +72,7 @@ async def test_fold_path_calls_refresh_shared_priced_models(writer):
             as_of=datetime(2026, 11, 29, 12, tzinfo=UTC),
         )
         await writer._project(request)
+        assert call_order == ["refresh", "handle"]
         mock_refresh.assert_called_once()
         adapter_arg = mock_refresh.call_args[0][0]
         assert adapter_arg is writer.db_for("metering_summary")

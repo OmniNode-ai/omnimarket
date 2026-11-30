@@ -20,6 +20,9 @@ from unittest.mock import patch
 
 import pytest
 
+from omnimarket.handlers.savings_priced_models_fill import (
+    refresh_shared_priced_models as _refresh_shared_priced_models,
+)
 from omnimarket.models.model_local_install_schema import local_priced_models_rows
 from omnimarket.models.model_metering_summary_refresh_requested import (
     ModelMeteringSummaryRefreshRequested,
@@ -43,6 +46,10 @@ from omnimarket.nodes.node_projection_metering_summary.models import (
 )
 
 _TENANT = "a6666666-6666-4666-8666-666666666666"
+
+
+async def _run_blocking(fn, *args):
+    return fn(*args)
 
 
 class FakeStore:
@@ -81,6 +88,7 @@ def _writer(store: FakeStore) -> MeteringSummaryProjectionWriter:
     writer._standalone_bindings = None
     writer._coalescer = None
     writer._clock = None
+    writer._run_blocking = _run_blocking
     return writer
 
 
@@ -162,10 +170,26 @@ def test_the_fold_path_fills_priced_models() -> None:
     """F1: _project calls refresh_shared_priced_models before folding."""
     store = FakeStore()
     writer = _writer(store)
-    with patch.object(
-        HandlerProjectionMeteringSummary, "handle", return_value=_EMPTY_FOLD_RESULT
+    call_order = []
+
+    async def refresh(*args, **kwargs):
+        call_order.append("refresh")
+        return await _refresh_shared_priced_models(*args, **kwargs)
+
+    def handle(*args, **kwargs):
+        call_order.append("handle")
+        return _EMPTY_FOLD_RESULT
+
+    with (
+        patch.object(HandlerProjectionMeteringSummary, "handle", side_effect=handle),
+        patch(
+            "omnimarket.nodes.node_projection_metering_summary.handlers"
+            ".handler_metering_summary_writer.refresh_shared_priced_models",
+            side_effect=refresh,
+        ),
     ):
         asyncio.run(writer._project(_fold_request()))
+    assert call_order == ["refresh", "handle"]
     fills = _fills(store)
     assert len(fills) == 1, f"expected one fill call, got {len(fills)}"
     _, _, tenant = fills[0]

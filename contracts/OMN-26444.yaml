@@ -21,7 +21,7 @@ emergency_bypass:
   follow_up_ticket_id: ''
 dod_evidence:
 - id: dod-omn26444-ac1
-  description: 'AC1: the whole shared savings unpriced test file, 12 cases, one tenant per case. It fails on omnimarket dev (8 failed, 4 passed at the test-only head) and passes with migration 102.'
+  description: 'AC1: the whole shared savings unpriced test file has 20 tests (14 tenant cases, one tenant per case). It fails on omnimarket dev (8 failed, 4 passed at the test-only head) and passes with migration 102.'
   source: manual
   binds_ac:
   - AC1
