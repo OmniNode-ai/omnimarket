@@ -33,3 +33,19 @@ def test_the_pinned_core_names_the_help_entry_point_group() -> None:
         f"{module.__name__}, so the help lines this package declares are dead "
         "metadata; move the omnibase-core pin to a tag that carries the reader"
     )
+
+
+def test_the_pinned_core_is_the_tag_that_carries_the_overlay_pr_needed_event() -> None:
+    """The resolved omnibase_core is the repin's tag, not the one it replaces.
+
+    The reader test above already passes on the core tag dev carries, so it cannot
+    show the pin moved. omnibase_core#2386 added the ``overlay_pr_needed`` lane work
+    event kind in the span this repin crosses; a core older than that tag lacks it.
+    """
+    from omnibase_core.enums.enum_lane_work_event import EnumLaneWorkEvent
+
+    assert "overlay_pr_needed" in {member.value for member in EnumLaneWorkEvent}, (
+        "the resolved omnibase_core lacks the overlay_pr_needed lane work event "
+        "kind (omnibase_core#2386); the core pin did not move to "
+        "dev-20261129034636-6b3bad5d9476 or later"
+    )
