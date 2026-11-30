@@ -46,6 +46,12 @@ dod_evidence:
   source: manual
   binds_ac:
   - AC1
+  ac_bindings:
+  - label: AC1
+    criterion_hash: ee09c0335b2b4d992230b4e1c0aae3a5efa7d24184539a7f90d1c38890435965
+    proposed_by: lane=dod-closeout-bind-2026-11-29T1945Z-c0
+    accepted_by: lane=dod-closeout-accept-2026-11-29T1945Z-c0
+    accepted_at: '2026-11-29T19:45:00Z'
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_build_delegation_checks/test_state_root.py -q --no-cov -n 0 -p no:randomly
@@ -58,6 +64,12 @@ dod_evidence:
   source: manual
   binds_ac:
   - AC2
+  ac_bindings:
+  - label: AC2
+    criterion_hash: c498c4088eaf54d9727db0c0186e4a6545d9e97e8bf79ae19987aa02d0e61d30
+    proposed_by: lane=dod-closeout-bind-2026-11-29T1945Z-c0
+    accepted_by: lane=dod-closeout-accept-2026-11-29T1945Z-c0
+    accepted_at: '2026-11-29T19:45:00Z'
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_build_delegation_checks/test_state_root.py -q --no-cov -n 0 -p no:randomly
@@ -76,6 +88,12 @@ dod_evidence:
   source: manual
   binds_ac:
   - AC2
+  ac_bindings:
+  - label: AC2
+    criterion_hash: c498c4088eaf54d9727db0c0186e4a6545d9e97e8bf79ae19987aa02d0e61d30
+    proposed_by: lane=dod-closeout-bind-2026-11-29T1945Z-c0
+    accepted_by: lane=dod-closeout-accept-2026-11-29T1945Z-c0
+    accepted_at: '2026-11-29T19:45:00Z'
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_build_delegation_checks/test_state_root.py -q --no-cov -n 0 -p no:randomly -k "history"
