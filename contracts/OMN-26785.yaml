@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: "1.0.0"
+ticket_id: OMN-26785
+title: "Launchd registry units never sync a canonical clone's venv on a tick"
+summary: The silent-failure-alarm, rescue-patch-review and consumer-group-guard launchd units declare tick_no_sync, so their plists render uv run --no-sync like the other registry units. A test renders every launchd registry unit and requires --no-sync.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn26785-launchd-no-sync
+    statement: Every launchd registry unit that runs uv run against the registry clone renders --no-sync.
+    acceptance:
+      - id: AC3
+        statement: "AC3: every launchd registry unit renders uv run --no-sync, with a test that fails on the base for the three units that synced -- falsifier: uv run pytest on the new render test at the base exits 0, or at the fix head exits non-zero"
+evidence_requirements:
+  - kind: tests
+    description: The render test, which fails on the base for consumer-group-guard, rescue-patch-review and silent-failure-alarm and passes at the fix.
+    command: uv run pytest tests/nodes/node_host_installer_registry_units/test_launchd_units_never_sync_canonical_venv.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn26785-launchd-no-sync-render
+    description: "Each launchd registry unit's rendered plist carries --no-sync before --project; the three units that synced fail on the base and pass at the fix."
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_launchd_units_never_sync_canonical_venv.py -q --no-cov
+        cwd: .
