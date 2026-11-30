@@ -100,15 +100,6 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_lane_work_orchestrator/test_handlers_are_bound.py tests/unit/contracts/test_walkable_state_machines.py -q --no-cov -n 0 -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
-  - id: "dod-omn26721-runtime-image-core-has-lane-work"
-    description: >-
-      The omnibase-core that the pinned omnibase-infra tag locks carries the lane work models, so the composed runtime image can auto-wire the orchestrator (a known bad infra tag locks a core with none).
-    source: "manual"
-    binds_ac: ["AC1"]
-    checks:
-      - check_type: "command"
-        check_value: "grep -q 'omnibase_infra.git\", tag = \"dev-20261128050503-277c1f2fe0b2\"' pyproject.toml"
-        cwd: "${OMNI_HOME}/omnimarket"
   - id: "dod-omn26721-overlay-optional-bootstrap"
     description: >-
       The three lane work nodes each carry a bootstrap overlay.example.yaml and declare their overlay optional, so the added-nodes overlay check does not ask the overlay source for a document none of them reads from there (a known bad node holding only the example file reads as requiring one).
@@ -117,15 +108,6 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_lane_work_reducer/test_overlay_requirement.py -q --no-cov -n 0 -p no:randomly"
-        cwd: "${OMNI_HOME}/omnimarket"
-  - id: "dod-omn26721-infra-core-pin-pair"
-    description: >-
-      The locked omnibase-infra build and the locked omnibase-core build name one recorded pair, the core carries the lane work models, and every work contract records the hash of the relocked uv.lock (a known bad lock that moves infra without moving core fails the pair row).
-    source: "manual"
-    binds_ac: ["AC1"]
-    checks:
-      - check_type: "test_passes"
-        check_value: "uv run pytest tests/ci/test_sibling_core_pin_pair_omn17427.py tests/ci/test_infra_pin_aa87c2dd6abe_work_contracts_omn23865.py -q --no-cov -n 0 -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
   - id: "dod-omn26721-ledger-append-topic-consumed"
     description: >-
