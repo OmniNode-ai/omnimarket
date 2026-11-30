@@ -42,7 +42,7 @@ dod_evidence:
     execution_scope: local_done_gate
     checks:
       - check_type: "command"
-        check_value: 'onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26720 --kind test -- uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect/test_chain_source_receipt.py -q --no-cov -n 0 -p no:randomly'
+        check_value: 'uv run --frozen onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26720 --kind test -- uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect/test_chain_source_receipt.py -q --no-cov -n 0 -p no:randomly'
         cwd: "."
   - id: "dod-omn26720-lab-proof-names-bus-lane"
     description: >-
@@ -52,4 +52,13 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/test_omn26720_lab_proof_items_name_bus_lane.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn26720-lab-proof-uv-and-root"
+    description: >-
+      Every lab-work item of this contract opens with uv run --frozen onex and passes --omnibase-path, so the local Done gate resolves the command and the lab bus lane declaration can be read; the test fails on the merge base's bare onex command.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_omn26720_lab_proof_items_open_with_uv_and_name_root.py -q --no-cov -n 0 -p no:randomly"
         cwd: "."
