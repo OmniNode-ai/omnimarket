@@ -23,7 +23,8 @@ description: >
   failed with the error class as detail. The request's form picks the command's shape (OMN-19998): the default pr form is
   today's command built around a pull request number, while the explicit tag_departure form carries sibling_tags, the
   sibling repos' dev tags the departure pins, instead of a pull request number. The
-  detail is cut to the overlay bound.
+  detail is cut to the overlay bound. A pr-form deploy of a repository other than the deploy agent's build repository is refused
+  before anything is published, because the agent holds only that repository's clone and would reject the ref (OMN-26781).
 
 handler_routing:
   routing_strategy: payload_type_match
