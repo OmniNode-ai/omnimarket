@@ -247,12 +247,17 @@ def judged_item(
     try:
         event = ModelDelegationAcceptanceJudgedEvent.model_validate(request.payload)
     except ValidationError as exc:
-        first = exc.errors()[0]
-        field = ".".join(str(part) for part in first["loc"])
+        errors = exc.errors(include_input=False)
+        # Prefer the judge run ID, the first input to the event ID default factory.
+        diagnostic = next(
+            (error for error in errors if error["loc"] == ("judge_run_id",)), errors[0]
+        )
+        field = ".".join(str(part) for part in diagnostic["loc"])
+        message = diagnostic["msg"]
         return None, ModelEvalRefusedPart(
             reason=EnumEvalRefusal.INVALID_EVENT,
             subject="judged",
-            detail=f"{field}: {first['msg']}" if field else str(first["msg"]),
+            detail=f"{field}: {message}" if field else message,
         )
     except (KeyError, TypeError, AttributeError) as exc:
         return None, ModelEvalRefusedPart(
