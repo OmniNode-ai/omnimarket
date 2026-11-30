@@ -32,7 +32,7 @@ acceptance:
     - '{answer}'
     environment:
       path: uv.lock
-      sha256: b2a0c89bf025bf76c9103c55367cb847a27eb467ca1fe01ec990ebcdf8733f86
+      sha256: 0bcaf12ead7b39138f72631351a0456a9abbe65bd670e3591c6f02630040c31d
     expected_exit: 0
     ticket: OMN-21090
     evidence_id: dod-omn21090-ac2-measurement-boundaries
