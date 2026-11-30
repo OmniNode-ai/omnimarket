@@ -27,3 +27,16 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/nodes/node_apr_packaging_effect/test_build_light.py -q"
         cwd: "."
+  - id: "dod-apr-packaging-integration-proof"
+    description: "On a lab host, build the fixture wheel, verify it, render the installer and exercise the installed launchers at the contributor revision."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: >-
+          env ONEX_CLI_SHOW_ALL_COMMANDS=1 onex lab-work run --bus-lane dev
+          --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)"
+          --lane dod-integration-proof-25636 --kind test --
+          uv run --frozen pytest tests/nodes/node_apr_packaging_effect/test_installer.py
+          -q --no-cov
+        cwd: "."
