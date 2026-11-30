@@ -39,6 +39,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit impor
     EnumLabWorkUnitStatus,
     ModelLabWorkUnitReceipt,
     ModelLabWorkUnitRequest,
+    split_env_prefix,
 )
 
 _EXTRA_PATH = ("~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin")
@@ -109,6 +110,24 @@ class LocalShellLabWorkExecutor:
             check=False,
             env=env,
         )
+
+    def _ensure_origin(self, bare: Path, url: str, env: dict[str, str]) -> str:
+        """Give the bare cache the repository's ``origin`` when it has none (OMN-19998).
+
+        ``git init --bare`` plus a fetch by URL leaves no remote, and a worktree
+        shares its cache's config, so every lane tree had no ``origin`` and its
+        push died with "'origin' does not appear to be a git repository". An
+        origin already set is left alone, so an existing cache is repaired and a
+        good one is not rewritten; the ssh lab-run path applies the same rule.
+        Returns the failure detail, empty on success.
+        """
+        has = self._git("-C", str(bare), "remote", "get-url", "origin", env=env)
+        if has.returncode == 0:
+            return ""
+        added = self._git("-C", str(bare), "remote", "add", "origin", url, env=env)
+        if added.returncode != 0:
+            return f"git remote add origin failed: {added.stderr.strip()[:500]}"
+        return ""
 
     def _staged_diff(
         self,
@@ -255,6 +274,11 @@ class LocalShellLabWorkExecutor:
                         EnumLabWorkUnitStatus.INFRA_ERROR,
                         detail=f"git init --bare failed: {made.stderr.strip()}",
                     )
+            origin_failure = self._ensure_origin(
+                bare, f"{self._url_base}/{request.repo}.git", env
+            )
+            if origin_failure:
+                return receipt(EnumLabWorkUnitStatus.INFRA_ERROR, detail=origin_failure)
             has = self._git(
                 "-C",
                 str(bare),
@@ -302,12 +326,19 @@ class LocalShellLabWorkExecutor:
                     EnumLabWorkUnitStatus.INFRA_ERROR,
                     detail=f"worktree add failed: {added.stderr.strip()[:500]}",
                 )
-            exe = shutil.which(request.argv[0], path=env["PATH"])
+            unit_env, command = split_env_prefix(request.argv)
+            if not command:
+                return receipt(
+                    EnumLabWorkUnitStatus.INFRA_ERROR,
+                    detail="env names no command to run after its assignments",
+                )
+            exe = shutil.which(command[0], path=env["PATH"])
             if exe is None:
                 return receipt(
                     EnumLabWorkUnitStatus.INFRA_ERROR,
-                    detail=f"{request.argv[0]!r} is not on this host's PATH",
+                    detail=f"{command[0]!r} is not on this host's PATH",
                 )
+            env.update(unit_env)
             env.update(
                 LAB_WORK_UNIT_ID=request.work_unit_id,
                 LAB_WORK_SHA=request.commit_sha,
@@ -319,7 +350,10 @@ class LocalShellLabWorkExecutor:
                     target = tree / seed.path
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_text(seed.content, encoding="utf-8")
-            argv = self._draft_argv(request, tree, state_dir)
+            argv = [
+                *command,
+                *self._draft_argv(request, tree, state_dir)[len(request.argv) :],
+            ]
             started = time.monotonic()
             with log.open("wb") as out:
                 process = subprocess.Popen(
