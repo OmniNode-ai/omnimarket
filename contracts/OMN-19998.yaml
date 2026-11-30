@@ -276,6 +276,16 @@ requirements:
     acceptance:
       - id: AC137
         statement: 'AC137: with the signing key absent from the environment and present in a fake store the command publishes a signed message, with the key in the environment the store is not asked, with the key in neither the command is refused, and the node entry injects the secret store reader -- falsifier: uv run --frozen pytest tests/nodes/node_branch_deploy_command_effect/test_store_resolved_signing_key_omn19998.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-key-check-store
+    statement: The deploy agent key check resolves the expected key from the environment first and then from the declared secret store folder and key the overlay names, so a host that holds the key only in the store can serve its check value.
+    acceptance:
+      - id: AC138
+        statement: 'AC138: with the expected key absent from the environment and present in a fake store the key check serves its check value, with the key in the environment the store is not asked, with the key in neither it refuses, and the overlay names the store folder and key and refuses a relative folder -- falsifier: uv run --frozen pytest tests/nodes/node_deploy_agent_key_check_effect/test_store_resolved_key_omn19998.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-key-check-store-passthrough
+    statement: The runtime-built key check handler, which receives no injected store, resolves the key through the real secret store reader when the overlay names a store folder or key, and asks no store when the overlay names none.
+    acceptance:
+      - id: AC139
+        statement: 'AC139: a handler built with no store and an overlay naming a store folder and key reads that folder and key through the secret store reader, and with an overlay naming neither asks no store and refuses -- falsifier: uv run --frozen pytest tests/nodes/node_deploy_agent_key_check_effect/test_store_resolved_key_omn19998.py -q --no-cov -n 0 -p no:randomly -k runtime_built'
 evidence_requirements:
   - kind: tests
     description: Recorded gate subject spellings and named causes run through the production ledger parser and contract handler.
@@ -1059,4 +1069,22 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_branch_deploy_command_effect/test_store_resolved_signing_key_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+
+  - id: dod-omn19998-key-check-store
+    description: The deploy agent key check serves the check value of a key held only in a fake store (the environment lacks it), asks no store when the environment holds the key, refuses when neither holds it, and takes the store folder and key from the overlay. At the base the new tests fail (the handler takes no store); with the change they pass.
+    source: manual
+    binds_ac: [AC138]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_deploy_agent_key_check_effect/test_store_resolved_key_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+
+  - id: dod-omn19998-key-check-store-passthrough
+    description: A key check handler built with no injected store reads the store folder and key the overlay names through the secret store reader, and asks no store when the overlay names none. At the base the runtime_built tests fail (the handler has no reader to fall back to); with the change they pass.
+    source: manual
+    binds_ac: [AC139]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_deploy_agent_key_check_effect/test_store_resolved_key_omn19998.py -q --no-cov -n 0 -p no:randomly -k runtime_built
         cwd: .
