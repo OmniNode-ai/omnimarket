@@ -9,8 +9,11 @@ version, poll interval, status path, bus lane) is a deployment fact: the node ov
 contract's ``schedule`` block owns only the non-host defaults, among them the poll interval.
 """
 
+import hashlib
+import re
 from typing import Annotated, Literal
 
+import yaml
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -103,6 +106,12 @@ class ModelOmnidashHostRow(_Frozen):
     serve_ref: str = ""
     # Serve mode: absolute env files the unit reads, in order (a later file wins); never read by the node's output.
     env_files: tuple[NonEmptyStr, ...] = ()
+    # Serve mode: non-secret variables the node writes to its own env file, which the unit reads after every
+    # ``env_files`` entry, so a declared value wins over a stale hand-made file. Secrets stay in the store.
+    env: dict[str, str] = Field(default_factory=dict)
+    # Serve mode: where the dashboard reads its Keycloak client secret, ``store:NAME`` (the settings store) or
+    # ``env:NAME``; the node writes this reference to the build's contract.local.yaml, never a value.
+    keycloak_client_secret_ref: str = ""
 
     @model_validator(mode="after")
     def _serve_fields(self) -> "ModelOmnidashHostRow":
@@ -112,9 +121,49 @@ class ModelOmnidashHostRow(_Frozen):
             for path in self.env_files:
                 if not path.startswith("/"):
                     raise ValueError(f"env file {path!r} is not an absolute path")
-        elif self.serve_ref or self.env_files:
-            raise ValueError("serve_ref and env_files belong to serve mode only")
+            for name, value in self.env.items():
+                if name in _STORE_PATH_NAMES:
+                    if not _STORE_PATH_VALUE.match(value):
+                        raise ValueError(
+                            f"declared env {name!r} is a store path and takes an absolute path"
+                        )
+                elif not _ENV_NAME.match(name) or _SECRET_NAME.search(name):
+                    raise ValueError(
+                        f"declared env name {name!r} is malformed or names a secret"
+                    )
+                if "\n" in value or "\r" in value:
+                    raise ValueError(f"declared env value of {name!r} spans lines")
+            if self.keycloak_client_secret_ref and not _SECRET_REF.match(
+                self.keycloak_client_secret_ref
+            ):
+                raise ValueError(
+                    f"secret ref {self.keycloak_client_secret_ref!r} is not store:NAME or env:NAME"
+                )
+        elif (
+            self.serve_ref
+            or self.env_files
+            or self.env
+            or self.keycloak_client_secret_ref
+        ):
+            raise ValueError(
+                "serve_ref, env_files, env and keycloak_client_secret_ref belong to serve mode only"
+            )
         return self
+
+
+_ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
+_SECRET_REF = re.compile(r"^(store|env):[A-Z][A-Z0-9_]*$")
+# Names that contain a secret word yet hold a store location, not a secret; the value must be an absolute path.
+_STORE_PATH_NAMES = frozenset({"OMNIDASH_SECRET_STORE_PATH"})
+_STORE_PATH_VALUE = re.compile(r"^/[^\s]*$")
+_SECRET_NAME = re.compile(r"SECRET|PASSWORD|TOKEN|DSN|_KEY|DB_URL|CREDENTIAL")
+
+
+def declared_env_file_of(row: "ModelOmnidashHostRow") -> str:
+    """The env file the node writes for a serve row's declared ``env``; empty when the row declares none."""
+    if not row.env:
+        return ""
+    return f"{row.build_root.rstrip('/')}/{row.service_unit or 'omnidash'}.declared.env"
 
 
 def service_unit_of(
@@ -158,6 +207,8 @@ class ModelOmnidashHostStatus(_Frozen):
     # Set when the newest branch was not switched to; the last good build keeps serving.
     refusal_reason: str | None = None
     refused_sha: str | None = None
+    # Digest of the contract.local.yaml the served build was rendered from; a different rendering rebuilds the same sha.
+    served_contract_digest: str | None = None
 
 
 class ModelOmnidashHostUpdateCommand(_Frozen):
@@ -182,3 +233,44 @@ class ModelOmnidashHostInstallResult(_Frozen):
     stdout: str = ""
     stderr: str = ""
     changed: bool = False
+
+
+class _ContractLocalDumper(yaml.SafeDumper):
+    """Writes an empty string double-quoted: the dashboard's line reader strips only double quotes, so '' would be read as two characters."""
+
+
+def _represent_str(dumper: yaml.SafeDumper, data: str) -> yaml.ScalarNode:
+    return dumper.represent_scalar(
+        "tag:yaml.org,2002:str", data, style='"' if data == "" else None
+    )
+
+
+_ContractLocalDumper.add_representer(str, _represent_str)
+
+
+def contract_local_text(host: ModelOmnidashHostRow) -> str:
+    """The build's contract.local.yaml: the projection target (same-origin for a serve row with a declared bridge) and, when declared, the secret reference."""
+    # A serve row that declares the server's own upstream (OMNIDASH_BRIDGE_URL) has the browser read the projection
+    # through the dashboard's same-origin routes: an empty URL means same-origin, and the projection API sends no
+    # CORS headers, so the absolute URL baked into the page is blocked in the browser.
+    browser_url = (
+        ""
+        if host.mode == "serve" and "OMNIDASH_BRIDGE_URL" in host.env
+        else host.projection_api_url
+    )
+    contract: dict[str, dict[str, str]] = {
+        "data_source": {
+            "url": browser_url,
+            "projection_tenant_id": host.projection_tenant_id,
+        }
+    }
+    if host.keycloak_client_secret_ref:
+        contract["auth"] = {
+            "keycloak_client_secret_ref": host.keycloak_client_secret_ref
+        }
+    return yaml.dump(contract, Dumper=_ContractLocalDumper, sort_keys=True)
+
+
+def contract_digest(host: "ModelOmnidashHostRow") -> str:
+    """Digest of the rendered contract.local.yaml: part of the key of a build, with the source sha."""
+    return hashlib.sha256(contract_local_text(host).encode("utf-8")).hexdigest()

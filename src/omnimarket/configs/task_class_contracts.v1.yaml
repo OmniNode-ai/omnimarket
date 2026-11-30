@@ -653,6 +653,18 @@ quality_rules:
       Reject-only grounding. A state the input does not hold is fabricated
       content that no score can make usable; it can fail a response and never
       promote one.
+  # OMN-26777: a cause the input does not hold is an invented explanation, so it
+  # vetoes like claims_grounded does. Declared in the gate node's contract.yaml
+  # (cause_grounding); reject-only, never promoting.
+  causes_grounded:
+    enforcement: blocking
+    model_directive: >-
+      State only a cause the input gives. If the input does not say why, say the
+      cause is unknown; if you offer a guess, write (unverified) right after it.
+    rationale: >-
+      Reject-only grounding. A cause the input does not hold is a fabricated
+      explanation that no score can make usable; it can fail a response and
+      never promote one.
   # OMN-19529: a number the input does not hold is an invented fact, not a
   # weaker answer, so it vetoes like identifiers_grounded does. The directive
   # states the rule to the model; the capability matrix of 2026-09-25 recorded
@@ -1738,6 +1750,10 @@ task_classes:
         # promote one. Armed on the prose classes only -- a code artifact
         # legitimately contains hex-shaped tokens its prompt never mentioned.
         - identifiers_grounded
+        # OMN-26777: a cause the input does not hold is an invented
+        # explanation (the 29 Nov yellow-text answer). Declared in the gate
+        # node's contract.yaml (cause_grounding); reject-only, never promoting.
+        - causes_grounded
     quality_gate:
       score_source: quality_gate_graded_score
       required_bar: 0.8
