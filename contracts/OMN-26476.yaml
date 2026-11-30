@@ -59,6 +59,11 @@ requirements:
   acceptance:
   - id: AC10
     statement: 'AC10: the overlay names the mounted config root, a root the environment names wins, and a pass logs its build sha and outcome; Falsifier: tests/nodes/node_tenant_outbox_flush_effect/test_config_root_broker_omn26476.py'
+- id: req-omn26476-flush-over-the-bus
+  statement: "The outbox flush publishes through the platform bus the overlay's lane declares, never through a raw Kafka client."
+  acceptance:
+  - id: AC11
+    statement: 'AC11: the flush producer sends through the opened bus and closes it, a refused publish raises so the row stays unpublished, and no module of the node names a raw Kafka client; Falsifier: tests/nodes/node_tenant_outbox_flush_effect/test_bus_producer_omn26476.py'
 evidence_requirements:
 - kind: tests
   description: The node's whole test directory, the new bind tests included.
@@ -165,4 +170,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_tenant_outbox_flush_effect/test_config_root_broker_omn26476.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26476-flush-over-the-bus
+  description: 'The outbox flush publishes through the platform bus the overlay lane declares: the producer sends through the opened bus and closes it, a refused publish raises, and no module of the node names a raw Kafka client.'
+  source: manual
+  binds_ac:
+  - AC11
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_tenant_outbox_flush_effect/test_bus_producer_omn26476.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .

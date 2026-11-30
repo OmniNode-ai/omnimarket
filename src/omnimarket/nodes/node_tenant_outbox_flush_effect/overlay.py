@@ -22,6 +22,9 @@ from omnimarket.models.overlay_documents.model_tenant_outbox_flush_overlay impor
 from omnimarket.nodes.node_tenant_outbox_flush_effect.handlers.handler_tenant_outbox_flush import (
     HandlerTenantOutboxFlush,
 )
+from omnimarket.nodes.node_tenant_outbox_flush_effect.handlers.tenant_event_bus_producer import (
+    EventBusProducer,
+)
 from omnimarket.nodes.node_tenant_outbox_flush_effect.handlers.tenant_event_kafka_publisher import (
     KafkaTenantEventPublisher,
     ProtocolKafkaProducer,
@@ -64,25 +67,11 @@ async def _build_producer(
     workspace_config_root: str | None = None,
 ) -> ProtocolKafkaProducer:
     """The producer for the broker this node's overlay ``event_bus`` declares; the SASL password stays in the object."""
-    from aiokafka import AIOKafkaProducer
-
     from omnimarket.handlers.bus_binding.node_broker import resolve_dialable_broker
 
     with _config_root_declared(workspace_config_root):
         broker = resolve_dialable_broker(NODE_NAME)
-    options: dict[str, str] = {}
-    if broker.sasl_mechanism is not None:
-        options["sasl_mechanism"] = broker.sasl_mechanism
-    if broker.sasl_username is not None:
-        options["sasl_plain_username"] = broker.sasl_username
-    if broker.sasl_password is not None:
-        options["sasl_plain_password"] = broker.sasl_password.get_secret_value()
-    producer: ProtocolKafkaProducer = AIOKafkaProducer(
-        bootstrap_servers=broker.bootstrap_servers,
-        security_protocol=broker.security_protocol or "PLAINTEXT",
-        acks="all",
-        **options,
-    )
+    producer: ProtocolKafkaProducer = EventBusProducer(broker)
     return producer
 
 
