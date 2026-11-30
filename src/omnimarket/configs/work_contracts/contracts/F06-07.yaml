@@ -27,7 +27,7 @@ acceptance:
     target: src/omnibase_core/models/security/model_backend_performance_profile.py
     patch:
       path: src/omnimarket/configs/work_contracts/evaluators/F06-07/seed.patch
-      sha256: fa6cc94a614a8c3318c9626be90a83efced8bd797d3bb58fd38b0535826a8491
+      sha256: 72bdfded4865ad3762ece1229e67d7c377b99020f31237bab0bd4ad10160a112
 budgets:
   max_output_tokens: 8192
   max_wall_s: 180
