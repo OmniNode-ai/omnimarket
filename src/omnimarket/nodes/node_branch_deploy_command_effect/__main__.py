@@ -27,6 +27,7 @@ from omnimarket.handlers.bus_binding.node_broker import (
     NodeBrokerResolutionError,
     resolve_dialable_broker,
 )
+from omnimarket.handlers.delegation_scenario_settings import SecretStoreSettingsReader
 from omnimarket.models.bus_binding.model_node_broker import ModelNodeBroker
 from omnimarket.nodes.node_branch_deploy_command_effect.handlers.handler_branch_deploy_command import (
     HandlerBranchDeployCommand,
@@ -82,7 +83,10 @@ def build_handler(*, environ: Mapping[str, str]) -> HandlerBranchDeployCommand:
     """Keep the bus dial and the handler assembly overridable by hermetic CLI callers."""
     broker = resolve_dialable_broker(NODE_NAME, environ=environ)
     return HandlerBranchDeployCommand(
-        event_bus=_KafkaBus(broker), overlay=load_overlay(), environ=environ
+        event_bus=_KafkaBus(broker),
+        overlay=load_overlay(),
+        environ=environ,
+        settings_store=SecretStoreSettingsReader(),
     )
 
 

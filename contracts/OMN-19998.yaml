@@ -271,6 +271,11 @@ requirements:
     acceptance:
       - id: AC135
         statement: 'AC135: a lab-agent backend with a bound local rung answers through it with the local model named on the receipt, and with none bound still returns launch_failed; the local rung adapter takes the local tier pick from the routing authority and runs the local dispatch port pinned to it -- falsifier: uv run --frozen pytest tests/unit/delegation/test_harness_lab_agent_local_rung.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-hmac-key-store
+    statement: The branch deploy command resolves its signing key from the environment first and then from the declared secret store, so a host that holds the key only in the store can send the command.
+    acceptance:
+      - id: AC137
+        statement: 'AC137: with the signing key absent from the environment and present in a fake store the command publishes a signed message, with the key in the environment the store is not asked, with the key in neither the command is refused, and the node entry injects the secret store reader -- falsifier: uv run --frozen pytest tests/nodes/node_branch_deploy_command_effect/test_store_resolved_signing_key_omn19998.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: Recorded gate subject spellings and named causes run through the production ledger parser and contract handler.
@@ -1036,4 +1041,22 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_lab_work_unit_effect/test_bare_cache_origin_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+
+  - id: dod-omn19998-serve-restart-behind-clone
+    description: An install of a serve unit whose files are unchanged restarts a running unit that started before its serve clone's HEAD commit, and holds the restart while the serve has a lab work unit running. At the base the restart and hold tests fail (a running unit is never restarted); with the change they pass.
+    source: manual
+    binds_ac: [AC136]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_host_installer_serve_units/test_host_serve_units.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+
+  - id: dod-omn19998-hmac-key-store
+    description: The branch deploy command signs with a key held only in a fake store (the environment lacks it), asks no store when the environment holds the key, refuses when neither holds it, and the node entry injects the store reader. At the base the new tests fail (the handler takes no store); with the change they pass.
+    source: manual
+    binds_ac: [AC137]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_branch_deploy_command_effect/test_store_resolved_signing_key_omn19998.py -q --no-cov -n 0 -p no:randomly
         cwd: .
