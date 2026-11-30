@@ -37,6 +37,13 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_mcp_server_effect/test_mcp_server_lists_omn26781.py -q -k mcp_server_hides_inactive -p no:cacheprovider"
+  - id: "dod-omn26781-tools-list-handler-schema"
+    description: "The tools/list handler tests: every listed tool carries the input schema its contract declares, and an inactive or unexposed node is absent"
+    source: "manual"
+    binds_ac: [AC1, AC2]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_mcp_server_effect/test_handler_mcp_tools_list.py -q -p no:cacheprovider"
   - id: "dod-omn26781-tools-list-integration-proof"
     description: "Local Done gate only, so it binds no criterion here: the tools/list handler tests run on a lab host at the pushed sha (host, sha and exit code in the pull request comment)"
     source: "manual"
