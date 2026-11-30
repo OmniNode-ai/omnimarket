@@ -398,6 +398,9 @@ def _age_class(
     archive_root = archive.root() if age.archive else None
     archive_unavailable_reported = False
     for entry in sorted(root.iterdir(), key=lambda item: item.name):
+        if out.spent():
+            out.errors.append(f"{age.name}: time budget spent")
+            break
         try:
             info = entry.lstat()
         except OSError:
@@ -498,7 +501,7 @@ def _age_class(
         except OSError as exc:
             out.errors.append(f"{entry}: {type(exc).__name__}")
             continue
-        out.done(age.name, size)
+        out.done(age.name, size, path)
 
 
 def _runner_mount(
@@ -655,7 +658,7 @@ def _uv_cache(
         return
     try:
         size = ports.uv_cache.size_bytes(
-            cache.uv_binary, cache.path, cache.timeout_seconds
+            cache.uv_binary, cache.path, out.remaining(cache.timeout_seconds)
         )
     except OSError as exc:
         out.errors.append(f"{cache.path}: {type(exc).__name__}")
@@ -690,10 +693,13 @@ def _uv_cache(
     after = size
     try:
         ports.uv_cache.prune(
-            cache.uv_binary, cache.path, cache.ci_prune, cache.timeout_seconds
+            cache.uv_binary,
+            cache.path,
+            cache.ci_prune,
+            out.remaining(cache.timeout_seconds),
         )
         after = ports.uv_cache.size_bytes(
-            cache.uv_binary, cache.path, cache.timeout_seconds
+            cache.uv_binary, cache.path, out.remaining(cache.timeout_seconds)
         )
     except OSError as exc:
         # The cap has its own guards and does not depend on the prune: it measures from the size read before the prune.
@@ -746,7 +752,10 @@ class HandlerHostRetention:
         references: Callable[[], ProcessReferences | None] = read_references_portable,
         ports: HostRetentionPorts | None = None,
         uid: int | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
+        self.clock = clock
+        self.on_removed: Callable[[str, str, int], None] | None = None
         self.now = now
         self.references = references
         self.ports = ports
@@ -782,7 +791,9 @@ class HandlerHostRetention:
         def runs(kind: str) -> bool:
             return not wanted or kind in wanted
 
-        out = _Pass()
+        out = _Pass(on_removed=self.on_removed, clock=self.clock)
+        if request.class_budget_seconds > 0:
+            out.deadline = self.clock() + request.class_budget_seconds
         before = _disk_readings(_declared_paths(row), ports)
         now = self.now()
         unreadable = 0

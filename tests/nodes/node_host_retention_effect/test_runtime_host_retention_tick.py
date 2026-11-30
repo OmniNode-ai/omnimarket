@@ -70,17 +70,81 @@ def test_host_comes_from_the_environment_and_the_default_classes_run(
         (r.host_name, r.classes, r.dry_run, r.lane_run_roots_only)
         for r in handler.requests
     ] == [
-        (
-            "h-test",
-            ("uv_cache", "pre_commit_store", "lane_results"),
-            False,
-            True,
-        )
+        ("h-test", ("lane_results",), False, True),
+        ("h-test", ("pre_commit_store",), False, True),
+        ("h-test", ("uv_cache",), False, True),
     ]
     line = _line(capsys)
     assert line["status"] == "ok"
     assert line["host"] == "h-test"
-    assert line["classes"] == ["uv_cache", "pre_commit_store", "lane_results"]
+    assert line["classes"] == ["lane_results", "pre_commit_store", "uv_cache"]
+
+
+def test_the_cheapest_largest_gain_class_runs_first_and_each_class_has_its_own_budget(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("ONEX_HOST_NAME", "h-test")
+    handler = FakeHandler(_ok())
+    assert main([], handler=_as_handler(handler)) == 0
+    assert handler.requests[0].classes == ("lane_results",)
+    budgets = [r.class_budget_seconds for r in handler.requests]
+    assert all(b > 0 for b in budgets)
+    # Together the budgets fit inside the unit's 3600 s limit, so no class can starve another.
+    assert sum(budgets) < 3600
+    capsys.readouterr()
+
+
+def test_a_class_that_fails_does_not_stop_the_classes_after_it(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("ONEX_HOST_NAME", "h-test")
+
+    class FirstFails(FakeHandler):
+        def handle(
+            self, request: ModelHostRetentionRequest
+        ) -> ModelHostRetentionResult:
+            self.requests.append(request)
+            if request.classes == ("lane_results",):
+                return _ok(errors=("lane-runs: time budget spent",))
+            return self.result
+
+    handler = FirstFails(_ok())
+    assert main([], handler=_as_handler(handler)) == 3
+    assert [r.classes for r in handler.requests] == [
+        ("lane_results",),
+        ("pre_commit_store",),
+        ("uv_cache",),
+    ]
+    line = _line(capsys)
+    assert line["errors"] == ["lane-runs: time budget spent"]
+
+
+def test_every_removed_item_is_written_to_the_run_log_as_it_happens(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("ONEX_HOST_NAME", "h-test")
+
+    class Removing(FakeHandler):
+        on_removed: object = None
+
+        def handle(
+            self, request: ModelHostRetentionRequest
+        ) -> ModelHostRetentionResult:
+            self.requests.append(request)
+            assert callable(self.on_removed)
+            self.on_removed("lane-runs", "/runs/rlane-old-aaaa", 4096)
+            return self.result
+
+    assert main([], handler=_as_handler(Removing(_ok()))) == 0
+    lines = [json.loads(x) for x in capsys.readouterr().out.splitlines()]
+    removed = [x for x in lines if x.get("event") == "removed"]
+    assert removed[0] == {
+        "event": "removed",
+        "class": "lane-runs",
+        "path": "/runs/rlane-old-aaaa",
+        "bytes": 4096,
+    }
+    assert lines[-1]["status"] == "ok"
 
 
 def test_an_explicit_class_runs_alone_and_without_the_lane_run_roots_restriction(

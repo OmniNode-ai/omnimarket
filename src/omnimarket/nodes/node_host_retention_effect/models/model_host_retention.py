@@ -412,7 +412,9 @@ class ModelHostRetentionRequest(_Frozen):
     variable and then the default overlay path. ``dry_run`` reads and reports and removes
     nothing. ``classes`` restricts which classes run; empty runs all. ``lane_run_roots_only`` keeps, among the
     lane_results classes, only those whose root is one of the row's declared lane run roots (the ended lanes' run
-    folders); every other class kind is unaffected.
+    folders); every other class kind is unaffected. ``class_budget_seconds`` is the most one pass may
+    spend (0 is no limit): an age class stops between entries once it is spent and says so in ``errors``,
+    and a uv cache call gets no more than what is left.
     """
 
     host_name: NonEmptyStr
@@ -429,6 +431,7 @@ class ModelHostRetentionRequest(_Frozen):
         ...,
     ] = ()
     lane_run_roots_only: bool = False
+    class_budget_seconds: float = Field(default=0, ge=0)
 
 
 class ModelRetentionItem(_Frozen):

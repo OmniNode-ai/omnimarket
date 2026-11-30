@@ -100,3 +100,12 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26109 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_retention_effect/test_runtime_host_retention_tick.py tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_unit.py tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_launchd_unit.py -q --no-cov -p no:randomly
+- id: dod-omn26109-class-budgets
+  description: 'the retention tick runs the ended-lane run folders first, gives each class its own time budget that sums to under the unit limit, stops a class between entries when its budget is spent, and writes one run-log line per removed item as it is removed; the tests fail at the base of this change and pass at the head.'
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_class_budgets.py tests/nodes/node_host_retention_effect/test_runtime_host_retention_tick.py -q -p no:randomly --no-cov
+    cwd: .

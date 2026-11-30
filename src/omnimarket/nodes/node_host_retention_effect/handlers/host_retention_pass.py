@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from omnimarket.nodes.node_host_retention_effect.models.model_host_retention import (
@@ -23,6 +24,23 @@ class _Pass:
     freed: dict[str, int] = field(default_factory=dict)
     archived: dict[str, int] = field(default_factory=dict)
     ran: list[str] = field(default_factory=list)
+    on_removed: Callable[[str, str, int], None] | None = None
+    clock: Callable[[], float] | None = None
+    deadline: float | None = None
+
+    def spent(self) -> bool:
+        """True once the class budget is used up (never when no budget was set)."""
+        return (
+            self.deadline is not None
+            and self.clock is not None
+            and self.clock() >= self.deadline
+        )
+
+    def remaining(self, limit: float) -> float:
+        """``limit`` seconds, cut to what is left of the class budget."""
+        if self.deadline is None or self.clock is None:
+            return limit
+        return max(0.001, min(limit, self.deadline - self.clock()))
 
     def keep(self, class_name: str, path: str, reason: str) -> None:
         self.kept.append(
@@ -32,9 +50,11 @@ class _Pass:
     def propose(self, item: ModelRetentionItem) -> None:
         self.items.append(item)
 
-    def done(self, class_name: str, freed: int) -> None:
+    def done(self, class_name: str, freed: int, path: str = "") -> None:
         self.removed[class_name] = self.removed.get(class_name, 0) + 1
         self.freed[class_name] = self.freed.get(class_name, 0) + freed
+        if path and self.on_removed is not None:
+            self.on_removed(class_name, path, freed)
 
     def archived_one(self, class_name: str) -> None:
         self.archived[class_name] = self.archived.get(class_name, 0) + 1

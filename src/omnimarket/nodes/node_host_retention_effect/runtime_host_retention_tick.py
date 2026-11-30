@@ -14,6 +14,8 @@ import argparse
 import json
 import os
 import sys
+import time
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Never
 
@@ -33,9 +35,16 @@ from omnimarket.nodes.node_host_retention_effect.models.model_host_retention imp
 EXIT_REFUSED = 2
 EXIT_INDETERMINATE = 3
 
-# The unit takes no arguments, so this is its pass: the uv cache, the pre-commit store and the ended lanes' run folders
-# (the lane_results classes on a declared lane run root). Naming a class with --class runs that class alone, whole.
-_DEFAULT_CLASSES = ("uv_cache", "pre_commit_store", "lane_results")
+# The unit takes no arguments, so this is its pass: the ended lanes' run folders (the lane_results classes on a
+# declared lane run root), the pre-commit store, then the uv cache. The cheapest class with the largest gain runs
+# first, and each class has its own time budget, so one slow class cannot starve the ones after it. The budgets
+# add up to less than the unit's 3600 s limit. Naming a class with --class runs that class alone, whole.
+_DEFAULT_CLASSES = ("lane_results", "pre_commit_store", "uv_cache")
+_CLASS_BUDGET_SECONDS = {
+    "lane_results": 1200.0,
+    "pre_commit_store": 900.0,
+    "uv_cache": 900.0,
+}
 
 _CLASS_CHOICES = (
     "lane_scratch",
@@ -69,6 +78,16 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _log(event: dict[str, object]) -> None:
+    sys.stdout.write(json.dumps(event, sort_keys=True) + "\n")
+    sys.stdout.flush()
+
+
+def _log_removed(class_name: str, path: str, size: int) -> None:
+    """One run-log line per removed item, written when it is removed so a killed run still leaves its list."""
+    _log({"event": "removed", "class": class_name, "path": path, "bytes": size})
+
+
 def run_once(
     *,
     host_name: str,
@@ -76,30 +95,61 @@ def run_once(
     classes: tuple[str, ...],
     lane_run_roots_only: bool = False,
     handler: HandlerHostRetention | None = None,
+    budgets: Mapping[str, float] | None = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> tuple[int, dict[str, object]]:
-    """Run one retention pass and return the exit code and the line to print."""
+    """Run one retention pass, class by class in the order given, and return the exit code and the line to print."""
     handler = handler or HandlerHostRetention()
-    result = handler.handle(
-        ModelHostRetentionRequest(
-            host_name=host_name,
-            dry_run=dry_run,
-            classes=classes,
-            lane_run_roots_only=lane_run_roots_only,
+    handler.on_removed = _log_removed
+    budgets = budgets if budgets is not None else {}
+    status = "ok"
+    refusals: list[str] = []
+    errors: list[str] = []
+    removed = 0
+    kept = 0
+    host = host_name
+    per_class: list[dict[str, object]] = []
+    for class_name in classes:
+        started = clock()
+        result = handler.handle(
+            ModelHostRetentionRequest(
+                host_name=host_name,
+                dry_run=dry_run,
+                classes=(class_name,),
+                lane_run_roots_only=lane_run_roots_only,
+                class_budget_seconds=budgets.get(class_name, 0.0),
+            )
         )
-    )
-    errors = [str(error) for error in result.errors]
-    removed = sum(totals.removed_count for totals in result.totals)
-    kept = sum(totals.kept_count for totals in result.totals)
+        host = result.host
+        class_errors = [str(error) for error in result.errors]
+        class_removed = sum(totals.removed_count for totals in result.totals)
+        removed += class_removed
+        kept += sum(totals.kept_count for totals in result.totals)
+        errors.extend(e for e in class_errors if e not in errors)
+        refusals.extend(r for r in result.refusals if r not in refusals)
+        if result.status == "refused":
+            status = "refused"
+        per_class.append(
+            {
+                "class": class_name,
+                "status": result.status,
+                "removed": class_removed,
+                "freed_bytes": sum(totals.freed_bytes for totals in result.totals),
+                "seconds": round(clock() - started, 3),
+                "errors": class_errors,
+            }
+        )
     line: dict[str, object] = {
-        "status": result.status,
-        "host": result.host,
+        "status": status,
+        "host": host,
         "classes": list(classes),
+        "per_class": per_class,
         "removed": removed,
         "kept": kept,
-        "refusals": list(result.refusals),
+        "refusals": refusals,
         "errors": errors,
     }
-    if result.status == "refused":
+    if status == "refused":
         code = EXIT_REFUSED
     elif errors:
         code = EXIT_INDETERMINATE
@@ -133,6 +183,7 @@ def main(argv: list[str], handler: HandlerHostRetention | None = None) -> int:
             classes=classes,
             lane_run_roots_only=lane_run_roots_only,
             handler=handler,
+            budgets=_CLASS_BUDGET_SECONDS if not args.classes else None,
         )
     except (
         NodeOverlayError,

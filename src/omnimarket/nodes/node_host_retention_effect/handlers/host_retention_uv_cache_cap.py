@@ -78,7 +78,10 @@ def evict_oldest(
         bound = buckets[bucket]
         try:
             scanned = ports.uv_archive.scan(
-                bucket_dir, bound.depth, cache.timeout_seconds, bound.marker_suffix
+                bucket_dir,
+                bound.depth,
+                out.remaining(cache.timeout_seconds),
+                bound.marker_suffix,
             )
         except OSError as exc:
             out.errors.append(f"{bucket_dir}: {type(exc).__name__}")
@@ -94,6 +97,9 @@ def evict_oldest(
         candidates, key=lambda c: (c[3].newest_mtime, c[0], c[3].name)
     ):
         if freed >= bytes_needed:
+            return
+        if out.spent():
+            out.errors.append(f"{CLASS_NAME}: time budget spent")
             return
         path = f"{bucket_dir}/{entry.name}"
         reason: str | None = None
@@ -123,7 +129,7 @@ def evict_oldest(
             except OSError as exc:
                 out.errors.append(f"{path}: {type(exc).__name__}")
                 continue
-            out.done(CLASS_NAME, entry.bytes)
+            out.done(CLASS_NAME, entry.bytes, path)
         freed += entry.bytes
 
 
