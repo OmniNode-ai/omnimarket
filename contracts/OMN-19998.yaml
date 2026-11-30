@@ -276,6 +276,21 @@ requirements:
     acceptance:
       - id: AC137
         statement: 'AC137: with the signing key absent from the environment and present in a fake store the command publishes a signed message, with the key in the environment the store is not asked, with the key in neither the command is refused, and the node entry injects the secret store reader -- falsifier: uv run --frozen pytest tests/nodes/node_branch_deploy_command_effect/test_store_resolved_signing_key_omn19998.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-key-check-store
+    statement: The deploy agent key check resolves the expected key from the environment first and then from the declared secret store folder and key the overlay names, so a host that holds the key only in the store can serve its check value.
+    acceptance:
+      - id: AC138
+        statement: 'AC138: with the expected key absent from the environment and present in a fake store the key check serves its check value, with the key in the environment the store is not asked, with the key in neither it refuses, and the overlay names the store folder and key and refuses a relative folder -- falsifier: uv run --frozen pytest tests/nodes/node_deploy_agent_key_check_effect/test_store_resolved_key_omn19998.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-key-check-store-passthrough
+    statement: The runtime-built key check handler, which receives no injected store, resolves the key through the real secret store reader when the overlay names a store folder or key, and asks no store when the overlay names none.
+    acceptance:
+      - id: AC139
+        statement: 'AC139: a handler built with no store and an overlay naming a store folder and key reads that folder and key through the secret store reader, and with an overlay naming neither asks no store and refuses -- falsifier: uv run --frozen pytest tests/nodes/node_deploy_agent_key_check_effect/test_store_resolved_key_omn19998.py -q --no-cov -n 0 -p no:randomly -k runtime_built'
+  - id: req-omn19998-scratch-postgres-packaged
+    statement: The scratch Postgres fixture finds initdb and pg_ctl in the pixeltable-pgserver dev dependency on a host with no system Postgres, so the api-key expiry tests run on lab hosts.
+    acceptance:
+      - id: AC140
+        statement: 'AC140: with no initdb or pg_ctl on PATH or under /usr/lib/postgresql the fixture resolves both from the pixeltable-pgserver wheel, an unknown binary name still resolves to none, and the six api-key expiry tests that start a private cluster pass -- falsifier: uv run --frozen pytest tests/nodes/test_scratch_identity_postgres_binaries.py tests/nodes/node_workflow_gateway_effect/test_identity_api_key_expiry.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: Recorded gate subject spellings and named causes run through the production ledger parser and contract handler.
@@ -1043,6 +1058,15 @@ dod_evidence:
         check_value: uv run --frozen pytest tests/nodes/node_lab_work_unit_effect/test_bare_cache_origin_omn19998.py -q --no-cov -n 0 -p no:randomly
         cwd: .
 
+  - id: dod-omn19998-serve-restart-behind-clone
+    description: An install of a serve unit whose files are unchanged restarts a running unit that started before its serve clone's HEAD commit, and holds the restart while the serve has a lab work unit running. At the base the restart and hold tests fail (a running unit is never restarted); with the change they pass.
+    source: manual
+    binds_ac: [AC136]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_host_installer_serve_units/test_host_serve_units.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+
   - id: dod-omn19998-hmac-key-store
     description: The branch deploy command signs with a key held only in a fake store (the environment lacks it), asks no store when the environment holds the key, refuses when neither holds it, and the node entry injects the store reader. At the base the new tests fail (the handler takes no store); with the change they pass.
     source: manual
@@ -1050,4 +1074,31 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_branch_deploy_command_effect/test_store_resolved_signing_key_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+
+  - id: dod-omn19998-key-check-store
+    description: The deploy agent key check serves the check value of a key held only in a fake store (the environment lacks it), asks no store when the environment holds the key, refuses when neither holds it, and takes the store folder and key from the overlay. At the base the new tests fail (the handler takes no store); with the change they pass.
+    source: manual
+    binds_ac: [AC138]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_deploy_agent_key_check_effect/test_store_resolved_key_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+
+  - id: dod-omn19998-key-check-store-passthrough
+    description: A key check handler built with no injected store reads the store folder and key the overlay names through the secret store reader, and asks no store when the overlay names none. At the base the runtime_built tests fail (the handler has no reader to fall back to); with the change they pass.
+    source: manual
+    binds_ac: [AC139]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_deploy_agent_key_check_effect/test_store_resolved_key_omn19998.py -q --no-cov -n 0 -p no:randomly -k runtime_built
+        cwd: .
+
+  - id: dod-omn19998-scratch-postgres-packaged-binaries
+    description: With no initdb or pg_ctl on PATH or under /usr/lib/postgresql, the scratch Postgres fixture resolves both from the pixeltable-pgserver wheel in the dev group, and the six api-key-expiry tests that start a private cluster pass. At the base both resolution tests fail (the fixture returns none) and the expiry tests fail with "no scratch Postgres" on a host with no Postgres.
+    source: manual
+    binds_ac: [AC140]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/test_scratch_identity_postgres_binaries.py tests/nodes/node_workflow_gateway_effect/test_identity_api_key_expiry.py -q --no-cov -n 0 -p no:randomly
         cwd: .
