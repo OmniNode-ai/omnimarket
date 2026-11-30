@@ -532,7 +532,11 @@ def setup_command(
                 dict.fromkeys((*(components or ("delegation",)), "docker"))
             )
         elif install_path == "local" and not components and saved is not None:
-            components = tuple(item for item in saved.components if item != "docker")
+            components = tuple(
+                item
+                for item in saved.components
+                if item not in {"docker", "local-stack"}
+            )
         if interactive:
             if saved is not None and action is None:
                 action = str(
@@ -620,6 +624,7 @@ def setup_command(
         ctx,
         workflow_factory=HandlerSetupWorkflow,
         workspace=workspace,
+        install_path=install_path,
         action=action,
         components=components,
         plan_file=plan_file,

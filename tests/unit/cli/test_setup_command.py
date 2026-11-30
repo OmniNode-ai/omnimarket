@@ -269,6 +269,63 @@ class TestSetupWalk:
         assert _NO_DOCKER in result.output
         assert "Setup complete." not in result.output
 
+    def test_local_path_drops_a_saved_docker_stack_without_component_selection(
+        self, home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from omnimarket.nodes.node_onex_setup_effect import cli as setup_cli
+        from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_workflow import (
+            HandlerSetupWorkflow,
+        )
+        from omnimarket.nodes.node_onex_setup_effect.models.model_setup_journal import (
+            ModelSetupJournal,
+        )
+
+        workspace = tmp_path / "remembered"
+        first = CliRunner().invoke(
+            setup_cli.setup_command,
+            [
+                "--path",
+                "docker",
+                "--no-interactive",
+                "--yes",
+                "--workspace",
+                str(workspace),
+            ],
+        )
+        assert first.exit_code != 0, first.output
+        saved = HandlerSetupWorkflow.saved_plan(home / ".onex")
+        assert saved is not None
+        assert "local-stack" in saved.components
+        assert saved.local_stack is not None
+
+        seen = []
+
+        def capture(_self: HandlerSetupWorkflow, plan):
+            seen.append(plan)
+            return ModelSetupJournal(
+                workspace=plan.workspace,
+                install_path="local",
+                desired_digest="fixture",
+            )
+
+        monkeypatch.setattr(HandlerSetupWorkflow, "handle", capture)
+        second = CliRunner().invoke(
+            setup_cli.setup_command,
+            [
+                "--path",
+                "local",
+                "--no-interactive",
+                "--yes",
+                "--workspace",
+                str(workspace),
+            ],
+        )
+
+        assert second.exit_code == 0, second.output
+        assert len(seen) == 1
+        assert "local-stack" not in seen[0].components
+        assert seen[0].local_stack is None
+
     def test_cloud_path_is_refused_with_the_choices(
         self, home: Path, tmp_path: Path
     ) -> None:

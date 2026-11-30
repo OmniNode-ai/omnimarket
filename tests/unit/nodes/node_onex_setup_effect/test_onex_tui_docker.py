@@ -78,6 +78,82 @@ async def test_start_names_the_cause_without_raw_error_text(
         assert runner.calls
 
 
+@pytest.mark.parametrize("failure", ["docker_missing", "daemon_down"])
+async def test_start_names_causes_returned_by_setup_handlers(
+    failure: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The tab translates the actual setup handlers' cause and hides their output."""
+    from omnimarket.nodes.node_onex_setup_effect.handlers import (
+        handler_setup_local_stack,
+    )
+    from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_command import (
+        HandlerSetupCommand,
+    )
+    from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_local_stack import (
+        HandlerSetupLocalStack,
+    )
+    from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_stack_requirements import (
+        HandlerSetupStackRequirements,
+    )
+    from omnimarket.nodes.node_onex_setup_effect.models.model_setup_command_result import (
+        ModelSetupCommandResult,
+    )
+    from omnimarket.nodes.node_onex_setup_effect.models.model_setup_local_stack import (
+        ModelSetupLocalStackSelection,
+    )
+    from omnimarket.nodes.node_onex_setup_effect.models.model_setup_plan import (
+        ModelSetupPlan,
+    )
+
+    plan = ModelSetupPlan(
+        workspace=tmp_path,
+        components=("delegation", "local-stack", "docker"),
+        local_stack=ModelSetupLocalStackSelection(
+            compose_file=_STACK / "compose.yaml",
+            topology_file=_STACK / "topology.yaml",
+        ),
+    )
+    if failure == "docker_missing":
+        monkeypatch.setattr(
+            handler_setup_local_stack.shutil, "which", lambda _name: None
+        )
+        observation = HandlerSetupLocalStack(onex_home=tmp_path / "onex").observe(plan)
+    else:
+
+        async def engine_capacity() -> tuple[float, int]:
+            return 8.0, 1 << 40
+
+        def daemon_unavailable(
+            _self: HandlerSetupCommand, request
+        ) -> ModelSetupCommandResult:
+            return ModelSetupCommandResult(
+                argv=request.argv, returncode=1, stdout="", stderr=""
+            )
+
+        monkeypatch.setattr(HandlerSetupCommand, "handle", daemon_unavailable)
+        observation = HandlerSetupStackRequirements(
+            engine_reader=engine_capacity
+        ).observe(plan, ("postgres",))
+
+    assert observation.fix is not None
+    raw_cause = observation.fix
+    expected = "not installed" if failure == "docker_missing" else "not running"
+    runner = _Runner([], code=1, errors=raw_cause)
+    app = _app(runner)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await _type(pilot, "/docker")
+        await pilot.press("enter")
+        for _ in range(8):
+            await pilot.pause()
+        app.screen.query_one("#xstart").press()
+        for _ in range(8):
+            await pilot.pause()
+        note = str(app.screen.query_one("#xnote").render())
+        assert expected in note
+        assert raw_cause not in note
+        assert "\n" not in note.strip()
+
+
 _STACK = (
     Path(__file__).resolve().parents[4]
     / "src/omnimarket/nodes/node_onex_setup_effect/stack"

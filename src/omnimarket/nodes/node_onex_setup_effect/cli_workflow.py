@@ -146,6 +146,7 @@ def run_workflow_cli(
     onex_home: Path,
     read_key: Callable[[str | None, bool], SecretStr | None],
     workspace: Path | None,
+    install_path: str | None,
     action: str | None,
     components: tuple[str, ...],
     plan_file: Path | None,
@@ -266,7 +267,11 @@ def run_workflow_cli(
                         {"compose_file": compose_file, "topology_file": topology_file}
                         if compose_file is not None or topology_file is not None
                         else (
-                            saved.local_stack if saved is not None and reuse else None
+                            saved.local_stack
+                            if saved is not None
+                            and reuse
+                            and (install_path != "local" or "local-stack" in components)
+                            else None
                         )
                     ),
                 }

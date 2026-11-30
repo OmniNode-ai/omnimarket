@@ -412,9 +412,9 @@ docker:
   started: "The full stack is starting."
   failed: "The stack did not start. Run onex setup --path docker in a terminal to see why."
   causes:
-    - match: ["command not found", "no such file or directory", "docker was not found", "not installed"]
+    - match: ["command not found", "no such file or directory", "docker was not found", "not installed", "requires an already installed"]
       say: "Docker is not installed; install Docker Desktop or Docker Engine, then press S again."
-    - match: ["cannot connect to the docker daemon", "daemon running", "docker daemon", "is the docker", "daemon is not running"]
+    - match: ["cannot connect to the docker daemon", "daemon running", "docker daemon", "is the docker", "daemon is not running", "docker or compose could not be queried", "check daemon access"]
       say: "Docker is not running; start Docker Desktop or the docker service, then press S again."
 
 # /config, /model and /delegation are three tabs of one place: Tab and
