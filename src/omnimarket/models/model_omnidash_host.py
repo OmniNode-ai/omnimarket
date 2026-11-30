@@ -107,6 +107,9 @@ class ModelOmnidashHostRow(_Frozen):
     # Serve mode: non-secret variables the node writes to its own env file, which the unit reads after every
     # ``env_files`` entry, so a declared value wins over a stale hand-made file. Secrets stay in the store.
     env: dict[str, str] = Field(default_factory=dict)
+    # Serve mode: where the dashboard reads its Keycloak client secret, ``store:NAME`` (the settings store) or
+    # ``env:NAME``; the node writes this reference to the build's contract.local.yaml, never a value.
+    keycloak_client_secret_ref: str = ""
 
     @model_validator(mode="after")
     def _serve_fields(self) -> "ModelOmnidashHostRow":
@@ -123,12 +126,26 @@ class ModelOmnidashHostRow(_Frozen):
                     )
                 if "\n" in value or "\r" in value:
                     raise ValueError(f"declared env value of {name!r} spans lines")
-        elif self.serve_ref or self.env_files or self.env:
-            raise ValueError("serve_ref, env_files and env belong to serve mode only")
+            if self.keycloak_client_secret_ref and not _SECRET_REF.match(
+                self.keycloak_client_secret_ref
+            ):
+                raise ValueError(
+                    f"secret ref {self.keycloak_client_secret_ref!r} is not store:NAME or env:NAME"
+                )
+        elif (
+            self.serve_ref
+            or self.env_files
+            or self.env
+            or self.keycloak_client_secret_ref
+        ):
+            raise ValueError(
+                "serve_ref, env_files, env and keycloak_client_secret_ref belong to serve mode only"
+            )
         return self
 
 
 _ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
+_SECRET_REF = re.compile(r"^(store|env):[A-Z][A-Z0-9_]*$")
 _SECRET_NAME = re.compile(r"SECRET|PASSWORD|TOKEN|DSN|_KEY|DB_URL|CREDENTIAL")
 
 

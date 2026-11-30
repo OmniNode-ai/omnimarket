@@ -38,7 +38,12 @@ from omnimarket.models.model_omnidash_host import (
 )
 from omnimarket.models.overlay_keys import ModelLabHostsTable
 
-from .adapter_omnidash_host_system import node_archive, node_bin, serve_hostname
+from .adapter_omnidash_host_system import (
+    contract_local_text,
+    node_archive,
+    node_bin,
+    serve_hostname,
+)
 
 NODE_NAME = "node_omnidash_host_effect"
 NODE_MODULE = f"omnimarket.nodes.{NODE_NAME}"
@@ -350,6 +355,15 @@ class OmnidashHostInstaller:
                 declared_path.write_text(declared_text, encoding="utf-8")
                 output += f"wrote {declared_path}\n"
                 wrote = True
+        served = Path(row.build_root) / self.schedule.current_link
+        if row.mode == "serve" and row.keycloak_client_secret_ref and served.is_dir():
+            wanted = contract_local_text(row)
+            local = served / "contract.local.yaml"
+            if not local.is_file() or local.read_text(encoding="utf-8") != wanted:
+                local.write_text(wanted, encoding="utf-8")
+                output += f"wrote {local}\n"
+                wrote = True
+                declared = declared or str(local)
         for name, text in units:
             target = self.unit_dir / name
             if target.exists() and target.read_text(encoding="utf-8") == text:

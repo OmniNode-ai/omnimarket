@@ -82,6 +82,21 @@ def service_env(host: ModelOmnidashHostRow) -> dict[str, str]:
     }
 
 
+def contract_local_text(host: ModelOmnidashHostRow) -> str:
+    """The build's contract.local.yaml: the projection target and, when declared, the secret reference."""
+    contract: dict[str, dict[str, str]] = {
+        "data_source": {
+            "url": host.projection_api_url,
+            "projection_tenant_id": host.projection_tenant_id,
+        }
+    }
+    if host.keycloak_client_secret_ref:
+        contract["auth"] = {
+            "keycloak_client_secret_ref": host.keycloak_client_secret_ref
+        }
+    return yaml.safe_dump(contract, sort_keys=True)
+
+
 def read_env_file(path: Path) -> dict[str, str]:
     """KEY=VALUE lines of an env file (comments, blanks, ``export`` and one layer of quotes handled)."""
     values: dict[str, str] = {}
@@ -301,16 +316,7 @@ class SystemOmnidashHostPorts:
                 shutil.rmtree(target, ignore_errors=True)
                 return f"{name} failed (exit {done.returncode}): {_tail(done)}"
         (target / "contract.local.yaml").write_text(
-            yaml.safe_dump(
-                {
-                    "data_source": {
-                        "url": host.projection_api_url,
-                        "projection_tenant_id": host.projection_tenant_id,
-                    }
-                },
-                sort_keys=True,
-            ),
-            encoding="utf-8",
+            contract_local_text(host), encoding="utf-8"
         )
         for name, argv in (
             ("npm ci", ["npm", "ci", "--no-audit", "--no-fund"]),

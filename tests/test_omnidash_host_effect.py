@@ -46,6 +46,7 @@ from omnimarket.nodes.node_omnidash_host_effect.handlers.adapter_omnidash_host_i
 )
 from omnimarket.nodes.node_omnidash_host_effect.handlers.adapter_omnidash_host_system import (
     SystemOmnidashHostPorts,
+    contract_local_text,
     health_path_of,
     node_archive,
     serve_candidate,
@@ -967,4 +968,79 @@ def test_omnidash_host_install_writes_the_declared_env_file_and_restarts_once(
     calls.clear()
     second = installer.install(host.name)
     assert second.changed is False
+    assert not [c for c in calls if c[:3] == ["systemctl", "--user", "restart"]]
+
+
+# -- serve mode: the Keycloak client secret by store reference (OMN-25104) --------------------
+def test_omnidash_host_contract_local_names_the_store_ref_never_a_value(
+    tmp_path: Path,
+) -> None:
+    host = serve_row(
+        tmp_path, keycloak_client_secret_ref="store:KEYCLOAK_CLIENT_SECRET"
+    )
+    written = yaml.safe_load(contract_local_text(host))
+    assert written["auth"] == {
+        "keycloak_client_secret_ref": "store:KEYCLOAK_CLIENT_SECRET"
+    }
+    assert written["data_source"]["url"] == host.projection_api_url
+
+
+def test_omnidash_host_contract_local_has_no_auth_block_without_a_ref(
+    tmp_path: Path,
+) -> None:
+    assert "auth" not in yaml.safe_load(contract_local_text(serve_row(tmp_path)))
+
+
+@pytest.mark.parametrize("ref", ["plainvalue", "file:X", "store:", "store:lower"])
+def test_omnidash_host_secret_ref_refuses_anything_but_a_named_store_or_env_ref(
+    tmp_path: Path, ref: str
+) -> None:
+    with pytest.raises(ValueError, match="secret ref"):
+        serve_row(tmp_path, keycloak_client_secret_ref=ref)
+
+
+def test_omnidash_host_secret_ref_belongs_to_serve_mode_only(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="serve mode only"):
+        row(tmp_path, keycloak_client_secret_ref="store:KEYCLOAK_CLIENT_SECRET")
+
+
+def test_omnidash_host_install_rewrites_the_served_builds_contract_and_restarts(
+    tmp_path: Path,
+) -> None:
+    schedule = load_schedule()
+    host = serve_row(
+        tmp_path,
+        build_root=str(tmp_path / "root"),
+        status_path=str(tmp_path / "root" / "status.json"),
+        keycloak_client_secret_ref="store:KEYCLOAK_CLIENT_SECRET",
+    )
+    served = tmp_path / "root" / "builds" / "abc"
+    served.mkdir(parents=True)
+    (served / "contract.local.yaml").write_text("data_source: {}\n")
+    (tmp_path / "root" / schedule.current_link).symlink_to(served)
+    calls: list[list[str]] = []
+
+    def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        calls.append(list(argv))
+        out = {"show-user": "Linger=yes", "is-active": "active"}.get(
+            argv[1] if argv[0] == "loginctl" else argv[2], "enabled"
+        )
+        return subprocess.CompletedProcess(argv, 0, out, "")
+
+    installer = OmnidashHostInstaller(
+        schedule=schedule,
+        overlay=ModelOmnidashHostOverlay(hosts=(host,)),
+        home=tmp_path / "home",
+        overlay_path=tmp_path / "o.yaml",
+        run=run,
+        fetch=lambda _url: b"",
+    )
+    node_dir = Path(host.tools_root) / node_archive(host) / "bin"
+    node_dir.mkdir(parents=True)
+    (node_dir / "node").write_text("")
+    assert installer.install(host.name).exit_code == 0
+    assert (served / "contract.local.yaml").read_text() == contract_local_text(host)
+    assert [c for c in calls if c[:3] == ["systemctl", "--user", "restart"]]
+    calls.clear()
+    assert installer.install(host.name).changed is False
     assert not [c for c in calls if c[:3] == ["systemctl", "--user", "restart"]]
