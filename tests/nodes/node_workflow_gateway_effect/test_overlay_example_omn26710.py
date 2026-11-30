@@ -16,14 +16,10 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from omnimarket.nodes.node_workflow_gateway_effect.handlers import http_dependencies
 from omnimarket.nodes.node_workflow_gateway_effect.handlers.http_app import create_app
 from omnimarket.nodes.node_workflow_gateway_effect.handlers.http_dependencies import (
     OVERLAY_ID,
     load_contract_config,
-)
-from omnimarket.nodes.node_workflow_gateway_effect.handlers.identity_api_key_postgres import (
-    SchemaOutdatedApiKeyTenantIdentity,
 )
 from omnimarket.nodes.node_workflow_gateway_effect.models.model_workflow_gateway_overlay import (
     ModelWorkflowGatewayOverlay,
@@ -72,6 +68,11 @@ def test_contract_declares_the_settings_mount() -> None:
 
 async def _status(app_root: Path | None, monkeypatch: pytest.MonkeyPatch) -> int:
     monkeypatch.delenv("ONEX_SKILL_OVERLAY_ROOTS", raising=False)
+    # The overlay-roots resolver also reads the host's overlay store and registry clone; a host that carries a real
+    # gateway overlay there must not answer in place of the empty mount.
+    monkeypatch.setenv("HOME", "/nonexistent-onex-home")
+    monkeypatch.delenv("OMNI_HOME", raising=False)
+    monkeypatch.delenv("OMNIBASE_PATH", raising=False)
     app = create_app(settings_mount=app_root)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(
@@ -87,13 +88,6 @@ async def test_settings_from_the_mount_configure_the_gateway(
     folder = tmp_path / OVERLAY_ID
     folder.mkdir()
     (folder / "overlay.yaml").write_text(EXAMPLE.read_text(encoding="utf-8"))
-
-    # The gateway probes the API-key table at build; this test has no database, so the probe answers with the real
-    # resolver variant that needs no pool.
-    async def _no_database_probe(**_: Any) -> SchemaOutdatedApiKeyTenantIdentity:
-        return SchemaOutdatedApiKeyTenantIdentity()
-
-    monkeypatch.setattr(http_dependencies, "build_api_key_identity", _no_database_probe)
     # Configured: the request reaches authentication and is refused there, not with 503.
     assert await _status(tmp_path, monkeypatch) == 401
 

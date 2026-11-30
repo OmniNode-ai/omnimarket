@@ -274,6 +274,11 @@ async def test_no_overlay_document_answers_503_on_every_route(
     tmp_path: object, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path))
+    # The overlay-roots resolver also reads the host's overlay store and registry clone; a host that carries a real
+    # gateway overlay there must not answer in place of the empty mount.
+    monkeypatch.setenv("HOME", "/nonexistent-onex-home")
+    monkeypatch.delenv("OMNI_HOME", raising=False)
+    monkeypatch.delenv("OMNIBASE_PATH", raising=False)
     transport = httpx.ASGITransport(app=create_app())
     async with httpx.AsyncClient(
         transport=transport, base_url="http://runtime"

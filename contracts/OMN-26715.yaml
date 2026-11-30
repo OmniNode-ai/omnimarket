@@ -50,6 +50,15 @@ dod_evidence:
         check_value: >-
           git merge-base --is-ancestor 10ab3395e7 HEAD
         cwd: .
+  - id: dod-omn26715-branch-carries-dev-c61f0e0cac
+    description: "The integration branch holds origin/dev at the head the third merge was cut from (dev c61f0e0cac is an ancestor of the branch head); conflicts with the squashed lane work reducer, gateway key-store and tenant overlay changes resolved to dev's versions."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: command
+        check_value: >-
+          git merge-base --is-ancestor c61f0e0cac HEAD
+        cwd: .
   - id: dod-omn26715-integration-proof
     description: "Local Done gate only, so it binds no criterion here: the merged branch's delegation check probe tests run on a lab host at the pushed head."
     source: manual
