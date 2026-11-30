@@ -249,25 +249,30 @@ def answer_output(
     decision "block" skips the model call (verified 2026-11-13: num_turns 0,
     total_cost_usd 0) but Claude Code draws every blocked prompt as a yellow
     "UserPromptSubmit operation blocked by hook" warning, so a working
-    delegation read as an error (OMN-26776). The answer, with the footer naming
+    delegation read as an error (OMN-26776). The answer, with lines naming
     the model and run, goes out as additionalContext, the documented non-blocking
-    output, with the order to reply with exactly that text.
+    output, with the order to reply with exactly that text. The first line says
+    who answered, and the /workflow? fragment is left out because no page serves
+    it (OMN-26688).
     """
     text = (
-        answer.rstrip("\n") + f"\n\n[Answered by {model} through ONEX delegation, "
-        f"run {run_id}"
+        f"Answered by onex with {model}. Claude was not used.\n"
+        "\n"
+        + answer.strip("\n")
+        + "\n\n"
+        + f"Details: run {run_id}"
         + (
-            f", correlation {correlation_id}. Dashboard: /workflow?correlation_id={correlation_id}"
-            f" (onex dashboard open --correlation-id {correlation_id})"
+            f", or open it with: onex dashboard open --correlation-id {correlation_id}"
             if correlation_id
             else ""
         )
-        + f". Start a prompt with {SKIP_PREFIX} to ask Claude instead.]"
+        + f"\nTo ask Claude instead, start your prompt with {SKIP_PREFIX}."
     )
     return context_output(
         "ONEX delegation already answered the user's prompt. Reply with exactly "
-        "the text between the markers, including its bracketed footer, and "
-        "nothing else: no tool calls, no preface, no comment of your own.\n"
+        "the text between the markers, including its first line and its last two "
+        "lines, and nothing else: no tool calls, no preface, no comment of your "
+        "own.\n"
         f"<delegated-answer>\n{text}\n</delegated-answer>"
     )
 

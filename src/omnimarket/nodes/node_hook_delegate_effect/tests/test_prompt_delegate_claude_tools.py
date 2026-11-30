@@ -27,7 +27,6 @@ Failure modes, each caught below:
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
@@ -38,6 +37,7 @@ from omnimarket.nodes.node_hook_delegate_effect.tests.test_prompt_delegate impor
     _ask,
     _Cli,
     _doc,
+    _shown,
 )
 
 pytestmark = pytest.mark.unit
@@ -121,6 +121,16 @@ def test_questions_about_agents_and_ordinary_answers_still_come_from_onex(
     assert len(cli.calls) == 1
 
 
+def _answer_text(hook_output: str) -> str:
+    """The text Claude is told to reply with: what sits between the markers."""
+    shown = _shown(hook_output)
+    assert "<delegated-answer>\n" in shown
+    assert "\n</delegated-answer>" in shown
+    return shown.split("<delegated-answer>\n", 1)[1].split("\n</delegated-answer>", 1)[
+        0
+    ]
+
+
 def test_the_answer_says_first_who_answered() -> None:
     """W1, W2."""
     correlation = "c079f9fe-51a2-425c-b39d-5f55ba29469b"
@@ -129,15 +139,15 @@ def test_the_answer_says_first_who_answered() -> None:
     assert isinstance(result_block, dict)
     result_block["correlation_id"] = correlation
     result = _ask(_Cli(doc), "Explain how a mutex differs from a semaphore")
-    reason = json.loads(result.hook_output)["reason"]
-    lines = reason.splitlines()
+    answer = _answer_text(result.hook_output)
+    lines = answer.splitlines()
     assert lines[0] == "Answered by onex with Qwen3.8-27B. Claude was not used."
     assert lines[1] == ""
     assert lines[2] == _ANSWER
-    assert "/workflow?" not in reason
-    assert "run r-words" in reason
-    assert f"onex dashboard open --correlation-id {correlation}" in reason
-    assert reason.rstrip().endswith(
+    assert "/workflow?" not in answer
+    assert "run r-words" in answer
+    assert f"onex dashboard open --correlation-id {correlation}" in answer
+    assert answer.rstrip().endswith(
         "To ask Claude instead, start your prompt with @claude."
     )
 
@@ -145,6 +155,6 @@ def test_the_answer_says_first_who_answered() -> None:
 def test_without_a_correlation_the_run_is_still_named() -> None:
     """W2."""
     result = _ask(_Cli(_doc(_ANSWER, "r-bare")), "Explain what a binary search is")
-    reason = json.loads(result.hook_output)["reason"]
-    assert "run r-bare" in reason
-    assert "onex dashboard open" not in reason
+    answer = _answer_text(result.hook_output)
+    assert "run r-bare" in answer
+    assert "onex dashboard open" not in answer
