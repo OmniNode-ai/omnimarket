@@ -44,6 +44,7 @@ from collections.abc import Callable, Mapping, Sequence
 from string import punctuation
 from typing import Any, Final
 
+from omnimarket.models.model_criteria_pins import bare_criterion_digest
 from omnimarket.nodes.node_dod_verify.models.model_ac_falsifier_command import (
     ModelAcFalsifierCommand,
 )
@@ -253,7 +254,7 @@ def _same_binding(
     if not proposer & actor_identities(str(independent.get("proposed_by") or "")):
         return False
     hashes = {
-        str(record.get("criterion_hash") or "").strip()
+        bare_criterion_digest(record.get("criterion_hash"))
         for record in (independent, binding)
     }
     hashes.discard("")
