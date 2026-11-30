@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "omnimarket"
-version = "0.4.331"
+version = "0.4.332"
 description = "OmniMarket - Portable ONEX workflow package registry"
 authors = [
     {name = "OmniNode.ai", email = "contact@omninode.ai"}
@@ -300,6 +300,9 @@ dependencies = [
     "boto3>=1.43.0,<2.0.0",
     # OMN-24901: node_prove_running_workflow imports the Temporal SDK at module import.
     "temporalio>=1.35.0,<2.0.0",
+    # OMN-19998: tests/nodes/scratch_identity_postgres.py starts a private cluster from initdb and pg_ctl; lab hosts
+    # carry neither, and the pixeltable-pgserver wheel bundles both (no system install, no root).
+    "pixeltable-pgserver>=0.4.0",
 ]
 
 [project.optional-dependencies]
@@ -1274,6 +1277,7 @@ node_projection_lab_container_memory = "omnimarket.nodes.node_projection_lab_con
 node_projection_lab_job = "omnimarket.nodes.node_projection_lab_job"
 node_projection_lab_lane_health = "omnimarket.nodes.node_projection_lab_lane_health"
 node_projection_lab_proof_receipts = "omnimarket.nodes.node_projection_lab_proof_receipts"
+node_projection_lane_work = "omnimarket.nodes.node_projection_lane_work"
 node_projection_live_events = "omnimarket.nodes.node_projection_live_events"
 node_projection_llm_cost = "omnimarket.nodes.node_projection_llm_cost"
 node_projection_llm_routing = "omnimarket.nodes.node_projection_llm_routing"
