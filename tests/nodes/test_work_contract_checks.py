@@ -1,8 +1,10 @@
 """Every acceptance kind needs executable controls, stable verdicts and integrity."""
 
+import tomllib
 from pathlib import Path
 
 import pytest
+from packaging.version import Version
 
 from omnimarket.handlers.work_contracts.loader import load_corpus, verify_pins
 from omnimarket.nodes.node_model_work_contract_compute.handlers.checks import (
@@ -120,4 +122,18 @@ def test_recorded_check_bound_to_contract():
         not HandlerModelWorkContract()
         .handle(ModelCheckRequest(contract=contract, result=result))
         .passed
+    )
+
+
+def test_work_contract_lock_keeps_pydantic_security_update() -> None:
+    lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+    versions = [
+        Version(package["version"])
+        for package in lock["package"]
+        if package["name"] == "pydantic"
+    ]
+    assert versions, "uv.lock is missing pydantic"
+    fixed = Version("2.14.0")  # SFTY-20261029-23230 affects Pydantic 2 before 2.14.
+    assert min(versions) >= fixed, (
+        f"uv.lock pins pydantic {min(versions)}, below {fixed}"
     )
