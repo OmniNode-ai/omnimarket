@@ -72,3 +72,14 @@ def test_check_rejects_the_env_prefixed_command() -> None:
         "inner executable env",
         "no --bus-lane",
     ]
+
+
+def test_every_lab_work_item_opens_with_uv_so_the_gate_resolves_it() -> None:
+    """The Done gate resolves a command's first word on its own PATH; a bare ``onex`` is not on it.
+
+    The local Done gate failed the item INVALID_CHECK_VALUE_NOT_A_COMMAND before it ran; ``uv`` resolves.
+    """
+    commands = _commands(_document())
+    assert commands
+    for item_id, command in commands:
+        assert shlex.split(command)[:4] == ["uv", "run", "--frozen", "onex"], item_id
