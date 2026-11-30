@@ -76,3 +76,25 @@ def test_declared_command_answers_a_request_on_stdin() -> None:
     answer = json.loads(done.stdout)
     assert answer["outcome"] == "event"
     assert answer["event"]["kind"] == "unclassified"
+
+
+def test_classifier_contract_declares_a_valid_local_invocation() -> None:
+    """Known good: the real contract passes the dogfood audit's local check.
+
+    Known bad: the same contract without the local declaration, and with a bus
+    topic added, are each refused, so the check can fail.
+    """
+    from scripts.audit.market_node_runtime_dogfood import _local_invocation_check
+
+    contract = yaml.safe_load((ROOT / CONTRACT).read_text(encoding="utf-8"))
+    assert _local_invocation_check(contract) == (True, "")
+
+    undeclared = json.loads(json.dumps(contract))
+    undeclared["metadata"]["transport_type"] = "bus"
+    assert _local_invocation_check(undeclared)[0] is False
+
+    with_topic = json.loads(json.dumps(contract))
+    with_topic["event_bus"]["subscribe_topics"] = ["unexpected"]
+    claimed, error = _local_invocation_check(with_topic)
+    assert claimed
+    assert error
