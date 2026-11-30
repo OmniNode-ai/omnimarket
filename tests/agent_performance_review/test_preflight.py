@@ -23,6 +23,8 @@ from omnibase_core.models.contracts.subcontracts.model_protocol_dependency impor
 )
 from omnibase_core.resolution import resolve_protocol_dependencies
 from omnibase_core.utils.util_run_coro_sync import run_coro_sync
+from pre_commit.clientlib import load_config
+from pre_commit.commands.run import filter_by_include_exclude
 
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.handler_floor_fill_command import (
     HandlerFloorFillCommand,
@@ -40,6 +42,43 @@ from omnimarket.nodes.node_floor_fill_orchestrator.tests.support import harness
 _FLOOR_CONTRACT = files("omnimarket.nodes.node_floor_fill_orchestrator").joinpath(
     "contract.yaml"
 )
+
+
+@pytest.mark.unit
+def test_apr_handlers_are_covered_by_repository_hooks() -> None:
+    config = load_config(
+        str(Path(__file__).resolve().parents[2] / ".pre-commit-config.yaml")
+    )
+    hooks = {hook["id"]: hook for repo in config["repos"] for hook in repo["hooks"]}
+    nodes = "src/omnimarket/nodes"
+    handlers = {
+        f"{nodes}/node_agent_performance_review_{operation}_{kind}/handlers/"
+        f"handler_agent_performance_review_{operation}.py"
+        for operation, kind in (
+            ("start", "orchestrator"),
+            ("finish", "orchestrator"),
+            ("store", "effect"),
+            ("form", "effect"),
+        )
+    }
+    # A handler already covered before APR and a non-Python file in an APR node.
+    handlers.add(
+        f"{nodes}/node_floor_fill_orchestrator/handlers/handler_floor_fill_command.py"
+    )
+    contract = f"{nodes}/node_agent_performance_review_store_effect/contract.yaml"
+    candidates = tuple(
+        filter_by_include_exclude(
+            handlers | {contract}, config["files"], config["exclude"]
+        )
+    )
+    for hook_id in ("canonical-handler-shape-ratchet", "check-binding-conformance"):
+        hook = hooks[hook_id]
+        selected = set(
+            filter_by_include_exclude(
+                candidates, hook["files"], hook.get("exclude", "^$")
+            )
+        )
+        assert selected == handlers, hook_id
 
 
 @pytest.mark.unit

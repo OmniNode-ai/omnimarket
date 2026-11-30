@@ -13,6 +13,8 @@ requirements:
     acceptance:
       - id: AC1
         statement: The platform accepts a typed local contract with a private MCP tool, resolves its declared dependencies and starts quietly. Every source test has an explicit disposition.
+      - id: AC2
+        statement: The canonical-handler-shape-ratchet and check-binding-conformance hooks select Python handlers for the native APR start, finish, store and form nodes.
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -21,13 +23,17 @@ emergency_bypass:
 dod_evidence:
   - id: dod-native-review-premises
     source: manual
-    description: Test contract loading, quiet startup, typed dependencies and the source test inventory.
-    binds_ac: [AC1]
+    description: Test the four platform premises and verify that both repository hooks cover APR handlers.
+    binds_ac: [AC1, AC2]
     checks:
       - check_type: test_passes
         check_value: >-
-          uv run --frozen pytest tests/agent_performance_review/test_preflight.py
+          uv run --frozen pytest
+          tests/agent_performance_review/test_preflight.py::test_contract_loading
+          tests/agent_performance_review/test_preflight.py::test_quiet_startup
+          tests/agent_performance_review/test_preflight.py::test_dependency_resolution
           tests/agent_performance_review/test_port_manifest.py::test_manifest_inventory
+          tests/agent_performance_review/test_preflight.py::test_apr_handlers_are_covered_by_repository_hooks
           -m unit --refuse-skips -q
         cwd: "."
   - id: dod-native-review-integration-proof
