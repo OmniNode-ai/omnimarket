@@ -120,6 +120,9 @@ class ModelAgeClass(_Frozen):
     index_db: HostPath | None = None
     terminal: ModelTerminalGuard | None = None
     archive: bool = False
+    plain_delete_consent: NonEmptyStr | None = (
+        None  # the operator consent row that names this root's run folders removable
+    )
 
     @model_validator(mode="after")
     def patterns_compile(self) -> Self:
@@ -147,6 +150,17 @@ class ModelAgeClass(_Frozen):
             raise ValueError("terminal is only for lane_results")
         if self.archive and self.kind != "lane_results":
             raise ValueError("archive is only for lane_results")
+        if self.plain_delete_consent is not None:
+            if self.kind != "lane_results":
+                raise ValueError("plain_delete_consent is only for lane_results")
+            if self.archive:
+                raise ValueError(
+                    "plain_delete_consent and archive are exclusive: a class either archives or deletes plain"
+                )
+            if self.keep_days < 1:
+                raise ValueError(
+                    "plain_delete_consent needs keep_days of at least 1 (a run folder under 24 h old is kept)"
+                )
         if (
             self.terminal is not None
             and self.terminal.receipt.dead_after_days is not None
@@ -323,7 +337,9 @@ class ModelHostRetention(_Frozen):
 
         ``consent_roots`` maps an absolute real path to the label of the policy entry that names it. A class
         whose real root is one of them and whose ``archive`` is false would delete what the consent says is
-        archived, so it is refused. ``classes`` is the classes the pass runs (empty: every class); a lane_results
+        archived, so it is refused unless the class declares ``plain_delete_consent`` (the operator's consent that names the run
+        folders of ended lanes removable); the pass still keeps a folder a live process holds and one newer than ``keep_days``.
+        ``classes`` is the classes the pass runs (empty: every class); a lane_results
         class the pass does not run is not judged.
         """
         refusals: list[str] = []
@@ -331,7 +347,12 @@ class ModelHostRetention(_Frozen):
             return refusals
         for age in self.age_classes:
             label = consent_roots.get(os.path.realpath(age.root))
-            if age.kind == "lane_results" and label is not None and not age.archive:
+            if (
+                age.kind == "lane_results"
+                and label is not None
+                and not age.archive
+                and age.plain_delete_consent is None
+            ):
                 refusals.append(
                     f"{age.name}: root {age.root} is archived under node_retention_cleanup's "
                     f"policy entry {label}; set archive: true, a plain delete is refused"

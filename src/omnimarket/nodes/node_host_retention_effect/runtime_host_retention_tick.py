@@ -37,13 +37,15 @@ EXIT_INDETERMINATE = 3
 
 # The unit takes no arguments, so this is its pass: the ended lanes' run folders (the lane_results classes on a
 # declared lane run root), the pre-commit store, then the uv cache. The cheapest class with the largest gain runs
-# first, and each class has its own time budget, so one slow class cannot starve the ones after it. The budgets
+# first, and each class has its own time budget, so one slow class cannot starve the ones after it. The uv cache
+# gets the most: on h105's full APFS volume its size walk alone took 593 s, then a prune and a second size walk follow,
+# and the cap scans after them. The budgets
 # add up to less than the unit's 3600 s limit. Naming a class with --class runs that class alone, whole.
 _DEFAULT_CLASSES = ("lane_results", "pre_commit_store", "uv_cache")
 _CLASS_BUDGET_SECONDS = {
-    "lane_results": 1200.0,
-    "pre_commit_store": 900.0,
-    "uv_cache": 900.0,
+    "lane_results": 500.0,
+    "pre_commit_store": 300.0,
+    "uv_cache": 2700.0,
 }
 
 _CLASS_CHOICES = (

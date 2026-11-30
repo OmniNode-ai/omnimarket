@@ -8,6 +8,7 @@ from pathlib import Path
 
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_pass import (
     _Pass,
+    describe_error,
 )
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports import (
     HostRetentionPorts,
@@ -84,7 +85,7 @@ def evict_oldest(
                 bound.marker_suffix,
             )
         except OSError as exc:
-            out.errors.append(f"{bucket_dir}: {type(exc).__name__}")
+            out.errors.append(f"{bucket_dir}: {describe_error(exc)}")
             continue
         candidates.extend(
             (bucket_dir, bound.keep_linked, bound.marker_suffix, entry)
@@ -127,7 +128,7 @@ def evict_oldest(
             try:
                 ports.uv_archive.remove(bucket_dir, entry.name, marker_suffix)
             except OSError as exc:
-                out.errors.append(f"{path}: {type(exc).__name__}")
+                out.errors.append(f"{path}: {describe_error(exc)}")
                 continue
             out.done(CLASS_NAME, entry.bytes, path)
         freed += entry.bytes

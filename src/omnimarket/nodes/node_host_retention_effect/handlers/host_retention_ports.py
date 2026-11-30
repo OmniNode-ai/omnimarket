@@ -354,19 +354,27 @@ class FilesystemUvArchive:
             return not os.path.islink(sibling) and os.path.isdir(sibling)
 
         def measure(path: str, name: str) -> ModelUvArchiveEntry:
+            """The entry's bytes, newest change and links; a file lost or denied under the walk makes the entry special (kept)."""
             total = 0
-            newest = os.lstat(path).st_mtime
-            linked = False
-            for root, dirs, files in os.walk(path, followlinks=False):
-                check_time()
-                for child in files:
-                    info = os.lstat(os.path.join(root, child))
-                    total += info.st_size
-                    newest = max(newest, info.st_mtime)
-                    if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
-                        linked = True
-                for child in dirs:
-                    newest = max(newest, os.lstat(os.path.join(root, child)).st_mtime)
+            try:
+                newest = os.lstat(path).st_mtime
+                linked = False
+                for root, dirs, files in os.walk(path, followlinks=False):
+                    check_time()
+                    for child in files:
+                        info = os.lstat(os.path.join(root, child))
+                        total += info.st_size
+                        newest = max(newest, info.st_mtime)
+                        if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
+                            linked = True
+                    for child in dirs:
+                        newest = max(
+                            newest, os.lstat(os.path.join(root, child)).st_mtime
+                        )
+            except (FileNotFoundError, PermissionError):
+                return special(
+                    name
+                )  # lost or denied mid-walk: unmeasured, so never evicted
             return ModelUvArchiveEntry(
                 name=name, bytes=total, newest_mtime=newest, linked=linked
             )

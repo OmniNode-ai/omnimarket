@@ -28,6 +28,7 @@ from omnimarket.handlers.node_overlay_reader import (
 )
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_pass import (
     _Pass,
+    describe_error,
 )
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports import (
     ArchivePort,
@@ -103,7 +104,7 @@ def load_overlay(overlay_file: str = "") -> ModelHostRetentionOverlay:
             document = yaml.safe_load(Path(overlay_file).read_text(encoding="utf-8"))
         except (OSError, UnicodeError, yaml.YAMLError) as exc:
             raise RefusalError(
-                f"overlay {overlay_file} is unreadable ({type(exc).__name__})"
+                f"overlay {overlay_file} is unreadable ({describe_error(exc)})"
             ) from None
         if not isinstance(document, dict):
             raise RefusalError(
@@ -480,7 +481,7 @@ def _age_class(
             try:
                 result = store.forget(age.index_db, path)
             except OSError as exc:
-                out.errors.append(f"{entry}: {type(exc).__name__}")
+                out.errors.append(f"{entry}: {describe_error(exc)}")
                 continue
             if result == "locked":
                 out.keep(age.name, path, "store_locked")
@@ -493,13 +494,13 @@ def _age_class(
                     continue
                 archive.verify(entry, dest)
             except OSError as exc:
-                out.errors.append(f"{entry}: archive {type(exc).__name__}")
+                out.errors.append(f"{entry}: archive {describe_error(exc)}")
                 continue
             out.archived_one(age.name)
         try:
             _remove(entry, uid)
         except OSError as exc:
-            out.errors.append(f"{entry}: {type(exc).__name__}")
+            out.errors.append(f"{entry}: {describe_error(exc)}")
             continue
         out.done(age.name, size, path)
 
@@ -546,7 +547,7 @@ def _runner_mount(
                     container, group.container_user, container_path
                 )
             except OSError as exc:
-                out.errors.append(f"{entry}: {type(exc).__name__}")
+                out.errors.append(f"{entry}: {describe_error(exc)}")
                 continue
             if os.path.lexists(entry):
                 out.errors.append(f"{entry}: still present")
@@ -608,7 +609,7 @@ def _uv_cache_free_disk(
     try:
         free = ports.disk.reading(cache.path).free_bytes
     except OSError as exc:
-        out.errors.append(f"{cache.path}: {type(exc).__name__}")
+        out.errors.append(f"{cache.path}: {describe_error(exc)}")
         return
     if free >= rule.min_free_gib * _GIB:
         out.keep(UV_CACHE, cache.path, "free_disk_ok")
@@ -661,7 +662,7 @@ def _uv_cache(
             cache.uv_binary, cache.path, out.remaining(cache.timeout_seconds)
         )
     except OSError as exc:
-        out.errors.append(f"{cache.path}: {type(exc).__name__}")
+        out.errors.append(f"{cache.path}: {describe_error(exc)}")
         return
     if size < min_gib * _GIB:
         # Below min_gib the cache is also under cap_gib (the model validates cap_gib >= min_gib),
@@ -703,7 +704,7 @@ def _uv_cache(
         )
     except OSError as exc:
         # The cap has its own guards and does not depend on the prune: it measures from the size read before the prune.
-        out.errors.append(f"{cache.path}: {type(exc).__name__}")
+        out.errors.append(f"{cache.path}: {describe_error(exc)}")
     else:
         out.done(UV_CACHE, max(0, size - after))
     evict_over_cap(

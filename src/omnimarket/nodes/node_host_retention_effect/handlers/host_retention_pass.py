@@ -13,6 +13,12 @@ from omnimarket.nodes.node_host_retention_effect.models.model_host_retention imp
 )
 
 
+def describe_error(exc: BaseException) -> str:
+    """The exception type and the head of its message: a bare type name hides whether a walk timed out, lost a file or was denied."""
+    text = " ".join(str(exc).split())[:160]
+    return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
+
+
 @dataclass
 class _Pass:
     """What one pass has found so far; every list is exact, nothing is capped."""
