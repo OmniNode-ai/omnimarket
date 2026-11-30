@@ -56,9 +56,8 @@ dod_evidence:
     source: "manual"
     binds_ac: [AC1]
     checks:
-      - check_type: "command"
-        check_value: "uv run python scripts/ci/check_node_metadata_dependencies.py"
-        cwd: "."
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_mcp_server_effect/test_metadata_dependencies_omn26781.py -q -p no:cacheprovider"
   - id: "dod-omn26781-tools-list-integration-proof"
     description: "Local Done gate only, so it binds no criterion here: the tools/list handler tests run on a lab host at the pushed sha (host, sha and exit code in the pull request comment)"
     source: "manual"
