@@ -3,8 +3,8 @@
 """OMN-26444 ruling (a): the fold path calls refresh_shared_priced_models.
 
 The shared savings view prices runs from savings_priced_models, so the writer
-must refresh that table from the manifest on every fold, not only on a store
-refresh command.  This test runs the writer's fold path with a fake adapter
+must refresh that table from the manifest on every fold that carries runs, not
+only on a store refresh command.  This test runs the writer's fold path with a fake adapter
 (no Postgres) and asserts the refresh is called with the metering_summary
 adapter before rows are stored.
 """
@@ -20,6 +20,7 @@ from omnimarket.nodes.node_projection_metering_summary.handlers.handler_metering
     MeteringSummaryProjectionWriter,
 )
 from omnimarket.nodes.node_projection_metering_summary.models import (
+    ModelMeteringRecord,
     ModelMeteringSummaryFoldRequest,
     ModelMeteringSummaryFoldResult,
 )
@@ -50,8 +51,15 @@ async def test_fold_path_calls_refresh_shared_priced_models(writer):
         mock_handler_cls.return_value.handle.return_value = (
             ModelMeteringSummaryFoldResult(rows=())
         )
+        # A fold that carries a run: one with none reads no run and sends no fill.
         request = ModelMeteringSummaryFoldRequest(
             tenant_id="test-tenant",
+            records=(
+                ModelMeteringRecord(
+                    correlation_id="run-1",
+                    occurred_at=datetime(2026, 11, 29, 11, tzinfo=UTC),
+                ),
+            ),
             baseline_model="claude-opus-4.1",
             as_of=datetime(2026, 11, 29, 12, tzinfo=UTC),
         )

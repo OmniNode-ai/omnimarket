@@ -5,8 +5,10 @@ from the pricing manifest through the writer's own adapter, with no tenant,
 before it reads any run, so the shared savings view and the refresh read one
 manifest; a failed fill stops the refresh before anything is folded.
 
-The fold path (_project) also fills savings_priced_models before folding, and a
-failed fill there is caught and logged without breaking the fold (F1, F2)."""
+The fold path (_project) also fills savings_priced_models before it folds any
+run, and a failed fill there is caught and logged without breaking the fold
+(F1, F2) and without changing a row the fold stores (F3). A fold that carries
+no run reads none, so it sends no fill: test_writer.py holds that line."""
 
 from __future__ import annotations
 
@@ -36,6 +38,7 @@ from omnimarket.nodes.node_projection_metering_summary.handlers.handler_projecti
     HandlerProjectionMeteringSummary,
 )
 from omnimarket.nodes.node_projection_metering_summary.models import (
+    ModelMeteringRecord,
     ModelMeteringSummaryFoldResult,
 )
 
@@ -67,6 +70,8 @@ class FakeStore:
             return []
         if sql.startswith("SELECT pricing_manifest_version"):
             return []
+        if sql.startswith("INSERT INTO public.metering_summary"):
+            return [{"tenant_id": tenant}]
         raise AssertionError(f"unexpected statement: {sql}")
 
 
@@ -137,9 +142,17 @@ _EMPTY_FOLD_RESULT = ModelMeteringSummaryFoldResult(rows=())
 
 
 def _fold_request() -> ModelMeteringSummaryFoldRequest:
+    """A fold that carries one run, so the fold path fills before folding it."""
     return ModelMeteringSummaryFoldRequest(
         tenant_id=_TENANT,
-        records=(),
+        records=(
+            ModelMeteringRecord(
+                correlation_id="run-1",
+                occurred_at=datetime(2026, 10, 31, 12, tzinfo=UTC),
+                tokens_in=1000,
+                tokens_out=100,
+            ),
+        ),
         baseline_model="gpt-4o",
         as_of=datetime(2026, 11, 1, tzinfo=UTC),
     )
@@ -177,3 +190,23 @@ def test_a_failed_fold_fill_logs_and_completes(
     assert any(
         "refresh_shared_priced_models failed" in r.message for r in caplog.records
     ), "the fill failure must be logged"
+
+
+def test_a_failed_fold_fill_leaves_the_stored_rows_unchanged() -> None:
+    """F3: the same fold stores the same rows whether the fill succeeds or fails."""
+
+    def run(fail_fill: bool) -> tuple[dict[str, Any], FakeStore]:
+        store = FakeStore(fail_fill=fail_fill)
+        return asyncio.run(_writer(store)._project(_fold_request())), store
+
+    filled, filled_store = run(False)
+    failed, failed_store = run(True)
+
+    def stored(store: FakeStore) -> list[tuple[str, tuple[Any, ...], str | None]]:
+        return [s for s in store.statements if "savings_priced_models" not in s[0]]
+
+    assert _fills(filled_store), "the succeeding fold tried the fill"
+    assert _fills(failed_store), "the failing fold tried the fill"
+    assert stored(filled_store), "positive control: the fold stored rows"
+    assert stored(failed_store) == stored(filled_store)
+    assert failed["rows_upserted"] == filled["rows_upserted"] > 0

@@ -8,7 +8,7 @@ delegation_events rows."""
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
 
@@ -17,6 +17,7 @@ import pytest
 from omnimarket.handlers.savings_priced_models_fill import (
     refresh_shared_priced_models,
 )
+from omnimarket.models.model_local_install_schema import local_priced_models_rows
 from omnimarket.models.model_metering_summary_refresh_requested import (
     EnumMeteringRefreshReason,
     ModelMeteringSummaryRefreshRequested,
@@ -29,6 +30,9 @@ from omnimarket.nodes.node_projection_metering_summary.handlers.handler_metering
 )
 from omnimarket.nodes.node_projection_metering_summary.metering_incremental_refresh import (
     refresh_incrementally,
+)
+from omnimarket.nodes.node_projection_metering_summary.models import (
+    ModelMeteringRecord,
 )
 from tests.test_omn17426_savings_aggregate_views_per_tenant import (
     _CONCURRENT_INDEX,
@@ -287,29 +291,81 @@ async def test_unpriced_run_with_a_priced_saving_counts_in_both(store) -> None:
     assert view == refresh, f"view={view} refresh={refresh}"
 
 
-@pytest.mark.integration
-async def test_fold_path_refresh_populates_table(store):
-    """F1: _project fills savings_priced_models on real Postgres through the
-    writer's own adapter, starting from an empty table so the fixture's earlier
-    fill is not what we measure."""
-    await store.execute("TRUNCATE savings_priced_models")
-    assert await store.fetchval("SELECT count(*) FROM savings_priced_models") == 0
+#: A model the manifest never names, so only a fill can remove it.
+_SENTINEL = "omn26444-sentinel-not-in-manifest"
 
+
+async def _seed_sentinel(store) -> list[tuple[str, bool]]:
+    """Start from one row the manifest does not name, so a fill is visible either way."""
+    await store.execute("TRUNCATE savings_priced_models")
+    await store.execute(
+        "INSERT INTO savings_priced_models (model_key, free) VALUES ($1, FALSE)",
+        _SENTINEL,
+    )
+    return await _priced_models(store)
+
+
+async def _priced_models(store) -> list[tuple[str, bool]]:
+    # Sorted here, not by ORDER BY, so the database collation cannot reorder it.
+    rows = await store.fetch("SELECT model_key, free FROM savings_priced_models")
+    return sorted((r["model_key"], r["free"]) for r in rows)
+
+
+def _real_writer(store) -> MeteringSummaryProjectionWriter:
+    """The real writer, its adapter seam bound to this test's schema."""
     writer = MeteringSummaryProjectionWriter.__new__(MeteringSummaryProjectionWriter)
     writer._db = cast(Any, _Reads(store))
     writer._standalone_bindings = None
     writer._coalescer = None
     writer._clock = None
     writer._run_blocking = None
+    return writer
 
-    tenant, _ = CASES["priced_positive"]
-    request = ModelMeteringSummaryFoldRequest(
+
+def _fold(tenant: uuid.UUID, records: tuple[ModelMeteringRecord, ...]):
+    return ModelMeteringSummaryFoldRequest(
         tenant_id=str(tenant),
-        records=(),
+        records=records,
         baseline_model=PRICED,
         as_of=WHEN,
     )
-    await writer._project(request)
 
-    count = await store.fetchval("SELECT count(*) FROM savings_priced_models")
-    assert count > 0, "the fold path must fill savings_priced_models from the manifest"
+
+@pytest.mark.integration
+async def test_a_fold_with_no_runs_leaves_priced_models_untouched(store):
+    """OMN-26444 (CI split 5 of run 46339754822): a fold that carries no run reads
+    none, so the writer sends no fill and savings_priced_models keeps every row,
+    while the fold itself still stores its rows on real Postgres."""
+    before = await _seed_sentinel(store)
+    tenant, _ = CASES["priced_positive"]
+
+    result = await _real_writer(store)._project(_fold(tenant, ()))
+
+    assert result["rows_upserted"] > 0, "positive control: the fold wrote its rows"
+    assert await _priced_models(store) == before, "an empty fold touched the table"
+
+
+@pytest.mark.integration
+async def test_a_fold_with_runs_fills_priced_models(store):
+    """F1, ruling (a): a fold that carries a run fills savings_priced_models from
+    the manifest through the writer's own adapter on real Postgres before folding:
+    the sentinel row is gone and the table is exactly the manifest's rows."""
+    before = await _seed_sentinel(store)
+    tenant, _ = CASES["priced_positive"]
+    run = ModelMeteringRecord(
+        correlation_id=str(uuid.uuid4()),
+        occurred_at=WHEN - timedelta(hours=1),
+        model=PRICED,
+        tokens_in=10,
+        tokens_out=10,
+        spend_usd=Decimal("0.02"),
+    )
+
+    result = await _real_writer(store)._project(_fold(tenant, (run,)))
+
+    manifest = sorted((key, bool(free)) for key, free in local_priced_models_rows())
+    assert manifest, "positive control: the manifest names at least one model"
+    assert result["rows_upserted"] > 0, "positive control: the fold wrote its rows"
+    after = await _priced_models(store)
+    assert after != before, "a fold with runs did not fill the table"
+    assert after == manifest

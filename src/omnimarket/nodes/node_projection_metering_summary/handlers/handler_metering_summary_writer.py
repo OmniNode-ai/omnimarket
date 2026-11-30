@@ -322,16 +322,21 @@ class MeteringSummaryProjectionWriter(BaseProjectionRunner):
     async def _project(
         self, request: ModelMeteringSummaryFoldRequest
     ) -> dict[str, Any]:
-        try:
-            await refresh_shared_priced_models(self.db_for("metering_summary"))
-        except Exception:
-            logger.error(
-                "fold %s/%s: refresh_shared_priced_models failed; "
-                "fold proceeds without the fill",
-                request.tenant_id,
-                request.baseline_model,
-                exc_info=True,
-            )
+        # OMN-26444 ruling (a): a fold that carries runs refills the shared
+        # priced models before folding them. A fold with no run reads none, so
+        # it sends no tenantless statement to the store. A failed fill is
+        # logged and the fold stores the same rows it would have stored.
+        if request.records:
+            try:
+                await refresh_shared_priced_models(self.db_for("metering_summary"))
+            except Exception:
+                logger.error(
+                    "fold %s/%s: refresh_shared_priced_models failed; "
+                    "fold proceeds without the fill",
+                    request.tenant_id,
+                    request.baseline_model,
+                    exc_info=True,
+                )
         result = await self._blocking(
             HandlerProjectionMeteringSummary().handle, request
         )
