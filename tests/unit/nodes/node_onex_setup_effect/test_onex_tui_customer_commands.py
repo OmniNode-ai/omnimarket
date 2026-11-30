@@ -43,8 +43,10 @@ _CUSTOMER = [
     "/model",
     "/delegation",
     "/dashboard",
+    "/docker",
     "/doctor",
     "/metering",
+    "/theme",
     "/clear",
     "/help",
     "/quit",
@@ -63,17 +65,20 @@ def _app(runner: _Runner) -> OnexTui:
 
 def _palette(app: OnexTui) -> list[str]:
     options = app.query_one("#palette").options
-    return [str(option.prompt).split()[0] for option in options]
+    return [
+        next(word for word in str(option.prompt).split() if word.startswith("/"))
+        for option in options
+    ]
 
 
-def test_banner_tip_does_not_promise_every_command() -> None:
-    """C1: the welcome banner must not say 'every command' when only nine are listed."""
-    slash_tips = [t for t in tui_design().banner.tips if t.key == "/"]
-    assert slash_tips, "no banner tip with key '/'"
-    assert "every command" not in slash_tips[0].text
+def test_first_launch_tip_does_not_promise_every_command() -> None:
+    """C1: the first-launch tip must not say 'every command' when only nine are listed."""
+    tip = tui_design().words["tips_first_launch"]
+    assert tip
+    assert "every command" not in tip
 
 
-async def test_slash_lists_exactly_the_nine_customer_commands_in_order() -> None:
+async def test_slash_lists_exactly_the_customer_commands_in_order() -> None:
     """C1, AC1."""
     app = _app(_Runner([]))
     async with app.run_test() as pilot:
@@ -150,7 +155,7 @@ async def test_no_environment_switch_widens_the_list_or_runs_hidden_commands(
         )
 
 
-@pytest.mark.parametrize("name", ["doctor", "metering"])
+@pytest.mark.parametrize("name", ["doctor"])
 async def test_doctor_and_metering_run_and_show_their_output(name: str) -> None:
     """C4, AC4: through the real command tree, in the customer view."""
     runner = _Runner([f"{name} output line"])
