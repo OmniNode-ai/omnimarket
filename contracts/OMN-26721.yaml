@@ -139,3 +139,12 @@ dod_evidence:
       - check_type: "command"
         check_value: "! grep -nE 'onex.(cmd|evt|intent).|h0[0-9]{2}|192.168|:9092' src/omnimarket/nodes/node_lane_work_orchestrator/handlers/*.py"
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26721-classifier-declared-local-invocation"
+    description: >-
+      The lane work event classifier contract declares local invocation (transport_type local, empty bus topics, no runtime profile), so the market node runtime dogfood audit reports zero failed nodes (a known bad contract with no topics and no local declaration is reported as non_command_or_missing_command_topic).
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_market_node_runtime_dogfood.py -q --no-cov -n 0 -p no:randomly -k classifies_all_entry_points"
+        cwd: "${OMNI_HOME}/omnimarket"

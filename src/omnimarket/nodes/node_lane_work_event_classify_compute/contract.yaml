@@ -58,8 +58,9 @@ handler_routing:
       handler:
         name: "HandlerLaneWorkEventClassify"
         module: "omnimarket.nodes.node_lane_work_event_classify_compute.handlers.handler_lane_work_event_classify"
-runtime_profiles:
-  - main
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
 runtime_dispatch:
   external_trigger: "The command python -m omnimarket.nodes.node_lane_work_event_classify_compute with one request on stdin, or direct invocation of the handler by the lane work orchestrator."
   on_demand:
@@ -71,12 +72,14 @@ overlay:
 
 descriptor:
   node_archetype: compute
+  runtime_profiles: []
   purity: impure  # reads the bound overlay file; writes nothing
   idempotent: true
   timeout_ms: 1000
 replay:
   deterministic: true
 metadata:
+  transport_type: local
   description: "Pure classifier of lane work results into named lane work events."
   author: "OmniNode Team"
   license: "MIT"
