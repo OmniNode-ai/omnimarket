@@ -22,7 +22,7 @@ acceptance:
     - '{answer}'
     environment:
       path: uv.lock
-      sha256: 0bcaf12ead7b39138f72631351a0456a9abbe65bd670e3591c6f02630040c31d
+      sha256: b638046485b9511f3034f71755a7f6ecd54ebd040c8cd5c6cb2b6f02751d5421
     expected_exit: 0
     target: src/omnibase_core/models/core/model_deployment_topology_database_migration_ledger.py
     patch:
