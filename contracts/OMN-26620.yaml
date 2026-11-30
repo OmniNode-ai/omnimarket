@@ -12,6 +12,10 @@ requirements:
 - id: req-omn26620-tui-refresh
   statement: "The onex TUI header, task cards, footer, themes, icons and status seeding are driven by tui_design.yaml with no new literal in code."
   acceptance:
+  # Branch scope: AC9, AC11, AC12 and AC14 were delivered on origin/dev by
+  # omnimarket#6826 (64732eb107f72abe7254181bda47cab9a309d4f6); AC13 was
+  # delivered by omnimarket#7178 (d87dbde7e74353670edfa92d78672dc608783429).
+  # They remain ticket criteria, but this branch does not claim or bind them.
   - id: AC2
     statement: 'AC2: the start screen header is at most four lines and the full tips show only on the first launch; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_header.py::test_header_no_taller_than_four_lines'
   - id: AC3
@@ -26,18 +30,8 @@ requirements:
     statement: 'AC7: the status bar shows the last known state at once while a slow reader runs; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_status_seeded.py::test_status_seeded_from_last_known'
   - id: AC8
     statement: 'AC8: no new colour, word or glyph is written in code, with a planted-word positive control; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_literal_scan.py::test_literal_scan_positive_control'
-  - id: AC9
-    statement: 'AC9: no customer message shows a raw error: each problem line says what is wrong and the next step in plain words; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_tabs_config.py::test_no_raw_error_on_screen_when_the_list_cannot_be_read'
   - id: AC10
     statement: 'AC10: the onex-dark theme is true black, built from named colour roles in tui_design.yaml, and a task card''s bar colour tells the cheap-model route from the Claude fallback; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_card_bar_by_route.py::test_card_bar_by_route'
-  - id: AC11
-    statement: 'AC11: a running task''s spinner frames and ASCII fallback come from tui_design.yaml, and the fallback is used when the terminal cannot draw the spinner; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_spinner_ascii_fallback.py::test_spinner_ascii_fallback'
-  - id: AC12
-    statement: 'AC12: the tabs match the approved mockups in layout and wording, the / list holds only the customer commands, and the word every command is gone; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_onex_tui_customer_commands.py::test_first_launch_tip_does_not_promise_every_command'
-  - id: AC13
-    statement: 'AC13: any code copied from an open-source project is MIT, Apache-2.0 or BSD licensed, keeps its licence header, and is listed with its source, licence and commit in THIRD_PARTY_NOTICES; Falsifier: a test fails when a copied file has no notice line, no licence header, or a licence other than these three'
-  - id: AC14
-    statement: 'AC14: the Config tab''s provider list is data, A-Z with the providers already set up first, and a search box narrows it as you type; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_provider_search.py::test_set_up_providers_come_first_then_a_to_z'
   - id: AC17
     statement: 'AC17: the model lists share the same columns and muted titles, and the end-to-end pass findings are fixed; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_uniform_model_columns.py::test_shared_facts_read_the_same_in_both_tabs'
 evidence_requirements:
