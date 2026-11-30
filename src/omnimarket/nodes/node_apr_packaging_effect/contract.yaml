@@ -41,6 +41,9 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: An operator invokes the packaging runtime modules from the release checkout.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_apr_packaging_effect.runtime_build_light --help
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: effect
   purity: impure
