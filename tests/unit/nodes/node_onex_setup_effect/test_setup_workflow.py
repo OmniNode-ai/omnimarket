@@ -99,8 +99,10 @@ def test_unimplemented_component_is_refused_before_state_or_machine_effects(
     )
     home = tmp_path / "onex"
     engine = HandlerSetupWorkflow(onex_home=home)
-    with pytest.raises(ValueError, match="docker"):
-        engine.handle(plan_at(tmp_path, components=("docker",)))
+    # "docker" has an adapter since OMN-26689 (the shipped local stack); "cloud"
+    # is still unavailable.
+    with pytest.raises(ValueError, match="cloud"):
+        engine.handle(plan_at(tmp_path, components=("cloud",)))
     assert not home.exists()
 
 

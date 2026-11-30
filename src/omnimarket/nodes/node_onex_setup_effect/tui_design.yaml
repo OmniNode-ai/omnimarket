@@ -402,7 +402,7 @@ dashboard:
 docker:
   title: Full self-hosted stack
   # {compose_file} and {topology_file} are the files shipped in this package.
-  start: [setup, --path, docker, --no-interactive, --compose-file, "{compose_file}", --topology-file, "{topology_file}"]
+  start: [setup, --path, docker, --no-interactive, --yes, --compose-file, "{compose_file}", --topology-file, "{topology_file}"]
   status: [stack, status, --json]
   stop: [stack, stop]
   service: "{name}  {state}"

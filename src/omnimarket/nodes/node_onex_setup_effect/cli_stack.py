@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-from pathlib import Path
 
 import click
 from omnibase_infra.nodes.node_setup_local_provision_effect.handlers.handler_local_provision import (
@@ -18,7 +17,9 @@ from omnibase_infra.nodes.node_setup_local_provision_effect.handlers.handler_loc
     run_compose,
 )
 
-COMPOSE_FILE = Path(__file__).parent / "stack" / "compose.yaml"
+from omnimarket.nodes.node_onex_setup_effect.stack_files import shipped_stack_files
+
+COMPOSE_FILE, _ = shipped_stack_files()
 
 _STARTING = {"created", "restarting", "starting"}
 _EXITED = {"exited", "dead", "removing"}

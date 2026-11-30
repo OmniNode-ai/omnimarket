@@ -37,6 +37,9 @@ from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_result im
     ModelModelTestResult,
 )
 from omnimarket.nodes.node_onex_setup_effect.handlers import handler_onex_setup
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_local_stack import (
+    HandlerSetupLocalStack,
+)
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_preflight import (
     HandlerSetupPreflight,
 )
@@ -55,6 +58,7 @@ from tests.helpers.setup_shell_environment import isolate_setup_shell
 _UNSET_ENV: dict[str, str | None] = {"OMNIBASE_PATH": None, "OMNI_HOME": None}
 # The model step has its own tests (tests/unit/nodes/node_onex_setup_effect); here it
 # is a stand-in that answers for whatever provider and model the walk was given.
+_NO_DOCKER = "The selected local-stack requires an already installed, running Docker with Compose."
 _MODEL_ARGS = ["--provider", "local", "--url", "http://127.0.0.1:9", "--model", "m"]
 
 
@@ -100,6 +104,19 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
         "observe",
         lambda _self, _plan: ModelSetupObservation(step="preflight", status="success"),
     )
+
+    # --path docker now runs the stack owner over the shipped compose file
+    # (OMN-26689); no test here may reach this machine's Docker, so the owner
+    # answers as if Docker were not installed.
+    def no_docker(
+        _self: HandlerSetupLocalStack, _plan: object
+    ) -> ModelSetupObservation:
+        return ModelSetupObservation(
+            step="local-stack", status="action_required", fix=_NO_DOCKER
+        )
+
+    for method in ("observe", "apply", "handle"):
+        monkeypatch.setattr(HandlerSetupLocalStack, method, no_docker)
     monkeypatch.setattr(
         "omnimarket.inference.local_byok_credential_adapter.default_evidence_db_path",
         lambda: fake_home / ".model-store" / "delegation.sqlite",
@@ -245,12 +262,12 @@ class TestSetupWalk:
         result = _run(
             ["--no-interactive", "--path", "docker"], OMNIBASE_PATH=str(workspace)
         )
-        # The legacy command only wrote Kafka settings. Until the actual Docker
-        # lifecycle is connected, a selected Docker setup must refuse before
-        # claiming completion or writing a partial native installation.
+        # OMN-26689: the docker path sets up delegation and the shipped local
+        # stack; with Docker missing the stack step names it and setup does not
+        # claim completion.
         assert result.exit_code != 0
-        assert not workspace.exists()
-        assert not (home / ".onex").exists()
+        assert _NO_DOCKER in result.output
+        assert "Setup complete." not in result.output
 
     def test_cloud_path_is_refused_with_the_choices(
         self, home: Path, tmp_path: Path

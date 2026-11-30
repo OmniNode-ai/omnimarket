@@ -25,7 +25,9 @@ plugins:
   - id: local-stack
     api_version: 1
     version: 1.0.0
-    components: [local-stack]
+    # docker is the marker `onex setup --path docker` selects; that path runs
+    # this same step with the stack shipped in the package (OMN-26689).
+    components: [local-stack, docker]
     requires: [client]
     steps:
       - name: local-stack

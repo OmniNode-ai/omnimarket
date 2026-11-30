@@ -62,6 +62,7 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_setup_plan import (
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
     setup_provider_traits,
 )
+from omnimarket.nodes.node_onex_setup_effect.stack_files import shipped_stack_files
 
 discover_models = HandlerEndpointCatalog().discover
 probe_models = HandlerModelProbe().probe
@@ -514,6 +515,10 @@ def setup_command(
     # A configure re-run with no --provider adds to the saved providers (OMN-23825).
     added_to: ModelSetupPlan | None = None
     if plan_file is None:
+        if install_path == "docker" and compose_file is None and topology_file is None:
+            # The docker path sets up the stack shipped in this package as well
+            # as delegation; no file is typed (OMN-26689).
+            compose_file, topology_file = shipped_stack_files()
         if compose_file is not None or topology_file is not None:
             if compose_file is None or topology_file is None:
                 raise click.ClickException(

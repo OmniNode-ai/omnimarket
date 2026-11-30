@@ -109,6 +109,7 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
 from omnimarket.nodes.node_onex_setup_effect.plain_messages import (
     plain_message,
 )
+from omnimarket.nodes.node_onex_setup_effect.stack_files import shipped_stack_files
 
 if TYPE_CHECKING:
     from omnimarket.handlers.model_catalog import ModelsDevIndex
@@ -5550,12 +5551,9 @@ class OnexTui(App[int]):
     async def docker_start(self) -> Text:
         """Start the full stack; a failure shows one plain cause, never raw output."""
         words = tui_design().docker
-        stack = Path(__file__).parent / "stack"
+        compose_file, topology_file = shipped_stack_files()
         argv = tuple(
-            part.format(
-                compose_file=stack / "compose.yaml",
-                topology_file=stack / "topology.yaml",
-            )
+            part.format(compose_file=compose_file, topology_file=topology_file)
             for part in words.start
         )
         code, out, err = await self._runner.capture(argv)

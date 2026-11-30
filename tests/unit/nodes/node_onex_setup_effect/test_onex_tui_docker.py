@@ -101,6 +101,7 @@ async def test_start_runs_setup_with_the_shipped_files_and_none_typed() -> None:
         "--path",
         "docker",
         "--no-interactive",
+        "--yes",
         "--compose-file",
         str(_STACK / "compose.yaml"),
         "--topology-file",
@@ -180,3 +181,86 @@ async def test_tab_shows_each_services_state_and_refreshes_after_start_and_stop(
             await pilot.pause()
         assert ("stack", "stop") in runner.calls
         assert sum(1 for call in runner.calls if call[:2] == status) > after_start
+
+
+def test_docker_path_sets_up_the_shipped_local_stack_with_no_files_typed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Decision 2 (2026-11-29): --path docker sets up delegation as today plus
+    the local stack from the shipped compose and topology files, which setup
+    resolves from the installed package when none are given."""
+    from importlib.resources import files
+
+    from click.testing import CliRunner
+
+    from omnimarket.nodes.node_onex_setup_effect import cli as setup_cli
+    from omnimarket.nodes.node_onex_setup_effect.handlers import (
+        handler_setup_local_stack,
+    )
+    from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_local_stack import (
+        HandlerSetupLocalStack,
+    )
+    from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_plugins import (
+        HandlerSetupPlugins,
+    )
+    from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_workflow import (
+        HandlerSetupWorkflow,
+    )
+    from omnimarket.nodes.node_onex_setup_effect.models.model_setup_journal import (
+        ModelSetupJournal,
+    )
+    from omnimarket.nodes.node_onex_setup_effect.models.model_setup_observation import (
+        ModelSetupObservation,
+    )
+    from omnimarket.nodes.node_onex_setup_effect.models.model_setup_plan import (
+        ModelSetupPlan,
+    )
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("OMNIBASE_PATH", raising=False)
+    monkeypatch.delenv("OMNI_HOME", raising=False)
+    seen: list[ModelSetupPlan] = []
+
+    def capture(_self: HandlerSetupWorkflow, plan: ModelSetupPlan) -> ModelSetupJournal:
+        seen.append(plan)
+        return ModelSetupJournal(
+            workspace=plan.workspace,
+            install_path="docker",
+            desired_digest="fixture",
+            observations=(ModelSetupObservation(step="local-stack", status="success"),),
+        )
+
+    monkeypatch.setattr(HandlerSetupWorkflow, "handle", capture)
+    result = CliRunner().invoke(
+        setup_cli.setup_command,
+        [
+            "--path",
+            "docker",
+            "--no-interactive",
+            "--yes",
+            "--workspace",
+            str(tmp_path / "ws"),
+        ],
+    )
+    assert "Setup adapters are" not in result.output
+    assert "Supply explicit compose and topology files" not in result.output
+    assert result.exit_code == 0, result.output
+    plan = seen[0]
+    assert {"delegation", "docker", "local-stack"} <= set(plan.components)
+    shipped = files("omnimarket.nodes.node_onex_setup_effect") / "stack"
+    assert plan.local_stack is not None
+    assert plan.local_stack.compose_file == Path(str(shipped / "compose.yaml"))
+    assert plan.local_stack.topology_file == Path(str(shipped / "topology.yaml"))
+    resolved = [
+        p.id for p in HandlerSetupPlugins(onex_home=home).resolve(plan.components)
+    ]
+    assert "local-stack" in resolved
+    # The stack owner reads the shipped files instead of refusing for them; it
+    # stops next at Docker, which this test removes.
+    monkeypatch.setattr(handler_setup_local_stack.shutil, "which", lambda _n: None)
+    observed = HandlerSetupLocalStack(onex_home=home / ".onex").observe(plan)
+    assert observed.fix is not None
+    assert "Supply readable compose and topology files" not in observed.fix
+    assert "Docker" in observed.fix
