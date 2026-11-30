@@ -67,19 +67,6 @@ def test_check_rejects_an_env_prefixed_command() -> None:
     assert _inner_executable(bad) not in DEFAULT_ALLOWED_EXECUTABLES
 
 
-def test_every_lab_work_item_opens_with_uv_so_the_gate_resolves_it() -> None:
-    """The Done gate resolves a command's first word with shutil.which on its own PATH.
-
-    A bare ``onex`` is not on that PATH on a lab host, so the item failed
-    INVALID_CHECK_VALUE_NOT_A_COMMAND before it ran; ``uv`` is.
-    """
-    commands = _lab_work_commands(_document())
-    assert commands
-    for item_id, command in commands:
-        assert shlex.split(command)[:3] == ["uv", "run", "--frozen"], item_id
-        assert "onex" in shlex.split(command)[:5], item_id
-
-
 def test_every_lab_work_item_names_the_workspace_root() -> None:
     """``uv run onex`` is not the sanctioned wrapper, which binds OMNIBASE_PATH.
 

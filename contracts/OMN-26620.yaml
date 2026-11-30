@@ -34,6 +34,8 @@ requirements:
     statement: 'AC11: a running task''s spinner frames and ASCII fallback come from tui_design.yaml, and the fallback is used when the terminal cannot draw the spinner; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_spinner_ascii_fallback.py::test_spinner_ascii_fallback'
   - id: AC12
     statement: 'AC12: the tabs match the approved mockups in layout and wording, the / list holds only the customer commands, and the word every command is gone; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_onex_tui_customer_commands.py::test_first_launch_tip_does_not_promise_every_command'
+  - id: AC13
+    statement: 'AC13: any code copied from an open-source project is MIT, Apache-2.0 or BSD licensed, keeps its licence header, and is listed with its source, licence and commit in THIRD_PARTY_NOTICES; Falsifier: a test fails when a copied file has no notice line, no licence header, or a licence other than these three'
   - id: AC14
     statement: 'AC14: the Config tab''s provider list is data, A-Z with the providers already set up first, and a search box narrows it as you type; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_provider_search.py::test_set_up_providers_come_first_then_a_to_z'
   - id: AC17
@@ -178,6 +180,16 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_tabs_config.py tests/unit/nodes/node_onex_setup_effect/test_tabs_dashboard.py tests/unit/nodes/node_onex_setup_effect/test_tabs_model.py tests/unit/nodes/node_onex_setup_effect/test_tabs_delegation.py tests/unit/nodes/node_onex_setup_effect/test_onex_tui_customer_commands.py::test_slash_lists_exactly_the_customer_commands_in_order tests/unit/nodes/node_onex_setup_effect/test_onex_tui_customer_commands.py::test_first_launch_tip_does_not_promise_every_command -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+
+- id: dod-omn26620-ac13
+  description: 'AC13: copied open-source code is MIT, Apache-2.0 or BSD, keeps its licence header, and is listed in THIRD_PARTY_NOTICES; the check passes on the real tree and is proved by a marker and entry planted in a fixture tree, failing once the entry is removed. The real THIRD_PARTY_NOTICES design reference names the spinner frames and fallback tui_design.yaml ships, and each project it names is MIT, Apache-2.0 or BSD.'
+  source: manual
+  binds_ac:
+  - AC13
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_third_party_notices.py::test_third_party_notices tests/unit/nodes/node_onex_setup_effect/test_third_party_notices.py::test_a_planted_marker_with_its_entry_passes tests/unit/nodes/node_onex_setup_effect/test_third_party_notices.py::test_a_planted_marker_without_its_entry_fails tests/unit/nodes/node_onex_setup_effect/test_third_party_notices.py::test_the_design_reference_names_the_spinner_that_ships -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 
 - id: dod-omn26620-ac14
