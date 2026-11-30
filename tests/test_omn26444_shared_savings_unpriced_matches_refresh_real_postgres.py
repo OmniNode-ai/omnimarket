@@ -122,10 +122,10 @@ CASES: dict[str, tuple[uuid.UUID, list[dict]]] = {
         uuid.uuid4(),
         [
             {
-                "model": UNLISTED,
+                "model": PRICED,
                 "model_name": "",
-                "delegated_to": UNLISTED,
-                "cost": None,
+                "delegated_to": PRICED,
+                "cost": Decimal("0.02"),
             }
         ],
     ),
