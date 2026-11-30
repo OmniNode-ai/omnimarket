@@ -22,7 +22,7 @@ acceptance:
     - '{answer}'
     environment:
       path: uv.lock
-      sha256: 7db64b12a7cd9a44c9af4ebfe7f0f88bb20947fff005c0695efb6ce0de294e6f
+      sha256: 63150dffebdde1877d1945cd929fa3f1be412e5ae01cc32f39c764c91bab094e
     expected_exit: 0
     target: src/omnibase_core/models/nodes/sprint_roll/model_sprint_roll_plan.py
     patch:
