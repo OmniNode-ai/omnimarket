@@ -998,6 +998,28 @@ def test_omnidash_host_contract_local_names_the_store_ref_never_a_value(
     assert written["data_source"]["url"] == host.projection_api_url
 
 
+def test_omnidash_serve_contract_local_reads_projection_same_origin_when_bridge_is_declared(
+    tmp_path: Path,
+) -> None:
+    # The browser cannot read the projection API cross-origin (no CORS headers), so a serve row that declares the
+    # server's upstream (OMNIDASH_BRIDGE_URL) bakes an empty, same-origin browser URL into the build.
+    host = serve_row(
+        tmp_path,
+        env={"OMNIDASH_BRIDGE_URL": "http://projection.example:8085/projection-api"},
+    )
+    written = yaml.safe_load(contract_local_text(host))
+    assert written["data_source"]["url"] == ""
+    assert written["data_source"]["projection_tenant_id"] == host.projection_tenant_id
+
+
+def test_omnidash_serve_contract_local_keeps_the_url_without_a_declared_bridge(
+    tmp_path: Path,
+) -> None:
+    host = serve_row(tmp_path)
+    written = yaml.safe_load(contract_local_text(host))
+    assert written["data_source"]["url"] == host.projection_api_url
+
+
 def test_omnidash_host_contract_local_has_no_auth_block_without_a_ref(
     tmp_path: Path,
 ) -> None:

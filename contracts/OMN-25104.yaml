@@ -138,3 +138,12 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest -q tests/test_omnidash_host_effect.py --no-cov -k 'store_path or declared_env'
         cwd: .
+  - id: dod-omn25104-serve-reads-projection-same-origin
+    description: AC3 shows the Done figure in the signed-in dev dashboard, whose browser reads the projection through the dashboard's own same-origin routes, because the projection API sends no CORS headers and the browser blocks an absolute URL baked into the page. A serve row that declares the server's upstream (OMNIDASH_BRIDGE_URL) writes an empty data-source URL to the build's contract; a serve row without it keeps the declared URL. The same-origin case fails on the merge base, where every row writes the absolute URL.
+    source: manual
+    binds_ac:
+      - AC3
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest -q tests/test_omnidash_host_effect.py --no-cov -k 'same_origin or keeps_the_url_without_a_declared_bridge'
+        cwd: .

@@ -83,10 +83,18 @@ def service_env(host: ModelOmnidashHostRow) -> dict[str, str]:
 
 
 def contract_local_text(host: ModelOmnidashHostRow) -> str:
-    """The build's contract.local.yaml: the projection target and, when declared, the secret reference."""
+    """The build's contract.local.yaml: the projection target (same-origin for a serve row with a declared bridge) and, when declared, the secret reference."""
+    # A serve row that declares the server's own upstream (OMNIDASH_BRIDGE_URL) has the browser read the projection
+    # through the dashboard's same-origin routes: an empty URL means same-origin, and the projection API sends no
+    # CORS headers, so the absolute URL baked into the page is blocked in the browser.
+    browser_url = (
+        ""
+        if host.mode == "serve" and "OMNIDASH_BRIDGE_URL" in host.env
+        else host.projection_api_url
+    )
     contract: dict[str, dict[str, str]] = {
         "data_source": {
-            "url": host.projection_api_url,
+            "url": browser_url,
             "projection_tenant_id": host.projection_tenant_id,
         }
     }
