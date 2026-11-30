@@ -498,3 +498,16 @@ def test_ac7_observation_of_another_head_after_the_answer_ends_in_proving() -> N
     )
     assert stale.outcome == "refused"
     assert e.name == "confirming_handoff"
+
+
+def test_ac8_contract_names_the_model_it_implements() -> None:
+    """AC8: the contract cites formal/lane_work_loop (the PR body carries the digest).
+
+    The pull request body is read by the receipt check; what a test can bind is the
+    contract's own citation of the model, in its header and in its machine description.
+    """
+    text = CONTRACT.read_text()
+    assert text.count("formal/lane_work_loop") >= 2, (
+        "the contract must name formal/lane_work_loop in its header and in the "
+        "state_machine description"
+    )

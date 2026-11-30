@@ -58,6 +58,7 @@ from omnimarket.models.model_criteria_pins import (
     ModelCriteriaPins,
     ModelCriterionClaim,
     ModelCriterionPin,
+    bare_criterion_digest,
 )
 from omnimarket.nodes.node_dod_verify.models.model_dod_verify_state import (
     EnumEvidenceCheckStatus,
@@ -164,7 +165,7 @@ def extract_criteria_pins(
             label = canonical_ac_label(record["label"])
             note(label)
             claim(item_id, record["label"])
-            pinned = str(record.get("criterion_hash") or "").strip()
+            pinned = bare_criterion_digest(record.get("criterion_hash"))
             if (
                 not label
                 or not pinned
