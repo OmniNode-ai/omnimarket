@@ -191,11 +191,23 @@ def consent_archive_roots() -> dict[str, str]:
     return {path: ", ".join(names) for path, names in labels.items()}
 
 
+def _outside_lane_run_roots(
+    row: ModelHostRetention, age: ModelAgeClass, lane_run_roots_only: bool
+) -> bool:
+    """True when the pass is restricted to lane run roots and this lane_results class is not on one."""
+    return (
+        lane_run_roots_only
+        and age.kind == "lane_results"
+        and age.root not in row.lane_run_roots
+    )
+
+
 def validate_declarations(
     row: ModelHostRetention,
     bounds: ModelRetentionBounds,
     consent_roots: Mapping[str, str] | None = None,
     classes: Collection[str] = (),
+    lane_run_roots_only: bool = False,
 ) -> list[str]:
     """Every refusal text for a host row (empty when valid).
 
@@ -205,6 +217,7 @@ def validate_declarations(
     ``classes`` is the classes the pass is asked to run (empty: every class). A declaration is checked for each
     class that runs and for no other: a pass that only trims the uv cache never touches the runner roots, and a
     declaration it never reads cannot make a removal unsafe. Every check of a class that runs applies in full.
+    ``lane_run_roots_only`` leaves out the lane_results classes that are not on a declared lane run root.
     """
 
     def runs(kind: str) -> bool:
@@ -215,7 +228,7 @@ def validate_declarations(
         classes,
     )
     for age in row.age_classes:
-        if not runs(age.kind):
+        if not runs(age.kind) or _outside_lane_run_roots(row, age, lane_run_roots_only):
             continue
         try:
             _check_declared_path(
@@ -753,7 +766,12 @@ class HandlerHostRetention:
         try:
             bounds = load_bounds()
             row = host_row(load_overlay(request.overlay_file), request.host_name)
-            refusals = validate_declarations(row, bounds, classes=request.classes)
+            refusals = validate_declarations(
+                row,
+                bounds,
+                classes=request.classes,
+                lane_run_roots_only=request.lane_run_roots_only,
+            )
         except (RefusalError, ValidationError, NodeOverlayError) as exc:
             return self._refused(request, str(exc)[:300])
         if refusals:
@@ -768,7 +786,12 @@ class HandlerHostRetention:
         before = _disk_readings(_declared_paths(row), ports)
         now = self.now()
         unreadable = 0
-        age_classes = [age for age in row.age_classes if runs(age.kind)]
+        age_classes = [
+            age
+            for age in row.age_classes
+            if runs(age.kind)
+            and not _outside_lane_run_roots(row, age, request.lane_run_roots_only)
+        ]
         # The uv cache cap pass guards its evictions with the same process references the age
         # classes read, so it is read once for both (and not at all when neither needs it).
         wants_uv_cap = runs("uv_cache") and any(

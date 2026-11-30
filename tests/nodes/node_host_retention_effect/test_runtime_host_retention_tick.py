@@ -60,19 +60,39 @@ def test_probe_answers_before_anything_loads(
     assert _line(capsys) == {"status": "probe_ok"}
 
 
-def test_host_comes_from_the_environment_and_only_the_uv_cache_class_runs(
+def test_host_comes_from_the_environment_and_the_default_classes_run(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("ONEX_HOST_NAME", "h-test")
     handler = FakeHandler(_ok())
     assert main([], handler=_as_handler(handler)) == 0
-    assert [(r.host_name, r.classes, r.dry_run) for r in handler.requests] == [
-        ("h-test", ("uv_cache",), False)
+    assert [
+        (r.host_name, r.classes, r.dry_run, r.lane_run_roots_only)
+        for r in handler.requests
+    ] == [
+        (
+            "h-test",
+            ("uv_cache", "pre_commit_store", "lane_results"),
+            False,
+            True,
+        )
     ]
     line = _line(capsys)
     assert line["status"] == "ok"
     assert line["host"] == "h-test"
-    assert line["classes"] == ["uv_cache"]
+    assert line["classes"] == ["uv_cache", "pre_commit_store", "lane_results"]
+
+
+def test_an_explicit_class_runs_alone_and_without_the_lane_run_roots_restriction(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("ONEX_HOST_NAME", "h-test")
+    handler = FakeHandler(_ok())
+    assert main(["--class", "lane_results"], handler=_as_handler(handler)) == 0
+    assert [(r.classes, r.lane_run_roots_only) for r in handler.requests] == [
+        (("lane_results",), False)
+    ]
+    capsys.readouterr()
 
 
 def test_the_host_option_wins_and_dry_run_reaches_the_request(

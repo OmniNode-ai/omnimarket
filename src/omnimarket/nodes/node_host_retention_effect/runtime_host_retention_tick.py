@@ -33,6 +33,10 @@ from omnimarket.nodes.node_host_retention_effect.models.model_host_retention imp
 EXIT_REFUSED = 2
 EXIT_INDETERMINATE = 3
 
+# The unit takes no arguments, so this is its pass: the uv cache, the pre-commit store and the ended lanes' run folders
+# (the lane_results classes on a declared lane run root). Naming a class with --class runs that class alone, whole.
+_DEFAULT_CLASSES = ("uv_cache", "pre_commit_store", "lane_results")
+
 _CLASS_CHOICES = (
     "lane_scratch",
     "lane_results",
@@ -70,6 +74,7 @@ def run_once(
     host_name: str,
     dry_run: bool,
     classes: tuple[str, ...],
+    lane_run_roots_only: bool = False,
     handler: HandlerHostRetention | None = None,
 ) -> tuple[int, dict[str, object]]:
     """Run one retention pass and return the exit code and the line to print."""
@@ -79,6 +84,7 @@ def run_once(
             host_name=host_name,
             dry_run=dry_run,
             classes=classes,
+            lane_run_roots_only=lane_run_roots_only,
         )
     )
     errors = [str(error) for error in result.errors]
@@ -118,12 +124,14 @@ def main(argv: list[str], handler: HandlerHostRetention | None = None) -> int:
         write_tick_heartbeat(args.state_dir, code=EXIT_INDETERMINATE, line=line)
         sys.stdout.write(json.dumps(line, sort_keys=True) + "\n")
         return EXIT_INDETERMINATE
-    classes = tuple(args.classes) if args.classes else ("uv_cache",)
+    classes = tuple(args.classes) if args.classes else _DEFAULT_CLASSES
+    lane_run_roots_only = not args.classes
     try:
         code, line = run_once(
             host_name=host,
             dry_run=args.dry_run,
             classes=classes,
+            lane_run_roots_only=lane_run_roots_only,
             handler=handler,
         )
     except (

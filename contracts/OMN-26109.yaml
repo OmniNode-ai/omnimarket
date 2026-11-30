@@ -1,7 +1,7 @@
 schema_version: 1.0.0
 ticket_id: OMN-26109
 title: node_host_retention_effect has a unit in the declared installer registry and runs successfully on h051, h053, h201, h202, h101 and h105
-summary: 'The h051 and h053 retention units (onex-host-retention-uv-cache.service) exited 2 on every run: they were installed from a lane worktree that no longer exists, so uv failed with a project directory that does not exist, and the installer registry on dev declared no unit for the tick, whose module (runtime_host_retention_tick) was also absent from dev. The installer registry now declares the host retention tick for the Linux hosts as host-retention-uv-cache-systemd and for the Mac hosts as host-retention-uv-cache-launchd, both running only the uv cache class for the host named by the ledger host name input, and the node contract names the unit as its host_unit. The installer already refuses a project under omni_worktrees (OMN-26549), so an install runs the canonical clone or a clean non-worktree checkout.'
+summary: 'The h051 and h053 retention units (onex-host-retention-uv-cache.service) exited 2 on every run: they were installed from a lane worktree that no longer exists, so uv failed with a project directory that does not exist, and the installer registry on dev declared no unit for the tick, whose module (runtime_host_retention_tick) was also absent from dev. The installer registry now declares the host retention tick for the Linux hosts as host-retention-uv-cache-systemd and for the Mac hosts as host-retention-uv-cache-launchd, both running the uv cache, pre-commit store and ended-lane run folder classes for the host named by the ledger host name input, and the node contract names the unit as its host_unit. The installer already refuses a project under omni_worktrees (OMN-26549), so an install runs the canonical clone or a clean non-worktree checkout.'
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -82,6 +82,16 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_unit.py tests/nodes/node_host_installer_registry_units/test_project_never_a_worktree.py tests/nodes/node_host_installer_registry_units/test_project_never_a_linked_worktree.py -q -p no:randomly --no-cov
+    cwd: .
+- id: dod-omn26109-lane-run-roots
+  description: 'the unit pass covers the uv cache, the pre-commit store and the ended lanes run folders: a pass restricted to lane run roots removes the lane_results class on a declared lane run root and leaves the other lane_results classes untouched, and the tick default requests that pass.'
+  source: manual
+  binds_ac:
+  - AC1
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_lane_run_roots_only.py tests/nodes/node_host_retention_effect/test_runtime_host_retention_tick.py -q -p no:randomly --no-cov
     cwd: .
 - id: dod-omn26109-integration-proof
   description: the tick and both unit tests run on a lab host at the pushed head; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check

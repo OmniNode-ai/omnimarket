@@ -1949,8 +1949,8 @@ units:
     state_directory: .onex_state/lab-disk-hygiene
   # The uv cache class of the host retention node (node_host_retention_effect) on a Linux pool host: the node is host-local
   # (its contract forbids a shared runtime from subscribing to its command topic), so a host unit is its runner. Six hours,
-  # the cadence of the lab disk hygiene unit; only the uv cache class runs, the node's other classes stay unscheduled until
-  # their own change. The host's name comes from the ledger host name input; the retention overlay (the host's row, its cap)
+  # the cadence of the lab disk hygiene unit; the pass is the uv cache, the pre-commit store and the ended lanes' run folders
+  # (the lane_results classes on a declared lane run root); the runner work and lane scratch classes stay unscheduled. The host's name comes from the ledger host name input; the retention overlay (the host's row, its cap)
   # is found under the overlay roots.
   host-retention-uv-cache-systemd:
     platform: systemd
@@ -1988,7 +1988,8 @@ units:
   # The same tick on a Mac host (h101, h105), as a launchd agent. The retention overlay declares no cadence for either Mac
   # row, so the default is once a day (86400 s), which is less often than the six hours of the Linux unit. The pass runs
   # `uv cache size`, which walks every file of a cache that held 245 GB on h101, so the run limit is the Linux unit's 3600 s;
-  # the agent does not run at load, so an install never starts a cache walk on its own. Only the uv cache class runs.
+  # the agent does not run at load, so an install never starts a cache walk on its own. The pass is the uv cache, the pre-commit
+  # store and the ended lanes' run folders, as on the Linux unit.
   host-retention-uv-cache-launchd:
     platform: launchd
     kind: registry_module_tick

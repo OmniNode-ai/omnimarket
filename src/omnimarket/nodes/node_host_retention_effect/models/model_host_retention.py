@@ -410,7 +410,9 @@ class ModelHostRetentionRequest(_Frozen):
 
     ``overlay_file`` pins the overlay document; when empty the node reads the environment
     variable and then the default overlay path. ``dry_run`` reads and reports and removes
-    nothing. ``classes`` restricts which classes run; empty runs all.
+    nothing. ``classes`` restricts which classes run; empty runs all. ``lane_run_roots_only`` keeps, among the
+    lane_results classes, only those whose root is one of the row's declared lane run roots (the ended lanes' run
+    folders); every other class kind is unaffected.
     """
 
     host_name: NonEmptyStr
@@ -426,6 +428,7 @@ class ModelHostRetentionRequest(_Frozen):
         ],
         ...,
     ] = ()
+    lane_run_roots_only: bool = False
 
 
 class ModelRetentionItem(_Frozen):

@@ -439,6 +439,7 @@ def run(
     refs: Any = None,
     dry_run: bool = False,
     classes: tuple[Any, ...] = (),
+    lane_run_roots_only: bool = False,
     uid: int = UID,
 ) -> ModelHostRetentionResult:
     references = ProcessReferences() if refs is None else refs
@@ -454,5 +455,6 @@ def run(
             overlay_file=overlay_file(tmp_path, **host_fields),
             dry_run=dry_run,
             classes=classes,
+            lane_run_roots_only=lane_run_roots_only,
         )
     )
