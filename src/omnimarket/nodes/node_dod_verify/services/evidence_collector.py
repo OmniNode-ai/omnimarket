@@ -219,6 +219,14 @@ _LOCAL_PR_BINDING_FIELDS = frozenset({"pr", "repo", "pr_number"})
 _LOCAL_DOD_ITEM_FIELDS = _CANONICAL_DOD_ITEM_FIELDS | _LOCAL_PR_BINDING_FIELDS
 
 
+def _dirty_detail(porcelain: str) -> str:
+    """Count the modified tracked paths and name the first few of them."""
+    lines = porcelain.splitlines()
+    names = ", ".join(line.strip().split(None, 1)[-1] for line in lines[:5])
+    more = f" (+{len(lines) - 5} more)" if len(lines) > 5 else ""
+    return f"{len(lines)} tracked path(s) modified: {names}{more}"
+
+
 def _draft_binding_labels(
     item: dict[str, object], claimed: tuple[str, ...]
 ) -> tuple[str, ...]:
@@ -6041,7 +6049,7 @@ class EvidenceCollector:
                 comparison_sha=comparison_sha,
                 comparison_pinned=comparison_pinned,
                 behind_count=behind,
-                detail=f"{len(porcelain.splitlines())} tracked path(s) modified",
+                detail=_dirty_detail(porcelain),
             )
 
         return ModelProductCloneResolution(
