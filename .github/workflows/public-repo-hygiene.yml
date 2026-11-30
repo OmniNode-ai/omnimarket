@@ -46,7 +46,7 @@ concurrency:
 
 jobs:
   public-repo-hygiene:
-    uses: OmniNode-ai/omniclaude/.github/workflows/public-repo-hygiene-reusable.yml@dev-20261129234644-0975794c7a90
+    uses: OmniNode-ai/omniclaude/.github/workflows/public-repo-hygiene-reusable.yml@dev-20261023162355-3e657bae8f91
     with:
       mode: report
     secrets: inherit
