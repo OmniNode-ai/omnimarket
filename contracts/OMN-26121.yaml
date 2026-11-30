@@ -124,9 +124,11 @@ dod_evidence:
     check_value: uv run pytest tests/ci/test_omn26121_bus_lane_contract.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26121-lab-work-omnibase-path
-  description: 'The two lab-work run checks of this contract name their workspace root with --omnibase-path "$PWD", so the bus lane declaration is found whatever environment the Done gate runs them in; the test reads the contract itself, so the merge-base control sees the head contract and cannot fail it; the item is unbound and its test must pass at the head.'
+  description: 'The two lab-work run checks of this contract name their workspace root with --omnibase-path "$PWD", so the bus lane declaration is found whatever environment the Done gate runs them in; the test reads the contract as the checked-out commit holds it, so it fails at origin/dev (the committed contract lacks the flag) and passes at the head.'
   source: manual
+  binds_ac:
+  - AC3
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/ci/test_omn26121_bus_lane_contract.py -q -n 0 --no-cov -p no:cacheprovider -k test_every_lab_work_check_names_its_workspace_root
+    check_value: uv run pytest tests/ci/test_omn26121_bus_lane_contract.py -q -n 0 --no-cov -p no:cacheprovider -k test_committed_contract_names_its_workspace_root
     cwd: .

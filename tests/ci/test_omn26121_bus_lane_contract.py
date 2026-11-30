@@ -2,11 +2,29 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
 from pathlib import Path
 
 import yaml
+from omnibase_core.validators.no_unguarded_git_subprocess import (
+    scrub_git_location_env,
+)
 
-CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "OMN-26121.yaml"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+CONTRACT = REPO_ROOT / "contracts" / "OMN-26121.yaml"
+
+
+def _committed_contract() -> dict:
+    """The contract as the checked-out commit holds it, not the working tree's."""
+    shown = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "show", "HEAD:contracts/OMN-26121.yaml"],
+        capture_output=True,
+        text=True,
+        check=True,
+        env=scrub_git_location_env(os.environ),
+    )
+    return yaml.safe_load(shown.stdout)
 
 
 def _lab_work_values(contract: dict) -> list[str]:
@@ -68,3 +86,10 @@ def test_a_lab_work_check_without_a_workspace_root_is_refused() -> None:
     values = _lab_work_values(planted)
     assert values
     assert not all('--omnibase-path "$PWD"' in v for v in values)
+
+
+def test_committed_contract_names_its_workspace_root() -> None:
+    values = _lab_work_values(_committed_contract())
+    assert values, "committed contract holds no lab-work check"
+    for value in values:
+        assert '--omnibase-path "$PWD"' in value, value
