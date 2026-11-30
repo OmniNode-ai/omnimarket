@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import importlib
 import shutil
 from pathlib import Path
 
@@ -13,11 +14,15 @@ from scripts.ci.check_node_metadata_dependencies import (
 )
 
 _NODE = "node_mcp_server_effect"
-_NODES_DIR = Path(__file__).resolve().parents[3] / "src" / "omnimarket" / "nodes"
 
 
 def test_mcp_server_metadata_declares_import_dependencies(tmp_path: Path) -> None:
-    node_dir = _NODES_DIR / _NODE
+    # The node directory comes from the imported package, never from this file's
+    # own location: the merge-base control runs this file against the base tree,
+    # where the package is absent and the import must fail.
+    package = importlib.import_module(f"omnimarket.nodes.{_NODE}")
+    assert package.__file__ is not None
+    node_dir = Path(package.__file__).resolve().parent
     assert (node_dir / "metadata.yaml").is_file(), f"{_NODE} has no metadata.yaml"
     only_node = tmp_path / "nodes"
     shutil.copytree(
