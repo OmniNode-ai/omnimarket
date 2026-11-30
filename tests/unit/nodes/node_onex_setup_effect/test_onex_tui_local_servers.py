@@ -191,10 +191,13 @@ async def test_the_status_bar_says_auto_and_how_many_models_when_none_is_first()
 
 
 async def test_the_status_bar_says_reading_until_the_setup_is_read() -> None:
-    """S1: before the first read, nothing about a model is claimed."""
+    """S1: before the first read, only the saved state shows (OMN-26620 AC7)."""
     import asyncio
 
     from omnimarket.nodes.node_onex_setup_effect.cli_tui import ModelTuiStatus
+    from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
+        tui_design,
+    )
 
     gate = asyncio.Event()
 
@@ -202,11 +205,22 @@ async def test_the_status_bar_says_reading_until_the_setup_is_read() -> None:
         await gate.wait()
         return ModelTuiStatus(models=0)
 
+    from omnimarket.nodes.node_onex_setup_effect.cli_tui import StatusStore
+
+    design = tui_design()
+    StatusStore.save(ModelTuiStatus(model="Saved-Model", delegation="off"))
+    saved = {"model": "Saved-Model"}
     app = OnexTui(root=_root, runner=_Runner([]), load_status=slow)
     async with app.run_test() as pilot:
         await pilot.pause()
         status = str(app.query_one("#status").render())
-        assert "reading your setup" in status
+        # AC7: the saved state seeds the bar at once, never "reading your setup…".
+        assert design.words["status_reading"] not in status
+        assert str(saved.get("model")) in status
+        assert (
+            design.words["delegation_off"] in status
+            or design.words["delegation_hook"] in status
+        )
         assert "not set" not in status
         gate.set()
         await pilot.pause()
@@ -240,10 +254,10 @@ async def test_config_shows_what_is_set_up_and_offers_the_users_own_server() -> 
     async with app.run_test(size=(170, 46)) as pilot:
         await _open(pilot, "/config")
         assert isinstance(app.screen, SetupScreen)
+        # OMN-26620: the Selected line holds what is ticked this visit; the
+        # models already set up are the Model tab's.
         basket = str(app.screen.query_one("#basket", Static).render())
-        assert "none yet" not in basket
-        assert f"{_MODEL} on vllm.test:8000" in basket
-        assert f"{_MODEL} on llama.test:8000" in basket
+        assert basket == "Selected  none yet"
         app.screen.query_one("#provider").value = "local"
         await pilot.pause()
         assert app.screen.query_one("#url", Input).value == _VLLM
@@ -335,10 +349,12 @@ async def test_config_lists_providers_in_yaml_order_and_fills_no_url() -> None:
         await _open(pilot, "/config")
         assert isinstance(app.screen, SetupScreen)
         picker = setup_provider_traits().picker
+        # Nothing is set up, so the list is A-Z (operator 2026-11-26).
+        a_to_z = sorted(picker, key=lambda e: e.label.casefold())
         select = app.screen.query_one("#provider")  # radio options (OMN-23413)
-        assert select.value == picker[0].provider
+        assert select.value == a_to_z[0].provider
         assert [b.name for b in select.query(RadioButton)] == [
-            entry.provider for entry in picker
+            entry.provider for entry in a_to_z
         ]
         assert picker[-1].provider == "local"
         select.value = "local"
@@ -866,16 +882,15 @@ async def test_saving_a_model_pops_up_done(monkeypatch: pytest.MonkeyPatch) -> N
     """X1."""
     from omnimarket.nodes.node_onex_setup_effect.cli_tui import SetupScreen
 
-    found = json.dumps({"status": "ready", "models": ["llama3.2"]})
-    report = json.dumps(
-        {"observations": [{"step": "models", "status": "success", "changed": True}]}
-    )
+    model = "llama3.2"
+    found = json.dumps({"status": "ready", "models": [model]})
+    added = _results((model, "passed", None))
     runner = _Runner(
         [],
         by_command={
             ("models", "list"): _rows(),
             ("models", "discover"): found,
-            ("setup", "--no-interactive"): report,
+            ("models", "add"): added,
         },
     )
     app = _app(runner)
@@ -885,14 +900,20 @@ async def test_saving_a_model_pops_up_done(monkeypatch: pytest.MonkeyPatch) -> N
         app.screen.query_one("#provider").value = "local"
         await _wait_for_models(pilot)
         table = app.screen.query_one("#found")
+        assert [entry.model_id for entry in table.entries] == [model]
         table.set_ticked([entry_key(e) for e in table.entries])
         await pilot.press("ctrl+s")
-        await _settle(pilot)
+        # Screen messages can be idle while the save is still running.
+        await app.workers.wait_for_complete(
+            worker
+            for worker in app.workers
+            if worker.group == "tab-action" and worker.node is app.screen
+        )
         assert isinstance(app.screen, SetupScreen)
         done = [t for t in toasts if t[0] == "Done"]
         assert done
         assert done[-1][1] == "information"
-        assert "Ready" in done[-1][2]
+        assert f"{model} ready" in done[-1][2]
 
 
 async def test_a_failed_remove_pops_up_failed_with_the_reason(

@@ -247,12 +247,18 @@ def judged_item(
     try:
         event = ModelDelegationAcceptanceJudgedEvent.model_validate(request.payload)
     except ValidationError as exc:
-        first = exc.errors()[0]
-        field = ".".join(str(part) for part in first["loc"])
+        errors = exc.errors()
+        # The recorded judge result lacks both IDs. Keep the judged event's
+        # identifier in the refusal when validation reports correlation_id first.
+        primary = next(
+            (error for error in errors if error["loc"] == ("judge_run_id",)),
+            errors[0],
+        )
+        field = ".".join(str(part) for part in primary["loc"])
         return None, ModelEvalRefusedPart(
             reason=EnumEvalRefusal.INVALID_EVENT,
             subject="judged",
-            detail=f"{field}: {first['msg']}" if field else str(first["msg"]),
+            detail=f"{field}: {primary['msg']}" if field else str(primary["msg"]),
         )
     except (KeyError, TypeError, AttributeError) as exc:
         return None, ModelEvalRefusedPart(

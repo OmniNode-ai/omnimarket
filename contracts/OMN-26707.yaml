@@ -63,3 +63,35 @@ dod_evidence:
   - check_type: command
     check_value: python3 -c "import tomllib;p={x['name']:x['version'] for x in tomllib.load(open('uv.lock','rb'))['package']};assert tuple(map(int,p['pydantic'].split('.')[:2]))>=(2,14),p['pydantic'];assert p['omnibase-core']=='0.47.82.dev3+g94ed7507',p['omnibase-core']"
     cwd: .
+- id: dod-omn26707-overlay-model-lab-controls
+  description: The locked environment loads a valid ordered overlay and rejects an invalid regular expression in a rule.
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: >-
+      uv run --frozen pytest tests/unit/models/test_lane_work_classify_overlay_document_omn26707.py
+      -q --no-cov -n 0 -p no:randomly --refuse-skips
+      -k "complete_document_loads_and_keeps_rule_order or pattern_that_is_not_a_regular_expression_is_refused"
+    cwd: .
+- id: dod-omn26707-locked-runtime-ci-regressions
+  description: The locked CLI help traversal, setup success notification and recorded judged payload run through the three focused regression checks.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: test_passes
+    check_value: >-
+      uv run --frozen pytest tests/unit/cli/test_models_help_names_no_ticket.py
+      -q --no-cov -n 0 -p no:randomly --refuse-skips
+    cwd: .
+  - check_type: test_passes
+    check_value: >-
+      uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui_local_servers.py::test_saving_a_model_pops_up_done
+      -q --no-cov -n 0 -p no:randomly --refuse-skips
+    cwd: .
+  - check_type: test_passes
+    check_value: >-
+      uv run --frozen pytest tests/nodes/node_projection_eval_results/test_eval_results_mapping.py
+      -q --no-cov -n 0 -p no:randomly --refuse-skips
+    cwd: .
