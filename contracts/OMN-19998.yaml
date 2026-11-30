@@ -286,11 +286,16 @@ requirements:
     acceptance:
       - id: AC139
         statement: 'AC139: a handler built with no store and an overlay naming a store folder and key reads that folder and key through the secret store reader, and with an overlay naming neither asks no store and refuses -- falsifier: uv run --frozen pytest tests/nodes/node_deploy_agent_key_check_effect/test_store_resolved_key_omn19998.py -q --no-cov -n 0 -p no:randomly -k runtime_built'
+  - id: req-omn19998-scratch-postgres-packaged
+    statement: The scratch Postgres fixture finds initdb and pg_ctl in the pixeltable-pgserver dev dependency on a host with no system Postgres, so the api-key expiry tests run on lab hosts.
+    acceptance:
+      - id: AC140
+        statement: 'AC140: with no initdb or pg_ctl on PATH or under /usr/lib/postgresql the fixture resolves both from the pixeltable-pgserver wheel, an unknown binary name still resolves to none, and the six api-key expiry tests that start a private cluster pass -- falsifier: uv run --frozen pytest tests/nodes/test_scratch_identity_postgres_binaries.py tests/nodes/node_workflow_gateway_effect/test_identity_api_key_expiry.py -q --no-cov -n 0 -p no:randomly'
   - id: req-omn19998-tick-units-no-sync
     statement: Every registry module tick unit runs its launchd job with --no-sync, so no tick syncs a canonical clone's venv back to its own lock.
     acceptance:
-      - id: AC140
-        statement: 'AC140: every registry_module_tick unit declares tick_no_sync and every rendered launchd tick runs uv with --no-sync, silent-failure-alarm, consumer-group-guard and rescue-patch-review included -- falsifier: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_every_tick_unit_runs_no_sync.py -q --no-cov -n 0 -p no:randomly'
+      - id: AC141
+        statement: 'AC141: every registry_module_tick unit declares tick_no_sync and every rendered launchd tick runs uv with --no-sync, silent-failure-alarm, consumer-group-guard and rescue-patch-review included -- falsifier: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_every_tick_unit_runs_no_sync.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: Recorded gate subject spellings and named causes run through the production ledger parser and contract handler.
@@ -1097,10 +1102,18 @@ dod_evidence:
         check_value: uv run --frozen pytest tests/nodes/node_deploy_agent_key_check_effect/test_store_resolved_key_omn19998.py -q --no-cov -n 0 -p no:randomly -k runtime_built
         cwd: .
 
+  - id: dod-omn19998-scratch-postgres-packaged-binaries
+    description: With no initdb or pg_ctl on PATH or under /usr/lib/postgresql, the scratch Postgres fixture resolves both from the pixeltable-pgserver wheel in the dev group, and the six api-key-expiry tests that start a private cluster pass. At the base both resolution tests fail (the fixture returns none) and the expiry tests fail with "no scratch Postgres" on a host with no Postgres.
+    source: manual
+    binds_ac: [AC140]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/test_scratch_identity_postgres_binaries.py tests/nodes/node_workflow_gateway_effect/test_identity_api_key_expiry.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn19998-tick-units-no-sync
     description: Every registry_module_tick unit declares tick_no_sync and every rendered launchd tick runs uv with --no-sync, so silent-failure-alarm, consumer-group-guard and rescue-patch-review stop syncing the omnimarket venv back to its lock on each tick. At the base the three units' tests fail (the rendered job carries no --no-sync); with the change all pass.
     source: manual
-    binds_ac: [AC140]
+    binds_ac: [AC141]
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_every_tick_unit_runs_no_sync.py -q --no-cov -n 0 -p no:randomly
