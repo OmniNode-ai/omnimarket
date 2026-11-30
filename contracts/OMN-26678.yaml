@@ -5,6 +5,23 @@ summary: The build delegation checks node (node_build_delegation_checks) takes i
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn26678-ac1-state-root-from-config:
+    - label: AC1
+      criterion_hash: ee09c0335b2b4d992230b4e1c0aae3a5efa7d24184539a7f90d1c38890435965
+      proposed_by: lane=dod-closeout-bind-2026-11-29T1945Z-c0
+      accepted_by: lane=dod-closeout-accept-2026-11-29T1945Z-c0
+    dod-omn26678-ac2-named-refusal:
+    - label: AC2
+      criterion_hash: c498c4088eaf54d9727db0c0186e4a6545d9e97e8bf79ae19987aa02d0e61d30
+      proposed_by: lane=dod-closeout-bind-2026-11-29T1945Z-c0
+      accepted_by: lane=dod-closeout-accept-2026-11-29T1945Z-c0
+    dod-omn26678-ac2-unreadable-history-named-refusal:
+    - label: AC2
+      criterion_hash: c498c4088eaf54d9727db0c0186e4a6545d9e97e8bf79ae19987aa02d0e61d30
+      proposed_by: lane=dod-closeout-bind-2026-11-29T1945Z-c0
+      accepted_by: lane=dod-closeout-accept-2026-11-29T1945Z-c0
 requirements:
 - id: req-omn26678-state-root-and-named-refusal
   statement: The node that runs the delegation checks after each dev build writes its history under the runtime's declared state root, refuses a build by name when that root is unwritable, and records one result row per check on a writable root.
@@ -36,6 +53,9 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_build_delegation_checks/test_probe_state_dir.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_build_delegation_checks/test_state_root.py -q --no-cov -n 0 -p no:randomly -k "state_root or state_dir"
+    cwd: .
 - id: dod-omn26678-ac2-named-refusal
   description: With a state root under a regular file, and with a PermissionError making the history directory, the handler answers with status refused and a reason naming the history path, the cause and the ONEX_STATE_DIR key; it raises nothing and runs no check. The tests fail on a store that lets the OSError escape.
   source: manual
@@ -44,6 +64,9 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_build_delegation_checks/test_state_root.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_build_delegation_checks/test_state_root.py -q --no-cov -n 0 -p no:randomly -k "refus"
     cwd: .
 - id: dod-omn26678-ac3-result-row-per-check
   description: After a build on a writable state root the history file holds one row per configured check and the store reads each row back with the build's id. The test fails on a handler that records no row.
@@ -62,6 +85,9 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_build_delegation_checks/test_state_root.py -q --no-cov -n 0 -p no:randomly -k "history"
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_build_delegation_checks/test_state_root.py -q --no-cov -n 0 -p no:randomly -k "unreadable or invalid or history"
     cwd: .
 - id: dod-omn26678-hosted-deploy-check
   description: 'Deploy check the hosted runner can run: the handler resolves the history path through the declared state root helper and answers an unwritable root with the refused status, and the store names the state root keys in its refusal. This binds no criterion by itself.'
