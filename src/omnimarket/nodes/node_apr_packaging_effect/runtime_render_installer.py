@@ -1,6 +1,11 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Render an APR installer with OmniMarket's official renderer from a matched wheel set."""
+"""Render an APR installer with OmniMarket's official renderer from a matched wheel set.
+
+Supply the customer installer JSON and the published SHA-256 of the full Market wheel.
+The renderer verifies the digest and wheel set before using that release to write a new
+installer.
+"""
 
 import argparse
 import sys

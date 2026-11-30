@@ -4,6 +4,10 @@
 
 This checks wheel metadata and payloads only. It does not install packages,
 resolve dependencies, import modules, or contact an index.
+
+
+Compare the slim wheel with both upstream wheels offline. Verification covers sources,
+entry points, dependency pins, form assets and compressed size.
 """
 
 import argparse

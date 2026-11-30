@@ -513,7 +513,7 @@ repos:
   # The exported local hook checks the staged diff. CI runs the private
   # vocabulary checks when that vocabulary is unavailable on a contributor machine.
   - repo: https://github.com/OmniNode-ai/omniclaude
-    rev: 0975794c7a909d14abaf0b01c716f6f5a5ac991f
+    rev: dev-20261129234644-0975794c7a90
     hooks:
       # OMN-17427: .public-repo-hygiene.yaml declares enforce_scope: added-lines, so
       # the commit verdict is the findings on lines the index adds, and every such
@@ -527,9 +527,6 @@ repos:
         pass_filenames: true
         always_run: false
         stages: [pre-commit]
-  - repo: https://github.com/OmniNode-ai/omniclaude
-    rev: dev-20261023162355-3e657bae8f91
-    hooks:
       - id: deployment-config
         require_serial: true
         args: [--staged]

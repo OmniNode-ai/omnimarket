@@ -1,6 +1,11 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Build an isolated APR installation from a matched pair of upstream release wheels."""
+"""Build an isolated APR installation from a matched pair of upstream release wheels.
+
+Supply the full Market wheel and its matching customer wheel. The default release pin
+comes from packages/omninode-onex/pyproject.toml. Release 0.4.324 lacks the APR payload
+and is refused. The builder copies verified nodes and preserves the customer launcher.
+"""
 
 import argparse
 import subprocess
