@@ -31,6 +31,11 @@ requirements:
   acceptance:
   - id: AC7
     statement: 'AC7: onex settings set rewrites the overlay local file with the value and its provenance, a failed set leaves the file alone, and an undeclared key or a non-JSON value is refused before the setter runs -- falsifier: uv run pytest tests/settings_store/test_settings_cli.py -q -n 0 --no-cov fails when the command is removed'
+- id: req-omn24052-branch-deploy-reads-store
+  statement: The branch deploy command effect reads its overlay from the central settings store on every command, the overlay file only bootstrapping while the store holds no record, and the set node declares that overlay settable.
+  acceptance:
+  - id: AC8
+    statement: 'AC8: the branch deploy command reads its overlay from the injected settings store on every command, falls to the overlay file only when the store holds no record, and refuses with nothing published when the store does not answer -- falsifier: uv run pytest tests/nodes/node_branch_deploy_command_effect/test_overlay_read_from_store_omn24052.py tests/nodes/node_branch_deploy_command_effect/test_overlay_setting_declared_omn24052.py -q -n 0 --no-cov fails when the handler reads the file instead of the store'
 evidence_requirements:
 - kind: tests
   description: The overlay store tests pass at the pushed head.
@@ -118,4 +123,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/cli/test_omn24052_operator_surface_in_runtime_image.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn24052-branch-deploy-reads-store
+  description: 'AC8: the branch deploy command effect reads its overlay from the settings store at use time and the set node declares the overlay settable; with the store read removed the six store-read tests fail.'
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_branch_deploy_command_effect/test_overlay_read_from_store_omn24052.py tests/nodes/node_branch_deploy_command_effect/test_overlay_setting_declared_omn24052.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
