@@ -101,3 +101,10 @@ dod_evidence:
         check_value: |-
           onex run-node node_dod_closeout_sweep_compute --input '{"kind": "scope_bundle", "date": "2026-11-08", "scope_candidates": [{"id": "OMN-1", "state": "In Review", "sources": ["started"], "last_closeout_comment_at": ""}, {"id": "OMN-2", "state": "In Review", "sources": ["started"], "last_closeout_comment_at": ""}, {"id": "OMN-3", "state": "In Review", "sources": ["started"], "last_closeout_comment_at": ""}, {"id": "OMN-4", "state": "In Review", "sources": ["started"], "last_closeout_comment_at": ""}, {"id": "OMN-5", "state": "In Review", "sources": ["started"], "last_closeout_comment_at": ""}, {"id": "OMN-6", "state": "In Review", "sources": ["started"], "last_closeout_comment_at": ""}], "scope_pr_state": [{"id": "OMN-1", "merged": ["omnimarket#1"], "open": [], "error": ""}, {"id": "OMN-2", "merged": ["omnimarket#1"], "open": [], "error": ""}, {"id": "OMN-3", "merged": ["omnimarket#1"], "open": [], "error": ""}, {"id": "OMN-4", "merged": ["omnimarket#1"], "open": [], "error": ""}, {"id": "OMN-5", "merged": ["omnimarket#1"], "open": [], "error": ""}, {"id": "OMN-6", "merged": ["omnimarket#1"], "open": [], "error": ""}], "scope_text_state": [], "scope_contract_state": [{"id": "OMN-1", "has_contract": true}, {"id": "OMN-2", "has_contract": true}, {"id": "OMN-3", "has_contract": false}, {"id": "OMN-4", "has_contract": false}, {"id": "OMN-5", "has_contract": false}, {"id": "OMN-6", "has_contract": false}], "max_candidates": 6}' | grep -q '"no_contract"'
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn20655-refusal-names-repo-branch"
+    description: "A not-on-merged-dev refusal on a repository that merges to main names origin/main in the open comment, not origin/dev; a refusal that carries no branch keeps the dev wording."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_closeout_completion.py -q -p no:randomly -k 'branch_of_the_refused or no_branch_keeps'"
+        cwd: "${OMNI_HOME}/omnimarket"
