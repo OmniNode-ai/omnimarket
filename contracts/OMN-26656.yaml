@@ -55,7 +55,19 @@ dod_evidence:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/delegation/test_response_contract_adds_code_checks_omn26656.py -q --no-cov -n 0 -p no:randomly -k "gate_refuses or gate_accepts or bus or local_path or checks_in_force"
+    check_value: uv run pytest tests/unit/delegation/test_response_contract_adds_code_checks_omn26656.py -q --no-cov -n 0 -p no:randomly -k "gate_refuses or gate_accepts or checks_in_force"
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_response_contract_adds_code_checks_omn26656.py -q --no-cov -n 0 -p no:randomly -k "bus"
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_response_contract_adds_code_checks_omn26656.py -q --no-cov -n 0 -p no:randomly -k "local_path_refuses"
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_response_contract_adds_code_checks_omn26656.py -q --no-cov -n 0 -p no:randomly -k "local_path_accepts"
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_response_contract_adds_code_checks_omn26656.py -q --no-cov -n 0 -p no:randomly -k "local_path_decides"
     cwd: .
 - id: dod-omn26656-non-code-class-unchanged
   description: A document request that passes its contract is accepted on the gate, the local port and the bus workflow, with a failing named run in the request, and records no rule evaluation. A document answer that misses its contract is still refused.
@@ -154,7 +166,10 @@ dod_evidence:
   - AC5
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/chains/local/test_chain_l12_own_key_never_leaves_provider_omn26656.py -q --no-cov -n 0 -p no:randomly
+    check_value: uv run pytest tests/chains/local/test_chain_l12_own_key_never_leaves_provider_omn26656.py -q --no-cov -n 0 -p no:randomly -k "a_failing_chosen_provider"
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/chains/local/test_chain_l12_own_key_never_leaves_provider_omn26656.py -q --no-cov -n 0 -p no:randomly -k "an_unreachable_chosen_provider"
     cwd: .
 - id: dod-omn26656-own-key-integration-proof
   description: Run the own-key no-swap tests on a lab host at the pushed head; hosted CI cannot place a lab run, so only the local Done gate runs this unbound check. The command names no env prefix because the lab work runner executable list does not carry env.
@@ -189,7 +204,19 @@ dod_evidence:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/delegation/test_response_contract_adds_code_checks_omn26656.py -q --no-cov -n 0 -p no:randomly -k "gate_refuses or gate_accepts or bus or local_path or checks_in_force"
+    check_value: uv run pytest tests/unit/delegation/test_response_contract_adds_code_checks_omn26656.py -q --no-cov -n 0 -p no:randomly -k "gate_refuses or gate_accepts or checks_in_force"
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_response_contract_adds_code_checks_omn26656.py -q --no-cov -n 0 -p no:randomly -k "bus"
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_response_contract_adds_code_checks_omn26656.py -q --no-cov -n 0 -p no:randomly -k "local_path_refuses"
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_response_contract_adds_code_checks_omn26656.py -q --no-cov -n 0 -p no:randomly -k "local_path_accepts"
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_response_contract_adds_code_checks_omn26656.py -q --no-cov -n 0 -p no:randomly -k "local_path_decides"
     cwd: .
 - id: dod-omn26656-ac2-accepted-20261127t0945z
   description: 'AC2: a document request that passes its contract is accepted on the gate, the local dispatch port and the bus workflow as before (these pass before omnimarket#6779, the unchanged behaviour), and a code answer with a failing named test is refused, which fails before omnimarket#6779.'
@@ -239,7 +266,19 @@ dod_evidence:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/delegation/test_response_contract_adds_code_checks_omn26656.py -q --no-cov -n 0 -p no:randomly -k "gate_refuses or gate_accepts or bus or local_path or checks_in_force"
+    check_value: uv run pytest tests/unit/delegation/test_response_contract_adds_code_checks_omn26656.py -q --no-cov -n 0 -p no:randomly -k "gate_refuses or gate_accepts or checks_in_force"
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_response_contract_adds_code_checks_omn26656.py -q --no-cov -n 0 -p no:randomly -k "bus"
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_response_contract_adds_code_checks_omn26656.py -q --no-cov -n 0 -p no:randomly -k "local_path_refuses"
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_response_contract_adds_code_checks_omn26656.py -q --no-cov -n 0 -p no:randomly -k "local_path_accepts"
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_response_contract_adds_code_checks_omn26656.py -q --no-cov -n 0 -p no:randomly -k "local_path_decides"
     cwd: .
 - id: dod-omn26656-live-count-runs-under-uv
   description: The live seven-day count command names uv run, because the Done gate's bare python3 finds no omnimarket module and failed that item while the twenty-one other items passed; the test fails on the merge base's bare python3 command and on any later bare module command.
@@ -257,7 +296,10 @@ dod_evidence:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/chains/local/test_chain_l12_own_key_never_leaves_provider_omn26656.py -q --no-cov -n 0 -p no:randomly
+    check_value: uv run pytest tests/chains/local/test_chain_l12_own_key_never_leaves_provider_omn26656.py -q --no-cov -n 0 -p no:randomly -k "a_failing_chosen_provider"
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/chains/local/test_chain_l12_own_key_never_leaves_provider_omn26656.py -q --no-cov -n 0 -p no:randomly -k "an_unreachable_chosen_provider"
     cwd: .
 - id: dod-omn26656-lab-proof-opens-with-uv
   description: Each lab-work item of this contract opens with uv run --frozen, because the Done gate resolves a command's first word on its own PATH and a bare onex is not on it on a lab host (both integration-proof items failed INVALID_CHECK_VALUE_NOT_A_COMMAND there); the test fails on the merge base's bare onex commands.
@@ -276,4 +318,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/test_omn26656_lab_proof_items_declare_their_wait.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26656-ac1-proof-fits-verifier-check-budget
+  description: The AC1 selection of the focused response-contract tests runs as five checks (gate and class-check authority, bus path, and each of the three local-path tests) and the own-key no-swap tests as two, because the single selection took 27 s to 29 s of the verifier's 30 s per-check ceiling on a loaded lab host and ended CHECK_BUDGET_EXCEEDED, which the Done write read as a refused check. The same tests run; none is dropped or narrowed. The test fails on the merge base, where one check holds the whole selection.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_omn26656_proof_checks_fit_check_budget.py -q --no-cov -n 0 -p no:randomly
     cwd: .
