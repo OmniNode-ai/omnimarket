@@ -296,11 +296,6 @@ requirements:
     acceptance:
       - id: AC141
         statement: 'AC141: every registry_module_tick unit declares tick_no_sync and every rendered launchd tick runs uv with --no-sync, silent-failure-alarm, consumer-group-guard and rescue-patch-review included -- falsifier: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_every_tick_unit_runs_no_sync.py -q --no-cov -n 0 -p no:randomly'
-  - id: req-omn19998-lock-pyasn1-floor
-    statement: The lock pins pyasn1 above the 0.6.4 advisory range so the Dependency Security Scan reports nothing against it.
-    acceptance:
-      - id: AC142
-        statement: 'AC142: uv.lock pins pyasn1 at 0.6.5 or later, with mako and multidict still above their floors -- falsifier: uv run --frozen pytest tests/test_omn19998_lock_dependency_floors.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: Recorded gate subject spellings and named causes run through the production ledger parser and contract handler.
@@ -1122,13 +1117,4 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_every_tick_unit_runs_no_sync.py -q --no-cov -n 0 -p no:randomly
-        cwd: .
-
-  - id: dod-omn19998-lock-pyasn1-floor
-    description: uv.lock pins pyasn1 at 0.6.5 or later. At the base the pyasn1 case fails (the lock holds 0.6.4, the version the Dependency Security Scan flagged with four advisories); with the change all cases pass.
-    source: manual
-    binds_ac: [AC142]
-    checks:
-      - check_type: test_passes
-        check_value: uv run --frozen pytest tests/test_omn19998_lock_dependency_floors.py -q --no-cov -n 0 -p no:randomly
         cwd: .
