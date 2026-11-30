@@ -414,8 +414,10 @@ docker:
   causes:
     - match: ["command not found", "no such file or directory", "docker was not found", "not installed", "requires an already installed"]
       say: "Docker is not installed; install Docker Desktop or Docker Engine, then press S again."
-    - match: ["cannot connect to the docker daemon", "daemon running", "docker daemon", "is the docker", "daemon is not running", "docker or compose could not be queried", "check daemon access"]
+    - match: ["cannot connect to the docker daemon", "daemon running", "docker daemon", "is the docker", "daemon is not running", "the docker daemon is not running", "check daemon access"]
       say: "Docker is not running; start Docker Desktop or the docker service, then press S again."
+    - match: ["compose support is unavailable", "could not inspect the selected stack"]
+      say: "Compose support is unavailable or could not inspect the selected stack; install or repair the Compose plugin for Docker, then press S again."
 
 # /config, /model and /delegation are three tabs of one place: Tab and
 # Shift+Tab move between them, and a click on a tab opens it.

@@ -4,6 +4,7 @@ when Docker is missing or stopped, Start runs the setup command the design names
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -78,9 +79,21 @@ async def test_start_names_the_cause_without_raw_error_text(
         assert runner.calls
 
 
-@pytest.mark.parametrize("failure", ["docker_missing", "daemon_down"])
+@pytest.mark.parametrize(
+    ("failure", "expected"),
+    [
+        ("docker_missing", "not installed"),
+        ("daemon_down", "not running"),
+        ("compose_missing", "Compose"),
+        ("compose_config_failed", "Compose"),
+        ("compose_ps_failed", "Compose"),
+    ],
+)
 async def test_start_names_causes_returned_by_setup_handlers(
-    failure: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    failure: str,
+    expected: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The tab translates the actual setup handlers' cause and hides their output."""
     from omnimarket.nodes.node_onex_setup_effect.handlers import (
@@ -115,19 +128,49 @@ async def test_start_names_causes_returned_by_setup_handlers(
     )
     if failure == "docker_missing":
         monkeypatch.setattr(
-            handler_setup_local_stack.shutil, "which", lambda _name: None
+            handler_setup_local_stack,
+            "shutil",
+            SimpleNamespace(which=lambda _name: None),
         )
         observation = HandlerSetupLocalStack(onex_home=tmp_path / "onex").observe(plan)
     else:
 
         async def engine_capacity() -> tuple[float, int]:
+            if failure == "daemon_down":
+                raise OSError("injected daemon outage")
             return 8.0, 1 << 40
 
         def daemon_unavailable(
             _self: HandlerSetupCommand, request
         ) -> ModelSetupCommandResult:
+            is_config = request.argv[-3:-1] == ("config", "--format")
+            is_ps = request.argv[-4:-1] == ("ps", "--all", "--format")
+            if failure == "compose_missing":
+                return ModelSetupCommandResult(
+                    argv=request.argv,
+                    returncode=127,
+                    stdout="",
+                    stderr="docker: 'compose' is not a docker command",
+                )
+            if failure == "compose_config_failed" and is_config:
+                return ModelSetupCommandResult(
+                    argv=request.argv,
+                    returncode=1,
+                    stdout="",
+                    stderr="compose config failed",
+                )
+            if failure == "compose_ps_failed" and is_ps:
+                return ModelSetupCommandResult(
+                    argv=request.argv,
+                    returncode=1,
+                    stdout="",
+                    stderr="compose ps failed",
+                )
             return ModelSetupCommandResult(
-                argv=request.argv, returncode=1, stdout="", stderr=""
+                argv=request.argv,
+                returncode=0,
+                stdout='{"services":{"postgres":{}}}' if is_config else "",
+                stderr="",
             )
 
         monkeypatch.setattr(HandlerSetupCommand, "handle", daemon_unavailable)
@@ -137,7 +180,6 @@ async def test_start_names_causes_returned_by_setup_handlers(
 
     assert observation.fix is not None
     raw_cause = observation.fix
-    expected = "not installed" if failure == "docker_missing" else "not running"
     runner = _Runner([], code=1, errors=raw_cause)
     app = _app(runner)
     async with app.run_test(size=(120, 40)) as pilot:
@@ -150,6 +192,8 @@ async def test_start_names_causes_returned_by_setup_handlers(
             await pilot.pause()
         note = str(app.screen.query_one("#xnote").render())
         assert expected in note
+        if failure.startswith("compose_"):
+            assert "not running" not in note
         assert raw_cause not in note
         assert "\n" not in note.strip()
 
@@ -335,7 +379,9 @@ def test_docker_path_sets_up_the_shipped_local_stack_with_no_files_typed(
     assert "local-stack" in resolved
     # The stack owner reads the shipped files instead of refusing for them; it
     # stops next at Docker, which this test removes.
-    monkeypatch.setattr(handler_setup_local_stack.shutil, "which", lambda _n: None)
+    monkeypatch.setattr(
+        handler_setup_local_stack, "shutil", SimpleNamespace(which=lambda _n: None)
+    )
     observed = HandlerSetupLocalStack(onex_home=home / ".onex").observe(plan)
     assert observed.fix is not None
     assert "Supply readable compose and topology files" not in observed.fix

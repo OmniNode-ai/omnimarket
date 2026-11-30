@@ -25,6 +25,7 @@ import re
 import shlex
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 
 import click
 import pytest
@@ -36,9 +37,9 @@ from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_result im
     ModelModelStatus,
     ModelModelTestResult,
 )
-from omnimarket.nodes.node_onex_setup_effect.handlers import handler_onex_setup
-from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_local_stack import (
-    HandlerSetupLocalStack,
+from omnimarket.nodes.node_onex_setup_effect.handlers import (
+    handler_onex_setup,
+    handler_setup_local_stack,
 )
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_preflight import (
     HandlerSetupPreflight,
@@ -108,15 +109,9 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     # --path docker now runs the stack owner over the shipped compose file
     # (OMN-26689); no test here may reach this machine's Docker, so the owner
     # answers as if Docker were not installed.
-    def no_docker(
-        _self: HandlerSetupLocalStack, _plan: object
-    ) -> ModelSetupObservation:
-        return ModelSetupObservation(
-            step="local-stack", status="action_required", fix=_NO_DOCKER
-        )
-
-    for method in ("observe", "apply", "handle"):
-        monkeypatch.setattr(HandlerSetupLocalStack, method, no_docker)
+    monkeypatch.setattr(
+        handler_setup_local_stack, "shutil", SimpleNamespace(which=lambda _name: None)
+    )
     monkeypatch.setattr(
         "omnimarket.inference.local_byok_credential_adapter.default_evidence_db_path",
         lambda: fake_home / ".model-store" / "delegation.sqlite",
@@ -269,62 +264,65 @@ class TestSetupWalk:
         assert _NO_DOCKER in result.output
         assert "Setup complete." not in result.output
 
+    @pytest.mark.parametrize(
+        "mode", ["noninteractive", "interactive", "repair", "upgrade"]
+    )
     def test_local_path_drops_a_saved_docker_stack_without_component_selection(
-        self, home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, home: Path, tmp_path: Path, mode: str
     ) -> None:
+        from importlib.resources import files
+
         from omnimarket.nodes.node_onex_setup_effect import cli as setup_cli
-        from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_workflow import (
-            HandlerSetupWorkflow,
-        )
         from omnimarket.nodes.node_onex_setup_effect.models.model_setup_journal import (
             ModelSetupJournal,
         )
+        from omnimarket.nodes.node_onex_setup_effect.models.model_setup_local_stack import (
+            ModelSetupLocalStackSelection,
+        )
+        from omnimarket.nodes.node_onex_setup_effect.models.model_setup_plan import (
+            ModelSetupPlan,
+        )
 
         workspace = tmp_path / "remembered"
-        first = CliRunner().invoke(
-            setup_cli.setup_command,
-            [
-                "--path",
-                "docker",
-                "--no-interactive",
-                "--yes",
-                "--workspace",
-                str(workspace),
-            ],
+        stack = files("omnimarket.nodes.node_onex_setup_effect") / "stack"
+        saved = ModelSetupPlan(
+            workspace=workspace,
+            components=("local-stack", "docker"),
+            local_stack=ModelSetupLocalStackSelection(
+                compose_file=Path(str(stack / "compose.yaml")),
+                topology_file=Path(str(stack / "topology.yaml")),
+            ),
         )
-        assert first.exit_code != 0, first.output
-        saved = HandlerSetupWorkflow.saved_plan(home / ".onex")
-        assert saved is not None
-        assert "local-stack" in saved.components
-        assert saved.local_stack is not None
-
-        seen = []
-
-        def capture(_self: HandlerSetupWorkflow, plan):
-            seen.append(plan)
-            return ModelSetupJournal(
-                workspace=plan.workspace,
-                install_path="local",
+        onex_home = home / ".onex"
+        onex_home.mkdir()
+        (onex_home / "setup.json").write_text(
+            ModelSetupJournal(
+                workspace=workspace,
+                install_path="docker",
                 desired_digest="fixture",
-            )
-
-        monkeypatch.setattr(HandlerSetupWorkflow, "handle", capture)
-        second = CliRunner().invoke(
-            setup_cli.setup_command,
-            [
-                "--path",
-                "local",
-                "--no-interactive",
-                "--yes",
-                "--workspace",
-                str(workspace),
-            ],
+                plan=saved,
+            ).model_dump_json()
         )
 
-        assert second.exit_code == 0, second.output
-        assert len(seen) == 1
-        assert "local-stack" not in seen[0].components
-        assert seen[0].local_stack is None
+        args = ["--path", "local", "--workspace", str(workspace)]
+        prompt = None
+        if mode == "interactive":
+            args.extend(["--interactive", "--action", "verify"])
+            prompt = "\n"
+        else:
+            args.extend(["--no-interactive", "--yes", "--json"])
+            if mode in ("repair", "upgrade"):
+                args.extend(["--action", mode])
+        result = CliRunner().invoke(setup_cli.setup_command, args, input=prompt)
+
+        assert _NO_DOCKER not in result.output
+        if mode == "interactive":
+            assert "local-stack" not in result.output
+        else:
+            payload = json.loads(result.stdout)
+            assert "local-stack" not in payload["plan"]["components"]
+            assert "docker" not in payload["plan"]["components"]
+            assert payload["plan"]["local_stack"] is None
 
     def test_cloud_path_is_refused_with_the_choices(
         self, home: Path, tmp_path: Path

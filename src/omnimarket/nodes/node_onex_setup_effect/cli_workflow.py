@@ -245,7 +245,9 @@ def run_workflow_cli(
                     "action": action or "install",
                     "components": components
                     or (
-                        saved.components
+                        ("delegation",)
+                        if install_path == "local"
+                        else saved.components
                         if saved is not None and reuse
                         else ("delegation",)
                     ),

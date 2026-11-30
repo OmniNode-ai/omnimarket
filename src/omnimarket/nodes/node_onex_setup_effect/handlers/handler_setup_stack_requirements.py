@@ -44,6 +44,10 @@ EngineCapacityReader = Callable[[], Coroutine[Any, Any, tuple[float, int]]]
 _ENGINE_READ_TIMEOUT_SECONDS = 20
 
 
+class _ComposeObservationUnavailableError(OSError):
+    """The Docker engine was readable, but Compose could not inspect its stack."""
+
+
 def _bytes(value: object) -> int:
     if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
         return value
@@ -71,11 +75,16 @@ class HandlerSetupStackRequirements:
         self._engine_reader = engine_reader
 
     def _read(self, argv: tuple[str, ...]) -> str:
-        result = self._commands.handle(
-            ModelSetupCommandRequest(argv=argv, timeout_seconds=20)
-        )
+        try:
+            result = self._commands.handle(
+                ModelSetupCommandRequest(argv=argv, timeout_seconds=20)
+            )
+        except OSError as exc:
+            raise _ComposeObservationUnavailableError(
+                "Compose observation unavailable"
+            ) from exc
         if result.returncode != 0:
-            raise OSError("Docker observation unavailable")
+            raise _ComposeObservationUnavailableError("Compose observation unavailable")
         if len(result.stdout.encode()) > 4 * 1024 * 1024:
             raise ValueError("Docker observation is oversized")
         return result.stdout
@@ -117,6 +126,21 @@ class HandlerSetupStackRequirements:
             available_cpu, available_memory = await asyncio.wait_for(
                 self._engine_reader(), timeout=_ENGINE_READ_TIMEOUT_SECONDS
             )
+        except OSError:
+            return ModelSetupObservation(
+                step=self.name,
+                status="action_required",
+                fix="The Docker daemon is not running or could not be reached. Start Docker Desktop or the docker service, then retry. No settings were changed.",
+            )
+        except ModuleNotFoundError as exc:
+            if exc.name != "omnibase_infra.handlers.handler_local_engine_info":
+                raise
+            return ModelSetupObservation(
+                step=self.name,
+                status="action_required",
+                fix="Upgrade omnimarket and omnibase-infra to compatible releases that support local-stack engine checks, then retry.",
+            )
+        try:
             # An injected reader is not bound by infra's checks; NaN compares as enough.
             if not (
                 math.isfinite(available_cpu)
@@ -192,11 +216,11 @@ class HandlerSetupStackRequirements:
                 status="action_required",
                 fix="Upgrade omnimarket and omnibase-infra to compatible releases that support local-stack engine checks, then retry.",
             )
-        except OSError:
+        except _ComposeObservationUnavailableError:
             return ModelSetupObservation(
                 step=self.name,
                 status="action_required",
-                fix="Docker or Compose could not be queried. Open Docker Desktop if used, review any pending terms yourself, and check daemon access and Compose support before retrying. No license or settings were changed.",
+                fix="Compose support is unavailable or could not inspect the selected stack. Install or repair the Compose plugin for Docker, then retry. No settings were changed.",
             )
         except (ValueError, KeyError, TypeError, AttributeError):
             return ModelSetupObservation(

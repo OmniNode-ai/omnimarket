@@ -549,16 +549,25 @@ def setup_command(
                     )
                 )
             if not components:
+                default_components = (
+                    tuple(
+                        item
+                        for item in saved.components
+                        if item not in {"local-stack", "docker"}
+                    )
+                    if install_path == "local" and saved is not None
+                    else saved.components
+                    if saved is not None
+                    else HandlerSetupPlugins(onex_home=onex_home).default_components()
+                )
+                if not default_components:
+                    default_components = HandlerSetupPlugins(
+                        onex_home=onex_home
+                    ).default_components()
                 chosen = str(
                     click.prompt(
                         "Components (comma-separated)",
-                        default=",".join(
-                            saved.components
-                            if saved is not None
-                            else HandlerSetupPlugins(
-                                onex_home=onex_home
-                            ).default_components()
-                        ),
+                        default=",".join(default_components),
                     )
                 )
                 components = tuple(

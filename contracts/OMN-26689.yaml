@@ -48,7 +48,7 @@ dod_evidence:
     binds_ac: ["AC2"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui_docker.py -q -n 0 --no-cov -k names_the_cause"
+        check_value: "uv run pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui_docker.py -q -n 0 --no-cov -k \"names_the_cause or names_causes_returned_by_setup_handlers\""
         cwd: "."
   - id: "dod-omn26689-start-argv-has-shipped-files"
     description: "Start hands the runner onex setup --path docker --yes with the shipped compose and topology files, and onex setup --path docker with no files typed plans delegation plus the local-stack step over the shipped files resolved from the installed package, without refusing for adapters or for explicit files."
