@@ -9,6 +9,7 @@ version, poll interval, status path, bus lane) is a deployment fact: the node ov
 contract's ``schedule`` block owns only the non-host defaults, among them the poll interval.
 """
 
+import re
 from typing import Annotated, Literal
 
 from pydantic import (
@@ -103,6 +104,9 @@ class ModelOmnidashHostRow(_Frozen):
     serve_ref: str = ""
     # Serve mode: absolute env files the unit reads, in order (a later file wins); never read by the node's output.
     env_files: tuple[NonEmptyStr, ...] = ()
+    # Serve mode: non-secret variables the node writes to its own env file, which the unit reads after every
+    # ``env_files`` entry, so a declared value wins over a stale hand-made file. Secrets stay in the store.
+    env: dict[str, str] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _serve_fields(self) -> "ModelOmnidashHostRow":
@@ -112,9 +116,27 @@ class ModelOmnidashHostRow(_Frozen):
             for path in self.env_files:
                 if not path.startswith("/"):
                     raise ValueError(f"env file {path!r} is not an absolute path")
-        elif self.serve_ref or self.env_files:
-            raise ValueError("serve_ref and env_files belong to serve mode only")
+            for name, value in self.env.items():
+                if not _ENV_NAME.match(name) or _SECRET_NAME.search(name):
+                    raise ValueError(
+                        f"declared env name {name!r} is malformed or names a secret"
+                    )
+                if "\n" in value or "\r" in value:
+                    raise ValueError(f"declared env value of {name!r} spans lines")
+        elif self.serve_ref or self.env_files or self.env:
+            raise ValueError("serve_ref, env_files and env belong to serve mode only")
         return self
+
+
+_ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
+_SECRET_NAME = re.compile(r"SECRET|PASSWORD|TOKEN|DSN|_KEY|DB_URL|CREDENTIAL")
+
+
+def declared_env_file_of(row: "ModelOmnidashHostRow") -> str:
+    """The env file the node writes for a serve row's declared ``env``; empty when the row declares none."""
+    if not row.env:
+        return ""
+    return f"{row.build_root.rstrip('/')}/{row.service_unit or 'omnidash'}.declared.env"
 
 
 def service_unit_of(

@@ -120,3 +120,12 @@ dod_evidence:
         check_value: |-
           bash -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_omnidash_host_effect/handlers/adapter_omnidash_host_system.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -c "def serve_candidate"'
         cwd: .
+  - id: dod-omn25104-dashboard-declared-env
+    description: AC3 reads the dashboard's Done figure through the dev dashboard, whose projection proxy and sign-in issuer come from the host row's declared env, which the host node writes as the unit's last env file. The declared-env cases fail on the merge base, where a serve row has no env field and a hand-made env file on the host picks the data-source mode.
+    source: manual
+    binds_ac:
+      - AC3
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest -q tests/test_omnidash_host_effect.py --no-cov -k declared_env
+        cwd: .

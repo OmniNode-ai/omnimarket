@@ -33,6 +33,7 @@ from omnimarket.models.model_omnidash_host import (
     ModelOmnidashHostOverlay,
     ModelOmnidashHostRow,
     ModelOmnidashHostSchedule,
+    declared_env_file_of,
     service_unit_of,
 )
 from omnimarket.models.overlay_keys import ModelLabHostsTable
@@ -154,7 +155,11 @@ def render_units(
             + _env("PATH", path)
             + _env("PORT", str(row.port))
             + "".join(
-                f"EnvironmentFile={_safe(file, 'env file')}\n" for file in row.env_files
+                f"EnvironmentFile={_safe(file, 'env file')}\n"
+                for file in (
+                    *row.env_files,
+                    *filter(None, (declared_env_file_of(row),)),
+                )
             )
             + f"ExecStart={root}/{schedule.current_link}/{_safe(schedule.serve_runner, 'serve_runner')} "
             f"{_safe(schedule.serve_entry, 'serve_entry')}\n"
@@ -330,6 +335,21 @@ class OmnidashHostInstaller:
             (f"{self.schedule.updater_unit}.timer", timer),
         )
         wrote = False
+        declared = declared_env_file_of(row)
+        if declared:
+            declared_text = "".join(
+                f"{name}={value}\n" for name, value in sorted(row.env.items())
+            )
+            declared_path = Path(declared)
+            if (
+                declared_path.exists()
+                and declared_path.read_text(encoding="utf-8") == declared_text
+            ):
+                output += f"{declared_path.name} unchanged\n"
+            else:
+                declared_path.write_text(declared_text, encoding="utf-8")
+                output += f"wrote {declared_path}\n"
+                wrote = True
         for name, text in units:
             target = self.unit_dir / name
             if target.exists() and target.read_text(encoding="utf-8") == text:
@@ -348,6 +368,23 @@ class OmnidashHostInstaller:
                     stderr=reloaded.stderr,
                     changed=True,
                 )
+        if wrote and declared:
+            service_name = f"{service_unit_of(row, self.schedule)}.service"
+            if (
+                self.run(
+                    ["systemctl", "--user", "is-active", service_name]
+                ).stdout.strip()
+                == "active"
+            ):
+                restarted = self.run(["systemctl", "--user", "restart", service_name])
+                if restarted.returncode:
+                    return ModelOmnidashHostInstallResult(
+                        exit_code=restarted.returncode,
+                        stdout=output,
+                        stderr=restarted.stderr,
+                        changed=True,
+                    )
+                output += f"restarted {service_name}\n"
         for unit, command in (
             (f"{service_unit_of(row, self.schedule)}.service", ["enable"]),
             (f"{self.schedule.updater_unit}.timer", ["enable", "--now"]),

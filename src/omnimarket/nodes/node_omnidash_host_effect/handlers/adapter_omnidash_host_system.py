@@ -112,6 +112,7 @@ def serve_candidate(
     env = {**os.environ, **service_env(host)}
     for file in host.env_files:
         env.update(read_env_file(Path(file)))
+    env.update(host.env)
     env["PORT"] = str(host.scratch_port)
     return [str(target / schedule.serve_runner), schedule.serve_entry], env
 

@@ -30,6 +30,7 @@ from omnimarket.models.model_omnidash_host import (
     ModelOmnidashHostRow,
     ModelOmnidashHostSchedule,
     ModelOmnidashHostUpdateCommand,
+    declared_env_file_of,
 )
 from omnimarket.models.overlay_keys import ModelLabHostRow, ModelLabHostsTable
 from omnimarket.nodes.node_omnidash_host_effect.handlers import (
@@ -865,3 +866,105 @@ def test_omnidash_host_serve_mode_retries_a_refused_pin_on_the_next_poll(
     ports.health_fails = set()
     assert handler.handle(command).outcome == "switched"
     assert ports.serving == SHA_A
+
+
+# -- serve mode: the declared env the node writes (OMN-25104) --------------------------------
+def test_omnidash_host_serve_unit_reads_the_declared_env_file_last(
+    tmp_path: Path,
+) -> None:
+    schedule = load_schedule()
+    host = serve_row(tmp_path, env={"OMNIDASH_DATA_SOURCE": "http"})
+    service, _updater, _timer = render_units(
+        schedule, host, overlay_path=tmp_path / "overlay.yaml", home=tmp_path
+    )
+    declared = declared_env_file_of(host)
+    assert service.rstrip().count(f"EnvironmentFile={declared}\n") == 1
+    assert service.index("b.env") < service.index(declared)
+    assert service.index(declared) < service.index("ExecStart")
+
+
+def test_omnidash_host_serve_unit_without_declared_env_has_no_declared_file(
+    tmp_path: Path,
+) -> None:
+    host = serve_row(tmp_path)
+    service = render_units(
+        load_schedule(), host, overlay_path=tmp_path / "o.yaml", home=tmp_path
+    )[0]
+    assert ".declared.env" not in service
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["KEYCLOAK_CLIENT_SECRET", "SOME_PASSWORD", "API_TOKEN", "DB_DSN", "lower_case"],
+)
+def test_omnidash_host_declared_env_refuses_a_secret_looking_or_malformed_name(
+    tmp_path: Path, name: str
+) -> None:
+    with pytest.raises(ValueError, match="declared env name"):
+        serve_row(tmp_path, env={name: "x"})
+
+
+def test_omnidash_host_declared_env_belongs_to_serve_mode_only(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="serve mode only"):
+        row(tmp_path, env={"OMNIDASH_DATA_SOURCE": "http"})
+
+
+def test_omnidash_host_serve_candidate_applies_the_declared_env_over_the_files(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "a.env").write_text("OMNIDASH_DATA_SOURCE=postgres\n")
+    host = serve_row(
+        tmp_path,
+        env_files=[str(tmp_path / "a.env")],
+        env={"OMNIDASH_DATA_SOURCE": "http"},
+    )
+    _argv, env = serve_candidate(host, load_schedule(), tmp_path / "build")
+    assert env["OMNIDASH_DATA_SOURCE"] == "http"
+
+
+def test_omnidash_host_install_writes_the_declared_env_file_and_restarts_once(
+    tmp_path: Path,
+) -> None:
+    schedule = load_schedule()
+    host = serve_row(
+        tmp_path,
+        build_root=str(tmp_path / "root"),
+        status_path=str(tmp_path / "root" / "status.json"),
+        env={
+            "OMNIDASH_DATA_SOURCE": "http",
+            "KEYCLOAK_ISSUER": "http://kc.example.test/realms/r",
+        },
+    )
+    calls: list[list[str]] = []
+
+    def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        calls.append(list(argv))
+        out = {"show-user": "Linger=yes", "is-active": "active"}.get(
+            argv[1] if argv[0] == "loginctl" else argv[2], "enabled"
+        )
+        return subprocess.CompletedProcess(argv, 0, out, "")
+
+    installer = OmnidashHostInstaller(
+        schedule=schedule,
+        overlay=ModelOmnidashHostOverlay(hosts=(host,)),
+        home=tmp_path / "home",
+        overlay_path=tmp_path / "o.yaml",
+        run=run,
+        fetch=lambda _url: b"",
+    )
+    # the pinned node is already unpacked
+    node_dir = Path(host.tools_root) / node_archive(host) / "bin"
+    node_dir.mkdir(parents=True)
+    (node_dir / "node").write_text("")
+    first = installer.install(host.name)
+    assert first.exit_code == 0, first.stderr
+    text = Path(declared_env_file_of(host)).read_text()
+    assert text == (
+        "KEYCLOAK_ISSUER=http://kc.example.test/realms/r\nOMNIDASH_DATA_SOURCE=http\n"
+    )
+    restarts = [c for c in calls if c[:3] == ["systemctl", "--user", "restart"]]
+    assert len(restarts) == 1
+    calls.clear()
+    second = installer.install(host.name)
+    assert second.changed is False
+    assert not [c for c in calls if c[:3] == ["systemctl", "--user", "restart"]]
