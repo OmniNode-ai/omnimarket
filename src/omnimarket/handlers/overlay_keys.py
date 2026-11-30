@@ -112,7 +112,6 @@ def _field_adapter(spec: OverlayKeySpec) -> TypeAdapter[Any]:
     model = OVERLAY_DOCUMENT_MODELS[spec.overlay_id]
     info = model.model_fields[spec.field]
     # The field's constraints (length, pattern) ride in ``metadata``, not in the bare annotation.
-    # pydantic 2.14 types TypeAdapter's argument as a TypeForm, which a runtime-built Annotated is not.
     annotated: Any = Annotated[info.annotation, *info.metadata]
     return TypeAdapter(annotated)
 

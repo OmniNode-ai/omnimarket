@@ -214,6 +214,19 @@ def code_try_items(
     return tuple(items), tuple(refused)
 
 
+def _validation_failure_detail(exc: ValidationError) -> str:
+    """Every failing field of a judged payload, in a fixed order.
+
+    The order pydantic lists errors in is not part of its contract and changed between 2.13 and
+    2.14, so naming only the first error made the detail depend on the installed version.
+    """
+    parts = []
+    for error in exc.errors():
+        field = ".".join(str(part) for part in error["loc"])
+        parts.append(f"{field}: {error['msg']}" if field else str(error["msg"]))
+    return "; ".join(sorted(parts))
+
+
 def _unwrapped_failure_detail(exc: Exception, payload: dict[str, Any]) -> str:
     """The refusal detail of a judged payload that failed in a way pydantic does not wrap.
 
@@ -247,21 +260,10 @@ def judged_item(
     try:
         event = ModelDelegationAcceptanceJudgedEvent.model_validate(request.payload)
     except ValidationError as exc:
-        first = exc.errors()[0]
-        field = ".".join(str(part) for part in first["loc"])
-        detail = f"{field}: {first['msg']}" if field else str(first["msg"])
-        operation = request.payload.get("operation")
-        if isinstance(operation, str) and "judge_run_id" not in request.payload:
-            # pydantic 2.14 reports every missing field instead of raising KeyError from the
-            # event_id default, so name the judge result here as the KeyError path does.
-            detail += (
-                "; judge_run_id is missing, the payload is a judge "
-                f"{operation} result, not a judged event"
-            )
         return None, ModelEvalRefusedPart(
             reason=EnumEvalRefusal.INVALID_EVENT,
             subject="judged",
-            detail=detail,
+            detail=_validation_failure_detail(exc),
         )
     except (KeyError, TypeError, AttributeError) as exc:
         return None, ModelEvalRefusedPart(

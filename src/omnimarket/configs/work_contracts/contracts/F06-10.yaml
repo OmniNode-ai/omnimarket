@@ -22,12 +22,12 @@ acceptance:
     - '{answer}'
     environment:
       path: uv.lock
-      sha256: 5abd0eccf264faa7f2d6994f39ed5ad82df3c4730e421d6bbef7467038cde4de
+      sha256: fa6cc94a614a8c3318c9626be90a83efced8bd797d3bb58fd38b0535826a8491
     expected_exit: 0
     target: src/omnibase_core/models/delegation/model_remote_task_state.py
     patch:
       path: src/omnimarket/configs/work_contracts/evaluators/F06-10/seed.patch
-      sha256: b7b967eba6c92ce9b7e33c22d564b177fc69eb42d1e55cb69383bb0daf76fe9d
+      sha256: fa6cc94a614a8c3318c9626be90a83efced8bd797d3bb58fd38b0535826a8491
 budgets:
   max_output_tokens: 8192
   max_wall_s: 180
