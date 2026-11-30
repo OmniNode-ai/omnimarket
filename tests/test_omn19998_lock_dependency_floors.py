@@ -1,4 +1,4 @@
-"""uv.lock must not pin Mako or multidict inside the advisory ranges."""
+"""uv.lock must not pin Mako, multidict or pyasn1 inside the advisory ranges."""
 
 from __future__ import annotations
 
@@ -9,7 +9,8 @@ import pytest
 
 LOCK = Path(__file__).resolve().parents[1] / "uv.lock"
 # Versions must be strictly above these floors (SFTY-20261005-32026, SFTY-20261005-09094).
-FLOORS = {"mako": (1, 4, 1), "multidict": (6, 9, 0)}
+# pyasn1 0.6.4 is flagged by SFTY-20261030-60374, -25156, -84900 and -78083 (fixed in 0.6.5).
+FLOORS = {"mako": (1, 4, 1), "multidict": (6, 9, 0), "pyasn1": (0, 6, 4)}
 
 
 def _packages() -> list[dict[str, object]]:
