@@ -21,7 +21,10 @@ import json
 from typing import Any
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict
+from omnibase_infra.runtime.boundary_failure_terminal import (
+    ModelBoundaryFailureTerminal,
+)
+from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 
 from omnimarket.models.model_dod_verdict_wire import ModelDodVerdictWire
 from omnimarket.nodes.node_projection_dod_verdict.handlers.handler_projection_dod_verdict import (
@@ -89,9 +92,43 @@ def classify(data: dict[str, Any]) -> str:
         return "hook"
     if "ticket_id" in data and "completed_at" in data and "correlation_id" in data:
         return "verdict"
-    raise ValueError(
-        "payload is neither a trace event, a hook event nor a verification result"
+    # A pydantic ValidationError, which is also a ValueError: the runtime reads
+    # only a validation failure as the event's own defect and dead-letters it. A
+    # bare ValueError reads as a broken write path, withholds the offset and has
+    # the same record redelivered on every poll.
+    raise ValidationError.from_exception_data(
+        "ModelGoalTraceEvent",
+        [
+            {
+                "type": "value_error",
+                "loc": (),
+                "input": sorted(data),
+                "ctx": {
+                    "error": ValueError(
+                        "payload is neither a trace event, a hook event nor a "
+                        "verification result"
+                    )
+                },
+            }
+        ],
     )
+
+
+def is_runtime_failure_notice(data: dict[str, Any]) -> bool:
+    """Whether a payload is the runtime's boundary failure notice.
+
+    When a handler such as node_dod_verify fails, the runtime posts this notice
+    on the handler's terminal topic, which the writer subscribes to. It is a
+    known shape, not a verdict and not a malformed event. The kernel seam adds
+    ``_db``, ``_event_type``, ``_topic``, ``_partition`` and ``_offset`` to it,
+    and the notice model forbids extra keys, so every ``_`` key is dropped first.
+    """
+    bare = {key: value for key, value in data.items() if not key.startswith("_")}
+    try:
+        ModelBoundaryFailureTerminal.model_validate(bare)
+    except ValidationError:
+        return False
+    return True
 
 
 def from_hook(data: dict[str, Any]) -> ModelGoalTraceEvent:
@@ -181,5 +218,6 @@ __all__ = [
     "digest_of",
     "from_hook",
     "from_verdict",
+    "is_runtime_failure_notice",
     "to_trace_event",
 ]
