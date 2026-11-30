@@ -13,7 +13,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from omnibase_infra.event_bus.event_bus_kafka import EventBusKafka
 from omnibase_infra.event_bus.model_lane_client_transport import (
     ModelLaneClientTransport,
 )
@@ -35,6 +34,8 @@ class EventBusProducer:
         return None
 
     async def send_and_wait(self, topic: str, *, value: bytes, key: bytes) -> object:
+        from omnibase_infra.event_bus.event_bus_kafka import EventBusKafka
+
         broker = self._broker
         transport = ModelLaneClientTransport(
             lane=broker.lane or "",
