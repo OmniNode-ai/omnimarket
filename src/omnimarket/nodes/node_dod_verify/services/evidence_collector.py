@@ -88,6 +88,7 @@ from omnimarket.models.model_local_done_gate_receipt import (
 from omnimarket.models.model_local_done_gate_receipt_store import (
     ProtocolLocalDoneGateReceiptSource,
     default_receipt_source,
+    missing_receipt_reason,
     receipt_reads_verified,
 )
 from omnimarket.nodes.node_dod_verify.handlers.dod_evidence_local_source import (
@@ -3356,6 +3357,25 @@ class EvidenceCollector:
             item_id=item_id,
         )
 
+    def _local_done_gate_receipt_absence(self, ticket_id: str, item_id: str) -> str:
+        """Why ``_local_done_gate_receipt_for`` found no receipt (OMN-26725)."""
+        subject = self.contract_subject
+        sha = subject.commit_sha if subject is not None else None
+        source = self._local_done_gate_receipts
+        if source is None:
+            source = default_receipt_source()
+        if source is None:
+            return (
+                "no receipt store is readable: neither ONEX_STATE_DIR nor "
+                "ONEX_STATE_ROOT is set in the verifier's environment"
+            )
+        return missing_receipt_reason(
+            source.receipts_for(ticket_id),
+            ticket_id=ticket_id,
+            contract_sha=sha,
+            item_id=item_id,
+        )
+
     def _execute_item(
         self,
         item: Any,
@@ -3428,7 +3448,11 @@ class EvidenceCollector:
                             "NOT_EVALUATED [local_done_gate] -- hosted "
                             "node_dod_verify is not an authorized consumer; "
                             "the local Done gate must execute this item and "
-                            "persist its result."
+                            "persist its result. No receipt cleared it: "
+                            + self._local_done_gate_receipt_absence(
+                                ticket_id, skipped_label
+                            )
+                            + "."
                         ),
                     )
                 ]
