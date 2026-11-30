@@ -68,6 +68,29 @@ def _tui_state_in_a_throwaway_folder(
 
 
 @pytest.fixture(autouse=True)
+def _small_catalog_provider_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep general TUI tests fast; the routing contract tests the full shipped list."""
+    from omnimarket.nodes.node_onex_setup_effect.models import (
+        model_setup_provider_traits,
+    )
+    from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
+        ModelSetupPickerProvider,
+    )
+
+    listed = (
+        ModelSetupPickerProvider(
+            provider="deepseek", label="DeepSeek", hint="Create a DeepSeek key."
+        ),
+        ModelSetupPickerProvider(
+            provider="fireworks-ai",
+            label="Fireworks AI",
+            hint="Create a Fireworks AI key.",
+        ),
+    )
+    monkeypatch.setattr(model_setup_provider_traits, "_listed_picker", lambda: listed)
+
+
+@pytest.fixture(autouse=True)
 def _operator_surface_of_the_real_onex(monkeypatch: pytest.MonkeyPatch) -> None:
     """Show the commands omnibase_core hides from its default view.
 

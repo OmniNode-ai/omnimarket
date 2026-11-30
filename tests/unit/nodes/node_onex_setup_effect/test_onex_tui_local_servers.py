@@ -358,17 +358,24 @@ async def test_config_lists_providers_in_yaml_order_and_fills_no_url() -> None:
     async with app.run_test(size=(170, 46)) as pilot:
         await _open(pilot, "/config")
         assert isinstance(app.screen, SetupScreen)
-        # Only the providers written from official docs (OMN-26688 T15).
+        # Declared providers, including Local, precede the catalog additions.
         picker = [  # less a provider its feature flag keeps off
             e
-            for e in setup_provider_traits().picker
+            for e in setup_provider_traits().picker_providers()
             if provider_turned_off(e.provider) is None
         ]
         select = app.screen.query_one("#provider")  # radio options (OMN-23413)
         assert {b.name for b in select.query(RadioButton)} == {
             entry.provider for entry in picker
         }
-        assert picker[-1].provider == "local"
+        declared = {e.provider for e in setup_provider_traits().picker}
+        local_index = next(
+            i for i, entry in enumerate(picker) if entry.provider == "local"
+        )
+        catalog_indices = [
+            i for i, entry in enumerate(picker) if entry.provider not in declared
+        ]
+        assert local_index < min(catalog_indices)
         select.value = "local"
         await pilot.pause()
         assert app.screen.query_one("#url", Input).value == ""

@@ -37,10 +37,8 @@ Failure modes:
       on a screenshot: "why white text - cretae likea table"), or the header
       has no line under it or sits off its columns (operator 2026-11-26: "one
       libe after provider for better looking?").
-  T15 the TUI reads models.dev, or offers a provider not written from its
-      official docs (operator 2026-11-26: "don't use models.dev or any otehr
-      things just use offcial docs", then "Only the 7", then Hopscotch from
-      its docs).
+  T15 the TUI fetches models.dev at runtime instead of using the shipped
+      catalog-provider list alongside providers written from their docs.
 """
 
 from __future__ import annotations
@@ -53,7 +51,6 @@ from pydantic import SecretStr
 from textual.widgets import Button, DataTable, Input, Static
 
 from omnimarket.handlers.model_catalog import ModelsDevIndex
-from omnimarket.handlers.routing.provider_feature_flags import provider_turned_off
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     KeyScreen,
@@ -102,7 +99,7 @@ _MODELS = {
 }
 
 
-#: Every read of models.dev or its provider list (T15); each answers with
+#: Every runtime read of models.dev or the shipped provider list (T15); each answers with
 #: facts the screens must never show.
 _READS: list[str] = []
 
@@ -122,7 +119,7 @@ def _index(monkeypatch: pytest.MonkeyPatch) -> None:
         return index
 
     def listed(*args, **kwargs):
-        _READS.append("models.dev providers")
+        _READS.append("catalog provider list")
         return real_list(*args, **kwargs)
 
     _READS.clear()
@@ -223,19 +220,18 @@ async def test_config_is_two_tabs_of_provider_and_status() -> None:
         assert screen.view == "configured"
         assert _rows(screen) == ["openrouter", "ollama"]
         assert "ready" in _cells(screen, "openrouter")[1]
-        picker = {  # less a provider its feature flag keeps off
-            e.provider
-            for e in setup_provider_traits().picker
-            if provider_turned_off(e.provider) is None
-        }
+        from omnimarket.nodes.node_onex_setup_effect import cli_tui
+
+        picker = {e.provider for e in cli_tui._picker()}
         tabs = [str(t.label) for t in screen.query("#views Tab")]
-        assert tabs == ["Configured 2", f"Available {len(picker - {'openrouter'})}"]
+        available = picker - {"openrouter", "ollama"}
+        assert tabs == ["Configured 2", f"Available {len(available)}"]
         table.focus()
         await pilot.press("right")
         await _settle(pilot, 3)
         assert screen.view == "available"
         rows = _rows(screen)
-        assert set(rows) == picker - {"openrouter", "ollama"}
+        assert set(rows) == available
         assert "not set up" in _cells(screen, "anthropic")[1]
         assert not screen.query("#found")
         assert not screen.query("RadioSet")
@@ -578,9 +574,8 @@ async def test_providers_read_as_a_framed_table_across_the_width() -> None:
         assert provider + status >= table.size.width * 0.8
 
 
-async def test_the_tui_reads_only_what_official_docs_wrote() -> None:
-    """T15: the seven written providers, and no models.dev read on the way from
-    /config through a new key to the saved models."""
+async def test_config_lists_catalogue_providers_without_fetching_models_dev() -> None:
+    """T15: the shipped list is offered without a runtime models.dev fetch."""
     runner = _runner()
     app, _ = _make(runner)
     async with app.run_test(size=(160, 40)) as pilot:
@@ -599,8 +594,11 @@ async def test_the_tui_reads_only_what_official_docs_wrote() -> None:
             "reflection",
         }
         await _go_to(pilot, screen, "anthropic")
-        offered = {p for p in written if provider_turned_off(p) is None}
+        from omnimarket.nodes.node_onex_setup_effect import cli_tui
+
+        offered = {e.provider for e in cli_tui._picker()}
         assert set(_rows(screen)) == offered - {"openrouter"}
+        assert "deepseek" in offered
         await pilot.press("enter")
         await _settle(pilot)
         window = app.screen
@@ -618,4 +616,4 @@ async def test_the_tui_reads_only_what_official_docs_wrote() -> None:
         await pilot.press("ctrl+s")
         await _settle(pilot, 30)
         assert isinstance(app.screen, ModelPickScreen)
-    assert _READS == []
+    assert "models.dev" not in _READS

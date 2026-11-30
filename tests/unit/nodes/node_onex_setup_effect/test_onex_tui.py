@@ -1037,9 +1037,8 @@ async def test_clear_empties_the_output() -> None:
         assert _log_text(app).strip() == ""
 
 
-def test_config_providers_come_from_the_traits_file_in_its_order() -> None:
-    """Nothing hard-coded: the choices, their order, labels and hints are data;
-    Local Model is last and no server URL is made up (operator 2026-11-13)."""
+def test_config_providers_follow_declared_then_catalogue_order() -> None:
+    """Declared providers stay first, followed by catalog entries."""
     from omnimarket.nodes.node_onex_setup_effect import cli_tui
     from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
         setup_provider_traits,
@@ -1047,12 +1046,18 @@ def test_config_providers_come_from_the_traits_file_in_its_order() -> None:
 
     traits = setup_provider_traits()
     choices = cli_tui._picker()
-    # The file's order, not sorted; only what it writes from official docs, no
-    # models.dev list (operator 2026-11-26, OMN-26688 T15).
+    # The file's order first, then the shipped catalog list.
     assert choices == tuple(  # less a provider its feature flag keeps off
-        e for e in traits.picker if provider_turned_off(e.provider) is None
+        e for e in traits.picker_providers() if provider_turned_off(e.provider) is None
     )
-    assert choices[-1].provider == "local"
+    declared = [e.provider for e in traits.picker]
+    catalog = [e.provider for e in choices if e.provider not in declared]
+    assert [e.provider for e in choices if e.provider in declared] == [
+        p for p in declared if provider_turned_off(p) is None
+    ]
+    assert choices.index(next(e for e in choices if e.provider == "local")) < min(
+        choices.index(next(e for e in choices if e.provider == p)) for p in catalog
+    )
     # One entry for every OpenAI-compatible server: no separate Ollama or vLLM.
     assert [e.provider for e in choices if e in traits.picker] == [
         name

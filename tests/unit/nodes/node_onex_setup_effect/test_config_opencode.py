@@ -9,8 +9,8 @@ gives as /inference plus /openai/v1/chat/completions), so `onex models add
 opencode` already stored a key; /config offered it nowhere.
 
 Failure modes, each with a test:
-  O1 /config does not offer it, offers it under another name, or puts it after
-     the Local Model (the server the user runs stays last).
+     O1 /config does not offer it or offers it under another name; it is still
+     among declared providers before the catalog additions.
   O2 the key window for it does not say where the key goes or where to make
      one, or opening it runs a command.
   O3 OpenCode Go is folded into it rather than offered as its own choice
@@ -41,7 +41,7 @@ def test_config_offers_opencode_before_the_local_model() -> None:
     labels = {e.provider: e.label for e in cli_tui._picker()}
     assert labels["opencode"] == "OpenCode"
     assert cli_tui._hosted("opencode")
-    assert choices[-1] == "local"
+    assert choices.index("opencode") < choices.index("local")
 
 
 async def test_its_key_window_says_where_the_key_goes_and_where_to_make_one() -> None:

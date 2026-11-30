@@ -88,7 +88,7 @@ def _with_providers(monkeypatch: pytest.MonkeyPatch, extra) -> tuple:
     base = setup_provider_traits()
     traits = base.model_copy(update={"picker": (*base.picker, *extra)})
     monkeypatch.setattr(cli_tui, "setup_provider_traits", lambda: traits)
-    return traits.picker
+    return traits.picker_providers()
 
 
 async def test_set_up_providers_come_first_then_a_to_z() -> None:
@@ -97,7 +97,11 @@ async def test_set_up_providers_come_first_then_a_to_z() -> None:
     app = _app(_Runner([], by_command=_selected_rows(connection=False)))
     async with app.run_test(size=(160, 46)) as pilot:
         await _config(pilot, app)
-        rest = [p for p in _a_to_z(setup_provider_traits().picker) if p != "openrouter"]
+        rest = [
+            p
+            for p in _a_to_z(setup_provider_traits().picker_providers())
+            if p != "openrouter"
+        ]
         assert _shown(app) == rest
 
 
@@ -109,11 +113,16 @@ async def test_typing_narrows_the_providers() -> None:
         app.screen.query_one("#provider-search", Input).focus()
         await _type(pilot, "open")
         await pilot.pause()
-        assert sorted(_shown(app)) == ["openai"]  # openrouter is yours (Y1)
+        expected = {
+            entry.provider
+            for entry in setup_provider_traits().picker_providers()
+            if "open" in entry.provider and entry.provider != "openrouter"
+        }
+        assert set(_shown(app)) == expected  # openrouter is yours (Y1)
         for _ in range(4):
             await pilot.press("backspace")
         await pilot.pause()
-        assert len(_shown(app)) == len(setup_provider_traits().picker) - 1
+        assert len(_shown(app)) == len(setup_provider_traits().picker_providers()) - 1
 
 
 async def test_enter_in_the_search_picks_the_first_match() -> None:
@@ -133,14 +142,18 @@ async def test_an_added_provider_row_shows_with_no_code_change(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """S4: a row added to the provider data takes its A-Z place."""
-    picker = _with_providers(
+    _with_providers(
         monkeypatch,
         [ModelSetupPickerProvider(provider="groq", label="Groq", hint="Create a key.")],
     )
     app = _app(_Runner([], by_command=_selected_rows(connection=False)))
     async with app.run_test(size=(160, 46)) as pilot:
         await _config(pilot, app)
-        rest = [p for p in _a_to_z(picker) if p != "openrouter"]
+        rest = [
+            p
+            for p in _a_to_z(setup_provider_traits().picker_providers())
+            if p != "openrouter"
+        ]
         assert _shown(app) == rest
         assert "groq" in _shown(app)
 
