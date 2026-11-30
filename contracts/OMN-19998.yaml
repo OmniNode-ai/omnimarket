@@ -276,6 +276,11 @@ requirements:
     acceptance:
       - id: AC137
         statement: 'AC137: with the signing key absent from the environment and present in a fake store the command publishes a signed message, with the key in the environment the store is not asked, with the key in neither the command is refused, and the node entry injects the secret store reader -- falsifier: uv run --frozen pytest tests/nodes/node_branch_deploy_command_effect/test_store_resolved_signing_key_omn19998.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-tick-units-no-sync
+    statement: Every registry module tick unit runs its launchd job with --no-sync, so no tick syncs a canonical clone's venv back to its own lock.
+    acceptance:
+      - id: AC138
+        statement: 'AC138: every registry_module_tick unit declares tick_no_sync and every rendered launchd tick runs uv with --no-sync, silent-failure-alarm, consumer-group-guard and rescue-patch-review included -- falsifier: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_every_tick_unit_runs_no_sync.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: Recorded gate subject spellings and named causes run through the production ledger parser and contract handler.
@@ -295,6 +300,9 @@ evidence_requirements:
   - kind: tests
     description: The guard folds recorded diffs of a declared shared catalog fingerprint line through parse_diff and the contract handler; the identical-change and pure-deletion controls still refuse, and a pin manifest the overlay does not declare keeps its removed lines.
     command: uv run --frozen pytest tests/nodes/node_pr_duplicate_guard_compute/test_pr_duplicate_guard_shared_base_line.py tests/unit/handlers/scm/test_scm_duplicate_guard_replaces.py -q --no-cov -n 0 -p no:randomly
+  - kind: tests
+    description: The registry units contract and its rendered launchd jobs run through the host installer handler; the three units that synced carry --no-sync.
+    command: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_every_tick_unit_runs_no_sync.py -q --no-cov -n 0 -p no:randomly
 emergency_bypass:
   enabled: false
   justification: ''
@@ -1059,4 +1067,13 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_branch_deploy_command_effect/test_store_resolved_signing_key_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+
+  - id: dod-omn19998-tick-units-no-sync
+    description: Every registry_module_tick unit declares tick_no_sync and every rendered launchd tick runs uv with --no-sync, so silent-failure-alarm, consumer-group-guard and rescue-patch-review stop syncing the omnimarket venv back to its lock on each tick. At the base the three units' tests fail (the rendered job carries no --no-sync); with the change all pass.
+    source: manual
+    binds_ac: [AC138]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_every_tick_unit_runs_no_sync.py -q --no-cov -n 0 -p no:randomly
         cwd: .
