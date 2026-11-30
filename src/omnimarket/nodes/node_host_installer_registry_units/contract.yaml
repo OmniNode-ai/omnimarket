@@ -2449,6 +2449,9 @@ units:
     # A run that outlives this many seconds is ended with its process group and exits 124 (run_timeout_s, OMN-22881).
     # The node's own timeout_ms is 900000 (its contract), so the unit ends a run at the bound the node declares.
     run_timeout_s: 900
+    # The tick reuses the environment installation prepared and never syncs the clone's venv back to its own lock: a sync swaps
+    # omnibase-core under the other jobs mid-run (ModuleNotFoundError, OMN-19998).
+    tick_no_sync: true
     interpreter_candidates:
       - /opt/homebrew/bin/python3.13
       - /usr/local/bin/python3.13
@@ -2551,6 +2554,7 @@ units:
       description: every 21600 s and at load
     registry_project: omnimarket
     run_timeout_s: 900
+    tick_no_sync: true
     interpreter_candidates:
       - /opt/homebrew/bin/python3.13
       - /usr/local/bin/python3.13
@@ -2572,6 +2576,7 @@ units:
       description: every 300 s and at load
     registry_project: omnimarket
     run_timeout_s: 240
+    tick_no_sync: true
     interpreter_candidates:
       - /opt/homebrew/bin/python3.13
       - /usr/local/bin/python3.13
