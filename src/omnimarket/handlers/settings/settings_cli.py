@@ -23,7 +23,7 @@ from collections.abc import Coroutine, Mapping
 from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 import click
 import yaml
@@ -208,6 +208,19 @@ def set_command(overlay: str, key: str, value_json: str, actor: str) -> None:
         click.echo(f"rewrote {rewritten}")
 
 
+class _OverlayRef(NamedTuple):
+    """The one field of a setting the overlay lookup reads, so every lookup shares one resolution site."""
+
+    overlay_id: str
+
+
+def _local_overlay_file(
+    setting: _OverlayRef | ModelSettableSetting, environ: Mapping[str, str]
+) -> Path | None:
+    """The local overlay file an overlay id names under the roots, or ``None``."""
+    return find_node_overlay(setting.overlay_id, environ)
+
+
 def write_back_overlay_file(
     setting: ModelSettableSetting,
     path: str,
@@ -217,7 +230,7 @@ def write_back_overlay_file(
     environ: Mapping[str, str],
 ) -> Path | None:
     """Put ``value`` into the overlay's local file with one more provenance line; ``None`` when no file is under the roots."""
-    file = find_node_overlay(setting.overlay_id, environ)
+    file = _local_overlay_file(setting, environ)
     if file is None:
         return None
     text = file.read_text(encoding="utf-8")
@@ -245,7 +258,7 @@ def write_back_overlay_file(
 
 def _declared_bootstrap_path(environ: Mapping[str, str]) -> Path | None:
     """The bootstrap file path the store provision node's overlay declares (``bootstrap_file``), never a built-in path."""
-    file = find_node_overlay(PROVISION_NODE, environ)
+    file = _local_overlay_file(_OverlayRef(PROVISION_NODE), environ)
     if file is None:
         return None
     document = yaml.safe_load(file.read_text(encoding="utf-8"))
@@ -263,7 +276,7 @@ def _overlay_defaults(
     """Each declared overlay's local file as its default document; an overlay with no file is left out."""
     defaults: dict[str, dict[str, JsonValue]] = {}
     for overlay_id in overlay_ids:
-        file = find_node_overlay(overlay_id, environ)
+        file = _local_overlay_file(_OverlayRef(overlay_id), environ)
         if file is None:
             continue
         document = yaml.safe_load(file.read_text(encoding="utf-8"))
