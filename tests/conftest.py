@@ -1452,3 +1452,17 @@ def host_capacity_overlay(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Pa
     target.write_text(example.read_text(encoding="utf-8"), encoding="utf-8")
     monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(root))
     return target
+
+
+@pytest.fixture
+def operator_command_surface(monkeypatch: pytest.MonkeyPatch) -> None:
+    """OMN-26706: list and run the operator commands (`onex setup`, `onex models`).
+
+    omnibase_core#2362 hides the INTERNAL command groups unless
+    ``ONEX_CLI_SHOW_ALL_COMMANDS`` is on, and a locked core that carries it
+    answers ``No such command 'setup'`` to every test that drives the setup walk.
+    A test that needs the operator surface names it through this fixture instead
+    of inheriting whatever the host environment carries; a subprocess it starts
+    inherits the switch too.
+    """
+    monkeypatch.setenv("ONEX_CLI_SHOW_ALL_COMMANDS", "1")

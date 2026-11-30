@@ -60,6 +60,7 @@ def test_local_model_verify_uses_the_same_engine_without_installing(
             + os.pathsep
             + os.environ.get("PATH", "/usr/bin:/bin"),
             "ONEX_STATE_DIR": str(tmp_path / "state"),
+            # the operator command groups are INTERNAL (omnibase_core#2362): the closed env names the switch
             "ONEX_CLI_SHOW_ALL_COMMANDS": "1",
         },
         cwd=workspace,
@@ -118,6 +119,7 @@ def test_installed_verify_observes_empty_install_without_writes(
             + os.pathsep
             + os.environ.get("PATH", "/usr/bin:/bin"),
             "ONEX_STATE_DIR": str(tmp_path / "state"),
+            # the operator command groups are INTERNAL (omnibase_core#2362): the closed env names the switch
             "ONEX_CLI_SHOW_ALL_COMMANDS": "1",
             **(
                 {"OMNIBASE_PATH": str(tmp_path / "inherited-other-workspace")}
@@ -187,8 +189,9 @@ def _conflicted_shell_home(tmp_path: Path) -> tuple[Path, dict[str, str]]:
         "HOME": str(home),
         "PATH": str(shadow) + os.pathsep + str(Path(cli).parent) + ":/usr/bin:/bin",
         "ONEX_STATE_DIR": str(tmp_path / "state"),
-        "OMNI_HOME": str(tmp_path / "inherited-elsewhere"),
+        # the operator command groups are INTERNAL (omnibase_core#2362): the closed env names the switch
         "ONEX_CLI_SHOW_ALL_COMMANDS": "1",
+        "OMNI_HOME": str(tmp_path / "inherited-elsewhere"),
     }
     return home, environment
 
@@ -329,6 +332,7 @@ def test_secret_bearing_plan_is_refused_before_writes(tmp_path: Path) -> None:
             "PATH": str(Path(sys.executable).parent)
             + os.pathsep
             + os.environ.get("PATH", "/usr/bin:/bin"),
+            # the operator command groups are INTERNAL (omnibase_core#2362): the closed env names the switch
             "ONEX_CLI_SHOW_ALL_COMMANDS": "1",
         },
         cwd=tmp_path,
@@ -370,6 +374,7 @@ def test_default_setup_uses_the_same_versioned_engine(tmp_path: Path) -> None:
             + os.pathsep
             + os.environ.get("PATH", "/usr/bin:/bin"),
             "ONEX_STATE_DIR": str(tmp_path / "state"),
+            # the operator command groups are INTERNAL (omnibase_core#2362): the closed env names the switch
             "ONEX_CLI_SHOW_ALL_COMMANDS": "1",
         },
         cwd=tmp_path,
