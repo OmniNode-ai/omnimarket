@@ -12,21 +12,21 @@ requirements:
     acceptance:
       - id: "AC1"
         statement: |-
-          AC1: the Dependency Security Scan passes at the pushed head, where it fails on the merge base, and the pyasn1 advisories are absent from its report -- falsifier: the scan's safety check exits non-zero at this head, or its report still names pyasn1
+          AC1: the Dependency Security Scan passes at the pushed head, where it fails on the merge base, and the pyasn1 advisories are absent from its report -- falsifier: `uv run --frozen pytest tests/test_omn16375_pyasn1_floor.py::test_the_lock_carries_the_pyasn1_floor -q` fails with the lock at the merge base and passes at this head
   - id: "req-omn16375-floor-not-exception"
     statement: |-
       A lockable fix is a floor, never a dated policy exception.
     acceptance:
       - id: "AC2"
         statement: |-
-          AC2: pyproject.toml declares pyasn1>=0.6.5 and config/safety-policy.yml gains no ignore-vulnerabilities entry for those advisories -- falsifier: the floor is below the fixed release, or the advisories are answered by an ignore entry while the patched release resolves
+          AC2: pyproject.toml declares pyasn1>=0.6.5 and config/safety-policy.yml gains no ignore-vulnerabilities entry for those advisories -- falsifier: `uv run --frozen pytest tests/test_omn16375_pyasn1_floor.py::test_pyproject_declares_the_floor -q` fails with pyproject.toml at the merge base and passes at this head
   - id: "req-omn16375-contract-pins-follow-the-lock"
     statement: |-
       The frozen work contracts verify against the relocked file.
     acceptance:
       - id: "AC3"
         statement: |-
-          AC3: every work contract's uv.lock environment pin equals the sha256 of the tree's uv.lock, so the work-contract checks collect and run -- falsifier: `uv run pytest tests/nodes/test_work_contract_checks.py -q` raises ValueError input_pin_mismatch: uv.lock at collection
+          AC3: every work contract's uv.lock environment pin equals the sha256 of the tree's uv.lock, so the work-contract checks collect and run -- falsifier: `uv run --frozen pytest tests/test_omn16375_pyasn1_floor.py::test_every_contract_pin_equals_the_lock_that_carries_the_floor -q` fails with the lock at the merge base and passes at this head
 evidence_requirements:
   - kind: "tests"
     description: "The work-contract checks collect and run at the pushed head; the two dod-OMN-21090-20 control failures are reproduced on a pristine origin/dev worktree and are not this change's."
@@ -40,8 +40,8 @@ dod_evidence:
     source: "manual"
     binds_ac: ["AC1"]
     checks:
-      - check_type: "command"
-        check_value: "uv run --frozen python -c \"import re,pathlib,sys; t=pathlib.Path('uv.lock').read_text(); m=re.search(r'name = \\\"pyasn1\\\"\\nversion = \\\"([^\\\"]+)\\\"', t); v=tuple(int(x) for x in m.group(1).split('.')); print('locked pyasn1', m.group(1)); sys.exit(0 if v >= (0,6,5) else 1)\""
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/test_omn16375_pyasn1_floor.py::test_the_lock_carries_the_pyasn1_floor -q"
         cwd: "."
   - id: "dod-omn16375-ac2-floor-declared"
     description: "pyproject.toml declares the fixed release as the floor and the safety policy gains no ignore entry for those advisories."
@@ -49,22 +49,15 @@ dod_evidence:
     binds_ac: ["AC2"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run python -c \"import tomllib,pathlib; d=tomllib.loads(pathlib.Path('pyproject.toml').read_text()); assert any(s.startswith('pyasn1>=0.6.5') for s in d['project']['dependencies']); import yaml; p=yaml.safe_load(pathlib.Path('config/safety-policy.yml').read_text()); assert 'SFTY-20261030-78083' not in (p['security']['ignore-vulnerabilities'] or {})\""
+        check_value: "uv run --frozen pytest tests/test_omn16375_pyasn1_floor.py::test_pyproject_declares_the_floor -q"
         cwd: "."
   - id: "dod-omn16375-ac3-contract-pins-follow-the-lock"
     description: "Every work contract's uv.lock environment pin equals the tree's uv.lock digest, so the work-contract checks collect; the two dod-OMN-21090-20 control failures reproduce on a pristine origin/dev worktree."
     source: "manual"
     binds_ac: ["AC3"]
     checks:
-      - check_type: "command"
-        check_value: >-
-          uv run --frozen python -c "import pathlib,sys,yaml;
-          from omnimarket.handlers.work_contracts.loader import verify_pins;
-          from omnimarket.nodes.node_model_work_contract_compute.models.model_work_contract
-          import ModelWorkContract; root=pathlib.Path('.').resolve();
-          fs=sorted((root/'src/omnimarket/configs/work_contracts/contracts').glob('*.yaml'));
-          n=sum(verify_pins(ModelWorkContract(**yaml.safe_load(f.read_text())), root) is None for f in fs);
-          print('verified', n); sys.exit(0 if n>=70 else 1)"
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/test_omn16375_pyasn1_floor.py::test_every_contract_pin_equals_the_lock_that_carries_the_floor -q"
         cwd: "."
   - id: "dod-omn16375-integration-proof"
     description: "The change is proven on the live surface that judges it: the Dependency Security Scan's own conclusion for this head, read back from GitHub, must be success. That scan installs the locked tree and runs safety over it, so a success is the relocked uv.lock and the 70 contract pins exercised together on a real runner rather than asserted locally. Measured at head 97f82ac4: Dependency Security Scan SUCCESS, where the same check exits 64 on the merge base and on every other open pull request of this repository."
