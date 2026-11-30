@@ -11,6 +11,7 @@ decision reads only the tick, so the handler holds no state and stays pure (omni
 
 from __future__ import annotations
 
+import logging
 from functools import lru_cache
 from pathlib import Path
 
@@ -24,6 +25,8 @@ from omnimarket.models.model_runtime_tick_schedule import (
 )
 
 _CONTRACT = Path(__file__).parents[1] / "contract.yaml"
+
+logger = logging.getLogger(__name__)
 
 
 @lru_cache(maxsize=1)
@@ -41,7 +44,7 @@ class HandlerStallResponderScheduledFire:
         self._cfg = config or schedule_config()
 
     def handle(self, request: ModelRuntimeTick) -> ModelScheduledFire | None:
-        return scheduled_fire(
+        fire = scheduled_fire(
             self._cfg,
             now=request.now,
             scheduled_at=request.scheduled_at,
@@ -49,6 +52,16 @@ class HandlerStallResponderScheduledFire:
             tick_id=request.tick_id,
             scheduler_id=request.scheduler_id,
         )
+        if fire is not None:
+            # The runtime logs no line per tick dispatch; this is the one line per opened window
+            # that the runtime log is read back for.
+            logger.info(
+                "stall_responder fire fire_id=%s window_start=%s interval_seconds=%d",
+                fire.fire_id,
+                fire.window_start.isoformat(),
+                fire.interval_seconds,
+            )
+        return fire
 
 
 __all__: list[str] = ["HandlerStallResponderScheduledFire", "schedule_config"]

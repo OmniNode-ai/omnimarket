@@ -241,3 +241,34 @@ async def test_the_runtime_boot_wires_the_contract_and_a_tick_publishes_one_fire
         f"stall-responder-{start:%Y%m%dT%H%M%SZ}"
     ]
     ModelScheduledFire.model_validate(payloads[0])
+
+
+def test_the_tick_that_opens_the_window_logs_one_fire_line_and_other_ticks_log_none(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The runtime logs no line per tick dispatch, so the fire is the handler's own line.
+
+    The dev runtime log is where a fire is read back (OMN-26438 AC3): one line per opened window
+    names the fire id, and the ticks that open no window log nothing.
+    """
+    schedule = ModelRuntimeTickScheduleConfig.model_validate(
+        _contract()["config"]["stall_responder"]["schedule"]
+    )
+    handler = HandlerStallResponderScheduledFire()
+    start = dt.datetime(2026, 11, 22, 6, 0, tzinfo=dt.UTC) + dt.timedelta(
+        seconds=schedule.offset_seconds
+    )
+    with caplog.at_level("INFO"):
+        handler.handle(_tick(start + dt.timedelta(seconds=1)))
+        handler.handle(_tick(start - dt.timedelta(seconds=1)))
+        assert [r for r in caplog.records if "stall_responder fire" in r.message] == []
+        handler.handle(_tick(start))
+    lines = [
+        r.getMessage()
+        for r in caplog.records
+        if "stall_responder fire" in r.getMessage()
+    ]
+    assert lines == [
+        f"stall_responder fire fire_id=stall-responder-{start:%Y%m%dT%H%M%SZ} "
+        f"window_start={start.isoformat()} interval_seconds={schedule.interval_seconds}"
+    ]

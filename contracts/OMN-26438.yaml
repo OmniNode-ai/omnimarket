@@ -85,3 +85,10 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26438 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_stall_responder_compute tests/nodes/node_review_replay_set_effect tests/nodes/node_topic_reaper_scheduled_effect -q --no-cov
+- id: dod-omn26438-stall-fire-line
+  description: The stall responder's scheduled-fire handler logs one INFO line naming the fire id for the tick that opens a window and none for any other tick, because the runtime logs no line per tick dispatch and the fire is otherwise unreadable in the dev runtime log. The test fails on a handler that logs nothing. This binds no criterion by itself; the line in the dev runtime log is read after a dev build carries it, and hosted CI does not run that read.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_stall_responder_compute/test_stall_responder_trigger.py -q --no-cov -k logs_one_fire_line
+    cwd: .
