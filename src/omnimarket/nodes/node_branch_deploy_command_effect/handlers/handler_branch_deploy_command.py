@@ -196,7 +196,8 @@ class HandlerBranchDeployCommand:
         if value or self._settings_store is None:
             return value
         stored = await self._settings_store.read(
-            self._overlay.hmac_secret_folder or DEFAULT_HMAC_SECRET_FOLDER, name
+            self._overlay.hmac_secret_folder or DEFAULT_HMAC_SECRET_FOLDER,
+            self._overlay.hmac_secret_key or name,
         )
         return stored.get_secret_value().strip() if stored is not None else ""
 

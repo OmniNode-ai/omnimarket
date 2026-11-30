@@ -97,3 +97,18 @@ async def test_entry_assembly_injects_the_store(
     monkeypatch.setattr(entry, "load_overlay", overlay)
     handler = build_handler(environ={})
     assert handler._settings_store is not None
+
+
+async def test_overlay_names_the_store_key_when_it_differs_from_the_env_name() -> None:
+    store = FakeStore({("/shared/env", "STORE_HELD_NAME"): SIGNING_KEY})
+    held = overlay().model_copy(update={"hmac_secret_key": "STORE_HELD_NAME"})
+    handler = HandlerBranchDeployCommand(
+        event_bus=FakeBus(),
+        overlay=held,
+        environ={},
+        settings_store=store,
+        key_check_reader=matching_reader(),
+    )
+    result = await handler.handle(request())
+    assert result.status == "published"
+    assert store.asked == [("/shared/env", "STORE_HELD_NAME")]

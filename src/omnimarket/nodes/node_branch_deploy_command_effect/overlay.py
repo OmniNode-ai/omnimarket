@@ -38,6 +38,9 @@ class ModelBranchDeployCommandOverlay(BaseModel):
     hmac_secret_env: str | None = Field(default=None, min_length=1)
     # The store folder holding the signing key under the name ``hmac_secret_env`` gives; read only when the environment
     # does not hold it (OMN-19998). Absent means the house folder (``DEFAULT_HMAC_SECRET_FOLDER``).
+    # The key's name in that folder when it differs from ``hmac_secret_env`` (the dev store holds it as
+    # DEPLOY_AGENT_DEV_HMAC_SECRET); absent means the same name as ``hmac_secret_env``.
+    hmac_secret_key: str | None = Field(default=None, min_length=1)
     hmac_secret_folder: str | None = Field(default=None, pattern=r"^/")
     scope: str = Field(min_length=1)
     build_source: str = Field(min_length=1)
