@@ -35,7 +35,7 @@ pytestmark = pytest.mark.unit
 NOW = "2026-11-13T12:00:00Z"
 HOLD_ROW = (
     "2026-11-10T10:00:00Z | HOLD | lane=orch-1 | id=hold-a | pr=omnimarket#7 | "
-    "to=lane-x | until=2026-11-30T00:00Z | keep omnimarket#7 out"
+    "to=lane-x | until=2027-11-30T00:00Z | keep omnimarket#7 out"
 )
 OTHER_ROW = "2026-11-10T10:01:00Z | STATUS | lane=orch-2 | pr=omnimarket#99 | ok"
 READER_OVERLAY = """\

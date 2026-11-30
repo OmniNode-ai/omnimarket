@@ -44,7 +44,7 @@ NOW = datetime(2026, 11, 2, 3, 0, 0, tzinfo=UTC)
 TOPICS = load_topics()
 HOLD_PR = (
     "HOLD hold-a by=orch-1 scope=<to=lane-x;repo=omnimarket;pr=omnimarket#7> "
-    "until=2026-11-30T00:00:00Z db:row-hold-a"
+    "until=2027-11-30T00:00:00Z db:row-hold-a"
 )
 EMPTY = "HOLD none checked=0 released=0 expired=0 legacy-no-id=0"
 
