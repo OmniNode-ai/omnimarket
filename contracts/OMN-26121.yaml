@@ -124,7 +124,7 @@ dod_evidence:
     check_value: uv run pytest tests/ci/test_omn26121_bus_lane_contract.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26121-lab-work-omnibase-path
-  description: 'The two lab-work run checks of this contract name their workspace root with --omnibase-path "$PWD", so the bus lane declaration is found whatever environment the Done gate runs them in; the test fails at origin/dev (neither names it) and passes at the head.'
+  description: 'Both lab-work run checks name --omnibase-path "$PWD" in the committed contract. Reading the committed revision keeps the merge-base control on its own contract when Repo Evidence overlays the PR contract to scope the checks.'
   source: manual
   binds_ac:
   - AC3
@@ -133,11 +133,15 @@ dod_evidence:
     check_value: uv run pytest tests/ci/test_omn26121_bus_lane_contract.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26121-work-contract-uv-lock-pin
-  description: 'The 70 work contracts that pin uv.lock carry the sha256 of the uv.lock at the head (the pydantic bump changed it); at the previous head tests/nodes/test_work_contract_checks.py failed at collection with input_pin_mismatch: uv.lock, and it passes at this head.'
+  description: 'The work contract corpus loads with its uv.lock pins and rejects evaluator tampering. The same check verifies the locked Pydantic version is above the affected range of SFTY-20261029-23230.'
   source: manual
   binds_ac:
   - AC3
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/nodes/test_work_contract_checks.py -q -n 0 --no-cov -p no:cacheprovider -k test_controls_and_evaluator_immutability_tampering
+    check_value: >-
+      uv run pytest
+      tests/nodes/test_work_contract_checks.py::test_controls_and_evaluator_immutability_tampering
+      tests/nodes/test_work_contract_checks.py::test_work_contract_lock_keeps_pydantic_security_update
+      -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
