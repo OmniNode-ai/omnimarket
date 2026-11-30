@@ -55,7 +55,7 @@ pytestmark = pytest.mark.unit
 
 HOLD_RAW = (
     "2026-11-01T10:00:00Z | HOLD | lane=orch-1 | id=hold-a | to=lane-x "
-    "| repo=omnimarket | pr=omnimarket#7 | until=2026-11-30T00:00:00Z | pause the PR"
+    "| repo=omnimarket | pr=omnimarket#7 | until=2099-12-31T00:00:00Z | pause the PR"
 )
 
 
