@@ -14,7 +14,6 @@ from email.message import Message
 from pathlib import Path, PurePosixPath
 from zipfile import ZipFile
 
-from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
 from omnimarket.nodes.node_apr_packaging_effect.handlers.handler_check_wheels import (
@@ -25,6 +24,8 @@ from omnimarket.nodes.node_apr_packaging_effect.handlers.handler_check_wheels im
 )
 from omnimarket.nodes.node_apr_packaging_effect.handlers.handler_check_wheels import (
     REQUIRED_FORM_FILES,
+    EntryPointConfig,
+    release_requirements,
     require_market_pin,
     verify_wheels,
 )
@@ -32,11 +33,6 @@ from omnimarket.nodes.node_apr_packaging_effect.models.model_apr_packaging impor
     ModelBuildRequest,
     ModelBuildResult,
 )
-
-
-class EntryPointConfig(configparser.ConfigParser):
-    def optionxform(self, optionstr: str) -> str:
-        return optionstr
 
 
 def wheel_info(
@@ -69,10 +65,6 @@ def check_release(
     version = meta["Version"]
     require_market_pin(configured["dependencies"], version)
     require_market_pin(full.get_all("Requires-Dist", []), version)
-    pins = {}
-    for decl in full.get_all("Requires-Dist", []):
-        req = Requirement(decl)
-        pins[canonicalize_name(req.name)] = req
     if console.get("console_scripts", "onex") != "omnibase_core.cli.cli_commands:cli":
         raise ValueError("Upstream onex launcher changed")
     names = set(market.namelist())
@@ -96,25 +88,9 @@ def check_release(
             f"omnimarket {version} lacks required APR payload or registration:\n  "
             + "\n  ".join(problems)
         )
-    # Retain all declared runtime dependencies for the prototype. Substitute exact
-    # customer pins only for unconditional, compatible requirements.
-    deps = []
-    for raw in meta.get_all("Requires-Dist", []):
-        req = Requirement(raw)
-        if req.marker and "extra" in str(req.marker):
-            continue
-        pin = pins.get(canonicalize_name(req.name))
-        if pin and not req.extras and not req.marker:
-            spec = list(pin.specifier)
-            if (
-                len(spec) != 1
-                or spec[0].operator != "=="
-                or pin.marker
-                or not req.specifier.contains(spec[0].version, prereleases=True)
-            ):
-                raise ValueError(f"Customer pin conflicts with {req}")
-            raw = str(pin)
-        deps.append(raw)
+    deps = release_requirements(
+        meta.get_all("Requires-Dist", []), full.get_all("Requires-Dist", [])
+    )
     return meta, entries, directory, deps
 
 

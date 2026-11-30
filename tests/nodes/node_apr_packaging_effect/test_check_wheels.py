@@ -19,6 +19,9 @@ from omnimarket.nodes.node_apr_packaging_effect.handlers.handler_check_wheels im
 
 MARKET_VERSION = "0.4.327"
 ONEX_VERSION = "0.0.1.post1"
+CORE_REQUIREMENT = "omnibase-core>=0.47.75,<0.48.0"
+CORE_VERSION = "0.47.76"
+CORE_PIN = f"omnibase-core=={CORE_VERSION}"
 ONEX_TARGET = "omnibase_core.cli.cli_commands:cli"
 NODE_TARGETS = {name: f"omnimarket.nodes.{name}" for name in EXPECTED_NODES}
 CLI_TARGETS = {
@@ -117,13 +120,20 @@ class VerifyWheelsTests(unittest.TestCase):
         self.temp.cleanup()
 
     def _build(
-        self, *, slim_dependencies: tuple[str, ...] = (), cli_targets=None
+        self,
+        *,
+        full_dependencies: tuple[str, ...] = (CORE_REQUIREMENT,),
+        customer_core: tuple[str, ...] = (CORE_PIN,),
+        slim_dependencies: tuple[str, ...] = (CORE_PIN,),
+        cli_targets: dict[str, str] | None = None,
+        slim_groups: dict[str, dict[str, str]] | None = None,
     ) -> None:
         commands = CLI_TARGETS if cli_targets is None else cli_targets
         _write_wheel(
             self.full_path,
             name="omnimarket",
             version=MARKET_VERSION,
+            dependencies=full_dependencies,
             groups={"onex.nodes": NODE_TARGETS, "onex.cli": commands},
             files=self.full_files,
         )
@@ -131,7 +141,7 @@ class VerifyWheelsTests(unittest.TestCase):
             self.customer_path,
             name="omninode-onex",
             version=ONEX_VERSION,
-            dependencies=(f"omnimarket=={MARKET_VERSION}",),
+            dependencies=(f"omnimarket=={MARKET_VERSION}", *customer_core),
             groups={"console_scripts": {"onex": ONEX_TARGET}},
         )
         _write_wheel(
@@ -143,6 +153,7 @@ class VerifyWheelsTests(unittest.TestCase):
                 "onex.nodes": NODE_TARGETS,
                 "onex.cli": commands,
                 "console_scripts": {"onex": ONEX_TARGET},
+                **(slim_groups or {}),
             },
             files=self.slim_files,
         )
@@ -154,6 +165,96 @@ class VerifyWheelsTests(unittest.TestCase):
         assert result["node_entry_point_count"] == 5
         assert result["cli_entry_point_count"] == 2
         assert result["slim_size"] < result["full_size"]
+
+    def test_requires_slim_core_dependency_from_the_release(self) -> None:
+        for dependencies in (
+            (),
+            ("omnibase-core==0.47.75",),
+            ("omnibase-core>=0.47.75",),
+            (f"{CORE_PIN}; extra == 'cli'",),
+            (f"{CORE_PIN}; sys_platform == 'darwin'",),
+            (CORE_PIN, "omnibase-core<0.47.76"),
+        ):
+            with self.subTest(dependencies=dependencies):
+                self._build(slim_dependencies=dependencies)
+                with pytest.raises(VerificationError, match="omnibase-core"):
+                    verify_wheels(self.full_path, self.customer_path, self.slim_path)
+
+    def test_requires_market_to_declare_core_for_the_base_install(self) -> None:
+        self._build(
+            full_dependencies=(f"{CORE_REQUIREMENT}; extra == 'cli'",),
+            slim_dependencies=(),
+        )
+        with pytest.raises(VerificationError, match="omnibase-core"):
+            verify_wheels(self.full_path, self.customer_path, self.slim_path)
+
+    def test_uses_unconditional_customer_core_pin_in_either_order(self) -> None:
+        optional = "omnibase-core==0.47.79; extra == 'test'"
+        for customer in ((CORE_PIN, optional), (optional, CORE_PIN)):
+            with self.subTest(customer=customer):
+                self._build(customer_core=customer)
+                verify_wheels(self.full_path, self.customer_path, self.slim_path)
+        self._build(customer_core=(optional,), slim_dependencies=(CORE_REQUIREMENT,))
+        verify_wheels(self.full_path, self.customer_path, self.slim_path)
+
+    def test_rejects_conflicting_unconditional_customer_core_pins_in_either_order(
+        self,
+    ) -> None:
+        other = "omnibase-core==0.47.79"
+        for customer in ((CORE_PIN, other), (other, CORE_PIN)):
+            with self.subTest(customer=customer):
+                self._build(customer_core=customer, slim_dependencies=(customer[-1],))
+                with pytest.raises(VerificationError, match="omnibase-core"):
+                    verify_wheels(self.full_path, self.customer_path, self.slim_path)
+
+    def test_pins_core_without_dropping_market_extras(self) -> None:
+        market = "omnibase-core[cli]>=0.47.75,<0.48.0"
+        self._build(
+            full_dependencies=(market,),
+            slim_dependencies=(f"omnibase-core[cli]=={CORE_VERSION}",),
+        )
+        verify_wheels(self.full_path, self.customer_path, self.slim_path)
+        for incomplete in (market, CORE_PIN):
+            with self.subTest(slim=incomplete):
+                self._build(
+                    full_dependencies=(market,), slim_dependencies=(incomplete,)
+                )
+                with pytest.raises(VerificationError, match="omnibase-core"):
+                    verify_wheels(self.full_path, self.customer_path, self.slim_path)
+
+    def test_rejects_customer_core_pin_incompatible_with_market(self) -> None:
+        self._build(full_dependencies=("omnibase-core>=0.48.0",))
+        with pytest.raises(VerificationError, match="omnibase-core"):
+            verify_wheels(self.full_path, self.customer_path, self.slim_path)
+
+    def test_retains_market_core_requirement_if_customer_does_not_pin_it(self) -> None:
+        self._build(
+            customer_core=(), slim_dependencies=("Omnibase_Core<0.48.0,>=0.47.75",)
+        )
+        verify_wheels(self.full_path, self.customer_path, self.slim_path)
+        self._build(customer_core=(), slim_dependencies=("omnibase-core>=0.49",))
+        with pytest.raises(VerificationError, match="omnibase-core"):
+            verify_wheels(self.full_path, self.customer_path, self.slim_path)
+
+    def test_rejects_wrong_case_in_slim_entry_point_names(self) -> None:
+        for group, entries, required_name in (
+            ("console_scripts", {"onex": ONEX_TARGET}, "onex"),
+            ("onex.cli", CLI_TARGETS, "mcp-stdio"),
+            ("onex.nodes", NODE_TARGETS, "node_mcp_stdio_serve_effect"),
+        ):
+            with self.subTest(group=group):
+                renamed = entries.copy()
+                renamed[required_name.upper()] = renamed.pop(required_name)
+                self._build(slim_groups={group: renamed})
+                with pytest.raises(VerificationError, match=required_name):
+                    verify_wheels(self.full_path, self.customer_path, self.slim_path)
+
+    def test_allows_distinct_case_sensitive_names_in_full_market(self) -> None:
+        self._build(
+            cli_targets={**CLI_TARGETS, "MCP-STDIO": CLI_TARGETS["mcp-stdio"]},
+            slim_groups={"onex.cli": CLI_TARGETS},
+        )
+        verify_wheels(self.full_path, self.customer_path, self.slim_path)
 
     def test_rejects_customer_pin_mismatch(self) -> None:
         _write_wheel(
@@ -208,6 +309,7 @@ class VerifyWheelsTests(unittest.TestCase):
             self.slim_path,
             name="omninode-apr",
             version=MARKET_VERSION,
+            dependencies=(CORE_PIN,),
             groups={
                 "onex.nodes": {
                     **NODE_TARGETS,
@@ -273,6 +375,7 @@ class VerifyWheelsTests(unittest.TestCase):
             self.slim_path,
             name="omninode-apr",
             version=MARKET_VERSION,
+            dependencies=(CORE_PIN,),
             groups={
                 "onex.nodes": NODE_TARGETS,
                 "onex.cli": CLI_TARGETS,

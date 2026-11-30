@@ -24,6 +24,7 @@ from omnimarket.nodes.node_apr_packaging_effect.models.model_apr_packaging impor
     ModelCheckResult,
 )
 
+CORE_NAME = "omnibase-core"
 FULL_NAME = "omnimarket"
 CUSTOMER_NAME = "omninode-onex"
 SLIM_NAME = "omninode-apr"
@@ -88,10 +89,15 @@ def require_market_pin(requirements: Iterable[str], version: str) -> None:
     )
 
 
+class EntryPointConfig(configparser.ConfigParser):
+    def optionxform(self, optionstr: str) -> str:
+        return optionstr
+
+
 def _entry_points(content: bytes | None, wheel_path: Path) -> dict[str, dict[str, str]]:
     if content is None:
         return {}
-    parser = configparser.ConfigParser(interpolation=None, strict=True)
+    parser = EntryPointConfig(interpolation=None, strict=True)
     try:
         parser.read_string(content.decode("utf-8"))
     except (UnicodeDecodeError, configparser.Error) as exc:
@@ -156,6 +162,77 @@ def _group(wheel: Wheel, group: str) -> dict[str, str]:
 
 def _dependencies(wheel: Wheel) -> list[str]:
     return list(wheel.metadata.get_all("Requires-Dist", []))
+
+
+def _customer_pins(customer: Iterable[str]) -> dict[str, Requirement]:
+    pins: dict[str, Requirement] = {}
+    for pin in map(Requirement, customer):
+        name = canonicalize_name(pin.name)
+        if name == CORE_NAME:
+            if pin.marker is not None:
+                continue
+            previous = pins.get(name)
+            if previous is not None:
+                if pin.specifier != previous.specifier or pin.url != previous.url:
+                    raise VerificationError(
+                        f"Conflicting unconditional {CORE_NAME} pins: {previous}, {pin}"
+                    )
+                pin.extras.update(previous.extras)
+        pins[name] = pin
+    return pins
+
+
+def release_requirements(market: Iterable[str], customer: Iterable[str]) -> list[str]:
+    """Retain Market runtime dependencies and apply compatible exact customer pins."""
+    pins = _customer_pins(customer)
+    dependencies = []
+    for raw in market:
+        req = Requirement(raw)
+        if req.marker and "extra" in str(req.marker):
+            continue
+        name = canonicalize_name(req.name)
+        pin = pins.get(name)
+        if pin and not req.marker and (name == CORE_NAME or not req.extras):
+            spec = list(pin.specifier)
+            if (
+                len(spec) != 1
+                or spec[0].operator != "=="
+                or pin.marker
+                or (
+                    name == CORE_NAME
+                    and (req.url is not None or spec[0].version.endswith(".*"))
+                )
+                or not req.specifier.contains(spec[0].version, prereleases=True)
+            ):
+                raise VerificationError(f"Customer pin conflicts with {req}: {pin}")
+            raw = str(pin)
+            if name == CORE_NAME and req.extras:
+                req.specifier = pin.specifier
+                req.extras.update(pin.extras)
+                raw = str(req)
+        dependencies.append(raw)
+    return dependencies
+
+
+def _core_dependencies(wheel: Wheel) -> list[str]:
+    return [
+        raw
+        for raw in _dependencies(wheel)
+        if canonicalize_name(Requirement(raw).name) == CORE_NAME
+    ]
+
+
+def _verify_core_dependency(full: Wheel, customer: Wheel, slim: Wheel) -> None:
+    matched = release_requirements(
+        _core_dependencies(full), _core_dependencies(customer)
+    )
+    expected = {Requirement(raw) for raw in matched}
+    actual = {Requirement(raw) for raw in _core_dependencies(slim)}
+    if not any(req.marker is None for req in expected) or actual != expected:
+        raise VerificationError(
+            "Slim wheel must carry the matched release's unconditional omnibase-core "
+            f"dependency: expected {sorted(map(str, expected))}, found {sorted(map(str, actual))}"
+        )
 
 
 def _cli_target_module(target: str, *, name: str, wheel: Wheel) -> str:
@@ -256,6 +333,8 @@ def verify_wheels(
             "Slim wheel must not depend on full Market or customer distribution: "
             + ", ".join(sorted(forbidden))
         )
+
+    _verify_core_dependency(full, customer, slim)
 
     slim_namespace = {name for name in slim.members if name.startswith("omnimarket/")}
     full_namespace = {name for name in full.members if name.startswith("omnimarket/")}

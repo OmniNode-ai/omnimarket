@@ -26,15 +26,15 @@ from . import test_check_wheels as wheel_fixtures
 from .test_build_light import write_release_config
 from .test_check_wheels import (
     CLI_TARGETS,
+    CORE_PIN,
+    CORE_REQUIREMENT,
+    CORE_VERSION,
     MARKET_VERSION,
     NODE_TARGETS,
     ONEX_TARGET,
     ONEX_VERSION,
     _write_wheel,
 )
-
-CORE_VERSION = "0.47.76"
-
 
 RENDERER_NODE = "omnimarket/nodes/node_onex_installer_render_compute/"
 MARKET_PACKAGE_FILES = {"omnimarket/__init__.py", "omnimarket/nodes/__init__.py"}
@@ -132,7 +132,7 @@ class SlimInstallerIntegrationTests(unittest.TestCase):
             self.full_path,
             name="omnimarket",
             version=MARKET_VERSION,
-            dependencies=("omnibase-core>=0.47.0", "packaging>=24.0; extra == 'dev'"),
+            dependencies=(CORE_REQUIREMENT, "packaging>=24.0; extra == 'dev'"),
             groups={"onex.nodes": NODE_TARGETS, "onex.cli": CLI_TARGETS},
             files=self.full_files,
         )
@@ -143,7 +143,7 @@ class SlimInstallerIntegrationTests(unittest.TestCase):
             version=ONEX_VERSION,
             dependencies=(
                 f"omnimarket=={MARKET_VERSION}",
-                f"omnibase-core=={CORE_VERSION}",
+                CORE_PIN,
             ),
             groups={"console_scripts": {"onex": ONEX_TARGET}},
         )

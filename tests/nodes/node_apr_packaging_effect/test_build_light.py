@@ -22,6 +22,7 @@ from omnimarket.nodes.node_apr_packaging_effect.handlers.handler_build_light imp
     stage,
 )
 from omnimarket.nodes.node_apr_packaging_effect.handlers.handler_check_wheels import (
+    release_requirements,
     verify_wheels,
 )
 
@@ -115,6 +116,13 @@ def write_release_config(root: Path, version: str, customer_version: str) -> Pat
     return path
 
 
+def test_non_core_dependency_pinning_preserves_builder_behavior() -> None:
+    assert release_requirements(
+        ("utility @ file:///wheelhouse/utility.whl", "library[plugin]>=1"),
+        ("utility==1.2", "library==2"),
+    ) == ["utility==1.2", "library[plugin]>=1"]
+
+
 class BuildLightTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
@@ -128,12 +136,14 @@ class BuildLightTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temp.cleanup()
 
-    def _write_inputs(self, *, pin: str = MARKET_VERSION) -> None:
+    def _write_inputs(
+        self, *, pin: str = MARKET_VERSION, market_core: str = "omnibase-core>=1.0"
+    ) -> None:
         _wheel(
             self.market_path,
             name="omnimarket",
             version=MARKET_VERSION,
-            requires=("omnibase-core>=1.0", "packaging>=23; extra == 'dev'"),
+            requires=(market_core, "packaging>=23; extra == 'dev'"),
             entries={"onex.nodes": NODE_TARGETS, "onex.cli": CLI_TARGETS},
             files=self.market_files,
         )
@@ -184,6 +194,13 @@ class BuildLightTests(unittest.TestCase):
             == "omnimarket.nodes.node_agent_performance_review_form_effect.cli:performance_review_group"
         )
         assert (destination / "LICENSE").is_file()
+
+    def test_stages_customer_core_pin_with_market_extras(self) -> None:
+        self._write_inputs(market_core="omnibase-core[cli]>=1.0")
+        destination = self.root / "staged"
+        self._stage(destination)
+        project = tomllib.loads((destination / "pyproject.toml").read_text())["project"]
+        assert project["dependencies"] == [f"omnibase-core[cli]=={CORE_PIN}"]
 
     def test_rejects_mismatched_customer_pin_before_staging(self) -> None:
         self._write_inputs(pin="0.4.326")
