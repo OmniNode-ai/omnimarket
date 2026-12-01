@@ -1,0 +1,123 @@
+schema_version: 1.0.0
+ticket_id: OMN-26707
+title: 'The lane work event classifier: a pure compute node that turns every raw result into a named lane work event'
+summary: 'The overlay document of node_lane_work_event_classify_compute has a typed model in the shared overlay documents package, merged ahead of the node (omnimarket#6957), so its overlay document can be pinned to a merged revision that holds the model.'
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn26707-overlay-model-ahead
+  statement: The lane work event classifier's overlay document has a typed model in omnimarket that its overlay document can be pinned to ahead of the node.
+  acceptance:
+  - id: AC8
+    statement: 'AC8: ModelLaneWorkClassifyOverlay validates the overlay document of the lane work event classifier and refuses a malformed one -- falsifier: tests/unit/models/test_lane_work_classify_overlay_document_omn26707.py fails collection or any of its tests fails'
+evidence_requirements: []
+dod_evidence:
+- id: dod-omn26707-overlay-model-tests
+  description: The overlay document model for the lane work event classifier accepts a valid document and refuses malformed ones; the test file fails at collection with ModuleNotFoundError before the model module exists and passes after.
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/models/test_lane_work_classify_overlay_document_omn26707.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26707-overlay-model-spike-fields
+  description: The shared overlay model carries evidence_limit, log_timestamp_pattern and the rule fields red_kind and source, the same four fields as the node's own model on omnimarket#6957; the tests that load them, and refuse a missing evidence_limit or a red_kind off a log_read rule, fail before the fields exist and pass after.
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/models/test_lane_work_classify_overlay_document_omn26707.py -q --no-cov -n 0 -p no:randomly -k "evidence_limit or log_timestamp or red_kind or source"
+    cwd: .
+- id: dod-omn26707-cli-surface-switch-tests
+  description: The tests that run the installed onex command in a subprocess with a hand-built environment carry ONEX_CLI_SHOW_ALL_COMMANDS=1, because the core dev tag this change pins hides internal command groups such as models and setup unless that switch is on; named_connections_cli fails with "No such command 'models'" without it and passes with it.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/e2e/test_named_connections_cli.py tests/e2e/test_endpoint_catalog_cli.py tests/unit/routing/test_reflection_provider.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26707-overlay-model-integration-proof
+  description: Run the overlay model tests on a lab host at the pushed head. This local completion proof carries no hosted AC bindings.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: >-
+      env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}"
+      --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)"
+      --lane dod-integration-proof-26707-model --kind test --timeout 600 --
+      uv run --frozen --no-editable pytest tests/unit/models/test_lane_work_classify_overlay_document_omn26707.py
+      -q -n 0 --no-cov --refuse-skips -o pythonpath=
+    cwd: .
+- id: dod-omn26707-malformed-terminal-test
+  description: The inference-leg dispatch-failure test reads the typed terminal the pinned infra publishes for a publisher_malformed command (ModelMalformedCommandTerminal) and not the consume boundary's ModelBoundaryFailureTerminal; it fails with extra_forbidden on topic and workflow_id before the change and passes after.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_omn17445_effect_and_gate_failure_terminals.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26707-lock-reds-cleared
+  description: The lock names pydantic at 2.14 or later (the safety advisory affects below 2.14.0) and the omnibase-core lock version equals the version its pinned tag installs (0.47.82.dev3+g94ed7507).
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: python3 -c "import tomllib;p={x['name']:x['version'] for x in tomllib.load(open('uv.lock','rb'))['package']};assert tuple(map(int,p['pydantic'].split('.')[:2]))>=(2,14),p['pydantic'];assert p['omnibase-core']=='0.47.82.dev3+g94ed7507',p['omnibase-core']"
+    cwd: .
+- id: dod-omn26707-models-help-and-judged-refusal
+  description: The onex models help test reads the CLI with the operator surface on, and the judged-refusal test accepts any required field the recorded payload lacks, so neither depends on the core dev tag's field order or hidden commands.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: uv run pytest tests/unit/cli/test_models_help_names_no_ticket.py tests/nodes/node_projection_eval_results/test_eval_results_mapping.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26707-structured-overlay-load
+  description: The overlay reader loads the classifier's YAML document in rule order and identifies evidence_limit when the document supplies zero.
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/models/test_lane_work_classify_overlay_document_omn26707.py -q --no-cov -n 0 -p no:randomly -k structured_overlay --refuse-skips
+    cwd: .
+- id: dod-omn26707-overlay-model-level-with-dev
+  description: The overlay document model branch carries the current dev (merged, no conflict) and the overlay document model tests, run with the lab work unit on the merged head, pass; the tests read the model at its shared overlay documents path.
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/models/test_lane_work_classify_overlay_document_omn26707.py -q --no-cov -n 0 -p no:randomly --refuse-skips
+    cwd: .
+- id: dod-omn26707-overlay-model-known-bad-known-good
+  description: The overlay model tests fail on dev, where the shared overlay documents path holds no lane work classifier model, and pass on the head of this change at its pushed sha.
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/models/test_lane_work_classify_overlay_document_omn26707.py -q --no-cov -n 0 -p no:randomly --refuse-skips -k "refused"
+    cwd: .
+- id: dod-omn26707-model-level-with-dev-pyasn1
+  description: The overlay document model branch carries dev through the pyasn1 floor change, merged with no conflict, and the overlay document model tests pass on that merged head.
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/models/test_lane_work_classify_overlay_document_omn26707.py -q --no-cov -n 0 -p no:randomly --refuse-skips
+    cwd: .
+- id: dod-omn26707-overlay-model-level-with-dev-d666b03
+  description: The overlay document model branch carries dev at d666b0361a (merged, no conflict) and drops its own edit of the code graph example test, since dev now dates the example allowlist entry 2099-01-01; the overlay document model tests and the code graph check tests pass on the merged head.
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/models/test_lane_work_classify_overlay_document_omn26707.py tests/nodes/node_code_graph_effect/test_code_graph_check.py -q --no-cov -n 0 -p no:randomly --refuse-skips
+    cwd: .
