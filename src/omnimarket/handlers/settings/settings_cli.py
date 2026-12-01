@@ -103,18 +103,6 @@ def _run_on_one_loop[T](coro: Coroutine[Any, Any, T]) -> T:
     return _LOOP.run_until_complete(coro)
 
 
-_LOOP: asyncio.AbstractEventLoop | None = None
-
-
-def _run_on_one_loop[T](coro: Coroutine[Any, Any, T]) -> T:
-    """Run ``coro`` on this process's one event loop: a Valkey client belongs to the loop that first used it, so a
-    new loop per read made every read after the first fail (measured on the dev store, OMN-24052)."""
-    global _LOOP
-    if _LOOP is None or _LOOP.is_closed():
-        _LOOP = asyncio.new_event_loop()
-    return _LOOP.run_until_complete(coro)
-
-
 async def _read(store: ProtocolOverlayStore, overlay: str) -> Mapping[str, Any] | None:
     return await store.read_current(overlay)
 
