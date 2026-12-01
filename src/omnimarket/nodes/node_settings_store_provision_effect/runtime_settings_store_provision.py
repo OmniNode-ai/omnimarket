@@ -69,7 +69,7 @@ async def _run(lane: str, logins: tuple[EnumSettingsStoreLogin, ...]) -> int:
     sys.stdout.write(
         f"outcome={result.outcome.value} ok={result.ok} lane={result.lane} "
         f"applied={','.join(result.applied)} unchanged={','.join(result.unchanged)} "
-        f"secret={result.secret_folder or ''}/{result.secret_key or ''} detail={result.detail}\n"
+        f"detail={result.detail}\n"
     )
     return 0 if result.ok else 1
 
