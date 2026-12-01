@@ -104,4 +104,4 @@ runtime_dispatch:
     command: HandlerMcpToolsList.handle, built with the registry reader and the overlay
     owner: OmniNode Platform Team
 metadata:
-  transport_type: local
+  transport_type: database

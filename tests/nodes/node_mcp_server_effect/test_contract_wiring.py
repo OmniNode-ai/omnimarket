@@ -168,3 +168,8 @@ def test_database_read_runs_when_called_from_a_running_event_loop(
         return module._projections_from_environment()
 
     assert asyncio.run(call_from_loop()) == ["dsn-from-env"]
+
+
+def test_contract_declares_the_database_transport_its_reader_uses() -> None:
+    """The reader opens an asyncpg pool, so the Compliance Sweep needs the contract to say DATABASE."""
+    assert packaged_contract_value(PACKAGE, "metadata", "transport_type") == "database"
