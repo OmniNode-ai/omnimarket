@@ -73,6 +73,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from omnimarket.config import get_settings
 from omnimarket.handlers.network_bindings import network_host
 from omnimarket.nodes.node_model_setup_effect.connection_storage import (
     read_named_connections,
@@ -387,6 +388,18 @@ class CustomerKeyRefusedError(Exception):
         )
 
 
+def lane_chain_tenant_ids() -> frozenset[str]:
+    """Tenants the settings store gives a lane chain: ours, never a customer's (OMN-19998).
+
+    A lane tenant (the stability tenant, for one) runs on a route declared for its lane,
+    and that route is one rung of the responder chain. Listing it here is what lets a
+    refused answer climb to the chain's next live tier. A customer's own-key session is
+    not listed and keeps talking only to the provider it chose.
+    """
+    raw = get_settings().onex_lane_chain_tenant_ids
+    return frozenset(part.strip() for part in raw.split(",") if part.strip())
+
+
 def is_customer_attributed(tenant_id: str | None) -> bool:
     """Return whether this delegation belongs to a CUSTOMER rather than to us.
 
@@ -405,6 +418,8 @@ def is_customer_attributed(tenant_id: str | None) -> bool:
         return False
     normalized = tenant_id.strip()
     if not normalized:
+        return False
+    if normalized in lane_chain_tenant_ids():
         return False
     return normalized not in {HOUSE_TENANT_SLUG, str(HOUSE_TENANT_UUID)}
 

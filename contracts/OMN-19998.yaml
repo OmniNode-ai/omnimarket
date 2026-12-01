@@ -296,6 +296,11 @@ requirements:
     acceptance:
       - id: AC141
         statement: 'AC141: every registry_module_tick unit declares tick_no_sync and every rendered launchd tick runs uv with --no-sync, silent-failure-alarm, consumer-group-guard and rescue-patch-review included -- falsifier: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_every_tick_unit_runs_no_sync.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-lane-chain-escalation
+    statement: A lane tenant whose chain the settings store declares climbs to the chain's next live tier when its answer is an ambiguous unmarked deliverable, and a customer's own-key session never leaves its chosen provider.
+    acceptance:
+      - id: AC142
+        statement: 'AC142: a refused unmarked reply on a listed lane tenant on its one rung re-routes to the next tier instead of ending the receipt; the same tenant unlisted and a customer own-key route end on their own route -- falsifier: uv run --frozen pytest tests/unit/delegation/test_omn19998_ambiguous_unmarked_escalates.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: Recorded gate subject spellings and named causes run through the production ledger parser and contract handler.
@@ -318,6 +323,9 @@ evidence_requirements:
   - kind: tests
     description: The registry units contract and its rendered launchd jobs run through the host installer handler; the three units that synced carry --no-sync.
     command: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_every_tick_unit_runs_no_sync.py -q --no-cov -n 0 -p no:randomly
+  - kind: tests
+    description: The recorded unmarked reply runs through the bus orchestrator, the quality gate and the escalation decision for a listed lane tenant, an unlisted one and a customer's own-key route.
+    command: uv run --frozen pytest tests/unit/delegation/test_omn19998_ambiguous_unmarked_escalates.py -q --no-cov -n 0 -p no:randomly
 emergency_bypass:
   enabled: false
   justification: ''
@@ -1133,4 +1141,12 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_hook_parse_probe_compute -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-lane-chain-escalation
+    description: Replays the unmarked reply of the stability lane's one rung through HandlerDelegationWorkflow, the quality gate reducer and the escalation decision. The listed lane tenant climbs; at the base it ends failed. The unlisted tenant and the customer's own-key route end on their own route. The recorded reply is reconstructed from the measured failure class, not a byte capture. This scoped proof does not assert the controller timer criteria or a live receipt.
+    source: manual
+    binds_ac: [AC142]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/delegation/test_omn19998_ambiguous_unmarked_escalates.py -q --no-cov -n 0 -p no:randomly
         cwd: .
