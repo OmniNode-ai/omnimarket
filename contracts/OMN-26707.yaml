@@ -112,3 +112,11 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/models/test_lane_work_classify_overlay_document_omn26707.py -q --no-cov -n 0 -p no:randomly --refuse-skips
     cwd: .
+- id: dod-omn26707-code-graph-example-allowlist-clock
+  description: The code graph check test no longer reads the example overlay's fixed allowlist date against the real clock; it fails with ALLOWLIST-EXPIRED once 2026-12-01 has passed, and passes with the fixture dating its entry thirty days ahead.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_code_graph_effect/test_pr_check.py -q --no-cov -n 0 -p no:randomly
+    cwd: .

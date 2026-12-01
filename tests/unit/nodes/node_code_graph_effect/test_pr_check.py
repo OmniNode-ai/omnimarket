@@ -10,6 +10,7 @@ unreachable and the same check goes red on it.
 
 from __future__ import annotations
 
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -43,6 +44,9 @@ def clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     make_clone(clones, "example_app", APP)
     document = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
     document["graph_backend"] = "git"
+    # The example's fixed expiry date passes in real time; the check reads the real clock.
+    for entry in document["allowlist"]:
+        entry["expires"] = (date.today() + timedelta(days=30)).isoformat()
     target = tmp_path / "overlays" / "node_code_graph_effect" / "overlay.yaml"
     target.parent.mkdir(parents=True)
     target.write_text(yaml.safe_dump(document), encoding="utf-8")
