@@ -23,6 +23,10 @@ Python carries ``terminal_failure_cause``: the runtime's failure-terminal guard
 publishes a result carrying one on that topic (OMN-20867). Without that field no
 result can reach the failure terminal, and it stays an offender.
 
+A topic named under the contract's top-level ``provisioning_only_publish_topics``
+is exempt as well: it is in ``event_bus.publish_topics`` so boot provisioning
+creates it, not because the node's Python publishes it.
+
 The gate is a burn-down ratchet against
 ``scripts/ci/contract_publish_parity_baseline.py``: the frozen set may only
 shrink. A new offender hard-fails.
@@ -89,6 +93,7 @@ def scan_publish_parity(root: Path) -> list[ModelPublishParityFinding]:
         node_dir = contract_path.parent
         source = _node_source(node_dir)
         exempt = {str(raw.get("terminal_event"))} | _routed_result_topics(raw, source)
+        exempt |= _provisioning_only_topics(raw)
         if _FAILURE_CAUSE_EVIDENCE.search(source):
             exempt |= _failure_terminals(raw)
         candidates = sorted({str(topic) for topic in declared} - exempt)
@@ -100,6 +105,21 @@ def scan_publish_parity(root: Path) -> list[ModelPublishParityFinding]:
                 )
             )
     return findings
+
+
+def _provisioning_only_topics(raw: dict[str, object]) -> set[str]:
+    """Topics a contract marks as listed in publish_topics only for boot provisioning.
+
+    The runtime creates only the topics in a loaded contract's event_bus, so a
+    node whose Python does not publish a topic (a command topic another node
+    writes, a terminal the runtime publishes) lists it there and names it under
+    ``provisioning_only_publish_topics``. Only topics also declared in
+    ``event_bus.publish_topics`` count; the marker never adds a declaration.
+    """
+    marked = raw.get("provisioning_only_publish_topics")
+    if not isinstance(marked, list):
+        return set()
+    return {str(topic) for topic in marked}
 
 
 def _failure_terminals(raw: dict[str, object]) -> set[str]:

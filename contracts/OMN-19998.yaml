@@ -296,6 +296,11 @@ requirements:
     acceptance:
       - id: AC141
         statement: 'AC141: every registry_module_tick unit declares tick_no_sync and every rendered launchd tick runs uv with --no-sync, silent-failure-alarm, consumer-group-guard and rescue-patch-review included -- falsifier: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_every_tick_unit_runs_no_sync.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-publish-parity-provisioning-only
+    statement: The contract publish parity gate accepts a publish topic a contract names under provisioning_only_publish_topics, and still refuses an unmarked topic with no publish call.
+    acceptance:
+      - id: AC142
+        statement: 'AC142: a topic named under provisioning_only_publish_topics is not an offender and an unmarked unpublished topic is -- falsifier: uv run --frozen pytest tests/gates/test_contract_publish_parity.py -q --no-cov -n 0 -p no:randomly -k provisioning_only'
 evidence_requirements:
   - kind: tests
     description: Recorded gate subject spellings and named causes run through the production ledger parser and contract handler.
@@ -1117,4 +1122,12 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_every_tick_unit_runs_no_sync.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-publish-parity-provisioning-only
+    description: The publish parity gate exempts a topic named under provisioning_only_publish_topics and still reports an unmarked unpublished topic. At the base the marked topic is reported; with the change it is not.
+    source: manual
+    binds_ac: [AC142]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/gates/test_contract_publish_parity.py -q --no-cov -n 0 -p no:randomly -k provisioning_only
         cwd: .

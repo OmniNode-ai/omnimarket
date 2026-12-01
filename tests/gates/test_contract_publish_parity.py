@@ -279,3 +279,22 @@ def test_published_events_class_the_node_never_defines_is_still_an_offender(
             undeclared_topics=("onex.evt.omnimarket.example-read-completed.v1",),
         )
     ]
+
+
+@pytest.mark.unit
+def test_provisioning_only_topic_is_exempt_and_unmarked_is_not(tmp_path: Path) -> None:
+    node = tmp_path / "node_x_effect"
+    node.mkdir()
+    (node / "handler.py").write_text("def run() -> None:\n    return None\n")
+    marked = (
+        "event_bus:\n  publish_topics:\n    - onex.evt.x.a.v1\n    - onex.evt.x.b.v1\n"
+        "provisioning_only_publish_topics:\n  - onex.evt.x.a.v1\n"
+    )
+    (node / "contract.yaml").write_text(marked)
+    findings = scan_publish_parity(tmp_path)
+    assert [f.undeclared_topics for f in findings] == [("onex.evt.x.b.v1",)]
+
+    (node / "contract.yaml").write_text(
+        "event_bus:\n  publish_topics:\n    - onex.evt.x.a.v1\n"
+    )
+    assert scan_publish_parity(tmp_path)
