@@ -752,7 +752,11 @@ def _provider_facts(raw: dict[str, object]) -> dict[str, Any]:
     provider_id = raw.get("provider_id")
     provider_code = raw.get("provider_code")
     status = _as_optional_int(raw.get("http_status"))
+    file_tool_calls = raw.get("file_tool_calls")
     return {
+        "file_tool_calls": tuple(file_tool_calls)
+        if isinstance(file_tool_calls, (list, tuple))
+        else (),
         "provider_id": str(provider_id) if provider_id else None,
         "http_status": status if status is not None and 100 <= status <= 599 else None,
         "provider_code": str(provider_code) if provider_code else None,
