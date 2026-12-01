@@ -31,6 +31,9 @@ NOW = datetime(2026, 12, 1, 14, 0, tzinfo=UTC)
 REPO = "OmniNode-ai/omnimarket"
 MODEL = "src/omnimarket/models/model_lane_work_overlay.py"
 NODE_FILE = "src/omnimarket/nodes/node_lane_work_orchestrator/handlers/handler.py"
+CONTRACT = "contracts/OMN-26698.yaml"
+TIMINGS = "config/test_file_durations.d/tests__unit__models__test_overlay.json"
+MODEL_TEST = "tests/unit/models/test_overlay.py"
 
 
 def added(path: str, body: str) -> str:
@@ -115,6 +118,45 @@ def test_control_an_identical_non_model_file_still_refuses() -> None:
     result = run(
         added(NODE_FILE, "x = 1\n"),
         (peer(6964, added(NODE_FILE, "x = 1\n"), "OMN-26721: orchestrator node"),),
+    )
+
+    assert result.state == "adopt"
+
+
+def test_model_with_its_contract_test_and_timings_files_still_counts_as_model_only() -> (
+    None
+):
+    """The overlay branch also carries its ticket contract, its test and its timings file."""
+    diff = (
+        added(MODEL, MODEL_BODY)
+        + added(CONTRACT, "ticket_id: OMN-26698\n")
+        + added(TIMINGS, "{}\n")
+        + added(MODEL_TEST, "def test_x() -> None:\n    pass\n")
+    )
+    result = run(
+        diff,
+        (peer(6964, added(MODEL, MODEL_BODY), "OMN-26721: orchestrator node"),),
+    )
+
+    assert result.state == "clear"
+    assert "omnimarket#6964" in " ".join(result.notes)
+
+
+def test_control_companion_files_with_a_node_file_still_refuse() -> None:
+    diff = (
+        added(MODEL, MODEL_BODY)
+        + added(CONTRACT, "ticket_id: OMN-26698\n")
+        + added(NODE_FILE, "x = 1\n")
+    )
+    result = run(
+        diff,
+        (
+            peer(
+                6964,
+                added(MODEL, MODEL_BODY) + added(NODE_FILE, "x = 1\n"),
+                "OMN-26721: orchestrator node",
+            ),
+        ),
     )
 
     assert result.state == "adopt"

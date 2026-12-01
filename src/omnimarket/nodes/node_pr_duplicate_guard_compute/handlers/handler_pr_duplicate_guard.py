@@ -227,12 +227,24 @@ def _is_model_file(path: str) -> bool:
     return "/models/" in path and path.endswith(".py")
 
 
+def _is_model_companion(path: str) -> bool:
+    """A file a model change carries with it: its ticket contract, its tests and its test timings."""
+    return (
+        (path.startswith("contracts/") and path.endswith(".yaml"))
+        or path.startswith("config/test_file_durations.d/")
+        or (path.startswith("tests/") and path.endswith(".py"))
+    )
+
+
 def _model_only(touch: ModelPrTouch | None) -> bool:
-    """True when the change adds model files and nothing else: a shared type promoted on its own."""
+    """True when the change adds model files, with at most their contract, tests and timings: a shared type promoted on its own."""
     return (
         touch is not None
-        and bool(touch.files)
-        and all(f.added and _is_model_file(f.path) for f in touch.files)
+        and any(_is_model_file(f.path) for f in touch.files)
+        and all(
+            f.added and (_is_model_file(f.path) or _is_model_companion(f.path))
+            for f in touch.files
+        )
     )
 
 
