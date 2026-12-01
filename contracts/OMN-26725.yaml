@@ -116,3 +116,11 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/test_github_release_asset_retry.py tests/test_release_asset_download.py -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
+  - id: "dod-omn26725-tui-waits-for-row"
+    description: "The setup TUI's several-providers test waits until the second provider's model row is listed before it ticks it, instead of one fixed pause that a loaded hosted runner outlasted (KeyError 'llama3.2' in Tests split 3/20); the test passes."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui.py -q -n 0 --no-cov -p no:cacheprovider -k several_providers"
+        cwd: "."
