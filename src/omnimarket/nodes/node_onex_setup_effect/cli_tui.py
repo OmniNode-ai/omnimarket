@@ -122,6 +122,9 @@ if TYPE_CHECKING:
 #: needs none of it. ``_preload`` loads them in a thread once the screen is up.
 _CATALOG = "omnimarket.handlers.model_catalog"
 _ROWS = "omnimarket.handlers.models_cli_output"
+#: The sign-in node's commands (OMN-25070): /settings and the header call its
+#: own functions, so the TUI and the CLI never differ.
+_SIGN_IN = "omnimarket.nodes.node_onex_sign_in_effect.cli"
 _LOCAL = "omnimarket.handlers.local_model_details"
 
 
@@ -313,6 +316,19 @@ class ModelTuiStatus(BaseModel):
     hooks: dict[str, str] = Field(default_factory=dict)
     #: Why the delegation read failed; ``None`` when it was read.
     problem: str | None = None
+    #: Whether a person is signed in (OMN-25070); ``None`` until it is read.
+    signed_in: bool | None = None
+    #: The signed-in email, when ``signed_in``.
+    account: str | None = None
+
+
+def _header_account(status: ModelTuiStatus) -> str | None:
+    """The header's account: the email, the signed-out words, or nothing unread."""
+    if status.signed_in is None:
+        return None
+    if status.signed_in and status.account:
+        return status.account
+    return _say("header_signed_out")
 
 
 def _delegation_state(hook: str | None) -> DelegationState:
@@ -530,6 +546,7 @@ async def load_status() -> ModelTuiStatus:
     # The hook read asks Claude Code (about 3 s, 7 s measured 2026-11-15).
     code = await runner.stream(tui_design().delegation.claude_check, hook.append)
     delegation, hooks, problem = _delegation_read(code, "\n".join(hook))
+    account = signed_in_account()
     return ModelTuiStatus(
         model=selection.first[1] if selection.first else None,
         first_url=selection.first_url,
@@ -537,6 +554,31 @@ async def load_status() -> ModelTuiStatus:
         delegation=delegation,
         hooks=hooks,
         problem=problem,
+        signed_in=account is not None,
+        account=account,
+    )
+
+
+def signed_in_account() -> str | None:
+    """The signed-in email, read from ``~/.onex`` by the sign-in node (no network).
+
+    An unreadable sign-in counts as signed out, so /dashboard stays shut.
+    """
+    try:
+        return cast("str | None", _lazy(_SIGN_IN).signed_in_account())
+    except Exception:  # the status bar never crashes on a sign-in read
+        _LOG.warning("the sign-in could not be read", exc_info=True)
+        return None
+
+
+def settings_view(
+    environment: str | None, say: Callable[[str], None]
+) -> dict[str, object]:
+    """`onex settings`, the sign-in node's own function: the account, environment
+    and addresses, after switching to ``environment`` when one is given."""
+    return cast(
+        "dict[str, object]",
+        _lazy(_SIGN_IN).settings_view(new_environment=environment, say=say),
     )
 
 
@@ -3048,11 +3090,16 @@ def _folder(room: int) -> str:
     return shown
 
 
-def header_renderable(model: str | None, width: int) -> Text:
-    """The two header rows: wordmark with the version, then model and folder."""
+def header_renderable(
+    model: str | None, width: int, account: str | None = None
+) -> Text:
+    """The two header rows: wordmark with the version and who is signed in,
+    then model and folder."""
     design = tui_design()
     mark = design.wordmark
     version = design.header.version.format(version=_version())
+    if account:
+        version += design.header.account_slot.format(account=account)
     detail = model or ""
     first, second = design.header.lines
     if not detail:  # nothing known yet: no slot, no separator before the folder
@@ -4156,6 +4203,110 @@ class MeteringScreen(_TabbedScreen[None]):
         self._note(Text(_say("metering_note"), style=_style("muted")))
 
 
+class SettingsScreen(ModalScreen[None]):
+    """/settings: the account, the environment with a switch, the dashboard and the
+    theme (OMN-25070 AC12). Every value is read by the sign-in node's own
+    ``settings_view``, the function ``onex settings`` prints; a switch signs out of
+    the old environment first, as the CLI does."""
+
+    CSS = """
+    SettingsScreen { align: center middle; }
+    #sboard { width: 80; max-width: 96%; height: auto; border: round $primary; padding: 0 2; background: $panel; }
+    #stitle { height: 1; margin-bottom: 1; }
+    .srow { height: 1; }
+    #senvs { height: auto; margin: 1 0; }
+    #senvs Static { width: auto; margin-right: 1; }
+    #senvs Button { width: auto; margin-right: 1; }
+    #settings-theme { margin: 1 0; }
+    #snote { height: auto; }
+    """
+    BINDINGS = [Binding("escape", "cancel", _say("button_cancel"))]
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="sboard"):
+            yield Static(
+                Text(_say("settings_title"), style=_style("primary", "bold")),
+                id="stitle",
+            )
+            yield Static(_say("settings_reading"), id="saccount", classes="srow")
+            yield Static("", id="senvironment", classes="srow")
+            yield Horizontal(id="senvs")
+            yield Static("", id="sdashboard", classes="srow")
+            yield Static("", id="stheme", classes="srow")
+            yield Button(_say("settings_theme_button"), id="settings-theme")
+            yield Static("", id="snote")
+
+    def on_mount(self) -> None:
+        self.run_worker(self._read(None), exclusive=True, group="settings")
+
+    def shown_text(self) -> str:
+        """What the person can read on this screen, for the tests and the log."""
+        parts = [str(w.render()) for w in self.query(Static)]
+        parts += [str(b.label) for b in self.query(Button)]
+        return "\n".join(parts)
+
+    async def _read(self, environment: str | None) -> None:
+        said: list[str] = []
+        try:
+            view = await asyncio.to_thread(settings_view, environment, said.append)
+        except click.ClickException as error:
+            self.query_one("#snote", Static).update(
+                Text(error.message, style=_style("warning"))
+            )
+            return
+        await self._show(view, said)
+        if environment is not None:
+            cast("OnexTui", self.app).refresh_status_soon()
+
+    async def _show(self, view: Mapping[str, object], said: list[str]) -> None:
+        account = view.get("account") or _say("header_signed_out")
+        current = str(view.get("environment") or "")
+        self.query_one("#saccount", Static).update(
+            _say("settings_account", account=account)
+        )
+        self.query_one("#senvironment", Static).update(
+            _say("settings_environment", environment=current)
+        )
+        self.query_one("#sdashboard", Static).update(
+            _say("settings_dashboard", dashboard=view.get("dashboard") or "")
+        )
+        self.query_one("#stheme", Static).update(
+            _say("settings_theme", theme=self.app.theme)
+        )
+        self.query_one("#snote", Static).update("\n".join(said))
+        envs = self.query_one("#senvs", Horizontal)
+        await envs.remove_children()
+        names = view.get("environments")
+        others = [
+            str(name)
+            for name in (names if isinstance(names, list) else [])
+            if name != current
+        ]
+        if others:
+            await envs.mount(Static(_say("settings_switch")))
+            await envs.mount_all(Button(name, id=f"env-{name}") for name in others)
+
+    async def on_button_pressed(self, event: Button.Pressed) -> None:
+        button = event.button.id or ""
+        if button == "settings-theme":
+            await cast("OnexTui", self.app).open_tab("themes")
+        elif button.startswith("env-"):
+            self.run_worker(
+                self._read(button.removeprefix("env-")),
+                exclusive=True,
+                group="settings",
+            )
+
+    def on_screen_resume(self) -> None:
+        """Back from /theme: show the theme just chosen."""
+        self.query_one("#stheme", Static).update(
+            _say("settings_theme", theme=self.app.theme)
+        )
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+
 class ThemeScreen(_TabbedScreen[None]):
     """/theme as a full screen: every theme, a live preview and its colour swatches."""
 
@@ -4547,6 +4698,7 @@ class OnexTui(App[int]):
                 if status.model
                 else (_say("header_auto") if status.models else None),
                 max(self.size.width - 2, 0),
+                _header_account(status),
             )
         )
         main.query_one("#summary", Static).update(
@@ -5267,6 +5419,13 @@ class OnexTui(App[int]):
     async def switch_tab(self, name: str) -> None:
         """Swap the open tab for another: the next one is read first, so the
         main screen never shows between them (OMN-23413)."""
+        if name == "dashboard" and self.signed_out():
+            self._toast(
+                Text(_say("dashboard_signed_out"), style=_style("warning")), ok=False
+            )
+            if self.tab_pending == name:
+                self.tab_pending = None
+            return
         screen = await self.tab_screen(name)
         if len(self.screen_stack) < 2:
             # Esc closed the tab while the next was read: the main screen is on
@@ -5277,7 +5436,34 @@ class OnexTui(App[int]):
         if self.tab_pending == name:
             self.tab_pending = None
 
+    def signed_out(self) -> bool:
+        """Whether the last read found nobody signed in (unread is not signed out)."""
+        return self._status.signed_in is False
+
+    def refresh_status_soon(self) -> None:
+        """Read the status again, for a screen that changed the sign-in."""
+        self.run_worker(self._refresh_status(), exclusive=True, group="status")
+
+    async def _sign_in_command(self, command: str) -> None:
+        """/login and /logout run `onex login` and `onex logout` (OMN-25070)."""
+        self._finish_welcome()
+        self._write(Text(_say("command_echo", command=command), style=_style("muted")))
+        code = await self._runner.stream((command,), self._emit)
+        if code:
+            self._write(_say("exit_code", code=code))
+        self.refresh_status_soon()
+
     async def _shortcut(self, action: str) -> None:
+        if action == "dashboard" and self.signed_out():
+            # AC10: signed out, the dashboard opens nothing and says what to do.
+            self._write(Text(_say("dashboard_signed_out"), style=_style("warning")))
+            return
+        if action in ("login", "logout"):
+            await self._sign_in_command(action)
+            return
+        if action == "settings":
+            await self.push_screen(SettingsScreen())
+            return
         if action == "quit":
             self.exit(0)
         elif action == "help":

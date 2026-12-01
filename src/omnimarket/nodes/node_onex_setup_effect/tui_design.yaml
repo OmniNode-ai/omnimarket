@@ -85,13 +85,17 @@ shortcuts:
   - {path: [dashboard], action: dashboard, help: "Start, open or stop the local dashboard."}
   - {path: [docker], action: docker, help: "Start the full self-hosted stack with Docker."}
   - {path: [metering], action: metering, help: "See your usage, cost and modelled savings."}
+  - {path: [settings], action: settings, help: "See your account, environment, dashboard and theme."}
   - {path: [theme], action: themes, help: Pick a colour theme with a live preview.}
+  - {path: [login], action: login, help: "Sign in to OmniNode in your browser, or with a code."}
+  - {path: [logout], action: logout, help: Sign out of OmniNode on this machine.}
   - {path: [clear], action: clear, help: Clear the output.}
   - {path: [help], action: help, help: Show keys and how commands work.}
   - {path: [quit], action: quit, help: Leave the TUI.}
 
-# The only commands the / palette lists and the TUI runs, in this order: seven
-# shortcuts above and two CLI commands. There is no switch that lists the rest.
+# The only commands the / palette lists and the TUI runs, in this order: the
+# shortcuts above and one CLI command (/doctor). /settings, /login and /logout
+# (OMN-25070) run the sign-in node's own code, as onex login and logout do. There is no switch that lists the rest.
 customer_commands:
   - [config]
   - [model]
@@ -100,7 +104,10 @@ customer_commands:
   - [docker]
   - [doctor]
   - [metering]
+  - [settings]
   - [theme]
+  - [login]
+  - [logout]
   - [clear]
   - [help]
   - [quit]
@@ -609,6 +616,17 @@ words:
   status_none: "no model set up · /config"
   status_auto: "Auto · {count}"
   header_auto: "Auto"
+  # OMN-25070: the sign-in, in the header, /settings and a signed-out /dashboard.
+  header_signed_out: Not signed in
+  dashboard_signed_out: "Sign in first: run onex login, or /login here. The dashboard opens once you are signed in."
+  settings_title: Settings
+  settings_account: "Account      {account}"
+  settings_environment: "Environment  {environment}"
+  settings_switch: "Switch to"
+  settings_dashboard: "Dashboard    {dashboard}"
+  settings_theme: "Theme        {theme}"
+  settings_theme_button: Change theme
+  settings_reading: Reading your sign-in...
   status_first: "{model} first"
   # Claude Code delegation in the status bar, as it is (OMN-23413).
   delegation_off: "delegation off"
@@ -692,6 +710,8 @@ header:
   home: "~"
   ellipsis: "…"
   compact: true
+  # OMN-25070: who is signed in, after the version.
+  account_slot: "   {account}"
 
 # Delegated task card (OMN-26620 AC3).
 task_card:
@@ -851,7 +871,10 @@ palette:
     docker: start the self-hosted stack
     doctor: check your setup
     metering: usage and cost
+    settings: account, environment and theme
     theme: pick a colour theme
+    login: sign in to OmniNode
+    logout: sign out of OmniNode
     clear: clear the screen
     help: keys and how commands work
     quit: leave onex

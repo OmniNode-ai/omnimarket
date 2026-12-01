@@ -1,0 +1,285 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""/login, /logout and /settings in the onex TUI (OMN-25070 AC12, AC10).
+
+Driven headless with Textual's run_test against the real ``onex`` command tree,
+with a stub runner standing in for the CLI. Each command runs the CLI command of
+the same name (``onex login``, ``onex logout``), and /settings calls the sign-in
+node's ``settings_view``, so the TUI never signs anyone in by itself. Failure modes:
+
+  S1  the three are missing from the / menu, or are listed out of order
+      (/settings after /metering; /login and /logout after /theme, before /clear),
+      or the list lives anywhere but tui_design.yaml.
+  S2  /login or /logout does not run its CLI command, or runs something else.
+  S3  /settings does not show the account, the environment with a switch, the
+      dashboard address and the theme; it reads anything but the sign-in node's
+      own ``settings_view`` (the function ``onex settings`` prints); the switch
+      does not ask it for the new environment; the theme row does not open /theme.
+  S4  the header does not show the signed-in email, or "Not signed in" when
+      signed out.
+  S5  /dashboard opens the dashboard while signed out instead of saying to run
+      onex login first (OMN-26727 AC10, provided here).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+import pytest
+from omnibase_core.cli.cli_commands import cli
+
+from omnimarket.nodes.node_onex_setup_effect import cli_tui
+from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
+    DashboardScreen,
+    ModelTuiStatus,
+    OnexTui,
+    SettingsScreen,
+    ThemeScreen,
+)
+from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
+    tui_design,
+)
+from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import (
+    _log_text,
+    _Runner,
+    _type,
+)
+
+pytestmark = pytest.mark.unit
+
+_CUSTOMER = [
+    "/config",
+    "/model",
+    "/delegation",
+    "/dashboard",
+    "/docker",
+    "/doctor",
+    "/metering",
+    "/settings",
+    "/theme",
+    "/login",
+    "/logout",
+    "/clear",
+    "/help",
+    "/quit",
+]
+
+_EMAIL = "person@example.test"
+
+
+def _view(*, account: str | None, environment: str = "dev") -> dict[str, object]:
+    return {
+        "signed_in": account is not None,
+        "account": account,
+        "environment": environment,
+        "dashboard": f"https://dashboard.{environment}.test",
+        "gateway": f"https://gateway.{environment}.test",
+        "environments": ["dev", "staging"],
+    }
+
+
+class _SettingsView:
+    """Stands in for the sign-in node's settings_view; records what it was asked."""
+
+    def __init__(self, account: str | None) -> None:
+        self.account = account
+        self.asked: list[str | None] = []
+
+    def __call__(
+        self, environment: str | None, say: Callable[[str], None]
+    ) -> dict[str, object]:
+        self.asked.append(environment)
+        if environment is not None and self.account is not None:
+            say(f"Signed out of dev ({self.account}) first.")
+            self.account = None
+        return _view(account=self.account, environment=environment or "dev")
+
+
+@pytest.fixture
+def view(monkeypatch: pytest.MonkeyPatch) -> _SettingsView:
+    fake = _SettingsView(_EMAIL)
+    monkeypatch.setattr(cli_tui, "settings_view", fake)
+    return fake
+
+
+class _Account:
+    """A status loader whose account the test changes, as `onex login` would."""
+
+    def __init__(self, account: str | None) -> None:
+        self.account = account
+
+    async def __call__(self) -> ModelTuiStatus:
+        return ModelTuiStatus(
+            model="Qwen3.8-27B",
+            delegation="off",
+            signed_in=self.account is not None,
+            account=self.account,
+        )
+
+
+@pytest.fixture(autouse=True)
+def _customer_view(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ONEX_CLI_SHOW_ALL_COMMANDS", raising=False)
+
+
+def _app(runner: _Runner, status: _Account) -> OnexTui:
+    return OnexTui(root=cli, runner=runner, load_status=status)
+
+
+def _palette(app: OnexTui) -> list[str]:
+    return [
+        next(word for word in str(option.prompt).split() if word.startswith("/"))
+        for option in app.query_one("#palette").options
+    ]
+
+
+def _header(app: OnexTui) -> str:
+    return str(app.screen_stack[0].query_one("#header").render())
+
+
+# -- S1 -----------------------------------------------------------------------
+
+
+async def test_slash_lists_settings_login_and_logout_in_their_places() -> None:
+    app = _app(_Runner([]), _Account(None))
+    async with app.run_test() as pilot:
+        await pilot.press("slash")
+        assert _palette(app) == _CUSTOMER
+
+
+def test_the_three_are_declared_in_tui_design_yaml() -> None:
+    declared = ["/" + " ".join(path) for path in tui_design().customer_commands]
+    assert declared == _CUSTOMER
+
+
+# -- S2 -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("command", ["login", "logout"])
+async def test_login_and_logout_run_the_cli_command_and_show_what_it_said(
+    command: str,
+) -> None:
+    said = f"onex {command} said this"
+    runner = _Runner([said])
+    status = _Account(None if command == "login" else _EMAIL)
+    app = _app(runner, status)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        status.account = _EMAIL if command == "login" else None
+        await _type(pilot, f"/{command}")
+        await pilot.press("enter")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert (command,) in runner.calls
+        assert said in _log_text(app)
+
+
+# -- S3 -----------------------------------------------------------------------
+
+
+async def test_settings_shows_account_environment_dashboard_and_theme(
+    view: _SettingsView,
+) -> None:
+    app = _app(_Runner([]), _Account(_EMAIL))
+    async with app.run_test() as pilot:
+        await _type(pilot, "/settings")
+        await pilot.press("enter")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert isinstance(app.screen, SettingsScreen)
+        shown = app.screen.shown_text()
+        assert _EMAIL in shown
+        assert "dev" in shown
+        assert "https://dashboard.dev.test" in shown
+        assert app.theme in shown
+        assert view.asked == [None]
+
+
+async def test_settings_shows_not_signed_in(view: _SettingsView) -> None:
+    view.account = None
+    app = _app(_Runner([]), _Account(None))
+    async with app.run_test() as pilot:
+        await _type(pilot, "/settings")
+        await pilot.press("enter")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert tui_design().words["header_signed_out"] in app.screen.shown_text()
+
+
+async def test_the_environment_switch_signs_out_and_switches(
+    view: _SettingsView,
+) -> None:
+    app = _app(_Runner([]), _Account(_EMAIL))
+    async with app.run_test() as pilot:
+        await _type(pilot, "/settings")
+        await pilot.press("enter")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        await pilot.click("#env-staging")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert view.asked == [None, "staging"]
+        shown = app.screen.shown_text()
+        assert "https://dashboard.staging.test" in shown
+        assert tui_design().words["header_signed_out"] in shown
+        assert f"Signed out of dev ({_EMAIL}) first." in shown
+
+
+async def test_the_theme_row_opens_the_theme_picker(view: _SettingsView) -> None:
+    app = _app(_Runner([]), _Account(_EMAIL))
+    async with app.run_test() as pilot:
+        await _type(pilot, "/settings")
+        await pilot.press("enter")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        await pilot.click("#settings-theme")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert isinstance(app.screen, ThemeScreen)
+
+
+# -- S4 -----------------------------------------------------------------------
+
+
+async def test_the_header_shows_the_signed_in_email() -> None:
+    app = _app(_Runner([]), _Account(_EMAIL))
+    async with app.run_test() as pilot:
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert _EMAIL in _header(app)
+
+
+async def test_the_header_says_not_signed_in() -> None:
+    app = _app(_Runner([]), _Account(None))
+    async with app.run_test() as pilot:
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert tui_design().words["header_signed_out"] in _header(app)
+
+
+# -- S5 -----------------------------------------------------------------------
+
+
+async def test_dashboard_signed_out_says_run_onex_login_and_opens_nothing() -> None:
+    runner = _Runner([])
+    app = _app(runner, _Account(None))
+    async with app.run_test() as pilot:
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        await _type(pilot, "/dashboard")
+        await pilot.press("enter")
+        await pilot.pause()
+        assert not isinstance(app.screen, DashboardScreen)
+        assert not [c for c in runner.calls if c[:1] == ("dashboard",)]
+        assert "onex login" in _log_text(app)
+
+
+async def test_control_dashboard_signed_in_opens_the_dashboard_tab() -> None:
+    app = _app(_Runner([]), _Account(_EMAIL))
+    async with app.run_test() as pilot:
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        await _type(pilot, "/dashboard")
+        await pilot.press("enter")
+        await pilot.pause()
+        assert isinstance(app.screen, DashboardScreen)

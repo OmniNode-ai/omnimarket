@@ -27,6 +27,9 @@ EnumTuiAction = Literal[
     "docker",
     "metering",
     "themes",
+    "settings",
+    "login",
+    "logout",
     "clear",
     "help",
     "quit",
@@ -443,6 +446,9 @@ class ModelTuiHeader(BaseModel):
     home: str = Field(min_length=1)
     ellipsis: str = Field(min_length=1)
     compact: bool = True
+    #: The account's part of the first line (OMN-25070): the signed-in email,
+    #: or the signed-out words; left out until the sign-in is read.
+    account_slot: str = Field(min_length=1)
 
 
 class ModelTuiTaskCard(BaseModel):
