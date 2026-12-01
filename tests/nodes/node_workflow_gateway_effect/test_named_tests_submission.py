@@ -86,3 +86,27 @@ async def test_an_undeclared_key_is_still_refused() -> None:
     response = await _submit(gateway, {**PAYLOAD, "other_key": 1})
     assert response.status_code == 400
     assert gateway.publisher.published == []
+
+
+async def test_named_tests_without_their_file_are_refused_at_submit() -> None:
+    """A named test whose file is not carried can never run: refuse it at submit.
+
+    Measured live on the dev gateway: test_ids ``test_nofile.py::test_f`` with
+    empty ``test_files`` was accepted (202) and then sat at ``published`` with no
+    terminal, because the consumer cannot build a test spec from it.
+    """
+    gateway = build_gateway()
+    response = await _submit(
+        gateway,
+        {
+            **PAYLOAD,
+            "named_tests": {
+                "answer_path": "answer.py",
+                "test_ids": ["test_nofile.py::test_f"],
+                "test_files": [],
+            },
+        },
+    )
+    assert response.status_code == 400, response.text
+    assert "test_nofile.py" in response.text
+    assert gateway.publisher.published == []
