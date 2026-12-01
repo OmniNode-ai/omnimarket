@@ -326,6 +326,11 @@ requirements:
     acceptance:
       - id: AC146
         statement: 'AC146: with the scheduled search already in flight, Enter in the URL field starts no second discovery, and Enter with no search in flight still searches once -- falsifier: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_late_reads.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-alarm-unit-runtime-imports
+    statement: The lab alarm schedule install refuses an interpreter that cannot import what the verb loads at run time, and the alarm digest scores a send that returns no Slack timestamp as failed with a reason.
+    acceptance:
+      - id: AC147
+        statement: 'AC147: the lab alarm schedule install refuses an interpreter whose omnibase_core lacks omnibase_core.enums.enum_event_bus_type, and a digest send that reports delivered with no Slack timestamp is scored failed with its reason and keeps the day -- falsifier: uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_schedule.py tests/nodes/node_lab_alarm/test_lab_alarm_severity_routing.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: Recorded gate subject spellings and named causes run through the production ledger parser and contract handler.
@@ -1248,6 +1253,14 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_late_reads.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-alarm-unit-runtime-imports
+    description: The lab alarm schedule install probes the unit interpreter for the modules the verb imports at run time (including omnibase_core.enums.enum_event_bus_type) and refuses a host that lacks one; a digest send delivered without a Slack timestamp is scored failed with a reason and the day is kept. Both new tests fail on the base.
+    source: manual
+    binds_ac: [AC147]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_schedule.py tests/nodes/node_lab_alarm/test_lab_alarm_severity_routing.py -q --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn19998-code-ref-pin-form
     description: The node_branch_deploy_command_effect code_ref_pin form signs the deploy agent's code-ref pin command with the dev key. A set and a release envelope verify under the agent's HMAC rule and satisfy the pin model's rules; an unsigned, tampered, wrong-key or wrong-lane command is refused, and without the form the new tests fail. This scoped proof does not assert the live dev agent applying a pin.
