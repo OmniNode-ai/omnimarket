@@ -25,6 +25,8 @@ Two execution models exist (OMN-13601):
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from omnibase_core.event_bus.event_bus_inmemory import EventBusInmemory
 
 from omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_delegate_skill import (
@@ -77,6 +79,9 @@ def select_delegation_dispatch_port(
         dod_reader = dod_overlay.resolve_dod_outcome_reader()
         return LocalDelegationDispatchPort(
             evidence_db=resolve_local_delegation_evidence_db(),
+            # OMN-19998: the in-process CLI and setup screen run from the user's
+            # folder; the model may read it, read-only, and nothing outside it.
+            file_tools_root=Path.cwd(),
             roi_overlay_reader=(
                 dod_overlay.dod_roi_overlay_reader(
                     dod_reader, dod_overlay.resolve_eval_line_reader()
