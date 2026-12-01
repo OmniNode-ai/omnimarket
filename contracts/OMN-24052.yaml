@@ -201,3 +201,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_settings_store_provision_effect/test_protocol_codeql_clean_omn24052.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
+- id: dod-omn24052-red7206-shards-and-boot
+  description: 'AC12: the three checks that read red on omnimarket#7206 at head d315c8ad pass: the checked-in relation inventory lists the two nodes this change adds as readers of overlay_store, the branch deploy command overlay is declared store-owned (not asserted by the loader) so the age-bound test holds, and a contract topic read parses with libyaml so the composed boot check finds no event-loop hold over its bound at handler import.'
+  source: manual
+  binds_ac:
+  - AC12
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/scripts/test_application_relation_inventory.py tests/unit/nodes/node_overlay_setting_set/test_setting_set_store_owned_age.py tests/unit/nodes/test_contract_topics_libyaml_omn24052.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .

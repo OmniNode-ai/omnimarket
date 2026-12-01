@@ -105,6 +105,7 @@ settable_settings:
   # overlay file only bootstraps while the store holds no record. The overlay has required keys with no default, so the value is the
   # whole document. The document holds the NAME of the signing key and its folder, never the key.
   - overlay_id: node_branch_deploy_command_effect
+    loader_asserted: false
     key: deploy_command
     path: deploy_command
     document_model: "omnimarket.nodes.node_branch_deploy_command_effect.overlay:ModelBranchDeployCommandOverlay"
