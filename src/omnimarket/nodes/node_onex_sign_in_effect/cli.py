@@ -35,6 +35,8 @@ from omnibase_core.errors.model_onex_error import ModelOnexError
 
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.handler_onex_sign_in import (
     HandlerOnexSignIn,
+    open_sign_in_client,
+    same_server_session,
 )
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_environments import (
     load_sign_in_environments,
@@ -56,15 +58,23 @@ __all__ = [
     "settings_command",
     "settings_view",
     "signed_in_account",
+    "signed_in_dashboard",
+    "signed_in_name",
     "signed_in_session",
 ]
 
 _ENVIRONMENT_CHOICES: Final[tuple[str, ...]] = ("dev", "staging", "prod")
-_HTTP_TIMEOUT_SECONDS: Final[float] = 10.0
 _DAMAGED_SIGN_IN: Final = frozenset(
     {
         EnumCoreErrorCode.CONFIGURATION_NOT_FOUND,
         EnumCoreErrorCode.INVALID_CONFIGURATION,
+    }
+)
+#: Never used, and kept as they are until a new sign-in is there to store.
+_REPLACED_BY_LOGIN: Final = frozenset(
+    {
+        EnumCoreErrorCode.PERMISSION_DENIED,
+        EnumCoreErrorCode.CONFIGURATION_PARSE_ERROR,
     }
 )
 _RUN_LOGIN: Final[str] = "Not signed in. Run onex login first."
@@ -84,12 +94,15 @@ def _store() -> StoreSignInSession:
 
 
 def _http() -> httpx.Client:
-    return httpx.Client(timeout=_HTTP_TIMEOUT_SECONDS, follow_redirects=False)
+    return open_sign_in_client()
 
 
 def _current_environment(store: StoreSignInSession) -> ModelSignInEnvironment:
-    default, environments = load_sign_in_environments()
-    chosen = store.chosen_environment() or default
+    try:
+        default, environments = load_sign_in_environments()
+        chosen = store.chosen_environment() or default
+    except ModelOnexError as exc:
+        raise click.ClickException(_plain(exc)) from exc
     if chosen not in environments:
         raise click.ClickException(
             f"the chosen environment {chosen!r} is not available; onex can sign "
@@ -132,6 +145,28 @@ def signed_in_account() -> str | None:
     return session.email if session is not None else None
 
 
+def signed_in_name() -> str | None:
+    """The signed-in person's name, read from disk only; None when unknown."""
+    store = _store()
+    try:
+        session = store.load(_current_environment(store).name)
+    except (click.ClickException, ModelOnexError):
+        return None
+    return session.name if session is not None else None
+
+
+def signed_in_dashboard() -> tuple[str, str] | None:
+    """The chosen environment's dashboard and its sign-in page, for a signed-in person.
+
+    Read from disk only; None when nobody is signed in.
+    """
+    if signed_in_account() is None:
+        return None
+    environment = _current_environment(_store())
+    base = environment.dashboard.rstrip("/")
+    return base, environment.dashboard_sign_in or base + "/"
+
+
 def signed_in_session(
     *,
     store: StoreSignInSession | None = None,
@@ -145,6 +180,15 @@ def signed_in_session(
     """
     store = store or _store()
     environment = _current_environment(store)
+    with store.one_at_a_time():
+        return environment, _fresh_session(store, environment, http)
+
+
+def _fresh_session(
+    store: StoreSignInSession,
+    environment: ModelSignInEnvironment,
+    http: httpx.Client | None,
+) -> ModelSignInSession:
     try:
         session = store.load(environment.name)
     except ModelOnexError as exc:
@@ -153,18 +197,34 @@ def signed_in_session(
         raise click.ClickException(_RUN_LOGIN)
     client = http or _http()
     try:
-        fresh = HandlerOnexSignIn(environment=environment, http=client).fresh(session)
+        return _refreshed(
+            store, HandlerOnexSignIn(environment=environment, http=client), session
+        )
     except ModelOnexError as exc:
-        if exc.error_code == EnumCoreErrorCode.AUTHENTICATION_ERROR:
-            # Refused, not unreachable: this entry can never work again.
-            store.clear(environment.name)
         raise click.ClickException(_plain(exc)) from exc
     finally:
         if http is None:
             client.close()
+
+
+def _refreshed(
+    store: StoreSignInSession, service: HandlerOnexSignIn, session: ModelSignInSession
+) -> ModelSignInSession:
+    """The session, refreshed and saved if it expired; removed if it was refused."""
+    try:
+        fresh = service.fresh(session)
+    except ModelOnexError as exc:
+        if exc.error_code == EnumCoreErrorCode.AUTHENTICATION_ERROR:
+            # A sign-in made meanwhile (another onex) is another one: use it.
+            now = store.load(session.environment)
+            if now is not None and now.refresh_token != session.refresh_token:
+                return now
+            # Refused, not unreachable: this entry can never work again.
+            store.clear(session.environment)
+        raise
     if fresh is not session:
         store.save(fresh)
-    return environment, fresh
+    return fresh
 
 
 @click.command("login")
@@ -175,6 +235,19 @@ def signed_in_session(
     help="Sign in with a short code typed on a web page instead of a browser here.",
 )
 @click.option(
+    "--code",
+    "with_code",
+    is_flag=True,
+    hidden=True,
+    help="Sign in with a code whose page opens in the browser (the TUI's sign-in).",
+)
+@click.option(
+    "--again",
+    is_flag=True,
+    hidden=True,
+    help="Sign in again; the current sign-in stays until the new one is stored.",
+)
+@click.option(
     "--timeout",
     "timeout_seconds",
     type=float,
@@ -182,7 +255,9 @@ def signed_in_session(
     hidden=True,
     help="Seconds to wait for the browser sign-in.",
 )
-def login_command(no_browser: bool, timeout_seconds: float) -> None:
+def login_command(
+    no_browser: bool, with_code: bool, again: bool, timeout_seconds: float
+) -> None:
     """Sign in to OmniNode in your browser, or with a code over ssh."""
     store = _store()
     environment = _current_environment(store)
@@ -192,33 +267,44 @@ def login_command(no_browser: bool, timeout_seconds: float) -> None:
             try:
                 existing = store.load(environment.name)
             except ModelOnexError as exc:
-                if exc.error_code not in _DAMAGED_SIGN_IN:
-                    raise
-                # It says "run onex login": this is that login.
-                store.clear(environment.name)
                 existing = None
+                if exc.error_code in _DAMAGED_SIGN_IN:
+                    # It says "run onex login": this is that login.
+                    with store.one_at_a_time():
+                        store.clear(environment.name)
+                elif exc.error_code not in _REPLACED_BY_LOGIN:
+                    raise
+                elif exc.error_code == EnumCoreErrorCode.PERMISSION_DENIED:
+                    click.echo(
+                        "Note: other users could read your sign-in file. Signing in "
+                        "replaces it with a private one."
+                    )
         except ModelOnexError as exc:
             raise click.ClickException(_plain(exc)) from exc
-        if existing is not None:
+        if existing is not None and not again:
             try:
-                fresh = service.fresh(existing)
+                with store.one_at_a_time():
+                    # Signed out meanwhile by another onex: sign in, never revive it.
+                    current = store.load(environment.name)
+                    fresh = current and _refreshed(store, service, current)
             except ModelOnexError as exc:
                 if exc.error_code != EnumCoreErrorCode.AUTHENTICATION_ERROR:
                     raise click.ClickException(_plain(exc)) from exc
-                store.clear(environment.name)
             else:
-                if fresh is not existing:
-                    store.save(fresh)
-                click.echo(
-                    f"Already signed in to {environment.name} as {fresh.email}. "
-                    "Run onex logout first to sign in as someone else."
-                )
-                return
+                if fresh is not None:
+                    click.echo(
+                        f"Already signed in to {environment.name} as {fresh.email}. "
+                        "Run onex logout first to sign in as someone else."
+                    )
+                    return
         try:
             session = None
-            if browser_can_open(
+            can_open = browser_can_open(
                 no_browser=no_browser, environ=os.environ, platform=sys.platform
-            ):
+            )
+            if with_code:
+                session = _code_sign_in(service, open_pages=can_open)
+            elif can_open:
                 click.echo(f"Opening your browser to sign in to {environment.name}...")
                 session = service.sign_in_with_browser(
                     open_browser=webbrowser.open, timeout_seconds=timeout_seconds
@@ -241,10 +327,64 @@ def login_command(no_browser: bool, timeout_seconds: float) -> None:
                 "sign-in cancelled; nothing was stored."
             ) from None
     try:
-        store.save(session)
+        with store.one_at_a_time():
+            _say_kept(store.set_aside_damaged())
+            store.save(session)
     except ModelOnexError as exc:
         raise click.ClickException(_plain(exc)) from exc
+    if (
+        again
+        and existing is not None
+        and not same_server_session(
+            existing.access_token.get_secret_value(),
+            session.access_token.get_secret_value(),
+        )
+    ):
+        _revoke_replaced(environment, existing)
     click.echo(f"Signed in to {environment.name} as {session.email}.")
+
+
+def _say_kept(kept: Path | None) -> None:
+    if kept is not None:
+        click.echo(
+            f"The sign-in file was damaged. It was kept as {kept} and may hold old "
+            "sign-ins; delete it when you no longer need it."
+        )
+
+
+def _revoke_replaced(
+    environment: ModelSignInEnvironment, session: ModelSignInSession
+) -> None:
+    """Revoke a sign-in that a new one replaced; the new one is already stored."""
+    with _http() as client:
+        try:
+            HandlerOnexSignIn(environment=environment, http=client).revoke(session)
+        except ModelOnexError as exc:
+            click.echo(f"The earlier sign-in was not revoked: {_plain(exc)}")
+
+
+def _open_page(address: str) -> bool:
+    """Open a page in the browser; a browser that fails is not an error."""
+    try:
+        return webbrowser.open(address)
+    except (OSError, webbrowser.Error):
+        return False
+
+
+def _code_sign_in(
+    service: HandlerOnexSignIn, *, open_pages: bool
+) -> ModelSignInSession:
+    """Show the link and the code, open the link, and wait for the approval."""
+    device = service.start_device_sign_in()
+    click.echo(
+        "If the link does not open automatically, please visit "
+        f"{device.verification_uri_complete} and enter code "
+        f"{device.user_code} to complete sign-in."
+    )
+    click.echo("Waiting for sign-in to complete...")
+    if open_pages:
+        _open_page(device.verification_uri_complete)
+    return service.finish_device_sign_in(device)
 
 
 def _sign_out(
@@ -259,7 +399,8 @@ def _sign_out(
             HandlerOnexSignIn(environment=environment, http=client).revoke(session)
         except ModelOnexError as exc:
             reason = _plain(exc)
-    store.clear(environment.name)
+    with store.one_at_a_time():
+        store.clear(environment.name)
     return reason
 
 
@@ -272,13 +413,21 @@ def logout_command() -> None:
         session = store.load(environment.name)
     except ModelOnexError:
         # An entry that cannot be read is still removed locally.
-        store.clear(environment.name)
+        try:
+            with store.one_at_a_time():
+                _say_kept(store.set_aside_damaged())
+                store.clear(environment.name)
+        except ModelOnexError as exc:
+            raise click.ClickException(_plain(exc)) from exc
         click.echo(f"Signed out of {environment.name} on this machine.")
         return
     if session is None:
         click.echo(f"Not signed in to {environment.name}.")
         return
-    reason = _sign_out(store, environment, session)
+    try:
+        reason = _sign_out(store, environment, session)
+    except ModelOnexError as exc:
+        raise click.ClickException(_plain(exc)) from exc
     click.echo(f"Signed out of {environment.name} ({session.email}).")
     if reason is not None:
         click.echo(
@@ -312,12 +461,22 @@ def settings_view(
     (saying so through ``say``) and switches. The TUI's /settings calls this
     same function, so the two never differ.
     """
+    try:
+        return _settings_view(new_environment, say)
+    except ModelOnexError as exc:
+        raise click.ClickException(_plain(exc)) from exc
+
+
+def _settings_view(
+    new_environment: str | None, say: Callable[[str], None]
+) -> dict[str, object]:
     store = _store()
     default, environments = load_sign_in_environments()
     current = store.chosen_environment() or default
     if new_environment in environments and current not in environments:
         # Nothing can be asked to sign out there; leave it so dev is reachable.
-        store.clear(current)
+        with store.one_at_a_time():
+            store.clear(current)
         say(f"Signed out of {current} on this machine; it is not available.")
         store.choose_environment(new_environment)
     environment = _current_environment(store)
@@ -331,7 +490,8 @@ def settings_view(
             old_session = store.load(environment.name)
         except ModelOnexError:
             old_session = None
-            store.clear(environment.name)
+            with store.one_at_a_time():
+                store.clear(environment.name)
         if old_session is not None:
             reason = _sign_out(store, environment, old_session)
             say(f"Signed out of {environment.name} ({old_session.email}) first.")

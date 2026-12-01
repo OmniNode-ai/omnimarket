@@ -77,6 +77,7 @@ _CUSTOMER = [
 ]
 
 _EMAIL = "person@example.test"
+_NAME = "person"
 
 
 def _view(*, account: str | None, environment: str = "dev") -> dict[str, object]:
@@ -168,7 +169,7 @@ def test_the_three_are_declared_in_tui_design_yaml() -> None:
 
 
 @pytest.mark.parametrize("command", ["login", "logout"])
-async def test_login_and_logout_run_the_cli_command_and_show_what_it_said(
+async def test_login_and_logout_run_the_cli_command_and_show_no_output(
     command: str,
 ) -> None:
     said = f"onex {command} said this"
@@ -182,8 +183,9 @@ async def test_login_and_logout_run_the_cli_command_and_show_what_it_said(
         await pilot.press("enter")
         await app.workers.wait_for_complete()
         await pilot.pause()
-        assert (command,) in runner.calls
-        assert said in _log_text(app)
+        argv = ("login", "--code") if command == "login" else (command,)
+        assert argv in runner.calls
+        assert said not in _log_text(app)
 
 
 # -- S3 -----------------------------------------------------------------------
@@ -253,12 +255,35 @@ async def test_the_theme_row_opens_the_theme_picker(view: _SettingsView) -> None
 # -- S4 -----------------------------------------------------------------------
 
 
-async def test_the_header_shows_the_signed_in_email() -> None:
+def _who(app: OnexTui) -> str:
+    return str(app.screen_stack[0].query_one("#who").render())
+
+
+@pytest.mark.parametrize("size", [(140, 44), (80, 24)])
+async def test_the_name_is_green_at_the_top_right_and_the_email_is_nowhere(
+    size: tuple[int, int],
+) -> None:
+    app = _app(_Runner([]), _Account(_EMAIL))
+    async with app.run_test(size=size) as pilot:
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        who = app.screen_stack[0].query_one("#who")
+        assert who.region.y == 0
+        assert size[0] - 3 <= who.region.right <= size[0]
+        assert who.region.width < size[0] // 2
+        assert str(app._who().style) == cli_tui._style("success")
+        strips = app.screen._compositor.render_strips()
+        rows = ["".join(seg.text for seg in row) for row in strips]
+        assert _NAME in rows[0]
+        assert not any(_EMAIL in row for row in rows)
+
+
+async def test_the_header_shows_the_signed_in_name() -> None:
     app = _app(_Runner([]), _Account(_EMAIL))
     async with app.run_test() as pilot:
         await app.workers.wait_for_complete()
         await pilot.pause()
-        assert _EMAIL in _header(app)
+        assert _NAME in _who(app)
 
 
 async def test_the_header_says_not_signed_in() -> None:
@@ -266,7 +291,7 @@ async def test_the_header_says_not_signed_in() -> None:
     async with app.run_test() as pilot:
         await app.workers.wait_for_complete()
         await pilot.pause()
-        assert tui_design().words["header_signed_out"] in _header(app)
+        assert tui_design().words["header_signed_out"] in _who(app)
 
 
 # -- S5 -----------------------------------------------------------------------
@@ -339,7 +364,7 @@ async def test_esc_cancels_a_sign_in_that_is_waiting_for_the_browser() -> None:
     async with app.run_test() as pilot:
         await app.workers.wait_for_complete()
         app.call_later(app._run_prompt, "/login")
-        assert await _until(pilot, lambda: ("login",) in runner.calls)
+        assert await _until(pilot, lambda: ("login", "--code") in runner.calls)
         app.action_escape()
         assert await _until(pilot, lambda: runner.cancelled)
 
@@ -350,12 +375,12 @@ async def test_a_second_sign_in_does_not_start_while_one_waits() -> None:
     async with app.run_test() as pilot:
         await app.workers.wait_for_complete()
         app.call_later(app._run_prompt, "/login")
-        assert await _until(pilot, lambda: ("login",) in runner.calls)
+        assert await _until(pilot, lambda: ("login", "--code") in runner.calls)
         app.call_later(app._run_prompt, "/login")
         assert await _until(
             pilot, lambda: tui_design().words["task_running"] in _log_text(app)
         )
-        assert runner.calls.count(("login",)) == 1
+        assert runner.calls.count(("login", "--code")) == 1
         runner.finish.set()
         await app.workers.wait_for_complete()
 
@@ -433,13 +458,13 @@ async def test_a_failed_read_after_a_sign_out_shows_signed_out(
     async with app.run_test() as pilot:
         await app.workers.wait_for_complete()
         await pilot.pause()
-        assert _EMAIL in _header(app)
+        assert _NAME in _who(app)
         fail = True
         monkeypatch.setattr(cli_tui, "signed_in_account", lambda: None)
         await app._refresh_status()
         await pilot.pause()
         assert app.signed_out()
-        assert _EMAIL not in _header(app)
+        assert _NAME not in _who(app)
 
 
 # -- S10 ----------------------------------------------------------------------

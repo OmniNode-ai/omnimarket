@@ -21,7 +21,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 from omnibase_core.cli.cli_user_config import user_config_path
@@ -142,6 +142,27 @@ class HandlerSetupDashboard:
                 status="failure",
                 fix="Check the dashboard process record, pinned bundle and credential-store access before retrying.",
             )
+
+    def open_address(self) -> tuple[str, SecretStr] | None:
+        """The running dashboard's address, and the same with a code to open it once.
+
+        Never the token: the browser's command line can be read by every user of
+        this machine. None when it is not running; raises when it gives no code (it
+        was started by an older onex).
+        """
+        record = self._read()
+        if record is None or not self._ready(record):
+            return None
+        token = asyncio.run(self._store.get_secret(record.credential_ref)) or ""
+        with httpx.Client(timeout=3, trust_env=False, follow_redirects=False) as client:
+            answer = client.post(
+                record.url + "/local-open", headers={"authorization": "Bearer " + token}
+            )
+        found = answer.json() if answer.status_code == 200 else None
+        code = found.get("code") if isinstance(found, dict) else None
+        if not isinstance(code, str) or not code:
+            raise RuntimeError("The local dashboard gave no code to open it with")
+        return record.url, SecretStr(f"{record.url}/?{urlencode({'open': code})}")
 
     def handle(self, plan: ModelSetupPlan) -> ModelSetupObservation:
         if plan.action != "verify":

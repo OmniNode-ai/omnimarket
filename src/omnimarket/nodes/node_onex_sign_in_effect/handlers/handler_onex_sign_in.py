@@ -82,6 +82,20 @@ def _b64url(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
 
 
+_HTTP_TIMEOUT_SECONDS: Final[float] = 10.0
+
+
+def open_sign_in_client() -> httpx.Client:
+    """The HTTP client the sign-in requests use: short timeout, no redirects."""
+    return httpx.Client(timeout=_HTTP_TIMEOUT_SECONDS, follow_redirects=False)
+
+
+def loopback_redirect(server: http.server.HTTPServer) -> str:
+    """The address the browser returns to: where ``server`` listens (RFC 8252)."""
+    host, port = server.server_address[:2]
+    return urllib.parse.urlunsplit(("http", f"{host!s}:{port}", _CALLBACK_PATH, "", ""))
+
+
 @dataclass(frozen=True)
 class DeviceSignIn:
     """What the person needs to approve a code sign-in, plus what the poll needs."""
@@ -171,6 +185,10 @@ class _CallbackHandler(http.server.BaseHTTPRequestHandler):
         del format, args
 
 
+#: Failed checks in a row before a code sign-in gives up on the server.
+_AWAY_LIMIT: Final[int] = 12
+
+
 class HandlerOnexSignIn:
     """Sign in, refresh and sign out against one environment's realm."""
 
@@ -210,7 +228,7 @@ class HandlerOnexSignIn:
                     f"HTTP {response.status_code} at {url}.",
                     EnumCoreErrorCode.SERVICE_UNAVAILABLE,
                 )
-            document = response.json()
+            document = self._body(response)
             if document.get("issuer") != self._environment.issuer:
                 raise _fail(
                     f"the sign-in server at {self._environment.issuer} names a "
@@ -232,6 +250,21 @@ class HandlerOnexSignIn:
             return self._http.post(self._endpoint(endpoint), data=data)
         except httpx.HTTPError as exc:
             raise self._unreachable(exc) from exc
+
+    def _body(self, response: httpx.Response) -> dict[str, object]:
+        """The reply's JSON object; a page that is not the server's is refused."""
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            raise _fail(
+                f"the sign-in server for {self._environment.name} did not answer "
+                "as a sign-in server; check the network (a Wi-Fi sign-in page or a "
+                "proxy can answer instead).",
+                EnumCoreErrorCode.SERVICE_UNAVAILABLE,
+            )
+        return body
 
     # -- browser sign-in ---------------------------------------------------
 
@@ -255,7 +288,7 @@ class HandlerOnexSignIn:
         verifier = secrets.token_urlsafe(64)
         state = secrets.token_urlsafe(32)
         nonce = secrets.token_urlsafe(32)
-        redirect_uri = f"http://127.0.0.1:{server.port}{_CALLBACK_PATH}"
+        redirect_uri = loopback_redirect(server)
 
         def complete(params: dict[str, str]) -> ModelSignInSession:
             if not secrets.compare_digest(params.get("state", ""), state):
@@ -354,7 +387,16 @@ class HandlerOnexSignIn:
                 f"sign-in (HTTP {response.status_code}).",
                 EnumCoreErrorCode.AUTHENTICATION_ERROR,
             )
-        body = response.json()
+        body = self._body(response)
+        try:
+            return self._device_from(body, verifier)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise _fail(
+                f"the sign-in server for {self._environment.name} sent no usable code.",
+                EnumCoreErrorCode.SERVICE_UNAVAILABLE,
+            ) from exc
+
+    def _device_from(self, body: dict[str, object], verifier: str) -> DeviceSignIn:
         return DeviceSignIn(
             user_code=str(body["user_code"]),
             verification_uri=str(body["verification_uri"]),
@@ -362,28 +404,39 @@ class HandlerOnexSignIn:
                 body.get("verification_uri_complete") or body["verification_uri"]
             ),
             device_code=str(body["device_code"]),
-            interval=int(body.get("interval") or 5),
-            expires_at=self._clock() + timedelta(seconds=int(body["expires_in"])),
+            interval=int(str(body.get("interval") or 5)),
+            expires_at=self._clock() + timedelta(seconds=int(str(body["expires_in"]))),
             code_verifier=verifier,
         )
 
     def finish_device_sign_in(self, device: DeviceSignIn) -> ModelSignInSession:
         interval = device.interval
+        away = 0
         while True:
             if self._clock() >= device.expires_at:
                 raise _fail(
                     "the code expired before it was approved; nothing was stored.",
                     EnumCoreErrorCode.TIMEOUT_EXCEEDED,
                 )
-            response = self._post(
-                "token_endpoint",
-                {
-                    "grant_type": _DEVICE_GRANT,
-                    "device_code": device.device_code,
-                    "client_id": self._environment.client_id,
-                    "code_verifier": device.code_verifier,
-                },
-            )
+            try:
+                response = self._post(
+                    "token_endpoint",
+                    {
+                        "grant_type": _DEVICE_GRANT,
+                        "device_code": device.device_code,
+                        "client_id": self._environment.client_id,
+                        "code_verifier": device.code_verifier,
+                    },
+                )
+                self._refuse_outage(response)
+            except ModelOnexError:
+                # The person is on the code page: a short outage does not end it.
+                away += 1
+                if away > _AWAY_LIMIT:
+                    raise
+                self._sleep(interval)
+                continue
+            away = 0
             if response.status_code == 200:
                 return self._session_from(response, nonce=None)
             error = _error_of(response)
@@ -435,6 +488,14 @@ class HandlerOnexSignIn:
             },
         )
         self._refuse_outage(response)
+        if response.status_code != 200 and _error_of(response) != "invalid_grant":
+            # Not the realm refusing this sign-in (a proxy, a portal): keep it.
+            raise _fail(
+                f"the sign-in server for {self._environment.name} answered HTTP "
+                f"{response.status_code}; your sign-in was kept. "
+                "Try again in a moment; if it lasts, run onex logout and sign in again.",
+                EnumCoreErrorCode.SERVICE_UNAVAILABLE,
+            )
         if response.status_code != 200:
             raise _fail(
                 f"your sign-in to {self._environment.name} has expired or was "
@@ -497,7 +558,7 @@ class HandlerOnexSignIn:
                 f"({_error_of(response) or response.status_code}); nothing was stored.",
                 EnumCoreErrorCode.AUTHENTICATION_ERROR,
             )
-        body = response.json()
+        body = self._body(response)
         access = str(body.get("access_token") or "")
         refresh = str(body.get("refresh_token") or "")
         if not access or not refresh:
@@ -511,7 +572,11 @@ class HandlerOnexSignIn:
         if id_token:
             claims = self._verified_id_claims(str(id_token), nonce=nonce)
         elif previous is not None:
-            claims = {"email": previous.email, "sub": previous.subject}
+            claims = {
+                "email": previous.email,
+                "sub": previous.subject,
+                "name": previous.name,
+            }
         else:
             raise _fail(
                 "the sign-in server returned no ID token; nothing was stored.",
@@ -523,13 +588,14 @@ class HandlerOnexSignIn:
             issuer=self._environment.issuer,
             client_id=self._environment.client_id,
             email=email or str(claims.get("sub")),
+            name=_one_line(claims.get("name")),
             subject=str(claims.get("sub")),
             token_endpoint=self._endpoint("token_endpoint"),
             revocation_endpoint=self._endpoint("revocation_endpoint"),
             access_token=SecretStr(access),
             refresh_token=SecretStr(refresh),
             access_expires_at=self._clock()
-            + timedelta(seconds=int(body.get("expires_in") or 0)),
+            + timedelta(seconds=int(str(body.get("expires_in") or 0))),
         )
 
     def _require_issuer(self, token: str, *, what: str) -> None:
@@ -583,6 +649,55 @@ class HandlerOnexSignIn:
         return claims
 
 
+def _one_line(value: object) -> str | None:
+    """A name as one printable line, so it cannot move or recolour the screen."""
+    if not isinstance(value, str):
+        return None
+    words = "".join(c if c.isprintable() else " " * c.isspace() for c in value)
+    return " ".join(words.split()) or None
+
+
+def same_server_session(one: str, other: str) -> bool:
+    """Whether two access tokens name the same session at the realm.
+
+    Revoking one of them would end the other: Keycloak drops the whole session.
+    """
+    try:
+        sids = [
+            jwt.decode(token, options={"verify_signature": False}).get("sid")
+            for token in (one, other)
+        ]
+    except jwt.PyJWTError:
+        return False
+    return sids[0] is not None and sids[0] == sids[1]
+
+
+def write_whole(path: Path, text: str, *, mode: int | None = None) -> None:
+    """Replace a file in one step: a crash leaves the old file or the new one.
+
+    Written beside it first, at ``mode`` (else the old file's) from the start.
+    """
+    target = path.resolve()
+    part = target.with_name(f".{target.name}.{secrets.token_hex(6)}")
+    if mode is None:
+        mode = stat.S_IMODE(target.stat().st_mode) if target.exists() else 0o600
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            part.touch(mode=mode)
+            part.chmod(mode)
+            part.write_text(text)
+            part.replace(target)
+        finally:
+            part.unlink(missing_ok=True)
+    except OSError as exc:
+        raise _fail(
+            f"onex cannot write {path} ({exc.strerror or exc}). Check the folder's "
+            "permissions and free space.",
+            EnumCoreErrorCode.PERMISSION_DENIED,
+        ) from exc
+
+
 def _error_of(response: httpx.Response) -> str:
     try:
         body = response.json()
@@ -615,7 +730,6 @@ class SignInTokenFile:
 
     def save(self, entries: Mapping[str, str]) -> None:
         """Merge ``{ref: value}`` into the file, keeping every other entry."""
-        self._onex_home.mkdir(parents=True, exist_ok=True)
         document = self._document()
         document.update(entries)
         self._write(document)
@@ -627,6 +741,34 @@ class SignInTokenFile:
         kept = {key: value for key, value in document.items() if key not in names}
         if kept != document:
             self._write(kept)
+
+    def _damaged(self) -> bool:
+        try:
+            self._document()
+        except ModelOnexError as exc:
+            if exc.error_code != EnumCoreErrorCode.CONFIGURATION_PARSE_ERROR:
+                raise
+            return True
+        return False
+
+    def set_aside_damaged(self) -> Path | None:
+        """Move an unreadable file out of the way, whole; None when it reads fine."""
+        if not self._damaged():
+            return None
+        # Another program may be half way through writing it: look once more.
+        time.sleep(0.5)
+        if not self._damaged():
+            return None
+        kept = self.path.with_name(f"{self.path.name}.damaged-{secrets.token_hex(4)}")
+        try:
+            self.path.chmod(0o600)
+            self.path.rename(kept)
+        except OSError as exc:
+            raise _fail(
+                f"onex cannot write {self.path} ({exc.strerror or exc}).",
+                EnumCoreErrorCode.PERMISSION_DENIED,
+            ) from exc
+        return kept
 
     def _refuse_loose_mode(self) -> None:
         mode = stat.S_IMODE(self.path.stat().st_mode)
@@ -643,7 +785,12 @@ class SignInTokenFile:
             return {}
         try:
             document = json.loads(self.path.read_text())
-        except json.JSONDecodeError as exc:
+        except OSError as exc:
+            raise _fail(
+                f"onex cannot read {self.path} ({exc.strerror or exc}).",
+                EnumCoreErrorCode.PERMISSION_DENIED,
+            ) from exc
+        except ValueError as exc:
             raise _fail(
                 f"{self.path} is not valid JSON; refusing to overwrite it and "
                 "lose the credentials it may hold.",
@@ -657,8 +804,8 @@ class SignInTokenFile:
         return {str(key): str(value) for key, value in document.items()}
 
     def _write(self, document: dict[str, str]) -> None:
-        # Created at 0600 and tightened before the write, so a value is never on
-        # disk group- or world-readable, not even briefly.
-        self.path.touch(mode=0o600, exist_ok=True)
-        self.path.chmod(0o600)
-        self.path.write_text(json.dumps(document, indent=2, sort_keys=True))
+        # 0600 from the start, so a value is never on disk group- or world-readable,
+        # not even briefly.
+        write_whole(
+            self.path, json.dumps(document, indent=2, sort_keys=True), mode=0o600
+        )

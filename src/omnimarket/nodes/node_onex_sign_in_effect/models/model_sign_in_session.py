@@ -26,6 +26,8 @@ class ModelSignInSession(BaseModel):
     issuer: str = Field(min_length=1)
     client_id: str = Field(min_length=1)
     email: str = Field(min_length=1)
+    #: The person's name as the server gives it; None when it gives none.
+    name: str | None = None
     subject: str = Field(min_length=1)
     token_endpoint: str = Field(min_length=1)
     revocation_endpoint: str = Field(min_length=1)

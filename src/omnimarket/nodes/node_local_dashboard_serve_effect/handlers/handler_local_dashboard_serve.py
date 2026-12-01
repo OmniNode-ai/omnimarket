@@ -65,6 +65,7 @@ import asyncio
 import contextlib
 import logging
 import secrets
+import time
 import urllib.parse
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -513,6 +514,26 @@ def _forbidden(error: str, detail: str) -> JSONResponse:
     return JSONResponse(status_code=403, content={"error": error, "detail": detail})
 
 
+def _token_required() -> JSONResponse:
+    return JSONResponse(
+        status_code=401,
+        headers={"WWW-Authenticate": "Bearer"},
+        content={
+            "error": "token_required",
+            "detail": (
+                "open the URL `onex dashboard` printed when it started; "
+                "it carries this start's token"
+            ),
+        },
+    )
+
+
+#: Where ``onex dashboard open --local`` asks for a code to open the page with.
+OPEN_CODE_PATH = "/local-open"
+_OPEN_CODE_PARAM = "open"
+_OPEN_CODE_SECONDS = 60.0
+
+
 def require_local_access(app: FastAPI, *, token: str, port: int) -> None:
     """Refuse every request that is not this start's, from a loopback page.
 
@@ -524,6 +545,10 @@ def require_local_access(app: FastAPI, *, token: str, port: int) -> None:
     """
     expected = token.encode("utf-8")
     cookie = dashboard_cookie_name(port)
+    # Codes not used yet, and when each stops working. The address the browser is
+    # started with can be read by every user here, so it carries one of these:
+    # it opens the page once, within a minute, and reads nothing by itself.
+    codes: dict[str, float] = {}
 
     @app.middleware("http")
     async def local_access(
@@ -541,8 +566,26 @@ def require_local_access(app: FastAPI, *, token: str, port: int) -> None:
                 "origin_not_allowed",
                 "this dashboard answers only its own pages",
             )
+        now = time.monotonic()
+        for old in [code for code, until in codes.items() if until <= now]:
+            del codes[old]
+        if request.url.path == OPEN_CODE_PATH and request.method == "POST":
+            # The header only: a token in an address is what this avoids.
+            bearer = request.headers.get("authorization", "")
+            if not _matches(bearer.removeprefix("Bearer "), expected):
+                return _token_required()
+            code = secrets.token_urlsafe(32)
+            codes[code] = now + _OPEN_CODE_SECONDS
+            return JSONResponse(
+                content={"code": code}, headers={"Cache-Control": "no-store"}
+            )
         presented = _presented_tokens(request, cookie)
         accept = request.headers.get("accept", "")
+        given = request.query_params.get(_OPEN_CODE_PARAM, "")
+        if request.url.path == "/" and codes.pop(given, None) is not None:
+            opened = RedirectResponse(url="/", status_code=303)
+            opened.set_cookie(cookie, token, httponly=True, samesite="strict", path="/")
+            return opened
         if not any(_matches(p, expected) for p in presented):
             if request.url.path == "/" and "text/html" in accept:
                 return HTMLResponse(
@@ -553,21 +596,11 @@ def require_local_access(app: FastAPI, *, token: str, port: int) -> None:
                         "<h1>ONEX local dashboard</h1>"
                         "<p>This address needs this start's token. "
                         "Press Enter in the TUI, use the Open button, or run "
-                        "<code>onex dashboard open</code> to open it.</p>"
+                        "<code>onex dashboard open --local</code> to open it.</p>"
                         "</body></html>"
                     ),
                 )
-            return JSONResponse(
-                status_code=401,
-                headers={"WWW-Authenticate": "Bearer"},
-                content={
-                    "error": "token_required",
-                    "detail": (
-                        "open the URL `onex dashboard` printed when it started; "
-                        "it carries this start's token"
-                    ),
-                },
-            )
+            return _token_required()
         query_token = request.query_params.get(DASHBOARD_TOKEN_PARAM)
         if query_token and _matches(query_token, expected) and "text/html" in accept:
             remaining = [

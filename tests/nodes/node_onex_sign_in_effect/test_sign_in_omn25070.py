@@ -19,18 +19,25 @@ tests/integration/cli/test_sign_in_keycloak_e2e_omn25070.py.
 
 from __future__ import annotations
 
+import contextlib
 import re
 import stat
+import threading
 import time
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from importlib.metadata import entry_points
 from pathlib import Path
+from typing import Any
 
 import click
 import httpx
+import jwt
 import pytest
 import yaml
 from click.testing import CliRunner, Result
+from omnibase_core.enums.enum_core_error_code import EnumCoreErrorCode
 from omnibase_core.errors.model_onex_error import ModelOnexError
 from omnibase_infra.cli.cli_auth import auth_group
 from omnibase_infra.gateway.client.store_gateway_credential import (
@@ -46,6 +53,7 @@ from omnimarket.nodes.node_onex_sign_in_effect.cli import (
     settings_command,
     signed_in_session,
 )
+from omnimarket.nodes.node_onex_sign_in_effect.handlers import sign_in_session_store
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.handler_onex_sign_in import (
     HandlerOnexSignIn,
     SignInTokenFile,
@@ -59,6 +67,9 @@ from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_session_store im
 )
 from omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_environment import (
     ModelSignInEnvironment,
+)
+from omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_session import (
+    ModelSignInSession,
 )
 from tests.nodes.node_onex_sign_in_effect.fake_sign_in_realm import (
     CLIENT_ID,
@@ -279,6 +290,112 @@ def test_code_sign_in_with_no_browser_prints_the_code_and_finishes_on_approval(
     assert f"open {ISSUER}/device and enter the code ABCD-EFGH" in result.output
     assert f"Signed in to dev as {EMAIL}." in result.output
     assert realm.calls.get("urn:ietf:params:oauth:grant-type:device_code") == 2
+
+
+# -- `onex login --code`: the TUI's sign-in (a link, a code, and a browser) ----
+#
+#   C1 the link or the code is missing, or the browser gets another address
+#   C2 a browser opens over ssh
+#   C3 a browser that cannot open, or raises, stops the sign-in
+#   C4 another page opens after it, finished or failed
+
+
+_COMPLETE = f"{ISSUER}/device?user_code=ABCD-EFGH"
+
+
+def _no_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_onex_sign_in_effect.handlers.handler_onex_sign_in.time.sleep",
+        lambda _s: None,
+    )
+
+
+def test_c1_c4_a_code_sign_in_opens_its_page_and_nothing_after_it(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened: list[str] = []
+    monkeypatch.setattr(
+        cli_sign_in.webbrowser, "open", lambda url: opened.append(url) or True
+    )
+    _no_wait(monkeypatch)
+    result = _run(login_command, "--code")
+    assert result.exit_code == 0, result.output
+    assert opened == [_COMPLETE]
+    assert f"visit {_COMPLETE} and enter code ABCD-EFGH" in result.output
+    assert f"Signed in to dev as {EMAIL}." in result.output
+    assert _store(home).load("dev") is not None
+
+
+def test_c2_over_ssh_the_code_is_shown_and_nothing_opens(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SSH_CONNECTION", "1")
+    monkeypatch.setattr(
+        cli_sign_in.webbrowser, "open", lambda _url: pytest.fail("opened")
+    )
+    _no_wait(monkeypatch)
+    result = _run(login_command, "--code")
+    assert result.exit_code == 0, result.output
+    assert "enter code ABCD-EFGH" in result.output
+
+
+def _broken(_url: str) -> bool:
+    raise OSError("no browser")
+
+
+@pytest.mark.parametrize("opener", [lambda _url: False, _broken])
+def test_c3_a_browser_that_cannot_open_does_not_stop_it(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch, opener: object
+) -> None:
+    monkeypatch.setattr(cli_sign_in.webbrowser, "open", opener)
+    _no_wait(monkeypatch)
+    result = _run(login_command, "--code")
+    assert result.exit_code == 0, result.output
+    assert _store(home).load("dev") is not None
+
+
+def test_c4_a_denied_code_opens_no_dashboard_and_stores_nothing(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened: list[str] = []
+    monkeypatch.setattr(
+        cli_sign_in.webbrowser, "open", lambda url: opened.append(url) or True
+    )
+    _no_wait(monkeypatch)
+    realm.device_answers = ["access_denied"]
+    result = CliRunner().invoke(login_command, ["--code"])
+    assert result.exit_code != 0
+    assert "denied" in result.output
+    assert opened == [_COMPLETE]
+    assert _store(home).load("dev") is None
+
+
+@pytest.mark.parametrize("answer", ["access_denied", "expired_token"])
+def test_c5_signing_in_again_that_fails_keeps_the_sign_in(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch, answer: str
+) -> None:
+    _signed_in(monkeypatch, realm, home)
+    before = _store(home).load("dev")
+    monkeypatch.setattr(cli_sign_in.webbrowser, "open", lambda _url: True)
+    _no_wait(monkeypatch)
+    realm.device_answers = [answer]
+    result = CliRunner().invoke(login_command, ["--code", "--again"])
+    assert result.exit_code != 0
+    assert before is not None
+    assert _store(home).load("dev") == before
+    assert not realm.calls.get("revocation")
+
+
+def test_c6_signing_in_again_replaces_it_and_revokes_the_old_one(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _signed_in(monkeypatch, realm, home)
+    monkeypatch.setattr(cli_sign_in.webbrowser, "open", lambda _url: True)
+    _no_wait(monkeypatch)
+    result = _run(login_command, "--code", "--again")
+    assert "Signed in to dev" in result.output
+    assert realm.calls.get("revoke", 0) + realm.calls.get("revocation", 0) == 1
+    assert _store(home).load("dev") is not None
 
 
 def test_a_taken_loopback_port_falls_back_instead_of_failing(realm: FakeRealm) -> None:
@@ -831,3 +948,578 @@ def test_logout_posts_the_token_only_to_the_realms_own_address(
     assert _run(logout_command).exit_code == 0
     assert "elsewhere.test" not in hosts
     assert realm.calls.get("revoke") == 1
+
+
+# -- edge cases found by the independent review and the terminal run ----------
+# E1 a refresh answered 401/403/404 by a proxy deletes a good sign-in
+# E2 a damaged credentials.json cannot be repaired by logging in or out
+# E3 a page that is not JSON ends in a traceback
+# E4 one network failure while waiting for the approval ends the sign-in
+# E5 signing in again revokes the new sign-in, which shares the server session
+# E6 a folder that cannot be written ends in a traceback
+# E7 a crash while writing leaves half a file
+# E8 a damaged config.yaml ends in a traceback
+
+
+def _answering(realm: FakeRealm, path_end: str, *replies: httpx.Response) -> None:
+    real, left = realm._handle, list(replies)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith(path_end) and left:
+            return left.pop(0)
+        return real(request)
+
+    realm._handle = handle  # type: ignore[method-assign]
+
+
+def _code_login(monkeypatch: pytest.MonkeyPatch, *args: str) -> Result:
+    monkeypatch.setattr(cli_sign_in.webbrowser, "open", lambda _url: True)
+    _no_wait(monkeypatch)
+    return CliRunner().invoke(login_command, ["--code", *args])
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 404])
+def test_e1_a_refusal_that_is_not_the_realms_keeps_the_sign_in(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    realm.expires_in = 1
+    _signed_in(monkeypatch, realm, home)
+    _answering(realm, "/token", httpx.Response(status, text="<html>proxy</html>"))
+    with pytest.raises(click.ClickException):
+        signed_in_session()
+    assert _store(home).load("dev") is not None
+
+
+@pytest.mark.parametrize("junk", [b"{trunc", b"[]", b"\xff\xfe\x00"])
+@pytest.mark.parametrize("had_entry", [True, False])
+def test_e2_login_repairs_a_damaged_file_and_keeps_a_copy(
+    home: Path,
+    realm: FakeRealm,
+    monkeypatch: pytest.MonkeyPatch,
+    junk: bytes,
+    had_entry: bool,
+) -> None:
+    if had_entry:
+        _signed_in(monkeypatch, realm, home)
+    folder = home / ".onex"
+    folder.mkdir(exist_ok=True)
+    (folder / "credentials.json").write_bytes(junk)
+    result = _code_login(monkeypatch)
+    assert result.exit_code == 0, result.output
+    assert _store(home).load("dev") is not None
+    kept = list(folder.glob("credentials.json.damaged-*"))
+    assert [p.read_bytes() for p in kept] == [junk]
+    assert stat.S_IMODE(kept[0].stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize("junk", [b"{trunc", b"\xff\xfe\x00"])
+def test_e2_logout_works_over_a_damaged_file(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch, junk: bytes
+) -> None:
+    _signed_in(monkeypatch, realm, home)
+    (home / ".onex" / "credentials.json").write_bytes(junk)
+    result = _run(logout_command)
+    assert result.exit_code == 0, result.output
+    assert _store(home).load("dev") is None
+
+
+def test_e2_login_replaces_a_sign_in_other_users_could_read(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _signed_in(monkeypatch, realm, home)
+    path = home / ".onex" / "credentials.json"
+    old = path.read_bytes()
+    path.chmod(0o644)
+    result = _code_login(monkeypatch)
+    assert result.exit_code == 0, result.output
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert path.read_bytes() != old
+
+
+@pytest.mark.parametrize("where", ["/openid-configuration", "/auth/device", "/token"])
+@pytest.mark.parametrize("body", ["<html>sign in to wifi</html>", "[]", "{}"])
+def test_e3_a_page_that_is_not_the_servers_is_plain_words(
+    home: Path,
+    realm: FakeRealm,
+    monkeypatch: pytest.MonkeyPatch,
+    where: str,
+    body: str,
+) -> None:
+    _answering(realm, where, httpx.Response(200, text=body))
+    result = _code_login(monkeypatch)
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit), repr(result.exception)
+    assert "Error: " in result.output
+    assert _store(home).load("dev") is None
+
+
+def test_e4_failures_while_waiting_do_not_end_the_sign_in(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _answering(realm, "/token", httpx.Response(502), httpx.Response(503))
+    result = _code_login(monkeypatch)
+    assert result.exit_code == 0, result.output
+
+
+def test_e4_a_server_that_stays_away_is_said_in_the_end(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _answering(realm, "/token", *(httpx.Response(502) for _ in range(100)))
+    result = _code_login(monkeypatch)
+    assert result.exit_code == 1
+    assert "502" in result.output
+
+
+@pytest.mark.parametrize(("same", "revokes"), [(True, 0), (False, 1)])
+def test_e5_the_old_sign_in_is_revoked_only_when_it_is_another_session(
+    home: Path,
+    realm: FakeRealm,
+    monkeypatch: pytest.MonkeyPatch,
+    same: bool,
+    revokes: int,
+) -> None:
+    serial = iter(range(100))
+    real = realm._tokens
+
+    def tokens(*, nonce: str | None) -> dict[str, object]:
+        out = real(nonce=nonce)
+        claims = jwt.decode(
+            str(out["access_token"]), options={"verify_signature": False}
+        )
+        claims["sid"] = "one" if same else f"s{next(serial)}"
+        out["access_token"] = jwt.encode(
+            claims, realm._key, algorithm="RS256", headers={"kid": "test-key"}
+        )
+        return out
+
+    realm._tokens = tokens  # type: ignore[method-assign]
+    _signed_in(monkeypatch, realm, home)
+    assert _code_login(monkeypatch, "--again").exit_code == 0
+    assert realm.calls.get("revoke", 0) == revokes
+
+
+def test_e6_a_folder_that_cannot_be_written_is_plain_words(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = home / ".onex"
+    folder.mkdir()
+    folder.chmod(0o500)
+    try:
+        result = _code_login(monkeypatch)
+    finally:
+        folder.chmod(0o700)
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit), repr(result.exception)
+    assert "cannot write" in result.output
+    assert str(folder) in result.output
+
+
+@pytest.mark.parametrize("name", ["credentials.json", "config.yaml"])
+def test_e7_a_write_that_dies_leaves_the_old_file_whole(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    _signed_in(monkeypatch, realm, home)
+    path = home / ".onex" / name
+    before = path.read_bytes()
+    real = Path.write_text
+
+    def dies(self: Path, data: str, *a: object, **k: object) -> int:
+        if self.name.startswith(name) or self.name.startswith(f".{name}"):
+            real(self, data[: len(data) // 2])
+            raise OSError("disk full")
+        return real(self, data)
+
+    monkeypatch.setattr(Path, "write_text", dies)
+    result = _code_login(monkeypatch, "--again")
+    assert result.exit_code == 1
+    assert path.read_bytes() == before
+    assert not list((home / ".onex").glob(f".{name}*"))
+
+
+@pytest.mark.parametrize("command", [login_command, logout_command, settings_command])
+def test_e8_a_damaged_config_is_plain_words(
+    home: Path, realm: FakeRealm, command: click.Command
+) -> None:
+    (home / ".onex").mkdir()
+    (home / ".onex" / "config.yaml").write_text("a: [1\n")
+    result = CliRunner().invoke(command, [])
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit), repr(result.exception)
+    assert "config.yaml" in result.output
+
+
+# N1 the name the server sends is dropped; N2 a refresh without an ID token loses
+# it; N3 no name, or one that is not text, breaks the sign-in; N4 a name with line
+# breaks or terminal codes reaches the screen; N5 an older stored sign-in fails
+def _naming(realm: FakeRealm, name: object, *, id_token: bool = True) -> None:
+    real = type(realm)._tokens
+
+    def tokens(*, nonce: str | None) -> dict[str, object]:
+        out = real(realm, nonce=nonce)
+        claims = jwt.decode(str(out["id_token"]), options={"verify_signature": False})
+        claims["name"] = name
+        out["id_token"] = jwt.encode(
+            claims, realm._key, algorithm="RS256", headers={"kid": "test-key"}
+        )
+        if not id_token:
+            del out["id_token"]
+        return out
+
+    realm._tokens = tokens  # type: ignore[method-assign]
+
+
+@pytest.mark.parametrize(
+    ("sent", "kept"),
+    [
+        ("Person Example", "Person Example"),
+        ("  Person\n\tExample ", "Person Example"),
+        ("Person\x1b[31m Example", "Person[31m Example"),
+        ("", None),
+        ("   ", None),
+        (7, None),
+        (None, None),
+    ],
+)
+def test_n1_n3_n4_the_name_is_kept_as_one_plain_line(
+    home: Path,
+    realm: FakeRealm,
+    monkeypatch: pytest.MonkeyPatch,
+    sent: object,
+    kept: str | None,
+) -> None:
+    _naming(realm, sent)
+    _signed_in(monkeypatch, realm, home)
+    session = _store(home).load("dev")
+    assert session is not None
+    assert session.name == kept
+    assert cli_sign_in.signed_in_name() == kept
+
+
+def test_n2_a_refresh_without_an_id_token_keeps_the_name(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    realm.expires_in = 1
+    _naming(realm, "Person Example")
+    _signed_in(monkeypatch, realm, home)
+    _naming(realm, "Person Example", id_token=False)
+    assert signed_in_session()[1].name == "Person Example"
+    assert cli_sign_in.signed_in_name() == "Person Example"
+
+
+@pytest.mark.parametrize("stored", [None, 7, ["x"]])
+def test_n5_an_entry_with_no_usable_name_still_signs_in(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch, stored: object
+) -> None:
+    _naming(realm, "Person Example")
+    _signed_in(monkeypatch, realm, home)
+    path = home / ".onex" / "config.yaml"
+    document = yaml.safe_load(path.read_text())
+    entry = next(
+        s["dev"]
+        for block in document.values()
+        if isinstance(block, dict)
+        for s in block.values()
+        if isinstance(s, dict) and "dev" in s
+    )
+    assert entry.pop("name") == "Person Example"
+    if stored is not None:
+        entry["name"] = stored
+    path.write_text(yaml.safe_dump(document))
+    assert cli_sign_in.signed_in_account() == EMAIL
+    assert cli_sign_in.signed_in_name() is None
+
+
+# R1 a login that fails deletes the sign-in of a loose file; R2 a login that fails
+# moves a damaged file; R3 a file another program is writing is taken for damaged;
+# R4 logout leaves a copy and does not say so; R5 a lasting refusal has no way out
+@pytest.mark.parametrize("again", [(), ("--again",)])
+def test_r1_a_failed_login_over_a_loose_file_changes_nothing(
+    home: Path,
+    realm: FakeRealm,
+    monkeypatch: pytest.MonkeyPatch,
+    again: tuple[str, ...],
+) -> None:
+    _signed_in(monkeypatch, realm, home)
+    path, config = (home / ".onex" / n for n in ("credentials.json", "config.yaml"))
+    path.chmod(0o644)
+    before = path.read_bytes(), config.read_bytes()
+    realm.device_answers = ["access_denied"]
+    assert _code_login(monkeypatch, *again).exit_code == 1
+    assert (path.read_bytes(), config.read_bytes()) == before
+
+
+def test_r1_a_login_over_a_loose_file_says_others_could_read_it(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _signed_in(monkeypatch, realm, home)
+    (home / ".onex" / "credentials.json").chmod(0o644)
+    assert "other users could read" in _code_login(monkeypatch).output
+
+
+def test_r2_a_failed_login_moves_no_damaged_file(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _signed_in(monkeypatch, realm, home)
+    path = home / ".onex" / "credentials.json"
+    path.write_bytes(b"{trunc")
+    realm.device_answers = ["access_denied"]
+    assert _code_login(monkeypatch).exit_code == 1
+    assert path.read_bytes() == b"{trunc"
+    assert not list(path.parent.glob("*.damaged-*"))
+
+
+def test_r3_a_file_being_written_is_not_taken_for_damaged(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _signed_in(monkeypatch, realm, home)
+    path = home / ".onex" / "credentials.json"
+    whole = path.read_bytes()
+    path.write_bytes(whole[:20])
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_onex_sign_in_effect.handlers.handler_onex_sign_in.time.sleep",
+        lambda _s: path.write_bytes(whole),
+    )
+    assert SignInTokenFile(onex_home=path.parent).set_aside_damaged() is None
+    assert path.read_bytes() == whole
+
+
+def test_r4_logout_names_the_copy_it_keeps(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _signed_in(monkeypatch, realm, home)
+    path = home / ".onex" / "credentials.json"
+    path.write_bytes(b"{trunc")
+    result = _run(logout_command)
+    (kept,) = path.parent.glob("*.damaged-*")
+    assert str(kept) in result.output
+    assert "delete" in result.output
+
+
+def test_r5_a_lasting_refusal_names_the_way_out(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    realm.expires_in = 1
+    _signed_in(monkeypatch, realm, home)
+    _answering(realm, "/token", httpx.Response(403))
+    assert "onex logout" in _code_login(monkeypatch).output
+
+
+# S1 another process refreshed first: its tokens are used, never deleted; S2 the same
+# when they are saved while the refusal is on its way; S3 two processes refresh at
+# once and one refresh is sent.
+
+
+def _expired(home: Path, **changes: object) -> StoreSignInSession:
+    store = _store(home)
+    session = store.load("dev")
+    assert session is not None
+    past = datetime.now(UTC) - timedelta(hours=1)
+    store.save(session.model_copy(update={"access_expires_at": past, **changes}))
+    return store
+
+
+def _newer(store: StoreSignInSession) -> None:
+    session = store.load("dev")
+    assert session is not None
+    later = datetime.now(UTC) + timedelta(hours=1)
+    store.save(
+        session.model_copy(
+            update={
+                "access_token": SecretStr("newer-access"),
+                "refresh_token": SecretStr("newer-refresh"),
+                "access_expires_at": later,
+            }
+        )
+    )
+
+
+def test_s1_s2_a_refused_refresh_never_deletes_newer_tokens(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _signed_in(monkeypatch, realm, home)
+    store = _expired(home)
+
+    def refused(self: HandlerOnexSignIn, session: ModelSignInSession) -> None:
+        _newer(store)  # the other process saves while this one is being refused
+        raise ModelOnexError(
+            "refused", error_code=EnumCoreErrorCode.AUTHENTICATION_ERROR
+        )
+
+    monkeypatch.setattr(HandlerOnexSignIn, "refresh", refused)
+    _, session = signed_in_session(store=store)
+    assert session.refresh_token.get_secret_value() == "newer-refresh"
+    kept = store.load("dev")
+    assert kept is not None
+    assert kept.access_token.get_secret_value() == "newer-access"
+
+
+def test_s3_two_at_once_send_one_refresh(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _signed_in(monkeypatch, realm, home)
+    _expired(home)
+    sent: list[str] = []
+    together = threading.Barrier(2)
+
+    def refresh(
+        self: HandlerOnexSignIn, session: ModelSignInSession
+    ) -> ModelSignInSession:
+        sent.append(session.refresh_token.get_secret_value())
+        time.sleep(0.3)
+        later = datetime.now(UTC) + timedelta(hours=1)
+        return session.model_copy(
+            update={
+                "refresh_token": SecretStr("newer-refresh"),
+                "access_expires_at": later,
+            }
+        )
+
+    monkeypatch.setattr(HandlerOnexSignIn, "refresh", refresh)
+
+    def one() -> str:
+        together.wait(5)
+        _, session = signed_in_session(store=_store(home))
+        return session.refresh_token.get_secret_value()
+
+    with ThreadPoolExecutor(2) as pool:
+        got = [f.result(10) for f in [pool.submit(one), pool.submit(one)]]
+    assert got == ["newer-refresh", "newer-refresh"]
+    assert len(sent) == 1, len(sent)
+
+
+def test_s4_login_keeps_newer_tokens_when_its_refresh_is_refused(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S4: onex login refreshes too, and must not delete another process's tokens."""
+    _signed_in(monkeypatch, realm, home)
+    store = _expired(home)
+
+    def refused(self: HandlerOnexSignIn, session: ModelSignInSession) -> None:
+        _newer(store)
+        raise ModelOnexError(
+            "refused", error_code=EnumCoreErrorCode.AUTHENTICATION_ERROR
+        )
+
+    monkeypatch.setattr(HandlerOnexSignIn, "refresh", refused)
+    opened = _browser(monkeypatch, realm)
+    result = _run(login_command, "--timeout", "10")
+    assert "Already signed in" in result.output, result.output
+    assert opened == []
+    kept = store.load("dev")
+    assert kept is not None
+    assert kept.refresh_token.get_secret_value() == "newer-refresh"
+
+
+def _held(store: StoreSignInSession, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Record every save and clear, and whether the sign-in lock was held for it."""
+    seen: list[str] = []
+    depth = [0]
+    real = StoreSignInSession.one_at_a_time
+
+    @contextlib.contextmanager
+    def lock(self: StoreSignInSession) -> Iterator[None]:
+        assert depth[0] == 0, "taken twice by one onex: it would wait for itself"
+        with real(self):
+            depth[0] += 1
+            try:
+                yield
+            finally:
+                depth[0] -= 1
+
+    for name in ("save", "clear"):
+        write = getattr(StoreSignInSession, name)
+
+        def spy(
+            self: StoreSignInSession,
+            *args: object,
+            _write: Any = write,
+            _name: str = name,
+        ) -> None:
+            seen.append(f"{_name} {'locked' if depth[0] else 'open'}")
+            _write(self, *args)
+
+        monkeypatch.setattr(StoreSignInSession, name, spy)
+    monkeypatch.setattr(StoreSignInSession, "one_at_a_time", lock)
+    return seen
+
+
+@pytest.mark.parametrize(
+    ("command", "expired", "wrote"),
+    [
+        ("login-again", False, "save"),
+        ("login", True, "save"),
+        ("logout", False, "clear"),
+        ("damaged-login", False, "save"),
+        ("damaged-logout", False, "clear"),
+    ],
+)
+def test_s5_every_sign_in_write_waits_for_a_refresh_in_flight(
+    home: Path,
+    realm: FakeRealm,
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+    expired: bool,
+    wrote: str,
+) -> None:
+    """S5: a login or logout during another onex's refresh was overwritten by it."""
+    _signed_in(monkeypatch, realm, home)
+    store = _expired(home) if expired else StoreSignInSession(onex_home=home / ".onex")
+    if command.startswith("damaged"):
+        with contextlib.suppress(OSError):
+            store.credentials_path.write_text("{}", encoding="utf-8")
+            store.credentials_path.chmod(0o600)
+    seen = _held(store, monkeypatch)
+    _browser(monkeypatch, realm)
+    if command.endswith("logout"):
+        result = _run(logout_command)
+    elif command == "login-again":
+        result = _run(login_command, "--again", "--timeout", "10")
+    else:
+        result = _run(login_command, "--timeout", "10")
+    assert result.exit_code == 0, result.output
+    assert any(line.startswith(wrote) for line in seen), (seen, result.output)
+    assert [line for line in seen if not line.endswith("locked")] == []
+
+
+def test_s6_login_does_not_bring_back_a_sign_in_that_was_just_signed_out(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S6: login read the sign-in, another onex signed out, login refreshed the old one."""
+    _signed_in(monkeypatch, realm, home)
+    store = _expired(home)
+    real = StoreSignInSession.one_at_a_time
+    once = [True]
+
+    @contextlib.contextmanager
+    def lock(self: StoreSignInSession) -> Iterator[None]:
+        if once.pop() if once else False:
+            store.clear("dev")  # the other onex signs out just before
+        with real(self):
+            yield
+
+    monkeypatch.setattr(StoreSignInSession, "one_at_a_time", lock)
+    refreshed: list[object] = []
+    monkeypatch.setattr(
+        HandlerOnexSignIn, "refresh", lambda _self, s: refreshed.append(s) or s
+    )
+    opened = _browser(monkeypatch, realm)
+    result = _run(login_command, "--timeout", "10")
+    assert refreshed == []
+    assert "Already signed in" not in result.output
+    assert opened, result.output
+
+
+def test_s7_a_folder_that_refuses_the_lock_still_refreshes(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S7: a network folder that opens the file but cannot lock it."""
+    _signed_in(monkeypatch, realm, home)
+
+    def refuse(*_args: object) -> None:
+        raise OSError("no locks here")
+
+    monkeypatch.setattr(sign_in_session_store.fcntl, "flock", refuse)
+    ran = []
+    with StoreSignInSession(onex_home=home / ".onex").one_at_a_time():
+        ran.append(True)
+    assert ran == [True]

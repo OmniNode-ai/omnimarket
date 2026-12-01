@@ -151,8 +151,8 @@ def test_ac2_assets_really_removed_keeps_the_repair_command(
     text, document = _run_status_with_real_hooks_step(
         monkeypatch, tmp_path, switch=True
     )
-    assert "onex install omninode-claude" in text
-    assert "onex install omninode-claude" in str(document["fix"])
+    assert "Reinstall onex" in text
+    assert "Reinstall onex" in str(document["fix"])
     assert "Run onex delegation on" not in text
 
 
@@ -211,5 +211,5 @@ def test_on_that_fails_to_install_names_the_repair_not_healthy_off(
     (tmp_path / "home").mkdir(exist_ok=True)
     result = CliRunner().invoke(cli_delegation.delegation_group, ["on"])
     assert result.exit_code == 1
-    assert "onex install omninode-claude" in result.output
+    assert "Reinstall onex" in result.output
     assert "Run onex delegation on" not in result.output

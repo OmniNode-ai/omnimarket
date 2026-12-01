@@ -19,6 +19,9 @@ and ``onex auth logout`` never signs a person out.
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Final
@@ -30,6 +33,7 @@ from pydantic import SecretStr, ValidationError
 
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.handler_onex_sign_in import (
     SignInTokenFile,
+    write_whole,
 )
 from omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_session import (
     ModelSignInSession,
@@ -67,6 +71,27 @@ class StoreSignInSession:
     @property
     def credentials_path(self) -> Path:
         return self._secrets.path
+
+    def set_aside_damaged(self) -> Path | None:
+        """Move a damaged credentials file aside; None when there is none."""
+        return self._secrets.set_aside_damaged()
+
+    @contextlib.contextmanager
+    def one_at_a_time(self) -> Iterator[None]:
+        """Hold off another onex on this machine while the sign-in changes.
+
+        A refresh token may work only once, so two at once would lose one. A
+        folder that takes no lock file is not a reason to stop.
+        """
+        try:
+            held = (self._onex_home / "sign-in.lock").open("a", encoding="utf-8")
+        except OSError:
+            yield
+            return
+        with held:
+            with contextlib.suppress(OSError):
+                fcntl.flock(held, fcntl.LOCK_EX)
+            yield
 
     # -- the chosen environment -------------------------------------------
 
@@ -112,6 +137,7 @@ class StoreSignInSession:
                 issuer=entry.get("issuer"),
                 client_id=entry.get("client_id"),
                 email=entry.get("email"),
+                name=name if isinstance(name := entry.get("name"), str) else None,
                 subject=entry.get("subject"),
                 token_endpoint=entry.get("token_endpoint"),
                 revocation_endpoint=entry.get("revocation_endpoint"),
@@ -150,6 +176,7 @@ class StoreSignInSession:
             "issuer": session.issuer,
             "client_id": session.client_id,
             "email": session.email,
+            **({"name": session.name} if session.name else {}),
             "subject": session.subject,
             "token_endpoint": session.token_endpoint,
             "revocation_endpoint": session.revocation_endpoint,
@@ -189,7 +216,12 @@ class StoreSignInSession:
             return {}
         try:
             document = yaml.safe_load(self.config_path.read_text())
-        except yaml.YAMLError as exc:
+        except OSError as exc:
+            raise ModelOnexError(
+                f"onex cannot read {self.config_path} ({exc.strerror or exc}).",
+                error_code=EnumCoreErrorCode.PERMISSION_DENIED,
+            ) from exc
+        except (yaml.YAMLError, ValueError) as exc:
             raise ModelOnexError(
                 f"{self.config_path} is not valid YAML; refusing to overwrite it.",
                 error_code=EnumCoreErrorCode.CONFIGURATION_PARSE_ERROR,
@@ -205,5 +237,4 @@ class StoreSignInSession:
 
     def _write_config(self, document: dict[str, object]) -> None:
         # Every other top-level key survives the round trip (OMN-16037).
-        self._onex_home.mkdir(parents=True, exist_ok=True)
-        self.config_path.write_text(yaml.safe_dump(document, sort_keys=False))
+        write_whole(self.config_path, yaml.safe_dump(document, sort_keys=False))

@@ -65,6 +65,9 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: "onex login | onex logout | onex settings, which build the handler in process"
+  on_demand:
+    command: onex login
+    owner: OmniNode Platform Team
 metadata:
   transport_type: local
   description: A person's sign-in to OmniNode through the onex login, logout and settings commands.
