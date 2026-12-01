@@ -43,6 +43,13 @@ requirements:
     statement: 'AC9: the settings store provision node refuses a lane its contract does not declare and a role outside the writer before any secret read or Valkey call, generates the writer password create-only, applies the writer row, checks the login on the store database, and changes nothing on a second run -- falsifier: uv run pytest tests/nodes/node_settings_store_provision_effect -q -n 0 --no-cov fails when the node is removed'
   - id: AC10
     statement: 'AC10: every access-list row the settings store renders lets its login select its numbered database, and onex settings list reads every setting on one event loop -- falsifier: uv run pytest tests/settings_store/test_valkey_acl_rules.py tests/settings_store/test_settings_cli.py -q -n 0 --no-cov -k "may_select or one_event_loop" fails when the row loses its select permission'
+- id: req-omn24052-projection-writes-store
+  statement: The settings store projection puts each committed record in the settings store the process's bootstrap inputs name, and the provision node's contract declares the writer, reader and cache logins for the dev lane.
+  acceptance:
+  - id: AC11
+    statement: 'AC11: a committed load or set is written to the settings store the projection process names, a conflicting set writes nothing there, a store that refuses fails the delivery, and no store named leaves the projection as it was -- falsifier: uv run pytest tests/unit/nodes/node_projection_overlay_store/test_mirror_to_settings_store_omn24052.py -q -n 0 --no-cov fails when the projection stops writing the store'
+  - id: AC12
+    statement: 'AC12: the provision node applies the reader and cache logins on the dev lane and refuses a role its contract does not declare before any secret read or Valkey call -- falsifier: uv run pytest tests/nodes/node_settings_store_provision_effect -q -n 0 --no-cov -k "reader_and_cache or does_not_declare or declare_what_the_overlay" fails when the contract narrows to the writer'
 evidence_requirements:
 - kind: tests
   description: The overlay store tests pass at the pushed head.
@@ -166,4 +173,22 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_overlay_main_load_check_effect/test_overlay_pair_route.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn24052-projection-writes-store
+  description: 'AC11: the projection writes each committed record to the settings store its process names; a conflicting set writes nothing there, a refusing store fails the delivery, and no store named leaves the projection as it was.'
+  source: manual
+  binds_ac:
+  - AC11
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_projection_overlay_store -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn24052-provision-reader-cache
+  description: 'AC12: the provision node contract declares writer, reader and cache for the dev lane; reader and cache are applied, and a role a narrower contract omits is refused before any secret read or Valkey call.'
+  source: manual
+  binds_ac:
+  - AC12
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_settings_store_provision_effect -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
