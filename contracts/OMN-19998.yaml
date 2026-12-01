@@ -301,6 +301,11 @@ requirements:
     acceptance:
       - id: AC142
         statement: 'AC142: a prompt Input.Changed while a modal is on top no longer raises NoMatches on the palette, and typing at launch is accepted -- falsifier: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_prompt_changed_off_main.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-venv-floor-reconcile
+    statement: The host reconcile judges the dispatch venv against the lower bounds omnimarket declares, so a dist the infra lock pins below a floor is reported unhealthy instead of passing on the build lock alone.
+    acceptance:
+      - id: AC143
+        statement: 'AC143: an installed dist under a >= floor declared in the omnimarket pyproject yields an UNHEALTHY venv:omnimarket-floor surface naming the dist, its version and the floor; a dist at or above the floor, one not installed and a missing pyproject yield none -- falsifier: uv run --frozen pytest tests/test_host_reconcile_venv_floor_effect.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: Recorded gate subject spellings and named causes run through the production ledger parser and contract handler.
@@ -326,6 +331,9 @@ evidence_requirements:
   - kind: tests
     description: The onex TUI runs under a Textual pilot; a prompt change under an open modal reaches the palette on the main screen.
     command: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_prompt_changed_off_main.py -q --no-cov -n 0 -p no:randomly
+  - kind: tests
+    description: The host reconcile handler runs against a fixture workspace; an installed textual 0.89.1 under a declared floor surfaces as UNHEALTHY and 8.2.8 does not.
+    command: uv run --frozen pytest tests/test_host_reconcile_venv_floor_effect.py -q --no-cov -n 0 -p no:randomly
 emergency_bypass:
   enabled: false
   justification: ''
@@ -1133,4 +1141,12 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_prompt_changed_off_main.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-venv-floor-reconcile
+    description: The host reconcile reports a dispatch venv dist below an omnimarket-declared floor (textual 0.89.1, the version the infra lock pins) as UNHEALTHY on venv:omnimarket-floor. At the base the surface is absent and the venv reads healthy; with the change it is reported.
+    source: manual
+    binds_ac: [AC143]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_host_reconcile_venv_floor_effect.py -q --no-cov -n 0 -p no:randomly
         cwd: .
