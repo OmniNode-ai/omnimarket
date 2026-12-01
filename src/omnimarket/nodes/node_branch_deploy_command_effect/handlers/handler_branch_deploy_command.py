@@ -214,7 +214,7 @@ class HandlerBranchDeployCommand:
             request,
             f"git_ref {request.git_ref[:12]} is a {request.repo} commit, and the deploy agent builds from its "
             f"{BUILD_REPOSITORY} clone only, so it would reject the command as not_a_merged_ref on "
-            "onex.evt.deploy.rebuild-rejected.v1 after the lane's load gate opens; nothing was published",
+            "a rebuild-rejected event after the lane's load gate opens; nothing was published",
         )
 
     async def _resolve_secret(self, name: str) -> str:

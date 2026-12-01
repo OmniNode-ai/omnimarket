@@ -43,6 +43,11 @@ def clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     make_clone(clones, "example_app", APP)
     document = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
     document["graph_backend"] = "git"
+    # The example overlay's allowlist row carries a calendar expiry; this suite runs on the wall
+    # clock, so it must not go red the day that row expires. The dated expiry cases live in
+    # test_allowlist_expiry.py, which passes its own dates.
+    for row in document["allowlist"]:
+        row["expires"] = "2099-12-31"
     target = tmp_path / "overlays" / "node_code_graph_effect" / "overlay.yaml"
     target.parent.mkdir(parents=True)
     target.write_text(yaml.safe_dump(document), encoding="utf-8")

@@ -156,14 +156,14 @@ def create_mounted_app(
     transport: Any = importlib.import_module(
         "omnibase_infra.handlers.mcp.transport_streamable_http"
     ).TransportMCPStreamableHttp
-    dispatch: Any = importlib.import_module(
-        "omnibase_infra.handlers.mcp.adapter_mcp_tool_bus_dispatch"
-    ).AdapterMcpToolBusDispatch
+    route: Any = importlib.import_module(
+        "omnibase_infra.handlers.mcp.mcp_tool_bus_route"
+    ).McpToolBusRoute
     principal_model: Any = importlib.import_module(
         "omnibase_infra.models.mcp.model_mcp_principal"
     ).ModelMcpPrincipal
     tool_entry: Any = importlib.import_module(
-        "omnibase_core.models.contracts.model_contract_mcp_config"
+        "omnibase_core.models.contracts.model_contract_mcp_tool"
     ).ModelContractMcpTool
 
     env = environ if environ is not None else os.environ
@@ -185,7 +185,7 @@ def create_mounted_app(
         except McpServerRefusalError as exc:
             raise RuntimeError(str(exc)) from exc
         return [
-            dispatch(
+            route(
                 wiring=None,  # definition() never touches the bus
                 entry=tool_entry(**listing.model_dump(exclude={"node_name"})),
                 source_tool=listing.node_name,

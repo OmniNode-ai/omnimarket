@@ -156,3 +156,20 @@ async def test_grant_narrows_the_list_per_credential() -> None:
     principal = await hooks.authenticate(Headers({"authorization": f"Bearer {KEY}"}))
     assert principal is not None
     assert hooks.list_listings(principal) == ()
+
+
+def test_the_mount_factory_builds_against_the_infra_the_runtime_ships() -> None:
+    """Runtime boot called the factory and died on a module infra had renamed (OMN-26781).
+
+    No hook here is faked: the factory loads infra's transport, route and principal
+    modules and core's tool-entry model by name, exactly as the runtime image does.
+    """
+    mount = http_app.packaged_contract_value(http_app.PACKAGE, "config", "mount")
+    app = http_app.create_mounted_app(
+        environ={
+            mount["credentials_env"]: _credentials(),
+            mount["allowed_hosts_env"]: "localhost",
+        },
+        reader=_Reader(),
+    )
+    assert callable(app)
