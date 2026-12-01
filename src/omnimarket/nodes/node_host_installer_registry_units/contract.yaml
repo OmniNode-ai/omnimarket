@@ -724,6 +724,26 @@ units:
     evidence_file: .local/state/omni/tailscale-key-expiry-alarm/last-run.json
     state_directory: .onex_state/tailscale-key-expiry-alarm
     log_directory: .local/state/omni/tailscale-key-expiry-alarm
+  # OMN-26464: the dev host's tenant commands. `onex tenant key mint --store-dev-secret` reads the `secret_store` block of
+  # ~/.onex/config.yaml, and every tenant command reads config/lab/ci_bus_lanes.yaml under $ONEX_WORKSPACE_CONFIG_ROOT. A
+  # dev_host_config unit runs no job: an install renders the whole config document (existing blocks kept, the `secret_store` block
+  # of the overlay_node's overlay added; a non-dev environment or a credential value is refused), pipes it to apply_argv, and writes
+  # the unit's environment entries (the workspace config root first: an environment variable, never a config.yaml key) to
+  # ~/.onex/workspace.env. `--status` is the doctor: it fails while either is absent. Dev hosts only; never a prod or cloud host.
+  dev-host-config:
+    platform: any
+    kind: dev_host_config
+    label: dev-host-config
+    overlay_node: node_dev_signed_in_read_effect
+    apply_argv: [onex, bootstrap, apply]
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+      # The tenant commands also read the workspace root, to find the lane declaration they dial the bus from (OMN-26464).
+      OMNIBASE_PATH: "{registry_root}"
+    state_directory: .onex_state/dev-host-config
   # OMN-26553: the lab alarm's two condition schedules, declared in the lab alarm overlay (condition_schedules) and rendered by the
   # node's own `schedule install --condition <verb>`, ran nowhere: no installer installed them. A node_schedule unit hands the
   # render, the load and the removal to that scheduler for the host the request names (--host-name), so the label, the interval and
