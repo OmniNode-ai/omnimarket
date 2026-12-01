@@ -116,3 +116,11 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/test_github_release_asset_retry.py tests/test_release_asset_download.py -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
+  - id: "dod-omn26725-unreadable-clone-contract-found"
+    description: "A product tree under the registry root that git cannot read (the dev runtime's /app/omnibase_infra, whose .git file names a host worktree directory the container does not mount) has its merged PRs and contract found through GitHub, so the hosted Done gate no longer reads CONTRACT_MISSING (total_checks=1, failed_count=1) for a ticket whose contract is merged; a merged PR of such a repository that carries no contract still governs nothing, and a failed GitHub listing for a tree holding a git directory is refused by name. The first and third tests fail on origin/dev, where the unreadable tree is skipped."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn_26725_unreadable_clone_contract_lookup.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."

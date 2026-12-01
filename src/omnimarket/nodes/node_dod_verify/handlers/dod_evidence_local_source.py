@@ -92,6 +92,9 @@ _GIT_STATUS_TO_GITHUB: Final[dict[str, str]] = {
 # OMN-20886: the evidence-governance repository is never a product repository.
 _GOVERNANCE_REPO_NAME: Final[str] = "onex_change_control"
 
+# The GitHub owner of every product repository a registry root holds a tree of.
+_PRODUCT_REPO_OWNER: Final[str] = "OmniNode-ai"
+
 # The parsed watcher file, keyed by (path, mtime): one parse per process.
 _STATE_CACHE: dict[tuple[str, float], dict[str, Any]] = {}
 # Gateway answers per (repo, number) for the process, absences included, so a
@@ -684,6 +687,33 @@ class DodEvidenceLocalSource:
             rc, out = _git(clone, "log", "-1", "--format=%H", ref, "--", rel)
             if rc == 0 and out.strip():
                 found.append(repo)
+        return found
+
+    def unreadable_product_repos(self) -> list[str]:
+        """``owner/name`` of every product tree under ``$OMNI_HOME`` git cannot read.
+
+        OMN-26725. A runtime container holds its product repositories as
+        bind-mounted build trees whose ``.git`` file names a worktree directory
+        of the host, which the container does not mount, or holds no ``.git``
+        at all. ``contract_repositories`` cannot ask such a tree whether it
+        carries a ticket's contract, so the caller asks GitHub about it. A tree
+        is a product repository when it holds a ``pyproject.toml``; the owner is
+        the one every product repository shares.
+        """
+        registry_root = os.environ.get("OMNI_HOME")
+        if not registry_root or not Path(registry_root).is_dir():
+            return []
+        found: list[str] = []
+        for tree in sorted(Path(registry_root).iterdir()):
+            if (
+                tree.name == _GOVERNANCE_REPO_NAME
+                or not tree.is_dir()
+                or not (tree / "pyproject.toml").is_file()
+            ):
+                continue
+            if (tree / ".git").exists() and self.cwd_repo(tree) is not None:
+                continue
+            found.append(f"{_PRODUCT_REPO_OWNER}/{tree.name}")
         return found
 
     def repo_contract_at(

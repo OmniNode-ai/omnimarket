@@ -63,6 +63,9 @@ class EmptyLocalSource(DodEvidenceLocalSource):
     def contract_repositories(self, ticket_id: str) -> list[str] | None:
         return []
 
+    def unreadable_product_repos(self) -> list[str]:
+        return []
+
     def repo_contract_at(
         self, repo: str, sha: str, ticket_id: str
     ) -> ModelRepoContractRead | None:
