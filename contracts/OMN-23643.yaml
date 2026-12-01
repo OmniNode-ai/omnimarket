@@ -5,6 +5,18 @@ summary: The check test_unreadable_base_preserves_explicit_missing_contract_refu
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn23643-ac1-missing-base-suite:
+    - label: AC1
+      criterion_hash: 7fa8ad25fe2c327c3cdf06bcb643cdc8885f463aee426e3da2ca60423ebcacff
+      proposed_by: lane=dod-closeout-bind-2026-11-30T2345Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-11-30T2345Z-c1
+    dod-omn23643-ac2-old-comparison-control:
+    - label: AC2
+      criterion_hash: 7722ff9ff37883d3e607dff0b1ce1471417fea34cd953fd463cf7bdd2a2fc89d
+      proposed_by: lane=dod-closeout-bind-2026-11-30T2345Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-11-30T2345Z-c1
 requirements:
 - id: req-omn23643-branch-list-git-version
   statement: The check reads remote branches by full ref name and no longer compares the printed text of git branch -r.
@@ -29,7 +41,7 @@ dod_evidence:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_ticket_contract_prerequisite_effect/test_missing_base.py -q -n 0 --no-cov -p no:randomly
+    check_value: uv run pytest tests/nodes/node_ticket_contract_prerequisite_effect/test_missing_base.py -q -n 0 --no-cov -p no:randomly
     cwd: .
 - id: dod-omn23643-ac2-old-comparison-absent
   description: The old comparison of the printed git branch -r text is absent from the file; with it restored the check fails on git 2.43 (read on h202 before the change - 1 failed, 3 passed with -x).
@@ -38,13 +50,13 @@ dod_evidence:
   - AC2
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_ticket_contract_prerequisite_effect/test_missing_base.py -q -n 0 --no-cov -p no:randomly -k test_remote_branch_list_ignores_origin_head_and_keeps_real_branches
+    check_value: uv run pytest tests/nodes/node_ticket_contract_prerequisite_effect/test_missing_base.py -q -n 0 --no-cov -p no:randomly -k test_remote_branch_list_ignores_origin_head_and_keeps_real_branches
     cwd: .
   - check_type: command
     check_value: "! grep -q 'branch\", \"-r\") == \"origin/worker\"' tests/nodes/node_ticket_contract_prerequisite_effect/test_missing_base.py"
     cwd: .
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_ticket_contract_prerequisite_effect/test_missing_base.py -q -n 0 --no-cov -p no:randomly
+    check_value: uv run pytest tests/nodes/node_ticket_contract_prerequisite_effect/test_missing_base.py -q -n 0 --no-cov -p no:randomly
     cwd: .
 - id: dod-omn23643-integration-proof
   description: Run the suite on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
@@ -53,4 +65,28 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23643 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_ticket_contract_prerequisite_effect/test_missing_base.py -q -n 0 --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn23643-ac1-missing-base-suite
+  description: The missing-base suite passes. Read on lab host h202 (git 2.43.0, which prints origin/HEAD for git branch -r) at dev 2b39688dc5 - 16 passed; at the fix's parent 761ccca239 the same run is 1 failed (test_unreadable_base_preserves_explicit_missing_contract_refusal, the old comparison at line 171), 15 passed.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_ticket_contract_prerequisite_effect/test_missing_base.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn23643-ac2-old-comparison-control
+  description: The old comparison of the printed git branch -r text is absent, the origin/HEAD-free helper test passes, and the suite passes. With the old comparison in place (the fix's parent 761ccca239) the suite is red on git 2.43 - read on lab host h202, 1 failed at line 171, 15 passed.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_ticket_contract_prerequisite_effect/test_missing_base.py::test_remote_branch_list_ignores_origin_head_and_keeps_real_branches -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  - check_type: command
+    check_value: "! grep -q 'branch\", \"-r\") == \"origin/worker\"' tests/nodes/node_ticket_contract_prerequisite_effect/test_missing_base.py"
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_ticket_contract_prerequisite_effect/test_missing_base.py -q --no-cov -n 0 -p no:randomly
     cwd: .
