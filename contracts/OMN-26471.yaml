@@ -5,7 +5,12 @@ summary: This pull request adds node_cross_owner_ask_check_compute, which checks
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-requirements: []
+requirements:
+- id: req-omn26471-pinned-topology
+  statement: The pinned omnibase_infra topology resolves omninode_cloud for omnimarket in every topology profile.
+  acceptance:
+  - id: AC6
+    statement: 'AC6: the pinned topology resolves omninode_cloud for omnimarket after the release and pin raise -- falsifier: on that pin `uv run pytest tests/unit/runtime/test_topology_strict_wiring_omn15655.py -q` fails on T3''s or T7''s branch, or the PR adds a residual row'
 evidence_requirements:
 - kind: tests
   description: The cross-owner ask check tests pass at the pushed head.
@@ -56,3 +61,12 @@ dod_evidence:
     reason: AC7 was deleted from the live OMN-26471 ticket (read 2026-11-28 by q-donesweep2-164500), which carries AC1 to AC6; this repository's contract declared it for the cross-owner ask check. Its check keeps running under its own item.
     retired_by: q-close26471x-181500h
     retired_at: '2026-11-28T14:45:00Z'
+- id: dod-omn26471-omnimarket-ac6-pinned-topology
+  description: 'AC6: on the omnibase_infra and omnibase_core pins dev carries, every topology profile resolves omninode_cloud with the tenant_identity_writer binding on TENANT_IDENTITY_DATABASE_DSN, and the strict-wiring topology test passes; the control names a database absent from the topology and raises KeyError.'
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/runtime/test_omninode_cloud_topology_pin_omn26471.py tests/unit/runtime/test_topology_strict_wiring_omn15655.py -q
+    cwd: .
