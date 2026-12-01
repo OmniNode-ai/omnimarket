@@ -21,7 +21,7 @@ _POLICY = load_release_asset_retry_policy()
 _URL = "https://github.com/example/project/releases/download/v1/bundle.tar.gz"
 
 
-@pytest.mark.parametrize("status", [502, 503, 504])
+@pytest.mark.parametrize("status", [502, 503, 504, 618])
 def test_gateway_failure_retries_and_writes_the_successful_response(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int
 ) -> None:

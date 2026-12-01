@@ -28,6 +28,13 @@ LAB_WORK_CHECK = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _no_inherited_contract_repo_dir(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Done gate exports CONTRACT_REPO_DIR to this test; the verifier under test would
+    then run its item in that directory instead of the one the test changes into."""
+    monkeypatch.delenv("CONTRACT_REPO_DIR", raising=False)
+
+
 def _fake_onex(tmp_path: Path) -> Path:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
