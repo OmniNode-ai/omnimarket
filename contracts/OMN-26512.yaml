@@ -11,10 +11,18 @@ requirements:
   acceptance:
   - id: AC1
     statement: 'AC1: both contracts declare runtime_dispatch.on_demand with a command and an owner, and the trigger declaration check finds no missing trigger for either -- falsifier: uv run pytest tests/unit/contracts/test_review_nodes_declare_on_demand_triggers_omn26512.py fails on the contracts at the merge base'
+- id: req-omn26512-hook-install-trigger
+  statement: The hook install emission compute node declares the typed on-demand trigger the trigger declaration check reads.
+  acceptance:
+  - id: AC2
+    statement: 'AC2: node_hook_install_emission_compute declares runtime_dispatch.on_demand with a command and an owner -- falsifier: uv run pytest tests/unit/contracts/test_hook_install_emission_declares_on_demand_trigger_omn26512.py fails on the contract at the merge base'
 evidence_requirements:
 - kind: tests
   description: The trigger declaration test over the two real contracts
   command: uv run pytest tests/unit/contracts/test_review_nodes_declare_on_demand_triggers_omn26512.py -q --no-cov -p no:randomly
+- kind: tests
+  description: The trigger declaration test over the hook install emission contract
+  command: uv run pytest tests/unit/contracts/test_hook_install_emission_declares_on_demand_trigger_omn26512.py -q --no-cov -p no:randomly
 emergency_bypass:
   enabled: false
   justification: ''
@@ -28,6 +36,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/contracts/test_review_nodes_declare_on_demand_triggers_omn26512.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn26512-hook-install-on-demand
+  description: AC2 is proven by the trigger declaration test, which reads src/omnimarket/nodes/node_hook_install_emission_compute/contract.yaml and runs the repository's own check over it.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/contracts/test_hook_install_emission_declares_on_demand_trigger_omn26512.py -q --no-cov -p no:randomly
     cwd: .
 - id: dod-omn26512-deploy-conditions
   description: 'Deploy probe the hosted runner can run: gh api reads the review lock contract at the checked-out commit and it declares an on_demand block; the block does not exist at the merge base, so the probe fails there.'
