@@ -108,3 +108,11 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/ci/test_repo_evidence_verifier_tag_floor_omn26725.py -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
+  - id: "dod-omn26725-receipt-gate-declares-start-budget"
+    description: "The Repo Evidence Gate caller pins an omnibase_core receipt-gate tag that exports DOD_VERIFY_START_BUDGET_S, so the pinned verifier no longer refuses repo-evidence / dod-verify with DISPATCH_BUDGET_NOT_DECLARED at the head-verify step; the pin test fails on the caller as it stood (dev-20261122081426-c5dc44467b01)."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/ci/test_receipt_gate_pin_start_budget_omn26725.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
