@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from omnimarket.nodes.node_host_installer_registry_units.handlers.handler_dev_host_config import (
+from omnimarket.nodes.node_host_installer_registry_units.handlers.dev_host_config_render import (
     doctor_dev_host_config,
     render_dev_host_config,
     workspace_root_binding,

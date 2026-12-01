@@ -6,7 +6,7 @@ The unit runs no job. An install renders the whole ``~/.onex/config.yaml`` docum
 overlay's ``secret_store`` block added), pipes it to the unit's declared ``apply_argv`` (``onex bootstrap apply``, which
 writes what it is piped), and writes the workspace config root as an environment binding file beside it, because the root
 is an environment variable of the unit and never a ``config.yaml`` key. The store block's values come from the node overlay
-the unit names under ``overlay_node``; the render itself is ``handler_dev_host_config``.
+the unit names under ``overlay_node``; the render itself is ``dev_host_config_render``.
 """
 
 from __future__ import annotations
@@ -18,9 +18,14 @@ from typing import Any
 
 import yaml
 
-from omnimarket.handlers.node_overlay_reader import OVERLAY_ROOTS_ENV, find_node_overlay
+from omnimarket.handlers.node_overlay_reader import (
+    OVERLAY_FILE_NAME,
+    OVERLAY_ROOTS_ENV,
+    NodeOverlayError,
+    pinned_overlay_root,
+)
 from omnimarket.models.secret_store import SECRET_STORE_BLOCK
-from omnimarket.nodes.node_host_installer_registry_units.handlers.handler_dev_host_config import (
+from omnimarket.nodes.node_host_installer_registry_units.handlers.dev_host_config_render import (
     WORKSPACE_ROOT_ENV,
     doctor_dev_host_config,
     render_dev_host_config,
@@ -49,11 +54,13 @@ def bootstrap_apply(argv: list[str], text: str) -> subprocess.CompletedProcess[s
 
 def _store_block(unit: dict[str, Any], environment: dict[str, str]) -> dict[str, Any]:
     node = str(unit["overlay_node"])
-    path = find_node_overlay(
-        node, {OVERLAY_ROOTS_ENV: environment.get(OVERLAY_ROOTS_ENV, "")}
-    )
-    if path is None:
-        raise ValueError(f"no {node} overlay under {OVERLAY_ROOTS_ENV}")
+    try:
+        root = pinned_overlay_root(
+            node, {OVERLAY_ROOTS_ENV: environment.get(OVERLAY_ROOTS_ENV, "")}
+        )
+    except NodeOverlayError:
+        raise ValueError(f"no {node} overlay under {OVERLAY_ROOTS_ENV}") from None
+    path = root / node / OVERLAY_FILE_NAME
     document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     block = document.get(SECRET_STORE_BLOCK) if isinstance(document, dict) else None
     if not isinstance(block, dict):
