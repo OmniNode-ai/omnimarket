@@ -26,9 +26,10 @@ CALLER_PATH = (
     / "call-repo-evidence-gate.yml"
 )
 
-#: The first omnimarket dev-merge tag cut on 2026-11-30, when the month-old pin was
-#: measured refusing evidence that passes 6 of 6 on the lab (OMN-26725).
-VERIFIER_TAG_STAMP_FLOOR = 20261130000000
+#: The Done gate fix that stops a behaviour check inheriting the verifier's broker
+#: login merged 2026-12-01T17:24:32Z; a verifier tag cut before it still refuses
+#: evidence that passes on the lab (OMN-26725).
+VERIFIER_TAG_STAMP_FLOOR = 20261201172432
 
 _TAG = re.compile(r"^dev-(?P<stamp>[0-9]{14})-[0-9a-f]{12}$")
 
@@ -50,8 +51,9 @@ def test_verifier_tag_is_not_older_than_the_floor() -> None:
     )
 
 
-def test_stamp_reader_refuses_the_month_old_tag_and_admits_a_newer_one() -> None:
+def test_stamp_reader_refuses_a_tag_cut_before_the_fix_and_admits_a_newer_one() -> None:
     assert _stamp("dev-20261101000200-949993edf3b7") < VERIFIER_TAG_STAMP_FLOOR
-    assert _stamp("dev-20261201000232-2b39688dc501") >= VERIFIER_TAG_STAMP_FLOOR
+    assert _stamp("dev-20261201000232-2b39688dc501") < VERIFIER_TAG_STAMP_FLOOR
+    assert _stamp("dev-20261201192952-3ead66b4bb41") >= VERIFIER_TAG_STAMP_FLOOR
     with pytest.raises(AssertionError):
         _stamp("dev-20261201000232-2B39688DC501")
