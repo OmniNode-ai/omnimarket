@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import types
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -203,7 +204,9 @@ async def test_concurrent_sets_on_one_revision_one_commits_and_one_conflicts() -
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-async def test_the_projection_writes_the_committed_set_to_the_settings_store() -> None:
+async def test_the_projection_writes_the_committed_set_to_the_settings_store(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """OMN-24052: the record read back from the real table is the record the settings store is handed, JSON and whole.
 
     Real Postgres only: ``_store`` skips without ``INTEGRATION_POSTGRES_PASSWORD`` and a reachable database.
@@ -229,7 +232,11 @@ async def test_the_projection_writes_the_committed_set_to_the_settings_store() -
             mirror_store_factory=lambda: mirror,
             clock=lambda: NOW,
         )
-        runner.db_for = lambda *_a, **_k: type("Db", (), {"pool": None})()  # type: ignore[method-assign]
+        monkeypatch.setattr(
+            HandlerOverlayStoreProjectionRunner,
+            "db_for",
+            lambda _self, _table, **_options: types.SimpleNamespace(pool=None),
+        )
         await runner.project_event(LOADED_TOPIC, default_load(), META)
         await runner.project_event(LOADED_TOPIC, set_write(based_on_revision=1), META)
         held = await mirror.read_current(OVERLAY_ID)
