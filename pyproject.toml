@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "omnimarket"
-version = "0.4.332"
+version = "0.4.333"
 description = "OmniMarket - Portable ONEX workflow package registry"
 authors = [
     {name = "OmniNode.ai", email = "contact@omninode.ai"}
@@ -282,8 +282,10 @@ dependencies = [
     # directly so this repo does not depend on that transitivity holding.
     "pyjwt[crypto]>=2.15.1",
     # OMN-16375: security floor for pyasn1 DoS advisories reported by the
-    # dependency scan against pyasn1 0.6.3 (CVE-2026-59885/CVE-2026-59886).
-    "pyasn1>=0.6.4",
+    # dependency scan. 0.6.4 answered CVE-2026-59885/CVE-2026-59886; the scan
+    # now reports four more against >=0.3.3,<0.6.5 (SFTY-20261030-78083,
+    # CVE-2026-119194 and siblings), fixed in 0.6.5.
+    "pyasn1>=0.6.5",
     # OMN-15193: JSON-Schema structural validation for a contract-declared
     # delegation response_contract (handler_quality_gate.py). Already an
     # unconditional transitive dep (dependency-injector / mcp pull in
@@ -379,6 +381,7 @@ node_andon_stop_reducer = "omnimarket.nodes.node_andon_stop_reducer"
 node_andon_threshold_compute = "omnimarket.nodes.node_andon_threshold_compute"
 node_antipattern_index_effect = "omnimarket.nodes.node_antipattern_index_effect"
 node_antipattern_match_effect = "omnimarket.nodes.node_antipattern_match_effect"
+node_apr_packaging_effect = "omnimarket.nodes.node_apr_packaging_effect"
 node_architectural_invariant_loop = "omnimarket.nodes.node_architectural_invariant_loop"
 node_architecture_discovery_orchestrator = "omnimarket.nodes.node_architecture_discovery_orchestrator"
 node_architecture_graph_populate_effect = "omnimarket.nodes.node_architecture_graph_populate_effect"
@@ -432,6 +435,8 @@ node_bus_binding_reducer = "omnimarket.nodes.node_bus_binding_reducer"
 node_bus_login_exposure_effect = "omnimarket.nodes.node_bus_login_exposure_effect"
 node_bus_login_exposure_scheduled_effect = "omnimarket.nodes.node_bus_login_exposure_scheduled_effect"
 node_bus_model_seam_check_effect = "omnimarket.nodes.node_bus_model_seam_check_effect"
+node_c30_claude_code_plugin_probe_effect = "omnimarket.nodes.node_c30_claude_code_plugin_probe_effect"
+node_c31_local_dashboard_parity_probe_effect = "omnimarket.nodes.node_c31_local_dashboard_parity_probe_effect"
 node_c32_auth_boundary_probe_effect = "omnimarket.nodes.node_c32_auth_boundary_probe_effect"
 node_c32_probe_scheduled_effect = "omnimarket.nodes.node_c32_probe_scheduled_effect"
 node_canary_monitoring_gate_compute = "omnimarket.nodes.node_canary_monitoring_gate_compute"
@@ -868,6 +873,7 @@ node_host_job_claim_compute = "omnimarket.nodes.node_host_job_claim_compute"
 node_host_lane_path_share_compute = "omnimarket.nodes.node_host_lane_path_share_compute"
 node_host_local_config_drift_compute = "omnimarket.nodes.node_host_local_config_drift_compute"
 node_host_memory_admission_compute = "omnimarket.nodes.node_host_memory_admission_compute"
+node_host_observability_install_effect = "omnimarket.nodes.node_host_observability_install_effect"
 node_host_pool_alarm_effect = "omnimarket.nodes.node_host_pool_alarm_effect"
 node_host_power_effect = "omnimarket.nodes.node_host_power_effect"
 node_host_profile_compute = "omnimarket.nodes.node_host_profile_compute"

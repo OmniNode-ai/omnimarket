@@ -454,7 +454,6 @@ def test_no_sibling_projection_runner_claims_in_process_dispatch() -> None:
     # transition receipt, and it calls its pure fold in process.
     assert declared == {
         "AgentActionsProjectionWriter",
-        "LaneWorkProjectionWriter",
         "AlertChannelLivenessProjectionWriter",
         "AutomationLivenessProjectionWriter",
         "BoardProbeResultsProjectionWriter",
@@ -481,6 +480,7 @@ def test_no_sibling_projection_runner_claims_in_process_dispatch() -> None:
         "LabContainerMemoryProjectionWriter",
         "LabLaneHealthProjectionWriter",
         "LabProofReceiptsProjectionWriter",
+        "LaneWorkProjectionWriter",
         "PrLandingProjectionWriter",
         "LabJobProjectionWriter",
         "PrStateProjectionWriter",
