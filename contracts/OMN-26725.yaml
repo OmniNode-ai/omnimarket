@@ -100,3 +100,11 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn26725_clone_refresh_and_proof_budget.py -q -n 0 --no-cov -p no:cacheprovider -k 'clone'"
         cwd: "."
+  - id: "dod-omn26725-verifier-tag-not-stale"
+    description: "The Repo Evidence Gate caller names an omnimarket dev-merge tag cut on or after 2026-11-30 as its verifier-tag, so the hosted Done gate no longer runs a month-old verifier; the floor test fails on the caller as it stood (dev-20261101000200-949993edf3b7)."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/ci/test_repo_evidence_verifier_tag_floor_omn26725.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
