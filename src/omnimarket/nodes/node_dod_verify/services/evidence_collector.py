@@ -146,6 +146,7 @@ from omnimarket.nodes.node_dod_verify.services.ac_falsifier_checks import (
 )
 from omnimarket.nodes.node_dod_verify.services.behavior_check_execution import (
     command_failure,
+    scrub_broker_environment,
     scrub_database_environment,
 )
 from omnimarket.nodes.node_dod_verify.services.check_proof_class import (
@@ -769,6 +770,10 @@ _LAB_WORK_INVOCATION_RE: Final[re.Pattern[str]] = re.compile(
 LAB_WORK_BUS_LANE_ENV: Final[str] = "ONEX_LAB_WORK_BUS_LANE"
 _VERIFIER_BUS_LANE_ENV: Final[str] = "ONEX_DOD_VERIFY_SCM_BUS_LANE"
 _VERIFIER_DEFAULT_BUS_LANE: Final[str] = "dev"
+# OMN-26121: the same item gets the directory it runs in as its workspace root in
+# ``OMNIBASE_PATH`` (what the CLI's ``--omnibase-path`` option reads), so the lane declaration
+# is found without every contract naming ``--omnibase-path``.
+LAB_WORK_WORKSPACE_ROOT_ENV: Final[str] = "OMNIBASE_PATH"
 
 # OMN-20768: a command check that runs ``gh pr ...`` or ``gh api ...`` gets the
 # local ``gh`` shim first on its PATH (see ``local_gh_reads``).
@@ -6776,6 +6781,10 @@ class EvidenceCollector:
                 run_env[LAB_WORK_BUS_LANE_ENV] = (
                     os.environ.get(_VERIFIER_BUS_LANE_ENV) or _VERIFIER_DEFAULT_BUS_LANE
                 )
+            # OMN-26121: and its workspace root; a root the caller set stays, and so does an
+            # --omnibase-path flag in the command (the flag beats the environment).
+            if not run_env.get(LAB_WORK_WORKSPACE_ROOT_ENV):
+                run_env[LAB_WORK_WORKSPACE_ROOT_ENV] = run_cwd or os.getcwd()
 
         # OMN-20768: a command that reads PR facts through ``gh`` runs against a
         # shim that answers the clone-held shapes locally (see local_gh_reads).
@@ -6801,6 +6810,10 @@ class EvidenceCollector:
             run_env = scrub_database_environment(
                 run_env if run_env is not None else os.environ
             )
+            # OMN-26725: the verifier's broker login is withheld the same way, except
+            # from a lab-work item, which reaches the bus with it.
+            if _LAB_WORK_INVOCATION_RE.search(cmd_str) is None:
+                run_env = scrub_broker_environment(run_env)
 
         # OMN-26725: an integration proof declares its own wait; every other
         # command keeps the global ceiling, and the dispatch budget still clamps.
