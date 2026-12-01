@@ -687,7 +687,7 @@ class DodEvidenceLocalSource:
             rc, out = _git(clone, "log", "-1", "--format=%H", ref, "--", rel)
             if rc == 0 and out.strip():
                 found.append(repo)
-        return found
+        return [*found, *(r for r in self.unreadable_product_repos() if r not in found)]
 
     def unreadable_product_repos(self) -> list[str]:
         """``owner/name`` of every product tree under ``$OMNI_HOME`` git cannot read.
@@ -715,6 +715,25 @@ class DodEvidenceLocalSource:
                 continue
             found.append(f"{_PRODUCT_REPO_OWNER}/{tree.name}")
         return found
+
+    @staticmethod
+    def merged_pr_list_argv(repo: str, ticket_id: str) -> list[str]:
+        """The ``gh`` argv that lists ``repo``'s merged PRs naming ``ticket_id``."""
+        return [
+            *("gh", "pr", "list", "--repo", repo, "--search", ticket_id),
+            *("--state", "merged", "--json", "number,title,headRefName"),
+        ]
+
+    def skips_unlisted_tree(self, repo: str, ticket_id: str, detail: str) -> bool:
+        """True, with a warning, for an unreadable tree that holds no git directory.
+
+        Nothing says such a tree is a repository GitHub knows, so a failed
+        merged-PR listing of it is skipped rather than made unresolved.
+        """
+        if repo not in self.unreadable_product_repos() or canonical_clone(repo):
+            return False
+        logger.warning("merged PRs of %s skipped for %s: %s", repo, ticket_id, detail)
+        return True
 
     def repo_contract_at(
         self, repo: str, sha: str, ticket_id: str
