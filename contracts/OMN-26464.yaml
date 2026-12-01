@@ -67,3 +67,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_dev_host_secret_store_config.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26464-dev-host-config-unit-wired
+  description: 'Dev host installer (wiring half): the installer contract declares the dev-host-config unit (kind dev_host_config, the workspace config root as its own environment entry, never a config.yaml key), and an install pipes the whole config document through onex bootstrap apply, writes the workspace root binding, refuses a non-dev store, a credential value and a root without the lane declaration before applying anything, and the status doctor fails until both are in place.'
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_dev_host_config_unit.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
