@@ -10,6 +10,7 @@ no freshness, so a caller can never read a failed read as "no rows".
 from __future__ import annotations
 
 import contextlib
+import logging
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -99,6 +100,8 @@ class _WindowRead(NamedTuple):
     newest_projected_at: datetime | None
     parity: ModelWorkLedgerParity
 
+
+_LOG = logging.getLogger(__name__)
 
 # A daily receipt for day D is appended after D ends, so its rows are read
 # past the window's end by this much.
@@ -360,6 +363,7 @@ class HandlerWorkLedgerQuery:
         ):
             parsed, rows_read = held.cut(effective_since)
             oldest_held = held.oldest_ts
+            path = "held"
         else:
             extended = (
                 self._extend_held(request, held, until, newest_ts, newest_projected)
@@ -372,7 +376,9 @@ class HandlerWorkLedgerQuery:
                 self._held_reads.put(key, extended)
                 parsed, rows_read = extended.cut(effective_since)
                 oldest_held = extended.oldest_ts
+                path = "extended"
             else:
+                path = "rebuilt"
                 records = self._read_rows(request, until, effective_since)
                 parsed = replay.parse_rows(records)
                 if request.principal is not None:
@@ -392,6 +398,12 @@ class HandlerWorkLedgerQuery:
                 )
                 if fresh is not None and records:
                     self._held_reads.put(key, fresh)
+        _LOG.info(
+            "work ledger window read path=%s rows=%d query=%s",
+            path,
+            rows_read,
+            request.query.value,
+        )
         first = effective_since
         if first is None:
             oldest = self._reader
@@ -460,18 +472,23 @@ class HandlerWorkLedgerQuery:
         """What makes two whole-window reads one held read: everything that decides which rows the
         store returns or which of them are kept, and not the window's bounds, which a hold is cut to.
         Whether a start was asked is part of the key (a start changes what the store narrows), but
-        its value is not: a poller whose since moves with the clock must still find its hold."""
+        its value is not: a poller whose since moves with the clock must still find its hold.
+        The term is part of the key only when the store narrows by it, which is a read with no start
+        at all (``_narrowing``): a caller that sends a new term on every call, with a start, reads
+        the same rows each time and must find its hold (OMN-26152)."""
         narrowed = request.query in {
             EnumWorkLedgerQueryKind.ROWS,
             EnumWorkLedgerQueryKind.RULINGS,
         }
+        bounded = bounded_since(request, datetime.min, timedelta(0)) is not None
+        started = request.since is not None or bounded
         return (
             request.query if narrowed else None,
             request.since is not None,
-            bounded_since(request, datetime.min, timedelta(0)) is not None,
+            bounded,
             request.lane if narrowed else None,
             tuple(request.kinds) if narrowed else (),
-            request.term if narrowed else None,
+            request.term if narrowed and not started else None,
             request.principal,
         )
 
