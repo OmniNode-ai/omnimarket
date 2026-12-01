@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: "1.0.0"
+ticket_id: OMN-26622
+title: "A real request sent through the gateway shows on the local onex dashboard with the same run id as its receipt"
+summary: AC1 names the path a gateway run takes to the local dashboard's store and the point where it stops. AC2 to AC4 are open.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn26622-ac1-path
+    statement: The path from a gateway terminal event to the local Runs exposure is named, with its absence shown by a test.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the path a gateway run takes to the local dashboard's store is named, or its absence is shown by a test that fails today"
+evidence_requirements:
+  - kind: tests
+    description: The gateway terminal is refused by the bus-less local store with the named tenant registry mirror cause; with the tenant mirrored the run shows with the receipt's model and tokens; another tenant's run and an unknown id never show.
+    command: uv run pytest tests/projection/test_omn26622_gateway_run_reaches_local_runs.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn26622-ac1-gateway-path-named
+    description: "A recorded gateway terminal handed to the delegation projection writer on the local SQLite store is refused naming tenant_registry_mirror (OMN-16831); with the mirror row present the run shows on the served Runs exposure with its model and tokens, and another tenant's run and an unknown id do not."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/projection/test_omn26622_gateway_run_reaches_local_runs.py -q --no-cov
+        cwd: .
