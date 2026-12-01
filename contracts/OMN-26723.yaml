@@ -22,6 +22,12 @@ requirements:
       - id: "AC2"
         statement: >-
           AC2: a check with no scheduled-run reading newer than two hours shows unread -- falsifier: the two-hour test fails on dev, where an old reading reads stale
+      - id: "AC3"
+        statement: >-
+          AC3: the published board after the change shows the same verdicts as the newest scheduled run -- falsifier: one board publish compared with the scheduled run it read
+      - id: "AC4"
+        statement: >-
+          AC4: the probe tick prints one line per check with the check id, the verdict and the correlation id, and a NOT PUBLISHED line to stderr for a refused publish -- falsifier: the probe-check-lines test fails on dev, where the tick prints no per-check line
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -51,4 +57,60 @@ dod_evidence:
           "$(git rev-parse HEAD)" --lane dod-integration-proof-26723 --kind test --
           uv run --frozen pytest tests/nodes/node_beta_board_effect/test_scheduled_run_reading.py
           -q --no-cov
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26723-probe-check-lines"
+    description: >-
+      The probe tick prints one line per check with the check id, the verdict and the correlation id the run went on the bus under,
+      and writes a NOT PUBLISHED line to stderr for a check the bus refused. The test file is new on this pull request.
+    source: "manual"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_delegation_check_probe_effect/test_tick_check_lines.py -q --no-cov -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26723-board-reads-the-bus"
+    description: >-
+      AC1 and AC2 from the bus: the board reads every probe naming a check from the newest scheduled run event on the topic its
+      contract names (one read, no file path, no host), one scheduled run of ten passes reads ten of ten, a reading over two hours old
+      or a topic that cannot be read is unread, and no handler holds the topic as a constant. The tests are new or rewritten on this pull request.
+    source: "manual"
+    binds_ac: ["AC1", "AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_beta_board_effect/test_scheduled_run_reading.py tests/nodes/node_beta_board_effect/test_gateway_leg_reading.py tests/nodes/node_beta_board_effect/test_check_result_bus_decode.py -q --no-cov -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26723-gateway-probe-outside-deadline"
+    description: >-
+      AC1: a probe naming a gateway check is read from the bus before the deadline-bound workflow probes, so a stage deadline spent on
+      workflow probes leaves C16 and C30 reading the newest scheduled run, never unread. The test is new on this pull request.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_beta_board_effect/test_scheduled_run_reading.py -k spent_stage_deadline -q --no-cov -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26723-board-equals-scheduled-run"
+    description: >-
+      AC3: with a mixed scheduled run on the bus (two checks failing, eight passing) and a stale cloud failure for every check, the board
+      shows each of the ten checks the verdict of the scheduled run. The test is new on this pull request.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_beta_board_effect/test_scheduled_run_reading.py -k newest_scheduled_run -q --no-cov -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26723-deployment-reads-all-ten-checks"
+    description: >-
+      AC3: the deployment settings the board loads declare each of the ten checks (C11 to C17, C28 to C30) as a probe read from its
+      scheduled run (gateway_check, a two hour bound at most), so the board verdicts equal the newest scheduled run's. The lab readback of
+      one board build against the scheduled run is on the Lab line of the settings change's pull request.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          uv run python -c "from omnimarket.nodes.node_beta_board_effect.handlers.handler_beta_board import load_runtime;
+          o = load_runtime().overlay; ten = {'C11','C12','C13','C14','C15','C16','C17','C28','C29','C30'};
+          p = {x.gateway_check: x.max_age_seconds for x in o.probes if x.gateway_check};
+          assert ten <= set(p) and all(v <= 7200 for v in p.values()), sorted(ten - set(p))"
         cwd: "${OMNI_HOME}/omnimarket"

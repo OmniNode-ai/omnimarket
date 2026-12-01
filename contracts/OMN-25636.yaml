@@ -1,0 +1,42 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-25636"
+title: "Build and verify the lightweight APR wheel"
+summary: "Packaging slice of native APR. Generate the light wheel from the configured customer and Market releases and verify its payload before writing the output."
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-apr-wheel-from-matched-inputs"
+    statement: "The APR builder must use a matching pair of input wheels and preserve the selected upstream code and entry points."
+    acceptance:
+      - id: "AC1"
+        statement: "The builder rejects a mismatched release or missing APR payload and produces a verified slim wheel from complete, matched fixtures."
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-apr-wheel-builder"
+    description: "Exercise configured release selection, missing payload refusal, staging, and a verified wheel build with synthetic inputs."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_apr_packaging_effect/test_build_light.py -q"
+        cwd: "."
+  - id: "dod-apr-packaging-integration-proof"
+    description: "On a lab host, build the fixture wheel, verify it, render the installer and exercise the installed launchers at the contributor revision."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: >-
+          env ONEX_CLI_SHOW_ALL_COMMANDS=1 onex lab-work run --bus-lane dev
+          --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)"
+          --lane dod-integration-proof-25636 --kind test --
+          uv run --frozen pytest tests/nodes/node_apr_packaging_effect/test_installer.py
+          -q --no-cov
+        cwd: "."
