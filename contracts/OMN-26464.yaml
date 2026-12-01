@@ -58,3 +58,21 @@ dod_evidence:
   - check_type: command
     check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26464 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_gateway_workflow_terminal_effect -m integration -q --no-cov -n 0 -p no:randomly'
     cwd: .
+- id: dod-omn26464-dev-host-secret-store-render
+  description: 'Dev host installer (render half): the render adds the overlay secret_store block to the existing config blocks for onex bootstrap apply, refuses a non-dev environment and a credential value, binds a workspace config root only when it holds config/lab/ci_bus_lanes.yaml, and the doctor fails when the block or the root is absent. The apply on host 201 and the key mint are not part of this item.'
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_dev_host_secret_store_config.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26464-dev-host-config-unit-wired
+  description: 'Dev host installer (wiring half): the installer contract declares the dev-host-config unit (kind dev_host_config, the workspace config root as its own environment entry, never a config.yaml key), and an install pipes the whole config document through onex bootstrap apply, writes the workspace root binding, refuses a non-dev store, a credential value and a root without the lane declaration before applying anything, and the status doctor fails until both are in place.'
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_dev_host_config_unit.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
