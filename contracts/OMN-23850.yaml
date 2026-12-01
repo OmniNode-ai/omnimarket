@@ -7,6 +7,26 @@ interface_change: true
 interfaces_touched:
   - public_api
   - topics
+context:
+  ac_binding_provenance:
+    dod-omn23850-ac1:
+      - label: AC1
+        criterion_hash: sha256:d1977e92ac310e96a3c7a79fe24bb68049d74f0d331172857a3bae3cdcdd2b0a
+        proposed_by: lane=dod-closeout-bind-2026-12-01T1545Z-c1
+        accepted_by: lane=dod-closeout-accept-2026-12-01T1545Z-c1
+        accepted_at: '2026-12-01T16:19:58Z'
+    dod-omn23850-ac2:
+      - label: AC2
+        criterion_hash: sha256:b405bf394535cda5d9a651cbc033c2f386da1c2d302b3a81bbe735c1306d4801
+        proposed_by: lane=dod-closeout-bind-2026-12-01T1545Z-c1
+        accepted_by: lane=dod-closeout-accept-2026-12-01T1545Z-c1
+        accepted_at: '2026-12-01T16:19:58Z'
+    dod-omn23850-ac3:
+      - label: AC3
+        criterion_hash: sha256:e48230d68de18b6a7d08a0619aebf2fde498fa1cc89cfa62adbfe825683732f7
+        proposed_by: lane=dod-closeout-bind-2026-12-01T1545Z-c1
+        accepted_by: lane=dod-closeout-accept-2026-12-01T1545Z-c1
+        accepted_at: '2026-12-01T16:19:58Z'
 requirements:
   - id: req-omn23850-commands
     statement: The plan turns each red remedy into at most one landing command per head and plans nothing for an answered, unread or paced remedy.
