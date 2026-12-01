@@ -73,3 +73,10 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_branch_deploy_command_effect/test_unbuildable_ref_refused_omn26781.py -q -p no:cacheprovider"
+  - id: "dod-omn26781-work-contract-pins-follow-the-lock"
+    description: "The infra and core tag move relocks uv.lock, and every packaged work contract's uv.lock environment pin carries the relocked digest, so the work-contract corpus loads"
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_omn16375_pyasn1_floor.py -q -p no:cacheprovider"
