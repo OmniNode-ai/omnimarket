@@ -12,6 +12,7 @@ Failure modes:
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from textual.css.query import NoMatches
@@ -83,7 +84,7 @@ async def test_palette_is_queried_on_the_main_screen_not_the_active_one(
     def active_screen_only(self: OnexTui, selector: object, *args: object) -> object:
         if selector == "#palette" and self.screen is not self._main():
             raise NoMatches(f"No nodes match {selector!r} on {self!r}")
-        return app_query_one(self, selector, *args)  # type: ignore[call-overload]
+        return cast(Any, app_query_one)(self, selector, *args)
 
     async with app.run_test(size=(100, 30)) as pilot:
         await _settle(pilot)
