@@ -1254,9 +1254,17 @@ class HandlerDodEvidenceGithubEffect:
         repos = self._local.contract_repositories(ticket_id)
         if repos is None:
             return _unresolved("no canonical clone root ($OMNI_HOME) to search")
+        # OMN-26725: a tree git cannot read (a runtime's bind-mounted build tree)
+        # cannot say whether it carries the contract, so GitHub is asked about it.
+        # A merged PR of such a repository that carries no contract is skipped
+        # where the contract is read, so asking cannot engage a repository that
+        # does not govern the ticket.
+        unreadable = [
+            repo for repo in self._local.unreadable_product_repos() if repo not in repos
+        ]
         pattern = _ticket_token_pattern(ticket_id)
         merged: list[ModelTicketMergedPr] = []
-        for repo in repos:
+        for repo in [*repos, *unreadable]:
             candidates: object = self._local.merged_pr_candidates(
                 repo, ticket_id, pattern
             )
@@ -1278,6 +1286,16 @@ class HandlerDodEvidenceGithubEffect:
                     _GH_LIST_TIMEOUT_S,
                 )
                 if not isinstance(listed, list):
+                    if repo in unreadable and canonical_clone(repo) is None:
+                        # No tree of this name holds a git directory at all, so
+                        # nothing says it is a repository GitHub knows.
+                        logger.warning(
+                            "merged PRs of %s skipped for %s: %s",
+                            repo,
+                            ticket_id,
+                            detail,
+                        )
+                        continue
                     return _unresolved(f"{repo}: merged PRs unreadable: {detail}")
                 candidates = _exact_ticket_token_candidates(listed, ticket_id)
             assert isinstance(candidates, list)
