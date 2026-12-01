@@ -14,6 +14,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from textual.css.query import NoMatches
 from textual.widgets import Input, OptionList
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
@@ -66,3 +67,30 @@ async def test_typing_at_launch_is_accepted() -> None:
         await pilot.press(*"/hel")
         await _settle(pilot)
         assert app._main().query_one("#prompt", Input).value == "/hel"
+
+
+async def test_palette_is_queried_on_the_main_screen_not_the_active_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """C1 on any textual: App.query_one answers for the active screen only on 0.89.1.
+
+    Newer textual searches every screen, which hides the crash; this makes the
+    app-level query behave as 0.89.1 does, so the handler must ask the main screen.
+    """
+    app = OnexTui(load_status=_ready)
+    app_query_one = OnexTui.query_one
+
+    def active_screen_only(self: OnexTui, selector: object, *args: object) -> object:
+        if selector == "#palette" and self.screen is not self._main():
+            raise NoMatches(f"No nodes match {selector!r} on {self!r}")
+        return app_query_one(self, selector, *args)  # type: ignore[call-overload]
+
+    async with app.run_test(size=(100, 30)) as pilot:
+        await _settle(pilot)
+        await app.push_screen(ThemePickScreen())
+        await _settle(pilot)
+        monkeypatch.setattr(OnexTui, "query_one", active_screen_only)
+        app._main().query_one("#prompt", Input).value = "/he"
+        await _settle(pilot)
+        assert app.screen is not app._main()
+        assert app._main().query_one("#palette", OptionList).option_count > 0
