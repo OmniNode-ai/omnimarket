@@ -45,6 +45,7 @@ dod_evidence:
   - id: dod-omn26122-scratch-pg-item-refuses-skips
     description: "The scratch-Postgres item above is held by a test hosted CI can run: it must be local-only, start its own initdb and pg_ctl database, run the failure-crosses-bus test file with --refuse-skips and stop the database; the test refuses a copy that drops the scope, the skip refusal, initdb or the command check type."
     source: manual
+    binds_ac: [AC2]
     checks:
       - check_type: test_passes
         check_value: >-

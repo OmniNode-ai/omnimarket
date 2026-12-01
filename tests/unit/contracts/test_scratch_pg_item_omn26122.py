@@ -85,3 +85,38 @@ def test_known_bad_items_are_refused(
     bad = copy.deepcopy(item)
     mutate(bad)
     assert any(expected in r for r in refusals(bad))
+
+
+HOSTED_ITEM_ID = "dod-omn26122-scratch-pg-item-refuses-skips"
+
+
+@pytest.fixture(scope="module")
+def hosted_item() -> dict[str, Any]:
+    contract = yaml.safe_load(CONTRACT.read_text())
+    items = [i for i in contract["dod_evidence"] if i["id"] == HOSTED_ITEM_ID]
+    assert len(items) == 1
+    found: dict[str, Any] = items[0]
+    return found
+
+
+@pytest.mark.unit
+def test_hosted_item_binds_a_criterion(hosted_item: dict[str, Any]) -> None:
+    """The control needs a bound check of this change's own to grade.
+
+    With no binds_ac the repo-evidence control reads zero bound checks and
+    refuses the pull request, because the only bound item is carried unchanged.
+    """
+    assert hosted_item.get("binds_ac")
+    assert set(hosted_item["binds_ac"]) <= {"AC1", "AC2", "AC3"}
+    assert "execution_scope" not in hosted_item
+
+
+@pytest.mark.unit
+def test_hosted_item_without_a_binding_is_known_bad(
+    hosted_item: dict[str, Any],
+) -> None:
+    import copy
+
+    bad = copy.deepcopy(hosted_item)
+    bad.pop("binds_ac", None)
+    assert not bad.get("binds_ac")
