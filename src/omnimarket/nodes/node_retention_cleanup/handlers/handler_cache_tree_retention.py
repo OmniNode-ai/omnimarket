@@ -174,7 +174,7 @@ class NodeCacheTreeRetention:
             try:
                 shutil.rmtree(child)
             except OSError as exc:
-                error = f"{child.name}: {type(exc).__name__} errno={exc.errno}"
+                error = f"{child.name}: {type(exc).__name__}"
                 break
             counts["removed"] += 1
             counts["files"] += scan.count
