@@ -153,3 +153,26 @@ def test_silent_success_a_printed_timestamp_is_still_the_receipt(
     )
     assert receipt.delivered is True
     assert receipt.message_ref == "1760000000.000100"
+
+
+def test_silent_success_failing_control_timeout_stays_a_failure(
+    tmp_path: Path,
+) -> None:
+    library = _library(tmp_path, "alert_channel_alarm() { sleep 5; return 0; }\n")
+    receipt = AlertChannelAlarmSender(library, timeout_seconds=0.5).send(
+        episode_id=uuid4(), category="lab-alarm", text="boom"
+    )
+    assert receipt.delivered is False
+    assert receipt.failure is not None
+    assert "timed out" in receipt.failure
+
+
+def test_silent_success_failing_control_missing_library_stays_a_failure(
+    tmp_path: Path,
+) -> None:
+    receipt = AlertChannelAlarmSender(tmp_path / "absent.sh").send(
+        episode_id=uuid4(), category="lab-alarm", text="boom"
+    )
+    assert receipt.delivered is False
+    assert receipt.failure is not None
+    assert "not found" in receipt.failure
