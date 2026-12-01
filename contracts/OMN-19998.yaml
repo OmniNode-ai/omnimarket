@@ -296,6 +296,11 @@ requirements:
     acceptance:
       - id: AC141
         statement: 'AC141: every registry_module_tick unit declares tick_no_sync and every rendered launchd tick runs uv with --no-sync, silent-failure-alarm, consumer-group-guard and rescue-patch-review included -- falsifier: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_every_tick_unit_runs_no_sync.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-dashboard-open-local
+    statement: The setup screen's Dashboard tab opens the local dashboard with its own session through its own verb, and never runs the hosted dashboard open that needs the gateway sign-in.
+    acceptance:
+      - id: AC142
+        statement: 'AC142: onex dashboard open-local opens the running local dashboard url with its session and needs no gateway sign-in, refuses when the dashboard is not running, never prints the session, and the Dashboard tab Open runs it in place of the hosted open -- falsifier: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_dashboard_open_local.py tests/unit/nodes/node_onex_setup_effect/test_onex_tui_dashboard.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: Recorded gate subject spellings and named causes run through the production ledger parser and contract handler.
@@ -1117,4 +1122,12 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_every_tick_unit_runs_no_sync.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-dashboard-open-local
+    description: The local panel Open runs dashboard open-local, which opens the local url with the stored session and needs no gateway sign-in, refuses when the dashboard is stopped and never prints the session; the hosted open still refuses without sign-in. At the base the new tests fail (no open-local verb; the panel runs the hosted open); with the change they pass.
+    source: manual
+    binds_ac: [AC142]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_dashboard_open_local.py tests/unit/nodes/node_onex_setup_effect/test_onex_tui_dashboard.py -q --no-cov -n 0 -p no:randomly
         cwd: .

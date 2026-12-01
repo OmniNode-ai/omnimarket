@@ -79,6 +79,8 @@ class _Dashboard(_Runner):
                 self.running = False
                 stopped = {"step": "dashboard", "status": "success"}
                 return 0, json.dumps({**stopped, "evidence": {"running": "false"}}), ""
+            if argv[1] == "open-local":
+                return 0, json.dumps({"step": "dashboard", "status": "success"}), ""
             return 0, _RUNNING if self.running else _STOPPED, ""
         return await super().capture(argv, stdin)
 
@@ -161,7 +163,7 @@ async def test_enter_opens_it_and_x_stops_it() -> None:
         await _open_dashboard(pilot)
         await pilot.press("enter")
         await _settle(pilot, 16)
-        assert ("dashboard", "open", "--json") in runner.calls
+        assert ("dashboard", "open-local", "--json") in runner.calls
         await pilot.press("x")
         await _settle(pilot, 16)
         assert ("dashboard", "stop", "--json") in runner.calls

@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import urllib.parse
 from pathlib import Path
@@ -15,6 +16,7 @@ from omnibase_infra.gateway.client.store_gateway_credential import (
     StoreGatewayCredential,
 )
 
+from omnimarket.inference.local_byok_credential_adapter import LocalByokCredentialStore
 from omnimarket.local_deployment.tenant_identity import read_local_tenant_identity
 
 
@@ -146,6 +148,74 @@ def dashboard_open(json_output: bool, correlation_id: str | None) -> None:
         click.echo(f"Dashboard: opened {url}")
 
 
+@click.command("open-local")
+@click.option("--json", "json_output", is_flag=True)
+def dashboard_open_local(json_output: bool) -> None:
+    """Open the running local dashboard in the browser with its own session.
+
+    Needs no gateway sign-in: the session is the one `onex dashboard start`
+    stored in the local credential store. It is never printed.
+    """
+    from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_dashboard import (
+        HandlerSetupDashboard,
+    )
+    from omnimarket.nodes.node_onex_setup_effect.models.model_setup_observation import (
+        ModelSetupObservation,
+    )
+    from omnimarket.nodes.node_onex_setup_effect.models.model_setup_plan import (
+        ModelSetupPlan,
+    )
+
+    plan = ModelSetupPlan(
+        workspace=Path.home(), components=("dashboard",), action="verify"
+    )
+    try:
+        observation = HandlerSetupDashboard().observe(plan)
+        evidence = observation.evidence or {}
+        url = evidence.get("url")
+        session = None
+        if observation.status == "success" and url:
+            session = asyncio.run(
+                LocalByokCredentialStore().get_secret(
+                    evidence.get("credential_ref") or "setup.dashboard.session"
+                )
+            )
+    except (OSError, RuntimeError, ValueError) as error:
+        raise click.ClickException(
+            "Dashboard lifecycle failed; check its owned process, session and local identity."
+        ) from error
+    if session is None:
+        observation = ModelSetupObservation(
+            step="dashboard",
+            status="unavailable",
+            fix="Run onex dashboard start, then open it again.",
+        )
+    elif click.launch(f"{url}/?{urllib.parse.urlencode({'token': session})}") != 0:
+        observation = ModelSetupObservation(
+            step="dashboard",
+            status="failure",
+            fix="The browser could not open the dashboard.",
+        )
+    else:
+        observation = ModelSetupObservation(
+            step="dashboard", status="success", evidence={"url": str(url)}
+        )
+    if json_output:
+        click.echo(observation.model_dump_json())
+    else:
+        click.echo(f"Dashboard: {observation.status}")
+        if observation.fix:
+            click.echo(observation.fix, err=True)
+    if observation.status != "success":
+        raise click.exceptions.Exit(1)
+
+
 def attach_dashboard_lifecycle(group: click.Group) -> None:
-    for command in (dashboard_start, dashboard_status, dashboard_stop, dashboard_open):
+    for command in (
+        dashboard_start,
+        dashboard_status,
+        dashboard_stop,
+        dashboard_open,
+        dashboard_open_local,
+    ):
         group.add_command(command)
