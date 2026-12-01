@@ -90,6 +90,49 @@ def test_the_token_counter_sums_the_generation_samples_and_ignores_the_rest() ->
     assert driver.generated_tokens("") == 0.0
 
 
+# A llama.cpp /metrics page as the lab responder printed it on 2026-11-28: every counter at six significant digits.
+LLAMACPP_METRICS = (
+    "llamacpp:prompt_tokens_total 2.93098e+07\n"
+    "llamacpp:tokens_predicted_total 5.57032e+06\n"
+    "llamacpp:n_decode_total 1.40741e+06\n"
+)
+
+
+def _after_generating(text: str, tokens: int) -> str:
+    """The same page after the responder generated ``tokens`` more tokens, printed the way llama.cpp prints (``%g``)."""
+    out = []
+    for line in text.splitlines():
+        name, value = line.rsplit(" ", 1)
+        if "tokens_predicted" in name or "n_decode" in name:
+            value = f"{float(value) + tokens:g}"
+        out.append(f"{name} {value}")
+    return "\n".join(out) + "\n"
+
+
+def test_a_two_token_answer_is_invisible_to_a_counter_printed_at_six_digits() -> None:
+    """The control: why the single-word prompt read zero_provider on 2026-11-28 though the responder did answer."""
+    before = driver.generated_tokens(LLAMACPP_METRICS)
+    assert driver.generated_tokens(_after_generating(LLAMACPP_METRICS, 2)) == before
+
+
+def test_the_answer_the_prompt_asks_for_outruns_the_counters_printed_resolution() -> (
+    None
+):
+    before = driver.generated_tokens(LLAMACPP_METRICS)
+    asked = driver.EXPECTED_ANSWER_TOKENS
+    assert driver.generated_tokens(_after_generating(LLAMACPP_METRICS, asked)) > before
+    # and with a margin: the counters grow, and a counter past ten million prints in steps of a hundred
+    assert asked >= driver.counter_resolution(LLAMACPP_METRICS.replace("e+06", "e+07"))
+
+
+def test_counter_resolution_is_the_largest_step_the_printed_generation_counters_can_show() -> (
+    None
+):
+    assert driver.counter_resolution(LLAMACPP_METRICS) == 10.0
+    assert driver.counter_resolution("llamacpp:tokens_predicted_total 30\n") == 1.0
+    assert driver.counter_resolution("") == 0.0
+
+
 def test_a_counter_published_a_moment_after_the_answer_is_waited_for(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

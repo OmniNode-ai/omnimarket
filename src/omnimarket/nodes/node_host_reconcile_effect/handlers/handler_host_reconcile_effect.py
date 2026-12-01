@@ -67,6 +67,7 @@ from .reconcile_failure_alarm import (
 )
 from .retired_repositories import retired_repository_findings
 from .venv_build_lock_facts import venv_build_lock_fact
+from .venv_floor_facts import venv_floor_fact
 
 
 def _parse_guard_readback(stdout: str) -> tuple[str, str, int, tuple[str, ...]]:
@@ -980,6 +981,9 @@ class _ReconcilePass:
                 )
             else:
                 self.facts.append(lock_fact)
+            floor_fact = venv_floor_fact(sp, market / "pyproject.toml")
+            if floor_fact is not None:
+                self.facts.append(floor_fact)
         gate = self.root / "omnibase_infra/.venv"
         gate_sp = self.site_packages(gate)
         if gate_sp:

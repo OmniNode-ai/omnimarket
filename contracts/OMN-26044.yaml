@@ -66,7 +66,15 @@ dod_evidence:
     execution_scope: local_done_gate
     checks:
       - check_type: command
-        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26044 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_onex_setup_effect/test_customer_surface_no_omni_home_omn26044.py -q --no-cov
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26044 --kind test -- uv run --frozen pytest tests/nodes/node_onex_setup_effect/test_customer_surface_no_omni_home_omn26044.py -q --no-cov
+        cwd: .
+  - id: dod-omn26044-no-inner-env-in-lab-commands
+    description: "AC4: the lab host refuses env as an executable, so no lab-work command in this contract carries an inner env after the double dash; the check fails when one does, and a seeded inner env is read."
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/ci/test_omn26044_lab_commands_no_inner_env.py -q --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn26044-c17-collector-tests
     description: "AC6: the collector's guide read, install-line parse, parameter audit with its seeded controls, the in-machine driver against an onex that hides an undeclared group unless the switch is on, and the machine over a fake runner (clean install reads PASS, a run without the switch reads FAIL naming it, a failed install reads FAIL, an unreadable guide or a host without uv reads PRECONDITION-ABSENT and installs nothing)."
@@ -82,7 +90,7 @@ dod_evidence:
     execution_scope: local_done_gate
     checks:
       - check_type: command
-        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26044-c17 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect -q --no-cov
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26044-c17 --kind test -- uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect -q --no-cov
         cwd: .
   - id: dod-omn26044-c30-dashboard-collector-tests
     description: "AC7: the grader (bare dashboard PRECONDITION-ABSENT with its reason, a started one PASS, a wrong or absent token FAIL, a group-readable store FAIL, a failed start or setup FAIL), the in-machine driver record (never carries the token), the collector over a fake runner (clean profile, failed install reads FAIL, no record reads absent) and the handler (a machine with a dashboard collector adds the clauses to C30, one without keeps the gateway reading)."
@@ -108,8 +116,16 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui.py -q --no-cov -n 0 -p no:randomly -k "switching_provider"
         cwd: .
+  - id: dod-omn26044-ac3-release-check-ignores-dev-tag
+    description: "AC3: the no-release-cut check passes at a dev tip carrying a dev build tag and with a non-version pyproject edit, and fails for a version bump and for a release tag on the head."
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/ci/test_omn26044_no_release_cut_check.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn26044-ac3-no-release-cut
-    description: "AC3: the cause (two option definitions in this repository's own source) is not in a published package, so the condition of the criterion does not arise; what is checked is its falsifier's observable half: the change bumps no version in pyproject.toml and no release tag points at the head, and the contract matches the ticket's AC1 to AC5 with no drift. The ledger half of the falsifier is read by the reviewer; this item does not claim it."
+    description: "AC3: the cause (two option definitions in this repository's own source) is not in a published package, so the condition of the criterion does not arise; what is checked is its falsifier's observable half: the change bumps no package version in pyproject.toml between its base (merge-base with origin/dev) and its merge and no release tag (v<digit>...) names the head (a dev build tag dev-<stamp>-<sha> does not count), and the contract matches the ticket's AC1 to AC5 with no drift. The ledger half of the falsifier is read by the reviewer; this item does not claim it."
     source: manual
     binds_ac: [AC3]
     checks:
@@ -117,7 +133,7 @@ dod_evidence:
         check_value: uv run pytest tests/ci/test_omn26044_contract_matches_ticket_criteria.py -q --no-cov -n 0 -p no:randomly
         cwd: .
       - check_type: command
-        check_value: bash -c 'git diff --quiet origin/dev -- pyproject.toml && test -z "$(git tag --points-at HEAD)"'
+        check_value: bash -c 'test "$(git show "$(git merge-base HEAD origin/dev)":pyproject.toml | grep -m1 "^version = ")" = "$(grep -m1 "^version = " pyproject.toml)" && ! git tag --points-at HEAD | grep -Eq "^v[0-9]"'
         cwd: .
     supersedes_ac_binding:
       - item: "dod-omn26044-c17-collector-tests"

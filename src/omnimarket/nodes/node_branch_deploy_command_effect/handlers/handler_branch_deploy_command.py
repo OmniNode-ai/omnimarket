@@ -27,6 +27,7 @@ from typing import Any
 
 import yaml
 
+from omnimarket.handlers.delegation_scenario_settings import ProtocolSettingStore
 from omnimarket.models.model_deploy_agent_key_check import (
     key_check_value,
 )
@@ -38,6 +39,7 @@ from omnimarket.nodes.node_branch_deploy_command_effect.models.model_branch_depl
     ModelBranchDeployCommandResult,
 )
 from omnimarket.nodes.node_branch_deploy_command_effect.overlay import (
+    DEFAULT_HMAC_SECRET_FOLDER,
     ModelBranchDeployCommandOverlay,
     load_overlay,
 )
@@ -85,7 +87,9 @@ class HandlerBranchDeployCommand:
         overlay: ModelBranchDeployCommandOverlay | None = None,
         environ: Mapping[str, str] | None = None,
         key_check_reader: ProtocolAgentKeyCheck | None = None,
+        settings_store: ProtocolSettingStore | None = None,
     ) -> None:
+        self._settings_store = settings_store
         self._bus: Any = event_bus
         self._configured_key_check_reader = key_check_reader
         self._configured_overlay = overlay
@@ -160,6 +164,8 @@ class HandlerBranchDeployCommand:
         self, request: ModelBranchDeployCommandRequest
     ) -> dict[str, Any]:
         overlay = self._overlay
+        if request.form == "code_ref_pin":
+            return self._build_pin_envelope(request)
         envelope: dict[str, Any] = {
             "correlation_id": str(request.correlation_id),
             "requested_by": request.requested_by,
@@ -186,6 +192,39 @@ class HandlerBranchDeployCommand:
             )
         return envelope
 
+    @staticmethod
+    def _build_pin_envelope(
+        request: ModelBranchDeployCommandRequest,
+    ) -> dict[str, Any]:
+        """The deploy agent's code-ref pin command: it carries no scope, build source or rollback cells."""
+        envelope: dict[str, Any] = {
+            "command": "code_ref_pin",
+            "action": request.action,
+            "correlation_id": str(request.correlation_id),
+            "requested_by": request.requested_by,
+            "runtime_lane": request.runtime_lane,
+        }
+        if request.action == "set":
+            envelope.update(
+                branch=request.branch,
+                head=request.head,
+                pr=request.pr,
+                ticket=request.ticket,
+                ttl_minutes=request.ttl_minutes,
+            )
+        return envelope
+
+    async def _resolve_secret(self, name: str) -> str:
+        """The signing key: the environment first, then the injected secret store's folder (OMN-19998)."""
+        value = self._environ.get(name, "").strip()
+        if value or self._settings_store is None:
+            return value
+        stored = await self._settings_store.read(
+            self._overlay.hmac_secret_folder or DEFAULT_HMAC_SECRET_FOLDER,
+            self._overlay.hmac_secret_key or name,
+        )
+        return stored.get_secret_value().strip() if stored is not None else ""
+
     async def handle(
         self, request: ModelBranchDeployCommandRequest
     ) -> ModelBranchDeployCommandResult:
@@ -197,7 +236,7 @@ class HandlerBranchDeployCommand:
                 status="refused",
                 detail="the overlay names no signing key variable (hmac_secret_env is absent)",
             )
-        secret = self._environ.get(overlay.hmac_secret_env, "").strip()
+        secret = await self._resolve_secret(overlay.hmac_secret_env)
         if not secret:
             return ModelBranchDeployCommandResult(
                 correlation_id=request.correlation_id,

@@ -3067,8 +3067,8 @@ jobs:
   # LATEST-CORE SMOKE (OMN-26215)
   # CI installs the lockfile's core while dispatch venvs resolve the newest, so a
   # core removal (core#2335 dropped run_node_in_process) was seen first about 43
-  # hours later, in the field. This job installs the newest published
-  # omnibase-core with NO lockfile into a throwaway venv and imports every
+  # hours later, in the field. This job installs the omnibase-core this
+  # change pins (its dev merge tag, tests/ci/latest_core_pin.py) with NO lockfile into a throwaway venv and imports every
   # `onex.nodes` entry point and its non-test submodules, naming each failing
   # module and symbol. Strict CI Summary gate (ci_summary_rules.json). A core PR
   # runs the same steps through latest-core-smoke-reusable.yml (keep them in sync).
@@ -3091,9 +3091,12 @@ jobs:
         run: |
           uv venv --python 3.12 "$RUNNER_TEMP/smoke-venv"
           uv pip install --python "$RUNNER_TEMP/smoke-venv/bin/python" -e .
-      - name: Replace core with the newest published release
+      - name: Replace core with the core this change pins
         run: |
-          uv pip install --python "$RUNNER_TEMP/smoke-venv/bin/python" --upgrade --no-deps omnibase-core
+          # Same value the reusable twin takes as core_spec: the pinned dev merge
+          # tag from [tool.uv.sources]; empty (a published pin) = newest release.
+          CORE_SPEC="$(python3 tests/ci/latest_core_pin.py pyproject.toml)"
+          uv pip install --python "$RUNNER_TEMP/smoke-venv/bin/python" --upgrade --no-deps "${CORE_SPEC:-omnibase-core}"
           "$RUNNER_TEMP/smoke-venv/bin/python" -c "import importlib.metadata as m; print('omnibase-core', m.version('omnibase-core'))"
       - name: Import every node entry point
         env:
@@ -5416,7 +5419,15 @@ jobs:
                 rm -f workflow_runs.json
               fi
             fi
-            python3 scripts/ci/ci_summary_gate.py --jobs-file jobs.json --run-attempt "${RUN_ATTEMPT}" --check-runs-file check_runs.json --workflow-runs-file workflow_runs.json --head-workflow-runs-file head_workflow_runs.json --current-run-id "${RUN_ID}" --pr-number "${PR_NUMBER:-0}" --actor "${ACTOR}" --event "${{ github.event_name }}" --ref-name "${REF_NAME}"
+            # OMN-26424: a pull request whose head repository is not this one is a fork; the
+            # undeclared-read check needs secrets a fork never gets, so its skip there is the
+            # gate's declared fork skip. Absent or equal head repository leaves the flag off.
+            fork_args=()
+            if [ "${{ github.event_name }}" = "pull_request" ] \
+                && [ "${{ github.event.pull_request.head.repo.full_name }}" != "${{ github.repository }}" ]; then
+              fork_args=(--head-is-fork)
+            fi
+            python3 scripts/ci/ci_summary_gate.py --jobs-file jobs.json --run-attempt "${RUN_ATTEMPT}" --check-runs-file check_runs.json --workflow-runs-file workflow_runs.json --head-workflow-runs-file head_workflow_runs.json --current-run-id "${RUN_ID}" --pr-number "${PR_NUMBER:-0}" --actor "${ACTOR}" --event "${{ github.event_name }}" --ref-name "${REF_NAME}" "${fork_args[@]}"
             rc=$?
             case "${rc}" in
               0) echo "::notice::CI Summary = SUCCESS (all gating jobs + external contexts provably passed)"; exit 0 ;;
