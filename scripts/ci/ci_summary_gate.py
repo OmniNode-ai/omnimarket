@@ -1098,11 +1098,9 @@ def _report(
     lines.append("  skippable gates (completed + success/skipped):")
     for g in skippable_gates:
         st = latest.get(g)
-        tag = f"declared fork skip: {g}" if g in FORK_SKIPPABLE_GATE_JOBS else g
+        row = f"{st.status}/{st.conclusion}" if st else "<absent>"
         lines.append(
-            f"    - {tag}: <absent>"
-            if st is None
-            else f"    - {tag}: {st.status}/{st.conclusion}"
+            f"    - {'declared fork skip: ' * (g in FORK_SKIPPABLE_GATE_JOBS)}{g}: {row}"
         )
     lines.append(f"  test matrix: {matrix_state}")
     if strict_failures:
@@ -1948,14 +1946,12 @@ def evaluate_external_sweep(
 def _worse(a: int, b: int) -> int:
     """FAILURE beats PENDING beats SUCCESS, regardless of numeric exit value."""
 
-    order = {EXIT_FAILURE: 2, EXIT_PENDING: 1, EXIT_SUCCESS: 0}
-    return a if order[a] >= order[b] else b
+    return max(a, b, key={EXIT_FAILURE: 2, EXIT_PENDING: 1, EXIT_SUCCESS: 0}.get)
 
 
 def _load_jobs(path: str | None) -> list[dict[str, object]]:
-    data = json.loads(
-        sys.stdin.read() if path in (None, "-") else Path(str(path)).read_text("utf-8")
-    )
+    source = "/dev/stdin" if path in (None, "-") else str(path)
+    data = json.loads(Path(source).read_text("utf-8"))
     # Accept either the raw endpoint object ({"jobs": [...]}) or a bare array.
     jobs = data.get("jobs", []) if isinstance(data, dict) else data
     if not isinstance(jobs, list):
@@ -2077,11 +2073,10 @@ def main(argv: list[str] | None = None) -> int:
     jobs = _load_jobs(args.jobs_file)
     observation_time = datetime.now(UTC)
     workflow_runs = _load_workflow_runs(args.workflow_runs_file)
-    superseded_by_newer_run = args.event == "pull_request" and (
-        has_newer_pull_request_run(
-            workflow_runs,
-            current_run_id=args.current_run_id,
-            pr_number=args.pr_number,
+    superseded_by_newer_run = (
+        args.event == "pull_request"
+        and has_newer_pull_request_run(
+            workflow_runs, current_run_id=args.current_run_id, pr_number=args.pr_number
         )
     )
     code, report = evaluate(
