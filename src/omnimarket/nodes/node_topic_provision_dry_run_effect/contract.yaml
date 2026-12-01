@@ -60,7 +60,10 @@ output_model:
 
 runtime_dispatch:
   external_trigger: true
-  # An operator or a service login with create rights runs the apply from the command line; nothing on the bus starts this node.
+  # Every 900 s and at load, the host timer of node_host_installer_registry_units runs runtime_topic_provision_apply_tick, which runs --apply; an
+  # operator or a service login with create rights can still run the apply from the command line.
+  host_unit:
+    unit: topic-provision-apply-systemd
   on_demand:
     command: uv run python -m omnimarket.nodes.node_topic_provision_dry_run_effect.runtime_topic_provision_dry_run --apply
     owner: OmniNode Platform Team
