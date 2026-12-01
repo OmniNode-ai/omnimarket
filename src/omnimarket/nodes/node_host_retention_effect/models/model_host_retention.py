@@ -488,6 +488,16 @@ class ModelClassTotals(_Frozen):
     archived_count: int = 0
 
 
+class ModelRetentionError(_Frozen):
+    """One OSError of a pass: the class, the path it hit, and the errno (None when the error carried none)."""
+
+    class_name: str
+    path: str
+    errno: int | None = None
+    errno_name: str = ""
+    error_type: str = ""
+
+
 class ModelHostRetentionResult(_Frozen):
     """What one pass over one host's declared directories did.
 
@@ -497,7 +507,7 @@ class ModelHostRetentionResult(_Frozen):
 
     host: str
     dry_run: bool
-    status: Literal["ok", "refused"]
+    status: Literal["ok", "refused", "failed"]
     refusals: tuple[str, ...] = ()
     items: tuple[ModelRetentionItem, ...] = ()
     kept: tuple[ModelRetentionKept, ...] = ()
@@ -506,6 +516,7 @@ class ModelHostRetentionResult(_Frozen):
     disk_before: tuple[ModelDiskReading, ...] = ()
     disk_after: tuple[ModelDiskReading, ...] = ()
     errors: tuple[str, ...] = ()
+    error_details: tuple[ModelRetentionError, ...] = ()
     unreadable_process_count: int = 0
 
     @model_validator(mode="after")
@@ -517,5 +528,5 @@ class ModelHostRetentionResult(_Frozen):
                 raise ValueError("status refused requires empty items")
         else:
             if self.refusals:
-                raise ValueError("status ok requires empty refusals")
+                raise ValueError("a non-refused status requires empty refusals")
         return self
