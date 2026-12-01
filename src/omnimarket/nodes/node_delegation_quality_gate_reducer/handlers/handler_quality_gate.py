@@ -75,7 +75,6 @@ from io import BytesIO
 import yaml
 
 from omnimarket.delegation.content_grounding import (
-    evaluate_claim_grounding,
     evaluate_criteria_covered,
     evaluate_entry_cites_evidence,
     evaluate_name_resolution,
@@ -115,6 +114,7 @@ from omnimarket.delegation.response_contract_conformance import (
     schema_violation_reasons as _schema_violation_reasons,
 )
 from omnimarket.events.delegation_judge_verdict import EnumDelegationJudgeVerdict
+from omnimarket.handlers.named_test_outcome import check_passes_existing_tests
 from omnimarket.inference.provider_finish_reason import (
     TRUNCATED_RESPONSE_GATE_FAILURE_REASON,
     TRUNCATION_CHECK_NAME,
@@ -142,6 +142,7 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.code_artifac
     _YAML_FENCE_LANG_TAGS,
     _block_is_code_artifact,
     _compiles_without_errors_is_evaluable,
+    _declared_artifact_blocks,
     _extract_fenced_code_blocks,
     _extract_fenced_code_blocks_with_lang,
     _is_json_edit_artifact,
@@ -155,6 +156,18 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.empty_after_
     empty_after_spent_output_gate_failure_reason,
     is_empty_answer_after_spent_output,
 )
+from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.grounding_checks import (
+    UNGROUNDED_PREFIX as _UNGROUNDED_PREFIX,
+)
+from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.grounding_checks import (
+    cause_grounding_check_name as _cause_grounding_check_name,
+)
+from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.grounding_checks import (
+    check_causes_grounded as _check_causes_grounded,
+)
+from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.grounding_checks import (
+    check_claims_grounded as _check_claims_grounded,
+)
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.operator_voice_check import (
     check_operator_voice,
     operator_voice_check_name,
@@ -162,6 +175,13 @@ from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.operator_voi
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.prompt_artifact_language import (
     parse_as_requested_language,
     prompt_requested_artifact_language,
+)
+from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.prose_sentence_count import (
+    count_prose_sentences as _count_prose_sentences,
+)
+from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.response_contract_class_checks import (
+    scored_when_unvetoed,
+    with_executed_class_checks,
 )
 from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_identifier_grounding import (
     ModelIdentifierGroundingVerdict,
@@ -1102,10 +1122,9 @@ def _check_compiles_without_errors(
     """
     if _is_search_replace_artifact(content) or _is_json_edit_artifact(content):
         return None
-
     content = _remove_search_replace_blocks(content)
     requested = prompt_requested_artifact_language(task_prompt)
-    tagged_blocks = _extract_fenced_code_blocks_with_lang(content)
+    tagged_blocks = _declared_artifact_blocks(content, requested)
     if not tagged_blocks:
         candidate = _strip_markdown_code_fence(content)
         if requested is not None:
@@ -1117,8 +1136,7 @@ def _check_compiles_without_errors(
         return None
 
     for lang, body in tagged_blocks:
-        if not lang and requested is not None:
-            lang = requested
+        lang = lang or requested or ""
         if lang in _YAML_FENCE_LANG_TAGS:
             try:
                 yaml.safe_load(body)
@@ -1496,15 +1514,6 @@ _SENTENCE_LIMIT_RE = re.compile(
     r"\s+sentences?\b",
     re.IGNORECASE,
 )
-_CODE_SPAN_RE = re.compile(r"`[^`\n]*`")
-_LIST_ITEM_RE = re.compile(r"^\s*(?:[-*+•]|\d+[.)])\s+")
-# A sentence ends at . ! or ? (plus closing quotes or brackets), then whitespace,
-# then the start of another sentence. A dot inside a version, a file name or a
-# number is not followed by whitespace, and "e.g. foo" continues in lower case.
-_SENTENCE_BOUNDARY_RE = re.compile(
-    r"""(?<=[.!?])["')\]*_]*\s+(?=["'(\[`*_]*[A-Z0-9])"""
-)
-_SENTENCE_ABBREVIATION_RE = re.compile(r"(?:\be\.g|\bi\.e|\bvs|\bcf|\betc)\.$", re.I)
 
 
 def _sentence_limit(prompt: str | None) -> int | None:
@@ -1516,43 +1525,6 @@ def _sentence_limit(prompt: str | None) -> int | None:
         return None
     raw = match.group(1).lower()
     return int(raw) if raw.isdigit() else _SENTENCE_LIMIT_WORDS[raw]
-
-
-def _count_prose_sentences(content: str) -> int:
-    """Count sentences the way the limit is read: a list item is one sentence.
-
-    A semicolon run-on is one sentence, a soft-wrapped line continues its
-    paragraph, and code spans never end one. This is a count for a ceiling, not
-    a parser: the 120-answer calibration set agrees with a careful reading on
-    every answer's side of its limit.
-    """
-    text = _CODE_SPAN_RE.sub("X", content)
-    items: list[str] = []
-    for block in re.split(r"\n\s*\n", text):
-        current: str | None = None
-        for line in block.splitlines():
-            if not line.strip():
-                continue
-            if _LIST_ITEM_RE.match(line) or line.lstrip().startswith("#"):
-                if current is not None:
-                    items.append(current)
-                current = _LIST_ITEM_RE.sub("", line).strip().lstrip("#").strip()
-            else:
-                current = (
-                    line.strip() if current is None else f"{current} {line.strip()}"
-                )
-        if current is not None:
-            items.append(current)
-    count = 0
-    for item in items:
-        if not item:
-            continue
-        count += 1 + sum(
-            1
-            for match in _SENTENCE_BOUNDARY_RE.finditer(item)
-            if not _SENTENCE_ABBREVIATION_RE.search(item[: match.start()])
-        )
-    return count
 
 
 def _check_within_sentence_limit(
@@ -2021,22 +1993,6 @@ _GROUNDING_AWARE_HEURISTIC_CHECKS: dict[
 }
 
 
-def _check_passes_existing_tests(run: ModelNamedTestRun) -> str | None:
-    """Judge upstream named-test evidence without executing tests (OMN-21076)."""
-    if run.passed:
-        return None
-    if run.failed_test_ids:
-        return (
-            f"WEAK_OUTPUT: passes_existing_tests: {len(run.failed_test_ids)} of "
-            f"{len(run.test_ids)} named test(s) failed against the delegated code "
-            f"(exit {run.exit_code}): {', '.join(run.failed_test_ids)}"
-        )
-    return (
-        f"WEAK_OUTPUT: passes_existing_tests: the named test run exited "
-        f"{run.exit_code} with no passing result for: {', '.join(run.test_ids)}"
-    )
-
-
 def _evaluate_deterministic_checks(
     content: str,
     dod_deterministic: tuple[str, ...],
@@ -2097,7 +2053,7 @@ def _evaluate_deterministic_checks(
             reason = _unresolved_names_failure_reason(names_verdict.unresolved)
         elif check == "passes_existing_tests":
             if named_test_run is not None:
-                reason = _check_passes_existing_tests(named_test_run)
+                reason = check_passes_existing_tests(named_test_run)
             elif require_executed_tests:
                 reason = _NO_NAMED_TEST_RUN_REASON
             else:
@@ -2247,7 +2203,6 @@ _REJECT_ONLY_HEURISTIC_CHECKS: frozenset[str] = frozenset(
 # the input it was derived from. Distinct from TASK_MISMATCH (a missing expected
 # marker) because the defect is the opposite shape - the response contains MORE
 # than its source supports.
-_UNGROUNDED_PREFIX = "UNGROUNDED"
 
 
 def _identifier_grounding_check_name() -> str:
@@ -2322,43 +2277,6 @@ def _numeric_grounding_check_name() -> str:
 def _claim_grounding_check_name() -> str:
     """The contract-declared DoD name that arms the claim-grounding check."""
     return resolve_claim_grounding_policy().check_name
-
-
-def _check_claims_grounded(
-    content: str,
-    grounding_source: str | None,
-) -> tuple[str | None, bool, tuple[ModelUngroundedIdentifier, ...]]:
-    """Run the contract-declared claim-grounding check (OMN-19199).
-
-    Returns ``(failure_reason_or_None, evaluated, ungrounded)``. Each state the
-    source does not support is carried as a ``ModelUngroundedIdentifier`` row of
-    class ``claim``, rendered ``claim:deprioritized (OMN-19174)``.
-    """
-    verdict = evaluate_claim_grounding(
-        content=content,
-        grounding_source=grounding_source,
-        policy=resolve_claim_grounding_policy(),
-    )
-    if not verdict.evaluated:
-        return None, False, ()
-    rows = tuple(
-        ModelUngroundedIdentifier(
-            class_name="claim",
-            identifier=item.rendered(),
-            looked_up_as=item.term,
-        )
-        for item in verdict.ungrounded
-    )
-    if not rows:
-        return None, True, ()
-    rendered = ", ".join(
-        f'{item.rendered()} in "{item.clause[:80]}"' for item in verdict.ungrounded
-    )
-    reason = (
-        f"{_UNGROUNDED_PREFIX}: {len(rows)} state(s) asserted by the response "
-        f"occur nowhere in the source rows of the thing they are about: {rendered}"
-    )
-    return reason, True, rows
 
 
 def _check_numbers_grounded(
@@ -2485,6 +2403,7 @@ def _evaluate_heuristic_checks(
     grounding_check = _identifier_grounding_check_name()
     numbers_check = _numeric_grounding_check_name()
     claims_check = _claim_grounding_check_name()
+    causes_check = _cause_grounding_check_name()
     operator_voice_check = operator_voice_check_name()
     evidence_policy = resolve_evidence_comment_policy()
     evidence_checks = {
@@ -2540,6 +2459,17 @@ def _evaluate_heuristic_checks(
                 skipped_heuristic.append(check)
                 continue
             ungrounded = ungrounded + claim_rows
+            _record_failure(check, reason)
+            evaluations.append(_rule_evaluation(check, reason))
+            continue
+        if check == causes_check:
+            reason, evaluated, cause_rows = _check_causes_grounded(
+                content, grounding_source
+            )
+            if not evaluated:
+                skipped_heuristic.append(check)
+                continue
+            ungrounded = ungrounded + cause_rows
             _record_failure(check, reason)
             evaluations.append(_rule_evaluation(check, reason))
             continue
@@ -3144,6 +3074,7 @@ def _is_reject_only_heuristic_check(check: str) -> bool:
         or check == _identifier_grounding_check_name()
         or check == _numeric_grounding_check_name()
         or check == _claim_grounding_check_name()
+        or check == _cause_grounding_check_name()
         or check == operator_voice_check_name()
         or bool(_MIN_LENGTH_CHECK_RE.match(check))
     )
@@ -3739,7 +3670,12 @@ def _delta_over_answer_segment(
         A quality gate result with pass/fail, fail_category, score, and reasons.
     """
     if response_contract is not None:
-        result = _evaluate_response_contract(gate_input, response_contract)
+        result = with_executed_class_checks(
+            _evaluate_response_contract(gate_input, response_contract),
+            gate_input,
+            named_test_run,
+            named_tests_requested,
+        )
         if (
             not result.passed
             or "required_input_content" not in gate_input.dod_deterministic
@@ -3932,30 +3868,25 @@ def _delta_over_answer_segment(
         }
 
     if deterministic_acceptance_authority:
+        # OMN-25856: no deterministic check failed (that returned above), so a
+        # failed heuristic rule here did not veto -- the executed checks are the
+        # authority and the marker rules are reject-only telemetry. Record it as
+        # ``scored`` so a completed run does not carry a "blocking" failure.
+        rule_evaluations = scored_when_unvetoed(rule_evaluations)
         # OMN-13642: the LLM-judge verdict is a co-required acceptance authority on
         # the verifiable path. A FAIL verdict VETOES acceptance even when the
         # weighted combined score cleared the bar above — the deterministic floor
         # (already passed) must never mask a judge FAIL. The combined score is
         # still recorded for telemetry so analysis sees the score that WOULD have
         # been accepted under the old score-only logic.
-        if judge_verdict is EnumDelegationJudgeVerdict.FAIL:
-            return ModelQualityGateResult(
-                correlation_id=gate_input.correlation_id,
-                passed=False,
-                fail_category="fail_heuristic",
-                quality_score=quality_score,
-                failure_reasons=(_JUDGE_FAIL_REASON,),
-                fallback_recommended=True,
-                rule_evaluations=rule_evaluations,
-                **(combined_acceptance_evidence or acceptance_evidence),
-            )
+        judge_vetoed = judge_verdict is EnumDelegationJudgeVerdict.FAIL
         return ModelQualityGateResult(
             correlation_id=gate_input.correlation_id,
-            passed=True,
-            fail_category="pass",
+            passed=not judge_vetoed,
+            fail_category="fail_heuristic" if judge_vetoed else "pass",
             quality_score=quality_score,
-            failure_reasons=(),
-            fallback_recommended=False,
+            failure_reasons=(_JUDGE_FAIL_REASON,) if judge_vetoed else (),
+            fallback_recommended=judge_vetoed,
             rule_evaluations=rule_evaluations,
             **(combined_acceptance_evidence or acceptance_evidence),
         )
