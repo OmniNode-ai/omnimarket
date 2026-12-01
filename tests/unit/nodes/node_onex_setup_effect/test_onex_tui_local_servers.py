@@ -15,8 +15,10 @@ Failure modes, each caught below:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
+from collections.abc import Callable
 
 import pytest
 from textual.widgets import DataTable, Static
@@ -879,19 +881,29 @@ def _record_toasts(
 
 
 async def test_saving_a_model_pops_up_done(monkeypatch: pytest.MonkeyPatch) -> None:
-    """X1."""
+    """X1: Done appears after the streamed model test finishes."""
     from omnimarket.nodes.node_onex_setup_effect.cli_tui import SetupScreen
 
     found = json.dumps({"status": "ready", "models": ["llama3.2"]})
-    report = json.dumps(
-        {"observations": [{"step": "models", "status": "success", "changed": True}]}
-    )
-    runner = _Runner(
+    result = json.dumps({"model": "llama3.2", "status": "passed"})
+
+    class SlowAdd(_Runner):
+        async def stream(
+            self,
+            argv: tuple[str, ...],
+            emit: Callable[[str], None],
+            stdin: str | None = None,
+        ) -> int:
+            if argv[:2] == ("models", "add"):
+                await asyncio.sleep(0.75)
+            return await super().stream(argv, emit, stdin)
+
+    runner = SlowAdd(
         [],
         by_command={
             ("models", "list"): _rows(),
             ("models", "discover"): found,
-            ("setup", "--no-interactive"): report,
+            ("models", "add"): result,
         },
     )
     app = _app(runner)
@@ -903,12 +915,12 @@ async def test_saving_a_model_pops_up_done(monkeypatch: pytest.MonkeyPatch) -> N
         table = app.screen.query_one("#found")
         table.set_ticked([entry_key(e) for e in table.entries])
         await pilot.press("ctrl+s")
-        await _settle(pilot)
+        await asyncio.wait_for(app.workers.wait_for_complete(), 5)
         assert isinstance(app.screen, SetupScreen)
         done = [t for t in toasts if t[0] == "Done"]
         assert done
         assert done[-1][1] == "information"
-        assert "Ready" in done[-1][2]
+        assert "llama3.2 ready" in done[-1][2]
 
 
 async def test_a_failed_remove_pops_up_failed_with_the_reason(
