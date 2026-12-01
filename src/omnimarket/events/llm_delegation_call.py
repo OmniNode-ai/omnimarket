@@ -238,7 +238,6 @@ class ModelLlmDelegationCallRequest(BaseModel):
         )
         if credential:
             raise ValueError(
-                f"provider_headers carries non-secret headers only; got "
-                f"{', '.join(sorted(credential))}"
+                f"provider_headers carries non-secret headers only; got {', '.join(sorted(credential))}"
             )
         return self
