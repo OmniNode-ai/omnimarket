@@ -5,6 +5,14 @@ summary: The pool snapshot node's accounts source walks a remote host row's decl
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn23905-ac1:
+    - label: AC1
+      criterion_hash: 733d3d69f65f8b57b4dd370ed82461058831b612cddb523099806d0ced49274e
+      proposed_by: lane=dod-closeout-bind-2026-12-01T1945Z-c3
+      accepted_by: lane=dod-closeout-accept-2026-12-01T1945Z-c3
+      accepted_at: '2026-12-01T20:18:41Z'
 requirements:
 - id: req-omn23905-far-reach
   statement: The pool snapshot's far accounts read honours a lab host row's declared fallback destinations, and the second PC's tick reads every host.
