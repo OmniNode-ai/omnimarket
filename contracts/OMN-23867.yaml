@@ -41,6 +41,9 @@ dod_evidence:
   source: manual
   binds_ac:
   - AC1
+  ac_bindings:
+  - label: AC1
+    criterion_hash: d7319b1e7f2c9d115fe6129cb2260ab9b0df5889a5d0c0d4aa7b922afbe0251e
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_host_storage_effect/test_typed_disk_commands.py -q -n 0 -p no:randomly --no-cov
