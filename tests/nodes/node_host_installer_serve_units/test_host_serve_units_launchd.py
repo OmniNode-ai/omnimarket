@@ -38,6 +38,14 @@ class MacHost(Host):
         self, argv: Sequence[str], cwd: Path | None = None, unset: Sequence[str] = ()
     ) -> subprocess.CompletedProcess[str]:
         argv = list(argv)
+        if argv[:2] == ["launchctl", "bootout"]:
+            self.commands.append(argv)
+            self.loaded = False
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if argv[:2] == ["launchctl", "bootstrap"]:
+            self.commands.append(argv)
+            self.loaded = True
+            return subprocess.CompletedProcess(argv, 0, "", "")
         if argv[:2] == ["launchctl", "print"]:
             self.commands.append(argv)
             if not self.loaded:
@@ -56,7 +64,12 @@ class MacHost(Host):
         return [c for c in self.commands if c[:2] == ["launchctl", verb]]
 
     def wiring(self, **kw: object) -> dict[str, object]:
-        return {**super().wiring(**kw), "uid": lambda: UID, "clock": lambda: NOW}
+        return {
+            **super().wiring(**kw),
+            "uid": lambda: UID,
+            "clock": lambda: NOW,
+            "sleep": lambda _seconds: None,
+        }
 
     def plist_request(self, **kw: Any) -> ModelServeUnitsRequest:
         return self.request(platform="launchd", **kw)
@@ -156,6 +169,68 @@ def test_launchd_install_of_a_changed_plist_restarts_the_serve(tmp_path: Path) -
     assert plistlib.loads(path.read_bytes())["Label"] == LABEL
     assert host.launchctl("bootout")
     assert host.launchctl("bootstrap")
+
+
+class LingeringHost(MacHost):
+    """``launchctl bootout`` returns before the label is gone: ``print`` still answers and ``bootstrap`` fails with 5."""
+
+    def __init__(self, tmp_path: Path, *, lingers: int) -> None:
+        super().__init__(tmp_path)
+        self.lingers = lingers
+        self.booted_out = False
+        self.naps: list[float] = []
+
+    def run(
+        self, argv: Sequence[str], cwd: Path | None = None, unset: Sequence[str] = ()
+    ) -> subprocess.CompletedProcess[str]:
+        argv = list(argv)
+        if argv[:2] == ["launchctl", "bootout"]:
+            self.commands.append(argv)
+            self.booted_out = True
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if self.booted_out and argv[:2] == ["launchctl", "print"]:
+            if self.lingers > 0:
+                self.lingers -= 1
+                return super().run(argv, cwd, unset)
+            self.commands.append(argv)
+            return subprocess.CompletedProcess(argv, 113, "", "not found")
+        if self.booted_out and argv[:2] == ["launchctl", "bootstrap"]:
+            self.commands.append(argv)
+            if self.lingers > 0:
+                return subprocess.CompletedProcess(
+                    argv, 5, "", "Bootstrap failed: 5: Input/output error"
+                )
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        return super().run(argv, cwd, unset)
+
+    def wiring(self, **kw: object) -> dict[str, object]:
+        return {**super().wiring(**kw), "sleep": self.naps.append}
+
+
+def test_launchd_install_of_a_changed_plist_waits_for_the_bootout_before_bootstrap(
+    tmp_path: Path,
+) -> None:
+    host = LingeringHost(tmp_path, lingers=2)
+    host.booted_out = False
+    path = host.home / "Library/LaunchAgents" / f"{LABEL}.plist"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"stale")
+    result = host.handler().handle(host.plist_request(mode="install"))
+    assert result.status == "success", result.stderr
+    assert result.changed is True
+    assert host.naps
+    assert host.launchctl("bootstrap")
+
+
+def test_launchd_install_gives_up_when_the_label_never_unloads(tmp_path: Path) -> None:
+    host = LingeringHost(tmp_path, lingers=10_000)
+    path = host.home / "Library/LaunchAgents" / f"{LABEL}.plist"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"stale")
+    result = host.handler().handle(host.plist_request(mode="install"))
+    assert result.status == "failure"
+    assert "still loaded" in result.stderr
+    assert not host.launchctl("bootstrap")
 
 
 def test_launchd_uninstall_boots_out_and_removes_the_plist(tmp_path: Path) -> None:

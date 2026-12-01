@@ -140,6 +140,10 @@ def _tail(path: Path, lines: int) -> str:
     )
 
 
+UNLOAD_POLLS = 20
+UNLOAD_POLL_SECONDS = 0.5
+
+
 class HandlerServeUnits:
     """Render and install the serve units; every host command goes through the injected runner."""
 
@@ -154,7 +158,9 @@ class HandlerServeUnits:
         volume: VolumeReader = read_live_volume,
         uid: Callable[[], int] = os.getuid,
         clock: Callable[[], float] = time.time,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
+        self._sleep = sleep
         self._volume = volume
         self._uid = uid
         self._clock = clock
@@ -690,6 +696,17 @@ class HandlerServeUnits:
         found = re.search(r"^\s*pid = (\d+)", done.stdout or "", re.MULTILINE)
         return int(found.group(1)) if found else 0
 
+    def _await_unloaded(self, label: str) -> None:
+        """``launchctl bootout`` returns before the label is gone, and a bootstrap of a label still loaded fails with 5."""
+        for _ in range(UNLOAD_POLLS):
+            if self._serve_pid(label) is None:
+                return
+            self._sleep(UNLOAD_POLL_SECONDS)
+        raise FailureError(
+            5,
+            f"launchd label {label} is still loaded {UNLOAD_POLLS} polls after bootout",
+        )
+
     def _started_at(self, pid: int) -> float | None:
         """When the process began, from its elapsed time (macOS ps has no etimes)."""
         done = self._run(["ps", "-o", "etime=", "-p", str(pid)])
@@ -733,6 +750,7 @@ class HandlerServeUnits:
                 destination.chmod(0o644)
             if rewritten and pid is not None:
                 self._checked(["launchctl", "bootout", f"{self._domain()}/{label}"])
+                self._await_unloaded(label)
             if rewritten or pid is None:
                 self._checked(
                     ["launchctl", "bootstrap", self._domain(), str(destination)]
