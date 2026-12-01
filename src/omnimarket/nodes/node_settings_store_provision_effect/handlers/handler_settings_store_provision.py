@@ -8,7 +8,7 @@ never replaced), read once, and the ``ACL SETUSER`` row ``valkey_acl.py`` render
 connection. The password is never returned, logged or serialized; the result carries names only.
 
 Guards, all read from the contract file or the overlay, none from code: a lane the ``dev_only`` block does not declare is refused
-before any secret read or Valkey call; a role the block does not list is refused (consent covers the writer alone); a database
+before any secret read or Valkey call; a role the block does not list is refused; a database
 that already holds keys outside the store's prefix is refused, so the store never shares a database with another user; a login
 that already exists with a password other than the stored one is refused (a rotation is another act, never this one).
 A login that already authenticates with the stored password is left untouched; one whose row is stale but accepts the stored
