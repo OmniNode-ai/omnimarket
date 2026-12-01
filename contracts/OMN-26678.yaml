@@ -167,3 +167,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/ci/test_omn26678_no_stale_retirements.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26678-bus-lane-config-root-named-refusal
+  description: On a runtime that mounts the lane declaration but exports no ONEX_WORKSPACE_CONFIG_ROOT, the node's publishes and the probe each check runs get the overlay's declared workspace_config_root, so the lane resolves and the check reads pass instead of "unavailable ... exit 3"; a root the environment names wins. A refused publish names the cause the bus gave, not only the exception type, and an unmeasured probe's last diagnostic line rides on its record. The new tests fail on the known bad (no root declared) and pass on the known good (root declared), built from the records of the dev build of 2026-12-01T02:13:00Z.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_build_delegation_checks/test_bus_lane_config_root.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
