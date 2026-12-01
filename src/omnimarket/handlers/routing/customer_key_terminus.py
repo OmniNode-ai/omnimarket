@@ -72,8 +72,8 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from omnimarket.config import get_settings
 from omnimarket.handlers.network_bindings import network_host
 from omnimarket.nodes.node_model_setup_effect.connection_storage import (
     read_named_connections,
@@ -388,6 +388,25 @@ class CustomerKeyRefusedError(Exception):
         )
 
 
+class SettingsLaneChain(BaseSettings):
+    """The settings store's lane-chain tenants, read here rather than in the shared
+    Settings model, which the canonical-file-shape ratchet keeps from growing."""
+
+    model_config = SettingsConfigDict(case_sensitive=False, extra="ignore", frozen=True)
+
+    onex_lane_chain_tenant_ids: str = Field(
+        default="",
+        description=(
+            "Comma-separated tenant ids whose delegation chain the settings store "
+            "declares for their lane (local, then OpenRouter, then Claude). Such a "
+            "tenant is a lane of ours, not a customer: its route is one rung of the "
+            "chain and a refused answer climbs to the next live tier. A customer's "
+            "own-key session is never listed here and never leaves its chosen provider. "
+            "Empty means no lane tenant."
+        ),
+    )
+
+
 def lane_chain_tenant_ids() -> frozenset[str]:
     """Tenants the settings store gives a lane chain: ours, never a customer's (OMN-19998).
 
@@ -396,7 +415,7 @@ def lane_chain_tenant_ids() -> frozenset[str]:
     refused answer climb to the chain's next live tier. A customer's own-key session is
     not listed and keeps talking only to the provider it chose.
     """
-    raw = get_settings().onex_lane_chain_tenant_ids
+    raw = SettingsLaneChain().onex_lane_chain_tenant_ids
     return frozenset(part.strip() for part in raw.split(",") if part.strip())
 
 

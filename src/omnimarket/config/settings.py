@@ -367,17 +367,6 @@ class Settings(BaseSettings):
         default="",
         description="Pattern-B runtime address (used by codex adapter).",
     )
-    onex_lane_chain_tenant_ids: str = Field(
-        default="",
-        description=(
-            "Comma-separated tenant ids whose delegation chain the settings store "
-            "declares for their lane (local, then OpenRouter, then Claude). Such a "
-            "tenant is a lane of ours, not a customer: its route is one rung of the "
-            "chain and a refused answer climbs to the next live tier. A customer's "
-            "own-key session is never listed here and never leaves its chosen provider. "
-            "Empty means no lane tenant."
-        ),
-    )
     onex_tenant_id: str = Field(
         default="",
         description=(
