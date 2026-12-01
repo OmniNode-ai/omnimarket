@@ -33,14 +33,15 @@ def retired(contract: dict[str, Any]) -> dict[str, str]:
     }
 
 
-def test_every_bound_label_is_retired() -> None:
+def test_every_bound_label_is_retired_or_live() -> None:
     contract = load()
     bound = {
         label
         for item in contract["dod_evidence"]
         for label in item.get("binds_ac") or []
     }
-    assert bound == {"AC7"}
+    # AC6 is a live criterion of the ticket; AC7 is the only label the contract retires.
+    assert bound == {"AC6", "AC7"}
     assert retired(contract) == {"AC7": "dod-omn26471-ac7-cross-owner-ask-check"}
 
 
