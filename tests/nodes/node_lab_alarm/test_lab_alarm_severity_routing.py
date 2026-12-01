@@ -353,14 +353,15 @@ def test_alarm_digest_send_with_no_slack_timestamp_is_scored_failed_with_a_reaso
                 delivered=True, message_ref=None, failure=None
             )
 
-    rig.digest._channel = _NoTimestampChannel()  # type: ignore[assignment]
+    digest: Any = rig.digest
+    digest._channel = _NoTimestampChannel()
     failed = rig.digest.handle(ModelAlarmDigestCommand(correlation_id="d1"))
     assert failed.outcome is EnumAlarmDigestOutcome.FAILED
     assert "no Slack timestamp" in failed.failure
     assert failed.days[0].failure
     assert failed.days[0].message_ref == ""
     # The day was not marked sent: the next run, over a channel that answers a timestamp, sends it.
-    rig.digest._channel = rig.channel  # type: ignore[assignment]
+    digest._channel = rig.channel
     sent = rig.digest.handle(ModelAlarmDigestCommand(correlation_id="d2"))
     assert sent.outcome is EnumAlarmDigestOutcome.SENT
     assert len(rig.channel.posts) == 1
