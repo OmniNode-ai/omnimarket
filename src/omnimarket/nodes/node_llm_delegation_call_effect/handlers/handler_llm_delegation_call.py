@@ -121,7 +121,7 @@ from omnimarket.nodes.node_llm_delegation_call_effect.handlers import (
     anthropic_messages,
     transport,
 )
-from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_read_only_file_tools import (
+from omnimarket.nodes.node_llm_delegation_call_effect.handlers.read_only_file_tools import (
     ReadOnlyFileTools,
     run_tool_loop,
 )
