@@ -176,8 +176,6 @@ TENANT_GUC = "app.tenant_id"
 # ---------------------------------------------------------------------------
 HOUSE_TENANT_SLUG = "omninode"
 HOUSE_TENANT_UUID = UUID("820272f9-4aaf-5add-a2df-0af942852ab2")
-#: Both representations of the one house identity (ADR-0027). OMN-26220.
-HOUSE_TENANT_FORMS = frozenset({HOUSE_TENANT_SLUG, str(HOUSE_TENANT_UUID)})
 
 # Pre-ruling name for HOUSE_TENANT_SLUG, retained because the string is the
 # same value and callers/comments across this repo already reference it. It is

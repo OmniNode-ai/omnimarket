@@ -77,3 +77,10 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/delegation/test_harness_execute_producer_omn26220.py -q --no-cov
         cwd: .
+  - id: dod-omn26220-house-tenant-forms-helper
+    description: The house tenant is recognised in both of its forms (slug and UUID) by one shared helper in omnimarket.models, so the overlay resolver stays at its baselined size under the canonical-file-shape ratchet; a customer slug and a blank value are not house.
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_delegation_routing_reducer/test_omn26220_is_house_tenant.py -q --no-cov
+        cwd: .

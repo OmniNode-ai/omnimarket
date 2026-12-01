@@ -55,6 +55,7 @@ import os
 from collections.abc import Callable
 from datetime import datetime
 
+from omnimarket.models.model_house_tenant import HOUSE_TENANT_SLUG, is_house_tenant
 from omnimarket.models.model_tenant_routing_overlay_backend import (
     ModelTenantRoutingOverlayBackend as ModelTenantRoutingOverlayBackend,
 )
@@ -72,7 +73,6 @@ from omnimarket.nodes.node_delegation_routing_reducer.tenant_key_selection impor
 from omnimarket.nodes.node_delegation_routing_reducer.tenant_key_selection import (
     _selected_key_model as _selected_key_model,
 )
-from omnimarket.projection import tenant_isolation as ti
 
 logger = logging.getLogger(__name__)
 
@@ -145,7 +145,7 @@ def resolve_tenant_overlay_db() -> ProtocolTenantOverlayReader | None:
             PostgresReadDatabaseAdapter,
         )
 
-        return PostgresReadDatabaseAdapter(dsn, tenant_id=ti.HOUSE_TENANT_SLUG)
+        return PostgresReadDatabaseAdapter(dsn, tenant_id=HOUSE_TENANT_SLUG)
     except Exception:
         logger.warning(
             "resolve_tenant_overlay_db failed to construct a read adapter from "
@@ -226,7 +226,7 @@ def resolve_tenant_overlay(
             TENANT_OVERLAY_TABLE,
             filters={"tenant_id": tenant_id, "task_type": task_type},
         )
-        if not rows and tenant_id.strip() not in ti.HOUSE_TENANT_FORMS:
+        if not rows and not is_house_tenant(tenant_id):
             # OMN-26220: the house never takes the sentinel. It is the
             # customer contract (a registered key means every delegation runs
             # on it); our own work takes its exact rows or the declared chain.
