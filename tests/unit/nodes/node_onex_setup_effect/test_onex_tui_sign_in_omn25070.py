@@ -17,16 +17,22 @@ node's ``settings_view``, so the TUI never signs anyone in by itself. Failure mo
       does not ask it for the new environment; the theme row does not open /theme.
   S4  the header does not show the signed-in email, or "Not signed in" when
       signed out.
+  S6  Esc does not cancel a /login that waits for the browser, or a second one
+      starts beside it.
+  S7  /dashboard opens before the first status read lands, or after it failed,
+      for a person who is signed out.
   S5  /dashboard opens the dashboard while signed out instead of saying to run
       onex login first (OMN-26727 AC10, provided here).
 """
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 
 import pytest
 from omnibase_core.cli.cli_commands import cli
+from textual.pilot import Pilot
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
@@ -283,3 +289,94 @@ async def test_control_dashboard_signed_in_opens_the_dashboard_tab() -> None:
         await pilot.press("enter")
         await pilot.pause()
         assert isinstance(app.screen, DashboardScreen)
+
+
+# -- S6 -----------------------------------------------------------------------
+
+
+class _Waiting(_Runner):
+    """`onex login` waiting for a browser that has not come back yet."""
+
+    def __init__(self) -> None:
+        super().__init__([])
+        self.finish = asyncio.Event()
+        self.cancelled = False
+
+    async def stream(
+        self,
+        argv: tuple[str, ...],
+        emit: Callable[[str], None],
+        stdin: str | None = None,
+    ) -> int:
+        self.calls.append(argv)
+        try:
+            await asyncio.wait_for(self.finish.wait(), 3)
+        except asyncio.CancelledError:
+            self.cancelled = True
+            raise
+        except TimeoutError:
+            return 1
+        return 0
+
+
+async def _until(pilot: Pilot[object], true: Callable[[], bool]) -> bool:
+    for _ in range(60):
+        if true():
+            return True
+        await pilot.pause(0.02)
+    return False
+
+
+async def test_esc_cancels_a_sign_in_that_is_waiting_for_the_browser() -> None:
+    runner = _Waiting()
+    app = _app(runner, _Account(None))
+    async with app.run_test() as pilot:
+        await app.workers.wait_for_complete()
+        app.call_later(app._run_prompt, "/login")
+        assert await _until(pilot, lambda: ("login",) in runner.calls)
+        app.action_escape()
+        assert await _until(pilot, lambda: runner.cancelled)
+
+
+async def test_a_second_sign_in_does_not_start_while_one_waits() -> None:
+    runner = _Waiting()
+    app = _app(runner, _Account(None))
+    async with app.run_test() as pilot:
+        await app.workers.wait_for_complete()
+        app.call_later(app._run_prompt, "/login")
+        assert await _until(pilot, lambda: ("login",) in runner.calls)
+        app.call_later(app._run_prompt, "/login")
+        assert await _until(
+            pilot, lambda: tui_design().words["task_running"] in _log_text(app)
+        )
+        assert runner.calls.count(("login",)) == 1
+        runner.finish.set()
+        await app.workers.wait_for_complete()
+
+
+# -- S7 -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("account", [None, _EMAIL])
+@pytest.mark.parametrize("read", ["not landed", "failed"])
+async def test_an_unread_status_asks_the_stored_sign_in_before_the_dashboard(
+    read: str, account: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli_tui, "signed_in_account", lambda: account)
+    gate = asyncio.Event()
+
+    async def load() -> ModelTuiStatus:
+        if read == "failed":
+            raise RuntimeError("models list failed")
+        await gate.wait()
+        return ModelTuiStatus()
+
+    app = OnexTui(root=cli, runner=_Runner([]), load_status=load)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await _type(pilot, "/dashboard")
+        await pilot.press("enter")
+        await pilot.pause()
+        opened = isinstance(app.screen, DashboardScreen)
+        gate.set()
+        assert opened is (account is not None)

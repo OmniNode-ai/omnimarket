@@ -63,3 +63,13 @@ def _operator_surface_of_the_real_onex(monkeypatch: pytest.MonkeyPatch) -> None:
     ``onex setup`` itself, so they turn the switch on, the way an operator does.
     """
     monkeypatch.setenv("ONEX_CLI_SHOW_ALL_COMMANDS", "1")
+
+
+@pytest.fixture(autouse=True)
+def _a_person_is_signed_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The dashboard needs a sign-in (OMN-25070), and before the first status read
+    the app asks the stored one: these tests never read this machine's own. A test
+    of the signed-out app says so through its status or its own patch."""
+    from omnimarket.nodes.node_onex_setup_effect import cli_tui
+
+    monkeypatch.setattr(cli_tui, "signed_in_account", lambda: "person@example.test")

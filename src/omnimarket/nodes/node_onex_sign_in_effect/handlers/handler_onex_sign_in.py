@@ -434,6 +434,7 @@ class HandlerOnexSignIn:
                 "client_id": self._environment.client_id,
             },
         )
+        self._refuse_outage(response)
         if response.status_code != 200:
             raise _fail(
                 f"your sign-in to {self._environment.name} has expired or was "
@@ -459,6 +460,22 @@ class HandlerOnexSignIn:
             raise _fail(
                 f"the sign-in server answered HTTP {response.status_code} to the "
                 "sign-out.",
+                EnumCoreErrorCode.SERVICE_UNAVAILABLE,
+            )
+
+    def _refuse_outage(
+        self, response: httpx.Response, *, any_error: bool = False
+    ) -> None:
+        """Say an outage as one: it is never a refusal, so nothing is removed.
+
+        The token endpoint refuses with a 4xx; a page of public keys has no
+        refusal to give, so there any error status is an outage.
+        """
+        status = response.status_code
+        if status >= 500 or status in (408, 429) or (any_error and status != 200):
+            raise _fail(
+                f"the sign-in server for {self._environment.name} answered HTTP "
+                f"{status}; try again in a moment.",
                 EnumCoreErrorCode.SERVICE_UNAVAILABLE,
             )
 
@@ -535,6 +552,7 @@ class HandlerOnexSignIn:
             response = self._http.get(self._endpoint("jwks_uri"))
         except httpx.HTTPError as exc:
             raise self._unreachable(exc) from exc
+        self._refuse_outage(response, any_error=True)
         try:
             keys = jwt.PyJWKSet.from_dict(response.json())
             kid = jwt.get_unverified_header(id_token).get("kid")

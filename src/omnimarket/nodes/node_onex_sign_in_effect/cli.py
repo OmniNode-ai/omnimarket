@@ -61,6 +61,12 @@ __all__ = [
 
 _ENVIRONMENT_CHOICES: Final[tuple[str, ...]] = ("dev", "staging", "prod")
 _HTTP_TIMEOUT_SECONDS: Final[float] = 10.0
+_DAMAGED_SIGN_IN: Final = frozenset(
+    {
+        EnumCoreErrorCode.CONFIGURATION_NOT_FOUND,
+        EnumCoreErrorCode.INVALID_CONFIGURATION,
+    }
+)
 _RUN_LOGIN: Final[str] = "Not signed in. Run onex login first."
 
 
@@ -183,7 +189,14 @@ def login_command(no_browser: bool, timeout_seconds: float) -> None:
     with _http() as client:
         service = HandlerOnexSignIn(environment=environment, http=client)
         try:
-            existing = store.load(environment.name)
+            try:
+                existing = store.load(environment.name)
+            except ModelOnexError as exc:
+                if exc.error_code not in _DAMAGED_SIGN_IN:
+                    raise
+                # It says "run onex login": this is that login.
+                store.clear(environment.name)
+                existing = None
         except ModelOnexError as exc:
             raise click.ClickException(_plain(exc)) from exc
         if existing is not None:
@@ -300,9 +313,15 @@ def settings_view(
     same function, so the two never differ.
     """
     store = _store()
+    default, environments = load_sign_in_environments()
+    current = store.chosen_environment() or default
+    if new_environment in environments and current not in environments:
+        # Nothing can be asked to sign out there; leave it so dev is reachable.
+        store.clear(current)
+        say(f"Signed out of {current} on this machine; it is not available.")
+        store.choose_environment(new_environment)
     environment = _current_environment(store)
     if new_environment is not None and new_environment != environment.name:
-        _, environments = load_sign_in_environments()
         if new_environment not in environments:
             raise click.ClickException(
                 f"{new_environment} is not available yet; onex can sign in to: "

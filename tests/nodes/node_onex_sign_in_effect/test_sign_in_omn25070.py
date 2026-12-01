@@ -27,7 +27,9 @@ from importlib.metadata import entry_points
 from pathlib import Path
 
 import click
+import httpx
 import pytest
+import yaml
 from click.testing import CliRunner, Result
 from omnibase_core.errors.model_onex_error import ModelOnexError
 from omnibase_infra.cli.cli_auth import auth_group
@@ -700,3 +702,80 @@ def test_onex_settings_keeps_the_five_operator_subcommands() -> None:
     result = _run(group, "get", "--help")
     assert result.exit_code == 0, result.output
     assert "Print one declared setting" in result.output
+
+
+# -- review of 2026-12-01: an outage is not a refusal, and login recovers ------
+
+
+@pytest.mark.parametrize(
+    ("where", "status"),
+    [
+        ("token", 429),
+        ("token", 500),
+        ("token", 503),
+        ("certs", 404),
+        ("certs", 429),
+        ("certs", 503),
+    ],
+)
+def test_a_server_outage_while_refreshing_keeps_the_stored_sign_in(
+    where: str,
+    status: int,
+    home: Path,
+    realm: FakeRealm,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    realm.expires_in = 1
+    _signed_in(monkeypatch, realm, home)
+    real = realm._handle
+
+    def outage(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith(f"/{where}"):
+            return httpx.Response(status, text="<html>unavailable</html>")
+        return real(request)
+
+    monkeypatch.setattr(realm, "_handle", outage)
+    with pytest.raises(click.ClickException) as said:
+        signed_in_session()
+    assert str(status) in said.value.message
+    assert _run(login_command, "--timeout", "1").exit_code == 1
+    assert _store(home).load("dev") is not None
+
+
+def test_control_a_refused_refresh_still_clears_the_stored_sign_in(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    realm.expires_in = 1
+    _signed_in(monkeypatch, realm, home)
+    realm.refresh_refused = True
+    with pytest.raises(click.ClickException):
+        signed_in_session()
+    assert _store(home).load("dev") is None
+
+
+@pytest.mark.parametrize("damage", ["tokens missing", "entry incomplete"])
+def test_login_signs_in_again_over_a_damaged_sign_in(
+    damage: str, home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _signed_in(monkeypatch, realm, home)
+    store = _store(home)
+    if damage == "tokens missing":
+        store.credentials_path.unlink()
+    else:
+        document = yaml.safe_load(store.config_path.read_text())
+        del document["sign_in"]["sessions"]["dev"]["issuer"]
+        store.config_path.write_text(yaml.safe_dump(document))
+    with pytest.raises(ModelOnexError):
+        store.load("dev")
+    _signed_in(monkeypatch, realm, home)
+    assert store.load("dev") is not None
+
+
+def test_settings_can_leave_an_environment_that_is_no_longer_available(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _store(home).choose_environment("prod")
+    assert _run(settings_command).exit_code == 1
+    result = _run(settings_command, "--environment", "dev")
+    assert result.exit_code == 0, result.output
+    assert _store(home).chosen_environment() == "dev"

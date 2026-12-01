@@ -5455,15 +5455,27 @@ class OnexTui(App[int]):
             self.tab_pending = None
 
     def signed_out(self) -> bool:
-        """Whether the last read found nobody signed in (unread is not signed out)."""
-        return self._status.signed_in is False
+        """Whether nobody is signed in; before a status read, the stored sign-in says."""
+        if self._status.signed_in is None:
+            return signed_in_account() is None
+        return not self._status.signed_in
 
     def refresh_status_soon(self) -> None:
         """Read the status again, for a screen that changed the sign-in."""
         self.run_worker(self._refresh_status(), exclusive=True, group="status")
 
     async def _sign_in_command(self, command: str) -> None:
-        """/login and /logout run `onex login` and `onex logout` (OMN-25070)."""
+        """/login and /logout run `onex login` and `onex logout` (OMN-25070).
+
+        As a task: a sign-in waits minutes for the browser, and meanwhile the app
+        takes keys and Esc or Ctrl+C cancels it.
+        """
+        if self._active_task is not None:
+            self._write(Text(_say("task_running"), style=_style("warning")))
+            return
+        self._start_task(self._run_sign_in(command))
+
+    async def _run_sign_in(self, command: str) -> None:
         self._finish_welcome()
         self._write(Text(_say("command_echo", command=command), style=_style("muted")))
         code = await self._runner.stream((command,), self._emit)
