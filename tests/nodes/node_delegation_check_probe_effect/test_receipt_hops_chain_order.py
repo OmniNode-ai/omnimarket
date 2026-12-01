@@ -13,14 +13,19 @@ from omnimarket.nodes.node_delegation_check_probe_effect.models.model_delegation
 )
 
 
-def _hop(tier: str, **over: str | None) -> ModelDelegationHop:
-    fields: dict[str, str | None] = {
-        "tier": tier,
-        "backend": f"{tier}-backend",
-        "model": f"{tier}-model",
-        "outcome": "reject",
-    }
-    return ModelDelegationHop(**{**fields, **over})  # type: ignore[arg-type]
+def _hop(
+    tier: str,
+    *,
+    backend: str | None = "default",
+    model: str | None = "default",
+    outcome: str | None = "reject",
+) -> ModelDelegationHop:
+    return ModelDelegationHop(
+        tier=tier,
+        backend=f"{tier}-backend" if backend == "default" else backend,
+        model=f"{tier}-model" if model == "default" else model,
+        outcome=outcome,
+    )
 
 
 def _obs(*hops: ModelDelegationHop) -> ModelDelegateObservation:
@@ -51,8 +56,9 @@ def test_a_receipt_with_no_hop_reads_red() -> None:
 
 
 def test_a_hop_missing_backend_model_or_outcome_reads_red() -> None:
-    for missing in ("backend", "model", "outcome"):
-        assert not grade_hop_chain_order(_obs(_hop("local", **{missing: None}))).ok
+    assert not grade_hop_chain_order(_obs(_hop("local", backend=None))).ok
+    assert not grade_hop_chain_order(_obs(_hop("local", model=None))).ok
+    assert not grade_hop_chain_order(_obs(_hop("local", outcome=None))).ok
 
 
 def test_a_tier_outside_the_chain_reads_red() -> None:
