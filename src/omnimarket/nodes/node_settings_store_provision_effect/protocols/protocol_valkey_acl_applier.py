@@ -16,11 +16,14 @@ class ValkeyUnavailableError(Exception):
 class ProtocolValkeyAclApplier(Protocol):
     """Read the keyspace, apply one ``ACL SETUSER`` row, and check that a login authenticates."""
 
-    async def keyspace_counts(self) -> Mapping[int, int]: ...
+    async def keyspace_counts(self) -> Mapping[int, int]:
+        """The key count of each database that holds keys, by database number."""
 
-    async def user_exists(self, login: str) -> bool: ...
+    async def user_exists(self, login: str) -> bool:
+        """The login has an access-list row."""
 
-    async def set_user(self, command: tuple[str, ...]) -> None: ...
+    async def set_user(self, command: tuple[str, ...]) -> None:
+        """Apply one ``ACL SETUSER`` command."""
 
     async def authenticates(self, login: str, password: str) -> bool:
         """A session on the store's database opens and answers PING: the password is right and the row lets it in."""
