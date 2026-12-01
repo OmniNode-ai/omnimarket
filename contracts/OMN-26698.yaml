@@ -1,0 +1,51 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-26698"
+title: "Lane work orchestrator: first slice (the red-check loop as ordinary nodes)"
+summary: >-
+  Evidence for OMN-26698 in omnimarket. This change lets a model-only change land a shared model file ahead of the open
+  pull requests that carry the same file byte for byte, so the orchestrator overlay model can open on its own. It finishes no
+  acceptance criterion of the epic.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn26698-first-slice"
+    statement: >-
+      The lane work orchestrator first slice is built as nine tasks and judged by replay, dev bus runs and a spike.
+    acceptance:
+      - id: "AC3"
+        statement: >-
+          AC3: spike 1 on four real red changes passes all six checks of the plan, including one workflow that went the whole loop to handed_off -- falsifier: the spike result section of the plan names six passes, each with its receipt, and one handed_off terminal on the terminal topic
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn26698-duplicate-guard-shared-model-file"
+    description: >-
+      Step 1 of the first slice cannot open while open peers add the same model file. A model-only change whose added file is
+      byte-identical in an open peer is set aside with the peer named; a differing model file, a change that also carries a node
+      file, and an identical non-model file still refuse. The test file is new on this pull request.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_pr_duplicate_guard_compute/test_pr_duplicate_guard_shared_model_file.py -q --no-cov -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26698-duplicate-guard-integration-proof"
+    description: >-
+      Run the shared-model-file guard tests on a lab host at the pushed head. This local completion proof carries no hosted AC bindings.
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: >-
+          env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}"
+          --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)"
+          --lane dod-integration-proof-26698-guard --kind test --timeout 600 --
+          uv run --frozen --no-editable pytest tests/nodes/node_pr_duplicate_guard_compute/test_pr_duplicate_guard_shared_model_file.py
+          -q -n 0 --no-cov --refuse-skips -o pythonpath=
+        cwd: "."
