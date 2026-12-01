@@ -6,6 +6,14 @@ summary: "Neither delegation contract's handler reads error_handling.retry_polic
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    "dod-omn19561-ac1-retry-policy-removed":
+      - label: "AC1"
+        criterion_hash: "4b206c12852c538cbcf9507b89a4cc1d2be4297f9d5514e0c20dea033d53891e"
+        proposed_by: "lane=dod-closeout-bind-2026-12-01T0141Z-c2"
+        accepted_by: "lane=dod-closeout-accept-2026-12-01T0141Z-c2"
+        accepted_at: "2026-12-01T02:09:53Z"
 requirements:
   - id: "req-delegation-retry-policy-honoured-or-removed"
     statement: "Every retry_policy the delegation orchestrator contracts declare is either honoured by a handler or removed. The criteria below are transcribed from the ticket body; each id is the label a binding item claims through binds_ac. The ticket's AC2 and AC3 run in omnibase_infra and cannot run in this repository's hosted check, and its AC4 merged here as #3077 before this pull request, so all three stay in the ticket and in the unbound local_done_gate items, not in this repo-owned acceptance list."
