@@ -45,6 +45,13 @@ output_model:
   description: "The step reply: workflow id, new state, receipt id and the next action."
 runtime_profiles:
   - main
+# The orchestrator reads its overlay from the settings store first and otherwise overlay.example.yaml beside it,
+# so no deployed overlay document need exist before this node merges (overlay.required false).
+overlay:
+  required: false
+  id: node_lane_work_orchestrator
+  example: overlay.example.yaml
+
 descriptor:
   node_archetype: orchestrator
   purity: effectful

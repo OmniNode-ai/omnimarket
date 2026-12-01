@@ -65,3 +65,15 @@ def test_check_rejects_an_env_prefixed_command() -> None:
     bad = "onex lab-work run --bus-lane dev --kind test -- env A=1 uv run pytest x"
     assert _inner_executable(bad) == "env"
     assert _inner_executable(bad) not in DEFAULT_ALLOWED_EXECUTABLES
+
+
+def test_every_lab_work_item_names_the_workspace_root() -> None:
+    """``uv run onex`` is not the sanctioned wrapper, which binds OMNIBASE_PATH.
+
+    Without ``--omnibase-path`` the lab bus lane declaration cannot be read and the
+    command exits before placing anything.
+    """
+    commands = _lab_work_commands(_document())
+    assert commands
+    for item_id, command in commands:
+        assert "--omnibase-path" in shlex.split(command), item_id

@@ -14,7 +14,6 @@
 name: node_lane_work_reducer
 node_type: reducer
 lifecycle: experimental
-runtime_profiles: [main]
 contract_version: {major: 1, minor: 0, patch: 0}
 node_version: {major: 1, minor: 0, patch: 0}
 
@@ -29,6 +28,7 @@ handler:
   module: omnimarket.nodes.node_lane_work_reducer.handlers.handler_lane_work_reducer
   class: HandlerLaneWorkReducer
   input_model: omnimarket.nodes.node_lane_work_reducer.models.model_lane_work_reduce_request.ModelLaneWorkReduceRequest
+  output_model: omnimarket.nodes.node_lane_work_reducer.models.model_lane_work_reduce_result.ModelLaneWorkReduceResult
 
 input_model:
   name: ModelLaneWorkReduceRequest
@@ -49,20 +49,35 @@ handler_routing:
         name: HandlerLaneWorkReducer
         module: omnimarket.nodes.node_lane_work_reducer.handlers.handler_lane_work_reducer
 
-runtime_dispatch:
-  external_trigger: "Called in-process by the lane work orchestrator's fold for every accepted input; it holds no subscription of its own."
-  callers:
-    - path: src/omnimarket/nodes/node_lane_work_orchestrator/orchestration/lane_work_orchestrator.py
-  on_demand:
-    # The reducer folds one lane work event into the lane state when the event arrives; the golden chain drives it end to end. It never runs on a timer.
-    command: uv run pytest tests/unit/nodes/node_lane_work_reducer/test_golden_chain.py -q
-    owner: OmniNode Platform Team
-
 descriptor:
   node_archetype: reducer
   purity: pure
+  runtime_profiles: []
   idempotent: true
   timeout_ms: 5000
+
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+
+metadata:
+  transport_type: local
+
+runtime_dispatch:
+  callers:
+    - path: src/omnimarket/nodes/node_lane_work_orchestrator/orchestration/lane_work_orchestrator.py
+  external_trigger: Direct Python invocation by the lane work orchestrator and a replay driver with one request; nothing on the bus starts it.
+  on_demand:
+    command: uv run onex node node_lane_work_reducer --input <request.json>
+    owner: OmniNode Platform Team
+
+# The reducer reads no file and no store: its configuration arrives as input from the lane work
+# orchestrator. overlay.example.yaml holds the bootstrap values, so no deployed document need exist for this node and
+# the overlay is optional for it to load (overlay.required false).
+overlay:
+  required: false
+  id: node_lane_work_reducer
+  example: overlay.example.yaml
 
 state_machine:
   version: {major: 1, minor: 0, patch: 0}

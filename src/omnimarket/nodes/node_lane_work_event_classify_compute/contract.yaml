@@ -65,6 +65,13 @@ runtime_dispatch:
   on_demand:
     command: uv run python -m omnimarket.nodes.node_lane_work_event_classify_compute < <request.json>
     owner: OmniNode Platform Team
+# The classifier reads the bound overlay when one is bound and otherwise overlay.example.yaml beside it,
+# so no deployed overlay document need exist before this node merges (overlay.required false).
+overlay:
+  required: false
+  id: node_lane_work_event_classify_compute
+  example: overlay.example.yaml
+
 descriptor:
   node_archetype: compute
   purity: impure  # reads the bound overlay file; writes nothing

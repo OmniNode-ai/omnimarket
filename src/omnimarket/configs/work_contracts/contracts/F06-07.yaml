@@ -22,7 +22,7 @@ acceptance:
     - '{answer}'
     environment:
       path: uv.lock
-      sha256: 6b9b00d906d86706035f8a89c5ab53d689be2dd6869844c8d3a8c588ffa63361
+      sha256: 363e57b81fbfa7db8f1a4316eabeecf1483985551a1779743914adc05efc6c59
     expected_exit: 0
     target: src/omnibase_core/models/security/model_backend_performance_profile.py
     patch:
