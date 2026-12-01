@@ -192,3 +192,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_settings_store_provision_effect -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
+- id: dod-omn24052-provision-protocol-codeql-clean
+  description: 'AC12: the provision node''s Valkey applier protocol holds no bare ellipsis method body, the idiom the code-scanning check named CodeQL flagged on omnimarket#7206; with a bare ellipsis body back in the file the check fails.'
+  source: manual
+  binds_ac:
+  - AC12
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_settings_store_provision_effect/test_protocol_codeql_clean_omn24052.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
