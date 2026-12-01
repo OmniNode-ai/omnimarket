@@ -81,3 +81,12 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/settings_store/test_settings_cli.py -q -p no:randomly -k event_loop"
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26774-level-with-dev-settings-suite"
+    description: >-
+      AC4: with the branch level with dev, the acl apply node tests and dev's settings command tests pass together, so the node and the command read the same store contract.
+    source: "manual"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/settings_store/test_settings_store_acl_apply.py tests/settings_store/test_settings_store_acl_apply_entry.py tests/settings_store/test_settings_cli.py -q -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
