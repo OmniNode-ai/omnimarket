@@ -6,6 +6,11 @@ is_seam_ticket: false
 interface_change: true
 interfaces_touched: [events, public_api]
 requirements:
+  - id: req-omn19998-smoke-pinned-core
+    statement: The Latest Core Smoke installs the omnibase-core this change pins and still fails when that core breaks a node.
+    acceptance:
+      - id: AC147
+        statement: 'AC147: the smoke reads the pinned dev merge tag from the uv git source and installs that spec, empty only when the pin is a published version; a pinned core missing a module a node imports fails the smoke and the same core with the module passes -- falsifier: uv run --frozen pytest tests/ci/test_latest_core_smoke.py -q --no-cov -n 0 -p no:randomly'
   - id: req-omn19998-floor-current-gate
     statement: The floor uses the newest verdict across the gate's configured wave spellings and names a failed check's recorded cause.
     acceptance:
@@ -321,6 +326,11 @@ requirements:
     acceptance:
       - id: AC146
         statement: 'AC146: with the scheduled search already in flight, Enter in the URL field starts no second discovery, and Enter with no search in flight still searches once -- falsifier: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_late_reads.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-alarm-unit-runtime-imports
+    statement: The lab alarm schedule install refuses an interpreter that cannot import what the verb loads at run time, and the alarm digest scores a send that returns no Slack timestamp as failed with a reason.
+    acceptance:
+      - id: AC147
+        statement: 'AC147: the lab alarm schedule install refuses an interpreter whose omnibase_core lacks omnibase_core.enums.enum_event_bus_type, and a digest send that reports delivered with no Slack timestamp is scored failed with its reason and keeps the day -- falsifier: uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_schedule.py tests/nodes/node_lab_alarm/test_lab_alarm_severity_routing.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: Recorded gate subject spellings and named causes run through the production ledger parser and contract handler.
@@ -360,6 +370,14 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
+  - id: dod-omn19998-smoke-pinned-core
+    description: The smoke job installs the spec read from the uv git source (tests/ci/latest_core_pin.py); a fake pinned core missing a module a node imports fails the smoke and passes once the module exists. This scoped proof does not assert the controller timer criteria.
+    source: manual
+    binds_ac: [AC147]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_latest_core_smoke.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn19998-floor-current-gate
     description: Replays the October 31 and November 2 subject mismatch through parse_ledger_text and HandlerFactoryFloor.handle. Positive pass and fail controls cover each spelling and configurable aliases. This scoped proof does not assert controller timer criteria or that the alignment gate passes.
     source: manual
@@ -1112,6 +1130,15 @@ dod_evidence:
         check_value: uv run --frozen pytest tests/nodes/node_host_installer_serve_units/test_host_serve_units.py -q --no-cov -n 0 -p no:randomly
         cwd: .
 
+  - id: dod-omn19998-serve-launchd-path
+    description: The declared serve installer renders and installs a launchd property list for the serve of a macOS host (platform launchd), restarts a running serve that started before its clone's HEAD commit with kickstart, holds that restart while the serve has a lab work unit running, and runs no systemd command. At the base the request has no platform field and every launchd test fails; with the change they pass.
+    source: manual
+    binds_ac: [AC136]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_host_installer_serve_units/test_host_serve_units_launchd.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+
   - id: dod-omn19998-hmac-key-store
     description: The branch deploy command signs with a key held only in a fake store (the environment lacks it), asks no store when the environment holds the key, refuses when neither holds it, and the node entry injects the store reader. At the base the new tests fail (the handler takes no store); with the change they pass.
     source: manual
@@ -1226,4 +1253,20 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_late_reads.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-alarm-unit-runtime-imports
+    description: The lab alarm schedule install probes the unit interpreter for the modules the verb imports at run time (including omnibase_core.enums.enum_event_bus_type) and refuses a host that lacks one; a digest send delivered without a Slack timestamp is scored failed with a reason and the day is kept. Both new tests fail on the base.
+    source: manual
+    binds_ac: [AC147]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_schedule.py tests/nodes/node_lab_alarm/test_lab_alarm_severity_routing.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-code-ref-pin-form
+    description: The node_branch_deploy_command_effect code_ref_pin form signs the deploy agent's code-ref pin command with the dev key. A set and a release envelope verify under the agent's HMAC rule and satisfy the pin model's rules; an unsigned, tampered, wrong-key or wrong-lane command is refused, and without the form the new tests fail. This scoped proof does not assert the live dev agent applying a pin.
+    source: manual
+    binds_ac: [AC143]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_branch_deploy_command_effect/test_code_ref_pin_form_omn19998.py -q --no-cov -n 0 -p no:randomly
         cwd: .

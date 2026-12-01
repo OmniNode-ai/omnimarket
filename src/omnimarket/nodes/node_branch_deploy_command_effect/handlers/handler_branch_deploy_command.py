@@ -175,6 +175,8 @@ class HandlerBranchDeployCommand:
         self, request: ModelBranchDeployCommandRequest
     ) -> dict[str, Any]:
         overlay = self._overlay
+        if request.form == "code_ref_pin":
+            return self._build_pin_envelope(request)
         envelope: dict[str, Any] = {
             "correlation_id": str(request.correlation_id),
             "requested_by": request.requested_by,
@@ -198,6 +200,28 @@ class HandlerBranchDeployCommand:
         if request.form == "pr" and request.mode == "deploy":
             envelope["open_pr"] = (
                 f"{request.repo}#{request.pr_number}@{request.git_ref}"
+            )
+        return envelope
+
+    @staticmethod
+    def _build_pin_envelope(
+        request: ModelBranchDeployCommandRequest,
+    ) -> dict[str, Any]:
+        """The deploy agent's code-ref pin command: it carries no scope, build source or rollback cells."""
+        envelope: dict[str, Any] = {
+            "command": "code_ref_pin",
+            "action": request.action,
+            "correlation_id": str(request.correlation_id),
+            "requested_by": request.requested_by,
+            "runtime_lane": request.runtime_lane,
+        }
+        if request.action == "set":
+            envelope.update(
+                branch=request.branch,
+                head=request.head,
+                pr=request.pr,
+                ticket=request.ticket,
+                ttl_minutes=request.ttl_minutes,
             )
         return envelope
 
