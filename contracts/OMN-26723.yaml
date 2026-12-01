@@ -124,3 +124,13 @@ dod_evidence:
           p = {x.gateway_check: x.max_age_seconds for x in o.probes if x.gateway_check};
           assert ten <= set(p) and all(v <= 7200 for v in p.values()), sorted(ten - set(p))"
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26723-two-hour-bound-unread"
+    description: >-
+      AC2: a scheduled-run reading older than two hours reads unread on the board, never a stale verdict, and a reading inside the
+      bound still reads its verdict. Run on its own so the two-hour bound is a separate receipt from the combined reading item.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_beta_board_effect/test_scheduled_run_reading.py -k older_than_two_hours -q --no-cov -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
