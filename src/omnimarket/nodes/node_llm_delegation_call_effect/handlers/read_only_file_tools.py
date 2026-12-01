@@ -16,8 +16,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import httpx
-
 DEFAULT_MAX_FILE_BYTES = 256 * 1024
 DEFAULT_MAX_ENTRIES = 200
 DEFAULT_MAX_CALLS = 8
@@ -159,8 +157,9 @@ def run_tool_loop(
     recorded: list[dict[str, Any]] = []
     try:
         response = post(sent)
-    except httpx.HTTPStatusError as exc:
-        if exc.response.status_code not in (400, 404, 422):
+    except Exception as exc:
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        if status not in (400, 404, 422):
             raise
         return post(payload), ()
     while True:
