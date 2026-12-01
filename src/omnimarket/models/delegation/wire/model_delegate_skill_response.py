@@ -247,6 +247,10 @@ class ModelDelegateSkillAttemptRecord(BaseModel):
     # OMN-20154: which provider the rung called and what it answered, so a
     # capacity storm is countable per provider from the durable row. None
     # when the rung made no provider call.
+    file_tool_calls: tuple[dict[str, Any], ...] = Field(
+        default=(),
+        description="OMN-19998: each read-only file tool call the model made on this rung, with its result or refusal.",
+    )
     provider_id: str | None = Field(
         default=None,
         description="Quota domain of the endpoint called (zai, openrouter, google-gemini, host:<host>).",

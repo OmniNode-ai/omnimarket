@@ -233,3 +233,13 @@ class TestReceipt:
         assert text is not None
         assert "read_file(README.md) ok" in text
         assert "read_file(/etc/passwd) refused" in text
+
+    def test_attempt_record_carries_the_calls(self) -> None:
+        from omnimarket.nodes.node_delegate_skill_orchestrator.handlers import (
+            handler_delegate_skill,
+        )
+
+        call = {"name": "read_file", "arguments": {"path": "README.md"}, "ok": True}
+        facts = handler_delegate_skill._provider_facts({"file_tool_calls": [call]})
+        assert facts["file_tool_calls"] == (call,)
+        assert handler_delegate_skill._provider_facts({})["file_tool_calls"] == ()
