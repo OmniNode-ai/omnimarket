@@ -42,6 +42,14 @@ dod_evidence:
         check_value: >-
           bash -c 'env PYTHONDONTWRITEBYTECODE=1 uv run --frozen python -c pass && I=$(command -v initdb || find .venv/lib -path "*pginstall/bin/initdb" | head -1) && test -n "$I" && export PATH="$(cd "$(dirname "$I")" && pwd):$PATH" && D=$(mktemp -d) && printf pw > "$D/pw" && initdb -D "$D/data" -U postgres --auth=password --pwfile="$D/pw" >/dev/null && pg_ctl -D "$D/data" -o "-p 55436 -k $D -c listen_addresses=localhost" -l "$D/log" start -w >/dev/null && INTEGRATION_POSTGRES_HOST=localhost INTEGRATION_POSTGRES_PORT=55436 INTEGRATION_POSTGRES_PASSWORD=pw POSTGRES_PASSWORD=pw env -u PYTHONPATH uv run --frozen pytest tests/nodes/node_gateway_workflow_terminal_effect/test_delegation_failure_crosses_bus_to_status_read_omn26122.py -q --no-cov -n 0 -p no:cacheprovider --refuse-skips; rc=$?; pg_ctl -D "$D/data" stop -m fast >/dev/null; rm -rf "$D"; exit $rc'
         cwd: .
+  - id: dod-omn26122-scratch-pg-item-refuses-skips
+    description: "The scratch-Postgres item above is held by a test hosted CI can run: it must be local-only, start its own initdb and pg_ctl database, run the failure-crosses-bus test file with --refuse-skips and stop the database; the test refuses a copy that drops the scope, the skip refusal, initdb or the command check type."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run --frozen pytest tests/unit/contracts/test_scratch_pg_item_omn26122.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn26122-liveness-class-passes-real-gate
     description: "Recorded C16 run 46064337534 (receipt status='failed'): the healthy liveness run was classed test and the real quality gate refused a well-formed answer to its prompt (0.85, TASK_MISMATCH missing @pytest.mark.unit). The probe now classes it document with a self-declared one-word answer; the test grades every check's healthy submission through the real gate and keeps the old pair as the known-bad control."
     source: manual
