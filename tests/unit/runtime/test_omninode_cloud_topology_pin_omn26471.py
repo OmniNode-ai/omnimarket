@@ -23,3 +23,9 @@ def test_omninode_cloud_resolves_with_writer_binding(profile: str) -> None:
     binding = database.bindings["tenant_identity_writer"]
     assert binding.dsn_env == "TENANT_IDENTITY_DATABASE_DSN"
     assert database.principals[binding.principal].login is True
+
+
+@pytest.mark.parametrize("profile", sorted(SUPPORTED_TOPOLOGY_PROFILES))
+def test_undeclared_database_is_absent_control(profile: str) -> None:
+    with pytest.raises(KeyError):
+        load_topology_profile(profile).databases["omninode_cloud_undeclared"]
