@@ -127,7 +127,8 @@ def run_dev_host_config(
         existing = (
             config_path.read_text(encoding="utf-8") if config_path.is_file() else ""
         )
-        text = render_dev_host_config(existing, _store_block(unit, environment), root)
+        block = _store_block(unit, environment)
+        text = render_dev_host_config(existing, block, root)
         binding = workspace_root_binding(root) + "\n"
     except (OSError, ValueError, yaml.YAMLError) as exc:
         return result(1, err=f"{request.unit}: {exc}\n")
@@ -135,7 +136,9 @@ def run_dev_host_config(
         return result(
             0,
             out=f"dry-run: would apply {config_path} and {binding_path}; nothing was written\n",
-            rendered=text + "---\n" + binding,
+            rendered=yaml.safe_dump({SECRET_STORE_BLOCK: block}, sort_keys=False)
+            + "---\n"
+            + binding,
         )
     done = apply([str(part) for part in unit["apply_argv"]], text)
     if done.returncode != 0:

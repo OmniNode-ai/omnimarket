@@ -111,6 +111,8 @@ def test_dry_run_renders_and_applies_nothing(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.stderr
     assert applier.calls == []
     assert "secret_store" in result.rendered
+    # the rest of config.yaml may hold a credential value, so the dry run shows the block and the binding only
+    assert "dev-user" not in result.rendered
     assert f"ONEX_WORKSPACE_CONFIG_ROOT={paths['root']}" in result.rendered
     assert (paths["home"] / ".onex" / "config.yaml").read_text() == EXISTING
 
