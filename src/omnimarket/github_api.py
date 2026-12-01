@@ -21,6 +21,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from omnimarket.config.service_endpoints import GITHUB_GRAPHQL_URL, GITHUB_REST_URL
 from omnimarket.handlers.github_pr_graphql import (
@@ -91,26 +92,42 @@ def download_release_asset(url: str, to: Path) -> None:
     Gateway failures get the attempts and delays declared in
     ``configs/release_asset_retry.v1.yaml``. The release host's edge replays a
     cold gateway failure for more than a minute, so the declared delays add up
-    to more than that window. Other failures are returned immediately.
+    to more than that window. An expired signed redirect gets one immediate
+    request at the original release URL with a fresh cache key. Other failures
+    are returned immediately.
 
     Raises:
         GitHubApiError: On a non-https URL, or any HTTP or network failure.
     """
-    if urllib.parse.urlsplit(url).scheme != "https":
+    origin = urllib.parse.urlsplit(url)
+    if origin.scheme != "https":
         raise GitHubApiError(f"refusing a non-https asset URL: {url}")
     to.parent.mkdir(parents=True, exist_ok=True)
     req = urllib.request.Request(url, method="GET")
-    attempts = _ASSET_RETRY_POLICY.attempts
-    for attempt in range(attempts):
+    refreshed = False
+    delays = iter(_ASSET_RETRY_POLICY.delays_seconds)
+    while True:
         try:
             with urllib.request.urlopen(req, timeout=_REQUEST_TIMEOUT) as resp:
                 to.write_bytes(resp.read())
             return
         except urllib.error.HTTPError as exc:
-            if exc.code not in _ASSET_RETRY_POLICY.statuses or attempt == attempts - 1:
+            if not refreshed and exc.code == 618 and exc.reason == "jwt:expired":
+                exc.close()
+                refresh = f"onex_asset_refresh={uuid4().hex}"
+                query = f"{origin.query}&{refresh}" if origin.query else refresh
+                req = urllib.request.Request(
+                    origin._replace(query=query).geturl(), method="GET"
+                )
+                refreshed = True
+                continue
+            delay = (
+                next(delays, None) if exc.code in _ASSET_RETRY_POLICY.statuses else None
+            )
+            if delay is None:
                 raise GitHubApiError(str(exc), status_code=exc.code) from exc
             exc.close()
-            time.sleep(_ASSET_RETRY_POLICY.delays_seconds[attempt])
+            time.sleep(delay)
         except (urllib.error.URLError, OSError) as exc:
             raise GitHubApiError(str(exc)) from exc
 

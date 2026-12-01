@@ -176,3 +176,14 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_build_delegation_checks/test_bus_lane_config_root.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26678-expired-release-redirect-recovery
+  description: >-
+    An HTTP 618 jwt:expired response triggers one fresh request to the original public release URL.
+    The recovery test checks that the request preserves the existing query, bypasses the stale cache key,
+    and writes the successful response without a gateway retry delay. The persistent-expiry test checks
+    that the downloader reports the final HTTP error and preserves the destination.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_github_release_asset_retry.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
