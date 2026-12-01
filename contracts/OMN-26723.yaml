@@ -11,6 +11,19 @@ summary: >-
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn26723-board-reads-the-bus:
+      - label: "AC1"
+        criterion_hash: "485d1d3aef58f3887c817000492729a9e1ba3466237117e78570a1663bdc859e"
+        proposed_by: "lane=dod-closeout-bind-2026-12-01T1945Z-c0"
+        accepted_by: "lane=dod-closeout-accept-2026-12-01T1945Z-c0"
+        accepted_at: "2026-12-01T20:18:46Z"
+      - label: "AC2"
+        criterion_hash: "5317cb683b1df5e6161ac7624e96d72dda9c4841be1a21210a558f01841f5302"
+        proposed_by: "lane=dod-closeout-bind-2026-12-01T1945Z-c0"
+        accepted_by: "lane=dod-closeout-accept-2026-12-01T1945Z-c0"
+        accepted_at: "2026-12-01T20:18:46Z"
 requirements:
   - id: "req-omn26723-board-reads-scheduled-runs"
     statement: >-
