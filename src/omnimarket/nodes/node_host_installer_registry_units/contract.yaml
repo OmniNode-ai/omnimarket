@@ -728,7 +728,7 @@ units:
   # ~/.onex/config.yaml, and every tenant command reads config/lab/ci_bus_lanes.yaml under $ONEX_WORKSPACE_CONFIG_ROOT. A
   # dev_host_config unit runs no job: an install renders the whole config document (existing blocks kept, the `secret_store` block
   # of the overlay_node's overlay added; a non-dev environment or a credential value is refused), pipes it to apply_argv, and writes
-  # the workspace root, which is this unit's own environment entry (an environment variable, never a config.yaml key), to
+  # the unit's environment entries (the workspace config root first: an environment variable, never a config.yaml key) to
   # ~/.onex/workspace.env. `--status` is the doctor: it fails while either is absent. Dev hosts only; never a prod or cloud host.
   dev-host-config:
     platform: any
@@ -741,6 +741,8 @@ units:
     environment:
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+      # The tenant commands also read the workspace root, to find the lane declaration they dial the bus from (OMN-26464).
+      OMNIBASE_PATH: "{registry_root}"
     state_directory: .onex_state/dev-host-config
   # OMN-26553: the lab alarm's two condition schedules, declared in the lab alarm overlay (condition_schedules) and rendered by the
   # node's own `schedule install --condition <verb>`, ran nowhere: no installer installed them. A node_schedule unit hands the

@@ -61,14 +61,24 @@ def _store_block(unit: dict[str, Any], environment: dict[str, str]) -> dict[str,
     return dict(block)
 
 
-def _is_bound(binding_path: Path, root: Path) -> bool:
+def _binding_lines(root: Path, environment: dict[str, str]) -> list[str]:
+    """The environment binding: the workspace root line, then the unit's other declared entries in declaration order."""
+    return [
+        workspace_root_binding(root),
+        *(
+            f"{name}={value}"
+            for name, value in environment.items()
+            if name != WORKSPACE_ROOT_ENV
+        ),
+    ]
+
+
+def _missing_bindings(binding_path: Path, wanted: list[str]) -> list[str]:
     try:
-        return (
-            binding_path.read_text(encoding="utf-8")
-            == workspace_root_binding(root) + "\n"
-        )
-    except (OSError, ValueError):
-        return False
+        present = set(binding_path.read_text(encoding="utf-8").splitlines())
+    except OSError:
+        present = set()
+    return [line.partition("=")[0] for line in wanted if line not in present]
 
 
 def run_dev_host_config(
@@ -106,8 +116,15 @@ def run_dev_host_config(
         except (OSError, yaml.YAMLError) as exc:
             return result(1, err=f"{config_path} is unreadable: {exc}\n")
         findings = doctor_dev_host_config(config, root)
-        if root is not None and not _is_bound(binding_path, root):
-            findings.append(f"{binding_path} does not bind {WORKSPACE_ROOT_ENV}")
+        if root is not None:
+            try:
+                wanted = _binding_lines(root, environment)
+            except ValueError:
+                wanted = []
+            findings.extend(
+                f"{binding_path} does not bind {name}"
+                for name in _missing_bindings(binding_path, wanted)
+            )
         if findings:
             return result(1, err="".join(f"{line}\n" for line in findings))
         return result(
@@ -129,7 +146,7 @@ def run_dev_host_config(
         )
         block = _store_block(unit, environment)
         text = render_dev_host_config(existing, block, root)
-        binding = workspace_root_binding(root) + "\n"
+        binding = "\n".join(_binding_lines(root, environment)) + "\n"
     except (OSError, ValueError, yaml.YAMLError) as exc:
         return result(1, err=f"{request.unit}: {exc}\n")
     if request.mode == "dry-run":

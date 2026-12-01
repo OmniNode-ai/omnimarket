@@ -129,7 +129,12 @@ def test_install_pipes_the_whole_document_to_bootstrap_apply(tmp_path: Path) -> 
     assert document["secret_store"]["environment"] == "dev"
     assert "ONEX_WORKSPACE_CONFIG_ROOT" not in text
     binding = paths["home"] / ".onex" / "workspace.env"
-    assert binding.read_text() == f"ONEX_WORKSPACE_CONFIG_ROOT={paths['root']}\n"
+    # the tenant commands also need the overlay roots and the workspace root the unit's environment declares
+    assert binding.read_text().splitlines() == [
+        f"ONEX_WORKSPACE_CONFIG_ROOT={paths['root']}",
+        f"ONEX_SKILL_OVERLAY_ROOTS={paths['skill_roots']}",
+        f"OMNIBASE_PATH={paths['home'] / 'omni'}",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -176,8 +181,18 @@ def test_status_fails_before_the_install_and_passes_after(tmp_path: Path) -> Non
         yaml.safe_dump({**yaml.safe_load(EXISTING), "secret_store": STORE}),
         encoding="utf-8",
     )
-    (paths["home"] / ".onex" / "workspace.env").write_text(
+    binding = paths["home"] / ".onex" / "workspace.env"
+    binding.write_text(
         f"ONEX_WORKSPACE_CONFIG_ROOT={paths['root']}\n", encoding="utf-8"
+    )
+    partial = handler.handle(_request(paths, mode="status"))
+    assert partial.exit_code == 1
+    assert "OMNIBASE_PATH" in partial.stderr
+    binding.write_text(
+        f"ONEX_WORKSPACE_CONFIG_ROOT={paths['root']}\n"
+        f"OMNIBASE_PATH={paths['home'] / 'omni'}\n"
+        f"ONEX_SKILL_OVERLAY_ROOTS={paths['skill_roots']}\n",
+        encoding="utf-8",
     )
     after = handler.handle(_request(paths, mode="status"))
     assert after.exit_code == 0, after.stderr
