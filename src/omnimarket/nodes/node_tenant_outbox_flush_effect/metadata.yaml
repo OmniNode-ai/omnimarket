@@ -17,8 +17,8 @@ capabilities:
   requires_docker: false
   side_effect_class: write
 dependencies:
-- aiokafka
 - asyncpg>=0.30.0
+- omnibase-infra>=0.38.3,<0.39.0
 - pydantic>=2.0
 - pyyaml>=6.0
 authors:
