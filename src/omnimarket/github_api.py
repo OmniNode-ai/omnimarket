@@ -21,7 +21,6 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 from omnimarket.config.service_endpoints import GITHUB_GRAPHQL_URL, GITHUB_REST_URL
 from omnimarket.handlers.github_pr_graphql import (
@@ -99,8 +98,7 @@ def download_release_asset(url: str, to: Path) -> None:
     Raises:
         GitHubApiError: On a non-https URL, or any HTTP or network failure.
     """
-    origin = urllib.parse.urlsplit(url)
-    if origin.scheme != "https":
+    if urllib.parse.urlsplit(url).scheme != "https":
         raise GitHubApiError(f"refusing a non-https asset URL: {url}")
     to.parent.mkdir(parents=True, exist_ok=True)
     req = urllib.request.Request(url, method="GET")
@@ -114,10 +112,8 @@ def download_release_asset(url: str, to: Path) -> None:
         except urllib.error.HTTPError as exc:
             if not refreshed and exc.code == 618 and exc.reason == "jwt:expired":
                 exc.close()
-                refresh = f"onex_asset_refresh={uuid4().hex}"
-                query = f"{origin.query}&{refresh}" if origin.query else refresh
                 req = urllib.request.Request(
-                    origin._replace(query=query).geturl(), method="GET"
+                    retry_policy.with_fresh_cache_key(url), method="GET"
                 )
                 refreshed = True
                 continue
@@ -247,24 +243,7 @@ def rest_no_content(
     Raises:
         GitHubApiError: On HTTP or network failures.
     """
-    data = json.dumps(body).encode("utf-8") if body is not None else None
-    headers = _base_headers(token)
-    if data is not None:
-        headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(
-        f"{_GITHUB_REST}{path}",
-        data=data,
-        headers=headers,
-        method=method,
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=_REQUEST_TIMEOUT):
-            return
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace").strip()
-        raise GitHubApiError(detail or str(exc), status_code=exc.code) from exc
-    except (urllib.error.URLError, OSError) as exc:
-        raise GitHubApiError(str(exc)) from exc
+    _rest_raw(method, path, token=token, body=body)
 
 
 def graphql(
