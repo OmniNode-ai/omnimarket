@@ -1138,4 +1138,11 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/test_omn19998_read_only_file_tools.py -q --no-cov -n 0 -p no:randomly
+  - id: dod-omn19998-hook-parse-probe-short-tmp-root
+    description: The hook parse probe tests run under a short temp root, so the probe's 160-character reason cap no longer cuts the marketplace path an expected line names on a runner whose pytest base temp is long. At the base the directory fails six tests under a 115-character base temp; with the change all 19 pass.
+    source: manual
+    binds_ac: [AC141]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_hook_parse_probe_compute -q --no-cov -n 0 -p no:randomly
         cwd: .
