@@ -80,3 +80,17 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/test_omn16375_pyasn1_floor.py -q -p no:cacheprovider"
+  - id: "dod-omn26781-pin-pair-recorded"
+    description: "The sibling pin pair table records the infra build and the core tag this change locks, and the infra lock test names that build"
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_sibling_core_pin_pair_omn17427.py tests/ci/test_infra_pin_aa87c2dd6abe_work_contracts_omn23865.py -q -p no:cacheprovider"
+  - id: "dod-omn26781-database-transport-declared"
+    description: "The node contract declares the database transport its registry reader uses, so the Compliance Sweep reports no new undeclared transport"
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_mcp_server_effect/test_contract_wiring.py -q -k database_transport -p no:cacheprovider"
