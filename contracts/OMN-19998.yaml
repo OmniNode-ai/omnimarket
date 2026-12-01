@@ -370,6 +370,11 @@ requirements:
     acceptance:
       - id: AC151
         statement: 'AC151: a lab host row with lane_env ONEX_LAB_BROKER_SSH_TARGET validates through the row and the table model, a row without it reads an empty mapping, and a name that is not an upper-case environment variable name is refused -- falsifier: uv run --frozen pytest tests/unit/lab_work/test_lab_host_row_lane_env.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-stall-alert-attaches
+    statement: A lane that holds no SLACK_CHANNEL_ID still attaches the consumer-flow stall alert consumer, so the runtime does not read projection_attachment DEGRADED for it.
+    acceptance:
+      - id: AC152
+        statement: 'AC152: the stall alert contract does not declare its channel secret required, and with no channel a confirmed stall is recorded undelivered naming SLACK_CHANNEL_ID instead of the consumer being gated off -- falsifier: uv run --frozen pytest tests/test_omn19998_stall_alert_attaches_without_channel.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -410,6 +415,9 @@ evidence_requirements:
   - kind: tests
     description: The lab host row model accepts lane_env, defaults it to empty and refuses a name that is not an environment variable name.
     command: uv run --frozen pytest tests/unit/lab_work/test_lab_host_row_lane_env.py -q --no-cov -n 0 -p no:randomly
+  - kind: tests
+    description: The stall alert contract's channel secret is not required, and the handler records a missing channel as undelivered by name.
+    command: uv run --frozen pytest tests/test_omn19998_stall_alert_attaches_without_channel.py -q --no-cov -n 0 -p no:randomly
 emergency_bypass:
   enabled: false
   justification: ''
@@ -1389,4 +1397,12 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/lab_work/test_lab_host_row_lane_env.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-stall-alert-attaches-without-channel
+    description: The stall alert contract no longer gates attachment on SLACK_CHANNEL_ID, the secret the omni-201 integration runtime container lacks; with no channel the handler records the confirmed stall undelivered naming that secret. At the base the gate test fails (the secret is declared required); the handler test is the positive control. This scoped proof does not assert the controller timer criteria or the live health reading, which needs a stability build.
+    source: manual
+    binds_ac: [AC152]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_omn19998_stall_alert_attaches_without_channel.py -q --no-cov -n 0 -p no:randomly
         cwd: .
