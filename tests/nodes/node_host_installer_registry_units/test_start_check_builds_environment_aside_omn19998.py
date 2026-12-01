@@ -18,6 +18,9 @@ import pytest
 from omnimarket.nodes.node_host_installer_registry_units.handlers.handler_registry_units import (
     HandlerRegistryUnits,
 )
+from omnimarket.nodes.node_host_installer_registry_units.models.model_registry_units import (
+    ModelRegistryUnitsResult,
+)
 from tests.nodes.node_host_installer_registry_units.test_registry_units import (
     BREW_PYTHON,
     _run,
@@ -98,7 +101,9 @@ class Venvs:
         return [c for c in self.calls if "/usr/bin/uv" in c]
 
 
-def install(tmp_path: Path, run: Venvs, revision: str, branch: Path):  # type: ignore[no-untyped-def]
+def install(
+    tmp_path: Path, run: Venvs, revision: str, branch: Path
+) -> ModelRegistryUnitsResult:
     return HandlerRegistryUnits(run).handle(
         request(
             tmp_path,
