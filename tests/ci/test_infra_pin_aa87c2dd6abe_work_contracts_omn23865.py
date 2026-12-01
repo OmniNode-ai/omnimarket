@@ -14,10 +14,11 @@ lock still names the old build.
 
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
 
 import pytest
+
+from omnimarket.handlers.work_contracts.loader import pin_digest
 
 pytestmark = pytest.mark.unit
 
@@ -40,8 +41,8 @@ def test_the_lock_names_the_pinned_infra_build() -> None:
 
 
 def test_every_work_contract_records_the_hash_of_the_lock() -> None:
-    """Every work contract that pins the lock records the hash of the relocked uv.lock."""
-    digest = hashlib.sha256(LOCK_PATH.read_bytes()).hexdigest()
+    """Every work contract that pins the lock records the pin digest of the relocked uv.lock."""
+    digest = pin_digest(LOCK_PATH)
     expected = SHA256_PREFIX + digest
     contracts = sorted(REPO_ROOT.glob(CONTRACTS_GLOB))
     assert len(contracts) >= MIN_CONTRACT_FILES
