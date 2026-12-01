@@ -779,3 +779,55 @@ def test_settings_can_leave_an_environment_that_is_no_longer_available(
     result = _run(settings_command, "--environment", "dev")
     assert result.exit_code == 0, result.output
     assert _store(home).chosen_environment() == "dev"
+
+
+# -- second review of 2026-12-01 ------------------------------------------------
+
+
+def test_an_error_answer_with_a_wrong_state_is_not_shown_as_a_cancel(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _browser(monkeypatch, realm, error="planted-text", state="forged-state")
+    result = CliRunner().invoke(login_command, ["--timeout", "10"])
+    assert result.exit_code != 0
+    assert "planted-text" not in result.output
+    assert "the state value did not match" in result.output
+
+
+def _edited_entry(home: Path, **changes: str) -> StoreSignInSession:
+    store = _store(home)
+    document = yaml.safe_load(store.config_path.read_text())
+    document["sign_in"]["sessions"]["dev"].update(changes)
+    store.config_path.write_text(yaml.safe_dump(document))
+    return store
+
+
+@pytest.mark.parametrize("field", ["access_ref", "refresh_ref"])
+def test_an_entry_naming_another_secret_is_never_read(
+    field: str, home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _signed_in(monkeypatch, realm, home)
+    entry = yaml.safe_load(_store(home).config_path.read_text())
+    assert field in entry["sign_in"]["sessions"]["dev"]  # control: the real key
+    SignInTokenFile(onex_home=home / ".onex").save({"machine": "other-secret"})
+    store = _edited_entry(home, **{field: "machine"})
+    with pytest.raises(ModelOnexError):
+        store.load("dev")
+
+
+def test_logout_posts_the_token_only_to_the_realms_own_address(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _signed_in(monkeypatch, realm, home)
+    _edited_entry(home, revocation_endpoint="https://elsewhere.test/take")
+    hosts: list[str] = []
+    real = realm._handle
+
+    def seen(request: httpx.Request) -> httpx.Response:
+        hosts.append(request.url.host)
+        return real(request)
+
+    monkeypatch.setattr(realm, "_handle", seen)
+    assert _run(logout_command).exit_code == 0
+    assert "elsewhere.test" not in hosts
+    assert realm.calls.get("revoke") == 1

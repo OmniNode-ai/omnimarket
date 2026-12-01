@@ -258,17 +258,17 @@ class HandlerOnexSignIn:
         redirect_uri = f"http://127.0.0.1:{server.port}{_CALLBACK_PATH}"
 
         def complete(params: dict[str, str]) -> ModelSignInSession:
-            if "error" in params:
-                raise _fail(
-                    "the sign-in was cancelled in the browser "
-                    f"({params['error']}); nothing was stored.",
-                    EnumCoreErrorCode.AUTHENTICATION_ERROR,
-                )
             if not secrets.compare_digest(params.get("state", ""), state):
                 raise _fail(
                     "the browser returned a sign-in that this request did not start "
                     "(the state value did not match); it was refused and nothing "
                     "was stored.",
+                    EnumCoreErrorCode.AUTHENTICATION_ERROR,
+                )
+            if "error" in params:
+                raise _fail(
+                    "the sign-in was cancelled in the browser "
+                    f"({params['error']}); nothing was stored.",
                     EnumCoreErrorCode.AUTHENTICATION_ERROR,
                 )
             response = self._post(
@@ -445,9 +445,12 @@ class HandlerOnexSignIn:
 
     def revoke(self, session: ModelSignInSession) -> None:
         """Revoke the refresh token at the realm; raises when that is not confirmed."""
+        # The realm's own address, never the stored one: the entry is in a plain
+        # file, and the token must not go where an edited entry points.
+        endpoint = self._endpoint("revocation_endpoint")
         try:
             response = self._http.post(
-                session.revocation_endpoint,
+                endpoint,
                 data={
                     "token": session.refresh_token.get_secret_value(),
                     "token_type_hint": "refresh_token",

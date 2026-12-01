@@ -21,6 +21,11 @@ node's ``settings_view``, so the TUI never signs anyone in by itself. Failure mo
       starts beside it.
   S7  /dashboard opens before the first status read lands, or after it failed,
       for a person who is signed out.
+  S8  an operator `settings` command, or a login or settings typed with options,
+      runs from the customer app.
+  S9  a failed status read after a sign-out keeps showing the old account.
+  S10 Tab cannot pass the dashboard while signed out, or a click on it leaves
+      the tab bar on a tab that did not open.
   S5  /dashboard opens the dashboard while signed out instead of saying to run
       onex login first (OMN-26727 AC10, provided here).
 """
@@ -33,6 +38,7 @@ from collections.abc import Callable
 import pytest
 from omnibase_core.cli.cli_commands import cli
 from textual.pilot import Pilot
+from textual.widgets import Tabs
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
@@ -380,3 +386,92 @@ async def test_an_unread_status_asks_the_stored_sign_in_before_the_dashboard(
         opened = isinstance(app.screen, DashboardScreen)
         gate.set()
         assert opened is (account is not None)
+
+
+# -- S8 -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "typed",
+    [
+        "/settings set a b",
+        "/settings get a",
+        "/settings list",
+        "/settings seed",
+        "/settings bootstrap-file",
+        "/settings --environment dev",
+        "/login --no-browser",
+        "/logout --help",
+    ],
+)
+async def test_only_the_plain_sign_in_commands_run_in_the_app(typed: str) -> None:
+    runner = _Runner([])
+    app = _app(runner, _Account(_EMAIL))
+    async with app.run_test() as pilot:
+        await app.workers.wait_for_complete()
+        await app._run_prompt(typed)
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        ran = [c for c in runner.calls if c[0] in ("settings", "login", "logout")]
+        assert ran == []
+
+
+# -- S9 -----------------------------------------------------------------------
+
+
+async def test_a_failed_read_after_a_sign_out_shows_signed_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fail = False
+
+    async def load() -> ModelTuiStatus:
+        if fail:
+            raise RuntimeError("models list failed")
+        return ModelTuiStatus(signed_in=True, account=_EMAIL)
+
+    app = OnexTui(root=cli, runner=_Runner([]), load_status=load)
+    async with app.run_test() as pilot:
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert _EMAIL in _header(app)
+        fail = True
+        monkeypatch.setattr(cli_tui, "signed_in_account", lambda: None)
+        await app._refresh_status()
+        await pilot.pause()
+        assert app.signed_out()
+        assert _EMAIL not in _header(app)
+
+
+# -- S10 ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("start", "key", "lands"),
+    [("/delegation", "tab", "docker"), ("/docker", "shift+tab", "delegation")],
+)
+async def test_tab_passes_the_dashboard_while_signed_out(
+    start: str, key: str, lands: str
+) -> None:
+    app = _app(_Runner([]), _Account(None))
+    async with app.run_test() as pilot:
+        await app.workers.wait_for_complete()
+        await app._run_prompt(start)
+        await pilot.pause()
+        await pilot.press(key)
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert getattr(app.screen, "TAB", None) == lands
+
+
+async def test_a_blocked_click_on_the_dashboard_keeps_the_open_tab_selected() -> None:
+    app = _app(_Runner([]), _Account(None))
+    async with app.run_test() as pilot:
+        await app.workers.wait_for_complete()
+        await app._run_prompt("/delegation")
+        await pilot.pause()
+        bar = app.screen.query_one(Tabs)
+        bar.active = "tab-dashboard"
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert app.screen.query_one(Tabs).active == "tab-delegation"

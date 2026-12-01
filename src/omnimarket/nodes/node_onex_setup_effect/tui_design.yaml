@@ -122,6 +122,11 @@ replaced_commands:
   - [setup]
   # /dashboard is a tab: it starts, opens and stops the dashboard.
   - [dashboard]
+  # Only the plain shortcuts: the settings group also holds operator commands,
+  # and the app's own runs switch those on (OMN-25070).
+  - [settings]
+  - [login]
+  - [logout]
 
 # Marks used in the output pane.
 glyphs:

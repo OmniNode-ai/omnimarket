@@ -93,8 +93,13 @@ class StoreSignInSession:
         entry = self._sessions().get(environment)
         if not isinstance(entry, dict):
             return None
-        access = self._secrets.read(str(entry.get(_ACCESS_REF_KEY, "")))
-        refresh = self._secrets.read(str(entry.get(_REFRESH_REF_KEY, "")))
+        # Only this environment's own two entries are ever read, so an edited
+        # config.yaml cannot make the sign-in carry another stored secret.
+        access = refresh = None
+        if entry.get(_ACCESS_REF_KEY) == _access_ref(environment):
+            access = self._secrets.read(_access_ref(environment))
+        if entry.get(_REFRESH_REF_KEY) == _refresh_ref(environment):
+            refresh = self._secrets.read(_refresh_ref(environment))
         if not access or not refresh:
             raise ModelOnexError(
                 f"{self.config_path} names a sign-in for {environment} whose tokens "

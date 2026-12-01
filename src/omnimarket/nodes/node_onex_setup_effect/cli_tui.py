@@ -1025,7 +1025,11 @@ class _TabbedScreen(ModalScreen[_ResultT]):
         app = self.app
         # Tab Tab: the second steps on from the tab the first is opening.
         here = (app.tab_pending if isinstance(app, OnexTui) else None) or self.TAB
-        self._leave(order[(order.index(here) + step) % len(order)])
+        target = order[(order.index(here) + step) % len(order)]
+        if target == "dashboard" and isinstance(app, OnexTui) and app.signed_out():
+            # It would not open: step over it, so Tab still reaches the rest.
+            target = order[(order.index(here) + 2 * step) % len(order)]
+        self._leave(target)
 
     def on_tabs_tab_activated(self, event: Tabs.TabActivated) -> None:
         target = (event.tab.id or "").removeprefix("tab-")
@@ -1089,6 +1093,13 @@ class _TabbedScreen(ModalScreen[_ResultT]):
         self._note(_say("tab_loading", tab=label))
         app.tab_pending = target
         app.run_worker(app.switch_tab(target), exclusive=True, group="tabs")
+
+    def still_here(self, why: str) -> None:
+        """The tab asked for did not open: this one stays, says why, and the bar
+        names it again."""
+        self._note(why, "warning")
+        for bar in self.query(Tabs):
+            bar.active = f"tab-{self.TAB}"
 
     def _close(self) -> None:
         """Esc or Cancel closes the tab, except while its action is running."""
@@ -4676,6 +4687,10 @@ class OnexTui(App[int]):
                     "delegation": "unknown",
                     "hooks": {},
                     "problem": str(error) or type(error).__name__,
+                    # Read from disk by itself: the failed read says nothing of
+                    # it, and a sign-out just before must show.
+                    "account": (account := signed_in_account()),
+                    "signed_in": account is not None,
                 }
             )
         else:
@@ -5443,6 +5458,8 @@ class OnexTui(App[int]):
             )
             if self.tab_pending == name:
                 self.tab_pending = None
+            if isinstance(self.screen, _TabbedScreen):
+                self.screen.still_here(_say("dashboard_signed_out"))
             return
         screen = await self.tab_screen(name)
         if len(self.screen_stack) < 2:
