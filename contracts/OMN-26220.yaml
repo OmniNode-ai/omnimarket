@@ -70,3 +70,10 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_delegation_routing_reducer/test_omn26220_house_work_never_takes_byok_sentinel.py -q --no-cov
         cwd: .
+  - id: dod-omn26220-house-uuid-reaches-harness-handler
+    description: The producer states the house tenant to the harness handler as the house slug when the runtime stamps it by UUID, and leaves a customer tenant unchanged. The handler admits only the house slug, so a delegation stamped by UUID was refused there before any harness ran. The house-UUID test fails on the base commit.
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/delegation/test_harness_execute_producer_omn26220.py -q --no-cov
+        cwd: .
