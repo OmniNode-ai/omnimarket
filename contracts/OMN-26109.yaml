@@ -119,3 +119,13 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_plain_delete.py tests/nodes/node_host_retention_effect/test_host_retention_uv_walk.py -q -p no:randomly --no-cov
     cwd: .
+- id: dod-omn26109-dev-level-lab-run
+  description: 'the branch is level with dev at 424c0451c7 and the node tests, the installer registry unit tests and the contract tests pass on a lab host at the pushed head; the three CI shards that were red (2, 7 and 14 of 20) run the same files the planner assigns them.'
+  source: manual
+  binds_ac:
+  - AC1
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_class_budgets.py tests/nodes/node_host_retention_effect/test_host_retention_uv_walk.py tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_unit.py -q -p no:randomly --no-cov
+    cwd: .
