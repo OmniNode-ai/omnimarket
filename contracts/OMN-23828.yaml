@@ -37,6 +37,20 @@ emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
+context:
+  ac_binding_provenance:
+    dod-omn23828-ac1:
+      - label: AC1
+        criterion_hash: fdf8746804770aa8458a55b19382ad9a4b4e212fb93c319b86fcf7fc8c12de6b
+        proposed_by: lane=dod-closeout-bind-2026-12-01T1345Z-c1
+        accepted_by: lane=dod-closeout-accept-2026-12-01T1345Z-c1
+        accepted_at: '2026-12-01T14:14:34Z'
+    dod-omn23828-ac2:
+      - label: AC2
+        criterion_hash: 5f7bd9401c680b9ec74b57b46509bfa362ca41dba03f798f27676f76f5e520fa
+        proposed_by: lane=dod-closeout-bind-2026-12-01T1345Z-c1
+        accepted_by: lane=dod-closeout-accept-2026-12-01T1345Z-c1
+        accepted_at: '2026-12-01T14:14:34Z'
 dod_evidence:
   - id: dod-omn23828-ac1
     description: AC1 reads the checked-in TLC output of each design config (exit 0, no error found) and its own list of invariants.
