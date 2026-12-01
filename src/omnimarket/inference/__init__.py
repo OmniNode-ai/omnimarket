@@ -12,60 +12,7 @@ caller-supplied model keys without per-node registry duplication.
 """
 
 import importlib
-from typing import TYPE_CHECKING, Any
-
-if TYPE_CHECKING:
-    from omnimarket.inference.adapter_inference_bridge import (
-        AdapterInferenceBridge,
-        ModelInferenceAdapter,
-        ModelInferenceBridgeConfig,
-    )
-    from omnimarket.inference.bridge_config_loader import (
-        load_inference_bridge_config_from_env,
-    )
-    from omnimarket.inference.openrouter_models import (
-        EnumModelAvailability,
-        EnumOpenRouterTier,
-        ModelOpenRouterModelConfig,
-        get_openrouter_models,
-    )
-    from omnimarket.inference.protocol_config import (
-        ModelInferencePromptDirective,
-        ModelInferenceProtocolConfig,
-        ModelInferenceProtocolProfile,
-        ModelInferenceProtocolSelection,
-        apply_inference_protocol,
-        apply_inference_protocol_directives,
-        load_inference_protocol_config,
-    )
-    from omnimarket.inference.task_class_authority import (
-        EnumGatewayExposure,
-        ModelTaskClassAuthority,
-        ModelTaskClassAuthorityEntry,
-        load_task_class_authority,
-    )
-
-__all__: list[str] = [
-    "AdapterInferenceBridge",
-    "EnumGatewayExposure",
-    "EnumModelAvailability",
-    "EnumOpenRouterTier",
-    "ModelInferenceAdapter",
-    "ModelInferenceBridgeConfig",
-    "ModelInferencePromptDirective",
-    "ModelInferenceProtocolConfig",
-    "ModelInferenceProtocolProfile",
-    "ModelInferenceProtocolSelection",
-    "ModelOpenRouterModelConfig",
-    "ModelTaskClassAuthority",
-    "ModelTaskClassAuthorityEntry",
-    "apply_inference_protocol",
-    "apply_inference_protocol_directives",
-    "get_openrouter_models",
-    "load_inference_bridge_config_from_env",
-    "load_inference_protocol_config",
-    "load_task_class_authority",
-]
+from typing import Any
 
 _LAZY_EXPORTS: dict[str, str] = {
     "AdapterInferenceBridge": "omnimarket.inference.adapter_inference_bridge",
@@ -88,6 +35,9 @@ _LAZY_EXPORTS: dict[str, str] = {
     "load_inference_protocol_config": "omnimarket.inference.protocol_config",
     "load_task_class_authority": "omnimarket.inference.task_class_authority",
 }
+
+
+__all__: list[str] = sorted(_LAZY_EXPORTS)
 
 
 def __getattr__(name: str) -> Any:
