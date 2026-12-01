@@ -81,3 +81,15 @@ dod_evidence:
     check_value: |-
       env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane local-limits2-4910 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/routing/test_local_input_limits_overlay.py tests/unit/routing/test_measured_correct_ceiling_overlay.py -q --no-cov
     cwd: .
+context:
+  ac_binding_provenance:
+    dod-omn23885-ac2:
+    - label: AC2
+      criterion_hash: 3f3dab1fbb9d9aadf93d5c41c6b524c71a7dd90351a71c0826090063dbf3ded0
+      proposed_by: lane=dod-closeout-bind-2026-12-01T1745Z-c2
+      accepted_by: lane=dod-closeout-accept-2026-12-01T1745Z-c2
+    dod-omn23885-ac3:
+    - label: AC3
+      criterion_hash: f60df73cf17ec6a22fbef8ad47167020859017b5362458bc0fbf110d27a07d83
+      proposed_by: lane=dod-closeout-bind-2026-12-01T1745Z-c2
+      accepted_by: lane=dod-closeout-accept-2026-12-01T1745Z-c2
