@@ -370,7 +370,7 @@ dashboard:
   title: Local dashboard
   status: [dashboard, status, --json]
   start: [dashboard, start, --json]
-  open: [dashboard, open, --json]
+  open: [dashboard, open-local, --json]
   stop: [dashboard, stop, --json]
   running: "Running (process {pid}). Press Enter, use the Open button, or run onex dashboard open to open it."
   not_running: "Not running. {fix}"
