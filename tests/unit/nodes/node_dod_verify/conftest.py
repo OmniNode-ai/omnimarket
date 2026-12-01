@@ -66,6 +66,9 @@ class EmptyLocalSource(DodEvidenceLocalSource):
     def unreadable_product_repos(self) -> list[str]:
         return []
 
+    def skips_unlisted_tree(self, repo: str, ticket_id: str, detail: str) -> bool:
+        return False
+
     def repo_contract_at(
         self, repo: str, sha: str, ticket_id: str
     ) -> ModelRepoContractRead | None:
