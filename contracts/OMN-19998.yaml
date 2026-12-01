@@ -1150,3 +1150,11 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/test_host_reconcile_venv_floor_effect.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn19998-closer-space-list-selector
+    description: The dod-closeout-sweep closer rules admit a test selector that is a single-space list of pytest node ids (a contract that binds two test modules) and still refuse -k, a semicolon, &&, a substitution and a pipe. At the base the three admitted cases fail (refused as test-selector-not-a-test-id); with the change all pass.
+    source: manual
+    binds_ac: [AC141]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_dod_closeout_sweep_compute/test_space_list_selector_dod_closeout_sweep_compute.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
