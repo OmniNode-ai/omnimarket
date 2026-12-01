@@ -36,7 +36,7 @@ dod_evidence:
   - id: dod-omn26122-bus-failure-on-scratch-pg
     description: "The orchestrator's refused-request terminal and the engine's publisher_malformed refusal cross the in-memory bus, are applied by the real terminal writer and read back by the real status reader as the same run failed with its typed class and code. The command starts its own throwaway Postgres (initdb and pg_ctl from PATH, else the pixeltable-pgserver wheel in the project environment) and refuses a skip, so the four database tests run on any host and a run with no database reads as failed, not passed."
     source: manual
-    execution_scope: hosted_and_local
+    execution_scope: local_done_gate
     checks:
       - check_type: command
         check_value: >-
