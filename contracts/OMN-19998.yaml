@@ -306,6 +306,11 @@ requirements:
     acceptance:
       - id: AC143
         statement: 'AC143: a refused unmarked reply on a listed lane tenant on its one rung re-routes to the next tier instead of ending the receipt; the same tenant unlisted and a customer own-key route end on their own route -- falsifier: uv run --frozen pytest tests/unit/delegation/test_omn19998_ambiguous_unmarked_escalates.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-stall-alert-attaches
+    statement: A lane that holds no SLACK_CHANNEL_ID still attaches the consumer-flow stall alert consumer, so the runtime does not read projection_attachment DEGRADED for it.
+    acceptance:
+      - id: AC144
+        statement: 'AC144: the stall alert contract does not declare its channel secret required, and with no channel a confirmed stall is recorded undelivered naming SLACK_CHANNEL_ID instead of the consumer being gated off -- falsifier: uv run --frozen pytest tests/test_omn19998_stall_alert_attaches_without_channel.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: Recorded gate subject spellings and named causes run through the production ledger parser and contract handler.
@@ -334,6 +339,9 @@ evidence_requirements:
   - kind: tests
     description: The recorded unmarked reply runs through the bus orchestrator, the quality gate and the escalation decision for a listed lane tenant, an unlisted one and a customer's own-key route.
     command: uv run --frozen pytest tests/unit/delegation/test_omn19998_ambiguous_unmarked_escalates.py -q --no-cov -n 0 -p no:randomly
+  - kind: tests
+    description: The stall alert contract's channel secret is not required, and the handler records a missing channel as undelivered by name.
+    command: uv run --frozen pytest tests/test_omn19998_stall_alert_attaches_without_channel.py -q --no-cov -n 0 -p no:randomly
 emergency_bypass:
   enabled: false
   justification: ''
@@ -1165,4 +1173,12 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/delegation/test_omn19998_ambiguous_unmarked_escalates.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-stall-alert-attaches-without-channel
+    description: The stall alert contract no longer gates attachment on SLACK_CHANNEL_ID, the secret the omni-201 integration runtime container lacks; with no channel the handler records the confirmed stall undelivered naming that secret. At the base the gate test fails (the secret is declared required); the handler test is the positive control. This scoped proof does not assert the controller timer criteria or the live health reading, which needs a stability build.
+    source: manual
+    binds_ac: [AC144]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_omn19998_stall_alert_attaches_without_channel.py -q --no-cov -n 0 -p no:randomly
         cwd: .
