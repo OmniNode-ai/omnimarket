@@ -6,6 +6,13 @@ is_seam_ticket: true
 interface_change: true
 interfaces_touched:
 - topics
+context:
+  ac_binding_provenance:
+    dod-omn23909-ac2-accepted-20261201t2145z:
+      - label: AC2
+        criterion_hash: 2a0be114e74ccc2098bb8f7b6baed186cf8b8c636964ae90bbfd9cc89ebd12fd
+        proposed_by: lane=dod-closeout-bind-2026-12-01T2145Z-c1
+        accepted_by: lane=dod-closeout-accept-2026-12-01T2145Z-c1
 requirements:
 - id: req-omn23909-ac1
   statement: The Mac login holds rows on the four floor emission topics, additions only.
@@ -38,7 +45,7 @@ dod_evidence:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_floor_emissions_publish_effect/test_mac_rows_seam_omn23909.py -q -n 0 -p no:randomly --no-cov
+    check_value: uv run pytest tests/nodes/node_floor_emissions_publish_effect/test_mac_rows_seam_omn23909.py -q -n 0 -p no:randomly --no-cov
     cwd: .
 - id: dod-omn23909-ac2
   description: AC2 is the focused sink tests named in its check; on the base commit the refusal line tests fail because the sink writes nothing.
@@ -47,7 +54,7 @@ dod_evidence:
   - AC2
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_floor_emissions_publish_effect/test_emission_mirror_omn23877.py -q -n 0 -p no:randomly --no-cov -k "refused_copy or names_the_topic or working_mirror_writes_no_line"
+    check_value: uv run pytest tests/nodes/node_floor_emissions_publish_effect/test_emission_mirror_omn23877.py -q -n 0 -p no:randomly --no-cov -k "refused_copy or names_the_topic or working_mirror_writes_no_line"
     cwd: .
 - id: dod-omn23909-ac3
   description: AC3 hosted part is the golden chain on the in-memory bus (every phase topic gets the event, so a Mac unit's chain reaches the topics the rows grant); the reading on the dev broker after the rows are applied is a ticket comment.
@@ -56,7 +63,7 @@ dod_evidence:
   - AC3
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_floor_emissions_publish_effect/test_mac_rows_seam_omn23909.py -q -n 0 -p no:randomly --no-cov -k "golden_chain"
+    check_value: uv run pytest tests/nodes/node_floor_emissions_publish_effect/test_mac_rows_seam_omn23909.py -q -n 0 -p no:randomly --no-cov -k "golden_chain"
     cwd: .
 - id: dod-omn23909-integration-proof-mac-chains
   description: 'AC3 on the running floor: the served board is read and at least one join must hold a real golden chain; before the Mac rows are applied no join does. The dev broker read (host, revision, node names read) is a ticket comment. Hosted CI cannot reach the served board, so only the local Done gate runs this check.'
@@ -66,3 +73,12 @@ dod_evidence:
   - check_type: command
     check_value: curl -sf -m 20 "${FLOOR_SIMPLE_URL:?set FLOOR_SIMPLE_URL to the served floor-simple.json}" | python3 -c "import json,sys; d=json.load(sys.stdin); assert any(j.get('real_golden_age_s') is not None for p in d['pieces'] for j in p['joins']), 'no join holds a real golden chain'"
     cwd: .
+- id: dod-omn23909-ac2-accepted-20261201t2145z
+  description: 'AC2 accepted binding: a refused chain copy writes one line per distinct refusal to the process error output naming the topic and the exception type, the journal write stands, and a working mirror writes no line. The two refusal tests fail with the merged fix (d1adee2bb0) reverted.'
+  source: manual
+  checks:
+    - check_type: test_passes
+      check_value: 'uv run pytest tests/nodes/node_floor_emissions_publish_effect/test_emission_mirror_omn23877.py::test_error_chain_a_refused_copy_writes_one_line_naming_the_error_once tests/nodes/node_floor_emissions_publish_effect/test_emission_mirror_omn23877.py::test_error_chain_the_bus_mirror_names_the_topic_it_was_refused_on tests/nodes/node_floor_emissions_publish_effect/test_emission_mirror_omn23877.py::test_control_a_working_mirror_writes_no_line -q --no-cov'
+      cwd: '.'
+  binds_ac:
+    - AC2
