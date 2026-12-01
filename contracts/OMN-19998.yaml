@@ -306,6 +306,11 @@ requirements:
     acceptance:
       - id: AC143
         statement: 'AC143: a refused unmarked reply on a listed lane tenant on its one rung re-routes to the next tier instead of ending the receipt; the same tenant unlisted and a customer own-key route end on their own route -- falsifier: uv run --frozen pytest tests/unit/delegation/test_omn19998_ambiguous_unmarked_escalates.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-host-retention-example-overlay-host-independent
+    statement: The host retention example overlay tests read each declared path as written, so a CI shard on a host whose runner roots are symlinks no longer fails them on an unchanged tree.
+    acceptance:
+      - id: AC144
+        statement: 'AC144: the host retention example overlay declarations validate inside the contract bounds on a host whose /data/scratch runner roots are symlinks, and the same read without the fixture still refuses them -- falsifier: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_example_overlay_host_independent_omn19998.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: Recorded gate subject spellings and named causes run through the production ledger parser and contract handler.
@@ -1165,4 +1170,12 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/delegation/test_omn19998_ambiguous_unmarked_escalates.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-retention-overlay-host-independent
+    description: The two example-overlay tests of test_host_retention_seams.py read each declared path as written. On h053 at dev head 321b37cab3 both failed with "runner host root '/data/scratch/runners/mq-1/work' is a symlink or sits under one" and the 28 refusals behind it; the new test simulates a symlinked scratch root, shows the disk read refuses the overlay (control), and shows the overlay validates with the fixture. At the base the second test fails (the fixture does not exist). This scoped proof does not assert the controller timer criteria or a live receipt.
+    source: manual
+    binds_ac: [AC144]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_example_overlay_host_independent_omn19998.py -q --no-cov -n 0 -p no:randomly
         cwd: .
