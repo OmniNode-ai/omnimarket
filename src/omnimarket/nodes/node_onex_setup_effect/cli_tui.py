@@ -4733,7 +4733,9 @@ class OnexTui(App[int]):
     def on_input_changed(self, event: Input.Changed) -> None:
         if event.input.id != "prompt":  # #key and #url bubble up from a tab
             return
-        palette = self.query_one("#palette", OptionList)
+        # The palette lives on the main screen; a tab or modal may be on top
+        # (self.query_one searches the active screen only: OMN-19998).
+        palette = self._main().query_one("#palette", OptionList)
         if not event.value.startswith("/"):
             palette.display = False
             self._layout()
