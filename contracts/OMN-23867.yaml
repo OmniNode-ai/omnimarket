@@ -28,6 +28,13 @@ emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
+context:
+  ac_binding_provenance:
+    dod-omn23867-ac1:
+    - label: AC1
+      criterion_hash: d7319b1e7f2c9d115fe6129cb2260ab9b0df5889a5d0c0d4aa7b922afbe0251e
+      proposed_by: lane=dod-closeout-bind-2026-12-01T1745Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-12-01T1745Z-c1
 dod_evidence:
 - id: dod-omn23867-ac1
   description: 'AC1 is the typed commands: a docker class prune, the entry commands, the typed refusals of an undeclared host or class, and no scheduler in the node.'
