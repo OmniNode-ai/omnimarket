@@ -8,7 +8,6 @@ interpreter, so a reverted lock reddens them where a stale venv would not.
 
 from __future__ import annotations
 
-import hashlib
 import pathlib
 import re
 import tomllib
@@ -16,6 +15,8 @@ from typing import Final
 
 import pytest
 import yaml
+
+from omnimarket.handlers.work_contracts.loader import pin_digest
 
 FLOOR: Final[tuple[int, ...]] = (0, 6, 5)
 ROOT: Final[pathlib.Path] = pathlib.Path(__file__).resolve().parents[1]
@@ -60,7 +61,7 @@ def test_pyproject_declares_the_floor() -> None:
 
 def test_every_contract_pin_equals_the_lock_that_carries_the_floor() -> None:
     """AC3: the work-contract environment pins follow this lock, floor included."""
-    digest = hashlib.sha256((ROOT / "uv.lock").read_bytes()).hexdigest()
+    digest = pin_digest(ROOT / "uv.lock")
     assert _version(_locked_pyasn1()) >= FLOOR, (
         "the pinned lock does not carry the floor"
     )
