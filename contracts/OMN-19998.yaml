@@ -316,6 +316,11 @@ requirements:
     acceptance:
       - id: AC145
         statement: 'AC145: an installed dist under a >= floor declared in the omnimarket pyproject yields an UNHEALTHY venv:omnimarket-floor surface naming the dist, its version and the floor; a dist at or above the floor, one not installed and a missing pyproject yield none -- falsifier: uv run --frozen pytest tests/test_host_reconcile_venv_floor_effect.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-tui-enter-in-flight-search
+    statement: Enter in the TUI key or URL field starts no second model search while the typing-scheduled search for the same provider and source is already in flight.
+    acceptance:
+      - id: AC146
+        statement: 'AC146: with the scheduled search already in flight, Enter in the URL field starts no second discovery, and Enter with no search in flight still searches once -- falsifier: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_late_reads.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: Recorded gate subject spellings and named causes run through the production ledger parser and contract handler.
@@ -1213,4 +1218,12 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/delegation/test_omn19998_ambiguous_unmarked_escalates.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-tui-enter-in-flight-search
+    description: With the scheduled model search in flight (a loaded runner), Enter in the URL field starts no second discovery. At the base the in-flight test fails with two discover calls, the assertion Tests split 9 showed on dev; with the change it passes next to the existing Enter test.
+    source: manual
+    binds_ac: [AC146]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_late_reads.py -q --no-cov -n 0 -p no:randomly
         cwd: .
