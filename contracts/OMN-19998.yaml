@@ -1158,6 +1158,14 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_hook_parse_probe_compute -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn19998-gw-named-tests-no-file-refused
+    description: The gateway refuses a delegation-inference submission whose named_tests carry no test file with a 400 that names the missing file, instead of accepting it with 202 and leaving the workflow at published with no terminal. At the base the new test fails (202); with the change it passes and a submission that carries its file still answers 202.
+    source: manual
+    binds_ac: [AC141]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_workflow_gateway_effect/test_named_tests_submission.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn19998-lane-chain-escalation
     description: Replays the unmarked reply of the stability lane's one rung through HandlerDelegationWorkflow, the quality gate reducer and the escalation decision. The listed lane tenant climbs; at the base it ends failed. The unlisted tenant and the customer's own-key route end on their own route. The recorded reply is reconstructed from the measured failure class, not a byte capture. This scoped proof does not assert the controller timer criteria or a live receipt.
     source: manual
