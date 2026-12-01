@@ -260,7 +260,9 @@ async def test_config_shows_what_is_set_up_and_offers_the_users_own_server() -> 
         assert basket == "Selected  none yet"
         app.screen.query_one("#provider").value = "local"
         await pilot.pause()
-        assert app.screen.query_one("#url", Input).value == _VLLM
+        # Any number of servers: marking Local Model asks for another address;
+        # "Add models" on your own server is what offers the stored one.
+        assert app.screen.query_one("#url", Input).value == ""
         summary = str(app.screen.query_one(".summary", Static).render())
         assert "3 models · 3 servers" in summary
 
@@ -516,6 +518,8 @@ async def test_saving_config_keeps_config_open_and_shows_the_outcome() -> None:
     async with app.run_test(size=(170, 46)) as pilot:
         await _open(pilot, "/config")
         app.screen.query_one("#provider").value = "local"
+        await pilot.pause()
+        app.screen.query_one("#url").value = _VLLM
         await _wait_for_models(pilot)
         table = app.screen.query_one("#found")
         table.set_ticked([entry_key(e) for e in table.entries])
@@ -899,6 +903,8 @@ async def test_saving_a_model_pops_up_done(monkeypatch: pytest.MonkeyPatch) -> N
     async with app.run_test(size=(170, 46)) as pilot:
         await _open(pilot, "/config")
         app.screen.query_one("#provider").value = "local"
+        await pilot.pause()
+        app.screen.query_one("#url").value = _VLLM
         await _wait_for_models(pilot)
         table = app.screen.query_one("#found")
         table.set_ticked([entry_key(e) for e in table.entries])
@@ -942,6 +948,8 @@ async def test_adding_on_config_pops_up_added(monkeypatch: pytest.MonkeyPatch) -
     async with app.run_test(size=(170, 46)) as pilot:
         await _open(pilot, "/config")
         app.screen.query_one("#provider").value = "local"
+        await pilot.pause()
+        app.screen.query_one("#url").value = _VLLM
         await _wait_for_models(pilot)
         table = app.screen.query_one("#found")
         table.set_ticked([entry_key(e) for e in table.entries])
@@ -975,6 +983,8 @@ async def test_a_failed_save_keeps_the_chosen_models_for_a_retry() -> None:
     async with app.run_test(size=(170, 46)) as pilot:
         await _open(pilot, "/config")
         app.screen.query_one("#provider").value = "local"
+        await pilot.pause()
+        app.screen.query_one("#url").value = _VLLM
         await _wait_for_models(pilot)
         table = app.screen.query_one("#found")
         table.set_ticked([entry_key(e) for e in table.entries])
@@ -1033,6 +1043,8 @@ async def test_a_stored_model_whose_test_failed_is_reported_as_added() -> None:
     async with app.run_test(size=(170, 46)) as pilot:
         await _open(pilot, "/config")
         app.screen.query_one("#provider").value = "local"
+        await pilot.pause()
+        app.screen.query_one("#url").value = _VLLM
         await _wait_for_models(pilot)
         screen = app.screen
         real_note = screen._note

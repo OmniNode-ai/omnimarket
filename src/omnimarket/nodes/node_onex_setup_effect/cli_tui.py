@@ -1326,7 +1326,7 @@ class SetupScreen(_TabbedScreen[None]):
         self._list_models: ListModels = list_models or _list_and_remember_models
         self._load: LoadIndex = load_index or _default_index
         self._read_server: ReadServer = read_server or _default_read_server
-        self._basket: dict[str, ModelTuiSetupChoice] = {}
+        self._basket: dict[tuple[str, str | None], ModelTuiSetupChoice] = {}
         self._find_timer: Timer | None = None
         self._loading = False
         # The provider and key or URL the shown model list was read for.
@@ -1464,6 +1464,11 @@ class SetupScreen(_TabbedScreen[None]):
         """The providers that already have models set up."""
         return {e.provider for e in self._selection.entries}
 
+    def _added_once(self) -> set[str]:
+        """Set-up providers the add list leaves out: those with one key. A model
+        server is not one of them, since a user may run any number of them."""
+        return {p for p in self._set_up() if _hosted(p)}
+
     def _ordered(self) -> list[ModelSetupPickerProvider]:
         """Set-up providers first, then every other one A-Z (operator 2026-11-26)."""
         set_up = self._set_up()
@@ -1479,6 +1484,8 @@ class SetupScreen(_TabbedScreen[None]):
         )
         return _say(mark, label=entry.label)
 
+    #: The provider "Add models" was pressed on, until its mark has moved there.
+    _more_for: str | None = None
     #: The one of your providers the right pane shows, while it shows one.
     _detail: str | None = None
     #: Narrower than this, the panel's four actions take two rows.
@@ -1656,8 +1663,11 @@ class SetupScreen(_TabbedScreen[None]):
         """Back to the add pane, on this provider, so more of its models can be
         ticked (Y9)."""
         choice = self.query_one("#provider", Choice)
+        self._more_for = provider
         choice.value = provider
         self._use_mine(False)
+        if not _hosted(provider):
+            self.query_one("#url", Input).value = self._stored_url(provider) or ""
         self._filter_providers(self._value("provider-search"))
         self._show_fields()
         self.query_one("#note", Static).update(_hint(provider))
@@ -1708,7 +1718,7 @@ class SetupScreen(_TabbedScreen[None]):
     def _count_providers(self) -> None:
         """How many providers there are, or how many the search left (S14)."""
         choice = self.query_one("#provider", Choice)
-        set_up = self._set_up() - {choice.value}
+        set_up = self._added_once() - {choice.value}
         buttons = [b for b in choice.query(RadioButton) if b.name not in set_up]
         shown = sum(1 for button in buttons if button.display)
         total = len(buttons)
@@ -1724,7 +1734,7 @@ class SetupScreen(_TabbedScreen[None]):
         so they leave this one, unless one is marked for more models (Y1)."""
         wanted = text.strip().casefold()
         choice = self.query_one("#provider", Choice)
-        set_up = self._set_up() - {choice.value}
+        set_up = self._added_once() - {choice.value}
         for button in choice.query(RadioButton):
             entry = _entry(button.name or "")
             name = f"{entry.label if entry else ''} {button.name}".casefold()
@@ -1817,11 +1827,6 @@ class SetupScreen(_TabbedScreen[None]):
 
     def _show_fields(self) -> None:
         hosted = _hosted(self._provider())
-        url = self.query_one("#url", Input)
-        # A default the user has not edited follows the provider; a typed URL stays.
-        # An empty field offers the server already set up; a typed URL stays.
-        if not hosted and not url.value.strip():
-            url.value = self._stored_url(self._provider()) or ""
         self.query_one("#key").display = hosted
         self.query_one("#url").display = not hosted
         self.query_one("#keybox").border_title = _say(
@@ -1841,6 +1846,14 @@ class SetupScreen(_TabbedScreen[None]):
     def on_radio_set_changed(self, event: RadioSet.Changed) -> None:
         # A key belongs to the provider it was typed for: never offer it to the next.
         self.query_one("#key", Input).value = ""
+        # A typed URL stays; a stored one is offered by "Add models" alone, so
+        # picking the provider here asks for another server's address.
+        url = self.query_one("#url", Input)
+        if self._more_for != self._provider() and url.value.strip() in {
+            e.server_url for e in self._selection.entries
+        }:
+            url.value = ""
+        self._more_for = None
         self._filter_providers(self._value("provider-search"))  # the marked one shows
         self._show_fields()
         self.query_one("#key" if _hosted(self._provider()) else "#url", Input).focus()
@@ -2000,11 +2013,13 @@ class SetupScreen(_TabbedScreen[None]):
                 _say("needs_key", provider=_label(provider))
             )
             return False
-        earlier = self._basket.get(provider)
+        url = None if _hosted(provider) else self._value("url") or None
+        # Two servers of one provider are two choices: each keeps its own models.
+        earlier = self._basket.get((provider, url))
         models = tuple(dict.fromkeys((*(earlier.models if earlier else ()), *chosen)))
-        self._basket[provider] = ModelTuiSetupChoice(
+        self._basket[(provider, url)] = ModelTuiSetupChoice(
             provider=provider,
-            url=None if _hosted(provider) else self._value("url") or None,
+            url=url,
             models=models,
             key=SecretStr(key) if key else None,
         )
@@ -2080,6 +2095,9 @@ class SetupScreen(_TabbedScreen[None]):
             line = await app.apply_setup(choices, progress=self._note)
             if app.setup_ok:  # a failed save keeps the choices for a retry
                 self._basket = {}
+                if not _hosted(self._provider()):  # ready for another server
+                    self.query_one("#url", Input).value = ""
+                    self._show_rows([])
             return line
 
         self._run(save)
