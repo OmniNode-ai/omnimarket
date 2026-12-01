@@ -90,6 +90,19 @@ def _log_removed(class_name: str, path: str, size: int) -> None:
     _log({"event": "removed", "class": class_name, "path": path, "bytes": size})
 
 
+def _log_would_remove(class_name: str, path: str, size: int, action: str) -> None:
+    """One dry-run line per proposed item, so a dry run names every path a real run would act on."""
+    _log(
+        {
+            "event": "would_remove",
+            "class": class_name,
+            "path": path,
+            "bytes": size,
+            "action": action,
+        }
+    )
+
+
 def run_once(
     *,
     host_name: str,
@@ -123,6 +136,9 @@ def run_once(
             )
         )
         host = result.host
+        if dry_run:
+            for item in result.items:
+                _log_would_remove(item.class_name, item.path, item.bytes, item.action)
         class_errors = [str(error) for error in result.errors]
         class_removed = sum(totals.removed_count for totals in result.totals)
         removed += class_removed

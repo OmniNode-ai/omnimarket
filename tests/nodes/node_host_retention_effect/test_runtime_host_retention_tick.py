@@ -16,6 +16,7 @@ from omnimarket.nodes.node_host_retention_effect.handlers.handler_host_retention
 from omnimarket.nodes.node_host_retention_effect.models.model_host_retention import (
     ModelHostRetentionRequest,
     ModelHostRetentionResult,
+    ModelRetentionItem,
 )
 from omnimarket.nodes.node_host_retention_effect.runtime_host_retention_tick import (
     main,
@@ -226,3 +227,45 @@ def test_the_heartbeat_records_the_exit_code_and_the_line(
     beat = json.loads(next(state.iterdir()).read_text(encoding="utf-8"))
     assert beat["exit_code"] == 0
     assert beat["result"]["host"] == "h-test"
+
+
+def test_a_dry_run_prints_one_would_remove_line_per_proposed_item(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("ONEX_HOST_NAME", "h-test")
+    result = ModelHostRetentionResult(
+        host="h-test",
+        dry_run=True,
+        status="ok",
+        items=(
+            ModelRetentionItem(
+                class_name="lane_results",
+                path="/runs/ended-lane",
+                bytes=7,
+                action="remove",
+            ),
+        ),
+    )
+    handler = FakeHandler(result)
+    assert (
+        main(["--dry-run", "--class", "lane_results"], handler=_as_handler(handler))
+        == 0
+    )
+    lines = [json.loads(raw) for raw in capsys.readouterr().out.splitlines()]
+    assert lines[0] == {
+        "event": "would_remove",
+        "class": "lane_results",
+        "path": "/runs/ended-lane",
+        "bytes": 7,
+        "action": "remove",
+    }
+    assert lines[-1]["status"] == "ok"
+
+
+def test_a_real_run_prints_no_would_remove_line(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("ONEX_HOST_NAME", "h-test")
+    handler = FakeHandler(_ok())
+    assert main([], handler=_as_handler(handler)) == 0
+    assert "would_remove" not in capsys.readouterr().out
