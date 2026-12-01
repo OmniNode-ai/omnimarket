@@ -279,18 +279,18 @@ requirements:
   - id: req-omn19998-contract-lock-pins
     statement: Every work contract that pins uv.lock carries the lockfile's current hash, so the corpus loads after the lock changes.
     acceptance:
-      - id: AC140
-        statement: 'AC140: every work contract pinning uv.lock carries the sha256 of the current uv.lock and the check fails a contract on a different hash -- falsifier: uv run --frozen pytest tests/ci/test_work_contract_lock_pins.py -q --no-cov -n 0 -p no:randomly'
+      - id: AC146
+        statement: 'AC146: every work contract pinning uv.lock carries the sha256 of the current uv.lock and the check fails a contract on a different hash -- falsifier: uv run --frozen pytest tests/ci/test_work_contract_lock_pins.py -q --no-cov -n 0 -p no:randomly'
   - id: req-omn19998-locked-pydantic-advisory
     statement: The locked pydantic is outside the range the Dependency Security Scan's advisory SFTY-20261029-23230 affects.
     acceptance:
-      - id: AC138
-        statement: 'AC138: the locked pydantic is 2.14.0 or newer and the range check fails a lock that pins 2.13.5 -- falsifier: uv run --frozen pytest tests/ci/test_locked_pydantic_advisory.py -q --no-cov -n 0 -p no:randomly'
+      - id: AC144
+        statement: 'AC144: the locked pydantic is 2.14.0 or newer and the range check fails a lock that pins 2.13.5 -- falsifier: uv run --frozen pytest tests/ci/test_locked_pydantic_advisory.py -q --no-cov -n 0 -p no:randomly'
   - id: req-omn19998-overlay-key-typeform
     statement: The overlay key field adapter type-checks under the locked pydantic 2.14.4 and still enforces the field's constraints.
     acceptance:
-      - id: AC139
-        statement: 'AC139: mypy --strict reports no error in src/omnimarket/handlers/overlay_keys.py with pydantic 2.14.4 locked -- falsifier: uv run --frozen pytest tests/ci/test_overlay_keys_typeform.py -q --no-cov -n 0 -p no:randomly'
+      - id: AC145
+        statement: 'AC145: mypy --strict reports no error in src/omnimarket/handlers/overlay_keys.py with pydantic 2.14.4 locked -- falsifier: uv run --frozen pytest tests/ci/test_overlay_keys_typeform.py -q --no-cov -n 0 -p no:randomly'
   - id: req-omn19998-hmac-key-store
     statement: The branch deploy command resolves its signing key from the environment first and then from the declared secret store, so a host that holds the key only in the store can send the command.
     acceptance:
@@ -1122,7 +1122,7 @@ dod_evidence:
   - id: dod-omn19998-locked-pydantic-advisory
     description: At the base uv.lock pins pydantic 2.13.5, which the Dependency Security Scan reports under SFTY-20261029-23230 (affected >=2.0.0,<2.14.0); with the lock at 2.14.4 the locked-version test passes and the range check still fails a lock that pins 2.13.5.
     source: manual
-    binds_ac: [AC138]
+    binds_ac: [AC144]
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/ci/test_locked_pydantic_advisory.py -q --no-cov -n 0 -p no:randomly
@@ -1131,7 +1131,7 @@ dod_evidence:
   - id: dod-omn19998-overlay-key-typeform
     description: With pydantic 2.14.4 locked, mypy --strict reported 'Argument 1 to "TypeAdapter" has incompatible type "<typing special form>"' at overlay_keys.py:115 (the typecheck shadow job failed); after the change the same command reports no error.
     source: manual
-    binds_ac: [AC139]
+    binds_ac: [AC145]
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/ci/test_overlay_keys_typeform.py -q --no-cov -n 0 -p no:randomly
@@ -1140,7 +1140,7 @@ dod_evidence:
   - id: dod-omn19998-contract-lock-pins
     description: With uv.lock re-locked to pydantic 2.14.4 and the contracts still on the old hash, tests/nodes/test_work_contract_checks.py failed at collection with input_pin_mismatch uv.lock; with the 70 contracts re-pinned the pin check passes and it fails a contract on a different hash. This scoped proof does not assert the controller timer criteria.
     source: manual
-    binds_ac: [AC140]
+    binds_ac: [AC146]
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/ci/test_work_contract_lock_pins.py -q --no-cov -n 0 -p no:randomly
