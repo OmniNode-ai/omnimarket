@@ -1820,7 +1820,7 @@ models = "Set up the models delegation can use: Google Gemini, OpenRouter, OpenA
 seed = "Seed labelled fixture delegations through the real projection."
 tenant = "Create a tenant and mint and revoke its gateway keys, over the event bus."
 scm = "GitHub work through the source-control nodes: one verb, one typed answer."
-settings = "Set, read and list the settings the central store holds."
+settings = "Show your signed-in account, environment and dashboard address."
 ticket = "Create, read, comment on or transition Linear tickets over the event bus."
 ci = "CI operations over the event bus."
 lab-archive = "Archive lab history older than seven days to Drive, then free the local copy."
@@ -1830,6 +1830,8 @@ delegation = "Claude Code delegation, for every folder you run claude in."
 plugins = "Manage ONEX capability plugins; Claude bundles keep their host's format."
 lab = "Lab host operations."
 trajectory-eval = "Publish trajectory evaluation commands by hand."
+login = "Sign in to OmniNode in your browser, or with a code over ssh."
+logout = "Sign out of OmniNode on this machine and at the sign-in server."
 
 [project.entry-points."onex.config"]
 validate = "omnimarket.nodes.node_onex_setup_effect.cli_configuration:validate_command"
