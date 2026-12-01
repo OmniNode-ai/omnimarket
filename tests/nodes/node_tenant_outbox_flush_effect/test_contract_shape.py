@@ -35,7 +35,10 @@ def test_topics_and_trigger() -> None:
     c = _contract()
     assert c["node_type"] == "effect"
     assert c["runtime_profiles"] == ["effects"]
-    assert c["event_bus"]["subscribe_topics"] == [CMD]
+    assert c["event_bus"]["subscribe_topics"] == [
+        CMD,
+        "onex.evt.deploy.rebuild-completed.v1",
+    ]
     assert DONE in c["event_bus"]["publish_topics"]
     assert c["terminal_event"] == DONE
     assert c["runtime_dispatch"]["command_topic"] == CMD
