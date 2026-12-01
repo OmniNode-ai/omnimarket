@@ -564,7 +564,9 @@ class TransportCloudDelegation:
                 f"the gateway rejected the API key ({response.status_code}) "
                 f"when asked to {operation}. The key may be revoked, may belong "
                 f"to a different environment than {self._base_url}, or may have "
-                f"been truncated on paste. To replace it, {_LOGIN_HINT}.",
+                f"been truncated on paste. A key is valid only at the gateway "
+                f"that minted it, and this call went to {self._base_url}. "
+                f"To replace it, {_LOGIN_HINT}.",
                 error_code=EnumCoreErrorCode.AUTHENTICATION_ERROR,
             )
 
