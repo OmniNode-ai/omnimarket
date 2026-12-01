@@ -94,3 +94,10 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_mcp_server_effect/test_contract_wiring.py -q -k database_transport -p no:cacheprovider"
+  - id: "dod-omn26781-dogfood-accounts-http-mounted"
+    description: "The runtime dogfood inventory accounts for the MCP server node as an http-mounted node with no bus command topic, and the real inventory reports no failure"
+    source: "manual"
+    binds_ac: [AC1]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_market_node_runtime_dogfood.py -q -k http_mounted_node_with_no_bus -p no:cacheprovider"

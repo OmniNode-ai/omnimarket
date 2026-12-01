@@ -159,6 +159,31 @@ def _local_invocation_check(contract: dict[str, Any]) -> tuple[bool, str]:
     return True, ""
 
 
+def _http_mount_check(contract: dict[str, Any]) -> tuple[bool, str]:
+    """Validate a node the runtime serves through its declared http_mount.
+
+    A node that declares an http_mount, a handler_routing and no subscribed bus
+    topic has no command topic to resolve: the mount is its entry. The claim holds
+    only when the mount's factory resolves.
+    """
+    mount = contract.get("http_mount")
+    if not isinstance(mount, dict) or "handler_routing" not in contract:
+        return False, ""
+    event_bus = contract.get("event_bus") or {}
+    if isinstance(event_bus, dict) and _topic_values(event_bus.get("subscribe_topics")):
+        return False, ""
+    try:
+        module_name, _, attr = str(mount.get("factory") or "").partition(":")
+        if not module_name or not attr:
+            raise ValueError("http_mount factory is not module:callable")
+        factory = getattr(importlib.import_module(module_name), attr)
+        if not callable(factory):
+            raise ValueError("http_mount factory is not callable")
+    except Exception as exc:
+        return True, str(exc)
+    return True, ""
+
+
 def build_report() -> dict[str, Any]:
     nodes = _node_dirs()
     entries = _load_entry_points()
@@ -168,6 +193,7 @@ def build_report() -> dict[str, Any]:
     routable: list[dict[str, str]] = []
     skipped: list[dict[str, str]] = []
     local: list[dict[str, str]] = []
+    mounted: list[dict[str, str]] = []
     failures: list[dict[str, str]] = []
     buckets: Counter[str] = Counter()
 
@@ -192,6 +218,21 @@ def build_report() -> dict[str, Any]:
                 )
             else:
                 local.append({"command_name": command_name, "node_name": node_name})
+            continue
+        is_mounted, mount_error = _http_mount_check(contract)
+        if is_mounted:
+            if mount_error:
+                buckets["invalid_http_mount"] += 1
+                failures.append(
+                    {
+                        "command_name": command_name,
+                        "node_name": node_name,
+                        "bucket": "invalid_http_mount",
+                        "error": mount_error,
+                    }
+                )
+            else:
+                mounted.append({"command_name": command_name, "node_name": node_name})
             continue
         if contract and not _runtime_addressable(contract):
             runtime_dispatch = contract.get("runtime_dispatch") or {}
@@ -269,11 +310,13 @@ def build_report() -> dict[str, Any]:
             "routable": len(routable),
             "skipped": len(skipped),
             "local_invokable": len(local),
+            "http_mounted": len(mounted),
             "failed": len(failures),
             "failure_buckets": dict(sorted(buckets.items())),
         },
         "routable": routable,
         "local_invokable": local,
+        "http_mounted": mounted,
         "skipped": skipped,
         "failures": failures,
     }
