@@ -4000,7 +4000,6 @@ class LocalDelegationDispatchPort:
                     "acceptance_detail": acceptance_detail,
                     # OMN-19436: retain why generation stopped on this rung.
                     "finish_reason": result.finish_reason.value,
-                    "file_tool_calls": list(result.file_tool_calls),
                     "truncated": is_truncated_by_output_budget(result.finish_reason),
                     # OMN-18379: what was removed from in front of the answer
                     # before any check ran, and which declared rule found the
