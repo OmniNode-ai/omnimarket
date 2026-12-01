@@ -220,16 +220,39 @@ async def test_undeclared_lane_refused_before_any_read_or_call(
 @pytest.mark.parametrize(
     "role", [EnumSettingsStoreLogin.READER, EnumSettingsStoreLogin.CACHE]
 )
-async def test_role_outside_consent_refused_before_any_read_or_call(
+async def test_role_the_contract_does_not_declare_refused_before_any_read_or_call(
+    role: EnumSettingsStoreLogin, tmp_path: Path
+) -> None:
+    narrowed = yaml.safe_load(CONTRACT.read_text("utf-8"))
+    narrowed["dev_only"]["logins"] = ["writer"]
+    contract = tmp_path / "contract.yaml"
+    contract.write_text(yaml.safe_dump(narrowed), "utf-8")
+    valkey, store = FakeValkey(), _store()
+    result = await HandlerSettingsStoreProvision(
+        overlay=_overlay(),
+        settings_store=store.reader,
+        key_generator=store.generator,
+        applier_factory=lambda _admin: valkey,
+        contract_path=contract,
+    ).handle(ModelSettingsStoreProvisionCommand(lane="dev", logins=(role,)))
+    assert result.outcome is EnumSettingsStoreOutcome.REFUSED_LOGIN_NOT_DECLARED
+    assert valkey.calls == []
+    assert store.touched() == set()
+
+
+@pytest.mark.parametrize(
+    "role", [EnumSettingsStoreLogin.READER, EnumSettingsStoreLogin.CACHE]
+)
+async def test_reader_and_cache_roles_declared_by_the_shipped_contract_are_applied(
     role: EnumSettingsStoreLogin,
 ) -> None:
     valkey, store = FakeValkey(), _store()
     result = await _handler(valkey, store).handle(
         ModelSettingsStoreProvisionCommand(lane="dev", logins=(role,))
     )
-    assert result.outcome is EnumSettingsStoreOutcome.REFUSED_LOGIN_NOT_DECLARED
-    assert valkey.calls == []
-    assert store.touched() == set()
+    assert result.outcome is EnumSettingsStoreOutcome.PROVISIONED
+    assert len(result.applied) == 1
+    assert result.applied[0] in valkey.users
 
 
 async def test_database_held_by_another_user_refused() -> None:
@@ -288,7 +311,7 @@ async def test_valkey_down_is_typed_and_nothing_is_applied() -> None:
 
 def test_contract_and_secret_store_declare_what_the_overlay_names() -> None:
     declared = yaml.safe_load(CONTRACT.read_text("utf-8"))["dev_only"]
-    assert declared == {"lanes": ["dev"], "logins": ["writer"]}
+    assert declared == {"lanes": ["dev"], "logins": ["writer", "reader", "cache"]}
     keys = yaml.safe_load(
         (ROOT / "node_secret_store_effect/contract.yaml").read_text("utf-8")
     )["generated_keys"]
