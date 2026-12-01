@@ -1343,3 +1343,11 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_claude_token_pool_effect/test_ssh_transport_retry.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn19998-alarm-channel-slack-timestamp
+    description: The lab alarm channel posts with chat.postMessage and returns the Slack timestamp the API answers with, so a delivered digest is marked sent. The recorded h053 line (alert_channel_alarm returned 0 but printed no Slack message timestamp) is the library sender's result; a library that exits 0 and prints nothing is still scored failed, an ok false answer and unresolved credentials are failed receipts without a secret. Without ChannelFromSlackApi the new tests fail on the base.
+    source: manual
+    binds_ac: [AC147]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_alarm_deliver_effect/test_channel_slack_api.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
