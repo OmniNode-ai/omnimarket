@@ -1286,3 +1286,11 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_topic_provision_dry_run_effect/test_externally_consumed_topic_apply.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn19998-landing-venv-retention
+    description: The node_retention_cleanup cache_tree_retention block declares the landing-venvs class (path ~/.cache, pattern landing-*, keep_days 14, removed whole, never archived), and a failed removal records its errno in the entry error. At the base all four new tests fail; with the change they pass. This scoped proof does not assert the controller timer criteria or a live receipt, and no retention unit is installed.
+    source: manual
+    binds_ac: [AC143]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/test_omn19998_landing_venv_retention.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
