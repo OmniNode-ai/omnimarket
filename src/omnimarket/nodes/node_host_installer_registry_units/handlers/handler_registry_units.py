@@ -45,6 +45,11 @@ from omnimarket.handlers.rules_unit_roots import (
     under_worktrees,
 )
 from omnimarket.models.overlay_keys import ModelLabHostsTable
+from omnimarket.nodes.node_host_installer_registry_units.handlers.dev_host_unit import (
+    Applier,
+    bootstrap_apply,
+    run_dev_host_config,
+)
 from omnimarket.nodes.node_host_installer_registry_units.handlers.node_schedule_unit import (
     default_overlay,
     run_node_schedule,
@@ -268,8 +273,10 @@ class HandlerRegistryUnits:
         units: dict[str, dict[str, Any]] | None = None,
         hosts: Callable[[], ModelLabHostsTable] | None = None,
         schedule_overlay: Callable[[], ModelLabAlarmOverlay] | None = None,
+        apply: Applier = bootstrap_apply,
     ) -> None:
         self.run = run
+        self.apply = apply
         self.schedule_overlay = (
             schedule_overlay if schedule_overlay is not None else default_overlay
         )
@@ -349,6 +356,13 @@ class HandlerRegistryUnits:
             with self.install_lock(request, unit):
                 if unit.get("kind") == "copied_tree":
                     return self.copied_unit(request, unit)
+                if unit.get("kind") == "dev_host_config":
+                    return run_dev_host_config(
+                        request,
+                        unit,
+                        environment=self.environment(request, unit),
+                        apply=self.apply,
+                    )
                 if unit.get("kind") == "node_schedule":
                     return run_node_schedule(
                         request,
