@@ -59,6 +59,15 @@ dod_evidence:
         check_value: >-
           git merge-base --is-ancestor c61f0e0cac HEAD
         cwd: .
+  - id: dod-omn26715-branch-carries-dev-7bd99b5e07
+    description: "The integration branch holds origin/dev at the head the fourth merge was cut from (dev 7bd99b5e07 is an ancestor of the branch head); ten add/add and content conflicts (C30/C31 probe nodes, host installer registry units contract, contracts OMN-19966 and OMN-26464) resolved to dev's landed versions."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: command
+        check_value: >-
+          git merge-base --is-ancestor 7bd99b5e07 HEAD
+        cwd: .
   - id: dod-omn26715-integration-proof
     description: "Local Done gate only, so it binds no criterion here: the merged branch's delegation check probe tests run on a lab host at the pushed head."
     source: manual
