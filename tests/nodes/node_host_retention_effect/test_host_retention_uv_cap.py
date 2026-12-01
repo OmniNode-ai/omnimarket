@@ -301,7 +301,7 @@ def test_scan_failure_adds_error_and_evicts_nothing(tmp_path: Path) -> None:
 
     result = _run_uv(tmp_path, cache, ports=ports)
 
-    assert result.status == "ok"
+    assert result.status == "failed"
     assert any("OSError" in e for e in result.errors)
     assert archive.removed == []
     assert uv.prunes, "the prune still ran"

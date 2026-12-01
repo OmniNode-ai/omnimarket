@@ -580,11 +580,12 @@ def _uv_cache_free_disk(
     try:
         free = ports.disk.reading(cache.path).free_bytes
     except OSError as exc:
-        out.errors.append(f"{cache.path}: {type(exc).__name__}")
+        out.os_error(UV_CACHE, cache.path, exc)
         return
     if free >= rule.min_free_gib * _GIB:
         out.keep(UV_CACHE, cache.path, "free_disk_ok")
         return
+    out.under_bar = out.under_bar or not dry_run
     evict_for_free_disk(
         cache,
         rule,
@@ -633,7 +634,7 @@ def _uv_cache(
             cache.uv_binary, cache.path, cache.timeout_seconds
         )
     except OSError as exc:
-        out.errors.append(f"{cache.path}: {type(exc).__name__}")
+        out.os_error(UV_CACHE, cache.path, exc)
         return
     if size < min_gib * _GIB:
         # Below min_gib the cache is also under cap_gib (the model validates cap_gib >= min_gib),
@@ -672,7 +673,7 @@ def _uv_cache(
         )
     except OSError as exc:
         # The cap has its own guards and does not depend on the prune: it measures from the size read before the prune.
-        out.errors.append(f"{cache.path}: {type(exc).__name__}")
+        out.os_error(UV_CACHE, cache.path, exc)
     else:
         out.done(UV_CACHE, max(0, size - after))
     evict_over_cap(
@@ -861,10 +862,13 @@ class HandlerHostRetention:
             )
             for name in out.ran
         )
+        # A tick with an uv cache OSError, or a real run that found a free-disk cache under its placement bar and freed 0 bytes there,
+        # failed: it is never read as ok (h105, 2026-11-30: exit 3, 0 bytes freed, class status ok, nothing alarmed).
+        failed = out.uv_failed or (out.under_bar and out.freed.get(UV_CACHE, 0) == 0)
         return ModelHostRetentionResult(
             host=request.host_name,
             dry_run=request.dry_run,
-            status="ok",
+            status="failed" if failed else "ok",
             items=tuple(sorted(out.items, key=lambda i: (i.class_name, i.path))),
             kept=tuple(out.kept),
             totals=totals,
@@ -874,5 +878,6 @@ class HandlerHostRetention:
             if request.dry_run
             else _disk_readings(_declared_paths(row), ports),
             errors=tuple(out.errors),
+            error_details=tuple(out.error_details),
             unreadable_process_count=unreadable,
         )

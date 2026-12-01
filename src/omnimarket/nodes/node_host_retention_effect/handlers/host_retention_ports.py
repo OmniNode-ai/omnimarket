@@ -10,6 +10,7 @@ capture output and time out after 120 seconds.
 from __future__ import annotations
 
 import contextlib
+import errno
 import fcntl
 import json
 import os
@@ -19,7 +20,7 @@ import sqlite3
 import stat
 import subprocess
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -302,6 +303,25 @@ class ProcessUvCache:
             raise OSError(proc.stderr[:200])
 
 
+class ScanIncompleteError(OSError):
+    """A bucket scan that met an unreadable tree or its time budget; ``entries`` are the entries read whole before it.
+
+    ``errno`` and ``filename`` name the first failure. The caller records it and still works on ``entries``, so one failing
+    tree or a spent budget never discards the rest of the bucket.
+    """
+
+    def __init__(
+        self,
+        code: int,
+        message: str,
+        filename: str,
+        *,
+        entries: list[ModelUvArchiveEntry],
+    ) -> None:
+        super().__init__(code, message, filename)
+        self.entries = entries
+
+
 class FilesystemUvArchive:
     """Scan and remove whole entries of a uv cache bucket on the filesystem.
 
@@ -312,24 +332,35 @@ class FilesystemUvArchive:
     def scan(
         self, bucket_dir: str, depth: int, timeout_s: float
     ) -> list[ModelUvArchiveEntry]:
-        """Every entry of the bucket; an unreadable bucket or a scan past the deadline raises OSError, nothing is partial."""
+        """Every entry of the bucket. An unreadable entry or a scan past the deadline raises ScanIncompleteError carrying the entries read."""
         deadline = time.monotonic() + timeout_s
         entries: list[ModelUvArchiveEntry] = []
+        first_failure: list[OSError] = []
 
         def check_time() -> None:
             if time.monotonic() > deadline:
-                raise OSError(f"{bucket_dir}: scan past the deadline")
+                raise ScanIncompleteError(
+                    errno.ETIMEDOUT,
+                    "scan past the deadline",
+                    bucket_dir,
+                    entries=entries,
+                )
 
         def special(name: str) -> ModelUvArchiveEntry:
             return ModelUvArchiveEntry(
                 name=name, bytes=0, newest_mtime=0.0, linked=False, special=True
             )
 
+        def walk_failed(exc: OSError) -> None:
+            raise exc
+
         def measure(path: str, name: str) -> ModelUvArchiveEntry:
             total = 0
             newest = os.lstat(path).st_mtime
             linked = False
-            for root, dirs, files in os.walk(path, followlinks=False):
+            for root, dirs, files in os.walk(
+                path, followlinks=False, onerror=walk_failed
+            ):
                 check_time()
                 for child in files:
                     info = os.lstat(os.path.join(root, child))
@@ -352,11 +383,27 @@ class FilesystemUvArchive:
                 if not child.is_dir(follow_symlinks=False):
                     entries.append(special(name))
                 elif level >= depth:
-                    entries.append(measure(child.path, name))
+                    try:
+                        entries.append(measure(child.path, name))
+                    except ScanIncompleteError:
+                        raise
+                    except OSError as exc:
+                        # One unreadable tree: record it, keep the entry out of the list and go on with the others.
+                        if exc.filename is None:
+                            exc.filename = child.path
+                        first_failure.append(exc)
                 else:
                     visit(child.path, name, level + 1)
 
         visit(bucket_dir, "", 1)
+        if first_failure:
+            failure = first_failure[0]
+            raise ScanIncompleteError(
+                failure.errno or errno.EIO,
+                failure.strerror or "unreadable entry",
+                str(failure.filename),
+                entries=entries,
+            )
         return entries
 
     def remove(self, bucket_dir: str, name: str) -> None:
@@ -369,7 +416,18 @@ class FilesystemUvArchive:
                 raise OSError(f"{name!r} is or sits under a symlink")
         if not os.path.isdir(target):
             raise OSError(f"{name!r} is not a directory")
-        shutil.rmtree(target)
+
+        def make_writable(
+            function: Callable[[str], object], path: str, _: BaseException
+        ) -> None:
+            # uv unpacks wheels and git checkouts read-only: lift the bits on the failing folder and its parent, retry once.
+            for folder in (os.path.dirname(path), path):
+                with contextlib.suppress(OSError):
+                    if os.path.isdir(folder) and not os.path.islink(folder):
+                        os.chmod(folder, 0o700)
+            function(path)
+
+        shutil.rmtree(target, onexc=make_writable)
 
 
 class FilesystemLaneLiveness:

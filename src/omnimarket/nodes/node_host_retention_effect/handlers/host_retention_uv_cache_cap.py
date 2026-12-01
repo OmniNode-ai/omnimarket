@@ -11,6 +11,7 @@ from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_pass im
 )
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports import (
     HostRetentionPorts,
+    ScanIncompleteError,
 )
 from omnimarket.nodes.node_host_retention_effect.models.model_host_retention import (
     ModelRetentionItem,
@@ -65,7 +66,8 @@ def evict_oldest(
     ``buckets`` is the contract's evictable folders. An entry is kept (never removed) when, in a folder whose contract row says
     keep_linked, it is linked into a virtual environment, changed within keep_days, named by a live process, or a symlink or not a folder. A dry run lists the entries
     it would evict and removes nothing. A references failure adds an error and evicts nothing; a bucket whose scan fails adds an error and is
-    skipped, the others still run.
+    skipped (a scan cut short by one tree or its time budget still hands over the entries it read), the others still run. An
+    entry whose removal fails is recorded with its errno and path and the next entry is tried.
     """
     if bytes_needed <= 0:
         return
@@ -79,8 +81,12 @@ def evict_oldest(
             scanned = ports.uv_archive.scan(
                 bucket_dir, buckets[bucket].depth, cache.timeout_seconds
             )
+        except ScanIncompleteError as exc:
+            # One unreadable tree or a spent time budget: the entries read before it are still evicted.
+            out.os_error(CLASS_NAME, bucket_dir, exc)
+            scanned = exc.entries
         except OSError as exc:
-            out.errors.append(f"{bucket_dir}: {type(exc).__name__}")
+            out.os_error(CLASS_NAME, bucket_dir, exc)
             continue
         candidates.extend(
             (bucket_dir, buckets[bucket].keep_linked, entry) for entry in scanned
@@ -119,7 +125,7 @@ def evict_oldest(
             try:
                 ports.uv_archive.remove(bucket_dir, entry.name)
             except OSError as exc:
-                out.errors.append(f"{path}: {type(exc).__name__}")
+                out.os_error(CLASS_NAME, path, exc)
                 continue
             out.done(CLASS_NAME, entry.bytes)
         freed += entry.bytes
