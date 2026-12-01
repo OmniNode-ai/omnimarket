@@ -6,6 +6,38 @@ is_seam_ticket: true
 interface_change: true
 interfaces_touched:
 - topics
+context:
+  ac_binding_provenance:
+    dod-omn23759-ac1:
+    - label: AC1
+      criterion_hash: b805315ae4a04fe69524bd49acc6a955e01a605e65eb33b312d0682ec7979d4e
+      proposed_by: lane=dod-closeout-bind-2026-12-01T0945Z-c3
+      accepted_by: lane=dod-closeout-accept-2026-12-01T0945Z-c3
+      accepted_at: '2026-12-01T10:19:13Z'
+    dod-omn23759-ac2:
+    - label: AC2
+      criterion_hash: 908db8a3ecfbe390b7336ffc7ffb35537c7daf92a8d130cb48df32beb5793f18
+      proposed_by: lane=dod-closeout-bind-2026-12-01T0945Z-c3
+      accepted_by: lane=dod-closeout-accept-2026-12-01T0945Z-c3
+      accepted_at: '2026-12-01T10:19:13Z'
+    dod-omn23759-ac3:
+    - label: AC3
+      criterion_hash: 43507b41e570916094b0fa2d2b08c2ff6f04c8ecba250929d98d016791ff10e1
+      proposed_by: lane=dod-closeout-bind-2026-12-01T0945Z-c3
+      accepted_by: lane=dod-closeout-accept-2026-12-01T0945Z-c3
+      accepted_at: '2026-12-01T10:19:13Z'
+    dod-omn23759-ac4:
+    - label: AC4
+      criterion_hash: acc83a392e89bfd5e2d5a96ffa95425c478ed88cc95a6ec7ff552457eee9ef7b
+      proposed_by: lane=dod-closeout-bind-2026-12-01T0945Z-c3
+      accepted_by: lane=dod-closeout-accept-2026-12-01T0945Z-c3
+      accepted_at: '2026-12-01T10:19:13Z'
+    dod-omn23759-ac5:
+    - label: AC5
+      criterion_hash: f7bed5eaa18db152f83d4c0f005f8633a97c4d20a1762b1144a4c70554e4b5df
+      proposed_by: lane=dod-closeout-bind-2026-12-01T0945Z-c3
+      accepted_by: lane=dod-closeout-accept-2026-12-01T0945Z-c3
+      accepted_at: '2026-12-01T10:19:13Z'
 requirements:
 - id: req-omn23759-render-parse
   statement: One renderer turns a standard contract into the ticket body and a parser reads it back, so the ticket and the contract file can be compared by fingerprint.
@@ -36,12 +68,6 @@ dod_evidence:
   source: manual
   binds_ac:
   - AC1
-  ac_bindings:
-  - label: AC1
-    criterion_hash: b805315ae4a04fe69524bd49acc6a955e01a605e65eb33b312d0682ec7979d4e
-    proposed_by: lane=dod-closeout-bind-2026-12-01T0945Z-c3
-    accepted_by: lane=dod-closeout-accept-2026-12-01T0945Z-c3
-    accepted_at: '2026-12-01T10:19:13Z'
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_ticket_contract_render_compute -q --no-cov -n 0 -p no:randomly -k render_passes_create_gate
@@ -51,12 +77,6 @@ dod_evidence:
   source: manual
   binds_ac:
   - AC2
-  ac_bindings:
-  - label: AC2
-    criterion_hash: 908db8a3ecfbe390b7336ffc7ffb35537c7daf92a8d130cb48df32beb5793f18
-    proposed_by: lane=dod-closeout-bind-2026-12-01T0945Z-c3
-    accepted_by: lane=dod-closeout-accept-2026-12-01T0945Z-c3
-    accepted_at: '2026-12-01T10:19:13Z'
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_ticket_contract_render_compute -q --no-cov -n 0 -p no:randomly -k round_trip
@@ -66,12 +86,6 @@ dod_evidence:
   source: manual
   binds_ac:
   - AC3
-  ac_bindings:
-  - label: AC3
-    criterion_hash: 43507b41e570916094b0fa2d2b08c2ff6f04c8ecba250929d98d016791ff10e1
-    proposed_by: lane=dod-closeout-bind-2026-12-01T0945Z-c3
-    accepted_by: lane=dod-closeout-accept-2026-12-01T0945Z-c3
-    accepted_at: '2026-12-01T10:19:13Z'
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_ticket_contract_render_compute -q --no-cov -n 0 -p no:randomly -k text_drift
@@ -81,12 +95,6 @@ dod_evidence:
   source: manual
   binds_ac:
   - AC4
-  ac_bindings:
-  - label: AC4
-    criterion_hash: acc83a392e89bfd5e2d5a96ffa95425c478ed88cc95a6ec7ff552457eee9ef7b
-    proposed_by: lane=dod-closeout-bind-2026-12-01T0945Z-c3
-    accepted_by: lane=dod-closeout-accept-2026-12-01T0945Z-c3
-    accepted_at: '2026-12-01T10:19:13Z'
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_ticket_contract_render_compute -q --no-cov -n 0 -p no:randomly -k block_edited
@@ -96,12 +104,6 @@ dod_evidence:
   source: manual
   binds_ac:
   - AC5
-  ac_bindings:
-  - label: AC5
-    criterion_hash: f7bed5eaa18db152f83d4c0f005f8633a97c4d20a1762b1144a4c70554e4b5df
-    proposed_by: lane=dod-closeout-bind-2026-12-01T0945Z-c3
-    accepted_by: lane=dod-closeout-accept-2026-12-01T0945Z-c3
-    accepted_at: '2026-12-01T10:19:13Z'
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_ticket_contract_render_compute -q --no-cov -n 0 -p no:randomly -k filing_lines_not_compared
