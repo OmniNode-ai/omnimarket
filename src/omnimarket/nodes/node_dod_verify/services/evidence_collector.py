@@ -82,6 +82,14 @@ from omnimarket.models.model_criteria_drift import (
 from omnimarket.models.model_criteria_pins import (
     ModelCriteriaPins,
 )
+from omnimarket.models.model_local_done_gate_receipt import (
+    ModelLocalDoneGateReceipt,
+)
+from omnimarket.models.model_local_done_gate_receipt_store import (
+    ProtocolLocalDoneGateReceiptSource,
+    default_receipt_source,
+    receipt_reads_verified,
+)
 from omnimarket.nodes.node_dod_verify.handlers.dod_evidence_local_source import (
     SCM_CACHE_DIR_ENV,
 )
@@ -171,6 +179,9 @@ from omnimarket.nodes.node_dod_verify.services.durable_evidence_gate import (
     default_contract_path,
     resolve_repo_contracts,
 )
+from omnimarket.nodes.node_dod_verify.services.integration_proof_budget import (
+    integration_proof_ceiling_s,
+)
 from omnimarket.nodes.node_dod_verify.services.local_gh_reads import (
     REAL_GH_ENV,
     install_gh_shim,
@@ -206,6 +217,14 @@ _CANONICAL_DOD_ITEM_FIELDS = frozenset(ModelRepoContractDodItem.model_fields)
 # this consumer is their authority.
 _LOCAL_PR_BINDING_FIELDS = frozenset({"pr", "repo", "pr_number"})
 _LOCAL_DOD_ITEM_FIELDS = _CANONICAL_DOD_ITEM_FIELDS | _LOCAL_PR_BINDING_FIELDS
+
+
+def _dirty_detail(porcelain: str) -> str:
+    """Count the modified tracked paths and name the first few of them."""
+    lines = porcelain.splitlines()
+    names = ", ".join(line.strip().split(None, 1)[-1] for line in lines[:5])
+    more = f" (+{len(lines) - 5} more)" if len(lines) > 5 else ""
+    return f"{len(lines)} tracked path(s) modified: {names}{more}"
 
 
 def _draft_binding_labels(
@@ -436,6 +455,9 @@ def _check_timeout_s() -> float:
 # check as unverifiable rather than
 # pretending the tree was current.
 _ALLOW_STALE_PRODUCT_CLONE_ENV = "DOD_VERIFY_ALLOW_STALE_PRODUCT_CLONE"
+# OMN-26725: the runtime declares that a clean, behind-only product clone is
+# fast-forwarded before its verdict instead of being refused.
+_REFRESH_PRODUCT_CLONE_ENV = "DOD_VERIFY_REFRESH_PRODUCT_CLONE"
 
 # OMN-20858: set by the OCC replay (``handler_occ_replay``) on the verifier it
 # runs against an already-merged head. The live ticket's criteria today are not
@@ -544,7 +566,15 @@ _HERMETIC_ENV_FAILURE_MARKER = "HERMETIC_ENV_UNAVAILABLE:"
 # Anything else (``gh api ...``, ``grep``, ``./verify.sh``) is unaffected, so
 # the blast radius of this routing is exactly the commands that resolve a uv
 # project environment.
-_UV_INVOCATION_RE = re.compile(r"(?:^|[;&|(]\s*|\bthen\s+|\bdo\s+)uv\s", re.MULTILINE)
+# OMN-26725: ``uv`` may sit behind an ``env`` prefix (``env -u OMNI_HOME uv run``,
+# ``env NAME=value uv run``) or bare ``NAME=value`` assignments. Those commands
+# resolve the same project environment, and on the runtime, where every product
+# clone is mounted read-only, skipping the hermetic environment made uv try to
+# rebuild ``.venv`` inside the clone and fail the item.
+_UV_ENV_PREFIX = r"(?:env\s+(?:(?:-u\s+\S+|-\S+|\w+=\S*)\s+)*|(?:\w+=\S*\s+)+)?"
+_UV_INVOCATION_RE = re.compile(
+    r"(?:^|[;&|(]\s*|\bthen\s+|\bdo\s+)" + _UV_ENV_PREFIX + r"uv\s", re.MULTILINE
+)
 
 
 def _hermetic_sync_timeout_s() -> float:
@@ -729,6 +759,20 @@ _HERMETIC_NODE_ROOT_ENV = "DOD_VERIFY_HERMETIC_NODE_ROOT"
 _PNPM_INVOCATION_RE = re.compile(
     r"(?:^|[;&|(]\s*|\bthen\s+|\bdo\s+)pnpm\s", re.MULTILINE
 )
+
+# OMN-26725: a command check that runs ``onex lab-work`` gets the verifier's bus lane in
+# ``ONEX_LAB_WORK_BUS_LANE``; the lane is the one its SCM reads use (``ONEX_DOD_VERIFY_SCM_BUS_LANE``,
+# default ``dev``).
+_LAB_WORK_INVOCATION_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<![\w./-])onex\s+lab-work(?![\w-])"
+)
+LAB_WORK_BUS_LANE_ENV: Final[str] = "ONEX_LAB_WORK_BUS_LANE"
+_VERIFIER_BUS_LANE_ENV: Final[str] = "ONEX_DOD_VERIFY_SCM_BUS_LANE"
+_VERIFIER_DEFAULT_BUS_LANE: Final[str] = "dev"
+# OMN-26121: the same item gets the directory it runs in as its workspace root in
+# ``OMNIBASE_PATH`` (what the CLI's ``--omnibase-path`` option reads), so the lane declaration
+# is found without every contract naming ``--omnibase-path``.
+LAB_WORK_WORKSPACE_ROOT_ENV: Final[str] = "OMNIBASE_PATH"
 
 # OMN-20768: a command check that runs ``gh pr ...`` or ``gh api ...`` gets the
 # local ``gh`` shim first on its PATH (see ``local_gh_reads``).
@@ -2310,7 +2354,11 @@ class EvidenceCollector:
         *,
         must_fail_runner: ProtocolMustFailTreeRunner | None = None,
         ticket_reader: ProtocolDodTicketCriteriaReader | None = None,
+        local_done_gate_receipts: ProtocolLocalDoneGateReceiptSource | None = None,
     ) -> None:
+        # Receipts local Done gate runs published on the bus; None reads the
+        # store under the evidence home, built on first use.
+        self._local_done_gate_receipts = local_done_gate_receipts
         # OMN-20032 (GC.9): runs one changed test file against the code before
         # the PR. None means the local runner, built on first use from this
         # collector's own lock-exact environments.
@@ -2435,6 +2483,13 @@ class EvidenceCollector:
         self.acceptance_summary: ModelDodAcceptanceSummary | None = None
         # OMN-20696: subject of the contract loaded for the current verdict.
         self.contract_subject: ModelDodContractSubject | None = None
+        # OMN-26725: one (subject, results) pair per governing contract of a
+        # multi-contract ticket, results under their own unprefixed item ids.
+        # Empty for any other run: the aggregate subject of a multi-contract
+        # run is UNBOUND, so a receipt is built per contract from these.
+        self.contract_groups: list[
+            tuple[ModelDodContractSubject, list[ModelEvidenceCheckResult]]
+        ] = []
         # OMN-20945: why the last ``_load_yaml`` returned None (file, line, key
         # for a duplicate mapping key); read when reporting a contract that
         # failed to parse.
@@ -2604,6 +2659,9 @@ class EvidenceCollector:
         governing = sorted(resolved, key=lambda engaged: engaged.pr.repo)
         multi = len(governing) > 1
         results: list[ModelEvidenceCheckResult] = []
+        groups: list[
+            tuple[ModelDodContractSubject, list[ModelEvidenceCheckResult]]
+        ] = []
         summaries: list[ModelDodAcceptanceSummary] = []
         subjects: list[ModelDodContractSubject] = []
         # OMN-20886: each contract's collection resets the criteria pins, so the
@@ -2631,6 +2689,8 @@ class EvidenceCollector:
                 ),
             )
             name = pr.repo.split("/", 1)[-1]
+            if self.contract_subject is not None:
+                groups.append((self.contract_subject, list(item_results)))
             if self._criteria_pins is not None:
                 pin_parts.append((name, self._criteria_pins))
                 if first_criteria_read is None:
@@ -2663,6 +2723,7 @@ class EvidenceCollector:
             self.acceptance_summary = _merge_acceptance_summaries(summaries)
             self._criteria_pins = merge_criteria_pins(pin_parts)
             self._criteria_read_before = first_criteria_read if pin_parts else None
+            self.contract_groups = groups
         elif subjects:
             self.contract_subject = subjects[0]
         self._durable_gate_inputs = ModelDurableEvidenceGateRunCommand(
@@ -2723,6 +2784,7 @@ class EvidenceCollector:
         """
         self.acceptance_summary = None
         self.contract_subject = None
+        self.contract_groups = []
         self.contract_load_error = None
         self.criteria_check = None
         self._criteria_pins = None
@@ -3231,6 +3293,31 @@ class EvidenceCollector:
 
         return failures
 
+    def _local_done_gate_receipt_for(
+        self, ticket_id: str, item_id: str
+    ) -> ModelLocalDoneGateReceipt | None:
+        """The receipt that clears a skipped local_done_gate item, or None.
+
+        Cleared only by a receipt for this ticket, this item id and the contract
+        revision this run resolved, whose latest verdict reads VERIFIED.
+        """
+        subject = self.contract_subject
+        sha = subject.commit_sha if subject is not None else None
+        if sha is None:
+            return None
+        source = self._local_done_gate_receipts
+        if source is None:
+            source = default_receipt_source()
+            if source is None:
+                return None
+            self._local_done_gate_receipts = source
+        return receipt_reads_verified(
+            source.receipts_for(ticket_id),
+            ticket_id=ticket_id,
+            contract_sha=sha,
+            item_id=item_id,
+        )
+
     def _execute_item(
         self,
         item: Any,
@@ -3278,6 +3365,21 @@ class EvidenceCollector:
                     if isinstance(checks, list)
                     else EnumCheckProofClass.INDETERMINATE
                 )
+                receipt = self._local_done_gate_receipt_for(ticket_id, skipped_label)
+                if receipt is not None:
+                    return [
+                        ModelEvidenceCheckResult(
+                            evidence_id=skipped_label,
+                            description=str(item.get("description", skipped_label)),
+                            status=EnumEvidenceCheckStatus.VERIFIED,
+                            proof_class=proof_class,
+                            message=(
+                                "VERIFIED [local_done_gate receipt] -- local Done "
+                                f"gate run {receipt.run_id} on {receipt.host} read "
+                                f"this item verified at contract {receipt.contract_sha}."
+                            ),
+                        )
+                    ]
                 return [
                     ModelEvidenceCheckResult(
                         evidence_id=skipped_label,
@@ -3331,6 +3433,12 @@ class EvidenceCollector:
                         )
                     ]
             results = [self._check_evidence_item(item, ticket_id, path)]
+            # OMN-25856: a check that finished at the budget's edge starts no
+            # follow-up step (live-PR ``gh`` reads, the must-fail control run):
+            # their own ceilings are what outran the dispatch deadline. A green
+            # whose follow-ups did not run is not a green.
+            if budget_exhausted():
+                return [self._budget_spent_result(results[0])]
             if isinstance(item, dict):
                 results.extend(self._live_pr_checks_for_item(item, ticket_id, path))
             results = self._apply_must_fail_control(item, ticket_id, path, results)
@@ -3522,6 +3630,23 @@ class EvidenceCollector:
             reasons.append(surrogate_refusal_reason(probative_class, str(check_value)))
         return " ".join(reasons)
 
+    @staticmethod
+    def _budget_spent_result(
+        head: ModelEvidenceCheckResult,
+    ) -> ModelEvidenceCheckResult:
+        """The item's own result when the budget ended before its follow-ups."""
+        if head.status is not EnumEvidenceCheckStatus.VERIFIED:
+            return head
+        return head.model_copy(
+            update={
+                "status": EnumEvidenceCheckStatus.SKIPPED,
+                "unverifiable_cause": (
+                    EnumEvidenceUnverifiableCause.CHECK_BUDGET_EXCEEDED
+                ),
+                "message": dispatch_budget_exhausted_message(),
+            }
+        )
+
     def _fetch_pr_diff_facts(
         self, repo: str, pr_number: int
     ) -> ModelPrDiffFacts | None:
@@ -3623,7 +3748,7 @@ class EvidenceCollector:
             facts=facts,
             runner=runner,
             repo_dir=repo_dir,
-            timeout_seconds=max(1, int(_check_timeout_s())),
+            timeout_seconds=max(1, int(clamp_to_budget(_check_timeout_s()))),
         )
         return [self._with_control(head, control), *results[1:]]
 
@@ -5678,6 +5803,16 @@ class EvidenceCollector:
                 ),
             )
 
+        if env_flag(_REFRESH_PRODUCT_CLONE_ENV, safe_default=False):
+            self._fast_forward_product_clone(cwd_path, upstream)
+            rc, head_sha, stderr = self._run_git(cwd_path, "rev-parse", "HEAD")
+            if rc != 0 or not head_sha:
+                return ModelProductCloneResolution(
+                    repo_root=repo_root,
+                    freshness=EnumProductCloneFreshness.UNKNOWN,
+                    detail=f"HEAD could not be resolved: {stderr or f'exit {rc}'}",
+                )
+
         rc, behind_raw, stderr = self._run_git(
             cwd_path, "rev-list", "--count", f"HEAD..{upstream}"
         )
@@ -5707,6 +5842,34 @@ class EvidenceCollector:
             comparison_pinned=False,
             behind=behind,
         )
+
+    def _fast_forward_product_clone(self, cwd_path: Path, upstream: str) -> bool:
+        """Fast-forward a clean clone that is only behind ``upstream`` (OMN-26725).
+
+        Runs after the fetch, before the verdict, and only when the runtime
+        declares ``DOD_VERIFY_REFRESH_PRODUCT_CLONE``. Never forces: a dirty
+        tree, a diverged HEAD (local commits upstream lacks) and a failed
+        merge leave the clone as it was, and the caller then measures and
+        refuses it as before.
+        """
+        rc, dirty, _stderr = self._run_git(cwd_path, "status", "--porcelain")
+        if rc != 0 or dirty:
+            return False
+        rc, _out, _stderr = self._run_git(
+            cwd_path, "merge-base", "--is-ancestor", "HEAD", upstream
+        )
+        if rc != 0:
+            return False
+        rc, _out, stderr = self._run_git(cwd_path, "merge", "--ff-only", upstream)
+        if rc != 0:
+            logger.warning(
+                "OMN-26725: fast-forward of %s to %s failed: %s",
+                cwd_path,
+                upstream,
+                stderr,
+            )
+            return False
+        return True
 
     def _is_deployed_product_clone(self, cwd: Path) -> bool:
         owner_tree = (
@@ -5890,7 +6053,7 @@ class EvidenceCollector:
                 comparison_sha=comparison_sha,
                 comparison_pinned=comparison_pinned,
                 behind_count=behind,
-                detail=f"{len(porcelain.splitlines())} tracked path(s) modified",
+                detail=_dirty_detail(porcelain),
             )
 
         return ModelProductCloneResolution(
@@ -6606,6 +6769,22 @@ class EvidenceCollector:
             run_env.pop("PYTHONPATH", None)
             run_env.pop("VIRTUAL_ENV", None)
 
+        # OMN-26725: an item that runs ``onex lab-work`` names no broker of its own, and the CLI
+        # refuses a kafka bus with no lane. The verifier hands the item its own bus lane, the one
+        # it already uses for its SCM reads; a lane the caller set stays, and so does a --bus-lane
+        # flag in the command (the flag beats the environment).
+        if _LAB_WORK_INVOCATION_RE.search(cmd_str) is not None:
+            if run_env is None:
+                run_env = dict(os.environ)
+            if not run_env.get(LAB_WORK_BUS_LANE_ENV):
+                run_env[LAB_WORK_BUS_LANE_ENV] = (
+                    os.environ.get(_VERIFIER_BUS_LANE_ENV) or _VERIFIER_DEFAULT_BUS_LANE
+                )
+            # OMN-26121: and its workspace root; a root the caller set stays, and so does an
+            # --omnibase-path flag in the command (the flag beats the environment).
+            if not run_env.get(LAB_WORK_WORKSPACE_ROOT_ENV):
+                run_env[LAB_WORK_WORKSPACE_ROOT_ENV] = run_cwd or os.getcwd()
+
         # OMN-20768: a command that reads PR facts through ``gh`` runs against a
         # shim that answers the clone-held shapes locally (see local_gh_reads).
         if _GH_READ_INVOCATION_RE.search(cmd_str) is not None:
@@ -6631,7 +6810,10 @@ class EvidenceCollector:
                 run_env if run_env is not None else os.environ
             )
 
-        timeout_s = clamp_to_budget(_check_timeout_s())
+        # OMN-26725: an integration proof declares its own wait; every other
+        # command keeps the global ceiling, and the dispatch budget still clamps.
+        proof_ceiling_s = integration_proof_ceiling_s(cmd_str)
+        timeout_s = clamp_to_budget(max(_check_timeout_s(), proof_ceiling_s or 0.0))
         start = time.monotonic()
         try:
             # OMN-15382: list-form + explicit pipefail (not shell=True /

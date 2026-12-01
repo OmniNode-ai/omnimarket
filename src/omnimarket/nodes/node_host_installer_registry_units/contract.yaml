@@ -7,7 +7,7 @@ lifecycle: experimental
 contract_version: {major: 1, minor: 0, patch: 0}
 node_version: "1.0.0"
 description: >-
-  Install a self-contained copied alarm payload, or render and install a launchd (or, for a unit declaring platform systemd, a systemd user service and timer) registry_module_tick unit that runs a node module of a project with
+  Install a self-contained copied alarm payload, or render and install a launchd (or, for a unit declaring platform systemd or carrying a systemd block on a Linux host, a systemd user service and timer) registry_module_tick unit that runs a node module of a project with
   `uv run --frozen --project <project> python -m <module>`. The project is the canonical registry clone unless the
   unit declares a project path override and the request names a checkout: then the rendered unit runs that checkout,
   which must be a clean git checkout carrying the unit's entry file (and, when the request names an expected
@@ -196,6 +196,8 @@ units:
       # projection read command_env; the commands are the ones the other ledger-writing units run.
       ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
       ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/omnibase_infra/.venv/bin/onex ledger query --stdin"
+      # The onex in that venv hides its internal command groups, `ledger` among them, unless this is on (OMN-26578).
+      ONEX_CLI_SHOW_ALL_COMMANDS: "1"
       ONEX_STATE_DIR: "{registry_root}/.onex_state"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
       # The workspace root the floor_emissions step's emission mirror opens its lane's bus with (OMN-23877): the mirror
@@ -572,6 +574,8 @@ units:
       requires: clean git checkout that carries entry_file
     environment:
       ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/omnibase_infra/.venv/bin/onex ledger query --stdin"
+      # The onex in that venv hides its internal command groups, `ledger` among them, unless this is on (OMN-26578).
+      ONEX_CLI_SHOW_ALL_COMMANDS: "1"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
     evidence_file: .local/state/omni/ledger-host-mirror/last-run.json
     state_directory: .onex_state/ledger-host-mirror
@@ -605,6 +609,8 @@ units:
       requires: clean git checkout that carries entry_file
     environment:
       ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/omnibase_infra/.venv/bin/onex ledger query --stdin"
+      # The onex in that venv hides its internal command groups, `ledger` among them, unless this is on (OMN-26578).
+      ONEX_CLI_SHOW_ALL_COMMANDS: "1"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
       ONEX_LANE_DISPATCH_BUS_APPEND: "{registry_root}/.onex-dispatch-venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
       ONEX_LEDGER_HOST_NAME: h202
@@ -642,6 +648,9 @@ units:
       requires: clean git checkout that carries entry_file
     environment:
       ONEX_LEDGER_CENSUS_ROOT: "{registry_root}"
+      # The daily record is published through the declared-broker publisher, which resolves the broker from
+      # config/lab/ci_bus_lanes.yaml under this root; without it the 2026-11-27 run exited 3 (publish refused).
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
     evidence_file: .local/state/omni/ledger-file-census/last-run.json
     state_directory: .onex_state/ledger-file-census
   # The capture silence watch (node_capture_silence_watch_effect): the host ran this node from a /tmp copy of the source
@@ -715,6 +724,26 @@ units:
     evidence_file: .local/state/omni/tailscale-key-expiry-alarm/last-run.json
     state_directory: .onex_state/tailscale-key-expiry-alarm
     log_directory: .local/state/omni/tailscale-key-expiry-alarm
+  # OMN-26464: the dev host's tenant commands. `onex tenant key mint --store-dev-secret` reads the `secret_store` block of
+  # ~/.onex/config.yaml, and every tenant command reads config/lab/ci_bus_lanes.yaml under $ONEX_WORKSPACE_CONFIG_ROOT. A
+  # dev_host_config unit runs no job: an install renders the whole config document (existing blocks kept, the `secret_store` block
+  # of the overlay_node's overlay added; a non-dev environment or a credential value is refused), pipes it to apply_argv, and writes
+  # the unit's environment entries (the workspace config root first: an environment variable, never a config.yaml key) to
+  # ~/.onex/workspace.env. `--status` is the doctor: it fails while either is absent. Dev hosts only; never a prod or cloud host.
+  dev-host-config:
+    platform: any
+    kind: dev_host_config
+    label: dev-host-config
+    overlay_node: node_dev_signed_in_read_effect
+    apply_argv: [onex, bootstrap, apply]
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+      # The tenant commands also read the workspace root, to find the lane declaration they dial the bus from (OMN-26464).
+      OMNIBASE_PATH: "{registry_root}"
+    state_directory: .onex_state/dev-host-config
   # OMN-26553: the lab alarm's two condition schedules, declared in the lab alarm overlay (condition_schedules) and rendered by the
   # node's own `schedule install --condition <verb>`, ran nowhere: no installer installed them. A node_schedule unit hands the
   # render, the load and the removal to that scheduler for the host the request names (--host-name), so the label, the interval and
@@ -878,11 +907,83 @@ units:
       - ONEX_SKILL_OVERLAY_ROOTS
     # OMN-23323: an overlay root is never a worktree; the installer refuses one, in a default or an override.
     environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
-    environment:
+    environment: &probe_tick_environment
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}:{marketplace_root}/plugins/onex-overlays/overlays"
       ONEX_STATE_DIR: "{registry_root}/.onex_state"
     evidence_file: .local/state/omni/c32-auth-boundary-probe/last-run.json
     state_directory: .onex_state/c32-auth-boundary-probe
+  # The C30 Claude Code plugin delegation probe (node_c30_claude_code_plugin_probe_effect, OMN-19966), once a day on a Linux lab
+  # host: a systemd user service and timer. One run installs the published onex plugin into a scratch Claude Code profile, drives
+  # /onex:delegate from it, finds the receipt, reads the run back from the served dashboard and publishes the run on the node's
+  # result topic, where the launch reading (M1) reads C30. The profile and the history size are the node's overlay, found
+  # under ONEX_SKILL_OVERLAY_ROOTS; this unit holds none of them. The subscription token the probe
+  # checks for by presence is read from the unit's environment file, placed on the host by its operator and never by this contract.
+  c30-claude-code-plugin-probe:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-c30-claude-code-plugin-probe
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 86400
+      # The node's own timeout_ms is 3900000 (its contract); the unit ends a hung run at 3960 s and exits 124.
+      run_timeout_s: 3960
+      run_at_load: true
+      description: every 86400 s and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_c30_claude_code_plugin_probe_effect.runtime_c30_probe_tick
+    entry_file: src/omnimarket/nodes/node_c30_claude_code_plugin_probe_effect/runtime_c30_probe_tick.py
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_file: .config/onex/c30-claude-code-plugin-probe.env
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    # OMN-23323: an overlay root is never a worktree; the installer refuses one, in a default or an override.
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment: *probe_tick_environment
+    evidence_file: .local/state/omni/c30-claude-code-plugin-probe/last-run.json
+    state_directory: .onex_state/c30-claude-code-plugin-probe
+  # The C31 local dashboard parity probe (node_c31_local_dashboard_parity_probe_effect, OMN-19966), once a day on a Linux lab host:
+  # a systemd user service and timer. One run seeds a measured fixture delegation in a scratch HOME, starts the real `onex dashboard`
+  # there, reads the served Runs exposure and Overview's savings figure with the session bearer token and compares them with
+  # `onex metering --json`, then publishes the run on the node's result topic, where the launch reading (M1) reads C31. The profile
+  # and the history size are the node's overlay, found under ONEX_SKILL_OVERLAY_ROOTS; this unit holds none of them.
+  c31-local-dashboard-parity-probe:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-c31-local-dashboard-parity-probe
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 86400
+      # The node's own timeout_ms is 1200000 (its contract); the unit ends a hung run at 1260 s and exits 124.
+      run_timeout_s: 1260
+      run_at_load: true
+      description: every 86400 s and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_c31_local_dashboard_parity_probe_effect.runtime_c31_probe_tick
+    entry_file: src/omnimarket/nodes/node_c31_local_dashboard_parity_probe_effect/runtime_c31_probe_tick.py
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    # OMN-23323: an overlay root is never a worktree; the installer refuses one, in a default or an override.
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment: *probe_tick_environment
+    evidence_file: .local/state/omni/c31-local-dashboard-parity-probe/last-run.json
+    state_directory: .onex_state/c31-local-dashboard-parity-probe
   # The delegation checks C13, C14 and C17 (node_delegation_check_probe_effect, OMN-26043), once an hour on a Linux lab host: a
   # systemd user service and timer. One run sends each check's task through the responder row of the settings store (local
   # least busy, then openrouter, then claude_api) and publishes each run on the node's result topic, where the beta board reads
@@ -915,9 +1016,20 @@ units:
       - ONEX_SKILL_OVERLAY_ROOTS
     # OMN-23323: an overlay root is never a worktree; the installer refuses one, in a default or an override.
     environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    # OMN-26043: the settings store reader keeps the probe's two settings rows (delegation_check_responders and
+    # delegation_check_gateway) in its snapshot directory, which has the layout of a root of node settings. It is appended
+    # as the last root, so every root declared above still answers first. With it absent the probe found neither row (measured on h051).
+    environment_append_roots:
+      ONEX_SKILL_OVERLAY_ROOTS:
+        - "{home}/.local/state/onex/overlay-store"
     environment:
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}:{marketplace_root}/plugins/onex-overlays/overlays"
       ONEX_STATE_DIR: "{registry_root}/.onex_state"
+      # OMN-26043: the probe publishes its event on the lane bus named in its overlay; the lane declaration table
+      # (config/lab/ci_bus_lanes.yaml) that names the lane's broker is found under these two roots, as for the other
+      # registry units. No KAFKA_* variable names a broker (measured on h051: the unit rendered none and the event was not delivered).
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
     evidence_file: .local/state/omni/delegation-check-probe/last-run.json
     state_directory: .onex_state/delegation-check-probe
   # The overlay store's loader on a Linux pool host (OMN-23353): every 300 s it checks this host's clone of the overlay home,
@@ -1566,6 +1678,8 @@ units:
       ONEX_PR_WATCHER_STATE: "{registry_root}/.claude_scratch/pr-watcher/state.json"
       OMNIBASE_PATH: "{registry_root}"
       ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/onex ledger query --stdin"
+      # The onex in that venv hides its internal command groups, `ledger` among them, unless this is on (OMN-26578).
+      ONEX_CLI_SHOW_ALL_COMMANDS: "1"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
     evidence_file: .local/state/omni/review-gate-context-probe/last-run.json
     state_directory: .onex_state/review-gate-context-probe
@@ -1725,6 +1839,8 @@ units:
       PATH: "{registry_root}/omnibase_infra/scripts:{home}/.local/bin:/usr/local/bin:/usr/bin:/bin"
       # The open lane claims are read over the bus, never from the ledger file: the overlay's ledger_read names this variable.
       ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/onex ledger query --stdin"
+      # The onex in that venv hides its internal command groups, `ledger` among them, unless this is on (OMN-26578).
+      ONEX_CLI_SHOW_ALL_COMMANDS: "1"
       ONEX_STATE_DIR: "{registry_root}/.onex_state"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
     evidence_file: .local/state/omni/lane-host-pool-snapshot/last-run.json
@@ -1767,6 +1883,8 @@ units:
       PATH: "{registry_root}/omnibase_infra/scripts:{home}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
       # The open lane claims are read over the bus, never from the ledger file: the overlay's ledger_read names this variable.
       ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/onex ledger query --stdin"
+      # The onex in that venv hides its internal command groups, `ledger` among them, unless this is on (OMN-26578).
+      ONEX_CLI_SHOW_ALL_COMMANDS: "1"
       ONEX_STATE_DIR: "{registry_root}/.onex_state"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
     evidence_file: .local/state/omni/lane-host-pool-snapshot/last-run.json
@@ -2423,9 +2541,28 @@ units:
     # A run that outlives this many seconds is ended with its process group and exits 124 (run_timeout_s, OMN-22881).
     # The node's own timeout_ms is 900000 (its contract), so the unit ends a run at the bound the node declares.
     run_timeout_s: 900
+    # The tick reuses the environment installation prepared and never syncs the clone's venv back to its own lock: a sync swaps
+    # omnibase-core under the other jobs mid-run (ModuleNotFoundError, OMN-19998).
+    tick_no_sync: true
     interpreter_candidates:
       - /opt/homebrew/bin/python3.13
       - /usr/local/bin/python3.13
+    # One declaration, two platforms: a Linux host installs this unit as a systemd user service and timer from the fields
+    # below, which replace the launchd fields of the same name; every other field (module, environment, configuration,
+    # state) is shared, and the Mac installs the launchd job above. The host's platform selects, no install names it.
+    systemd:
+      label: onex-silent-failure-alarm
+      template: templates/onex-registry-module-tick.service.tmpl
+      timer_template: templates/onex-registry-module-tick.timer.tmpl
+      schedule:
+        start_interval: 300
+        run_timeout_s: 900
+        run_at_load: true
+        description: every 300 s and at load
+      interpreter_candidates:
+        - /usr/bin/python3.12
+        - /usr/bin/python3.13
+        - /usr/local/bin/python3.13
     module: omnimarket.nodes.node_silent_failure_alarm_effect.runtime_silent_failure_alarm
     entry_file: src/omnimarket/nodes/node_silent_failure_alarm_effect/runtime_silent_failure_alarm.py
     project_path_override:
@@ -2442,6 +2579,9 @@ units:
       # The alarm reads the lab host table (which hosts are unavailable) through the overlay roots alone; the config
       # owner's copy is no longer a source (OMN-23950), so the unit names the overlays clone first, then the plugin copy.
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}:{marketplace_root}/plugins/onex-overlays/overlays"
+      # The alarm appends its episode rows over the bus through this command, bus lane and workspace root bound; without it the
+      # append runs `onex work-ledger`, which binds neither and exits 69 on a pool host (OMN-24562).
+      ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
     # The configuration the alarm reads from ONEX_SILENT_FAILURE_ALARM_CONFIG (OMN-22778), written by the installer so a
     # reinstall reproduces it and nobody writes it by hand. Built-in placeholders: {home} and {registry_root}.
     # Each input is a request field, else the installing shell's
@@ -2506,6 +2646,7 @@ units:
       description: every 21600 s and at load
     registry_project: omnimarket
     run_timeout_s: 900
+    tick_no_sync: true
     interpreter_candidates:
       - /opt/homebrew/bin/python3.13
       - /usr/local/bin/python3.13
@@ -2527,6 +2668,7 @@ units:
       description: every 300 s and at load
     registry_project: omnimarket
     run_timeout_s: 240
+    tick_no_sync: true
     interpreter_candidates:
       - /opt/homebrew/bin/python3.13
       - /usr/local/bin/python3.13
@@ -2582,6 +2724,8 @@ units:
       PATH: "{registry_root}/omnibase_infra/scripts:{home}/.local/bin:/usr/local/bin:/usr/bin:/bin"
       # The select step reads the rolling ledger's rows over the bus, never from the ledger file: the reader overlay's read names this variable.
       ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/onex ledger query --stdin"
+      # The onex in that venv hides its internal command groups, `ledger` among them, unless this is on (OMN-26578).
+      ONEX_CLI_SHOW_ALL_COMMANDS: "1"
       ONEX_STATE_DIR: "{registry_root}/.onex_state"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
     evidence_file: .local/state/omni/lab-fill-tick/last-run.json
@@ -2624,6 +2768,8 @@ units:
       # The ledger over the bus (OMN-26329): the tick reads its window with the paged read command and appends its STATUS row with
       # the append command, as the other ledger-writing units do; the unit names no ledger file.
       ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/omnibase_infra/.venv/bin/onex ledger query --stdin"
+      # The onex in that venv hides its internal command groups, `ledger` among them, unless this is on (OMN-26578).
+      ONEX_CLI_SHOW_ALL_COMMANDS: "1"
       ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
       ONEX_STATE_DIR: "{registry_root}/.onex_state"
