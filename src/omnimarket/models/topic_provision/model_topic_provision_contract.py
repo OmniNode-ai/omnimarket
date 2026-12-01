@@ -19,3 +19,4 @@ class ModelTopicProvisionContract(BaseModel):
     topics: tuple[str, ...] = ()
     writer_topics: ModelWriterTopicsTemplate | None = None
     host_unit_publish_topics: tuple[str, ...] = ()
+    externally_consumed_publish_topics: tuple[str, ...] = ()

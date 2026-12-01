@@ -12,8 +12,11 @@ from __future__ import annotations
 
 import getpass
 import os
+import plistlib
+import re
 import shlex
 import subprocess
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -111,10 +114,34 @@ def _quoted_env_value(argv: str) -> str:
     return '"' + argv.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def _lines_of(text: str) -> dict[str, str]:
+    """The ``NAME=value`` lines of a rendered environment file, its comment lines left out."""
+    return dict(
+        line.split("=", 1)
+        for line in text.splitlines()
+        if "=" in line and not line.startswith("#")
+    )
+
+
+def _elapsed_seconds(etime: str) -> int | None:
+    """``ps -o etime=`` as seconds: ``[[dd-]hh:]mm:ss``, or bare seconds."""
+    found = re.fullmatch(r"(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)|(\d+)", etime)
+    if found is None:
+        return None
+    if found.group(5) is not None:
+        return int(found.group(5))
+    days, hours, minutes, seconds = (int(g or 0) for g in found.groups()[:4])
+    return ((days * 24 + hours) * 60 + minutes) * 60 + seconds
+
+
 def _tail(path: Path, lines: int) -> str:
     return "".join(
         path.read_text(encoding="utf-8", errors="replace").splitlines(True)[-lines:]
     )
+
+
+UNLOAD_POLLS = 20
+UNLOAD_POLL_SECONDS = 0.5
 
 
 class HandlerServeUnits:
@@ -129,8 +156,14 @@ class HandlerServeUnits:
         user: Callable[[], str] = getpass.getuser,
         contract_path: Path | None = None,
         volume: VolumeReader = read_live_volume,
+        uid: Callable[[], int] = os.getuid,
+        clock: Callable[[], float] = time.time,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
+        self._sleep = sleep
         self._volume = volume
+        self._uid = uid
+        self._clock = clock
         self._run = run
         self._hosts = hosts
         self._overlay = overlay
@@ -142,6 +175,11 @@ class HandlerServeUnits:
     def handle(self, request: ModelServeUnitsRequest) -> ModelServeUnitsResult:
         try:
             declared = self._overlay()
+            if request.platform == "launchd" and request.mode in (
+                "status",
+                "uninstall",
+            ):
+                return self._launchd_status_or_uninstall(request, declared)
             if request.mode == "status":
                 return self._status(request, declared)
             if request.mode == "uninstall":
@@ -217,7 +255,7 @@ class HandlerServeUnits:
             raise RefusalError(
                 2, "no-bus-lane", "the lab_hosts overlay declares no bus_lane"
             )
-        if row.local:
+        if row.local and request.platform == "systemd":
             raise RefusalError(
                 64,
                 "local-host",
@@ -358,6 +396,8 @@ class HandlerServeUnits:
             lane_roots,
         )
         if request.mode == "dry-run":
+            if request.platform == "launchd":
+                texts = self._plists(request, declared, texts)
             return ModelServeUnitsResult(
                 unit=request.unit,
                 mode=request.mode,
@@ -366,6 +406,8 @@ class HandlerServeUnits:
                 environments=texts,
                 worktree_root=worktrees.state(dry_run=True),
             )
+        if request.platform == "launchd":
+            return self._write_launchd(request, declared, texts, work_root, worktrees)
         user = self._user()
         linger = self._run(["loginctl", "show-user", user, "-p", "Linger", "--value"])
         if (linger.stdout or "").rstrip("\n") != "yes":
@@ -420,7 +462,9 @@ class HandlerServeUnits:
         lane_roots: list[str],
     ) -> dict[str, str]:
         unit = self._unit
-        path = str(unit["path"]).format(home=request.home)
+        path = str(
+            unit["launchd"]["path"] if request.platform == "launchd" else unit["path"]
+        ).format(home=request.home)
         root = request.registry_root
 
         def header(entry: ModelUnitDeclaration) -> str:
@@ -574,6 +618,10 @@ class HandlerServeUnits:
         started = self._unit_value(entry.name, "ExecMainStartTimestamp").removeprefix(
             "@"
         )
+        stamp = self._clone_head_time(request)
+        return started.isdigit() and stamp is not None and int(started) < stamp
+
+    def _clone_head_time(self, request: ModelServeUnitsRequest) -> int | None:
         head = self._run(
             [
                 "git",
@@ -586,7 +634,7 @@ class HandlerServeUnits:
             ]
         )
         stamp = (head.stdout or "").strip()
-        return started.isdigit() and stamp.isdigit() and int(started) < int(stamp)
+        return int(stamp) if stamp.isdigit() else None
 
     def _work_units(self, entry: ModelUnitDeclaration) -> bool:
         """Whether the unit's serve has a child process: a running lab work unit a restart would cut off."""
@@ -594,6 +642,173 @@ class HandlerServeUnits:
         if not pid.isdigit() or pid == "0":
             return False
         return bool((self._run(["pgrep", "-P", pid]).stdout or "").strip())
+
+    # -- launchd (macOS host) -------------------------------------------------------------------
+
+    def _launchd_units(
+        self, declared: ModelServeUnitsOverlay
+    ) -> list[tuple[str, ModelUnitDeclaration]]:
+        """The units a launchd host runs: the serve and its lane serves; the clone refresh is a systemd unit only."""
+        return [
+            (role, e) for role, e in self._declared_units(declared) if role == "serve"
+        ]
+
+    def _label(self, entry: ModelUnitDeclaration) -> str:
+        launchd = self._unit["launchd"]
+        name = entry.name.removesuffix(".service").removeprefix(
+            str(launchd["label_strip_prefix"])
+        )
+        return f"{launchd['label_prefix']}.{name}"
+
+    def _plists(
+        self,
+        request: ModelServeUnitsRequest,
+        declared: ModelServeUnitsOverlay,
+        texts: dict[str, str],
+    ) -> dict[str, str]:
+        """One property list per launchd unit, its environment the lines of the rendered environment file."""
+        launchd = self._unit["launchd"]
+        plists: dict[str, str] = {}
+        for _role, entry in self._launchd_units(declared):
+            environment = _lines_of(texts[Path(entry.env_file).name])
+            log = f"{request.home}/{entry.log_directory}/serve.log"
+            document = {
+                "Label": self._label(entry),
+                "ProgramArguments": ["/bin/bash", "-c", str(launchd["command"])],
+                "EnvironmentVariables": environment,
+                "RunAtLoad": True,
+                "KeepAlive": True,
+                "ThrottleInterval": int(launchd["throttle_interval"]),
+                "StandardOutPath": log,
+                "StandardErrorPath": log,
+            }
+            plists[f"{self._label(entry)}.plist"] = plistlib.dumps(document).decode()
+        return plists
+
+    def _domain(self) -> str:
+        return f"gui/{self._uid()}"
+
+    def _serve_pid(self, label: str) -> int | None:
+        """The serve's pid (0: loaded, not running), or None when launchd has not loaded the label."""
+        done = self._run(["launchctl", "print", f"{self._domain()}/{label}"])
+        if done.returncode:
+            return None
+        found = re.search(r"^\s*pid = (\d+)", done.stdout or "", re.MULTILINE)
+        return int(found.group(1)) if found else 0
+
+    def _await_unloaded(self, label: str) -> None:
+        """``launchctl bootout`` returns before the label is gone, and a bootstrap of a label still loaded fails with 5."""
+        for _ in range(UNLOAD_POLLS):
+            if self._serve_pid(label) is None:
+                return
+            self._sleep(UNLOAD_POLL_SECONDS)
+        raise FailureError(
+            5,
+            f"launchd label {label} is still loaded {UNLOAD_POLLS} polls after bootout",
+        )
+
+    def _started_at(self, pid: int) -> float | None:
+        """When the process began, from its elapsed time (macOS ps has no etimes)."""
+        done = self._run(["ps", "-o", "etime=", "-p", str(pid)])
+        elapsed = _elapsed_seconds((done.stdout or "").strip())
+        return None if elapsed is None else self._clock() - elapsed
+
+    def _launchd_behind_clone(self, request: ModelServeUnitsRequest, pid: int) -> bool:
+        started = self._started_at(pid)
+        stamp = self._clone_head_time(request)
+        return started is not None and stamp is not None and started < stamp
+
+    def _children(self, pid: int) -> bool:
+        return bool((self._run(["pgrep", "-P", str(pid)]).stdout or "").strip())
+
+    def _write_launchd(
+        self,
+        request: ModelServeUnitsRequest,
+        declared: ModelServeUnitsOverlay,
+        texts: dict[str, str],
+        work_root: Path,
+        worktrees: WorktreeRootPlan,
+    ) -> ModelServeUnitsResult:
+        home = Path(request.home)
+        agents = home / str(self._unit["launchd"]["agents_directory"])
+        agents.mkdir(parents=True, exist_ok=True)
+        work_root.mkdir(parents=True, exist_ok=True)
+        linked = apply_worktree_root(worktrees)
+        for lane_serve in declared.lane_serves:
+            (home / lane_serve.work_directory).mkdir(parents=True, exist_ok=True)
+        plists = self._plists(request, declared, texts)
+        changed, held, out = False, [], ""
+        for _role, entry in self._launchd_units(declared):
+            label = self._label(entry)
+            (home / entry.log_directory).mkdir(parents=True, exist_ok=True)
+            destination = agents / f"{label}.plist"
+            wanted = plists[f"{label}.plist"].encode()
+            pid = self._serve_pid(label)
+            rewritten = not destination.is_file() or destination.read_bytes() != wanted
+            if rewritten:
+                destination.write_bytes(wanted)
+                destination.chmod(0o644)
+            if rewritten and pid is not None:
+                self._checked(["launchctl", "bootout", f"{self._domain()}/{label}"])
+                self._await_unloaded(label)
+            if rewritten or pid is None:
+                self._checked(
+                    ["launchctl", "bootstrap", self._domain(), str(destination)]
+                )
+                out += f"bootstrapped {label}\n"
+                changed = True
+            elif pid and self._launchd_behind_clone(request, pid):
+                if self._children(pid):
+                    held.append(label)
+                    out = (
+                        f"held: {label} runs lab work units and started before its clone's HEAD; install again when idle\n"
+                        + out
+                    )
+                else:
+                    self._checked(
+                        ["launchctl", "kickstart", "-k", f"{self._domain()}/{label}"]
+                    )
+                    out += f"restarted {label} (started before its clone's HEAD)\n"
+                    changed = True
+        if not changed and not held:
+            out = "no change\n" + out
+        return ModelServeUnitsResult(
+            unit=request.unit,
+            mode=request.mode,
+            status="success",
+            reason="serve-restart-held" if held else "",
+            stdout=out,
+            changed=changed or linked,
+            environments=plists,
+            worktree_root=worktrees.state(dry_run=False),
+        )
+
+    def _launchd_status_or_uninstall(
+        self, request: ModelServeUnitsRequest, declared: ModelServeUnitsOverlay
+    ) -> ModelServeUnitsResult:
+        home = Path(request.home)
+        agents = home / str(self._unit["launchd"]["agents_directory"])
+        code, out = 0, ""
+        for _role, entry in self._launchd_units(declared):
+            label = self._label(entry)
+            if request.mode == "uninstall":
+                self._run(["launchctl", "bootout", f"{self._domain()}/{label}"])
+                (agents / f"{label}.plist").unlink(missing_ok=True)
+                continue
+            done = self._run(["launchctl", "print", f"{self._domain()}/{label}"])
+            out += done.stdout or ""
+            code = done.returncode or code
+            log = home / entry.log_directory / "serve.log"
+            if log.is_file():
+                out += _tail(log, LOG_TAIL_LINES)
+        return ModelServeUnitsResult(
+            unit=request.unit,
+            mode=request.mode,
+            status="success" if not code else "failure",
+            exit_code=code,
+            stdout=out,
+            changed=request.mode == "uninstall",
+        )
 
     # -- status and uninstall -----------------------------------------------------------------
 
