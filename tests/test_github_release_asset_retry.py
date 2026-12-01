@@ -77,7 +77,7 @@ def test_persistent_gateway_failure_stops_after_the_declared_attempts(
     assert not destination.exists()
 
 
-@pytest.mark.parametrize("status", [400, 401, 403, 404, 429, 500, 501, 618])
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 429, 500, 501])
 def test_other_http_failures_are_not_retried(
     status: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -169,7 +169,7 @@ def test_jwt_expiry_recovers_with_a_fresh_public_request(
     assert expired_body.closed
 
 
-def test_persistent_jwt_expiry_stops_after_one_refresh(
+def test_persistent_jwt_expiry_stops_after_one_refresh_and_the_declared_attempts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     expiries = [
@@ -180,7 +180,7 @@ def test_persistent_jwt_expiry_stops_after_one_refresh(
             Message(),
             io.BytesIO(),
         )
-        for i in range(2)
+        for i in range(_POLICY.attempts + 1)
     ]
     open_url = Mock(side_effect=expiries)
     monkeypatch.setattr("omnimarket.github_api.urllib.request.urlopen", open_url)
@@ -193,7 +193,7 @@ def test_persistent_jwt_expiry_stops_after_one_refresh(
         github_api.download_release_asset(_URL, destination)
 
     assert refused.value.status_code == 618
-    assert refused.value.__cause__ is expiries[1]
-    assert open_url.call_count == 2
-    sleep.assert_not_called()
+    assert refused.value.__cause__ is expiries[-1]
+    assert open_url.call_count == _POLICY.attempts + 1
+    assert sleep.call_args_list == [call(d) for d in _POLICY.delays_seconds]
     assert destination.read_bytes() == b"existing"
