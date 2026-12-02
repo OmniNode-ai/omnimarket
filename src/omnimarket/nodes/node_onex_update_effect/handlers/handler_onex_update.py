@@ -237,12 +237,26 @@ class HandlerOnexUpdate:
         found = shutil.which("uv")
         if found:
             return found
-        private = self._home / ".local" / "share" / "omninode" / "uv" / "uv"
-        if private.is_file() and os.access(private, os.X_OK):
-            return str(private)
+        for data in self._data_homes():
+            private = data / "omninode" / "uv" / "uv"
+            if private.is_file() and os.access(private, os.X_OK):
+                return str(private)
         raise ModelOnexError(
             f"uv was not found. Run the installer to update onex: {INSTALL_LINE}"
         )
+
+    def _data_homes(self) -> list[Path]:
+        """Where the installer may have put its private uv.
+
+        It uses the XDG data directory, which is where uv put this tool too
+        (<data>/uv/tools/<package>), so a custom one is read from where this
+        install is rather than from the environment of today's shell.
+        """
+        homes = [self._home / ".local" / "share"]
+        parents = self._env.parents
+        if len(parents) > 2 and (parents[0].name, parents[1].name) == ("tools", "uv"):
+            homes.insert(0, parents[2])
+        return homes
 
     def _dashboard_running(self) -> bool:
         record = self._home / ".onex" / "dashboard.json"

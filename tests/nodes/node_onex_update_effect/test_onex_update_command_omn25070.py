@@ -326,6 +326,25 @@ def test_the_installers_private_uv_is_used(machine: Machine) -> None:
     assert machine.installed() == NEW
 
 
+def test_the_private_uv_is_found_under_a_custom_data_directory(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With XDG_DATA_HOME set, uv keeps the tool and the installer keeps its
+    private uv under that directory, not under ~/.local/share."""
+    data = machine.root / "xdg-data"
+    env = data / "uv" / "tools" / "omninode-onex"
+    env.parent.mkdir(parents=True)
+    machine.env.rename(env)
+    machine.env = env
+    monkeypatch.setattr(sys, "prefix", str(env))
+    monkeypatch.setenv("XDG_DATA_HOME", str(data))
+    (machine.path / "uv").rename(machine.state / "uv.aside")
+    machine.add_uv(data / "omninode" / "uv" / "uv")
+    result = machine.run()
+    assert result.exit_code == 0, result.output
+    assert machine.installed() == NEW
+
+
 def test_a_failed_install_says_what_is_still_installed(machine: Machine) -> None:
     (machine.state / "uv.fails").touch()
     result = machine.run()
