@@ -44,7 +44,10 @@ output_model:
   description: Whether the wave may start, the words that say why, and how many reads it took.
 
 runtime_dispatch:
-  external_trigger: true
+  external_trigger: Run by the delegation-regression-nightly workflow as the step before its wave; nothing on the bus starts this node.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_delegation_deploy_wait_effect --lane <lane> --host <host>
+    owner: OmniNode Platform Team
 
 event_bus:
   subscribe_topics: []

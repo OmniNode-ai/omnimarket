@@ -169,3 +169,16 @@ def test_main_exits_one_naming_the_job_when_the_build_never_ends(
         == 1
     )
     assert "5f0a4831-422c-41ca-b487-6302bb0d05db" in capsys.readouterr().out
+
+
+def test_the_node_declares_the_nightly_as_its_trigger() -> None:
+    """The trigger check refuses a node that nothing runs; this node is run by the nightly step."""
+    from pathlib import Path
+
+    from omnimarket.nodes.node_trigger_declaration_check_effect.runtime_trigger_declaration_check import (
+        main as trigger_check,
+    )
+
+    root = Path(__file__).resolve().parents[3]
+    contract = "src/omnimarket/nodes/node_delegation_deploy_wait_effect/contract.yaml"
+    assert trigger_check(["--root", str(root), "--contract", contract]) == 0
