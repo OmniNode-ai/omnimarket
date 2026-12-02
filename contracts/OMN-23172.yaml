@@ -125,3 +125,17 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_delegation_scenario_r2_effect/test_subprocess_overlay_roots.py -q --no-cov -n 0 -p no:randomly -k project_environment_bin
     cwd: .
+- id: dod-omn23172-ladder-liveness
+  description: 'A dead local gateway-ladder backend turns the chain-routed delegation checks red with the address named even when the fallback tier served, and a live ladder passes (not bound to a live criterion: the live ticket lists AC1, AC2 and AC6 only, and this change proves none of them).'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect/test_ladder_backend_liveness.py -q --no-cov -n 0 -p no:randomly -k "known_good or known_bad or every_local"
+    cwd: .
+- id: dod-omn23172-ladder-served-by
+  description: 'Each delegation-check run record names the backend (provider:model) that served the request.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect/test_ladder_backend_liveness.py -q --no-cov -n 0 -p no:randomly -k served
+    cwd: .
