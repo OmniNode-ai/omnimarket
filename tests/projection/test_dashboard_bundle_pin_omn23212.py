@@ -23,10 +23,10 @@ Amendment 5 (2026-11-28, OMN-26767): the pin moves to omnidash v1.1.17 (signed t
 merge 46cec44f), which carries the dashboard window, rollout and failed-read fixes (OMN-26665,
 omnidash#543) and the safe markdown run page (OMN-26646, omnidash#542).
 
-Amendment 6 (2026-12-02, OMN-25070): the pin moves to omnidash v1.1.18 (signed tag on b29fb53c,
-omnidash#552), which carries the Overview Work cards kept off the headline cards (OMN-25104,
-omnidash#550), Done and Running on the Overview status line (omnidash#552) and the
-delegation-quality section on the Usage page (OMN-26623, omnidash#545).
+Amendment 6 (2026-12-02, OMN-25104): the pin moves to omnidash v1.1.18 (signed tag on omnidash#552's
+merge b29fb53c), which carries the Overview cards that no longer overlap (omnidash#550, a2ed4d06),
+the 1.1.18 release prep (omnidash#551, 284f5b54) and Done and Running on the Overview status line
+with even card rows, larger click areas and day charts that scroll on a phone (omnidash#552).
 
 Failure modes:
 
