@@ -451,3 +451,47 @@ def test_h14_a_refresh_with_no_new_refresh_token_keeps_the_old_one(
     assert stored is not None
     assert stored.refresh_token == first.refresh_token
     assert stored.access_token == session.access_token
+
+
+_GOOD_DEV = (
+    "  dev:\n    issuer: https://sign-in.test/realms/omninode\n    client_id: onex-cli\n"
+    "    dashboard: https://dashboard.dev.test\n    gateway: https://gateway.dev.test\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("content", "said"),
+    [
+        (
+            b"environments:\n  dev:\n    yes: x\ndefault_environment: dev\n",
+            "dev has a setting",
+        ),
+        (
+            b"environments:\n  dev:\n    1: x\ndefault_environment: dev\n",
+            "dev has a setting",
+        ),
+        (b"\xff\xfe\x00environments: {}\n", "is not UTF-8 text"),
+        (
+            ("environments:\n" + _GOOD_DEV + "default_environment: [dev]\n").encode(),
+            "default_environment",
+        ),
+    ],
+    ids=["yes-key", "number-key", "not-utf8", "list-default"],
+)
+def test_h12_odd_keys_bytes_and_defaults_are_named_too(
+    home: Path,
+    realm: FakeRealm,
+    monkeypatch: pytest.MonkeyPatch,
+    content: bytes,
+    said: str,
+) -> None:
+    (home / "environments.yaml").write_bytes(content)
+    result = CliRunner().invoke(cli_sign_in.settings_command, [])
+    assert result.exit_code != 0
+    assert result.exception is None or isinstance(result.exception, SystemExit), (
+        result.exception
+    )
+    assert said in result.output, result.output
+    assert str(home / "environments.yaml") in result.output
+    # The account line the app shows reads the same file and must not crash.
+    assert cli_sign_in.signed_in_account() is None

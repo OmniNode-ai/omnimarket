@@ -55,6 +55,11 @@ def load_sign_in_environments(
             f"({exc.strerror or type(exc).__name__}).",
             error_code=EnumCoreErrorCode.CONFIGURATION_NOT_FOUND,
         ) from exc
+    except UnicodeDecodeError as exc:
+        raise ModelOnexError(
+            f"the onex environments file {path} is not UTF-8 text.",
+            error_code=EnumCoreErrorCode.CONFIGURATION_PARSE_ERROR,
+        ) from exc
     except yaml.YAMLError as exc:
         mark = getattr(exc, "problem_mark", None)
         where = f" (line {mark.line + 1})" if mark is not None else ""
@@ -73,7 +78,7 @@ def load_sign_in_environments(
         for name, entry in entries.items()
     }
     default = document.get("default_environment")
-    if default not in environments:
+    if not isinstance(default, str) or default not in environments:
         raise ModelOnexError(
             f"{path}: default_environment {default!r} is not one of "
             f"{', '.join(sorted(environments))}.",
@@ -88,6 +93,12 @@ def _environment(path: Path, name: str, entry: object) -> ModelSignInEnvironment
         raise ModelOnexError(
             f"{path}: environment {name} must be a list of settings "
             "(issuer, client_id, dashboard, gateway).",
+            error_code=EnumCoreErrorCode.INVALID_CONFIGURATION,
+        )
+    if not all(isinstance(key, str) for key in entry):
+        raise ModelOnexError(
+            f"{path}: environment {name} has a setting whose name is not text "
+            "(quote names such as yes, no, on, off and numbers).",
             error_code=EnumCoreErrorCode.INVALID_CONFIGURATION,
         )
     try:
