@@ -4,6 +4,8 @@
 """Verify the temporary native test inventory against the original test functions."""
 
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -228,3 +230,34 @@ def test_manifest_inventory() -> None:
                 assert group["status"] in _DEFERRED_OR_DROPPED, source
                 assert group.keys() == {"behavior", "status", "reason"}, source
                 assert group["reason"].strip(), source
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("task", ["models"])
+def test_ported_targets_are_collected_unit_tests(task: str) -> None:
+    manifest = yaml.safe_load(
+        Path(__file__).with_name("port_manifest.yaml").read_text(encoding="utf-8")
+    )
+    targets = {
+        group["target"]
+        for row in manifest["source_tests"]
+        for group in [row, *row.get("additional_groups", [])]
+        if group["status"] == "ported" and group["task"] == task
+    }
+    assert targets, f"No tests recorded for {task}"
+    files = sorted({target.partition("::")[0] for target in targets})
+    root = Path(__file__).resolve().parents[2]
+    collection = subprocess.run(
+        [sys.executable, "-m", "pytest", "--collect-only", "-q", "-m", "unit", *files],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert collection.returncode == 0, collection.stdout + collection.stderr
+    collected = {
+        line.partition("[")[0]
+        for line in collection.stdout.splitlines()
+        if "::" in line
+    }
+    assert targets <= collected, sorted(targets - collected)
