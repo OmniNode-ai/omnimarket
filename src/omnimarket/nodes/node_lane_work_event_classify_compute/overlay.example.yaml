@@ -14,6 +14,9 @@ ci_verdict_events:
   red: check_red
   pending: check_pending
 rules:
+  - pattern: 'refused node_[a-z0-9_]+: node_[a-z0-9_]+ requires the overlay '
+    event: overlay_pr_needed
+    ignore_case: false
   - pattern: 'check-release-identity|release identity'
     event: commit_refused
     event_class: release_identity

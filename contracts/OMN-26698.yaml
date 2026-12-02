@@ -76,3 +76,15 @@ dod_evidence:
           uv run --frozen --no-editable pytest tests/nodes/node_pr_duplicate_guard_compute/test_pr_duplicate_guard_shared_model_file.py
           -q -n 0 --no-cov --refuse-skips -o pythonpath=
         cwd: "."
+  - id: "dod-omn26698-overlay-pr-needed-edge"
+    description: >-
+      The recorded omnimarket#7030 overlay refusal log is classified overlay_pr_needed by the classifier's bootstrap overlay
+      and folds from red to help_requested in the lane work reducer, which also carries a blocked edge when help is exhausted.
+      The core pin carries the overlay_pr_needed event. A known bad (the rule naming another event) fails the replay test;
+      the known good passes. The test file is new on this pull request.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_lane_work_reducer/test_overlay_pr_needed_replay.py tests/unit/nodes/node_lane_work_reducer/test_transitions.py -q --no-cov -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
