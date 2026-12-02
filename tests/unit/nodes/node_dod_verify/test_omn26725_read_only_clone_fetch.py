@@ -50,16 +50,13 @@ def _env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 
 
 def _failing_fetch(stderr: str) -> EvidenceCollector:
-    collector = EvidenceCollector()
-    real = collector._run_git
+    class _FailingFetch(EvidenceCollector):
+        def _run_git(self, repo: Path, *args: str) -> tuple[int, str, str]:
+            if args and args[0] == "fetch":
+                return 255, "", stderr
+            return super()._run_git(repo, *args)
 
-    def _run(repo: Path, *args: str) -> tuple[int, str, str]:
-        if args and args[0] == "fetch":
-            return 255, "", stderr
-        return real(repo, *args)
-
-    collector._run_git = _run  # type: ignore[method-assign]
-    return collector
+    return _FailingFetch()
 
 
 def test_read_only_clone_at_its_tracking_ref_is_verified(tmp_path: Path) -> None:
