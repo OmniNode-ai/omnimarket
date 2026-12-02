@@ -116,3 +116,11 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/test_github_release_asset_retry.py tests/test_release_asset_download.py -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
+  - id: "dod-omn26725-local-gate-refresh-default"
+    description: "The local Done gate (--execution-audience local_done_gate) defaults DOD_VERIFY_REFRESH_PRODUCT_CLONE on with setdefault so an explicit 0 wins and hosted is unchanged; a clone one commit behind a bare upstream is fast-forwarded and its check runs, a dirty and a diverged clone are still refused, and the canonical omnimarket clone is never moved; the tests fail on origin/dev, where the audience default does not exist."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn26725_local_gate_refresh_default.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
