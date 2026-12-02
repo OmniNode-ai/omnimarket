@@ -5,6 +5,18 @@ summary: The dev runtime logged about 3,200 error lines in 20 minutes. Three of 
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn24066-ac1:
+    - label: AC1
+      criterion_hash: b67a0bdcc60cfc0517c9d3dc46b88c14ea681c327b7ee17a08b23aec58140445
+      proposed_by: lane=dod-closeout-bind-2026-12-02T1545Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-12-02T1545Z-c1
+    dod-omn24066-ac2:
+    - label: AC2
+      criterion_hash: e21440bde99004893410166eb8ec2ef6918ea22c2543bfa1394e10d235eb53ab
+      proposed_by: lane=dod-closeout-bind-2026-12-02T1545Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-12-02T1545Z-c1
 requirements:
 - id: req-omn24066-routing-seams
   statement: A routing entry is scoped to the model it takes, and a published state is accepted by the event model its readers validate.
@@ -58,3 +70,4 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24066 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_omn19998_seam_emitter_scoped_dispatch.py tests/test_omn19998_dod_state_event_seam.py -q --no-cov
+    cwd: .
