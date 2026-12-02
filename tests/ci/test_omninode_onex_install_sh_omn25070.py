@@ -474,9 +474,17 @@ def test_onex_update_for_real(tmp_path: Path) -> None:
 
     home = tmp_path / "home"
     home.mkdir()
-    path = _path_without_onex()
+    # No uv either, so the installer keeps a private one, and under a custom
+    # data directory, which the update has to find again.
+    data = home / "custom" / "data"
+    path = os.pathsep.join(
+        entry
+        for entry in _path_without_onex().split(os.pathsep)
+        if not (Path(entry) / "uv").exists()
+    )
     env = {
         "HOME": str(home),
+        "XDG_DATA_HOME": str(data),
         "PATH": path,
         "SHELL": "/bin/bash",
         "ONEX_INSTALL_FIND_LINKS": str(wheels),
@@ -485,7 +493,10 @@ def test_onex_update_for_real(tmp_path: Path) -> None:
     script = SCRIPT_TEXT.replace(f'ONEX_VERSION="{current}"', f'ONEX_VERSION="{old}"')
     installed = _run(env, script, 1800)
     assert installed.returncode == 0, installed.stderr
-    onex = home / ".local" / "bin" / "onex"
+    assert (data / "omninode" / "uv" / "uv").is_file(), installed.stderr
+    assert not (home / ".local" / "share" / "omninode").exists()
+    onex = home / "custom" / "bin" / "onex"
+    assert onex.exists(), installed.stderr
     env["PATH"] = f"{onex.parent}{os.pathsep}{path}"
 
     def onex_run(*args: str) -> subprocess.CompletedProcess[str]:
