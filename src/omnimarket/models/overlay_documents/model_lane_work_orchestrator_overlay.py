@@ -61,11 +61,51 @@ class ModelLaneWorkerStartSettings(BaseModel):
     repo: str = Field(
         ..., min_length=3, description="owner/name of the launcher's repository."
     )
-    commit_sha: str = Field(..., pattern=r"^[0-9a-f]{40}$")
+    commit_sha: str | None = Field(
+        default=None,
+        pattern=r"^[0-9a-f]{40}$",
+        description="Launcher revision the pool host checks out; the settings store row holds it.",
+    )
+    start_overlay_path: str | None = Field(
+        default=None, min_length=1, description="{start_overlay_path} in argv."
+    )
+    ledger_path: str | None = Field(
+        default=None, min_length=1, description="{ledger_path} in argv."
+    )
+    pool_snapshot_path: str | None = Field(
+        default=None, min_length=1, description="{pool_snapshot_path} in argv."
+    )
+    brief_path: str | None = Field(
+        default=None, min_length=1, description="{brief_path} in argv."
+    )
     argv: tuple[str, ...] = Field(..., min_length=1)
     need_tools: tuple[str, ...] = ()
     timeout_seconds: int = Field(default=600, ge=1, le=7200)
     max_live_workers: int = Field(default=4, ge=1)
+
+    def host_values(self) -> dict[str, str]:
+        """The host facts the settings store holds, by the placeholder that names each."""
+        named = {
+            "start_overlay_path": self.start_overlay_path,
+            "ledger_path": self.ledger_path,
+            "pool_snapshot_path": self.pool_snapshot_path,
+            "brief_path": self.brief_path,
+        }
+        return {key: value for key, value in named.items() if value is not None}
+
+    def unset(self) -> tuple[str, ...]:
+        """Settings the launch needs and the store has not given: the sha, and each host path argv names."""
+        owed = [] if self.commit_sha is not None else ["commit_sha"]
+        have = self.host_values()
+        for key in (
+            "start_overlay_path",
+            "ledger_path",
+            "pool_snapshot_path",
+            "brief_path",
+        ):
+            if "{" + key + "}" in "".join(self.argv) and key not in have:
+                owed.append(key)
+        return tuple(owed)
 
 
 class ModelLaneWorkOrchestratorOverlay(BaseModel):

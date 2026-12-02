@@ -12,6 +12,7 @@ from uuid import uuid4
 from omnibase_core.models.lane_work import ModelLaneWorkChange, ModelLaneWorkEvent
 
 from omnimarket.models.overlay_documents.model_lane_work_orchestrator_overlay import (
+    ModelLaneWorkOrchestratorOverlay,
     load_orchestrator_overlay,
 )
 from omnimarket.nodes.node_lane_work_orchestrator.journal import (
@@ -47,8 +48,28 @@ ANSWERS = {
 }
 
 
+TEST_WORKER_SETTINGS = {
+    "commit_sha": "b" * 40,
+    "start_overlay_path": "/test/start.yaml",
+    "ledger_path": "/test/ledger.md",
+    "pool_snapshot_path": "/test/pool.json",
+    "brief_path": "/test/brief.md",
+}
+
+
+def worker_ready_overlay() -> ModelLaneWorkOrchestratorOverlay:
+    """The bootstrap file with the host facts a settings store row would give."""
+    overlay = load_orchestrator_overlay()
+    return overlay.model_copy(
+        update={
+            "worker_start": overlay.worker_start.model_copy(update=TEST_WORKER_SETTINGS)
+        }
+    )
+
+
 def make_orchestrator(
     journal: ProtocolLaneWorkJournal | None = None,
+    overlay: ModelLaneWorkOrchestratorOverlay | None = None,
 ) -> LaneWorkOrchestrator:
     clock = [T0]
 
@@ -58,7 +79,7 @@ def make_orchestrator(
 
     return LaneWorkOrchestrator(
         journal=journal if journal is not None else InMemoryLaneWorkJournal(),
-        overlay=load_orchestrator_overlay(),
+        overlay=overlay if overlay is not None else worker_ready_overlay(),
         clock=tick,
     )
 

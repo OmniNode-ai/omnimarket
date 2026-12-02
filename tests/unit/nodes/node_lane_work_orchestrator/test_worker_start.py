@@ -4,9 +4,14 @@
 
 from __future__ import annotations
 
+from uuid import uuid4
+
 import pytest
 from omnibase_core.models.lane_work import ModelLaneWorkChange
 
+from omnimarket.models.overlay_documents.model_lane_work_orchestrator_overlay import (
+    load_orchestrator_overlay,
+)
 from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit import (
     ModelLabWorkUnitRequest,
 )
@@ -14,8 +19,11 @@ from omnimarket.nodes.node_lane_work_orchestrator.event_topics import (
     ROLE_WORKER_START,
     topic_for,
 )
+from omnimarket.nodes.node_lane_work_orchestrator.models.model_lane_work_ingress import (
+    ModelLaneWorkIngress,
+)
 
-from .rig_lane_work import Rig
+from .rig_lane_work import TEST_WORKER_SETTINGS, Rig, make_orchestrator
 
 pytestmark = pytest.mark.unit
 
@@ -72,3 +80,114 @@ def test_the_lane_cap_refuses_a_start_with_no_worker() -> None:
     assert result.outcome == "refused"
     assert (result.refusal or "").startswith("lane_cap_reached")
     assert _units(over) == []
+
+
+def _launch_receipt(rig: Rig, **fields: object) -> object:
+    """The lab work unit result for the start_worker action, as the intake handler shapes it."""
+    action = rig.outstanding("start_worker")
+    assert action is not None
+    assert rig.workflow_id is not None
+    payload = {"action_id": action, "head_sha": None, **fields}
+    status = payload.get("status")
+    return rig.orchestrator.handle(
+        ModelLaneWorkIngress(
+            correlation_id=uuid4(),
+            workflow_id=rig.workflow_id,
+            result_kind="lab_work_unit_result",
+            payload=payload,
+            input_id=f"lab-{action}-{status}",
+        )
+    )
+
+
+def test_the_launch_argv_takes_the_sha_and_host_paths_from_the_settings() -> None:
+    rig = Rig()
+    rig.send("start", worker_tier="claude-medium")
+    unit = _units(rig)[0]
+    assert unit.commit_sha == TEST_WORKER_SETTINGS["commit_sha"]
+    for key, flag in (
+        ("start_overlay_path", "--overlay"),
+        ("ledger_path", "--ledger"),
+        ("pool_snapshot_path", "--pool-snapshot"),
+        ("brief_path", "--brief"),
+    ):
+        assert unit.argv[unit.argv.index(flag) + 1] == TEST_WORKER_SETTINGS[key]
+
+
+def test_a_start_with_the_sha_or_a_host_path_unset_is_refused_with_no_worker() -> None:
+    bare = load_orchestrator_overlay()
+    assert bare.worker_start.unset() == (
+        "commit_sha",
+        "start_overlay_path",
+        "ledger_path",
+        "pool_snapshot_path",
+        "brief_path",
+    )
+    rig = Rig(orchestrator=make_orchestrator(overlay=bare))
+    result = rig.send("start", worker_tier="claude-medium")
+    assert result.outcome == "refused"
+    assert (result.refusal or "").startswith("worker_start_unset")
+    assert "commit_sha" in (result.refusal or "")
+    assert _units(rig) == []
+
+
+def test_a_launch_that_failed_ends_the_workflow_at_once_with_its_own_failure() -> None:
+    rig = Rig()
+    rig.send("start", worker_tier="claude-medium")
+    assert rig.name == "awaiting_worker"
+    result = _launch_receipt(
+        rig,
+        status="failed",
+        exit_code=2,
+        detail="placement refused: no pool host has claude-login",
+    )
+    assert rig.name == "blocked"
+    assert result.outcome == "transition"
+    terminal = [out.payload for out in result.published if out.role == "terminal"]
+    assert len(terminal) == 1
+    assert terminal[0]["reason"] == "worker_never_started"
+    assert "placement refused: no pool host has claude-login" in str(
+        terminal[0]["decision_needed"]
+    )
+    assert "exit 2" in str(terminal[0]["decision_needed"])
+
+
+def test_a_launch_receipt_that_completed_keeps_the_workflow_waiting_for_the_worker() -> (
+    None
+):
+    rig = Rig()
+    rig.send("start", worker_tier="claude-medium")
+    result = _launch_receipt(rig, status="completed", exit_code=0)
+    assert result.outcome == "acknowledged"
+    assert rig.name == "awaiting_worker"
+    rig.send("worker_started", lane_name="lane-x")
+    assert rig.name == "confirming_claim"
+
+
+def test_a_completed_launch_with_a_nonzero_exit_is_a_failed_launch() -> None:
+    rig = Rig()
+    rig.send("start", worker_tier="claude-medium")
+    _launch_receipt(
+        rig, status="completed", exit_code=1, output_tail="no claim written"
+    )
+    assert rig.name == "blocked"
+
+
+def test_a_launch_receipt_after_the_worker_started_folds_nothing() -> None:
+    rig = Rig()
+    rig.send("start", worker_tier="claude-medium")
+    action = rig.outstanding("start_worker")
+    rig.send("worker_started", lane_name="lane-x")
+    assert action is not None
+    assert rig.workflow_id is not None
+    late = rig.orchestrator.handle(
+        ModelLaneWorkIngress(
+            correlation_id=uuid4(),
+            workflow_id=rig.workflow_id,
+            result_kind="lab_work_unit_result",
+            payload={"action_id": action, "status": "failed", "exit_code": 1},
+            input_id="late-launch",
+        )
+    )
+    assert late.outcome == "acknowledged"
+    assert rig.name == "confirming_claim"
