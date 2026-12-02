@@ -84,3 +84,31 @@ dod_evidence:
         check_value: >-
           uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane labfill-move-6745 -- uv run --frozen pytest tests/nodes/node_lab_fill_fire_outcome_compute tests/nodes/node_lab_fill_launcher_effect -q
         cwd: .
+  - id: dod-omn24109-ac2-accepted-20261202t1745z
+    description: AC2 accepted binding. The parity module compares the node's (phase, exit, degraded_class, result_channel, alert category, alert text) for the absent, refused, idle, blind, invalid-result, undelivered-alert and missing-friction cases against the recorded old-tick verdicts.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_lab_fill_fire_outcome_compute/test_fire_outcome_parity.py -q --no-cov -p no:randomly
+        cwd: .
+  - id: dod-omn24109-ac3-accepted-20261202t1745z
+    description: AC3 accepted binding. The golden chain, the error chain (including the policy refusing a missing setting) and the no-hard-coded-values test over the handler pass.
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_lab_fill_fire_outcome_compute/test_golden_chain_lab_fill_fire_outcome.py tests/nodes/node_lab_fill_fire_outcome_compute/test_error_chain_lab_fill_fire_outcome.py tests/nodes/node_lab_fill_fire_outcome_compute/test_no_hard_coded_values.py -q --no-cov -p no:randomly
+        cwd: .
+context:
+  ac_binding_provenance:
+    dod-omn24109-ac2-accepted-20261202t1745z:
+      - label: AC2
+        criterion_hash: 45065c3c2715cb4ac3e314a137e76493fa3c084ef5359d636f0920b1ab458db2
+        proposed_by: lane=dod-closeout-bind-2026-12-02T1745Z-c3
+        accepted_by: lane=dod-closeout-accept-2026-12-02T1745Z-c3
+    dod-omn24109-ac3-accepted-20261202t1745z:
+      - label: AC3
+        criterion_hash: 20396136ae0d697a87c96772a2399c043ad85ba3cd1867f165fa2541107cc996
+        proposed_by: lane=dod-closeout-bind-2026-12-02T1745Z-c3
+        accepted_by: lane=dod-closeout-accept-2026-12-02T1745Z-c3
