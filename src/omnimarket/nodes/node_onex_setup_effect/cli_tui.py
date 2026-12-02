@@ -3568,13 +3568,18 @@ class DashboardScreen(_TabbedScreen[None]):
         argv = {"start": words.start, "open": words.open, "stop": words.stop}[name]
         code, out, err = await app.capture_command(tuple(argv))
         document = _last_json_object(out) or {}
-        if code or document.get("status") != "success":
+        opened = name == "open" and bool(document.get("opened"))
+        if code or not (opened or document.get("status") == "success"):
             _LOG.warning(
                 "dashboard %s failed: %s",
                 name,
                 document.get("fix") or _last_line(out, err),
             )
-            line = Text(words.could_not.format(action=name), style=_style("error"))
+            said = words.could_not.format(action=name)
+            if name == "open" and (why := _last_line(out, err)).startswith("Error: "):
+                # It names the address to open by hand, or the sign-in to do.
+                said = why.removeprefix("Error: ")
+            line = Text(said, style=_style("error"))
             self.app.notify(
                 line.plain,
                 title=_say("toast_failed"),
@@ -6536,12 +6541,18 @@ class OnexTui(App[int]):
         document = _last_json_object(out) or {}
         evidence = document.get("evidence")
         found = evidence if isinstance(evidence, Mapping) else {}
-        ok = not code and document.get("status") == "success"
+        ok = not code and (
+            document.get("status") == "success"
+            or (name == "open" and bool(document.get("opened")))
+        )
         glyphs = tui_design().glyphs
         if ok:
             done = {"start": words.started, "open": words.opened, "stop": words.stopped}
             line = Text(
-                f"{glyphs.done} " + done[name].format(url=found.get("url", "")),
+                f"{glyphs.done} "
+                + done[name].format(
+                    url=found.get("url") or document.get("opened") or ""
+                ),
                 style=_style("success"),
             )
         else:
