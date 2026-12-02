@@ -148,3 +148,21 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/scripts/test_application_relation_inventory.py -q --no-cov
         cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-installer-reinstall
+    description: The rendered installer refuses a foreign onex on PATH and leaves it, never downgrades, restarts a
+      dashboard served by an older onex and shows the interactive look only in a terminal.
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omninode_onex_installer_reinstall_omn25070.py
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-onex-update
+    description: onex update shows what changes, upgrades the uv-installed customer package in place, keeps settings
+      and refuses an onex installed any other way.
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_onex_update_effect
+        cwd: ${OMNI_HOME}/omnimarket
