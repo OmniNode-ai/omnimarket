@@ -35,3 +35,9 @@ dod_evidence:
       - check_type: "command"
         check_value: 'onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25728-supersede --kind test -- uv run --frozen pytest tests/nodes/node_dev_tag_pin_mover_compute/test_pin_supersede_omn25728.py -q --no-cov -n 0 -p no:randomly'
         cwd: "."
+  - id: "dod-repin-lock-and-contract-digests"
+    description: "The lock names infra dev-20261202081741-d42c33536fe7 (omnibase-infra 0.38.91) and all 70 work contracts record the digest of that lock; the infra pin tests name the same tag"
+    source: "generated"
+    checks:
+      - check_type: "command"
+        check_value: "uv run --frozen pytest tests/ci/test_infra_pin_aa87c2dd6abe_work_contracts_omn23865.py tests/ci/test_sibling_core_pin_pair_omn17427.py -q --no-cov -n 0"
