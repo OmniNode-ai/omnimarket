@@ -208,7 +208,9 @@ def test_dry_run_lists_the_entries_and_removes_nothing(tmp_path: Path) -> None:
     assert archive.removed == []
 
 
-def test_entries_of_two_buckets_go_oldest_first_across_them(tmp_path: Path) -> None:
+def test_entries_of_two_buckets_go_bucket_by_bucket_as_each_is_read(
+    tmp_path: Path,
+) -> None:
     path = _cache_dir(tmp_path)
     archive = FakeUvArchive(
         entries={
@@ -220,7 +222,7 @@ def test_entries_of_two_buckets_go_oldest_first_across_them(tmp_path: Path) -> N
 
     result = _run(tmp_path, cache, free_gib=50.0 - 15, archive=archive)
 
-    assert archive.removed == ["git-v0/checkouts/repo/rev", "archive-v0/wheel"]
+    assert archive.removed == ["archive-v0/wheel", "git-v0/checkouts/repo/rev"]
     assert result.errors == ()
 
 
