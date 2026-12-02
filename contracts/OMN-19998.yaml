@@ -1312,6 +1312,14 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_failed_tick.py tests/nodes/node_host_retention_effect/test_host_retention_uv_walk_evict.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn19998-dodverify-symlink-containment
+    description: The dod_verify containment check takes one helper, containment_roots, naming OMNI_HOME and OMNI_HOME/omni_worktrees each resolved, for both the cwd check and the file-exists check. With omni_worktrees a symlink to another volume a path inside it passes, and a dot-dot path or a path outside both roots is refused with the roots named. At the base the helper does not exist and a worktree behind the symlink resolves outside OMNI_HOME. This scoped proof does not assert a live dev reading.
+    source: manual
+    binds_ac: [AC148]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_dod_verify/test_omn19998_containment_roots_symlinked_worktrees.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn19998-job-log-run-id
     description: 'A gateway job-log read that gets a 404 on an id that is a run id of the repo fails with "this is a run id; its jobs are: <ids>" (run 46802802764 style input); a 404 on an id that is no run id keeps "job log not cached: HTTP 404". At the merge base the new tests fail; with the change they pass. This scoped proof does not assert the live dev gateway.'
     source: manual
