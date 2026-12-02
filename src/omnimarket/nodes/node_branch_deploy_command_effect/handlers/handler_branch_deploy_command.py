@@ -30,9 +30,6 @@ from omnibase_spi.protocols.storage import ProtocolOverlayStore
 from pydantic import ValidationError
 
 from omnimarket.handlers.delegation_scenario_settings import ProtocolSettingStore
-from omnimarket.handlers.overlay_store.declared_source import (
-    resolve_declared_overlay_store,
-)
 from omnimarket.handlers.overlay_store.reader_store import (
     OverlayAbsentFromStoreError,
     StoreOverlayReader,
@@ -104,9 +101,6 @@ class HandlerBranchDeployCommand:
         # The central settings store (OMN-24052). When given, every command reads this node's overlay from it first; the
         # overlay file given above is what the node reads only while the store holds no record of the overlay.
         self._overlay_store = overlay_store
-        # The runtime builds this handler from its contract with the bus alone, so with no store given it resolves the
-        # one its declared settings source names on the first command (OMN-24052).
-        self._declared_store_resolved = False
         self._bus: Any = event_bus
         self._configured_key_check_reader = key_check_reader
         self._configured_overlay = overlay
@@ -242,13 +236,6 @@ class HandlerBranchDeployCommand:
         )
         return stored.get_secret_value().strip() if stored is not None else ""
 
-    def _store(self) -> ProtocolOverlayStore | None:
-        """The injected store, else the one the declared settings source names, built once (the auto-wired path)."""
-        if self._overlay_store is None and not self._declared_store_resolved:
-            self._overlay_store = resolve_declared_overlay_store(self._environ)
-            self._declared_store_resolved = True
-        return self._overlay_store
-
     async def _refresh_overlay_from_store(
         self, request: ModelBranchDeployCommandRequest
     ) -> ModelBranchDeployCommandResult | None:
@@ -259,19 +246,12 @@ class HandlerBranchDeployCommand:
         A store that does not answer, or holds a document the overlay model refuses, ends the command with nothing
         published: it never falls back to the file behind a store that is there.
         """
-        try:
-            store = self._store()
-        except Exception as exc:  # a declared source that cannot be built is one fact: no store to read
-            return ModelBranchDeployCommandResult(
-                correlation_id=request.correlation_id,
-                mode=request.mode,
-                status="refused",
-                detail=f"the declared settings source could not be built ({type(exc).__name__}); nothing was published",
-            )
-        if store is None:
+        if self._overlay_store is None:
             return None
         try:
-            document = await StoreOverlayReader(store).read_document(NODE_NAME)
+            document = await StoreOverlayReader(self._overlay_store).read_document(
+                NODE_NAME
+            )
         except OverlayAbsentFromStoreError:
             return None
         except (
