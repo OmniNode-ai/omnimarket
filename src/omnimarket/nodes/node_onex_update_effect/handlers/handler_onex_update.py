@@ -1,0 +1,253 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""Update the uv-installed customer package omninode-onex in place (OMN-25070).
+
+The running command lives in the tool environment it replaces, so everything it
+needs is imported before the install, and the new install is checked by reading
+that environment and starting its own ``onex``. Settings and login live in
+``~/.onex``, which nothing here writes.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tomllib
+from importlib.metadata import distributions
+from pathlib import Path
+
+import httpx
+from omnibase_core.errors.model_onex_error import ModelOnexError
+from packaging.requirements import InvalidRequirement, Requirement
+from packaging.utils import canonicalize_name
+from packaging.version import InvalidVersion, Version
+
+from omnimarket.nodes.node_onex_update_effect.models.model_onex_update import (
+    EnumOnexDashboardAfterUpdate,
+    EnumOnexUpdateStatus,
+    ModelOnexPinChange,
+    ModelOnexUpdatePlan,
+    ModelOnexUpdateRequest,
+    ModelOnexUpdateResult,
+)
+
+# Equal to packages/omninode-onex/installer.json; a test holds them together.
+PACKAGE = "omninode-onex"
+PYTHON = "3.12"
+
+INSTALL_LINE = "curl -fsSL https://omninode.ai/install.sh | bash"
+_CARRIED_KEYS = frozenset({"name", "specifier", "extras"})
+
+
+class HandlerOnexUpdate:
+    """Handler for ``node_onex_update_effect``."""
+
+    def __init__(
+        self, *, tool_env: Path | None = None, home: Path | None = None
+    ) -> None:
+        self._env = tool_env or Path(sys.prefix)
+        self._home = home or Path.home()
+
+    def handle(self, request: ModelOnexUpdateRequest) -> ModelOnexUpdateResult:
+        plan = self.plan(request)
+        if not request.apply or plan.status is not EnumOnexUpdateStatus.UPDATE:
+            return ModelOnexUpdateResult(plan=plan)
+        return self.apply(request, plan)
+
+    def plan(self, request: ModelOnexUpdateRequest) -> ModelOnexUpdatePlan:
+        """The installed version against the target. Changes nothing."""
+        self._requirements()
+        versions = self._installed_versions()
+        installed = versions.get(PACKAGE)
+        if installed is None:
+            raise ModelOnexError(self._not_ours())
+        base = f"{request.index_url.rstrip('/')}/{PACKAGE}"
+        target = request.target or self._latest(base)
+        try:
+            old, new = Version(installed), Version(target)
+        except InvalidVersion as error:
+            raise ModelOnexError(f"{target!r} is not a release version.") from error
+        if new == old:
+            status = EnumOnexUpdateStatus.CURRENT
+        elif new < old:
+            status = EnumOnexUpdateStatus.AHEAD
+        else:
+            status = EnumOnexUpdateStatus.UPDATE
+        changes: tuple[ModelOnexPinChange, ...] = ()
+        if status is EnumOnexUpdateStatus.UPDATE:
+            pins = {PACKAGE: target, **self._pins(base, target)}
+            changes = tuple(
+                ModelOnexPinChange(
+                    name=name, installed=versions.get(name), target=version
+                )
+                for name, version in pins.items()
+                if versions.get(name) != version
+            )
+        return ModelOnexUpdatePlan(
+            status=status, installed=installed, target=target, changes=changes
+        )
+
+    def apply(
+        self, request: ModelOnexUpdateRequest, plan: ModelOnexUpdatePlan
+    ) -> ModelOnexUpdateResult:
+        """Install the planned target over the current one and check it."""
+        command = [self._uv(), "tool", "install", "--python", PYTHON, "--no-build"]
+        if request.find_links:
+            command += ["--find-links", request.find_links]
+        for requirement in self._added_requirements():
+            command += ["--with", requirement]
+        command.append(f"{PACKAGE}=={plan.target}")
+        dashboard_was_running = self._dashboard_running()
+        completed = subprocess.run(command, stdin=subprocess.DEVNULL, check=False)
+        now = self._installed_versions().get(PACKAGE)
+        if completed.returncode != 0:
+            state = (
+                f"onex {now} is still installed."
+                if now
+                else f"Run the installer again: {INSTALL_LINE}"
+            )
+            raise ModelOnexError(f"uv could not install onex {plan.target}. {state}")
+        if now != plan.target:
+            raise ModelOnexError(
+                f"uv finished, but this onex is still {now}: it installed somewhere"
+                f" else than {self._env}. Run the installer again: {INSTALL_LINE}"
+            )
+        onex = str(self._env / "bin" / "onex")
+        # --help loads every command, so a command that cannot import shows here.
+        if not self._succeeds([onex, "--help"]):
+            raise ModelOnexError(
+                f"onex {plan.target} was installed but does not start. Go back with:"
+                f" uv tool install --python {PYTHON} --no-build"
+                f" {PACKAGE}=={plan.installed}"
+            )
+        dashboard = EnumOnexDashboardAfterUpdate.NOT_RUNNING
+        if dashboard_was_running:
+            restarted = self._succeeds([onex, "dashboard", "stop"]) and self._succeeds(
+                [onex, "dashboard", "start"]
+            )
+            dashboard = (
+                EnumOnexDashboardAfterUpdate.RESTARTED
+                if restarted
+                else EnumOnexDashboardAfterUpdate.RESTART_FAILED
+            )
+        return ModelOnexUpdateResult(plan=plan, applied=True, dashboard=dashboard)
+
+    def _not_ours(self) -> str:
+        return (
+            "This onex was not installed by the onex installer, so onex update leaves"
+            " it as it is. Update it the way you installed it, or remove it and run:"
+            f" {INSTALL_LINE}"
+        )
+
+    def _requirements(self) -> list[dict[str, object]]:
+        """What uv records this tool environment was installed from."""
+        try:
+            receipt = tomllib.loads(
+                (self._env / "uv-receipt.toml").read_text(encoding="utf-8")
+            )
+            requirements = list(receipt["tool"]["requirements"])
+            names = {canonicalize_name(item["name"]) for item in requirements}
+        except (OSError, tomllib.TOMLDecodeError, KeyError, TypeError) as error:
+            raise ModelOnexError(self._not_ours()) from error
+        if PACKAGE not in names:
+            raise ModelOnexError(self._not_ours())
+        return requirements
+
+    def _added_requirements(self) -> list[str]:
+        """Packages a person added to the tool, which a reinstall must carry."""
+        added = []
+        for item in self._requirements():
+            name = str(item["name"])
+            if canonicalize_name(name) == PACKAGE:
+                continue
+            if set(item) - _CARRIED_KEYS:
+                raise ModelOnexError(
+                    f"The package {name} was added to onex from a local or git"
+                    " source, which an update would lose. Remove it first, then add"
+                    " it again after the update."
+                )
+            extras = item.get("extras")
+            suffix = f"[{','.join(extras)}]" if isinstance(extras, list) else ""
+            added.append(f"{name}{suffix}{item.get('specifier', '')}")
+        return added
+
+    def _installed_versions(self) -> dict[str, str]:
+        paths = [str(path) for path in self._env.glob("lib/python*/site-packages")]
+        return {
+            canonicalize_name(found.metadata["Name"]): found.version
+            for found in distributions(path=paths)
+        }
+
+    def _get(self, url: str) -> dict[str, object]:
+        response = httpx.get(url, timeout=20, follow_redirects=True)
+        response.raise_for_status()
+        info = response.json()["info"]
+        if not isinstance(info, dict):
+            raise ValueError("the index answer has no info object")
+        return info
+
+    def _latest(self, base: str) -> str:
+        try:
+            return str(self._get(f"{base}/json")["version"])
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
+            raise ModelOnexError(
+                f"Could not read the latest onex version from {base}/json. Check your"
+                " connection and run onex update again. Nothing was changed."
+            ) from error
+
+    def _pins(self, base: str, target: str) -> dict[str, str]:
+        """The exact pins the target release declares."""
+        url = f"{base}/{target}/json"
+        try:
+            declared = self._get(url).get("requires_dist") or []
+            requirements = [Requirement(str(item)) for item in declared]  # type: ignore[attr-defined]
+        except (httpx.HTTPError, ValueError, KeyError, InvalidRequirement) as error:
+            raise ModelOnexError(
+                f"Could not read onex {target} from {url}. Nothing was changed."
+            ) from error
+        return {
+            canonicalize_name(requirement.name): specifier.version
+            for requirement in requirements
+            if requirement.marker is None
+            for specifier in requirement.specifier
+            if specifier.operator == "=="
+        }
+
+    def _uv(self) -> str:
+        found = shutil.which("uv")
+        if found:
+            return found
+        private = self._home / ".local" / "share" / "omninode" / "uv" / "uv"
+        if private.is_file() and os.access(private, os.X_OK):
+            return str(private)
+        raise ModelOnexError(
+            f"uv was not found. Run the installer to update onex: {INSTALL_LINE}"
+        )
+
+    def _dashboard_running(self) -> bool:
+        record = self._home / ".onex" / "dashboard.json"
+        try:
+            pid = int(json.loads(record.read_text(encoding="utf-8"))["pid"])
+            if pid <= 1:
+                return False
+            os.kill(pid, 0)
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+        return True
+
+    @staticmethod
+    def _succeeds(command: list[str]) -> bool:
+        try:
+            completed = subprocess.run(
+                command,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=240,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return completed.returncode == 0
