@@ -450,7 +450,7 @@ docker:
   stopped: "The full stack is stopped."
   idle: "Docker is optional. Press S to start the full stack on this machine."
   started: "The full stack is starting."
-  failed: "The stack did not start. Run /doctor to check Docker, then press S again."
+  failed: "The stack did not start. Run onex setup --path docker in a terminal to see why."
   causes:
     - match: ["command not found", "no such file or directory", "docker was not found", "not installed"]
       say: "Docker is not installed; install Docker Desktop or Docker Engine, then press S again."

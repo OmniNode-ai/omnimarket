@@ -47,7 +47,7 @@ def _dashboard_lifecycle(
         if action == "start":
             if read_local_tenant_identity() is None:
                 raise click.ClickException(
-                    "Run onex local init before starting the dashboard."
+                    "Run onex local init or onex setup before starting the dashboard."
                 )
             owner.apply(plan)
         elif action == "stop":
