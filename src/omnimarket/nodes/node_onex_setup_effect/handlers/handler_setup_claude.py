@@ -48,15 +48,27 @@ from omnimarket.nodes.node_onex_setup_effect.setup_legacy_hooks import (
 #: The hook assets could not be read at all (no broken-file evidence); the delegation
 #: status keys its healthy-off decision on this exact text, so both import it.
 HOOK_ASSETS_UNREADABLE_FIX = (
-    "The Claude Code delegation files are missing from this onex install. "
+    "The Claude Code delegation files are missing from this onex installation. "
     "Reinstall onex, then switch delegation on again."
 )
+
+#: This onex's packages carry no Claude Code delegation files at all: the
+#: omninode-claude it installs declares no customer assets. Reinstalling the
+#: same version changes nothing (decision A, 2026-12-02).
+DELEGATION_NOT_IN_THIS_VERSION = (
+    "Claude Code delegation isn't available in this version of onex yet."
+)
+
+
+class DelegationNotInThisVersionError(ValueError):
+    """No package of this onex declares the Claude Code delegation files."""
+
 
 #: The shell's ONEX_HOOKS_MASK wins over the switch onex saves (the hooks read it first).
 SWITCH_OVERRIDE_FIX = (
     "Your shell sets ONEX_HOOKS_MASK without the delegation bit, and it overrides "
     "the switch onex saves, so delegation stays off. Unset ONEX_HOOKS_MASK (or add "
-    "POST_SKILL_DELEGATION_ENFORCER to it), then run onex delegation on again."
+    "POST_SKILL_DELEGATION_ENFORCER to it), then switch delegation on again."
 )
 
 
@@ -64,7 +76,13 @@ def _settings_problem(step: str, error: ClaudeSettingsError) -> ModelSetupObserv
     return ModelSetupObservation(
         step=step,
         status="action_required",
-        fix=f"Claude Code's settings cannot be used: {error}. Fix that, then run onex delegation on again.",
+        fix=f"Claude Code's settings cannot be used: {error}. Fix that, then switch delegation on again.",
+    )
+
+
+def _not_in_this_version(step: str) -> ModelSetupObservation:
+    return ModelSetupObservation(
+        step=step, status="action_required", fix=DELEGATION_NOT_IN_THIS_VERSION
     )
 
 
@@ -261,6 +279,8 @@ class HandlerSetupClaude:
                     )
                 except ClaudeSettingsError as error:
                     return _settings_problem(self.name, error)
+                except DelegationNotInThisVersionError:
+                    return _not_in_this_version(self.name)
                 except (OSError, ValueError, RuntimeError):
                     return ModelSetupObservation(
                         step=self.name,
@@ -288,7 +308,7 @@ class HandlerSetupClaude:
                         step=self.name,
                         status="unavailable",
                         evidence=hooks,
-                        fix="Enable POST_SKILL_DELEGATION_ENFORCER with onex hooks enable POST_SKILL_DELEGATION_ENFORCER and remove any conflicting ONEX_HOOKS_MASK override.",
+                        fix="Switch delegation on in onex under /delegation.",
                     )
                 return ModelSetupObservation(
                     step=self.name,
@@ -428,6 +448,8 @@ class HandlerSetupClaude:
         entries = tuple(
             metadata.entry_points(group="onex.claude", name="customer_assets")
         )
+        if not entries:
+            raise DelegationNotInThisVersionError(DELEGATION_NOT_IN_THIS_VERSION)
         if len(entries) != 1:
             raise ValueError(HOOK_ASSETS_UNREADABLE_FIX)
         assets = entries[0].load()()
@@ -527,6 +549,8 @@ class HandlerSetupClaude:
                 legacy = observe_legacy_hooks(installer, self._claude)
             except ClaudeSettingsError as error:
                 return _settings_problem(self.name, error)
+            except DelegationNotInThisVersionError:
+                return _not_in_this_version(self.name)
             except (OSError, ValueError, RuntimeError):
                 return ModelSetupObservation(
                     step=self.name,
@@ -587,6 +611,8 @@ class HandlerSetupClaude:
         else:
             try:
                 marketplace = self._customer_marketplace()
+            except DelegationNotInThisVersionError:
+                return _not_in_this_version(self.name)
             except Exception:
                 return ModelSetupObservation(
                     step=self.name,

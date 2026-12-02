@@ -260,12 +260,12 @@ def _observe_native_hooks(source: Path, claude_home: Path) -> ModelSetupObservat
             evidence["installed"] = "older"
             return result(
                 "unavailable",
-                "Run onex delegation on to upgrade the recorded delegation bundle to native output.",
+                "Switch delegation on to upgrade the recorded delegation bundle to native output.",
             )
         if not target.exists() and not rows:
             return result(
                 "unavailable",
-                "Run onex delegation on to install native delegation output.",
+                "Switch delegation on to install native delegation output.",
             )
         return result(
             "action_required",
@@ -274,7 +274,7 @@ def _observe_native_hooks(source: Path, claude_home: Path) -> ModelSetupObservat
     if not rows:
         return result(
             "unavailable",
-            "Run onex delegation on to register native delegation output.",
+            "Switch delegation on to register native delegation output.",
         )
     cache = Path(rows[0].get("installPath", ""))
     # A relative/foreign profile path is not proof of this profile's installed
@@ -321,7 +321,7 @@ def _observe_native_hooks(source: Path, claude_home: Path) -> ModelSetupObservat
     if settings.get("enabledPlugins", {}).get(plugin_id) is not True:
         return result(
             "unavailable",
-            "Run onex delegation on to enable the native delegation plugin.",
+            "Switch delegation on to enable the native delegation plugin.",
         )
     evidence.update(
         prompt_hook="installed",
@@ -387,7 +387,7 @@ def observe_legacy_hooks(
             step="claude-hooks",
             status="action_required",
             evidence={"bundle_missing": ", ".join(absent), **presence},
-            fix=f"This onex's omninode-claude bundle has no {' or '.join(absent)} delegation hook, so Claude Code delegation cannot be switched on. Install an omninode-claude that carries the prompt hook, then run onex delegation on.",
+            fix=f"This onex's omninode-claude bundle has no {' or '.join(absent)} delegation hook, so Claude Code delegation isn't available in this version of onex yet.",
         )
     expected_files = _files(source)
     actual_files = _files(target)
@@ -443,13 +443,13 @@ def observe_legacy_hooks(
                     "installed_missing": ", ".join(lacking),
                     **presence,
                 },
-                fix=f"An older ONEX delegation hook is installed without the {' or '.join(lacking)} hook; onex delegation on adds it.",
+                fix=f"An older ONEX delegation hook is installed without the {' or '.join(lacking)} hook; switching delegation on adds it.",
             )
         return ModelSetupObservation(
             step="claude-hooks",
             status="unavailable",
             evidence={"installed": "older", **presence},
-            fix="An older ONEX delegation hook is installed, unchanged since; onex delegation on updates it.",
+            fix="An older ONEX delegation hook is installed, unchanged since; switching delegation on updates it.",
         )
     if changed:
         return ModelSetupObservation(
@@ -469,5 +469,5 @@ def observe_legacy_hooks(
         },
         fix=None
         if complete
-        else "Run onex setup --action repair with claude-hooks selected to install the bundled delegation hook dependency closure.",
+        else "The delegation hook files are not all installed; switch delegation on again to install them.",
     )

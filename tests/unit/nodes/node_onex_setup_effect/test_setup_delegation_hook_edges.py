@@ -349,7 +349,9 @@ def test_a_failing_switch_is_reported_not_raised(tmp_path, monkeypatch, command)
     assert result.exception is None or isinstance(result.exception, SystemExit)
     assert result.exit_code == 1
     doc = json.loads(result.output.strip().splitlines()[-1])
-    assert "onex hooks" in str(doc["fix"])
+    # `onex hooks` is an operator command (OMN-26518); the fix names none.
+    assert "switch could not be saved" in str(doc["fix"])
+    assert "onex hooks" not in str(doc["fix"])
 
 
 def test_a_refused_off_leads_with_the_removals_fix(tmp_path, monkeypatch):

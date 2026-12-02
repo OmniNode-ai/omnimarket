@@ -969,7 +969,7 @@ def _answering(realm: FakeRealm, path_end: str, *replies: httpx.Response) -> Non
             return left.pop(0)
         return real(request)
 
-    realm._handle = handle  # type: ignore[method-assign]
+    vars(realm)["_handle"] = handle
 
 
 def _code_login(monkeypatch: pytest.MonkeyPatch, *args: str) -> Result:
@@ -1092,7 +1092,7 @@ def test_e5_the_old_sign_in_is_revoked_only_when_it_is_another_session(
         )
         return out
 
-    realm._tokens = tokens  # type: ignore[method-assign]
+    vars(realm)["_tokens"] = tokens
     _signed_in(monkeypatch, realm, home)
     assert _code_login(monkeypatch, "--again").exit_code == 0
     assert realm.calls.get("revoke", 0) == revokes
@@ -1165,7 +1165,7 @@ def _naming(realm: FakeRealm, name: object, *, id_token: bool = True) -> None:
             del out["id_token"]
         return out
 
-    realm._tokens = tokens  # type: ignore[method-assign]
+    vars(realm)["_tokens"] = tokens
 
 
 @pytest.mark.parametrize(

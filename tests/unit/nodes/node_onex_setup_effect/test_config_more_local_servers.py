@@ -16,6 +16,7 @@ Failure modes:
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import pytest
 from textual.widgets import Input
@@ -81,7 +82,7 @@ def _app() -> tuple[OnexTui, _Runner]:
     return app, runner
 
 
-async def _available(pilot, app) -> ProvidersScreen:  # type: ignore[no-untyped-def]
+async def _available(pilot: Any, app: OnexTui) -> ProvidersScreen:
     screen = await _config(pilot, app)
     for _ in range(200):
         if screen.view == "configured" and _rows(screen) == ["local"]:
@@ -95,7 +96,7 @@ async def _available(pilot, app) -> ProvidersScreen:  # type: ignore[no-untyped-
     return screen
 
 
-async def _on_local(pilot, app) -> ProvidersScreen:  # type: ignore[no-untyped-def]
+async def _on_local(pilot: Any, app: OnexTui) -> ProvidersScreen:
     screen = await _available(pilot, app)
     table = _table(screen)
     table.move_cursor(row=table.get_row_index("local"))

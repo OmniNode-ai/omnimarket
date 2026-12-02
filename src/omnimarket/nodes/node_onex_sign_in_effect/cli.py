@@ -25,6 +25,7 @@ import os
 import sys
 import webbrowser
 from collections.abc import Callable, Mapping
+from importlib import metadata
 from pathlib import Path
 from typing import Final
 
@@ -32,6 +33,7 @@ import click
 import httpx
 from omnibase_core.enums.enum_core_error_code import EnumCoreErrorCode
 from omnibase_core.errors.model_onex_error import ModelOnexError
+from packaging.version import InvalidVersion, Version
 
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.handler_onex_sign_in import (
     HandlerOnexSignIn,
@@ -57,11 +59,14 @@ __all__ = [
     "logout_command",
     "settings_command",
     "settings_view",
+    "sign_in_required",
     "signed_in_account",
     "signed_in_dashboard",
     "signed_in_name",
     "signed_in_session",
 ]
+
+_BETA_PACKAGE: Final[str] = "omninode-onex"
 
 _ENVIRONMENT_CHOICES: Final[tuple[str, ...]] = ("dev", "staging", "prod")
 _DAMAGED_SIGN_IN: Final = frozenset(
@@ -129,6 +134,17 @@ def browser_can_open(
     ):
         return False
     return True
+
+
+def sign_in_required() -> bool:
+    """Whether this install asks for a sign-in: the beta of omninode-onex only.
+
+    Everyone already using onex keeps it as it is (operator 2026-12-01).
+    """
+    try:
+        return Version(metadata.version(_BETA_PACKAGE)).is_prerelease
+    except (metadata.PackageNotFoundError, InvalidVersion):
+        return False
 
 
 def signed_in_account() -> str | None:

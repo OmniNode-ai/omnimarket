@@ -145,6 +145,14 @@ def settings_group(ctx: click.Context, /, **account_view: Any) -> None:
     ctx.ensure_object(dict)
     if ctx.invoked_subcommand is None:
         ctx.invoke(settings_command, **account_view)
+        return
+    for param in settings_command.params:
+        # They belong to the account view; a subcommand would quietly ignore them.
+        if param.name and account_view.get(param.name):
+            raise click.UsageError(
+                f"{param.opts[0]} cannot be used with "
+                f"`settings {ctx.invoked_subcommand}`"
+            )
 
 
 @settings_group.command("get")

@@ -158,3 +158,10 @@ def test_without_a_correlation_the_run_is_still_named() -> None:
     answer = _answer_text(result.hook_output)
     assert "run r-bare" in answer
     assert "onex dashboard open" not in answer
+
+
+def test_a_reply_that_cannot_wait_is_an_answer() -> None:
+    """T4: "can't wait to run" declines nothing; the run was already made."""
+    cli = _Cli(_doc("I can't wait to run it: use a dict.", "r-wait"))
+    result = _ask(cli, "Explain what a Python dictionary is, with one example")
+    assert result.outcome is not EnumPromptDelegateOutcome.DECLINED

@@ -21,6 +21,7 @@ from omnibase_infra.gateway.client.store_gateway_credential import (
 from omnimarket.local_deployment.tenant_identity import read_local_tenant_identity
 from omnimarket.nodes.node_onex_sign_in_effect.cli import (
     browser_can_open,
+    sign_in_required,
     signed_in_dashboard,
 )
 
@@ -46,7 +47,7 @@ def _dashboard_lifecycle(
         if action == "start":
             if read_local_tenant_identity() is None:
                 raise click.ClickException(
-                    "Run onex local init or onex setup before starting the dashboard."
+                    "Run onex local init before starting the dashboard."
                 )
             owner.apply(plan)
         elif action == "stop":
@@ -125,7 +126,7 @@ def _open_local(json_output: bool) -> None:
         HandlerSetupDashboard,
     )
 
-    if signed_in_dashboard() is None:
+    if sign_in_required() and signed_in_dashboard() is None:
         raise click.ClickException(_NOT_SIGNED_IN)
     try:
         found = HandlerSetupDashboard().open_address()

@@ -75,7 +75,10 @@ def test_missing_bundle_refuses_before_vendor_commands(
     )
     assert result is not None
     assert result.status == "action_required"
-    assert "Reinstall onex" in (result.fix or "")
+    # No package declares the files: reinstalling this version would not help
+    # (decision A, 2026-12-02).
+    assert "isn't available in this version of onex yet" in (result.fix or "")
+    assert "Reinstall" not in (result.fix or "")
     assert "entry point" not in (result.fix or "")
     assert "omninode-claude" not in (result.fix or "")
 

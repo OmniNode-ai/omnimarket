@@ -50,6 +50,7 @@ Failure modes:
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -104,6 +105,8 @@ def test_onex_models_add_help_leaves_hopscotch_out() -> None:
         text=True,
         check=False,
         timeout=120,
+        # core lists `models` behind its operator switch; the TUI sets it too.
+        env={**os.environ, "ONEX_CLI_SHOW_ALL_COMMANDS": "1"},
     )
     assert shown.returncode == 0, shown.stderr
     said = " ".join(shown.stdout.split())

@@ -204,7 +204,7 @@ async def test_settings_shows_account_environment_dashboard_and_theme(
         shown = app.screen.shown_text()
         assert _EMAIL in shown
         assert "dev" in shown
-        assert "https://dashboard.dev.test" in shown
+        assert "https://dashboard.dev.test" in shown.split()
         assert app.theme in shown
         assert view.asked == [None]
 
@@ -234,7 +234,7 @@ async def test_the_environment_switch_signs_out_and_switches(
         await pilot.pause()
         assert view.asked == [None, "staging"]
         shown = app.screen.shown_text()
-        assert "https://dashboard.staging.test" in shown
+        assert "https://dashboard.staging.test" in shown.split()
         assert tui_design().words["header_signed_out"] in shown
         assert f"Signed out of dev ({_EMAIL}) first." in shown
 

@@ -20,9 +20,10 @@ Failure modes, listed before the code:
 from __future__ import annotations
 
 import asyncio
+import importlib.metadata
 import re
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from omnibase_core.cli.cli_commands import cli
@@ -37,6 +38,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     SignInScreen,
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
+from omnimarket.nodes.node_onex_sign_in_effect import cli as sign_in_cli
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import _log_text
 
 pytestmark = pytest.mark.unit
@@ -425,7 +427,7 @@ async def test_g18_a_failure_says_why_and_never_a_traceback(disk: _Disk) -> None
         emit("Error: sign-in failed: the code [b]expired[/b].")
         return code
 
-    onex.stream = stream  # type: ignore[method-assign]
+    vars(onex)["stream"] = stream
     app = _app(onex)
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
@@ -572,7 +574,7 @@ async def test_b1_b3_open_reports_what_happened(
         else:
             await app.switch_tab("dashboard")
             await pilot.pause()
-            line = await app.screen._act(app, "open")  # type: ignore[attr-defined]
+            line = await cast(Any, app.screen)._act(app, "open")
         assert line is not None
         assert ("https://dash.test/ yourself" in str(line)) is fails
         assert ("Opened in your browser" in str(line)) is not fails
@@ -667,7 +669,7 @@ async def test_g26_a_long_or_coloured_reason_stays_plain_and_fits(disk: _Disk) -
         emit("Error: " + "\x1b[31m" + "why " * 2000)
         return code
 
-    onex.stream = stream  # type: ignore[method-assign]
+    vars(onex)["stream"] = stream
     app = _app(onex)
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
@@ -738,3 +740,89 @@ def test_g28_the_name_is_not_drawn_once_every_screen_is_gone() -> None:
     app = OnexTui()
     assert not app.screen_stack
     app._draw_who()
+
+
+# -- The sign-in is asked of the beta install only (YES ONEX-FIX-A, 2026-12-01) --
+#
+#   B1  someone already using onex, on no beta package, meets the sign-in screen
+#   B2  the beta install opens without asking
+#   B3  without the beta, a missing sign-in shuts the dashboard that opened before
+#   B4  without the beta, signing out brings the sign-in screen up
+#   B5  (failure) a stable or unreadable version is taken for the beta
+
+
+def _installed(monkeypatch: pytest.MonkeyPatch, version: str | None) -> None:
+    def found(name: str) -> str:
+        if name != "omninode-onex" or version is None:
+            raise importlib.metadata.PackageNotFoundError(name)
+        return version
+
+    monkeypatch.setattr(cli_tui, "sign_in_required", sign_in_cli.sign_in_required)
+    monkeypatch.setattr(sign_in_cli.metadata, "version", found)
+
+
+_VERSIONS = [
+    ("0.0.1.dev1", True),
+    ("0.0.2b1", True),
+    ("0.0.1.post1", False),
+    ("0.0.1", False),
+    ("not a version", False),
+    (None, False),
+]
+
+
+@pytest.mark.parametrize(("version", "asks"), _VERSIONS)
+async def test_b1_b2_b5_only_the_beta_install_is_asked(
+    disk: _Disk, monkeypatch: pytest.MonkeyPatch, version: str | None, asks: bool
+) -> None:
+    _installed(monkeypatch, version)
+    app = _app(_Onex(disk))
+    async with app.run_test(size=(140, 44)) as pilot:
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert app.gated() is asks
+
+
+@pytest.mark.parametrize(("version", "asks"), _VERSIONS)
+async def test_b3_the_dashboard_tab_is_shut_only_for_the_beta(
+    disk: _Disk, monkeypatch: pytest.MonkeyPatch, version: str | None, asks: bool
+) -> None:
+    disk.email = EMAIL
+    _installed(monkeypatch, version)
+    app = _app(_Onex(disk))
+    async with app.run_test(size=(140, 44)) as pilot:
+        await app.workers.wait_for_complete()
+        disk.email = None
+        app.show_account(None)
+        assert app.signed_out() is True
+        assert app.must_sign_in() is asks
+        await pilot.pause()
+
+
+@pytest.mark.parametrize("version", [None, "0.0.1.post1"])
+async def test_b4_a_sign_out_without_the_beta_asks_nothing(
+    disk: _Disk, monkeypatch: pytest.MonkeyPatch, version: str | None
+) -> None:
+    disk.email = EMAIL
+    _installed(monkeypatch, version)
+    app = _app(_Onex(disk))
+    async with app.run_test(size=(140, 44)) as pilot:
+        await app.workers.wait_for_complete()
+        await app._sign_in_command("logout")
+        await app.workers.wait_for_complete()
+        app._watch_gate()
+        await pilot.pause(0.7)
+        assert disk.email is None
+        assert not app.gated()
+
+
+async def test_b3_signed_out_without_the_beta_the_dashboard_tab_opens(
+    disk: _Disk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _installed(monkeypatch, None)
+    app = _app(_Onex(disk))
+    async with app.run_test(size=(140, 44)) as pilot:
+        await app.workers.wait_for_complete()
+        await app._shortcut("dashboard")
+        await pilot.pause()
+        assert getattr(app.screen, "TAB", "") == "dashboard"

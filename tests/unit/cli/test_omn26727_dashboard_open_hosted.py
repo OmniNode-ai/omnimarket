@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import urllib.parse
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import click
 import httpx
@@ -286,6 +286,7 @@ def test_l3_l4_local_that_cannot_open_says_why_and_prints_no_token(
         None if fails == "stopped" else "http://127.0.0.1:5555",
         person=fails != "signed out",
     )
+    monkeypatch.setattr(cli_dashboard, "sign_in_required", lambda: True)
     monkeypatch.setattr(
         cli_dashboard, "browser_can_open", lambda **_k: fails != "no browser"
     )
@@ -323,7 +324,7 @@ def test_l1_the_local_page_accepts_the_address_open_gives_it(
     class Record:
         url, credential_ref = "http://127.0.0.1:5555", "r"
 
-    owner = HandlerSetupDashboard(onex_home=tmp_path, store=Store())  # type: ignore[arg-type]
+    owner = HandlerSetupDashboard(onex_home=tmp_path, store=cast(Any, Store()))
     monkeypatch.setattr(owner, "_read", lambda: Record())
     monkeypatch.setattr(owner, "_ready", lambda _r: True)
     app = FastAPI()
@@ -348,3 +349,21 @@ def test_l1_the_local_page_accepts_the_address_open_gives_it(
     answer = client.get(found[1].get_secret_value(), headers=page)
     assert answer.json() == {"ok": True}
     assert "token" not in str(answer.url)
+
+
+@pytest.mark.parametrize("required", [True, False])
+def test_open_local_asks_for_a_sign_in_only_where_one_is_required(
+    monkeypatch: pytest.MonkeyPatch, required: bool
+) -> None:
+    """Someone already using onex, who never signs in, lost the local dashboard."""
+    monkeypatch.setattr(cli_dashboard, "sign_in_required", lambda: required)
+    monkeypatch.setattr(cli_dashboard, "signed_in_dashboard", lambda: None)
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_dashboard"
+        ".HandlerSetupDashboard.open_address",
+        lambda _self: None,
+    )
+    result = CliRunner().invoke(cli_dashboard.dashboard_open, ["--local"])
+    assert result.exit_code != 0
+    assert ("not signed in" in result.output) is required
+    assert ("not running" in result.output) is not required

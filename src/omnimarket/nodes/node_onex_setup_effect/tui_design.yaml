@@ -450,7 +450,7 @@ docker:
   stopped: "The full stack is stopped."
   idle: "Docker is optional. Press S to start the full stack on this machine."
   started: "The full stack is starting."
-  failed: "The stack did not start. Run onex setup --path docker in a terminal to see why."
+  failed: "The stack did not start. Run /doctor to check Docker, then press S again."
   causes:
     - match: ["command not found", "no such file or directory", "docker was not found", "not installed"]
       say: "Docker is not installed; install Docker Desktop or Docker Engine, then press S again."
@@ -786,13 +786,30 @@ words:
   claude_ready: "Claude Code: ready"
   claude_ready_off: "Ready to connect. Press space to turn it on."
   claude_connected: "Connected. Your prompts go to your models first."
-  claude_no_model: "Not ready. Add a model in the Config tab first."
+  claude_no_model: "Not ready. No model is set up yet."
   claude_no_plugin: "Not ready. The ONEX plugin is missing from Claude Code; turn this off and on again."
   claude_state_unread: "Not ready. Delegation's state could not be read. Run /doctor."
   claude_installed: "Ready to connect. Turning it on adds the ONEX plugin and its hook."
   claude_signed_out: "Not ready. Claude Code is not signed in: run claude to sign in, then turn this on."
   claude_missing: "Not ready. Claude Code is not installed. Install it yourself from claude.com/claude-code, then turn this on."
   claude_unknown: "Not ready. onex could not check Claude Code; turning this on tries again and says what it finds."
+  # The card under an answer (operator's design, 2026-12-01).
+  code_colours_dark: "monokai"
+  code_colours_light: "xcode"
+  card_done: "Delegation Complete"
+  card_run: "Run: {run}"
+  card_model: Model
+  card_tokens: Tokens
+  card_cost: Cost
+  card_saved: Saved
+  card_unmeasured: not measured
+  card_percent: "\u00a0{percent} ↓\u00a0"
+  card_time: "\u00a0◷ {seconds} s\u00a0"
+  # One-cell shapes: every terminal font draws them.
+  card_model_icon: "◇"
+  card_tokens_icon: "≡"
+  card_cost_icon: "○"
+  card_saved_icon: "↗"
   run_tokens: "{tokens} tokens"
   # Operator 2026-11-13: tokens in point down, tokens out point up.
   run_tokens_in_out: "↓{tokens_in} in · ↑{tokens_out} out"

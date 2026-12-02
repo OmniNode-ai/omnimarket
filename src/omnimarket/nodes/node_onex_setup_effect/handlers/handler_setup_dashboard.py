@@ -134,7 +134,7 @@ class HandlerSetupDashboard:
             return ModelSetupObservation(
                 step=self.name,
                 status="unavailable",
-                fix="Run onex setup --action repair --component dashboard to start the authenticated local dashboard.",
+                fix="Start the authenticated local dashboard with onex dashboard start.",
             )
         except (OSError, ValueError, httpx.HTTPError, subprocess.SubprocessError):
             return ModelSetupObservation(

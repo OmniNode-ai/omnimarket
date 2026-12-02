@@ -117,7 +117,11 @@ class _Callback:
     complete: Callable[[dict[str, str]], ModelSignInSession]
     #: Where a browser whose sign-in finished goes next.
     landing: str
+    #: The state this sign-in sent; a request without it is not its answer.
+    state: str
     taken: bool = False
+    #: Whether a request with another state came.
+    strayed: bool = False
     session: ModelSignInSession | None = None
     error: ModelOnexError | None = None
     arrived: threading.Event = field(default_factory=threading.Event)
@@ -147,6 +151,12 @@ class _CallbackHandler(http.server.BaseHTTPRequestHandler):
             return
         params = dict(urllib.parse.parse_qsl(parsed.query))
         callback = self.server.callback
+        sent = params.get("state", "").encode()
+        if not secrets.compare_digest(sent, callback.state.encode()):
+            # Any local program can ask here: refused, and the real answer awaited.
+            callback.strayed = True
+            self._refuse()
+            return
         if callback.taken:
             # Only the first callback counts; a repeat never reaches the dashboard.
             self._refuse()
@@ -291,17 +301,10 @@ class HandlerOnexSignIn:
         redirect_uri = loopback_redirect(server)
 
         def complete(params: dict[str, str]) -> ModelSignInSession:
-            if not secrets.compare_digest(params.get("state", ""), state):
-                raise _fail(
-                    "the browser returned a sign-in that this request did not start "
-                    "(the state value did not match); it was refused and nothing "
-                    "was stored.",
-                    EnumCoreErrorCode.AUTHENTICATION_ERROR,
-                )
             if "error" in params:
                 raise _fail(
                     "the sign-in was cancelled in the browser "
-                    f"({params['error']}); nothing was stored.",
+                    f"({_one_line(params['error'])}); nothing was stored.",
                     EnumCoreErrorCode.AUTHENTICATION_ERROR,
                 )
             response = self._post(
@@ -319,6 +322,7 @@ class HandlerOnexSignIn:
         server.callback = _Callback(
             complete=complete,
             landing=self._environment.dashboard_sign_in or self._environment.dashboard,
+            state=state,
         )
         # Served on its own thread from before the browser opens, so an opener
         # that blocks until the page is done cannot deadlock the callback.
@@ -347,7 +351,15 @@ class HandlerOnexSignIn:
                 opened = False
             if not opened:
                 return None
-            if not server.callback.arrived.wait(timeout_seconds):
+            arrived = server.callback.arrived.wait(timeout_seconds)
+            if not arrived and server.callback.strayed:
+                raise _fail(
+                    "the browser returned a sign-in that this request did not start "
+                    "(the state value did not match); it was refused and nothing "
+                    "was stored.",
+                    EnumCoreErrorCode.AUTHENTICATION_ERROR,
+                )
+            if not arrived:
                 raise _fail(
                     f"timed out after {int(timeout_seconds)} seconds waiting "
                     "for the browser sign-in; nothing was stored.",
@@ -390,7 +402,7 @@ class HandlerOnexSignIn:
         body = self._body(response)
         try:
             return self._device_from(body, verifier)
-        except (KeyError, TypeError, ValueError) as exc:
+        except (KeyError, OverflowError, TypeError, ValueError) as exc:
             raise _fail(
                 f"the sign-in server for {self._environment.name} sent no usable code.",
                 EnumCoreErrorCode.SERVICE_UNAVAILABLE,
@@ -398,13 +410,13 @@ class HandlerOnexSignIn:
 
     def _device_from(self, body: dict[str, object], verifier: str) -> DeviceSignIn:
         return DeviceSignIn(
-            user_code=str(body["user_code"]),
-            verification_uri=str(body["verification_uri"]),
-            verification_uri_complete=str(
+            user_code=_one_line(body["user_code"]) or "",
+            verification_uri=_web_address(body["verification_uri"]),
+            verification_uri_complete=_web_address(
                 body.get("verification_uri_complete") or body["verification_uri"]
             ),
             device_code=str(body["device_code"]),
-            interval=int(str(body.get("interval") or 5)),
+            interval=max(1, min(60, int(str(body.get("interval") or 5)))),
             expires_at=self._clock() + timedelta(seconds=int(str(body["expires_in"]))),
             code_verifier=verifier,
         )
@@ -567,7 +579,7 @@ class HandlerOnexSignIn:
                 "nothing was stored.",
                 EnumCoreErrorCode.AUTHENTICATION_ERROR,
             )
-        self._require_issuer(access, what="access token")
+        subject = self._require_issuer(access, what="access token")
         id_token = body.get("id_token")
         if id_token:
             claims = self._verified_id_claims(str(id_token), nonce=nonce)
@@ -582,12 +594,19 @@ class HandlerOnexSignIn:
                 "the sign-in server returned no ID token; nothing was stored.",
                 EnumCoreErrorCode.AUTHENTICATION_ERROR,
             )
-        email = str(claims.get("email") or claims.get("preferred_username") or "")
+        named = {str(sub) for sub in (claims.get("sub"), subject) if sub is not None}
+        if previous is not None and named - {previous.subject}:
+            raise _fail(
+                "the sign-in server answered for another account; refused, "
+                f"nothing was stored. {_SIGN_IN_AGAIN}",
+                EnumCoreErrorCode.AUTHENTICATION_ERROR,
+            )
+        email = _one_line(claims.get("email") or claims.get("preferred_username"))
         return ModelSignInSession(
             environment=self._environment.name,
             issuer=self._environment.issuer,
             client_id=self._environment.client_id,
-            email=email or str(claims.get("sub")),
+            email=email or _one_line(str(claims.get("sub"))) or "",
             name=_one_line(claims.get("name")),
             subject=str(claims.get("sub")),
             token_endpoint=self._endpoint("token_endpoint"),
@@ -595,17 +614,19 @@ class HandlerOnexSignIn:
             access_token=SecretStr(access),
             refresh_token=SecretStr(refresh),
             access_expires_at=self._clock()
-            + timedelta(seconds=int(str(body.get("expires_in") or 0))),
+            + timedelta(seconds=_lasts(body.get("expires_in"))),
         )
 
-    def _require_issuer(self, token: str, *, what: str) -> None:
+    def _require_issuer(self, token: str, *, what: str) -> object:
+        """Refuse a token of another issuer; its subject otherwise."""
         try:
-            issuer = jwt.decode(token, options={"verify_signature": False}).get("iss")
+            claims = jwt.decode(token, options={"verify_signature": False})
         except jwt.PyJWTError as exc:
             raise _fail(
                 f"the {what} is not a readable token; nothing was stored.",
                 EnumCoreErrorCode.AUTHENTICATION_ERROR,
             ) from exc
+        issuer = claims.get("iss")
         if issuer != self._environment.issuer:
             raise _fail(
                 f"the {what} was issued by {issuer!r}, not by "
@@ -613,6 +634,7 @@ class HandlerOnexSignIn:
                 "nothing was stored.",
                 EnumCoreErrorCode.AUTHENTICATION_ERROR,
             )
+        return claims.get("sub")
 
     def _verified_id_claims(
         self, id_token: str, *, nonce: str | None
@@ -633,8 +655,15 @@ class HandlerOnexSignIn:
                 audience=self._environment.client_id,
                 issuer=self._environment.issuer,
                 leeway=60,
+                options={"require": ["exp", "sub"]},
             )
-        except (jwt.PyJWTError, StopIteration, ValueError, json.JSONDecodeError) as exc:
+        except (
+            jwt.PyJWTError,
+            StopIteration,
+            ValueError,
+            AttributeError,
+            TypeError,
+        ) as exc:
             raise _fail(
                 f"the ID token did not verify against {self._environment.name}'s "
                 f"realm ({type(exc).__name__}); refused, nothing was stored.",
@@ -647,6 +676,27 @@ class HandlerOnexSignIn:
                 EnumCoreErrorCode.AUTHENTICATION_ERROR,
             )
         return claims
+
+
+#: The longest an access token is trusted before it is refreshed.
+_LONGEST_SECONDS: Final[int] = 24 * 60 * 60
+
+
+def _lasts(value: object) -> int:
+    """Seconds an access token lasts; 0, refreshed at the next use, when unreadable."""
+    try:
+        seconds = 0.0 if isinstance(value, bool) else float(str(value))
+    except (ValueError, OverflowError):
+        return 0
+    return int(min(seconds, _LONGEST_SECONDS)) if seconds > 0 else 0
+
+
+def _web_address(value: object) -> str:
+    """A page a person may be sent to: one printable line, http or https only."""
+    address = _one_line(value) or ""
+    if not address.lower().startswith(("https://", "http://")):
+        raise ValueError("not a web address")
+    return address
 
 
 def _one_line(value: object) -> str | None:
@@ -682,7 +732,7 @@ def write_whole(path: Path, text: str, *, mode: int | None = None) -> None:
     if mode is None:
         mode = stat.S_IMODE(target.stat().st_mode) if target.exists() else 0o600
     try:
-        target.parent.mkdir(parents=True, exist_ok=True)
+        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         try:
             part.touch(mode=mode)
             part.chmod(mode)
@@ -726,7 +776,8 @@ class SignInTokenFile:
         if not self.path.exists():
             return None
         self._refuse_loose_mode()
-        return self._document().get(ref)
+        value = self._document().get(ref)
+        return value if isinstance(value, str) else None
 
     def save(self, entries: Mapping[str, str]) -> None:
         """Merge ``{ref: value}`` into the file, keeping every other entry."""
@@ -780,7 +831,7 @@ class SignInTokenFile:
                 EnumCoreErrorCode.PERMISSION_DENIED,
             )
 
-    def _document(self) -> dict[str, str]:
+    def _document(self) -> dict[str, object]:
         if not self.path.exists():
             return {}
         try:
@@ -801,9 +852,9 @@ class SignInTokenFile:
                 f"{self.path} must be a JSON object.",
                 EnumCoreErrorCode.CONFIGURATION_PARSE_ERROR,
             )
-        return {str(key): str(value) for key, value in document.items()}
+        return {str(key): value for key, value in document.items()}
 
-    def _write(self, document: dict[str, str]) -> None:
+    def _write(self, document: dict[str, object]) -> None:
         # 0600 from the start, so a value is never on disk group- or world-readable,
         # not even briefly.
         write_whole(

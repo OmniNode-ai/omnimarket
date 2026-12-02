@@ -77,15 +77,18 @@ def _run_status(
     return text.output, document
 
 
-def test_ac1_off_and_ready_names_onex_delegation_on_not_an_install(
+def test_ac1_off_and_ready_names_where_to_switch_it_on_not_an_install(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    """`onex delegation` is an operator command (OMN-26518, decision 1A
+    2026-12-02), so a healthy off names /delegation, the TUI's switch."""
     text, document = _run_status(monkeypatch, tmp_path, switch=False)
     assert document["status"] == "off"
     assert document["claude_code"] == "ready"
-    assert "onex delegation on" in text
+    assert "under /delegation" in text
+    assert "onex delegation on" not in text
     assert "onex install" not in text
-    assert "onex delegation on" in str(document["fix"])
+    assert "under /delegation" in str(document["fix"])
     assert "onex install" not in str(document["fix"])
 
 
@@ -172,7 +175,7 @@ def test_assets_removed_with_delegation_off_leads_with_onex_delegation_on(
         monkeypatch, tmp_path, switch=False
     )
     assert document["status"] == "off"
-    assert "onex delegation on" in text
+    assert "under /delegation" in text
     assert "onex install" not in str(document["fix"])
 
 

@@ -24,6 +24,7 @@ import re
 import shlex
 import signal
 import time
+import unicodedata
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from functools import partial
@@ -34,11 +35,15 @@ from urllib.parse import urlparse
 import click
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from rich.cells import cell_len
-from rich.console import Group
-from rich.markdown import Markdown
+from rich.console import Console, ConsoleOptions, Group, RenderableType
+from rich.console import RenderResult as ConsoleResult
+from rich.markdown import CodeBlock, Markdown, MarkdownElement
+from rich.rule import Rule
 from rich.style import Style
+from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
+from rich.theme import Theme as RichTheme
 from textual import events, on
 from textual.app import (
     App,
@@ -110,6 +115,7 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
 )
 from omnimarket.nodes.node_onex_setup_effect.plain_messages import (
     plain_message,
+    without_hidden_commands,
 )
 
 if TYPE_CHECKING:
@@ -617,6 +623,15 @@ def signed_in_account() -> str | None:
         return None
 
 
+def sign_in_required() -> bool:
+    """Whether this install asks for a sign-in; the sign-in node decides."""
+    try:
+        return bool(_lazy(_SIGN_IN).sign_in_required())
+    except Exception:  # no sign-in node, so no sign-in to ask for
+        _LOG.warning("the sign-in rule could not be read", exc_info=True)
+        return False
+
+
 def signed_in_name() -> str | None:
     """The signed-in name, read from ``~/.onex`` by the sign-in node (no network).
 
@@ -675,20 +690,65 @@ def metering_never_used(text: str) -> bool:
     return "no local delegation evidence database" in text
 
 
+#: No run costs, takes or counts more; past it the arithmetic overflows.
+_LARGEST = 1e15
+# Unicode's names for the characters that override or isolate text direction.
+_DIRECTION_CLASSES = frozenset(
+    ("LRE", "RLE", "LRO", "RLO", "PDF", "LRI", "RLI", "FSI", "PDI")
+)
+
+
+def _printable(text: str) -> str:
+    """``text`` without the control characters that could drive the terminal, or
+    the direction overrides that could show it in another order."""
+    return "".join(
+        c
+        for c in text
+        if c in "\n\t"
+        or (
+            unicodedata.category(c) != "Cc"
+            and unicodedata.bidirectional(c) not in _DIRECTION_CLASSES
+        )
+    )
+
+
+def _finite(value: object) -> float | None:
+    """A backend's number, or None: a bool, NaN, infinity or one too large to be
+    a cost, a time or a count is not one."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value) if abs(value) <= _LARGEST else None  # false for NaN
+
+
+def _whole(value: object) -> int | None:
+    """A backend's count, or None when it is not a number of things."""
+    number = _finite(value)
+    return int(number) if number is not None and number >= 0 else None
+
+
 def _measured_cost(metrics: dict[str, object]) -> float | None:
     """The run's cost in USD, or None when it was not measured: no cost_usd, or a
     zero the backend marks cost_measured false, which means unknown, not free."""
-    value = metrics.get("cost_usd")
-    if not isinstance(value, int | float):
+    value = _finite(metrics.get("cost_usd"))
+    if value is None or value < 0:
         return None
     if not value and metrics.get("cost_measured") is False:
         return None
-    return float(value)
+    return value
 
 
 def _last_line(out: str, err: str) -> str:
     lines = [ln for ln in (err or out).strip().splitlines() if ln.strip()]
     return lines[-1] if lines else "no output"
+
+
+def _delegation_absent(fix: str | None) -> bool:
+    """Whether the delegation status said this onex carries no delegation files."""
+    from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_claude import (
+        DELEGATION_NOT_IN_THIS_VERSION,
+    )
+
+    return fix == DELEGATION_NOT_IN_THIS_VERSION
 
 
 def claude_code_state(document: dict[str, object] | None) -> tuple[str, str]:
@@ -797,7 +857,7 @@ def plain_reason(raw: str, limit: int) -> str:
         if " " not in clause.strip() or any(f in clause for f in _FRAMING):
             continue
         kept.append(clause.strip())
-    text = _TICKET_NOTE.sub("", "; ".join(kept))
+    text = without_hidden_commands(_TICKET_NOTE.sub("", "; ".join(kept)))
     if text.count("(") > text.count(")"):
         text += ")"
     cut = text.endswith("...")
@@ -1098,7 +1158,7 @@ class _TabbedScreen(ModalScreen[_ResultT]):
         # Tab Tab: the second steps on from the tab the first is opening.
         here = (app.tab_pending if isinstance(app, OnexTui) else None) or self.TAB
         target = order[(order.index(here) + step) % len(order)]
-        if target == "dashboard" and isinstance(app, OnexTui) and app.signed_out():
+        if target == "dashboard" and isinstance(app, OnexTui) and app.must_sign_in():
             # It would not open: step over it, so Tab still reaches the rest.
             target = order[(order.index(here) + 2 * step) % len(order)]
         self._leave(target)
@@ -3044,14 +3104,20 @@ class DelegationScreen(_TabbedScreen[None]):
         # Signed out: the line says to sign in, so the CLI's sentence would
         # only repeat it. Every other state keeps the CLI's plain next step
         # (OMN-26617).
-        if fix and state in ("installed", "signed_out"):
+        # An onex with no delegation files says so before the switch is pressed,
+        # never "Ready to connect" (decision A, 2026-12-02). Read before the
+        # hint below is blanked: a fresh install reads "installed" here.
+        absent = _delegation_absent(fix)
+        if fix and state in ("installed", "signed_out") and not absent:
             _LOG.info("claude code hint hidden: %s", fix)
             fix = ""
-        rendered = line if not fix else f"{line}\n{fix}"
+        if absent:
+            line, colour = fix, "warning"
+        rendered = line if not fix or absent else f"{line}\n{fix}"
         shown = self._calm(Text(rendered, style=_style(colour)))
         widget = self.query_one("#claude", Static)
         widget.update(shown)
-        widget.display = state not in ("ready", "installed")
+        widget.display = absent or state not in ("ready", "installed")
         self._show_ready()
 
     def _ready_words(self) -> tuple[str, str] | None:
@@ -3060,6 +3126,8 @@ class DelegationScreen(_TabbedScreen[None]):
         None while nothing is known yet, and when another line already says it."""
         if self._claude_state not in ("ready", "installed") or self._switching:
             return None
+        if _delegation_absent(self._claude_fix):
+            return None  # the Claude Code line says it is not in this version
         if self._saved is None:
             return None
         if self._saved == "unknown":
@@ -3074,6 +3142,10 @@ class DelegationScreen(_TabbedScreen[None]):
             return None
         if not plugin:
             return "claude_no_plugin", "warning"
+        # Connected is said only of a hook that was read and is there.
+        hooks = tui_design().delegation.hooks
+        if self._enabled and any(self._hooks.get(h.key) != "installed" for h in hooks):
+            return None if self.reading else ("claude_state_unread", "warning")
         return "claude_connected", "success"
 
     def _show_ready(self) -> None:
@@ -3109,7 +3181,12 @@ class DelegationScreen(_TabbedScreen[None]):
             return
         on = not all(self._boxes().values())
         if on and not self._selection.entries:
-            self._note(tui_design().delegation.no_models, "warning")
+            self._show_ready()
+            words = tui_design().delegation
+            self._note(
+                words.state_reading if self.reading else words.no_models,
+                "info" if self.reading else "warning",
+            )
             return
         self.set_all(on)
         self._switching = True
@@ -4292,8 +4369,8 @@ class TaskCard:
     def _format_tokens(value: object) -> str:
         try:
             number = int(float(str(value)))
-        except (TypeError, ValueError):
-            return str(value)
+        except (OverflowError, TypeError, ValueError):
+            return str(value)[:40]
         if abs(number) >= 1000:
             scaled = number / 1000
             if scaled == int(scaled):
@@ -4794,6 +4871,44 @@ def flow_renderable(tick: int, stops: Sequence[str]) -> Text:
     return text
 
 
+def _code_colours() -> str:
+    """Code colours that can be read on this theme: light text means a dark one."""
+    light_text = Color.parse(_style("foreground")).brightness > 0.5
+    return _say("code_colours_dark" if light_text else "code_colours_light")
+
+
+class _AnswerCode(CodeBlock):
+    """Code on the answer's own background, not on a slab of its own."""
+
+    def __rich_console__(
+        self, console: Console, options: ConsoleOptions
+    ) -> ConsoleResult:
+        yield Syntax(
+            str(self.text).rstrip(),
+            self.lexer_name,
+            theme=self.theme,
+            word_wrap=True,
+            background_color="default",
+        )
+
+
+class AnswerMarkdown(Markdown):
+    """An answer's markdown with no filled code (operator, 2026-12-01)."""
+
+    elements: ClassVar[dict[str, type[MarkdownElement]]] = {
+        **Markdown.elements,
+        "fence": _AnswerCode,
+        "code_block": _AnswerCode,
+    }
+
+    def __rich_console__(
+        self, console: Console, options: ConsoleOptions
+    ) -> ConsoleResult:
+        inline = RichTheme({"markdown.code": _style("info", "bold")})
+        with console.use_theme(inline):
+            yield from list(super().__rich_console__(console, options))
+
+
 def answer_renderable(markdown_text: str) -> Table:
     """An answer: its own icon in the margin, the text beside it."""
     grid = Table.grid(expand=True, padding=(0, 1))
@@ -4801,9 +4916,146 @@ def answer_renderable(markdown_text: str) -> Table:
     grid.add_column(ratio=1)
     grid.add_row(
         Text(icon("answer"), style=_style("primary", "bold")),
-        Markdown(markdown_text),
+        AnswerMarkdown(_printable(markdown_text), code_theme=_code_colours()),
     )
     return grid
+
+
+class RunCard:
+    """A finished task's facts in a box under its answer (operator's design,
+    2026-12-01). A number nobody measured is never drawn as zero."""
+
+    #: A narrower card puts its facts under each other.
+    _WIDE = 72
+
+    def __init__(
+        self, record: Mapping[str, object], saved: float | None, run: str
+    ) -> None:
+        self._record, self._saved, self._run = record, saved, run
+
+    def _tokens(self) -> str:
+        """The total, or both sides added; one side alone is not a total."""
+        total = _finite(self._record.get("total_tokens"))
+        if total and total > 0:
+            return str(int(total))
+        sides = [_finite(self._record.get(k)) for k in ("tokens_in", "tokens_out")]
+        known = [int(n) for n in sides if n is not None and n >= 0]
+        both = sum(known)
+        return str(both) if both and len(known) == len(sides) else ""
+
+    def _percent(self) -> str:
+        cost = _measured_cost({"cost_usd": self._record.get("cost")})
+        if cost is None or not self._saved or self._saved < 0:
+            return ""
+        saved = _finite(self._saved)
+        if saved is None:
+            return ""
+        share = 100 * saved / (saved + cost)
+        whole = int(share)  # rounded down: 100% only when nothing was paid
+        return f"{whole}%" if whole else "<1%"
+
+    def _facts(self) -> list[tuple[str, str, str, str]]:
+        """Each fact's icon, word, value and colour; one with no value is left out."""
+        cost = self._record.get("cost")
+        none = _say("card_unmeasured")
+        model = str(self._record.get("model") or "")
+        measured = isinstance(cost, float)
+        paid = f"${cost:.4f}" if isinstance(cost, float) else none
+        loss = self._saved is not None and self._saved < 0
+        sign = "-" if loss else ""
+        kept = f"{sign}${abs(self._saved):.4f}" if self._saved else ""
+        gain = "warning" if loss else "success"
+        plain = "foreground" if measured else "muted"
+        facts = [
+            (_say("card_model_icon"), _say("card_model"), model, "info"),
+            (
+                _say("card_tokens_icon"),
+                _say("card_tokens"),
+                self._tokens(),
+                "foreground",
+            ),
+            (_say("card_cost_icon"), _say("card_cost"), paid, plain),
+            (
+                _say("card_saved_icon"),
+                _say("card_saved"),
+                kept if measured else none,
+                gain if measured else "muted",
+            ),
+        ]
+        return [fact for fact in facts if fact[2]]
+
+    @staticmethod
+    def _pill(words: str, role: str) -> Text:
+        """Words on the fill the question has. A tint mixed from the theme's
+        background is wrong wherever the terminal's own shows through."""
+        return Text(words, style=f"{_style(role, 'bold')} on {_style('chip')}")
+
+    def _head(self) -> Table:
+        seconds = self._record.get("seconds")
+        head = Table.grid(expand=True)
+        head.add_column(ratio=1)
+        head.add_column(no_wrap=True)
+        title = Text(
+            f"{tui_design().glyphs.done} {_say('card_done')}",
+            style=_style("success", "bold"),
+        )
+        if self._run:
+            branch = tui_design().drawing.branch
+            run = _say("card_run", run=self._run)
+            title.append(f"  {branch}  {run}", _style("muted") + " not bold")
+        took = (
+            _say("card_time", seconds=f"{seconds:.1f}")
+            if isinstance(seconds, float)
+            else ""
+        )
+        head.add_row(title, self._pill(took, "foreground") if took else Text(""))
+        return head
+
+    @staticmethod
+    def _fact(mark: str, word: str, value: str, role: str) -> Table:
+        cell = Table.grid(padding=(0, 1))
+        cell.add_column(width=1, no_wrap=True)
+        cell.add_column(overflow="fold")
+        tint = "success" if role == "success" else "info"
+        cell.add_row(Text(mark, style=_style(tint)), Text(word, style=_style("muted")))
+        cell.add_row("", Text(value, style=_style(role, "bold")))
+        return cell
+
+    def __rich_console__(
+        self, console: Console, options: ConsoleOptions
+    ) -> ConsoleResult:
+        facts = self._facts()
+        percent = self._percent()
+        mark = (
+            self._pill(_say("card_percent", percent=percent), "success")
+            if percent
+            else Text("")
+        )
+        grid = Table.grid(expand=True, padding=(0, 1))
+        if options.max_width >= self._WIDE:
+            branch = tui_design().drawing.branch
+            cells: list[RenderableType] = []
+            for index, fact in enumerate(facts):
+                if index:
+                    grid.add_column(width=1, no_wrap=True)
+                    cells.append(Text(f"{branch}\n{branch}", style=_style("muted")))
+                grid.add_column(ratio=1)
+                cells.append(self._fact(*fact))
+            if percent:
+                grid.add_column(no_wrap=True, vertical="bottom")
+                cells.append(mark)
+            grid.add_row(*cells)
+        else:
+            grid.add_column(no_wrap=True)
+            grid.add_column(ratio=1, overflow="fold")
+            for _, word, value, role in facts:
+                words = Text(value, style=_style(role, "bold"))
+                if percent and role == "success":
+                    words.append("  ").append_text(mark)
+                grid.add_row(Text(word, style=_style("muted")), words)
+        yield self._head()
+        yield Rule(style=_style("muted"))
+        yield grid
 
 
 def task_echo_renderable(task: str) -> Text:
@@ -5269,8 +5521,9 @@ class OnexTui(App[int]):
     OutputBlock { height: auto; padding-left: 1; }
     OutputBlock.-cursor { border-left: heavy $accent; padding-left: 0; background: $boost; }
     OutputBlock.-user { background: $chip; padding: 0 1; margin-top: 1; }
-    OutputBlock.-answer { margin-top: 1; padding-left: 1; }
-    OutputBlock.-facts { margin-top: 1; margin-bottom: 1; padding-left: 4; }
+    OutputBlock.-answer { border: round $primary; padding: 0 1; margin-top: 1; }
+    OutputBlock.-facts { border: round $success; padding: 0 1; margin: 1 0; }
+    OutputBlock.-answer.-cursor, OutputBlock.-facts.-cursor { border: heavy $accent; padding: 0 1; }
     #palette { height: auto; max-height: 12; border: round $accent; display: none; }
     #promptrow { height: 1; margin-top: 1; }
     #promptmark { width: 2; color: $primary; text-style: bold; }
@@ -5938,7 +6191,7 @@ class OnexTui(App[int]):
         else:
             self._draw_who()
         if account is None:
-            if not self.gated():
+            if sign_in_required() and not self.gated():
                 self.push_screen(SignInScreen())
         elif isinstance(self.screen, SignInScreen) and not self.screen.again:
             self.screen.dismiss()
@@ -6438,7 +6691,7 @@ class OnexTui(App[int]):
     async def switch_tab(self, name: str) -> None:
         """Swap the open tab for another: the next one is read first, so the
         main screen never shows between them (OMN-23413)."""
-        if name == "dashboard" and self.signed_out():
+        if name == "dashboard" and self.must_sign_in():
             self._toast(
                 Text(_say("dashboard_signed_out"), style=_style("warning")), ok=False
             )
@@ -6458,6 +6711,10 @@ class OnexTui(App[int]):
             await self.switch_screen(screen)
         if self.tab_pending == name:
             self.tab_pending = None
+
+    def must_sign_in(self) -> bool:
+        """Whether a sign-in is needed first: asked of the beta install only."""
+        return sign_in_required() and self.signed_out()
 
     def signed_out(self) -> bool:
         """Whether nobody is signed in; before a status read, the stored sign-in says."""
@@ -6505,7 +6762,7 @@ class OnexTui(App[int]):
         self.sync_gate()
 
     async def _shortcut(self, action: str) -> None:
-        if action == "dashboard" and self.signed_out():
+        if action == "dashboard" and self.must_sign_in():
             # AC10: signed out, the dashboard opens nothing and says what to do.
             self._write(Text(_say("dashboard_signed_out"), style=_style("warning")))
             return
@@ -6981,7 +7238,7 @@ class OnexTui(App[int]):
             self._write(
                 Text(
                     f"{tui_design().glyphs.failed} "
-                    + _say("delegation_failed", reason=reason),
+                    + _say("delegation_failed", reason=_printable(reason)),
                     style=_style("error"),
                 )
             )
@@ -6989,38 +7246,33 @@ class OnexTui(App[int]):
             return
         metrics = result.get("metrics")
         metrics = metrics if isinstance(metrics, dict) else {}
-        model = str(result.get("model_name") or _say("run_unknown_model"))
+        named = str(result.get("model_name") or "")
+        model = "".join(c for c in named if c.isprintable())
+        model = model or _say("run_unknown_model")
         cost = _measured_cost(metrics)
-        latency = metrics.get("latency_ms")
+        latency = _finite(metrics.get("latency_ms"))
+        savings = _finite(metrics.get("cost_savings_usd"))
         record: dict[str, object] = {
             "model": model,
             "state": "done",
             "task": task.strip().splitlines()[0] if task.strip() else "",
-            "tokens_in": metrics.get("input_tokens"),
-            "tokens_out": metrics.get("output_tokens"),
-            "total_tokens": metrics.get("total_tokens"),
-            "seconds": int(latency) / 1000 if latency else None,
+            "tokens_in": _whole(metrics.get("input_tokens")),
+            "tokens_out": _whole(metrics.get("output_tokens")),
+            "total_tokens": _whole(metrics.get("total_tokens")),
+            "seconds": latency / 1000 if latency and latency > 0 else None,
             "cost": cost,
         }
         saved: list[tuple[str, str]] = []
-        if cost is not None and metrics.get("cost_savings_usd"):
-            saved.append(
-                (
-                    _say(
-                        "run_saved", saved=f"{float(metrics['cost_savings_usd']):.4f}"
-                    ),
-                    "saved",
-                )
-            )
+        if cost is not None and savings:
+            saved.append((_say("run_saved", saved=f"{savings:.4f}"), "saved"))
         elif cost is None:
             saved.append((_say("run_saved_unmeasured"), "detail"))
-        run_id = str(document.get("run_id") or "") if document else ""
-        answer = str(result["response"]).strip()
+        run_id = _printable(str(document.get("run_id") or "")) if document else ""
+        answer = _printable(str(result["response"]).strip())
         self._main().query_one("#output", OutputPane).write(
             answer_renderable(answer), kind="answer", plain=answer
         )
-        # The task card: a coloured state bar and one line of facts (AC3), then
-        # what was saved and the run id.
+        # The card is drawn; copying it gives these plain lines.
         extras = facts_renderable(
             saved, _say("run_id", run=run_id[:8]) if run_id else ""
         )
@@ -7028,7 +7280,13 @@ class OnexTui(App[int]):
         if extras.plain:
             lines.append(extras)
         self._main().query_one("#output", OutputPane).write(
-            Group(*lines), kind="facts", plain="\n".join(line.plain for line in lines)
+            RunCard(
+                record,
+                savings if cost is not None else None,
+                run_id[:8],
+            ),
+            kind="facts",
+            plain="\n".join(line.plain for line in lines),
         )
         # The model that answered is the last run's, not the one tried first.
         self._last_run_short = (

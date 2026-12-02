@@ -31,16 +31,25 @@ from __future__ import annotations
 import json
 import re
 import sys
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.handlers.routing.provider_feature_flags import provider_turned_off
+
+if TYPE_CHECKING:
+    from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_request import (
+        ModelModelSetupRequest,
+    )
+    from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_result import (
+        ModelModelSetupResult,
+        ModelModelStatus,
+    )
 
 CATALOG_PROVIDERS_PATH = Path(__file__).with_name("byok_catalog_providers.yaml")
 PLAN_RULINGS_PATH = Path(__file__).with_name("byok_catalog_plan_rulings.yaml")
@@ -394,6 +403,18 @@ def keyed_providers(declared: Iterable[str], db_path: Path) -> tuple[str, ...]:
         if provider_id in catalogue and provider_id not in result:
             result.append(provider_id)
     return tuple(result)
+
+
+def turned_on(
+    handle: Callable[[ModelModelSetupRequest], ModelModelSetupResult],
+) -> tuple[ModelModelStatus, ...]:
+    """The status of every provider no feature flag turns off."""
+    from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_request import (
+        ModelModelSetupRequest,
+    )
+
+    found = handle(ModelModelSetupRequest(operation="status"))
+    return tuple(s for s in found.providers if provider_turned_off(s.provider) is None)
 
 
 def refuse_turned_off(provider: str, error: type[Exception]) -> None:
