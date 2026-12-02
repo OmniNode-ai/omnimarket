@@ -204,6 +204,7 @@ dod_evidence:
     description: >-
       The contract's AC1 to AC8 statements carry the live ticket's criterion text word for word, so the bindings pin the text the ticket holds; the repeat-rule, deadline and handoff-answer tests the three longer criteria name run green.
     source: "manual"
+    binds_ac: ["AC4", "AC5", "AC7"]
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_lane_work_reducer/test_golden_chain.py -k 'test_ac4 or test_ac5 or test_ac7' -q -p no:randomly"
