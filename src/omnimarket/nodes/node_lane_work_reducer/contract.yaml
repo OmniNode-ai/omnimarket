@@ -68,6 +68,8 @@ runtime_dispatch:
   on_demand:
     command: uv run onex node node_lane_work_reducer --input <request.json>
     owner: OmniNode Platform Team
+  callers:
+    - path: src/omnimarket/nodes/node_lane_work_orchestrator/orchestration/lane_work_orchestrator.py
 
 # The reducer reads no file and no store: its configuration arrives as input from the lane work
 # orchestrator. overlay.example.yaml holds the bootstrap values, so no deployed document need exist for this node and
