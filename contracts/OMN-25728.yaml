@@ -1,0 +1,32 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-25728"
+title: "Repin omnibase-infra to 0.38.91 so composed-runtime-boot carries the boot loop-hold fix"
+summary: "Moves the omnibase-infra dev tag pin to the one that carries omnibase_infra#6462 (release 0.38.91, omnibase_infra#6490), with the omnibase-core tag that infra tag locks. The root cause fix is owned by omnibase_infra; this change only consumes it."
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn25728-infra-pin-carries-boot-fix"
+    statement: |-
+      omnimarket locks an omnibase-infra that carries the topic provisioner loop-hold fix.
+    acceptance:
+      - id: "AC1"
+        statement: |-
+          AC1: uv.lock names omnibase-infra 0.38.91 at the tag dev-20261202081741-d42c33536fe7 -- falsifier: `grep -A2 '^name = "omnibase-infra"' uv.lock` shows another version
+evidence_requirements:
+  - kind: "tests"
+    description: "The lock names omnibase-infra 0.38.91."
+    command: "grep -A1 '^name = \"omnibase-infra\"' uv.lock"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn25728-lock-names-infra-0-38-91"
+    description: "uv.lock locks omnibase-infra 0.38.91."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "command"
+        check_value: "grep -A1 '^name = \"omnibase-infra\"' uv.lock | grep -q 'version = \"0.38.91\"'"
+        cwd: "."
