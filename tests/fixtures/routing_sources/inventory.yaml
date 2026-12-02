@@ -198,6 +198,8 @@ not_routing_resolution_sites:
     reason: reads the closeout scope overlay, the ranking rules, reserve and caps of the ticket closer's bundle; it ranks tickets and chooses no backend, model, tier or provider
   - site: "src/omnimarket/nodes/node_question_guard_compute/overlay.py:find_node_overlay(OVERLAY_ID)"
     reason: the rule data and bus transport of a guard that refuses a question a ruling in force answers; it chooses no backend, model or tier
+  - site: "src/omnimarket/handlers/overlay_store/declared_source.py:find_node_overlay(PROVISION_NODE)"
+    reason: finds the settings store provision overlay to read the path of the bootstrap file it declares, the inputs that build the settings store for a handler the runtime wires; it is a store address and chooses no backend, model, tier or provider
   - site: "src/omnimarket/nodes/node_agent_review_gate_accept_effect/overlay.py:find_node_overlay(OVERLAY_ID)"
     reason: the publisher identity, verifier endpoint and bus transport of the node that decides whether a verified agent receipt replaces lost review voters; it decides one gate attempt and chooses no backend, model or tier
   - site: "src/omnimarket/nodes/node_prompt_cost_estimate_compute/handlers/contract_config.py:find_node_overlay(OVERLAY_ID)"
