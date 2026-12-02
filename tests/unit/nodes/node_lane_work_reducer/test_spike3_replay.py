@@ -92,8 +92,8 @@ def test_6573_file_shape_ratchet_routes_to_fixing_not_diagnosing() -> None:
 
 def test_7030_overlay_refusal_routes_to_help_not_diagnosing() -> None:
     assert _replay("7030-overlay") == (
-        "log_read",
-        "overlay_required",
+        "overlay_pr_needed",
+        "None",
         "help_requested",
     )
 
@@ -116,7 +116,7 @@ def test_the_overlay_help_request_names_the_remedy_and_the_origin() -> None:
         ),
     )
     assert event is not None
-    assert event.kind is EnumLaneWorkEvent.LOG_READ
+    assert event.kind is EnumLaneWorkEvent.OVERLAY_PR_NEEDED
     result = driver.handler.reduce(
         driver.state, event, "2026-11-28T02:00:00Z", driver.config
     )
