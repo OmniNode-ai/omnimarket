@@ -21,7 +21,7 @@ from omnimarket.models.secret_store.model_secret_store_result import (
 )
 from omnimarket.nodes.node_settings_store_acl_apply_effect.adapters.adapter_acl_secrets import (
     AclSecretError,
-    AdapterAclSecrets,
+    AclSecrets,
 )
 from omnimarket.nodes.node_settings_store_acl_apply_effect.runtime_settings_store_acl_apply import (
     build_handler,
@@ -51,7 +51,7 @@ class FakeStoreHandler:
 
 def test_create_puts_a_new_value_create_only_and_returns_it_once() -> None:
     store = FakeStoreHandler(EnumSecretStoreOutcome.CREATED)
-    adapter = AdapterAclSecrets(store_handler=store, folder="/f")
+    adapter = AclSecrets(store_handler=store, folder="/f")
     value = adapter.create("SETTINGS_STORE_WRITER_PASSWORD")
     (request,) = store.requests
     assert request.operation is EnumSecretStoreOperation.CREATE
@@ -63,7 +63,7 @@ def test_create_puts_a_new_value_create_only_and_returns_it_once() -> None:
 
 def test_create_refuses_when_the_secret_already_exists_and_never_overwrites() -> None:
     store = FakeStoreHandler(EnumSecretStoreOutcome.EXISTS)
-    adapter = AdapterAclSecrets(store_handler=store, folder="/f")
+    adapter = AclSecrets(store_handler=store, folder="/f")
     with pytest.raises(AclSecretError) as caught:
         adapter.create("SETTINGS_STORE_READER_PASSWORD")
     assert "SETTINGS_STORE_READER_PASSWORD" in str(caught.value)
@@ -72,9 +72,9 @@ def test_create_refuses_when_the_secret_already_exists_and_never_overwrites() ->
 
 def test_read_resolves_each_name_and_refuses_a_missing_one_by_name() -> None:
     store = FakeStoreHandler(EnumSecretStoreOutcome.RESOLVED, value="admin-pw")
-    adapter = AdapterAclSecrets(store_handler=store, folder="/f")
+    adapter = AclSecrets(store_handler=store, folder="/f")
     assert adapter.read(("A",)) == {"A": "admin-pw"}
-    missing = AdapterAclSecrets(
+    missing = AclSecrets(
         store_handler=FakeStoreHandler(EnumSecretStoreOutcome.NOT_FOUND), folder="/f"
     )
     with pytest.raises(AclSecretError) as caught:
@@ -95,7 +95,7 @@ def test_the_handler_never_constructs_the_secret_store() -> None:
         a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names
     }
     assert "HandlerSecretStore" not in named | imported
-    assert "AdapterAclSecrets" not in named | imported
+    assert "AclSecrets" not in named | imported
 
 
 def test_the_contract_names_the_adapter_the_client_and_the_folder_and_the_entry() -> (
@@ -103,7 +103,7 @@ def test_the_contract_names_the_adapter_the_client_and_the_folder_and_the_entry(
 ):
     contract = yaml.safe_load((NODE / "contract.yaml").read_text(encoding="utf-8"))
     adapters = contract["acl_apply"]["adapters"]
-    assert adapters["secrets"].endswith("adapter_acl_secrets.AdapterAclSecrets")
+    assert adapters["secrets"].endswith("adapter_acl_secrets.AclSecrets")
     assert adapters["valkey_client_factory"].endswith("connect_valkey_admin")
     assert adapters["secret_folder"].startswith("/")
     assert (
@@ -114,7 +114,7 @@ def test_the_contract_names_the_adapter_the_client_and_the_folder_and_the_entry(
 
 def test_build_handler_injects_the_adapter_the_contract_names() -> None:
     handler = build_handler()
-    assert isinstance(handler._secrets, AdapterAclSecrets)
+    assert isinstance(handler._secrets, AclSecrets)
 
 
 def test_read_bootstrap_file_parses_name_value_lines_and_ignores_comments(
@@ -163,7 +163,7 @@ def test_main_refuses_a_missing_bootstrap_input_by_name(
 
 def test_read_takes_a_declared_secret_from_its_declared_path() -> None:
     store = FakeStoreHandler(EnumSecretStoreOutcome.RESOLVED, value="pw")
-    adapter = AdapterAclSecrets(
+    adapter = AclSecrets(
         store_handler=store,
         folder="/f",
         read_paths={"A": "/shared/valkey/VALKEY_PASSWORD"},

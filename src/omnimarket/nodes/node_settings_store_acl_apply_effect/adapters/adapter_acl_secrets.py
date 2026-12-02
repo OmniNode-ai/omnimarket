@@ -49,7 +49,7 @@ def _run[T](coro: Awaitable[T]) -> T:
         return pool.submit(asyncio.run, _await()).result()
 
 
-class AdapterAclSecrets:
+class AclSecrets:
     def __init__(
         self,
         *,
@@ -124,4 +124,4 @@ def connect_valkey_admin(**kwargs: Any) -> Any:
     )
 
 
-__all__ = ["AclSecretError", "AdapterAclSecrets", "connect_valkey_admin"]
+__all__ = ["AclSecretError", "AclSecrets", "connect_valkey_admin"]

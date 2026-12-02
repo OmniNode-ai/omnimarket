@@ -41,7 +41,7 @@ acl_apply:
     - ONEX_SETTINGS_STORE_CACHE_LOGIN
     - ONEX_SETTINGS_STORE_CACHE_KEY_PATTERN
   adapters:
-    secrets: omnimarket.nodes.node_settings_store_acl_apply_effect.adapters.adapter_acl_secrets.AdapterAclSecrets
+    secrets: omnimarket.nodes.node_settings_store_acl_apply_effect.adapters.adapter_acl_secrets.AclSecrets
     valkey_client_factory: omnimarket.nodes.node_settings_store_acl_apply_effect.adapters.adapter_acl_secrets.connect_valkey_admin
     secret_folder: /settings-store
   secrets_read: [SETTINGS_STORE_ADMIN_PASSWORD]
