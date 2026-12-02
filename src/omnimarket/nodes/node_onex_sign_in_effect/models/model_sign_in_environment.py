@@ -18,7 +18,7 @@ __all__ = ["ModelSignInEnvironment"]
 class ModelSignInEnvironment(BaseModel):
     """The sign-in issuer, client and addresses of one environment."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 
     name: str = Field(min_length=1)
     # The Keycloak realm URL. Tokens are accepted only when their ``iss`` is

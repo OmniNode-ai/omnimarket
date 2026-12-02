@@ -54,7 +54,14 @@ def load_sign_in_environments(
             f"the onex environments file {path} is not UTF-8 text.",
             error_code=EnumCoreErrorCode.CONFIGURATION_PARSE_ERROR,
         ) from exc
-    except (OSError, yaml.YAMLError) as exc:
+    except yaml.YAMLError as exc:
+        mark = getattr(exc, "problem_mark", None)
+        location = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
+        raise ModelOnexError(
+            f"the onex environments file {path} is not valid YAML{location}.",
+            error_code=EnumCoreErrorCode.CONFIGURATION_PARSE_ERROR,
+        ) from exc
+    except OSError as exc:
         raise ModelOnexError(
             f"cannot read the onex environments file {path}: {exc}",
             error_code=EnumCoreErrorCode.CONFIGURATION_NOT_FOUND,

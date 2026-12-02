@@ -363,7 +363,7 @@ def test_h11_a_loose_credentials_file_is_signed_out_locally(
 @pytest.mark.parametrize(
     ("text", "said"),
     [
-        ("environments: [\n", "while parsing a flow node"),
+        ("environments: [\n", "is not valid YAML"),
         (
             "environments:\n  dev: 3\ndefault_environment: dev\n",
             "has an environment entry onex cannot read",
@@ -382,6 +382,31 @@ def test_h12_a_broken_environments_file_gives_the_reference_diagnostic(
     assert result.exit_code != 0
     assert said in result.output, result.output
     assert str(home / "environments.yaml") in result.output
+
+
+@pytest.mark.parametrize(
+    ("value", "said"),
+    [
+        ("synthetic-private-value", "client_secret"),
+        ('"synthetic-private-value', "is not valid YAML"),
+    ],
+    ids=["extra-field", "malformed-yaml"],
+)
+def test_h12_environment_error_does_not_show_a_client_secret(
+    home: Path, value: str, said: str
+) -> None:
+    path = home / "environments.yaml"
+    path.write_text(
+        "environments:\n" + _GOOD_DEV + f"    client_secret: {value}\n"
+        "default_environment: dev\n"
+    )
+
+    result = CliRunner().invoke(cli_sign_in.settings_command, [])
+
+    assert result.exit_code == 1
+    assert "synthetic-private-value" not in result.output
+    assert said in result.output
+    assert str(path) in result.output
 
 
 def _proxy_at(monkeypatch: pytest.MonkeyPatch, realm: FakeRealm, ending: str) -> None:
