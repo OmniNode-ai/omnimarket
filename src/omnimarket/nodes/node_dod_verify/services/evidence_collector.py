@@ -146,6 +146,7 @@ from omnimarket.nodes.node_dod_verify.services.ac_falsifier_checks import (
 )
 from omnimarket.nodes.node_dod_verify.services.behavior_check_execution import (
     command_failure,
+    scrub_broker_environment,
     scrub_database_environment,
 )
 from omnimarket.nodes.node_dod_verify.services.check_proof_class import (
@@ -217,6 +218,14 @@ _CANONICAL_DOD_ITEM_FIELDS = frozenset(ModelRepoContractDodItem.model_fields)
 # this consumer is their authority.
 _LOCAL_PR_BINDING_FIELDS = frozenset({"pr", "repo", "pr_number"})
 _LOCAL_DOD_ITEM_FIELDS = _CANONICAL_DOD_ITEM_FIELDS | _LOCAL_PR_BINDING_FIELDS
+
+
+def _dirty_detail(porcelain: str) -> str:
+    """Count the modified tracked paths and name the first few of them."""
+    lines = porcelain.splitlines()
+    names = ", ".join(line.strip().split(None, 1)[-1] for line in lines[:5])
+    more = f" (+{len(lines) - 5} more)" if len(lines) > 5 else ""
+    return f"{len(lines)} tracked path(s) modified: {names}{more}"
 
 
 def _draft_binding_labels(
@@ -450,6 +459,22 @@ _ALLOW_STALE_PRODUCT_CLONE_ENV = "DOD_VERIFY_ALLOW_STALE_PRODUCT_CLONE"
 # OMN-26725: the runtime declares that a clean, behind-only product clone is
 # fast-forwarded before its verdict instead of being refused.
 _REFRESH_PRODUCT_CLONE_ENV = "DOD_VERIFY_REFRESH_PRODUCT_CLONE"
+
+
+def apply_execution_audience_defaults(
+    audience: EnumDodVerifyExecutionAudience,
+) -> None:
+    """Default the product-clone fast-forward on for the local Done gate (OMN-26725).
+
+    dev moves every 10 to 20 minutes, so a local check bound to a clone that is
+    one commit behind was skipped with PRODUCT_CLONE_NOT_FRESH. The collector
+    fast-forwards a clean, behind-only clone when this variable is set; nothing
+    set it. ``setdefault``: an explicit value, ``0`` included, wins. Hosted is
+    unchanged.
+    """
+    if audience is EnumDodVerifyExecutionAudience.LOCAL_DONE_GATE:
+        os.environ.setdefault(_REFRESH_PRODUCT_CLONE_ENV, "1")
+
 
 # OMN-20858: set by the OCC replay (``handler_occ_replay``) on the verifier it
 # runs against an already-merged head. The live ticket's criteria today are not
@@ -761,6 +786,10 @@ _LAB_WORK_INVOCATION_RE: Final[re.Pattern[str]] = re.compile(
 LAB_WORK_BUS_LANE_ENV: Final[str] = "ONEX_LAB_WORK_BUS_LANE"
 _VERIFIER_BUS_LANE_ENV: Final[str] = "ONEX_DOD_VERIFY_SCM_BUS_LANE"
 _VERIFIER_DEFAULT_BUS_LANE: Final[str] = "dev"
+# OMN-26121: the same item gets the directory it runs in as its workspace root in
+# ``OMNIBASE_PATH`` (what the CLI's ``--omnibase-path`` option reads), so the lane declaration
+# is found without every contract naming ``--omnibase-path``.
+LAB_WORK_WORKSPACE_ROOT_ENV: Final[str] = "OMNIBASE_PATH"
 
 # OMN-20768: a command check that runs ``gh pr ...`` or ``gh api ...`` gets the
 # local ``gh`` shim first on its PATH (see ``local_gh_reads``).
@@ -2327,6 +2356,26 @@ class _SiblingCheckoutMissing(str):
     """Typed cwd refusal; a command's output cannot manufacture this cause."""
 
 
+def containment_roots(registry_root: str | Path) -> tuple[Path, Path]:
+    """The two resolved roots a check path may live under.
+
+    ``OMNI_HOME`` itself and ``OMNI_HOME/omni_worktrees``, each resolved. On a
+    host where ``omni_worktrees`` is a symlink to another volume the second root
+    is the symlink's target, so a worktree there passes while ``..`` and paths
+    outside both roots are still refused.
+    """
+    home = Path(registry_root)
+    return home.resolve(), (home / "omni_worktrees").resolve()
+
+
+def _outside_roots(candidate: Path, roots: tuple[Path, ...]) -> bool:
+    return not any(candidate.is_relative_to(root) for root in roots)
+
+
+def _roots_text(roots: tuple[Path, ...]) -> str:
+    return " or ".join(str(root) for root in roots)
+
+
 class EvidenceCollector:
     """Loads a ticket contract and runs dod_evidence checks.
 
@@ -2518,6 +2567,7 @@ class EvidenceCollector:
         it, return one failed CONTRACT_MISSING result without consulting
         onex_change_control or fetching or materializing an OCC worktree.
         """
+        apply_execution_audience_defaults(execution_audience)
         self._durable_gate_inputs = None
         if contract_path is not None:
             return self._collect_impl(ticket_id, contract_path, execution_audience)
@@ -4696,14 +4746,15 @@ class EvidenceCollector:
         anchor = contract_tree.resolve() if relative and contract_tree else None
         candidate = (anchor / rendered if anchor else Path(rendered)).resolve()
 
-        omni_home = os.environ.get("OMNI_HOME")
-        if omni_home:
-            base = Path(omni_home).resolve()
+        home_env = os.environ.get("OMNI_HOME")
+        if home_env:
+            roots = containment_roots(home_env)
+            base = roots[0]
             in_own_tree = anchor is not None and candidate.is_relative_to(anchor)
-            if not in_own_tree and not candidate.is_relative_to(base):
+            if not in_own_tree and _outside_roots(candidate, roots):
                 return None, (
                     f"cwd escapes OMNI_HOME containment: {cwd_template!r} "
-                    f"resolved to {candidate}"
+                    f"resolved to {candidate}, outside {_roots_text(roots)}"
                 )
 
             sibling = re.fullmatch(
@@ -5839,7 +5890,17 @@ class EvidenceCollector:
         tree, a diverged HEAD (local commits upstream lacks) and a failed
         merge leave the clone as it was, and the caller then measures and
         refuses it as before.
+
+        The canonical registry-root omnimarket clone is never moved here: the
+        OMN-14060 drift guard compares the dispatch venv's installed commit with
+        that clone's HEAD, so a mid-run move would trip it.
         """
+        registry_root = os.environ.get("OMNI_HOME", "").strip()
+        if registry_root:
+            canonical = os.path.realpath(os.path.join(registry_root, "omnimarket"))
+            rc, top, _stderr = self._run_git(cwd_path, "rev-parse", "--show-toplevel")
+            if rc == 0 and os.path.realpath(top) == canonical:
+                return False
         rc, dirty, _stderr = self._run_git(cwd_path, "status", "--porcelain")
         if rc != 0 or dirty:
             return False
@@ -6041,7 +6102,7 @@ class EvidenceCollector:
                 comparison_sha=comparison_sha,
                 comparison_pinned=comparison_pinned,
                 behind_count=behind,
-                detail=f"{len(porcelain.splitlines())} tracked path(s) modified",
+                detail=_dirty_detail(porcelain),
             )
 
         return ModelProductCloneResolution(
@@ -6768,6 +6829,10 @@ class EvidenceCollector:
                 run_env[LAB_WORK_BUS_LANE_ENV] = (
                     os.environ.get(_VERIFIER_BUS_LANE_ENV) or _VERIFIER_DEFAULT_BUS_LANE
                 )
+            # OMN-26121: and its workspace root; a root the caller set stays, and so does an
+            # --omnibase-path flag in the command (the flag beats the environment).
+            if not run_env.get(LAB_WORK_WORKSPACE_ROOT_ENV):
+                run_env[LAB_WORK_WORKSPACE_ROOT_ENV] = run_cwd or os.getcwd()
 
         # OMN-20768: a command that reads PR facts through ``gh`` runs against a
         # shim that answers the clone-held shapes locally (see local_gh_reads).
@@ -6793,6 +6858,10 @@ class EvidenceCollector:
             run_env = scrub_database_environment(
                 run_env if run_env is not None else os.environ
             )
+            # OMN-26725: the verifier's broker login is withheld the same way, except
+            # from a lab-work item, which reaches the bus with it.
+            if _LAB_WORK_INVOCATION_RE.search(cmd_str) is None:
+                run_env = scrub_broker_environment(run_env)
 
         # OMN-26725: an integration proof declares its own wait; every other
         # command keeps the global ceiling, and the dispatch budget still clamps.
@@ -6947,10 +7016,11 @@ class EvidenceCollector:
         if ".." in raw_path_obj.parts:
             return False, f"Path traversal not allowed: {raw_path}"
 
-        omni_home = os.environ.get("OMNI_HOME")
+        home_env = os.environ.get("OMNI_HOME")
         # Containment base: OMNI_HOME (or cwd fallback). All resolved paths must
         # land inside this boundary regardless of where they were resolved from.
-        base = Path(omni_home).resolve() if omni_home else Path.cwd().resolve()
+        roots = containment_roots(home_env) if home_env else (Path.cwd().resolve(),)
+        base = roots[0]
 
         # Relative-path resolution root: prefer the OCC repo root when this
         # contract lives under onex_change_control/, mirroring the cwd
@@ -6968,15 +7038,17 @@ class EvidenceCollector:
             safe_matches: list[Path] = []
             for match in glob.glob(str(candidate)):
                 resolved_match = Path(match).resolve()
-                if resolved_match.is_relative_to(base):
+                if not _outside_roots(resolved_match, roots):
                     safe_matches.append(resolved_match)
             if not safe_matches:
                 return False, f"No matches for glob: {raw_path}"
             return True, f"OK: {len(safe_matches)} match(es) for {raw_path}"
 
         resolved_target = candidate.resolve()
-        if not resolved_target.is_relative_to(base):
-            return False, f"Path traversal not allowed: {raw_path}"
+        if _outside_roots(resolved_target, roots):
+            return False, (
+                f"Path traversal not allowed: {raw_path} (outside {_roots_text(roots)})"
+            )
         if not resolved_target.exists():
             return False, f"Path does not exist: {raw_path}"
         return True, f"OK: exists {raw_path}"

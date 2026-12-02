@@ -26,6 +26,11 @@ requirements:
   acceptance:
   - id: AC8
     statement: "AC8: HandlerCodexHarnessAttempt refuses a host whose Codex login or environment holds an API key with exit cause api_key_login_refused and launches nothing, forces forced_login_method chatgpt, and runs Codex with its working directory in an empty temporary directory -- falsifier: the three new tests in tests/nodes/node_llm_delegation_call_effect/test_codex_harness_attempt.py fail on the base commit and any of them fails at the head"
+- id: req-omn26043-authored-code-traceable
+  statement: The task_answer_traceable clause reads the code an answer itself authors as the deliverable, and still fails an invented ticket id, PR reference, path or prose identifier.
+  acceptance:
+  - id: AC9
+    statement: "AC9: a code answer whose fenced block holds member calls and sample strings the model wrote reads PASS on task_answer_traceable, and an invented path, ticket id or prose string beside or inside it still reads FAIL -- falsifier: tests/nodes/node_delegation_rubric_check_compute/test_authored_code_traceable_omn26043.py fails at the head, or its first test passes on the base commit"
 evidence_requirements:
 - kind: tests
   description: The call's pricing function with the real pricing index restored and every socket connect and fetch refused, on a cold ONEX home.
@@ -365,4 +370,67 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/routing/test_omn20992_key_pool_selection.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-nightly-local-tier-follows-pricing
+  description: The delegation regression probe calls a delegated model local when the cost contract declares it on an owned GPU, so the dev nightly cases I1, I3 and I7 (answered by Inkling-2-Mini, completed, cost 0.0) no longer fail tier_behavior free_local_first; a cloud model and an unlisted local-looking model still read not local. The test fails on the base commit for Inkling-2-Mini and DeepSeek-R1-14B and passes after.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/delegation_golden/test_runner_local_target_follows_pricing_omn26043.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-failed-run-names-its-cause
+  description: "A gateway check whose run ends failed names the cause the gateway recorded (failure class, code and reason) in the failing clause's detail, and the tick's run record lists each failed clause with that detail under failed_clause_details (the key dev already carries). The two new tests fail on the previous commit, where the clause read only the run's state and the evidence listed clause names alone (measured on h201: C29 run c29-20261126T005153Z-79c38930 and C30 run c30-20261126T005341Z-2f3ddaa8 failed with the gateway row recording ONEX_MARKET_CUSTOMER_PROVIDER_KEY_ABSENT, which no run record showed), and pass after the change. This binds AC5: a probe's red run names its real cause."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_failed_run_clause_detail.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-authored-code-traceable-tests
+  description: "The glm-5.3-flash and glm-5.3 harness tiers each answered a code_generation request with correct code and read FAIL on task_answer_traceable for seen.add, untraced.append and the test's own sample strings: the answer was sound and the clause read the model's authored code as claims about the run. The tests fail on the base commit (the authored-code case) and pass after; the controls show an invented path in prose, a ticket id and a path inside the fence, and a prose string the code never wrote still read FAIL."
+  source: manual
+  binds_ac:
+  - AC9
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_rubric_check_compute/test_authored_code_traceable_omn26043.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-codex-handler-code-generation
+  description: "HandlerCodexHarnessAttempt on the ChatGPT account's default model (the one Codex tier; every named mini model is refused for a ChatGPT account) answered a real code_generation request, a test module for _authored_code_claims; the module is committed and passes. This binds AC8, the signed-in Codex harness handler doing lane work."
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_rubric_check_compute/test_authored_code_claims_codex_omn26043.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-chain-serving-tier-clause
+  description: "Every delegation check that runs a task reads that the tier that served it is the one the responder chain picked (the first available tier in the declared order) and that no request names a model, backend or provider: C13 and C14 gateway legs, C15, C16, C28 and C30 carry serving_tier_is_chain_pick and no_model_named_in_request; the own-key check C29 carries only_chosen_provider_answered against the new chosen_provider field of the gateway row and reads PRECONDITION-ABSENT when the row names none. Known good passes; a run served by a tier the chain did not pick (local answering after the chain advanced, OpenRouter answering when local was picked, a provider outside the chain) reads FAIL with that clause the only red one, and a check whose request pins a model reads FAIL on the request clause. The new tests fail on the previous commit, where the gateway checks asserted only that a receipt names a route, a provider and a model. This binds AC5: a probe reading green has to mean the chain served it."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_chain_serving_tier_clause.py tests/nodes/node_delegation_check_probe_effect/test_golden_answers_gateway_graders.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-chain-tier-provider-words
+  description: "The serving-tier clause compares the receipt's provider with the words a receipt carries per chain tier, not with the chain tier names: the local tier stamps local, the OpenRouter tier stamps openrouter, and the Claude tier (the delegation feature's Claude harness handler on the subscription) stamps anthropic, the provider the delegation routing overlay declares for its Claude harness backends. CHAIN_TIER_PROVIDER_WORDS holds the three; known good (local for local, openrouter for openrouter, anthropic for claude) passes, and known bad (claude as a provider word, gemini for claude, gemini when openrouter was picked, local when claude was picked) reads FAIL. This binds AC5."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_chain_serving_tier_clause.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-third-tier-claude
+  description: "The third tier of the delegation responder chain is Claude (the delegation feature's Claude harness handler on the subscription; never an API key, never Gemini; operator RULING 2026-11-26T13:43:36Z): the tier named claude_api is renamed claude and refused under its old name, the bootstrap overlay (tests/fixtures/delegation_check_responders/overlay.yaml, read through the overlay reader) declares local, openrouter, claude, a settings store row written through node_overlay_setting_set_effect validates with claude as its third tier, and the serving-tier clause expects the anthropic provider word for it where the previous commit expected gemini. The new tests fail before the change (4 failures) and pass after; the known bad is the Gemini mapping, which reads FAIL. This binds AC5."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_third_tier_claude.py tests/nodes/node_delegation_check_probe_effect/test_chain_serving_tier_clause.py -q --no-cov -n 0 -p no:randomly
     cwd: .

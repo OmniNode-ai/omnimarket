@@ -63,3 +63,8 @@ def _hosted_run_without_a_hosted_bus(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         ModelRunNodeHosted, "require_delivered", staticmethod(_delivery_not_required)
     )
+
+
+@pytest.fixture(autouse=True)
+def _operator_surface(operator_command_surface: None) -> None:
+    """OMN-26706: the tests in this folder drive the operator commands (``onex setup``, ``onex models``)."""

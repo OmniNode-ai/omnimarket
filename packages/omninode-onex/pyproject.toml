@@ -22,7 +22,7 @@ dependencies = [
     "omnibase-core==0.47.76",
     "omnibase-infra==0.38.79",
     "omnibase-spi==0.23.16",
-    "omnimarket==0.4.327",
+    "omnimarket==0.4.333",
     "omninode-memory==0.18.16",
 ]
 
