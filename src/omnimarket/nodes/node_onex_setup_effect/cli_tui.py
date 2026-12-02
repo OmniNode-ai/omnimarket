@@ -1289,6 +1289,7 @@ class SetupScreen(_TabbedScreen[None]):
         self._loading = False
         # The provider and key or URL the shown model list was read for.
         self._listed: tuple[str, str] | None = None
+        self._finding: tuple[str, str] | None = None
 
     def compose(self) -> ComposeResult:
         with Vertical(id="form"):
@@ -1825,6 +1826,10 @@ class SetupScreen(_TabbedScreen[None]):
             _hosted(provider) and len(value) < tui_design().min_key_length
         ):
             return
+        # OMN-19998: a late second timer for a key already listed or loading
+        # must not call the provider again with the same key.
+        if _hosted(provider) and (provider, value) in (self._listed, self._finding):
+            return
         self.run_worker(self._find(), exclusive=True, group="find")
 
     async def _find(self) -> None:
@@ -1833,6 +1838,7 @@ class SetupScreen(_TabbedScreen[None]):
         wanted = self._source()
         note.update(_say("loading", provider=_label(provider)))
         self._loading = True
+        self._finding = wanted
         try:
             await self._fetch(note, provider, wanted)
         except NoMatches:  # the user left this tab while the list was loading
@@ -1842,6 +1848,7 @@ class SetupScreen(_TabbedScreen[None]):
             self._mark_key(None)
         finally:
             self._loading = False
+            self._finding = None
 
     async def _fetch(
         self, note: Static, provider: str, wanted: tuple[str, str]
