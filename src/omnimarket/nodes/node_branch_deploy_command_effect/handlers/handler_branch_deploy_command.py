@@ -26,8 +26,14 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from omnibase_spi.protocols.storage import ProtocolOverlayStore
+from pydantic import ValidationError
 
 from omnimarket.handlers.delegation_scenario_settings import ProtocolSettingStore
+from omnimarket.handlers.overlay_store.reader_store import (
+    OverlayAbsentFromStoreError,
+    StoreOverlayReader,
+)
 from omnimarket.models.model_deploy_agent_key_check import (
     key_check_value,
 )
@@ -40,6 +46,7 @@ from omnimarket.nodes.node_branch_deploy_command_effect.models.model_branch_depl
 )
 from omnimarket.nodes.node_branch_deploy_command_effect.overlay import (
     DEFAULT_HMAC_SECRET_FOLDER,
+    NODE_NAME,
     ModelBranchDeployCommandOverlay,
     load_overlay,
 )
@@ -88,8 +95,12 @@ class HandlerBranchDeployCommand:
         environ: Mapping[str, str] | None = None,
         key_check_reader: ProtocolAgentKeyCheck | None = None,
         settings_store: ProtocolSettingStore | None = None,
+        overlay_store: ProtocolOverlayStore | None = None,
     ) -> None:
         self._settings_store = settings_store
+        # The central settings store (OMN-24052). When given, every command reads this node's overlay from it first; the
+        # overlay file given above is what the node reads only while the store holds no record of the overlay.
+        self._overlay_store = overlay_store
         self._bus: Any = event_bus
         self._configured_key_check_reader = key_check_reader
         self._configured_overlay = overlay
@@ -225,9 +236,52 @@ class HandlerBranchDeployCommand:
         )
         return stored.get_secret_value().strip() if stored is not None else ""
 
+    async def _refresh_overlay_from_store(
+        self, request: ModelBranchDeployCommandRequest
+    ) -> ModelBranchDeployCommandResult | None:
+        """Take this command's overlay from the settings store, or return the refusal that says why it cannot be.
+
+        A store that holds the overlay wins over the file on every command, so a value set in the store is the next
+        command's value with no deploy and no merge. A store that holds no record leaves the file in force (bootstrap).
+        A store that does not answer, or holds a document the overlay model refuses, ends the command with nothing
+        published: it never falls back to the file behind a store that is there.
+        """
+        if self._overlay_store is None:
+            return None
+        try:
+            document = await StoreOverlayReader(self._overlay_store).read_document(
+                NODE_NAME
+            )
+        except OverlayAbsentFromStoreError:
+            return None
+        except (
+            Exception
+        ) as exc:  # any backend failure is one fact: the store did not answer
+            return ModelBranchDeployCommandResult(
+                correlation_id=request.correlation_id,
+                mode=request.mode,
+                status="refused",
+                detail=f"the settings store did not answer ({type(exc).__name__}); nothing was published",
+            )
+        try:
+            self._configured_overlay = ModelBranchDeployCommandOverlay.model_validate(
+                document
+            )
+        except ValidationError:
+            return ModelBranchDeployCommandResult(
+                correlation_id=request.correlation_id,
+                mode=request.mode,
+                status="refused",
+                detail="the settings store holds an overlay document this node refuses; nothing was published",
+            )
+        return None
+
     async def handle(
         self, request: ModelBranchDeployCommandRequest
     ) -> ModelBranchDeployCommandResult:
+        store_refusal = await self._refresh_overlay_from_store(request)
+        if store_refusal is not None:
+            return store_refusal
         overlay = self._overlay
         if overlay.hmac_secret_env is None:
             return ModelBranchDeployCommandResult(

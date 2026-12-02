@@ -82,7 +82,7 @@ settable_settings:
     # The first record names the empty ``tiers`` mapping: a set under tiers.{backend} refuses a document with no mapping at its parent.
     first_document: {schema_version: 1, tiers: {}}
   # OMN-26043: the delegation responder chain every delegation check sends its task through, one list-valued row (local
-  # responders, then openrouter, then claude_api). The row holds no secret: a local responder is a private http://<ipv4>:<port> base.
+  # responders, then openrouter, then claude). The row holds no secret: a local responder is a private http://<ipv4>:<port> base.
   - overlay_id: delegation_check_responders
     loader_asserted: false
     key: responders
@@ -98,6 +98,17 @@ settable_settings:
     path: gateway
     document_model: "omnimarket.models.overlay_documents.model_delegation_check_gateway_overlay:ModelDelegationCheckGatewayOverlay"
     # The gateway document has required keys with no default, so the value is the whole document; the first set creates the record.
+    first_document: {}
+    whole_document: true
+  # OMN-24052: the branch deploy command's own overlay (signing key name and folder, scope, build source, detail bound, key check). The
+  # node reads it from the store on every command, so a value set here is the next command's value with no deploy and no merge; the
+  # overlay file only bootstraps while the store holds no record. The overlay has required keys with no default, so the value is the
+  # whole document. The document holds the NAME of the signing key and its folder, never the key.
+  - overlay_id: node_branch_deploy_command_effect
+    loader_asserted: false
+    key: deploy_command
+    path: deploy_command
+    document_model: "omnimarket.nodes.node_branch_deploy_command_effect.overlay:ModelBranchDeployCommandOverlay"
     first_document: {}
     whole_document: true
   # OMN-26484: the age past which a held dev deploy command raises its alarm. The dev roll window gate reads its policy from this

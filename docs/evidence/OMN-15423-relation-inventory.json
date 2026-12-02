@@ -9034,6 +9034,7 @@
       "partitioning": [],
       "producer": "node_projection_overlay_store",
       "readers": [
+        "node_branch_deploy_command_effect",
         "node_claude_token_pool_effect",
         "node_delegation_check_probe_effect",
         "node_delegation_check_regression_effect",
@@ -9058,6 +9059,7 @@
         "node_pr_landing_snapshot_effect",
         "node_pr_landing_tick_orchestrator",
         "node_remote_lane_start_orchestrator",
+        "node_settings_store_provision_effect",
         "node_stability_lane_refresh_effect",
         "node_test_selector_miss_collect_effect",
         "service:omnimarket_projection_migration_runner"
