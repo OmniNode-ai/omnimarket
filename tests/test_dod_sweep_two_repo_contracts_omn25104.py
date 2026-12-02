@@ -16,6 +16,9 @@ from omnimarket.nodes.node_dod_sweep_orchestrator.handlers.handler_dod_sweep_orc
 from omnimarket.nodes.node_dod_sweep_orchestrator.models.model_dod_sweep_orchestrator_request import (
     ModelDodSweepOrchestratorRequest,
 )
+from omnimarket.nodes.node_dod_sweep_orchestrator.models.model_dod_sweep_orchestrator_result import (
+    ModelDodSweepOrchestratorResult,
+)
 
 _TICKET = "OMN-25104"
 
@@ -32,7 +35,9 @@ def _write_contract(root: Path, bound: dict[str, list[str]]) -> None:
     )
 
 
-def _sweep(tmp_path: Path, primary: Path, others: tuple[Path, ...]):  # type: ignore[no-untyped-def]
+def _sweep(
+    tmp_path: Path, primary: Path, others: tuple[Path, ...]
+) -> ModelDodSweepOrchestratorResult:
     return HandlerDodSweepOrchestrator().handle(
         ModelDodSweepOrchestratorRequest(
             scope=_TICKET,
