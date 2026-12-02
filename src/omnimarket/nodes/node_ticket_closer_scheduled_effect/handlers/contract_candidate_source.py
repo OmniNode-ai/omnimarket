@@ -6,8 +6,9 @@
 default branch and the merges naming them: a ticket is a candidate when its contract
 exists, its newest default-branch squash merge names it, none of its pull requests is
 still open, and its own state is an eligible one with unchecked criteria. Each call
-rotates a cursor through the contract ids, scanning at most ``scan_limit`` of them, so
-the same unflippable tickets are not re-read every run. A part of the reading that
+rotates a cursor through the contract ids, newest first, scanning at most ``scan_limit``
+of them, so the same unflippable tickets are not re-read every run and a fresh process
+reads the recent tickets before the long-closed ones. A part of the reading that
 cannot be read is ``None``: the reading is unread, never an empty success.
 """
 
@@ -163,8 +164,11 @@ class GitCloneMergeReader:
 class ContractCandidateSource:
     """The real backend candidate source: contracts, merges, tickets and open pull requests.
 
-    Each call rotates a cursor through the contract ids, scanning at most ``scan_limit``
-    of them, so the same unflippable tickets are not re-read every run. ``None`` is the
+    Each call rotates a cursor through the contract ids from the highest id down, scanning
+    at most ``scan_limit`` of them, so the same unflippable tickets are not re-read every
+    run. The cursor lives in the process and restarts with it, so the scan starts at the
+    newest ids: a ticket merged today is reached in the first run, not after the thousands
+    of long-Done contracts below it (OMN-26704). ``None`` is the
     reading that could not be taken — the contracts could not be listed, or the open
     pull requests could not be read — never an empty success.
     """
@@ -187,11 +191,19 @@ class ContractCandidateSource:
         self._open_prs = open_prs
         self._eligible = frozenset(state.lower() for state in eligible_states)
         self._scan_limit = scan_limit
-        self._cursor = 0  # the integer suffix last scanned
+        self._cursor: int | None = (
+            None  # the integer suffix last scanned; None before the first run
+        )
 
     def _window(self, ids: list[str]) -> list[str]:
+        # ids are newest first; the next window is the ids below the cursor, wrapping
+        # to the newest when none is left.
         start = next(
-            (i for i, ticket_id in enumerate(ids) if _suffix(ticket_id) > self._cursor),
+            (
+                i
+                for i, ticket_id in enumerate(ids)
+                if self._cursor is None or _suffix(ticket_id) < self._cursor
+            ),
             0,
         )
         window = ids[start : start + self._scan_limit]
@@ -202,7 +214,7 @@ class ContractCandidateSource:
     def candidates(
         self, now: datetime, limit: int
     ) -> list[ModelCloserCandidate] | None:
-        ids = sorted(self._contracts.contract_ids(), key=_suffix)
+        ids = sorted(self._contracts.contract_ids(), key=_suffix, reverse=True)
         if not ids:
             return None
         window = self._window(ids)
