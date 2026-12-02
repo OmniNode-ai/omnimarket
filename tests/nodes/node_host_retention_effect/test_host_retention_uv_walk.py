@@ -17,6 +17,7 @@ import pytest
 
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports import (
     FilesystemUvArchive,
+    ScanIncompleteError,
 )
 from omnimarket.nodes.node_host_retention_effect.runtime_host_retention_tick import (
     _CLASS_BUDGET_SECONDS,
@@ -53,20 +54,22 @@ def test_a_file_that_vanishes_or_is_denied_skips_its_entry_and_the_walk_finishes
     real_lstat = os.lstat
 
     def lstat(path: str | os.PathLike[str]) -> os.stat_result:
-        if str(path).endswith("/bad/f"):
+        if str(path).endswith("/bad"):
             raise error
         return real_lstat(path)
 
     monkeypatch.setattr(os, "lstat", lstat)
 
-    found = {e.name: e for e in FilesystemUvArchive().scan(str(bucket), 1, 30.0)}
+    with pytest.raises(ScanIncompleteError) as raised:
+        FilesystemUvArchive().scan(str(bucket), 1, 30.0)
 
-    assert set(found) == {"good", "bad"}
-    assert found["bad"].special, (
-        "an entry that could not be measured is kept, never evicted"
+    assert raised.value.filename.endswith("/bad"), (
+        "the error names the entry it could not read"
     )
-    assert not found["good"].special, "control"
-    assert found["good"].bytes == 4096, "control"
+    assert [e.name for e in raised.value.entries] == ["good"], (
+        "what was read before the failure is carried"
+    )
+    assert raised.value.entries[0].bytes == 4096, "control"
 
 
 def test_an_error_line_names_the_exception_message(tmp_path: Path) -> None:
@@ -79,9 +82,10 @@ def test_an_error_line_names_the_exception_message(tmp_path: Path) -> None:
 
     result = _run_uv(tmp_path, _uv_cache(path, cap_gib=30.0), ports=ports)
 
-    assert any("OSError" in e and "scan refused" in e for e in result.errors), (
+    assert any(e.endswith("uv-cache/archive-v0: OSError") for e in result.errors), (
         result.errors
     )
+    assert result.error_details[0].path.endswith("uv-cache/archive-v0")
 
 
 def test_the_uv_cache_budget_covers_a_593_s_size_walk_a_prune_and_a_second_walk() -> (

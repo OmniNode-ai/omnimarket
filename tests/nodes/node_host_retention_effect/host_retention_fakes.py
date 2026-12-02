@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import os
 import shutil
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
@@ -19,6 +19,7 @@ from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports i
     HostRetentionPorts,
     LaneLedgerState,
     ReceiptReading,
+    ScanIncompleteError,
 )
 from omnimarket.nodes.node_host_retention_effect.models.model_host_retention import (
     ModelDiskReading,
@@ -136,6 +137,25 @@ class FakeUvArchive:
         ):
             raise OSError("scan refused")
         return list(self.entries.get(bucket, []))
+
+    def walk(
+        self,
+        bucket_dir: str,
+        depth: int,
+        timeout_s: float,
+        marker_suffix: str | None = None,
+    ) -> Iterator[ModelUvArchiveEntry]:
+        """The streaming port over ``scan``: the entries a scan read, then its error."""
+        try:
+            entries = (
+                self.scan(bucket_dir, depth, timeout_s)
+                if marker_suffix is None
+                else self.scan(bucket_dir, depth, timeout_s, marker_suffix)
+            )
+        except ScanIncompleteError as exc:
+            yield from sorted(exc.entries, key=lambda e: e.newest_mtime)
+            raise
+        yield from sorted(entries, key=lambda e: e.newest_mtime)
 
     def remove(
         self, bucket_dir: str, name: str, marker_suffix: str | None = None
