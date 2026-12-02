@@ -19,7 +19,9 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
+
+from omnimarket.models.tenant_provision_command import ModelTenantProvisionCommand
 
 SLUG_MIN_LENGTH = 3
 SLUG_MAX_LENGTH = 63
@@ -78,24 +80,15 @@ class EnumTenantReadOutcome(StrEnum):
     FAILED_STORE_UNAVAILABLE = "failed_store_unavailable"
 
 
-class ModelTenantProvisionCommand(BaseModel):
-    """Create one ownerless tenant. ``command_id`` is the caller's id for this command and the replay key."""
+class EnumTenantSuspendOutcome(StrEnum):
+    """What a suspend command ended as; only ``suspended`` wrote a row."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    command_id: UUID
-    tenant_slug: str = Field(min_length=1)
-    name: str | None = None
-    owner_email: str | None = None
-    owner_username: str | None = None
-    realm: str | None = None
-
-    def carries_owner(self) -> bool:
-        """True when any owner field is set; the first slice refuses such a command."""
-        return any(
-            value is not None
-            for value in (self.owner_email, self.owner_username, self.realm)
-        )
+    SUSPENDED = "suspended"
+    ALREADY_SUSPENDED = "already_suspended"
+    REFUSED_LIVE_KEYS = "refused_live_keys"
+    REFUSED_INVALID_REQUEST = "refused_invalid_request"
+    NOT_FOUND = "not_found"
+    FAILED_STORE_UNAVAILABLE = "failed_store_unavailable"
 
 
 class ModelTenantProvisionResult(BaseModel):
@@ -142,15 +135,44 @@ class ModelTenantReadResult(BaseModel):
     emitted_at: datetime
 
 
+class ModelTenantSuspendCommand(BaseModel):
+    """Suspend one tenant by ``tenant_id`` or by ``tenant_slug``; exactly one of the two."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    command_id: UUID
+    tenant_id: UUID | None = None
+    tenant_slug: str | None = None
+
+
+class ModelTenantSuspendResult(BaseModel):
+    """The answer to a suspend: the typed outcome, the tenant and, for a refusal, how many live keys held it."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    command_id: UUID
+    outcome: EnumTenantSuspendOutcome
+    detail: str
+    tenant_id: UUID | None = None
+    tenant_slug: str | None = None
+    provisioning_state: str | None = None
+    live_gateway_keys: int | None = None
+    live_provider_keys: int | None = None
+    emitted_at: datetime
+
+
 __all__ = [
     "RESERVED_SLUGS",
     "SLUG_MAX_LENGTH",
     "SLUG_MIN_LENGTH",
     "EnumTenantProvisionOutcome",
     "EnumTenantReadOutcome",
+    "EnumTenantSuspendOutcome",
     "ModelTenantProvisionCommand",
     "ModelTenantProvisionResult",
     "ModelTenantReadCommand",
     "ModelTenantReadResult",
+    "ModelTenantSuspendCommand",
+    "ModelTenantSuspendResult",
     "slug_violation",
 ]
