@@ -91,14 +91,6 @@ def _plain(exc: ModelOnexError) -> str:
     return str(exc.message)
 
 
-def _refuse_unreadable(exc: ModelOnexError) -> None:
-    """Stop a sign-out that could not reach the server with these tokens."""
-    if exc.error_code == EnumCoreErrorCode.PERMISSION_DENIED:
-        raise click.ClickException(
-            f"{_plain(exc)} Nothing was signed out; fix it and run the command again."
-        ) from exc
-
-
 def _onex_home() -> Path:
     return Path.home() / ".onex"
 
@@ -438,8 +430,7 @@ def logout_command() -> None:
     environment = _current_environment(store)
     try:
         session = store.load(environment.name)
-    except ModelOnexError as exc:
-        _refuse_unreadable(exc)
+    except ModelOnexError:
         # An entry that cannot be read is still removed locally.
         try:
             with store.one_at_a_time():
@@ -516,8 +507,7 @@ def _settings_view(
             )
         try:
             old_session = store.load(environment.name)
-        except ModelOnexError as exc:
-            _refuse_unreadable(exc)
+        except ModelOnexError:
             old_session = None
             with store.one_at_a_time():
                 store.clear(environment.name)

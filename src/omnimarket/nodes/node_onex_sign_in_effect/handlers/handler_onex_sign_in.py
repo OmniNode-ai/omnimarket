@@ -576,9 +576,6 @@ class HandlerOnexSignIn:
         body = self._body(response)
         access = str(body.get("access_token") or "")
         refresh = str(body.get("refresh_token") or "")
-        if not refresh and previous is not None:
-            # A refresh may send no new refresh token (RFC 6749, section 6).
-            refresh = previous.refresh_token.get_secret_value()
         if not access or not refresh:
             raise _fail(
                 "the sign-in server returned no access or refresh token; "
@@ -651,11 +648,7 @@ class HandlerOnexSignIn:
             raise self._unreachable(exc) from exc
         self._refuse_outage(response, any_error=True)
         try:
-            page = response.json()
-        except ValueError as exc:
-            raise self._not_the_server() from exc
-        try:
-            keys = jwt.PyJWKSet.from_dict(page)
+            keys = jwt.PyJWKSet.from_dict(response.json())
             kid = jwt.get_unverified_header(id_token).get("kid")
             key = next(k for k in keys.keys if k.key_id == kid)
             claims: dict[str, object] = jwt.decode(
