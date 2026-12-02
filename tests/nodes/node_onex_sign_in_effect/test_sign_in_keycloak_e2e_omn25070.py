@@ -16,6 +16,8 @@ verification page by the same driver.
 Set ONEX_SIGN_IN_E2E_KEYCLOAK (for example http://127.0.0.1:28480) and
 ONEX_SIGN_IN_E2E_ADMIN_PASSWORD to run; the run script that starts the
 container prints both. Without them every test here is skipped with that reason.
+They are release proofs (marked release_proof): the ordinary test splits leave
+them out, and the Release Proof job runs them and lists each skip with its reason.
 """
 
 from __future__ import annotations
@@ -46,6 +48,7 @@ REPO = Path(__file__).resolve().parents[3]
 
 pytestmark = [
     pytest.mark.integration,
+    pytest.mark.release_proof,
     pytest.mark.skipif(
         not (KEYCLOAK and ADMIN_PASSWORD),
         reason="needs ONEX_SIGN_IN_E2E_KEYCLOAK and ONEX_SIGN_IN_E2E_ADMIN_PASSWORD",
