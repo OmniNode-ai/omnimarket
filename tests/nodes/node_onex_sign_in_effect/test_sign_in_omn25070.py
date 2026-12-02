@@ -1221,7 +1221,8 @@ def test_n5_an_entry_with_no_usable_name_still_signs_in(
         for s in block.values()
         if isinstance(s, dict) and "dev" in s
     )
-    assert entry.pop("name") == "Person Example"
+    name = entry.pop("name")
+    assert name == "Person Example"
     if stored is not None:
         entry["name"] = stored
     path.write_text(yaml.safe_dump(document))

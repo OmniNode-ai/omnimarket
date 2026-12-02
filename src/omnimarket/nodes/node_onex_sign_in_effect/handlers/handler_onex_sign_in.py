@@ -192,7 +192,7 @@ class _CallbackHandler(http.server.BaseHTTPRequestHandler):
     @override
     def log_message(self, format: str, *args: Any) -> None:
         # The request line carries the authorization code; never log it.
-        del format, args
+        _ = (format, args)
 
 
 #: Failed checks in a row before a code sign-in gives up on the server.

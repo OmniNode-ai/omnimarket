@@ -715,9 +715,8 @@ def test_the_generator_withholds_a_flagged_doc_url(
 ) -> None:
     """A doc URL on the withheld-host list is stripped by the generator."""
     import omnimarket.handlers.routing.byok_catalog_providers as _mod
-    from omnimarket.handlers.routing.byok_catalog_providers import (
-        select_catalog_providers,
-    )
+
+    select_catalog_providers = _mod.select_catalog_providers
 
     monkeypatch.setattr(
         _mod, "_WITHHELD_DOC_HOSTS", frozenset({"docs.example-withheld.invalid"})

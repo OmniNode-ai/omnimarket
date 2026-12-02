@@ -541,7 +541,6 @@ async def test_g22_a_busy_app_still_shows_the_choices(disk: _Disk) -> None:
 
 
 # B1 a dashboard that opened is reported as failed; B3 a failure hides the address
-_CLOUD = "https://dash.test"
 OPENED = '{"opened": "https://dash.test/auth/login"}'
 SAYS = "Error: No browser could be opened here. Open https://dash.test/ yourself."
 
