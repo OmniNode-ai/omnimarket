@@ -11,6 +11,7 @@ row declares, never a path written for one host.
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -21,9 +22,10 @@ from omnimarket.nodes.node_host_installer_registry_units.handlers.handler_regist
     load_units,
 )
 from tests.nodes.node_host_installer_registry_units.test_overlay_root_declared_by_host_table import (
+    BREW_PYTHON,
+    LINUX_PYTHON,
     OVERLAYS_REPO,
     ROOTS,
-    brew_python,  # noqa: F401  (autouse fixture)
     handler,
     overlays_clone,
     row,
@@ -34,6 +36,18 @@ from tests.nodes.node_host_installer_registry_units.test_registry_units import (
 )
 
 pytestmark = pytest.mark.unit
+
+
+@pytest.fixture(autouse=True)
+def brew_python(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_host_installer_registry_units.handlers.handler_registry_units.interpreter_present",
+        lambda path: path in (BREW_PYTHON, LINUX_PYTHON),
+    )
+    monkeypatch.setattr(
+        shutil, "which", lambda name: "/usr/bin/uv" if name == "uv" else None
+    )
+
 
 CLONE = OVERLAYS_REPO.split("/")[1]
 UNIT = "lane-dispatch-systemd"
