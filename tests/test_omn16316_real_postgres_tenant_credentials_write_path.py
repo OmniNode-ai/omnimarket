@@ -1155,7 +1155,9 @@ class TestRealPostgresKeyPoolSelection:
                     {
                         "tenant_id": BYOK_TENANT,
                         "provider": "openrouter",
-                        "name": "pool-key",
+                        # OMN-26730: a later registration under the same name replaces the
+                        # earlier one, so keys that spread together carry their own names.
+                        "name": f"pool-key-{offset}",
                         "api_key_ref": ref,
                         "expires_at": (
                             "2001-01-01T00:00:00+00:00"

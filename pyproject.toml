@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "omnimarket"
-version = "0.4.332"
+version = "0.4.334"
 description = "OmniMarket - Portable ONEX workflow package registry"
 authors = [
     {name = "OmniNode.ai", email = "contact@omninode.ai"}
@@ -282,8 +282,10 @@ dependencies = [
     # directly so this repo does not depend on that transitivity holding.
     "pyjwt[crypto]>=2.15.1",
     # OMN-16375: security floor for pyasn1 DoS advisories reported by the
-    # dependency scan against pyasn1 0.6.3 (CVE-2026-59885/CVE-2026-59886).
-    "pyasn1>=0.6.4",
+    # dependency scan. 0.6.4 answered CVE-2026-59885/CVE-2026-59886; the scan
+    # now reports four more against >=0.3.3,<0.6.5 (SFTY-20261030-78083,
+    # CVE-2026-119194 and siblings), fixed in 0.6.5.
+    "pyasn1>=0.6.5",
     # OMN-15193: JSON-Schema structural validation for a contract-declared
     # delegation response_contract (handler_quality_gate.py). Already an
     # unconditional transitive dep (dependency-injector / mcp pull in
@@ -379,6 +381,7 @@ node_andon_stop_reducer = "omnimarket.nodes.node_andon_stop_reducer"
 node_andon_threshold_compute = "omnimarket.nodes.node_andon_threshold_compute"
 node_antipattern_index_effect = "omnimarket.nodes.node_antipattern_index_effect"
 node_antipattern_match_effect = "omnimarket.nodes.node_antipattern_match_effect"
+node_apr_packaging_effect = "omnimarket.nodes.node_apr_packaging_effect"
 node_architectural_invariant_loop = "omnimarket.nodes.node_architectural_invariant_loop"
 node_architecture_discovery_orchestrator = "omnimarket.nodes.node_architecture_discovery_orchestrator"
 node_architecture_graph_populate_effect = "omnimarket.nodes.node_architecture_graph_populate_effect"
@@ -432,6 +435,8 @@ node_bus_binding_reducer = "omnimarket.nodes.node_bus_binding_reducer"
 node_bus_login_exposure_effect = "omnimarket.nodes.node_bus_login_exposure_effect"
 node_bus_login_exposure_scheduled_effect = "omnimarket.nodes.node_bus_login_exposure_scheduled_effect"
 node_bus_model_seam_check_effect = "omnimarket.nodes.node_bus_model_seam_check_effect"
+node_c30_claude_code_plugin_probe_effect = "omnimarket.nodes.node_c30_claude_code_plugin_probe_effect"
+node_c31_local_dashboard_parity_probe_effect = "omnimarket.nodes.node_c31_local_dashboard_parity_probe_effect"
 node_c32_auth_boundary_probe_effect = "omnimarket.nodes.node_c32_auth_boundary_probe_effect"
 node_c32_probe_scheduled_effect = "omnimarket.nodes.node_c32_probe_scheduled_effect"
 node_canary_monitoring_gate_compute = "omnimarket.nodes.node_canary_monitoring_gate_compute"
@@ -868,6 +873,7 @@ node_host_job_claim_compute = "omnimarket.nodes.node_host_job_claim_compute"
 node_host_lane_path_share_compute = "omnimarket.nodes.node_host_lane_path_share_compute"
 node_host_local_config_drift_compute = "omnimarket.nodes.node_host_local_config_drift_compute"
 node_host_memory_admission_compute = "omnimarket.nodes.node_host_memory_admission_compute"
+node_host_observability_install_effect = "omnimarket.nodes.node_host_observability_install_effect"
 node_host_pool_alarm_effect = "omnimarket.nodes.node_host_pool_alarm_effect"
 node_host_power_effect = "omnimarket.nodes.node_host_power_effect"
 node_host_profile_compute = "omnimarket.nodes.node_host_profile_compute"
@@ -1025,6 +1031,8 @@ node_lane_rules_block_compute = "omnimarket.nodes.node_lane_rules_block_compute"
 node_lane_stack_orphan_compute = "omnimarket.nodes.node_lane_stack_orphan_compute"
 node_lane_toolchain_provision_effect = "omnimarket.nodes.node_lane_toolchain_provision_effect"
 node_lane_tree_inventory_effect = "omnimarket.nodes.node_lane_tree_inventory_effect"
+node_lane_work_event_classify_compute = "omnimarket.nodes.node_lane_work_event_classify_compute"
+node_lane_work_orchestrator = "omnimarket.nodes.node_lane_work_orchestrator"
 node_lane_work_reducer = "omnimarket.nodes.node_lane_work_reducer"
 node_launch_validity_compute = "omnimarket.nodes.node_launch_validity_compute"
 node_ledger_append_effect = "omnimarket.nodes.node_ledger_append_effect"
@@ -1277,6 +1285,7 @@ node_projection_lab_container_memory = "omnimarket.nodes.node_projection_lab_con
 node_projection_lab_job = "omnimarket.nodes.node_projection_lab_job"
 node_projection_lab_lane_health = "omnimarket.nodes.node_projection_lab_lane_health"
 node_projection_lab_proof_receipts = "omnimarket.nodes.node_projection_lab_proof_receipts"
+node_projection_lane_work = "omnimarket.nodes.node_projection_lane_work"
 node_projection_live_events = "omnimarket.nodes.node_projection_live_events"
 node_projection_llm_cost = "omnimarket.nodes.node_projection_llm_cost"
 node_projection_llm_routing = "omnimarket.nodes.node_projection_llm_routing"
@@ -1467,6 +1476,7 @@ node_session_post_mortem = "omnimarket.nodes.node_session_post_mortem"
 node_session_resume_compute = "omnimarket.nodes.node_session_resume_compute"
 node_session_stall_alarm_compute = "omnimarket.nodes.node_session_stall_alarm_compute"
 node_session_stall_alarm_effect = "omnimarket.nodes.node_session_stall_alarm_effect"
+node_settings_store_provision_effect = "omnimarket.nodes.node_settings_store_provision_effect"
 node_shadow_review_effect = "omnimarket.nodes.node_shadow_review_effect"
 node_shared_blocker_escalation_compute = "omnimarket.nodes.node_shared_blocker_escalation_compute"
 node_shim_scanner = "omnimarket.nodes.node_shim_scanner"
@@ -1900,7 +1910,7 @@ omnimarket = "omnimarket.handlers.bus_binding.node_contract_overlay_resolver:Nod
 # the core pin is unchanged.
 # OMN-23932: infra#5906 moves infra to core dev-20261111183916-a85cb916d4c1, the core tag below; the two tags move together.
 # OMN-26115: infra moves to dev-20261119220033-b6f27747506c (omnibase_infra#6063, OMN-25545), newer than the dev tag dev-20261119055404-a679b44e2cfe; it locks the core tag below, so the two tags move together.
-# OMN-26286: infra moves to dev-20261120235610-e1c7b1f075d2 (omnibase_infra#6116 merged: the infra and omnimemory dev tags now name one omnibase-core tag, dev-20261120075721-2a9efbda3548).
+# OMN-26286: infra moves to dev-20261120235610-e1c7b1f075d2 (omnibase_infra#6116 merged: the infra and omnimemory dev tags now name one omnibase-core tag, dev-20261126163618-6baa5af6b65d).
 # OMN-25103: infra moves to dev-20261121195628-0f7f2b730399, which carries omnibase_infra#6129 (the runtime account's grant on floor_integration_pass); the core pin is unchanged.
 # OMN-26495: infra moves to dev-20261124065450-0ecba67c8fee, which carries omnibase_infra#6201 (the vendored overlay store migration 0002_add_operator_paths.sql); the core pin is unchanged.
 # OMN-26635: infra moves to dev-20261125090037-c2bc2ccf8f10, which carries omnibase_infra#6274 (the runtime account's grants on the four overlay store write tables, so the local topology resolves the overlay_store_revision write binding); the core pin is unchanged.
@@ -2198,9 +2208,9 @@ force-include = { "config/ci_bus_lanes.yaml" = "omnimarket/config/ci_bus_lanes.y
 # the pin means replacing those parts too: delete the old ones, then run
 # `split -b 720000 -d <asset> <asset>.part-` in that directory. A test names the
 # pin and the parts that disagree.
-version = "v1.1.17"
-sha256 = "51cb5486a086a6aa35e968055c171adf80081007018312816f7fc14f8bf76def"
-asset = "omnidash-bundle-v1.1.17.tar.gz"
+version = "v1.1.18"
+sha256 = "ce1c38a050225d71cdbb0f3a3a96d8e15862e92a593e306a05fdf098c4096fd3"
+asset = "omnidash-bundle-v1.1.18.tar.gz"
 repository = "OmniNode-ai/omnidash"
 
 [tool.hatch.build]

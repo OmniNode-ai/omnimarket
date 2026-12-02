@@ -59,6 +59,7 @@ from omnimarket.handlers.models_list_edit_commands import (
 )
 from omnimarket.handlers.models_list_ladder import ladder_option, model_json
 from omnimarket.handlers.models_only_command import MODEL_COMMANDS, listed, models_text
+from omnimarket.handlers.models_test_output import NOT_ROUTED, show_model_test
 from omnimarket.handlers.routing.byok_model_discovery import (
     describe_discovery_refusal,
     discover_byok_model_sync,
@@ -84,6 +85,10 @@ from omnimarket.handlers.routing.gateway_tenant_key_client import (
 )
 from omnimarket.handlers.routing.lab_host_rows import lab_host_rows
 from omnimarket.handlers.routing.local_byok_route import house_provider_slug
+from omnimarket.handlers.secret_environment_option import (
+    check_secret_environment,
+    secret_environment_option,
+)
 from omnimarket.inference.local_byok_credential_adapter import (
     LocalByokCredentialStore,
     local_credential_registered_at,
@@ -109,7 +114,6 @@ from omnimarket.nodes.node_model_setup_effect.credential_output import (
     registered_credential_view,
 )
 from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup import (
-    LOCAL_URL_PROVIDER,
     OVERLAY_DEFAULT_PROVIDERS,
     HandlerModelSetup,
     ModelSetupRefusedError,
@@ -117,9 +121,6 @@ from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup impor
 )
 from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_request import (
     ModelModelSetupRequest,
-)
-from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_result import (
-    ModelModelTestResult,
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
     setup_provider_traits,
@@ -232,9 +233,13 @@ def _tenant_key_store() -> LocalByokCredentialStore:
     return LocalByokCredentialStore()
 
 
-def _central_secret_handler() -> HandlerSecretStore:
-    """The secret store node's handler, store and identity from this machine's overlay."""
-    return HandlerSecretStore()
+def _central_secret_handler(environment: str | None = None) -> HandlerSecretStore:
+    """The secret store node's handler, store and identity from this machine's overlay.
+
+    ``environment`` names the store environment of the write (OMN-26566); with
+    none, the overlay's own.
+    """
+    return HandlerSecretStore(environment=environment)
 
 
 _signed_in_gateway = signed_in_gateway
@@ -437,6 +442,7 @@ def _resolve_bound_host(declared: str | None) -> str | None:
         "lab host resolves it; this machine's store is left untouched."
     ),
 )
+@secret_environment_option("written to")
 def register_tenant_key(
     provider: str,
     tenant: str | None,
@@ -448,6 +454,7 @@ def register_tenant_key(
     host: str | None,
     workspace_id: str | None,
     store_choice: str,
+    secret_environment: str | None,
     base_url: str | None,
     connection_id: str | None,
 ) -> None:
@@ -459,6 +466,7 @@ def register_tenant_key(
     """
     if tenant is not None and not tenant.strip():
         raise click.ClickException("--tenant must not be empty; nothing was stored.")
+    check_secret_environment(secret_environment, store_choice, "stored")
     expires_at = parse_expires(expires)
     signed_in = (
         _signed_in_gateway() if host is None and store_choice == "local" else None
@@ -509,7 +517,7 @@ def register_tenant_key(
             workspace_id=workspace_id,
         )
         secret_store = (
-            CentralTenantKeyStore(_central_secret_handler())
+            CentralTenantKeyStore(_central_secret_handler(secret_environment))
             if central
             else _tenant_key_store()
         )
@@ -547,15 +555,21 @@ def register_tenant_key(
     show_default=True,
     help="Where the value is held: this machine's store, or the shared tenant folder.",
 )
+@secret_environment_option("deleted from")
 def revoke_tenant_key(
-    api_key_ref: str, tenant: str, host: str | None, store_choice: str
+    api_key_ref: str,
+    tenant: str,
+    host: str | None,
+    store_choice: str,
+    secret_environment: str | None,
 ) -> None:
     """Revoke a tenant's provider key: publish credential-revoked, then delete it."""
     if not tenant.strip():
         raise click.ClickException("--tenant must not be empty; nothing was revoked.")
+    check_secret_environment(secret_environment, store_choice, "revoked")
     lane_host = _resolve_bound_host(host)
     secret_store = (
-        CentralTenantKeyStore(_central_secret_handler())
+        CentralTenantKeyStore(_central_secret_handler(secret_environment))
         if store_choice == "central"
         else _tenant_key_store()
     )
@@ -796,42 +810,12 @@ def check_captured(reference: str, accessor: str) -> None:
 _MODEL_LABELS = provider_labels.MODEL_LABELS
 _LABEL_WIDTH = provider_labels.LABEL_WIDTH
 _LOCAL_HOW = model_keys.LOCAL_HOW
-_NOT_ROUTED = "Delegation does not use this key until its test passes."
+_NOT_ROUTED = NOT_ROUTED
+_show_model_test = show_model_test
 
 
 def _model_handler() -> HandlerModelSetup:
     return model_keys.model_handler()
-
-
-def _show_model_test(result: ModelModelTestResult, as_json: bool) -> None:
-    if as_json:
-        click.echo(result.model_dump_json())
-        return
-    label = f"{_MODEL_LABELS[result.provider]:<{_LABEL_WIDTH}}"
-    if result.status == "passed":
-        click.echo(f"{label} ✓ answered ({result.model or result.backend_id})")
-    elif result.status == "throttled":
-        # OMN-21464: the provider answered 429. The key was not judged.
-        throttled_on = f"{result.model}: " if result.model else ""
-        click.echo(f"{label} ~ {throttled_on}{result.reason}")
-        click.echo(
-            "  The provider is throttling this model; that is not a verdict on "
-            "your key. Delegation still uses it."
-        )
-        click.echo(f"  Try again shortly: onex models test {result.provider}")
-    elif result.status == "failed":
-        failed_on = f"{result.model}: " if result.model else ""
-        click.echo(f"{label} ✗ {failed_on}{result.reason}")
-        if result.provider != LOCAL_URL_PROVIDER:
-            # OMN-21259: a key that failed its test is kept but not routed.
-            click.echo(f"  {_NOT_ROUTED}")
-            click.echo(f"  Fix it, then run: onex models test {result.provider}")
-    elif result.provider == LOCAL_URL_PROVIDER:
-        click.echo(f"{label} not set up. {_LOCAL_HOW}")
-    else:
-        click.echo(
-            f"{label} not set up. Add it with: onex models add {result.provider}"
-        )
 
 
 def _read_model_key(provider: str) -> str:

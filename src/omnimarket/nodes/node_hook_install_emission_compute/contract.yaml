@@ -46,6 +46,12 @@ event_bus:
 terminal_event: onex.evt.omnimarket.hook-install-emission-decided.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.hook-install-emission-requested.v1
+  # No file of this repository, of omniclaude or of omnibase_infra builds this request or posts it (read 2026-12-01), so a person or a
+  # lane runs the node on demand: the request carries the declared installs, the required event kinds, the hook-event projection rows
+  # and the window start, and the node dispatcher publishes it to the command topic above and reads the decided event back.
+  on_demand:
+    command: onex run-node node_hook_install_emission_compute --input <request-json>
+    owner: OmniNode Platform Team
 externally_consumed_topics:
 - onex.evt.omnimarket.hook-install-emission-decided.v1
 metadata:
