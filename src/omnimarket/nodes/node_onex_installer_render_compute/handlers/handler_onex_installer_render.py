@@ -39,13 +39,20 @@ _TEMPLATE = r"""
 #      written in this script, and keeps it in a private directory
 #      (~/.local/share/omninode/uv). It never changes your own uv.
 #   4. Refuses, before installing anything, if an onex or omni-agent it did
-#      not install is already in uv's bin directory, and names the file.
+#      not install is in uv's bin directory or anywhere else on PATH, names the
+#      file and the fix, and leaves it as it was. A newer onex than this
+#      installer carries is left alone.
 #   5. Runs `uv tool install --python 3.12 --no-build omninode-onex==<version>`
 #      from PyPI. uv downloads Python 3.12 itself if you do not have it.
 #      Running the installer again is safe: the same version is a no-op and a
 #      newer installer upgrades in place.
 #   6. Runs `onex --version` and tells you how to put uv's bin directory on
 #      PATH if it is not there yet.
+#   7. Restarts a dashboard still running from an older onex.
+#
+# In a terminal it shows a header, a step rail and, at the end, a choice to
+# open onex now or later. Without a terminal it prints plain lines and asks
+# nothing.
 #
 # No sudo, no git, no repository clone. Everything is written under $HOME.
 #
@@ -71,8 +78,20 @@ UV_DEFAULT_BASE_URL="@UV_DOWNLOAD_BASE_URL@"
 SUPPORT_URL="@SUPPORT_URL@"
 
 TMP_DIR=""
+INTERACTIVE=0
+UTF8=0
+STEPS=5
 
-if [ -t 2 ]; then
+# A person is there when output is a terminal and /dev/tty can be read: under
+# `curl | bash` standard input is the script itself.
+if [ -t 1 ] && [ -t 2 ] && (: </dev/tty) 2>/dev/null; then
+    INTERACTIVE=1
+fi
+case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
+    *[Uu][Tt][Ff]-8* | *[Uu][Tt][Ff]8*) UTF8=1 ;;
+esac
+
+if [ -t 2 ] && [ -z "${NO_COLOR:-}" ]; then
     BOLD="$(printf '\033[1m')"
     RED="$(printf '\033[31m')"
     YELLOW="$(printf '\033[33m')"
@@ -111,6 +130,46 @@ uv_sha256() {
     esac
 }
 
+# card LINE...: lines behind a left rule, in a terminal only.
+card() {
+    local top="+-" side="|" bottom="+-" line
+    if [ "$UTF8" = "1" ]; then
+        top="╭─"
+        side="│"
+        bottom="╰─"
+    fi
+    printf '\n%s\n' "$top" >&2
+    for line in "$@"; do
+        printf '%s  %s\n' "$side" "$line" >&2
+    done
+    printf '%s\n' "$bottom" >&2
+}
+
+header_card() {
+    [ "$INTERACTIVE" = "1" ] || return 0
+    if [ "$UTF8" = "1" ]; then
+        card "▄▀▄ █▄ █ █▀▀ ▀▄▀" "▀▄▀ █ ▀█ ██▄ █ █" "" \
+            "Build more. Spend less." "Installing onex $ONEX_VERSION"
+    else
+        card "ONEX" "" "Build more. Spend less." "Installing onex $ONEX_VERSION"
+    fi
+}
+
+# step NUMBER LABEL: the step rail and its bar.
+step() {
+    [ "$INTERACTIVE" = "1" ] || return 0
+    local done_cell="#" todo_cell="-" bar="" i=1
+    if [ "$UTF8" = "1" ]; then
+        done_cell="█"
+        todo_cell="░"
+    fi
+    while [ "$i" -le "$STEPS" ]; do
+        if [ "$i" -le "$1" ]; then bar="$bar$done_cell"; else bar="$bar$todo_cell"; fi
+        i=$((i + 1))
+    done
+    printf '\n%s[%s/%s]%s %s  %s\n' "$BOLD" "$1" "$STEPS" "$RESET" "$bar" "$2" >&2
+}
+
 need_cmd() {
     if ! command -v "$1" >/dev/null 2>&1; then
         fail "this installer needs '$1', which is not on PATH." "$2"
@@ -141,6 +200,83 @@ version_ge() {
         case "$b" in *.*) b="${b#*.}" ;; *) b="" ;; esac
     done
     return 0
+}
+
+# version_newer A B: true when release A is strictly newer than B, including
+# the number of a .postN suffix.
+version_newer() {
+    local a="$1" b="$2" post_a=-1 post_b=-1
+    case "$a" in *.post*) post_a="${a##*.post}" ;; esac
+    case "$b" in *.post*) post_b="${b##*.post}" ;; esac
+    a="${a%%.post*}"
+    b="${b%%.post*}"
+    version_ge "$a" "$b" || return 1
+    version_ge "$b" "$a" || return 0
+    [ "$post_a" -gt "$post_b" ]
+}
+
+# The version of this package uv already has, or nothing.
+installed_version() {
+    { "$1" tool list 2>/dev/null </dev/null || true; } | awk -v want="$ONEX_PACKAGE" '
+        $1 == want { sub(/^v/, "", $2); print $2; exit }'
+}
+
+# True when the dashboard recorded in ~/.onex has a live process.
+dashboard_running() {
+    local record="$HOME/.onex/dashboard.json" pid
+    [ -f "$record" ] || return 1
+    pid="$(sed -n 's/.*"pid"[: ]*\([0-9][0-9]*\).*/\1/p' "$record" | head -n 1)"
+    [ -n "$pid" ] && [ "$pid" -gt 1 ] && kill -0 "$pid" 2>/dev/null
+}
+
+# A dashboard started by an older onex keeps serving the old code; the new onex
+# stops the one it owns and starts its own.
+restart_dashboard() {
+    local onex="$1"
+    say "Restarting your dashboard on onex $ONEX_VERSION"
+    if "$onex" dashboard stop >/dev/null 2>&1 </dev/null &&
+        "$onex" dashboard start >/dev/null 2>&1 </dev/null; then
+        return 0
+    fi
+    warn "your dashboard could not be restarted. Run:  onex dashboard start"
+}
+
+# Refuse when any other launcher of the same name is on PATH: it would shadow,
+# or be shadowed by, the one installed here.
+check_path_conflicts() {
+    local bin_dir="$1" name path
+    for name in $ONEX_LAUNCHERS; do
+        while IFS= read -r path; do
+            [ -n "$path" ] || continue
+            if [ "$path" -ef "$bin_dir/$name" ]; then
+                continue
+            fi
+            fail "$path is another '$name' on your PATH that this installer did not install." \
+                "Remove it with the tool that installed it, or take its folder off your PATH," \
+                "then run this installer again. Nothing was changed."
+        done <<EOF
+$(type -aP "$name" 2>/dev/null || true)
+EOF
+    done
+}
+
+# The last card: open onex now, or later. Anything but Enter or o means later.
+ready_card() {
+    local onex="$1" reported="$2" answer
+    [ "$INTERACTIVE" = "1" ] || return 0
+    card "onex is ready" "$reported" "Type a task to delegate it; /config sets up a model."
+    printf '  [O] Open now    [L] Later    (Enter = Open now): ' >&2
+    if ! IFS= read -r answer </dev/tty; then
+        answer="l"
+    fi
+    case "$answer" in
+        "" | [Oo]*)
+            cleanup
+            trap - EXIT
+            exec "$onex" </dev/tty
+            ;;
+        *) say "Later: run 'onex' when you want it ($onex)." ;;
+    esac
 }
 
 detect_target() {
@@ -302,6 +438,8 @@ EOF
     fi
     [ -n "${HOME:-}" ] || fail "HOME is not set."
     need_cmd uname "It is part of every macOS and Linux system."
+    header_card
+    step 1 "Check this machine"
     local target
     target="$(detect_target)"
     need_cmd curl "Install curl with your system's package manager and run the installer again."
@@ -327,21 +465,42 @@ EOF
         fail "could not create a temporary directory." "Check that TMPDIR (or /tmp) is writable."
     trap cleanup EXIT
 
-    local uv bin_dir
+    local uv bin_dir previous replace_dashboard=0
+    step 2 "Get uv"
     uv="$(ensure_uv "$target")"
-    bin_dir="$("$uv" tool dir --bin)"
+    bin_dir="$("$uv" tool dir --bin </dev/null)"
+    step 3 "Check for an existing onex"
     check_conflicts "$uv" "$bin_dir"
+    check_path_conflicts "$bin_dir"
+    previous="$(installed_version "$uv")"
+    if [ -n "$previous" ]; then
+        if version_newer "$previous" "$ONEX_VERSION"; then
+            say "onex $previous is newer than this installer ($ONEX_VERSION); nothing was changed."
+            say "To move to the latest release, run:  onex update"
+            return 0
+        fi
+        if [ "$previous" = "$ONEX_VERSION" ]; then
+            say "onex $ONEX_VERSION is already installed; checking it. Your settings and login stay."
+        else
+            say "Updating onex $previous to $ONEX_VERSION. Your settings and login stay."
+        fi
+    fi
+    if [ "$previous" != "$ONEX_VERSION" ] && dashboard_running; then
+        replace_dashboard=1
+    fi
 
     set -- tool install --python "$ONEX_PYTHON" --no-build
     if [ -n "${ONEX_INSTALL_FIND_LINKS:-}" ]; then
         set -- "$@" --find-links "$ONEX_INSTALL_FIND_LINKS"
     fi
     set -- "$@" "$ONEX_PACKAGE==$ONEX_VERSION"
-    if ! "$uv" "$@"; then
+    step 4 "Install onex"
+    if ! "$uv" "$@" </dev/null; then
         fail "uv could not install $ONEX_PACKAGE $ONEX_VERSION." \
             "Check the messages above; a network error can be retried by running the installer again."
     fi
 
+    step 5 "Check that onex works"
     local launcher
     for launcher in $ONEX_LAUNCHERS; do
         [ -x "$bin_dir/$launcher" ] || fail "the install finished but $bin_dir/$launcher is missing."
@@ -357,8 +516,12 @@ EOF
             "$(printf '%s\n' "$help_output" | grep -E 'Error' | tail -n 1 | cut -c1-300)" \
             "Report it at $SUPPORT_URL; installing again will not fix it."
     say "Installed: $reported ($bin_dir/onex)"
+    if [ "$replace_dashboard" = "1" ]; then
+        restart_dashboard "$bin_dir/onex"
+    fi
     path_guidance "$bin_dir"
     say "Done. Run 'onex' to open ONEX: use /config to set up a model, then type a task to delegate it."
+    ready_card "$bin_dir/onex" "$reported"
 }
 
 main "$@"
