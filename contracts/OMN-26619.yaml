@@ -152,3 +152,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/test_regression_node_coexists_with_change_node.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26619-overlay-optional-defaults
+  description: The transition node declares its defaults in the package (overlay.defaults.yaml) and its overlay is an optional override, so the overlay load check does not require a document for it. With no overlay served the node reads the five checks of public repositories from the defaults; a served overlay replaces them; a broken served overlay refuses and never falls back. The test fails on a contract that still requires the overlay or a read that raises with none served.
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/test_regression_defaults.py -q --no-cov -n 0 -p no:randomly
+    cwd: .

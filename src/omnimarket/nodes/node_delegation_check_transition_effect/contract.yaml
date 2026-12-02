@@ -124,6 +124,9 @@ overlay:
   id: node_delegation_check_transition_effect
   file_env: ONEX_DELEGATION_CHECK_REGRESSION_OVERLAY
   example: overlay.example.yaml
+  defaults: overlay.defaults.yaml
+  # The node's defaults are declared in the package; a served overlay overrides them (OMN-26619).
+  required: false
 
 golden_path:
   - "A scan reads each watched check's finished runs through the SCM gateway"
