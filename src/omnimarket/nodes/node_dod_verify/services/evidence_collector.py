@@ -461,6 +461,11 @@ _ALLOW_STALE_PRODUCT_CLONE_ENV = "DOD_VERIFY_ALLOW_STALE_PRODUCT_CLONE"
 _REFRESH_PRODUCT_CLONE_ENV = "DOD_VERIFY_REFRESH_PRODUCT_CLONE"
 
 
+def _is_read_only_fetch_failure(stderr: str) -> bool:
+    """True when git could not fetch because the clone's filesystem is read-only."""
+    return "read-only file system" in stderr.lower()
+
+
 def apply_execution_audience_defaults(
     audience: EnumDodVerifyExecutionAudience,
 ) -> None:
@@ -5829,7 +5834,21 @@ class EvidenceCollector:
         remote, branch = upstream.split("/", 1)
 
         rc, _out, stderr = self._run_git(cwd_path, "fetch", "--quiet", remote, branch)
-        if rc != 0:
+        if rc != 0 and _is_read_only_fetch_failure(stderr):
+            # OMN-26725: a read-only product mount (the dev runtime mounts every
+            # clone ``ro``) can never take a fetch, so the fetch cannot be the
+            # freshness test there. The host's canonical-clone sync keeps the
+            # remote-tracking ref current, and HEAD..<upstream> below still
+            # refuses a clone that is behind it. Only a failure that is not a
+            # read-only filesystem stays UNKNOWN.
+            logger.warning(
+                "OMN-26725: %s is read-only, so the fetch of %s cannot run; "
+                "measuring HEAD against the host-synced %s as it stands.",
+                repo_root,
+                upstream,
+                upstream,
+            )
+        elif rc != 0:
             return ModelProductCloneResolution(
                 repo_root=repo_root,
                 freshness=EnumProductCloneFreshness.UNKNOWN,

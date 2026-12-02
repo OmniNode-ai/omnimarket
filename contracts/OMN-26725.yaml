@@ -124,3 +124,11 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn26725_local_gate_refresh_default.py -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
+  - id: "dod-omn26725-read-only-clone-measured"
+    description: "A product clone mounted read-only, whose git fetch exits 255 with Read-only file system, is measured against its host-synced remote-tracking ref instead of returned as freshness unknown with behind=None: a clone at that ref is verified and its behind count is 0, a clone behind that ref and a clone whose fetch failed for another reason are still refused with PRODUCT_CLONE_NOT_FRESH; the known-good case fails on origin/dev with the recorded refusal line."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn26725_read_only_clone_fetch.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
