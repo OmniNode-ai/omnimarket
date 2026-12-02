@@ -82,6 +82,7 @@ SUPPORT_URL="@SUPPORT_URL@"
 TMP_DIR=""
 LOG_FILE="/dev/null"
 UV_BIN=""
+UV_PATH_VERSION=""
 STEP=0
 STEPS=3
 STEP_LABEL=""
@@ -341,21 +342,22 @@ expected_bin_dir() {
     fi
 }
 
-# A recent uv on PATH, as "path version", or nothing.
-usable_uv() {
+# Keep the path and version separate so the path can contain spaces.
+find_usable_uv() {
     local found version
     found="$(command -v uv 2>/dev/null || true)"
     [ -n "$found" ] || return 0
-    version="$("$found" --version 2>/dev/null | awk '{print $2}')"
+    version="$("$found" --version 2>/dev/null | awk '{print $2}')" || return 0
     if [ -n "$version" ] && version_ge "$version" "$UV_MIN_VERSION"; then
-        echo "$found $version"
+        UV_BIN="$found"
+        UV_PATH_VERSION="$version"
     fi
 }
 
 show_plan() {
-    local target="$1" bin_dir="$2" uv_found="$3" uv_words
-    if [ -n "$uv_found" ]; then
-        uv_words="your uv ${uv_found#* } ($(tilde "${uv_found%% *}"))"
+    local target="$1" bin_dir="$2" uv_words
+    if [ -n "$UV_BIN" ]; then
+        uv_words="your uv $UV_PATH_VERSION ($(tilde "$UV_BIN"))"
     else
         uv_words="uv $UV_VERSION, kept privately in $(tilde "$(private_uv_dir)") (checksum verified)"
     fi
@@ -393,11 +395,10 @@ confirm() {
 # Sets UV_BIN to a uv this installer may use, downloading the pinned one when
 # no recent uv is on PATH.
 ensure_uv() {
-    local target="$1" uv_found="$2" dir url archive expected actual
-    if [ -n "$uv_found" ]; then
+    local target="$1" dir url archive expected actual
+    if [ -n "$UV_BIN" ]; then
         step_start "Checking uv"
-        UV_BIN="${uv_found%% *}"
-        step_done "Using your uv ${uv_found#* } ($(tilde "$UV_BIN"))"
+        step_done "Using your uv $UV_PATH_VERSION ($(tilde "$UV_BIN"))"
         return 0
     fi
     dir="$(private_uv_dir)"
@@ -431,6 +432,26 @@ ensure_uv() {
     mv -f "$dir/uv.new" "$dir/uv"
     UV_BIN="$dir/uv"
     step_done "Installed uv $UV_VERSION in $(tilde "$dir") (checksum verified)"
+}
+
+# Look only before uv's bin entry. A later launcher cannot shadow the install.
+check_path_conflicts() {
+    local bin_dir="$1" remaining="${PATH:-}:" directory name path
+    while [ -n "$remaining" ]; do
+        directory="${remaining%%:*}"
+        remaining="${remaining#*:}"
+        directory="${directory:-.}"
+        if [ "$directory" = "$bin_dir" ] || [ "$directory" -ef "$bin_dir" ]; then
+            return 0
+        fi
+        for name in $ONEX_LAUNCHERS; do
+            path="$directory/$name"
+            if [ -f "$path" ] && [ -x "$path" ]; then
+                fail "$path is first on PATH and would hide $bin_dir/$name." \
+                    "Move it off PATH or put $bin_dir first, then run this installer again."
+            fi
+        done
+    done
 }
 
 # Refuse when a launcher already in uv's bin directory belongs to anything
@@ -525,11 +546,11 @@ EOF
             "Install coreutils (Linux) or perl (macOS ships shasum) and run the installer again."
     fi
 
-    local log_dir uv_found
+    local log_dir
     log_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omninode"
     LOG_FILE="$log_dir/install.log"
-    uv_found="$(usable_uv)"
-    show_plan "$target" "$(expected_bin_dir)" "$uv_found"
+    find_usable_uv
+    show_plan "$target" "$(expected_bin_dir)"
     if [ "${ONEX_INSTALL_DRY_RUN:-0}" = "1" ]; then
         say "Dry run: stopping before any download."
         echo "target=$target"
@@ -545,9 +566,10 @@ EOF
     TMP_DIR="$(mktemp -d 2>/dev/null || mktemp -d -t omninode-onex)" ||
         fail "could not create a temporary directory." "Check that TMPDIR (or /tmp) is writable."
 
-    ensure_uv "$target" "$uv_found"
+    ensure_uv "$target"
     local bin_dir before
     bin_dir="$("$UV_BIN" tool dir --bin)"
+    check_path_conflicts "$bin_dir"
     check_conflicts "$UV_BIN" "$bin_dir"
     before="$(installed_version "$UV_BIN")"
 

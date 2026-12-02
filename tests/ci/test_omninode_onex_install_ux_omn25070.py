@@ -108,6 +108,18 @@ def _log(home: Path) -> Path:
 
 
 @pytest.mark.unit
+def test_uv_executable_path_can_contain_spaces(tmp_path: Path) -> None:
+    env, home = _setup(tmp_path)
+    tools = Path(env["PATH"])
+    spaced_tools = tools.rename(tmp_path / "tools with spaces")
+    result = _run({**env, "PATH": str(spaced_tools), "TMPDIR": str(tmp_path)})
+
+    assert result.returncode == 0, result.stderr
+    assert (home / "uv-args").is_file()
+    assert str(spaced_tools / "uv") in result.stderr
+
+
+@pytest.mark.unit
 def test_the_plan_names_the_exact_folder_before_anything_changes(
     tmp_path: Path,
 ) -> None:
