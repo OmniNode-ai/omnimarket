@@ -5873,7 +5873,17 @@ class EvidenceCollector:
         tree, a diverged HEAD (local commits upstream lacks) and a failed
         merge leave the clone as it was, and the caller then measures and
         refuses it as before.
+
+        The canonical registry-root omnimarket clone is never moved here: the
+        OMN-14060 drift guard compares the dispatch venv's installed commit with
+        that clone's HEAD, so a mid-run move would trip it.
         """
+        registry_root = os.environ.get("OMNI_HOME", "").strip()
+        if registry_root:
+            canonical = os.path.realpath(os.path.join(registry_root, "omnimarket"))
+            rc, top, _stderr = self._run_git(cwd_path, "rev-parse", "--show-toplevel")
+            if rc == 0 and os.path.realpath(top) == canonical:
+                return False
         rc, dirty, _stderr = self._run_git(cwd_path, "status", "--porcelain")
         if rc != 0 or dirty:
             return False

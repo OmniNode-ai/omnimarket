@@ -46,6 +46,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import subprocess
 import sys
 import uuid
@@ -83,6 +84,9 @@ from omnimarket.nodes.node_dod_verify.models.model_occ_replay import (
     DEFAULT_OCC_CONTEXT,
     ModelOccReplayRecord,
     ModelOccReplayRequest,
+)
+from omnimarket.nodes.node_dod_verify.services.evidence_collector import (
+    _REFRESH_PRODUCT_CLONE_ENV,
 )
 from omnimarket.nodes.node_dod_verify.services.evidence_home import (
     open_receipt_destinations,
@@ -477,6 +481,21 @@ def _occ_difference_main() -> None:
     sys.exit(0 if result.passed else 1)
 
 
+def apply_execution_audience_defaults(
+    audience: EnumDodVerifyExecutionAudience,
+) -> None:
+    """Default the product-clone fast-forward on for the local Done gate (OMN-26725).
+
+    dev moves every 10 to 20 minutes, so a local check bound to a clone that is
+    one commit behind was skipped with PRODUCT_CLONE_NOT_FRESH. The collector
+    fast-forwards a clean, behind-only clone when this variable is set; nothing
+    set it. ``setdefault``: an explicit value, ``0`` included, wins. Hosted is
+    unchanged.
+    """
+    if audience is EnumDodVerifyExecutionAudience.LOCAL_DONE_GATE:
+        os.environ.setdefault(_REFRESH_PRODUCT_CLONE_ENV, "1")
+
+
 def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "occ-difference":
         _occ_difference_main()
@@ -537,6 +556,7 @@ def main() -> None:
     )
 
     args = parser.parse_args()
+    apply_execution_audience_defaults(args.execution_audience)
 
     correlation_id = (
         args.correlation_id if args.correlation_id is not None else uuid.uuid4()
