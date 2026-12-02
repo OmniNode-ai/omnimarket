@@ -59,3 +59,16 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23991 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_pr_landing_tick_orchestrator/test_rerun_request_topics_provisioned.py -q --no-cov -p no:randomly
+    cwd: .
+context:
+  ac_binding_provenance:
+    dod-omn23991-ac1:
+    - label: AC1
+      criterion_hash: 2d88e488bcf1418ff794feca93c20096221de967ef5157f0f75be3664d8139d9
+      proposed_by: lane=dod-closeout-bind-2026-12-02T0345Z-c3
+      accepted_by: lane=dod-closeout-accept-2026-12-02T0345Z-c3
+    dod-omn23991-ac2:
+    - label: AC2
+      criterion_hash: 44c6934b78acf1ff32b2719525782c210d6e0cf8774a4b4c24c7db8fde51bcdb
+      proposed_by: lane=dod-closeout-bind-2026-12-02T0345Z-c3
+      accepted_by: lane=dod-closeout-accept-2026-12-02T0345Z-c3
