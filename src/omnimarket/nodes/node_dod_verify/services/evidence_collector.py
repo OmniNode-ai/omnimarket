@@ -460,6 +460,22 @@ _ALLOW_STALE_PRODUCT_CLONE_ENV = "DOD_VERIFY_ALLOW_STALE_PRODUCT_CLONE"
 # fast-forwarded before its verdict instead of being refused.
 _REFRESH_PRODUCT_CLONE_ENV = "DOD_VERIFY_REFRESH_PRODUCT_CLONE"
 
+
+def apply_execution_audience_defaults(
+    audience: EnumDodVerifyExecutionAudience,
+) -> None:
+    """Default the product-clone fast-forward on for the local Done gate (OMN-26725).
+
+    dev moves every 10 to 20 minutes, so a local check bound to a clone that is
+    one commit behind was skipped with PRODUCT_CLONE_NOT_FRESH. The collector
+    fast-forwards a clean, behind-only clone when this variable is set; nothing
+    set it. ``setdefault``: an explicit value, ``0`` included, wins. Hosted is
+    unchanged.
+    """
+    if audience is EnumDodVerifyExecutionAudience.LOCAL_DONE_GATE:
+        os.environ.setdefault(_REFRESH_PRODUCT_CLONE_ENV, "1")
+
+
 # OMN-20858: set by the OCC replay (``handler_occ_replay``) on the verifier it
 # runs against an already-merged head. The live ticket's criteria today are not
 # the criteria that head merged against, and the replay compares a head verdict
@@ -2551,6 +2567,7 @@ class EvidenceCollector:
         it, return one failed CONTRACT_MISSING result without consulting
         onex_change_control or fetching or materializing an OCC worktree.
         """
+        apply_execution_audience_defaults(execution_audience)
         self._durable_gate_inputs = None
         if contract_path is not None:
             return self._collect_impl(ticket_id, contract_path, execution_audience)

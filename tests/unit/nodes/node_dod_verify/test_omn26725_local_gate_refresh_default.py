@@ -20,14 +20,12 @@ import pytest
 from omnimarket.enums.enum_dod_verify_execution_audience import (
     EnumDodVerifyExecutionAudience as Audience,
 )
-from omnimarket.nodes.node_dod_verify.__main__ import (
-    apply_execution_audience_defaults,
-)
 from omnimarket.nodes.node_dod_verify.models.model_dod_verify_state import (
     EnumEvidenceCheckStatus,
 )
 from omnimarket.nodes.node_dod_verify.services.evidence_collector import (
     EvidenceCollector,
+    apply_execution_audience_defaults,
 )
 from tests.unit.nodes.node_dod_verify.test_omn26725_clone_refresh_and_proof_budget import (
     _clone_item,
