@@ -76,7 +76,6 @@ dod_evidence:
     description: >-
       AC4: onex settings list reads every value in one event loop, so it exits 0 with the store empty and with one value stored, against a store whose connection binds to the loop that opened it.
     source: "manual"
-    binds_ac: ["AC4"]
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/settings_store/test_settings_cli.py -q -p no:randomly -k event_loop"
@@ -94,7 +93,6 @@ dod_evidence:
     description: >-
       AC4: the acl apply node's metadata.yaml declares the redis package its secret adapter imports, so the node metadata dependency check passes.
     source: "manual"
-    binds_ac: ["AC4"]
     checks:
       - check_type: "command"
         check_value: "uv run --frozen python scripts/ci/check_node_metadata_dependencies.py"
