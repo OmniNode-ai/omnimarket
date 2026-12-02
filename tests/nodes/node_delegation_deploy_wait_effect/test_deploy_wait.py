@@ -10,7 +10,7 @@ between: the lane's rows show no delegation at all from 07:39:24Z to 07:44:38Z,
 and case I4 ended ``runtime_shutdown`` at 07:45:42Z. The dispatch run started at
 07:54Z, after the build, and met no restart.
 
-The preflight now reads the deploy agent's own health and holds the wave until
+The nightly now runs this node after its preflight; it reads the deploy agent's own health and holds the wave until
 the agent has no job on the graded lane and no job still settling. It waits for
 a bounded time, then fails with the named cause. It never skips a case and never
 changes what a case expects.
@@ -18,7 +18,16 @@ changes what a case expects.
 
 from __future__ import annotations
 
-from scripts.ci import preflight_delegation_lane as preflight
+import pytest
+
+from omnimarket.nodes.node_delegation_deploy_wait_effect import runtime_deploy_wait
+from omnimarket.nodes.node_delegation_deploy_wait_effect.handlers.handler_deploy_wait import (
+    HandlerDeployWait,
+    deploy_busy_reason,
+)
+from omnimarket.nodes.node_delegation_deploy_wait_effect.models.model_deploy_wait import (
+    ModelDeployWaitRequest,
+)
 
 IDLE: dict[str, object] = {
     "state": "idle",
@@ -67,24 +76,24 @@ class _Clock:
 
 
 def test_idle_agent_is_quiet() -> None:
-    assert preflight.deploy_busy_reason(IDLE, lane="dev") is None
+    assert deploy_busy_reason(IDLE, lane="dev") is None
 
 
 def test_positive_control_a_running_dev_build_is_busy_and_named() -> None:
-    reason = preflight.deploy_busy_reason(BUILDING, lane="dev")
+    reason = deploy_busy_reason(BUILDING, lane="dev")
     assert reason is not None
     assert "5f0a4831-422c-41ca-b487-6302bb0d05db" in reason
     assert "runtime" in reason
 
 
 def test_positive_control_a_settling_dev_build_is_busy() -> None:
-    reason = preflight.deploy_busy_reason(SETTLING, lane="dev")
+    reason = deploy_busy_reason(SETTLING, lane="dev")
     assert reason is not None
     assert "settling" in reason
 
 
 def test_another_lanes_build_does_not_hold_the_dev_wave() -> None:
-    assert preflight.deploy_busy_reason(OTHER_LANE_BUILDING, lane="dev") is None
+    assert deploy_busy_reason(OTHER_LANE_BUILDING, lane="dev") is None
 
 
 def test_wave_waits_for_the_build_then_goes() -> None:
@@ -96,13 +105,8 @@ def test_wave_waits_for_the_build_then_goes() -> None:
         seen.append(reads[len(seen)])
         return seen[-1]
 
-    verdict = preflight.wait_for_quiet_deploy_agent(
-        fetch,
-        lane="dev",
-        bound_seconds=1500,
-        poll_seconds=30,
-        clock=clock,
-        sleep=clock.sleep,
+    verdict = HandlerDeployWait(fetch, clock=clock, sleep=clock.sleep).handle(
+        ModelDeployWaitRequest(lane="dev", bound_seconds=1500, poll_seconds=30)
     )
     assert verdict.quiet is True
     assert len(seen) == 4
@@ -111,14 +115,9 @@ def test_wave_waits_for_the_build_then_goes() -> None:
 
 def test_positive_control_a_build_that_never_ends_fails_with_its_name() -> None:
     clock = _Clock()
-    verdict = preflight.wait_for_quiet_deploy_agent(
-        lambda: BUILDING,
-        lane="dev",
-        bound_seconds=120,
-        poll_seconds=30,
-        clock=clock,
-        sleep=clock.sleep,
-    )
+    verdict = HandlerDeployWait(
+        lambda: BUILDING, clock=clock, sleep=clock.sleep
+    ).handle(ModelDeployWaitRequest(lane="dev", bound_seconds=120, poll_seconds=30))
     assert verdict.quiet is False
     assert "5f0a4831-422c-41ca-b487-6302bb0d05db" in verdict.detail
     assert clock.now <= 120 + 30
@@ -130,13 +129,8 @@ def test_an_unreadable_agent_is_named_and_does_not_hold_the_wave() -> None:
     def unreachable() -> dict[str, object]:
         raise OSError("connection refused")
 
-    verdict = preflight.wait_for_quiet_deploy_agent(
-        unreachable,
-        lane="dev",
-        bound_seconds=120,
-        poll_seconds=30,
-        clock=clock,
-        sleep=clock.sleep,
+    verdict = HandlerDeployWait(unreachable, clock=clock, sleep=clock.sleep).handle(
+        ModelDeployWaitRequest(lane="dev", bound_seconds=120, poll_seconds=30)
     )
     assert verdict.quiet is True
     assert "unreadable" in verdict.detail
@@ -144,7 +138,34 @@ def test_an_unreadable_agent_is_named_and_does_not_hold_the_wave() -> None:
 
 
 def test_the_agent_is_declared_for_the_dev_lane_only() -> None:
-    assert preflight.deploy_agent_url(lane="dev", host="labhost") == (
+    assert runtime_deploy_wait.deploy_agent_url(lane="dev", host="labhost") == (
         "http://labhost:8098"
     )
-    assert preflight.deploy_agent_url(lane="other", host="labhost") is None
+    assert runtime_deploy_wait.deploy_agent_url(lane="other", host="labhost") is None
+
+
+def test_main_skips_a_lane_with_no_agent(capsys: pytest.CaptureFixture[str]) -> None:
+    assert runtime_deploy_wait.main(["--lane", "other"]) == 0
+    assert "no deploy agent declared for lane other" in capsys.readouterr().out
+
+
+def test_main_refuses_the_dev_lane_with_no_host() -> None:
+    assert runtime_deploy_wait.main(["--lane", "dev"]) == 3
+
+
+def test_main_exits_one_naming_the_job_when_the_build_never_ends(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(
+        runtime_deploy_wait,
+        "fetch_deploy_agent_health",
+        lambda _url, _timeout_s: BUILDING,
+    )
+    argv = ["--lane", "dev", "--host", "labhost"]
+    assert (
+        runtime_deploy_wait.main(
+            [*argv, "--bound-seconds", "0.01", "--poll-seconds", "0.01"]
+        )
+        == 1
+    )
+    assert "5f0a4831-422c-41ca-b487-6302bb0d05db" in capsys.readouterr().out

@@ -610,6 +610,7 @@ node_delegation_client_verdict_compute = "omnimarket.nodes.node_delegation_clien
 node_delegation_code_budget_compute = "omnimarket.nodes.node_delegation_code_budget_compute"
 node_delegation_completion_rate_compute = "omnimarket.nodes.node_delegation_completion_rate_compute"
 node_delegation_completion_rate_effect = "omnimarket.nodes.node_delegation_completion_rate_effect"
+node_delegation_deploy_wait_effect = "omnimarket.nodes.node_delegation_deploy_wait_effect"
 node_delegation_dod_verify_request_compute = "omnimarket.nodes.node_delegation_dod_verify_request_compute"
 node_delegation_escalation_decision_compute = "omnimarket.nodes.node_delegation_escalation_decision_compute"
 node_delegation_eval_orchestrator = "omnimarket.nodes.node_delegation_eval_orchestrator"
