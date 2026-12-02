@@ -126,11 +126,16 @@ class HandlerSetupDashboard:
         token = asyncio.run(self._store.get_secret(record.credential_ref))
         if not token:
             return False
-        with httpx.Client(timeout=3, trust_env=False, follow_redirects=False) as client:
-            response = client.get(
-                record.url + "/projections",
-                headers={"authorization": "Bearer " + token},
-            )
+        try:
+            with httpx.Client(
+                timeout=3, trust_env=False, follow_redirects=False
+            ) as client:
+                response = client.get(
+                    record.url + "/projections",
+                    headers={"authorization": "Bearer " + token},
+                )
+        except httpx.TimeoutException:
+            return False
         if response.status_code != 200:
             return False
         answer = response.json()

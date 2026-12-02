@@ -99,15 +99,18 @@ def _record(port: int, pid: int) -> ModelSetupDashboardProcess:
 
 
 def _servers(
-    monkeypatch: pytest.MonkeyPatch, answers: dict[int, dict[str, object]]
+    monkeypatch: pytest.MonkeyPatch,
+    answers: dict[int, dict[str, object] | httpx.TimeoutException],
 ) -> list[tuple[str, str]]:
-    """Fake every HTTP call: port -> the catalogue JSON it serves; record each request."""
+    """Serve a fake catalogue or timeout at each port and record each request."""
     asked: list[tuple[str, str]] = []
     real = httpx.Client
 
     def route(request: httpx.Request) -> httpx.Response:
         asked.append((request.method, f"{request.url.port}{request.url.path}"))
         catalogue = answers[request.url.port]
+        if isinstance(catalogue, httpx.TimeoutException):
+            raise catalogue
         if request.url.path == "/projections":
             return httpx.Response(200, json=catalogue)
         if request.url.path == "/local-open" and "dashboard_protocol" in catalogue:
@@ -171,11 +174,15 @@ def test_v3_a_current_server_is_ready(
 
 
 def _outdated_then(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, replacement: dict[str, object]
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    replacement: dict[str, object],
+    *,
+    old_timeout: httpx.TimeoutException | None = None,
 ) -> tuple[setup.HandlerSetupDashboard, list[tuple[str, str]], list[str]]:
     handler = _handler(monkeypatch, tmp_path)
     old = {"tenant": "00000000-0000-0000-0000-000000000001", "topics": []}
-    asked = _servers(monkeypatch, {OLD_PORT: old, NEW_PORT: replacement})
+    asked = _servers(monkeypatch, {OLD_PORT: old_timeout or old, NEW_PORT: replacement})
     current = {"record": _record(OLD_PORT, 501)}
     events: list[str] = []
     monkeypatch.setattr(handler, "_read", lambda: current["record"])
@@ -189,8 +196,9 @@ def _outdated_then(
     return handler, asked, events
 
 
+@pytest.mark.parametrize("timed_out", [False, True], ids=["outdated", "timeout"])
 def test_v4_v5_an_outdated_dashboard_is_replaced_then_opened(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, timed_out: bool
 ) -> None:
     handler, asked, events = _outdated_then(
         monkeypatch,
@@ -201,9 +209,11 @@ def test_v4_v5_an_outdated_dashboard_is_replaced_then_opened(
             "dashboard_protocol": PROTOCOL,
             "dashboard_pages": PAGES,
         },
+        old_timeout=httpx.ReadTimeout("no answer") if timed_out else None,
     )
     found = handler.open_address()
     assert events == ["start"]
+    assert ("GET", f"{OLD_PORT}/projections") in asked
     assert found is not None
     assert found[1].get_secret_value() == f"http://127.0.0.1:{NEW_PORT}/?open=one-use"
     assert ("POST", f"{OLD_PORT}/local-open") not in asked
