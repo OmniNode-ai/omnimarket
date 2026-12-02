@@ -280,6 +280,24 @@ def _pinned(
     return _verify(_with_customer(manifest, script), script)
 
 
+@pytest.mark.parametrize("truncated", ["header", "no-invocation", "no-entry-point"])
+def test_installer_matches_manifest_refuses_truncated_script(
+    manifest: ModelReleaseCandidateManifest, truncated: str
+) -> None:
+    script = _render()
+    if truncated == "header":
+        script = script[: script.index("UV_VERSION=")]
+    elif truncated == "no-invocation":
+        script = _replace(script, 'if ! "$uv" "$@"; then', "if ! false; then")
+    else:
+        script = _replace(script, MAIN_LINE, "")
+
+    result = _pinned(manifest, script)
+
+    assert not result.matches
+    assert {finding.kind.value for finding in result.findings} == {"installer_command"}
+
+
 @pytest.mark.parametrize(
     "replacement",
     ["--no-build-isolation", "--no-build-package certifi"],

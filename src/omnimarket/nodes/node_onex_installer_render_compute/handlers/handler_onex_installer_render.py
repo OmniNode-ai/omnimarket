@@ -240,6 +240,26 @@ ensure_uv() {
     echo "$dir/uv"
 }
 
+# Look only before uv's bin entry. A later launcher cannot shadow the install.
+check_path_conflicts() {
+    local bin_dir="$1" remaining="${PATH:-}:" directory name path
+    while [ -n "$remaining" ]; do
+        directory="${remaining%%:*}"
+        remaining="${remaining#*:}"
+        directory="${directory:-.}"
+        if [ "$directory" = "$bin_dir" ] || [ "$directory" -ef "$bin_dir" ]; then
+            return 0
+        fi
+        for name in $ONEX_LAUNCHERS; do
+            path="$directory/$name"
+            if [ -f "$path" ] && [ -x "$path" ]; then
+                fail "$path is first on PATH and would hide $bin_dir/$name." \
+                    "Move it off PATH or put $bin_dir first, then run this installer again."
+            fi
+        done
+    done
+}
+
 # Refuse when a launcher already in uv's bin directory belongs to anything
 # other than this package, and leave that file untouched.
 check_conflicts() {
@@ -330,6 +350,7 @@ EOF
     local uv bin_dir
     uv="$(ensure_uv "$target")"
     bin_dir="$("$uv" tool dir --bin)"
+    check_path_conflicts "$bin_dir"
     check_conflicts "$uv" "$bin_dir"
 
     set -- tool install --python "$ONEX_PYTHON" --no-build

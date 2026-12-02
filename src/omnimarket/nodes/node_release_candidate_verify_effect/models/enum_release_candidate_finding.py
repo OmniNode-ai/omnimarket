@@ -35,3 +35,4 @@ class EnumReleaseCandidateFinding(StrEnum):
     INSTALLER_VERSION = "installer_version"
     INSTALLER_INDEX = "installer_index"
     INSTALLER_BUILD = "installer_build"
+    INSTALLER_COMMAND = "installer_command"

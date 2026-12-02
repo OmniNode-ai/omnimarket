@@ -3,9 +3,10 @@
 """The served curl installer against the candidate manifest (OMN-25070 AC4).
 
 The script must be the one the manifest pins by sha256, assign the manifest's customer package and
-its version exactly once each, name no package index other than PyPI and no find-links source but a
-plain shell variable, change no build setting through the environment, and run every install or
-run command with the exact --no-build flag. It reads the script as a list of refused spellings,
+its version exactly once each, call the rendered installer's main function and its uv install,
+name no package index other than PyPI and no find-links source but a plain shell variable, change
+no build setting through the environment, and run every install or run command with the exact
+--no-build flag. Apart from checking for the rendered entry point, it reads refused spellings,
 not as a shell: an install hidden behind eval, sh -c, a sourced file or a function, or a package
 given as a URL, path or git reference, is not detected. A mismatch is a finding that names the
 line; nothing raises.
@@ -181,6 +182,19 @@ def _is_install(segment: list[str]) -> bool:
     return False
 
 
+def _has_installer_command(lines: list[tuple[int, str]]) -> bool:
+    """Require the renderer's entry point, install arguments, and uv invocation."""
+    if not lines or _tokens(lines[-1][1]) != ["main", "$@"]:
+        return False
+    commands = [command for _, text in lines for command in _segments(_tokens(text))]
+    return any(
+        command[:4] == ["set", "--", "tool", "install"] for command in commands
+    ) and any(
+        command[:4] in (["if", "!", "$uv", "$@"], ["if", "!", "$UV_BIN", "$@"])
+        for command in commands
+    )
+
+
 def _index_flags(tokens: list[str]) -> list[tuple[str, str]]:
     """Every index or package-source flag with its value, as `flag value` or `flag=value`.
 
@@ -246,6 +260,14 @@ def verify_installer(
         )
 
     lines = _logical_lines(script)
+    if not _has_installer_command(lines):
+        findings.append(
+            _finding(
+                K.INSTALLER_COMMAND,
+                "installer",
+                "the script must invoke main and run the rendered uv tool install",
+            )
+        )
     packages: list[str] = []
     versions: list[str] = []
     for _n, text in lines:

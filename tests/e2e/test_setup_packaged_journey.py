@@ -1073,7 +1073,9 @@ def _check_customer_install(venv: Path, bin_dir: Path, wheel: Path, home: Path) 
     assert launchers == set(CUSTOMER_LAUNCHERS), f"on PATH: {sorted(launchers)}"
     assert _venv_python(venv).startswith("3.12"), _venv_python(venv)
     site = _site_packages(venv)
-    _assert_one_owner(_launcher_owners(site))
+    owners = _launcher_owners(site)
+    _assert_one_owner(owners)
+    _assert_no_hidden_launcher(owners)
     paths, requires = _customer_wheel(wheel)
     _assert_carries_no_code(paths)
     _assert_pins_match_installed(requires, site)
@@ -1280,6 +1282,45 @@ def test_one_package_uv_and_pipx_hidden_launcher_is_caught(tmp_path: Path) -> No
     )
     with pytest.raises(AssertionError, match="exposes only"):
         _assert_no_hidden_launcher(_launcher_owners(leaked))
+
+
+@pytest.mark.parametrize("hidden_launcher", [False, True])
+def test_one_package_uv_and_pipx_checks_hidden_launcher_in_install(
+    tmp_path: Path, hidden_launcher: bool
+) -> None:
+    from base64 import urlsafe_b64encode
+    from zipfile import ZipFile
+
+    venv, bin_dir = tmp_path / "venv", tmp_path / "bin"
+    site = venv / "lib" / "python3.12" / "site-packages"
+    site.mkdir(parents=True)
+    bin_dir.mkdir()
+    (venv / "pyvenv.cfg").write_text("version = 3.12.0\n")
+    launchers = bin_dir / "onex"
+    launchers.write_text("#!/bin/sh\nexit 0\n")
+    launchers.chmod(0o755)
+
+    _fake_dist(site, CUSTOMER_PACKAGE, {"onex": LAUNCHER_TARGET})
+    info = "omninode_onex-1.0.dist-info"
+    metadata_path = site / info / "METADATA"
+    metadata = metadata_path.read_bytes() + b"Requires-Dist: omnibase-core==1.0\n"
+    metadata_path.write_bytes(metadata)
+    digest = urlsafe_b64encode(hashlib.sha256(metadata).digest()).rstrip(b"=").decode()
+    wheel = tmp_path / "omninode_onex-1.0-py3-none-any.whl"
+    with ZipFile(wheel, "w") as archive:
+        archive.writestr(f"{info}/METADATA", metadata)
+        archive.writestr(
+            f"{info}/RECORD", f"{info}/METADATA,sha256={digest},{len(metadata)}\n"
+        )
+    scripts = {"omni-agent": LAUNCHER_TARGET} if hidden_launcher else {}
+    _fake_dist(site, "omnibase-core", scripts)
+    _fake_dist(site, "certifi", {})
+
+    if hidden_launcher:
+        with pytest.raises(AssertionError, match="omni-agent is declared"):
+            _check_customer_install(venv, bin_dir, wheel, tmp_path)
+    else:
+        _check_customer_install(venv, bin_dir, wheel, tmp_path)
 
 
 def test_one_package_uv_and_pipx_no_code_and_exact_pins(tmp_path: Path) -> None:
