@@ -121,7 +121,7 @@ def test_h4_an_empty_page_of_keys_cannot_verify_the_id_token(
     # No body at all is no answer, as a proxy page is (H13): nothing is stored.
     vars(realm)["_jwks"] = None
     base._browser(monkeypatch, realm)
-    _refused(home, "the ID token did not verify")
+    _refused(home, "did not answer as a sign-in server")
 
 
 @pytest.mark.parametrize(
@@ -401,17 +401,20 @@ def _proxy_at(monkeypatch: pytest.MonkeyPatch, realm: FakeRealm, ending: str) ->
     )
 
 
-def test_h13_a_proxy_page_for_the_keys_refuses_the_refresh(
+def test_h13_a_proxy_page_for_the_keys_preserves_the_session(
     home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     realm.expires_in = 1
     base._signed_in(monkeypatch, realm, home)
-    assert _tokens_left(home)
+    original = base._store(home).load("dev")
+    assert original is not None
     time.sleep(1.2)
     _proxy_at(monkeypatch, realm, "/certs")
-    with pytest.raises(click.ClickException, match="the ID token did not verify"):
+    with pytest.raises(
+        click.ClickException, match="did not answer as a sign-in server"
+    ):
         cli_sign_in.signed_in_session()
-    assert not _tokens_left(home)
+    assert base._store(home).load("dev") == original
 
 
 def test_h13_control_a_proxy_page_at_sign_in_stores_nothing(
@@ -419,7 +422,7 @@ def test_h13_control_a_proxy_page_at_sign_in_stores_nothing(
 ) -> None:
     _proxy_at(monkeypatch, realm, "/certs")
     base._browser(monkeypatch, realm)
-    _refused(home, "the ID token did not verify")
+    _refused(home, "did not answer as a sign-in server")
 
 
 @pytest.mark.parametrize("id_token", [True, False])

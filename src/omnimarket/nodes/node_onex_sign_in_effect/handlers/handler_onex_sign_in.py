@@ -651,7 +651,11 @@ class HandlerOnexSignIn:
             raise self._unreachable(exc) from exc
         self._refuse_outage(response, any_error=True)
         try:
-            keys = jwt.PyJWKSet.from_dict(response.json())
+            page = response.json()
+        except ValueError as exc:
+            raise self._not_the_server() from exc
+        try:
+            keys = jwt.PyJWKSet.from_dict(page)
             kid = jwt.get_unverified_header(id_token).get("kid")
             key = next(k for k in keys.keys if k.key_id == kid)
             claims: dict[str, object] = jwt.decode(
