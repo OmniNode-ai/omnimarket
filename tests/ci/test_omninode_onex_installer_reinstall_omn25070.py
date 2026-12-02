@@ -278,6 +278,34 @@ def test_an_older_install_is_updated_and_named(tmp_path: Path) -> None:
     assert machine.log("installs")[-1].endswith("omninode-onex==0.0.2.post10")
 
 
+@pytest.mark.parametrize(
+    ("offered", "installed"),
+    [("0.0.2", "0.0.2rc1"), ("0.0.2", "0.0.2.dev3"), ("0.0.2.post1", "0.0.2")],
+)
+def test_an_earlier_pre_release_is_updated(
+    tmp_path: Path, offered: str, installed: str
+) -> None:
+    machine = Machine(tmp_path, version=offered)
+    machine.preinstall(installed)
+    result = machine.run()
+    assert result.returncode == 0, result.stderr
+    assert f"Updating onex {installed} to {offered}" in result.stderr
+    assert machine.log("installs")[-1].endswith(f"omninode-onex=={offered}")
+
+
+def test_versions_that_cannot_be_compared_change_nothing(tmp_path: Path) -> None:
+    machine = Machine(tmp_path)
+    machine.preinstall("0.0.0")
+    (tmp_path / "tool-envs/omninode-onex/bin/python").write_text("#!/bin/sh\nexit 1\n")
+    before = (machine.bin / "onex").read_bytes()
+    result = machine.run()
+    assert result.returncode == 1, result.stderr
+    assert "could not compare onex 0.0.0" in result.stderr
+    assert "uv tool uninstall omninode-onex" in result.stderr
+    assert machine.log("installs") == []
+    assert (machine.bin / "onex").read_bytes() == before
+
+
 def test_the_same_version_is_reported_as_already_installed(tmp_path: Path) -> None:
     machine = Machine(tmp_path)
     machine.preinstall(machine.version)
@@ -289,7 +317,14 @@ def test_the_same_version_is_reported_as_already_installed(tmp_path: Path) -> No
 
 @pytest.mark.parametrize(
     ("offered", "installed"),
-    [("0.0.2", "0.0.3"), ("0.0.2", "0.0.2.post1"), ("0.0.2.post2", "0.0.2.post10")],
+    [
+        ("0.0.2", "0.0.3"),
+        ("0.0.2", "0.0.2.post1"),
+        ("0.0.2.post2", "0.0.2.post10"),
+        ("0.0.2.post1", "0.0.2.post2.dev1"),
+        ("0.0.2", "0.0.2+local"),
+        ("0.0.2rc1", "0.0.2"),
+    ],
 )
 def test_a_newer_install_is_never_downgraded(
     tmp_path: Path, offered: str, installed: str

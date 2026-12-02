@@ -93,6 +93,12 @@ for name in cli.list_commands(ctx):
         sys.exit(f"onex {name} cannot load: it is listed but not found")
 '
 
+# Says whether the first version is newer than the second, by Python's own
+# ordering: pre, post, dev and local parts included.
+VERSION_ORDER_PROBE='import sys
+from packaging.version import Version
+print("newer" if Version(sys.argv[1]) > Version(sys.argv[2]) else "not-newer")'
+
 TMP_DIR=""
 INTERACTIVE=0
 UTF8=0
@@ -225,19 +231,6 @@ version_ge() {
         case "$b" in *.*) b="${b#*.}" ;; *) b="" ;; esac
     done
     return 0
-}
-
-# version_newer A B: true when release A is strictly newer than B, including
-# the number of a .postN suffix.
-version_newer() {
-    local a="$1" b="$2" post_a=-1 post_b=-1
-    case "$a" in *.post*) post_a="${a##*.post}" ;; esac
-    case "$b" in *.post*) post_b="${b##*.post}" ;; esac
-    a="${a%%.post*}"
-    b="${b%%.post*}"
-    version_ge "$a" "$b" || return 1
-    version_ge "$b" "$a" || return 0
-    [ "$post_a" -gt "$post_b" ]
 }
 
 # The version of this package uv already has, or nothing.
@@ -490,7 +483,7 @@ EOF
         fail "could not create a temporary directory." "Check that TMPDIR (or /tmp) is writable."
     trap cleanup EXIT
 
-    local uv bin_dir previous replace_dashboard=0
+    local uv bin_dir previous order tool_python replace_dashboard=0
     step 2 "Get uv"
     uv="$(ensure_uv "$target")"
     bin_dir="$("$uv" tool dir --bin </dev/null)"
@@ -498,12 +491,24 @@ EOF
     check_conflicts "$uv" "$bin_dir"
     check_path_conflicts "$bin_dir"
     previous="$(installed_version "$uv")"
+    tool_python="$("$uv" tool dir </dev/null)/$ONEX_PACKAGE/bin/python"
+    if [ -n "$previous" ] && [ "$previous" != "$ONEX_VERSION" ]; then
+        order="$("$tool_python" -P -c "$VERSION_ORDER_PROBE" "$previous" "$ONEX_VERSION" 2>/dev/null </dev/null || true)"
+        case "$order" in
+            newer)
+                say "onex $previous is newer than this installer ($ONEX_VERSION); nothing was changed."
+                say "To move to the latest release, run:  onex update"
+                return 0
+                ;;
+            not-newer) ;;
+            *)
+                fail "could not compare onex $previous with this installer's $ONEX_VERSION, so nothing was changed." \
+                    "To install this version anyway, first run:  $uv tool uninstall $ONEX_PACKAGE" \
+                    "then run this installer again."
+                ;;
+        esac
+    fi
     if [ -n "$previous" ]; then
-        if version_newer "$previous" "$ONEX_VERSION"; then
-            say "onex $previous is newer than this installer ($ONEX_VERSION); nothing was changed."
-            say "To move to the latest release, run:  onex update"
-            return 0
-        fi
         if [ "$previous" = "$ONEX_VERSION" ]; then
             say "onex $ONEX_VERSION is already installed; checking it. Your settings and login stay."
         else
@@ -533,8 +538,7 @@ EOF
     local reported
     reported="$("$bin_dir/onex" --version 2>&1)" ||
         fail "onex was installed but 'onex --version' failed:" "$reported"
-    local tool_python load_output
-    tool_python="$("$uv" tool dir </dev/null)/$ONEX_PACKAGE/bin/python"
+    local load_output
     load_output="$("$tool_python" -P -c "$COMMAND_LOAD_PROBE" 2>&1 </dev/null)" ||
         fail "onex was installed but a command cannot load:" \
             "$(printf '%s\n' "$load_output" | tail -n 1 | cut -c1-300)" \
