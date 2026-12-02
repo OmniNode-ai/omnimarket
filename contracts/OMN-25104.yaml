@@ -23,6 +23,11 @@ requirements:
     acceptance:
       - id: AC5
         statement: 'AC5: the integration-proof item''s command, and the command it sends to the lab after --, each start with a program a lab host runs, so the lab does not refuse it -- falsifier: uv run pytest -q tests/contracts/test_omn25104_lab_item_allowed_program.py fails on omnimarket dev, where the item starts with env'
+  - id: req-omn25104-omnimarket-pin-1118
+    statement: omnimarket pins the OmniDash v1.1.18 bundle that carries the Overview cards without overlap and the OMN-25104 page work.
+    acceptance:
+      - id: AC9
+        statement: 'AC9: omnimarket dev pins OmniDash v1.1.18, with the packaged parts matching the pinned sha256 -- falsifier: the omnimarket dashboard bundle pin test fails on the v1.1.17 pin and passes on the v1.1.18 pin'
 evidence_requirements:
   - kind: tests
     description: The done-items compute and projection writer cases.
@@ -164,4 +169,13 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest -q tests/test_omnidash_host_effect.py --no-cov -k 'empty_url_is_a_double_quoted'
+        cwd: .
+  - id: dod-omn25104-ac9-bundle-pin-1118
+    description: AC9 the pin test reads v1.1.18, its sha256 and asset from the pin and verifies the packaged parts; it fails on the v1.1.17 pin.
+    source: manual
+    binds_ac:
+      - AC9
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/projection/test_dashboard_bundle_pin_omn23212.py -q -p no:randomly
         cwd: .
