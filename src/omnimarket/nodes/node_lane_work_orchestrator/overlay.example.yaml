@@ -12,6 +12,18 @@ decision_owner: orchestrator session
 proof_commands:
   omnimarket: [uv, run, pytest, tests/unit, -m, unit, -x, -q]
   default: [uv, run, pytest, -x, -q]
+# The start_worker step: one lab work unit on the lab-run command topic runs the remote-lane start node
+# (placement, CLAIM, engine) on a pool host. commit_sha is the launcher revision the host checks out; the
+# settings store row pins it. max_live_workers is the lane cap.
+worker_start:
+  target_host: lab-pool
+  repo: OmniNode-ai/omnimarket
+  commit_sha: "0000000000000000000000000000000000000000"
+  # The four paths are host facts of the pool host (start overlay, ledger, pool snapshot, worker brief).
+  argv: [onex, run-node, node_remote_lane_start_orchestrator, --, --overlay, /etc/onex/remote_lane_start.yaml, --ledger, /var/onex/lane-ledger.md, --pool-snapshot, /var/onex/pool.json, --lane, "{lane}", --ticket, "{ticket}", --model, "{model}", --run-id, "{workflow_id}", --brief, /etc/onex/lane_work_worker_brief.md]
+  need_tools: [claude-login]
+  timeout_seconds: 600
+  max_live_workers: 4
 reducer:
   repeat_bound: 2
   help_budget: 3

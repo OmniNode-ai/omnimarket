@@ -76,3 +76,14 @@ dod_evidence:
           uv run --frozen --no-editable pytest tests/nodes/node_pr_duplicate_guard_compute/test_pr_duplicate_guard_shared_model_file.py
           -q -n 0 --no-cov --refuse-skips -o pythonpath=
         cwd: "."
+  - id: "dod-omn26698-start-worker-lab-unit"
+    description: >-
+      The orchestrator's start_worker step is published as one lab work unit on the lab-run command topic with the lane derived
+      from the workflow id; a second start for the same change publishes none; a start past the overlay's lane cap is refused
+      with lane_cap_reached and no workflow. The test file is new on this pull request.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_lane_work_orchestrator/test_worker_start.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"

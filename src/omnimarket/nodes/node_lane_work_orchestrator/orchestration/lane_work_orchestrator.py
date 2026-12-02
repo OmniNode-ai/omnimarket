@@ -81,6 +81,7 @@ from omnimarket.nodes.node_lane_work_orchestrator.event_topics import (
     ROLE_STEP_COMPLETED,
     ROLE_TERMINAL,
     ROLE_TRANSITION,
+    ROLE_WORKER_START,
 )
 from omnimarket.nodes.node_lane_work_orchestrator.journal import (
     InMemoryLaneWorkJournal,
@@ -123,6 +124,7 @@ _PAYLOAD_MODELS: dict[str, type[BaseModel]] = {
     ROLE_LEDGER_APPEND: ModelWorkLedgerAppendRequest,
     ROLE_LEDGER_QUERY: ModelWorkLedgerQueryRequest,
     ROLE_LAB_PROOF: ModelLabWorkUnitRequest,
+    ROLE_WORKER_START: ModelLabWorkUnitRequest,
     ROLE_REPO_WRITE: ModelRepoWriteRequest,
     ROLE_HANDOFF: ModelPrHandoffRequested,
     ROLE_HELP_REQUESTED: ModelLaneWorkHelpMessage,
@@ -301,6 +303,13 @@ class LaneWorkOrchestrator:
         or unknown one refuses the start and no workflow begins (plan 3.5, spike 2 finding 4)."""
         chain = tuple(tier.name for tier in self._overlay.help_tiers)
         if event.worker_tier is not None and event.worker_tier in chain:
+            cap = self._overlay.worker_start.max_live_workers
+            live = len(self.live_workflows())
+            if live >= cap:
+                return (
+                    f"lane_cap_reached: {live} live workflows, the lane cap is {cap}; "
+                    "no worker is started"
+                )
             return None
         return (
             f"worker_tier_not_in_chain: worker_tier {event.worker_tier!r} is not one of "
@@ -666,6 +675,9 @@ class LaneWorkOrchestrator:
                 f"host={host} lane={state.worker_lane or self._overlay.requesting_lane}"
                 f" command={' '.join(argv)}"
             )
+        elif name == "start_worker":
+            role = ROLE_WORKER_START
+            model = self._worker_unit(record, intent)
         elif name == "post_lab_comment":
             role = ROLE_REPO_WRITE
             model = ModelRepoWriteRequest(
@@ -718,6 +730,45 @@ class LaneWorkOrchestrator:
                 payload=model.model_dump(mode="json"),
             ),
             extra,
+        )
+
+    def _worker_unit(
+        self, record: ModelLaneWorkTransitionRecord, intent: ModelLaneWorkIntent
+    ) -> ModelLabWorkUnitRequest:
+        """The start_worker step as one lab work unit that starts the lab worker.
+
+        The unit id is the action id, so a replayed fold names the same unit; the lane name is
+        derived from the workflow id, so a second launch for one workflow names the same lane and
+        the remote-lane start node's CLAIM guard refuses it.
+        """
+        state = record.state
+        change = state.change
+        settings = self._overlay.worker_start
+        lane = "lw-" + "".join(
+            ch if ch.isalnum() or ch in "._-" else "-" for ch in state.workflow_id
+        )
+        tiers = {tier.name: tier.model for tier in self._overlay.help_tiers}
+        fill = {
+            "lane": lane,
+            "workflow_id": state.workflow_id,
+            "repo": f"{change.owner}/{change.repo}",
+            "pr_number": str(change.pr_number),
+            "ticket": change.ticket or "none",
+            "change_ref": f"{change.repo}#{change.pr_number}",
+            "worker_tier": state.worker_tier or "",
+            "model": tiers.get(state.worker_tier or "", ""),
+        }
+        argv = [word.format_map(fill) for word in settings.argv]
+        return ModelLabWorkUnitRequest(
+            work_unit_id=intent.action_id,
+            target_host=settings.target_host,
+            repo=settings.repo,
+            commit_sha=settings.commit_sha,
+            argv=argv,
+            kind="other",
+            timeout_seconds=settings.timeout_seconds,
+            lane=lane,
+            need_tools=list(settings.need_tools),
         )
 
     def _lab_line(self, record: ModelLaneWorkTransitionRecord) -> str:

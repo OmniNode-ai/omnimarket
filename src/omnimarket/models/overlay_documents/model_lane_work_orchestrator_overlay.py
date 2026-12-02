@@ -43,6 +43,31 @@ class ModelLaneWorkReducerSettings(BaseModel):
     )
 
 
+class ModelLaneWorkerStartSettings(BaseModel):
+    """How the start_worker step becomes a real lab worker.
+
+    The orchestrator sends one lab work unit (the lab-run command topic the pool hosts serve)
+    whose argv is ``argv`` with the placeholders ``{lane}``, ``{workflow_id}``, ``{repo}``,
+    ``{pr_number}``, ``{ticket}``, ``{change_ref}``, ``{worker_tier}`` and ``{model}`` filled in.
+    ``max_live_workers`` is the lane cap: a start that would put more live workflows than that
+    on the bus is refused before any workflow begins.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    target_host: str = Field(
+        ..., min_length=1, description="Pool host that runs the launcher."
+    )
+    repo: str = Field(
+        ..., min_length=3, description="owner/name of the launcher's repository."
+    )
+    commit_sha: str = Field(..., pattern=r"^[0-9a-f]{40}$")
+    argv: tuple[str, ...] = Field(..., min_length=1)
+    need_tools: tuple[str, ...] = ()
+    timeout_seconds: int = Field(default=600, ge=1, le=7200)
+    max_live_workers: int = Field(default=4, ge=1)
+
+
 class ModelLaneWorkOrchestratorOverlay(BaseModel):
     """Proof commands by repository, the requesting host and lane, the proof host, the
     reducer's bounds and the help chain."""
@@ -59,6 +84,10 @@ class ModelLaneWorkOrchestratorOverlay(BaseModel):
     decision_owner: str = Field(default="orchestrator session", min_length=1)
     proof_commands: dict[str, tuple[str, ...]] = Field(
         ..., description="Repository name (or default) to the proof argv."
+    )
+    worker_start: ModelLaneWorkerStartSettings = Field(
+        ...,
+        description="How the start_worker step launches a lab worker, and the lane cap.",
     )
     reducer: ModelLaneWorkReducerSettings = Field(
         default_factory=ModelLaneWorkReducerSettings
@@ -95,5 +124,6 @@ def load_orchestrator_overlay(
 __all__: list[str] = [
     "ModelLaneWorkOrchestratorOverlay",
     "ModelLaneWorkReducerSettings",
+    "ModelLaneWorkerStartSettings",
     "load_orchestrator_overlay",
 ]
