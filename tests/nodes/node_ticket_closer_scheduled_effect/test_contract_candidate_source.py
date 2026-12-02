@@ -89,8 +89,8 @@ def test_golden_a_merged_eligible_ticket_is_a_candidate_with_its_merge_as_the_ch
 ):
     found = source().candidates(NOW, 10)
     assert found is not None
-    assert [c.ticket_id for c in found] == ["OMN-1", "OMN-2", "OMN-3"]
-    first = found[0]
+    assert [c.ticket_id for c in found] == ["OMN-3", "OMN-2", "OMN-1"]
+    first = found[2]
     assert first.criteria == ("AC1", "AC2")
     assert first.all_prs_merged is True
     assert first.runtime_proof is not None
@@ -124,7 +124,7 @@ def test_control_each_exclusion_drops_the_ticket() -> None:
     for name, candidates_source in cases.items():
         found = candidates_source.candidates(NOW, 10)
         assert found is not None, name
-        assert [c.ticket_id for c in found] == ["OMN-2", "OMN-3"], name
+        assert [c.ticket_id for c in found] == ["OMN-3", "OMN-2"], name
 
 
 def test_error_no_contracts_is_unread_never_an_empty_success() -> None:
@@ -138,7 +138,7 @@ def test_error_unreadable_open_pull_requests_is_unread() -> None:
 def test_the_limit_bounds_the_candidates() -> None:
     found = source().candidates(NOW, 2)
     assert found is not None
-    assert [c.ticket_id for c in found] == ["OMN-1", "OMN-2"]
+    assert [c.ticket_id for c in found] == ["OMN-3", "OMN-2"]
 
 
 def test_the_scan_rotates_so_the_same_tickets_are_not_re_read_every_run() -> None:
@@ -149,9 +149,31 @@ def test_the_scan_rotates_so_the_same_tickets_are_not_re_read_every_run() -> Non
     assert first is not None
     assert second is not None
     assert third is not None
-    assert [c.ticket_id for c in first] == ["OMN-1", "OMN-2"]
-    assert [c.ticket_id for c in second] == ["OMN-3"]
-    assert [c.ticket_id for c in third] == ["OMN-1", "OMN-2"]
+    assert [c.ticket_id for c in first] == ["OMN-3", "OMN-2"]
+    assert [c.ticket_id for c in second] == ["OMN-1"]
+    assert [c.ticket_id for c in third] == ["OMN-3", "OMN-2"]
+
+
+def test_a_fresh_source_scans_the_newest_contracts_first_as_recorded_on_dev() -> None:
+    # Recorded on dev 2026-12-02: 3994 contract ids, OMN-26656 at index 3917 and
+    # OMN-26704 at index 3944 of the ascending list, scan_limit 100, a runtime that
+    # restarted at 09:15Z so its cursor was back at the start; three runs examined
+    # 0 because the first windows held only long-Done tickets.
+    old = [f"OMN-{n}" for n in range(1, 3918)]
+    tail = ["OMN-26656", *[f"OMN-{26660 + n}" for n in range(26)], "OMN-26704"]
+    tail += [f"OMN-{26705 + n}" for n in range(49)]
+    ids = frozenset(old + tail)
+    assert len(ids) == 3994
+    wanted = ("OMN-26656", "OMN-26704")
+    fresh = source(
+        ids=ids,
+        merged=wanted,
+        tickets=dict.fromkeys(wanted, ("In Review", BODY)),
+        scan_limit=100,
+    )
+    found = fresh.candidates(NOW, 20)
+    assert found is not None
+    assert {c.ticket_id for c in found} == set(wanted)
 
 
 def test_a_non_positive_scan_limit_is_refused() -> None:
