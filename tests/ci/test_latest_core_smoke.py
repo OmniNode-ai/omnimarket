@@ -11,6 +11,7 @@ temp directory, so no network and no real core install is involved.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import textwrap
@@ -67,6 +68,19 @@ def test_synthetic_removal_makes_the_import_step_fail(tmp_path: Path) -> None:
     assert result.returncode == 1, result.stdout + result.stderr
     assert "LATEST-CORE-SMOKE FAIL" in result.stdout
     assert f"module={PACKAGE}.cli" in result.stdout
+
+
+def test_failure_names_the_importing_file_and_line(tmp_path: Path) -> None:
+    """A downstream break names the file and line that holds the import, so the refusal points at the fix."""
+    core = _fake_core(tmp_path / "core", symbols=("some_other_helper",))
+    result = _run_smoke(core)
+    assert result.returncode == 1, result.stdout + result.stderr
+    fail = next(
+        line
+        for line in result.stdout.splitlines()
+        if line.startswith("LATEST-CORE-SMOKE FAIL")
+    )
+    assert re.search(r" at=\S*node_run_node_user/cli\.py:5 ", fail), fail
 
 
 def test_synthetic_removal_control_passes_when_symbol_is_present(
@@ -139,3 +153,87 @@ def test_reusable_workflow_is_callable_from_a_core_pr() -> None:
     text = (WORKFLOWS / "latest-core-smoke-reusable.yml").read_text()
     assert "workflow_call" in text
     assert "tests/ci/latest_core_smoke.py" in text
+
+
+# --- the smoke tests the core the change pins (OMN-19998) -------------------
+
+PIN = Path(__file__).resolve().parent / "latest_core_pin.py"
+
+
+def _run_pin(pyproject: Path) -> str:
+    result = subprocess.run(
+        [sys.executable, str(PIN), str(pyproject)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result.stdout.strip()
+
+
+def test_pin_reader_returns_the_dev_merge_tag_spec(tmp_path: Path) -> None:
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text(
+        '[tool.uv.sources]\nomnibase-core = { git = "https://github.com/OmniNode-ai/omnibase_core.git", tag = "dev-20261120075721-2a9efbda3548" }\n'
+    )
+    assert _run_pin(pyproject) == (
+        "omnibase-core @ git+https://github.com/OmniNode-ai/omnibase_core.git@dev-20261120075721-2a9efbda3548"
+    )
+
+
+def test_pin_reader_is_empty_without_a_git_source(tmp_path: Path) -> None:
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text('[tool.uv.sources]\nother = { git = "https://x/y.git" }\n')
+    assert _run_pin(pyproject) == ""
+
+
+def test_pin_reader_matches_this_repos_pin() -> None:
+    spec = _run_pin(REPO / "pyproject.toml")
+    assert spec.startswith("omnibase-core @ git+https://github.com/OmniNode-ai/")
+    assert "@dev-" in spec
+
+
+def test_ci_smoke_installs_the_pinned_spec_not_the_newest_release() -> None:
+    ci = (WORKFLOWS / "ci.yml").read_text()
+    job = ci[ci.index("  latest-core-smoke:") :]
+    job = job[: job.index("Import every node entry point")]
+    assert "tests/ci/latest_core_pin.py" in job
+    assert '"${CORE_SPEC:-omnibase-core}"' in job
+    assert "--no-deps omnibase-core\n" not in job
+
+
+def test_pinned_core_missing_a_module_fails_the_smoke(tmp_path: Path) -> None:
+    """Known bad: a pinned core without the module a node imports (lane_work) fails; with it, passes."""
+    fixture = tmp_path / "fixtures" / "node_lane_work_user"
+    fixture.mkdir(parents=True)
+    (fixture / "__init__.py").write_text("")
+    (fixture / "models.py").write_text(
+        "from omnibase_core.models.lane_work import ModelLaneWork\n"
+    )
+    core = tmp_path / "core"
+    models = core / "omnibase_core" / "models"
+    models.mkdir(parents=True)
+    (core / "omnibase_core" / "__init__.py").write_text("")
+    (models / "__init__.py").write_text("")
+
+    def run() -> subprocess.CompletedProcess[str]:
+        env = {
+            "PATH": os.environ.get("PATH", ""),
+            "PYTHONPATH": os.pathsep.join([str(core), str(fixture.parent)]),
+        }
+        return subprocess.run(
+            [sys.executable, str(SMOKE), "--module", "node_lane_work_user"],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+            timeout=60,
+        )
+
+    bad = run()
+    assert bad.returncode == 1, bad.stdout + bad.stderr
+    assert "symbol=omnibase_core.models.lane_work" in bad.stdout
+    (models / "lane_work.py").write_text("class ModelLaneWork: ...\n")
+    good = run()
+    assert good.returncode == 0, good.stdout + good.stderr

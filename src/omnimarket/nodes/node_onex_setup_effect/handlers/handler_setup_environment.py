@@ -10,6 +10,7 @@ model-PR implementation with its legacy state writer explicitly disabled.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import stat
 from pathlib import Path
@@ -19,7 +20,7 @@ from omnibase_core.cli.cli_user_config import read_user_config, user_config_path
 from pydantic import SecretStr
 
 from omnimarket.handlers import handler_model_keys as model_keys
-from omnimarket.handlers import setup_model_connections
+from omnimarket.handlers import model_catalog, setup_model_connections
 from omnimarket.handlers.delegation_first_choice import read_first_choice
 from omnimarket.handlers.handler_endpoint_connections import (
     HandlerModelConnections,
@@ -81,6 +82,47 @@ def _read(path: Path) -> str | None:
     if len(raw) > 1024 * 1024:
         raise ValueError("Expected a bounded regular setup file")
     return raw.decode()
+
+
+def _owned_runtime_config(plan: ModelSetupPlan) -> str | None:
+    """Read only a setup-owned runtime config beneath real workspace directories."""
+    workspace = plan.workspace
+    relative = original.RUNTIME_CONFIG_RELPATH
+    path = workspace / relative
+    for parent in reversed(relative.parents):
+        directory = workspace / parent
+        if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+            raise SetupStepRefusedError(
+                f"Setup needs a directory at {directory}. Review that path or choose another workspace."
+            )
+    try:
+        content = _read(path)
+    except (OSError, ValueError):
+        raise SetupStepRefusedError(
+            f"Setup cannot read {path} as a regular runtime config. Review the existing path."
+        ) from None
+    if content is not None:
+        lines = content.splitlines()
+        if not lines or lines[0] not in (
+            original.SETUP_MARKER,
+            original.INSTALL_SH_MARKER,
+        ):
+            raise SetupStepRefusedError(
+                f"The runtime config at {path} belongs to the user. Review it before selecting a setup-managed configuration."
+            )
+        if not original.runtime_config_is_complete(content):
+            raise SetupStepRefusedError(
+                f"The runtime config at {path} is incomplete. Setup kept it; review it "
+                "or move it aside, then run setup again."
+            )
+        mode = "docker" if "docker" in plan.components else "local"
+        if original.runtime_config_install_path(
+            content
+        ) != mode and not original.runtime_config_can_switch(content):
+            raise SetupStepRefusedError(
+                f"Setup preserved the existing runtime config at {path}. Review or move it aside before changing the install path."
+            )
+    return content
 
 
 class HandlerSetupEnvironment:
@@ -149,22 +191,17 @@ class HandlerSetupEnvironment:
             return self._result(True, evidence={"path": str(path)})
         if self.name == "runtime_config":
             path = plan.workspace / original.RUNTIME_CONFIG_RELPATH
-            content = _read(path)
+            try:
+                content = _owned_runtime_config(plan)
+            except SetupStepRefusedError as refused:
+                return ModelSetupObservation(
+                    step=self.name, status="action_required", fix=str(refused)
+                )
             if content is None:
                 return self._result(False)
-            lines = content.splitlines()
-            if not lines or lines[0] not in (
-                original.SETUP_MARKER,
-                original.INSTALL_SH_MARKER,
-            ):
-                return ModelSetupObservation(
-                    step=self.name,
-                    status="action_required",
-                    fix="The runtime config belongs to the user. Review it before selecting a setup-managed configuration.",
-                )
             mode = "docker" if "docker" in plan.components else "local"
             return self._result(
-                original.recorded_install_path(path) == mode,
+                original.runtime_config_install_path(content) == mode,
                 evidence={"path": str(path), "install_path": mode},
             )
         if self.name == "identity":
@@ -314,24 +351,13 @@ class HandlerSetupEnvironment:
                     "the workspace. The file was preserved."
                 )
             owned = _read(plan.workspace / ".onex-setup-workspace")
-            legacy = _read(plan.workspace / ".omninode-dev-setup")
             if owned is not None and owned != "onex setup\n":
                 raise SetupStepRefusedError(
                     f"{plan.workspace} is marked by another tool, so setup will not "
                     "use it as an ONEX workspace. Start onex in your workspace "
                     "folder or an empty one, then save again."
                 )
-            if (
-                plan.workspace.exists()
-                and any(plan.workspace.iterdir())
-                and owned != "onex setup\n"
-                and legacy != "This workspace was created by omninode-dev-setup.\n"
-            ):
-                raise SetupStepRefusedError(
-                    f"{plan.workspace} already holds other files, so setup will not "
-                    "make it an ONEX workspace. Start onex in your workspace folder "
-                    "or an empty one, then save again."
-                )
+            _owned_runtime_config(plan)
             original.ensure_workspace(plan.workspace)
             original.write_if_changed(
                 plan.workspace / ".onex-setup-workspace", "onex setup\n"
@@ -339,6 +365,7 @@ class HandlerSetupEnvironment:
         elif self.name == "user_config":
             original.ensure_user_config(self._home)
         elif self.name == "runtime_config":
+            _owned_runtime_config(plan)
             original.ensure_runtime_config(
                 plan.workspace,
                 "docker" if "docker" in plan.components else "local",
@@ -346,6 +373,11 @@ class HandlerSetupEnvironment:
         elif self.name == "identity":
             mint_local_tenant_identity(db_path=LocalByokCredentialStore().db_path)
         else:
+            # The one place setup reads the model price list, so a session never
+            # does: delegation calls price from the copy kept here. A failed read
+            # leaves the earlier copy, or the list shipped in the install.
+            with contextlib.suppress(Exception):
+                model_catalog.refresh_models_dev(self._home)
             for desired in plan.providers:
                 try:
                     self._apply_provider(plan, desired)

@@ -10,6 +10,7 @@ no freshness, so a caller can never read a failed read as "no rows".
 from __future__ import annotations
 
 import contextlib
+import logging
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -45,6 +46,7 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_latest_
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_query_reader import (
     PostgresWorkLedgerQueryReader,
+    ProtocolWorkLedgerAppendedRowReader,
     ProtocolWorkLedgerFilteredRowReader,
     ProtocolWorkLedgerLatestReader,
     ProtocolWorkLedgerOldestRowReader,
@@ -52,6 +54,10 @@ from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_query_r
     ProtocolWorkLedgerStateReader,
     WorkLedgerReadError,
     load_work_ledger_query_source,
+)
+from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_read_cache import (
+    HeldRead,
+    ReadCache,
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_rows_bound import (
     bounded_since,
@@ -95,6 +101,8 @@ class _WindowRead(NamedTuple):
     parity: ModelWorkLedgerParity
 
 
+_LOG = logging.getLogger(__name__)
+
 # A daily receipt for day D is appended after D ends, so its rows are read
 # past the window's end by this much.
 _RECEIPT_LAG = timedelta(days=2)
@@ -118,10 +126,16 @@ class HandlerWorkLedgerQuery:
         self._rows_window = load_rows_window(self._contract_path)
         self._rows_limit = load_rows_limit(self._contract_path)
         self._latest_page_size = load_latest_default_page_size(self._contract_path)
+        cache_settings = load_rows_window_cache_settings(self._contract_path)
         self._held_windows = (
             rows_window_cache
             if rows_window_cache is not None
-            else RowsWindowCache(load_rows_window_cache_settings(self._contract_path))
+            else RowsWindowCache(cache_settings)
+        )
+        self._held_reads = (
+            ReadCache(rows_window_cache.settings, rows_window_cache.clock)
+            if rows_window_cache is not None
+            else ReadCache(cache_settings)
         )
         self._now = now if now is not None else lambda: datetime.now(UTC)
         self._reader = (
@@ -138,7 +152,33 @@ class HandlerWorkLedgerQuery:
         """Answer the request, or refuse it when its answer would not fit the bound."""
         if not isinstance(request, ModelWorkLedgerQueryRequest):
             raise TypeError("work ledger query handler requires its contract payload")
+        if request.deadline is not None and self._now() >= request.deadline:
+            return self._expired(request)
         return bound_answer(request, self._answer_request(request), self._answer_bound)
+
+    def _expired(
+        self, request: ModelWorkLedgerQueryRequest
+    ) -> ModelWorkLedgerQueryResult:
+        """The caller's deadline passed before the request was read: no store is touched (OMN-26609).
+
+        A typed error answer, never an empty one, so a late reader that still holds the correlation
+        id cannot mistake it for "no rows". It is cheap: the work a stale request costs is the
+        answer's publish only.
+        """
+        now = self._now()
+        assert request.deadline is not None
+        late = int((now - request.deadline).total_seconds())
+        return ModelWorkLedgerQueryResult(
+            correlation_id=request.correlation_id,
+            query=request.query,
+            window_since=request.since,
+            window_until=now,
+            status="error",
+            error=(
+                f"deadline_expired: the caller's deadline {request.deadline.isoformat()} "
+                f"passed {late}s before the request was read; it was not worked"
+            ),
+        )
 
     def _answer_request(
         self, request: ModelWorkLedgerQueryRequest
@@ -308,9 +348,62 @@ class HandlerWorkLedgerQuery:
         until: datetime,
         effective_since: datetime | None,
     ) -> _WindowRead:
-        """One read of the window from the store: rows, freshness and the window's parity."""
-        records = self._read_rows(request, until, effective_since)
+        """One read of the window: rows, freshness and the window's parity.
+
+        The store's watermark is read first, every query. While it is unchanged, the parsed window
+        is the one held from an earlier read, cut to the asked bounds (OMN-26152); a changed
+        watermark reads and parses again. The parity receipts are read every time.
+        """
         newest_ts, newest_projected = self._reader.freshness(until=until)
+        key = self._read_key(request)
+        held = self._held_reads.get(key)
+        records: tuple[ModelWorkLedgerRowRecord, ...] | None = None
+        if held is not None and held.covers(
+            effective_since, until, newest_ts, newest_projected
+        ):
+            parsed, rows_read = held.cut(effective_since)
+            oldest_held = held.oldest_ts
+            path = "held"
+        else:
+            extended = (
+                self._extend_held(request, held, until, newest_ts, newest_projected)
+                if held is not None
+                and until >= held.until
+                and held.since_covers(effective_since)
+                else None
+            )
+            if extended is not None:
+                self._held_reads.put(key, extended)
+                parsed, rows_read = extended.cut(effective_since)
+                oldest_held = extended.oldest_ts
+                path = "extended"
+            else:
+                path = "rebuilt"
+                records = self._read_rows(request, until, effective_since)
+                parsed = replay.parse_rows(records)
+                if request.principal is not None:
+                    parsed = [
+                        r for r in parsed if r.token("principal") == request.principal
+                    ]
+                rows_read = len(records)
+                oldest_held = min((r.row_ts for r in records), default=None)
+                fresh = HeldRead.build(
+                    since=effective_since,
+                    until=until,
+                    parsed=parsed,
+                    record_ts=[r.row_ts for r in records],
+                    newest_row_ts=newest_ts,
+                    newest_projected_at=newest_projected,
+                    records=records,
+                )
+                if fresh is not None and records:
+                    self._held_reads.put(key, fresh)
+        _LOG.info(
+            "work ledger window read path=%s rows=%d query=%s",
+            path,
+            rows_read,
+            request.query.value,
+        )
         first = effective_since
         if first is None:
             oldest = self._reader
@@ -318,7 +411,7 @@ class HandlerWorkLedgerQuery:
                 oldest.oldest_row_ts(until=until)
                 if isinstance(oldest, ProtocolWorkLedgerOldestRowReader)
                 and self._narrowed_without_start(request)
-                else min((r.row_ts for r in records), default=until)
+                else (oldest_held if oldest_held is not None else until)
             )
         first = first or until
         days = replay.utc_days(first, until)
@@ -333,10 +426,71 @@ class HandlerWorkLedgerQuery:
             parity = ModelWorkLedgerParity(
                 status=EnumWorkLedgerParityStatus.UNMEASURED, days=parity.days
             )
-        parsed = replay.parse_rows(records)
+        return _WindowRead(parsed, rows_read, newest_ts, newest_projected, parity)
+
+    def _extend_held(
+        self,
+        request: ModelWorkLedgerQueryRequest,
+        held: HeldRead,
+        until: datetime,
+        newest_ts: datetime | None,
+        newest_projected: datetime | None,
+    ) -> HeldRead | None:
+        """The held read plus the rows projected since it was built, or None for a full read.
+
+        About 30 lanes append continuously, so the watermark moves between nearly every two
+        queries; reading and parsing the whole window each time held the runtime's GIL (OMN-26152).
+        """
+        reader = self._reader
+        if held.newest_projected_at is None or not isinstance(
+            reader, ProtocolWorkLedgerAppendedRowReader
+        ):
+            return None
+        kinds, contains, term = self._narrowing(request, held.since)
+        records = reader.read_rows_projected_since(
+            after=held.newest_projected_at,
+            since=held.since,
+            until=until,
+            kinds=kinds,
+            contains=contains,
+            term=term,
+        )
+        parsed = replay.parse_rows(
+            r for r in records if r.row_id not in held.record_ids
+        )
         if request.principal is not None:
             parsed = [r for r in parsed if r.token("principal") == request.principal]
-        return _WindowRead(parsed, len(records), newest_ts, newest_projected, parity)
+        return held.extend(
+            until=until,
+            records=records,
+            parsed=parsed,
+            newest_row_ts=newest_ts,
+            newest_projected_at=newest_projected,
+        )
+
+    def _read_key(self, request: ModelWorkLedgerQueryRequest) -> tuple[object, ...]:
+        """What makes two whole-window reads one held read: everything that decides which rows the
+        store returns or which of them are kept, and not the window's bounds, which a hold is cut to.
+        Whether a start was asked is part of the key (a start changes what the store narrows), but
+        its value is not: a poller whose since moves with the clock must still find its hold.
+        The term is part of the key only when the store narrows by it, which is a read with no start
+        at all (``_narrowing``): a caller that sends a new term on every call, with a start, reads
+        the same rows each time and must find its hold (OMN-26152)."""
+        narrowed = request.query in {
+            EnumWorkLedgerQueryKind.ROWS,
+            EnumWorkLedgerQueryKind.RULINGS,
+        }
+        bounded = bounded_since(request, datetime.min, timedelta(0)) is not None
+        started = request.since is not None or bounded
+        return (
+            request.query if narrowed else None,
+            request.since is not None,
+            bounded,
+            request.lane if narrowed else None,
+            tuple(request.kinds) if narrowed else (),
+            request.term if narrowed and not started else None,
+            request.principal,
+        )
 
     def _read_rows(
         self,
@@ -355,24 +509,37 @@ class HandlerWorkLedgerQuery:
         answer is the same.
         """
         reader = self._reader
-        no_start = self._narrowed_without_start(request)
-        if (
-            (since is not None or no_start)
-            and request.query
-            in {EnumWorkLedgerQueryKind.ROWS, EnumWorkLedgerQueryKind.RULINGS}
-            and isinstance(reader, ProtocolWorkLedgerFilteredRowReader)
+        kinds, contains, term = self._narrowing(request, since)
+        if (kinds or contains or term) and isinstance(
+            reader, ProtocolWorkLedgerFilteredRowReader
         ):
+            return reader.read_rows_matching(
+                since=since,
+                until=until,
+                kinds=kinds,
+                contains=contains,
+                **({"term": term} if term else {}),
+            )
+        return reader.read_rows(since=since, until=until)
+
+    def _narrowing(
+        self, request: ModelWorkLedgerQueryRequest, since: datetime | None
+    ) -> tuple[tuple[str, ...], str | None, str | None]:
+        """What the store narrows a window read by: row types, lane text and term, or nothing."""
+        no_start = self._narrowed_without_start(request)
+        if (since is not None or no_start) and request.query in {
+            EnumWorkLedgerQueryKind.ROWS,
+            EnumWorkLedgerQueryKind.RULINGS,
+        }:
             kinds = self._narrow_kinds(request)
             term = request.term if no_start and request.term else None
             if kinds or request.lane or term:
-                return reader.read_rows_matching(
-                    since=since,
-                    until=until,
-                    kinds=tuple(k.upper() for k in kinds),
-                    contains=request.lane or None,
-                    **({"term": term} if term else {}),
+                return (
+                    tuple(k.upper() for k in kinds),
+                    request.lane or None,
+                    term,
                 )
-        return reader.read_rows(since=since, until=until)
+        return (), None, None
 
     @staticmethod
     def _narrow_kinds(request: ModelWorkLedgerQueryRequest) -> tuple[str, ...]:
