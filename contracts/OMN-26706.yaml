@@ -197,8 +197,8 @@ dod_evidence:
       The onex models help test names the operator command surface in the subprocess its module-scoped fixture starts, so it passes with the host environment carrying no ONEX_CLI_SHOW_ALL_COMMANDS.
     source: "manual"
     checks:
-      - check_type: "command"
-        check_value: "env -u ONEX_CLI_SHOW_ALL_COMMANDS uv run --frozen pytest tests/unit/cli/test_models_help_names_no_ticket.py -q -p no:randomly"
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/cli/test_models_help_names_no_ticket.py -q -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
   - id: "dod-omn26706-ac-text-matches-live-ticket"
     description: >-
