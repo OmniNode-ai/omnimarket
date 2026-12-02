@@ -576,6 +576,9 @@ class HandlerOnexSignIn:
         body = self._body(response)
         access = str(body.get("access_token") or "")
         refresh = str(body.get("refresh_token") or "")
+        if not refresh and previous is not None:
+            # A refresh can leave the existing refresh token in force.
+            refresh = previous.refresh_token.get_secret_value()
         if not access or not refresh:
             raise _fail(
                 "the sign-in server returned no access or refresh token; "

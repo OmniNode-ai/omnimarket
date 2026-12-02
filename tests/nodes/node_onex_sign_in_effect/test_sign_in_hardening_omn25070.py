@@ -423,12 +423,13 @@ def test_h13_control_a_proxy_page_at_sign_in_stores_nothing(
 
 
 @pytest.mark.parametrize("id_token", [True, False])
-def test_h14_a_refresh_with_no_new_refresh_token_is_refused(
+def test_h14_a_refresh_with_no_new_refresh_token_keeps_the_old_one(
     home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch, id_token: bool
 ) -> None:
     realm.expires_in = 1
     base._signed_in(monkeypatch, realm, home)
-    assert base._store(home).load("dev") is not None
+    first = base._store(home).load("dev")
+    assert first is not None
     real = type(realm)._tokens
 
     def tokens(*, nonce: str | None) -> dict[str, object]:
@@ -440,12 +441,11 @@ def test_h14_a_refresh_with_no_new_refresh_token_is_refused(
 
     vars(realm)["_tokens"] = tokens
     time.sleep(1.2)
-    with pytest.raises(
-        click.ClickException, match="returned no access or refresh token"
-    ):
-        cli_sign_in.signed_in_session()
+    _, refreshed = cli_sign_in.signed_in_session()
     assert realm.calls["refresh_token"] == 1
-    assert base._store(home).load("dev") is None
+    assert refreshed.refresh_token == first.refresh_token
+    assert refreshed.access_token != first.access_token
+    assert base._store(home).load("dev") == refreshed
 
 
 _GOOD_DEV = (
