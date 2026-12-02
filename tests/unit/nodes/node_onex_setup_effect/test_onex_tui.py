@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -96,6 +97,17 @@ def _tick(app: OnexTui, *model_ids: str) -> None:
     )
 
 
+#: Ceiling for a listing that is still running after the fixed pause.
+_FIND_DEADLINE_SECONDS = 60.0
+
+
+def _find_running(app: OnexTui) -> bool:
+    """True while the model-list worker ("find" group) has not finished."""
+    return any(
+        worker.group == "find" and not worker.is_finished for worker in app.workers
+    )
+
+
 async def _wait_for_models[T](pilot: Pilot[T]) -> None:
     """The list loads on its own once the key or URL stops changing."""
     from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
@@ -103,6 +115,12 @@ async def _wait_for_models[T](pilot: Pilot[T]) -> None:
     )
 
     await pilot.pause(tui_design().auto_find_seconds + 0.4)
+    await pilot.pause()
+    # The fixed pause starts the listing; it does not finish it. On a loaded
+    # runner the worker thread ends later, so wait on the worker itself.
+    deadline = time.monotonic() + _FIND_DEADLINE_SECONDS
+    while _find_running(pilot.app) and time.monotonic() < deadline:
+        await pilot.pause(0.05)
     await pilot.pause()
 
 
@@ -659,6 +677,46 @@ async def test_config_takes_several_providers_and_keeps_keys_out_of_argv_and_log
         assert runner.stdins[runner.calls.index(adds[0])] == "sk-or-secret-value\n"
         assert all("sk-or-secret-value" not in " ".join(call) for call in runner.calls)
         assert "sk-or-secret-value" not in _log_text(app)
+
+
+async def test_wait_for_models_waits_for_a_listing_slower_than_the_fixed_pause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """W1: the helper waits on the listing worker, not a fixed 1.2 s.
+
+    On a loaded CI runner the worker ended after the fixed pause, so a test went
+    on with an empty table (``KeyError: 'llama3.2'``, ``Tick at least one model
+    first``) while passing alone.
+    """
+    from omnimarket.handlers.routing.byok_model_listing import (
+        ModelByokListedModel,
+        ModelByokModelListing,
+    )
+
+    monkeypatch.chdir(tmp_path)
+
+    def slow_list_models(provider: str, key: str) -> ModelByokModelListing:
+        time.sleep(2.5)  # longer than the helper's old fixed pause of 0.8 + 0.4 s
+        return ModelByokModelListing(
+            provider=provider,
+            outcome="listed",
+            models=(ModelByokListedModel(id="vendor/slow-model", name="Slow"),),
+            message=None,
+        )
+
+    app = OnexTui(
+        root=_root,
+        runner=_Runner([]),
+        load_status=_status,
+        list_models=slow_list_models,
+    )
+    async with app.run_test(size=(140, 50)) as pilot:
+        await _open_config(pilot, app)
+        app.screen.query_one("#provider").value = "openrouter"
+        await pilot.pause()
+        app.screen.query_one("#key").value = "sk-or-secret-value"
+        await _wait_for_models(pilot)
+        assert [e.model_id for e in _found(app).entries] == ["vendor/slow-model"]
 
 
 async def test_a_long_list_is_searchable_and_ticks_survive_searching() -> None:
