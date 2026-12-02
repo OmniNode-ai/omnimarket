@@ -518,6 +518,13 @@ async def test_saving_config_keeps_config_open_and_shows_the_outcome() -> None:
         app.screen.query_one("#provider").value = "local"
         await _wait_for_models(pilot)
         table = app.screen.query_one("#found")
+        # A loaded runner can outlast the fixed pause: ticking an empty list
+        # saves nothing, so wait until the discovered row has arrived.
+        for _ in range(50):
+            if table.entries:
+                break
+            await pilot.pause(0.2)
+        assert table.entries
         table.set_ticked([entry_key(e) for e in table.entries])
         await pilot.press("ctrl+s")
         await _settle(pilot)
