@@ -74,8 +74,13 @@ def _cache(path: Path, buckets: tuple[str, ...] = ("archive-v0",)) -> dict[str, 
 class _PerEntryArchive(FakeUvArchive):
     """Fails the remove of the named entries with a real errno and path; the others succeed."""
 
-    def __init__(self, entries: object, *, deny: dict[str, int]) -> None:
-        super().__init__(entries)  # type: ignore[arg-type]
+    def __init__(
+        self,
+        entries: list[ModelUvArchiveEntry] | dict[str, list[ModelUvArchiveEntry]],
+        *,
+        deny: dict[str, int],
+    ) -> None:
+        super().__init__(entries)
         self.deny = deny
 
     def remove(self, bucket_dir: str, name: str) -> None:
