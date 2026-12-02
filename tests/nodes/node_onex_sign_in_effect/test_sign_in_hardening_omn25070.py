@@ -11,15 +11,23 @@ Failure modes, each found by the reviews of 2026-12-01:
   H8  the folder that holds the tokens can be listed by other users.
   H9  a code whose times cannot be used ends in a traceback.
   H10 text from the sign-in server drives the terminal, or opens a non-web address.
+
+And the four listed as open defects on #7229, 2026-12-02:
+  H11 a credentials file others can read is signed out locally, never at the server.
+  H12 a broken environments file prints a raw parser or validation dump.
+  H13 a proxy page in place of the realm's keys signs the person out.
+  H14 a refresh that sends no new refresh token signs the person out.
 """
 
 from __future__ import annotations
 
 import json
 import stat
+import time
 import urllib.parse
 from pathlib import Path
 
+import click
 import httpx
 import jwt
 import pytest
@@ -98,13 +106,22 @@ def test_h3_an_id_token_without_it_is_refused(
     _refused(home, "did not verify")
 
 
-@pytest.mark.parametrize("page", [[], "x", None, 7, {"keys": 3}, {"keys": [7]}])
+@pytest.mark.parametrize("page", [[], "x", 7, {"keys": 3}, {"keys": [7]}])
 def test_h4_a_page_of_keys_that_is_not_one_is_refused(
     home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch, page: object
 ) -> None:
     vars(realm)["_jwks"] = page
     base._browser(monkeypatch, realm)
     _refused(home, "did not verify")
+
+
+def test_h4_an_empty_page_of_keys_is_not_the_server(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # No body at all is no answer, as a proxy page is (H13): nothing is stored.
+    vars(realm)["_jwks"] = None
+    base._browser(monkeypatch, realm)
+    _refused(home, "did not answer as a sign-in server")
 
 
 @pytest.mark.parametrize(
@@ -307,3 +324,130 @@ def test_h10_a_browser_error_cannot_drive_the_terminal(
     assert "cancelled in the browser" in result.output
     assert "\x1b" not in result.output
     assert "\x07" not in result.output
+
+
+# -- the four open defects listed on #7229 (2026-12-02) ----------------------
+
+_PAGE = "<html><body>Sign in to the Wi-Fi to continue</body></html>"
+
+
+def _tokens_left(home: Path) -> set[str]:
+    path = home / ".onex" / "credentials.json"
+    stored = json.loads(path.read_text()) if path.exists() else {}
+    return {key for key in stored if key.startswith("sign-in-")}
+
+
+@pytest.mark.parametrize(
+    "args", [[], ["--environment", "staging"]], ids=["logout", "switch"]
+)
+def test_h11_a_loose_credentials_file_signs_nothing_out_until_it_is_fixed(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch, args: list[str]
+) -> None:
+    base._signed_in(monkeypatch, realm, home)
+    path = home / ".onex" / "credentials.json"
+    before = _tokens_left(home)
+    path.chmod(0o644)
+    command = cli_sign_in.settings_command if args else cli_sign_in.logout_command
+    result = CliRunner().invoke(command, args)
+    assert result.exit_code != 0, result.output
+    assert "chmod 600" in result.output
+    assert "nothing was signed out" in result.output.lower()
+    assert realm.calls.get("revoke", 0) == 0
+    path.chmod(0o600)
+    assert _tokens_left(home) == before
+    # Control: once fixed, the same command signs out at the server.
+    again = CliRunner().invoke(command, args)
+    assert again.exit_code == 0, again.output
+    assert realm.calls.get("revoke", 0) == 1
+
+
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        ("environments: [\n", "not valid YAML (line 2)"),
+        ("environments:\n  dev: 3\ndefault_environment: dev\n", "dev must be"),
+        (
+            "environments:\n  dev:\n    issuer: 7\ndefault_environment: dev\n",
+            "dev is missing or has a wrong value for: client_id, dashboard, gateway, issuer",
+        ),
+    ],
+)
+def test_h12_a_broken_environments_file_is_named_in_plain_words(
+    home: Path, text: str, said: str
+) -> None:
+    (home / "environments.yaml").write_text(text)
+    result = CliRunner().invoke(cli_sign_in.settings_command, [])
+    assert result.exit_code != 0
+    assert said in result.output, result.output
+    for raw in ("validation error", "pydantic", "<unicode string>", "argument after"):
+        assert raw not in result.output, result.output
+    assert str(home / "environments.yaml") in result.output
+
+
+def _proxy_at(monkeypatch: pytest.MonkeyPatch, realm: FakeRealm, ending: str) -> None:
+    real = realm._handle
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith(ending):
+            return httpx.Response(
+                200, text=_PAGE, headers={"Content-Type": "text/html"}
+            )
+        return real(request)
+
+    monkeypatch.setattr(
+        cli_sign_in,
+        "_http",
+        lambda: httpx.Client(transport=httpx.MockTransport(handle)),
+    )
+
+
+def test_h13_a_proxy_page_for_the_keys_keeps_the_sign_in(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    realm.expires_in = 1
+    base._signed_in(monkeypatch, realm, home)
+    before = _tokens_left(home)
+    time.sleep(1.2)
+    _proxy_at(monkeypatch, realm, "/certs")
+    with pytest.raises(
+        click.ClickException, match="did not answer as a sign-in server"
+    ):
+        cli_sign_in.signed_in_session()
+    assert _tokens_left(home) == before
+
+
+def test_h13_control_a_proxy_page_at_sign_in_stores_nothing(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _proxy_at(monkeypatch, realm, "/certs")
+    base._browser(monkeypatch, realm)
+    _refused(home, "did not answer as a sign-in server")
+
+
+@pytest.mark.parametrize("id_token", [True, False])
+def test_h14_a_refresh_with_no_new_refresh_token_keeps_the_old_one(
+    home: Path, realm: FakeRealm, monkeypatch: pytest.MonkeyPatch, id_token: bool
+) -> None:
+    realm.expires_in = 1
+    base._signed_in(monkeypatch, realm, home)
+    first = base._store(home).load("dev")
+    assert first is not None
+    real = type(realm)._tokens
+
+    def tokens(*, nonce: str | None) -> dict[str, object]:
+        out = dict(real(realm, nonce=nonce))
+        out.pop("refresh_token")
+        if not id_token:
+            out.pop("id_token")
+        return out
+
+    vars(realm)["_tokens"] = tokens
+    time.sleep(1.2)
+    _, session = cli_sign_in.signed_in_session()
+    assert realm.calls["refresh_token"] == 1
+    assert session.refresh_token == first.refresh_token
+    assert session.access_token != first.access_token
+    stored = base._store(home).load("dev")
+    assert stored is not None
+    assert stored.refresh_token == first.refresh_token
+    assert stored.access_token == session.access_token

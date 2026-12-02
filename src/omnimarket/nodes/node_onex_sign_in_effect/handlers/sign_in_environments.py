@@ -49,10 +49,18 @@ def load_sign_in_environments(
         path = Path(override) if override else SHIPPED_ENVIRONMENTS_FILE
     try:
         document = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
+    except OSError as exc:
         raise ModelOnexError(
-            f"cannot read the onex environments file {path}: {exc}",
+            f"cannot read the onex environments file {path} "
+            f"({exc.strerror or type(exc).__name__}).",
             error_code=EnumCoreErrorCode.CONFIGURATION_NOT_FOUND,
+        ) from exc
+    except yaml.YAMLError as exc:
+        mark = getattr(exc, "problem_mark", None)
+        where = f" (line {mark.line + 1})" if mark is not None else ""
+        raise ModelOnexError(
+            f"the onex environments file {path} is not valid YAML{where}.",
+            error_code=EnumCoreErrorCode.CONFIGURATION_PARSE_ERROR,
         ) from exc
     entries = document.get("environments") if isinstance(document, dict) else None
     if not isinstance(entries, dict) or not entries:
@@ -60,16 +68,10 @@ def load_sign_in_environments(
             f"{path} declares no environments.",
             error_code=EnumCoreErrorCode.INVALID_CONFIGURATION,
         )
-    try:
-        environments = {
-            str(name): ModelSignInEnvironment(name=str(name), **entry)
-            for name, entry in entries.items()
-        }
-    except (TypeError, ValidationError) as exc:
-        raise ModelOnexError(
-            f"{path} has an environment entry onex cannot read: {exc}",
-            error_code=EnumCoreErrorCode.INVALID_CONFIGURATION,
-        ) from exc
+    environments = {
+        str(name): _environment(path, str(name), entry)
+        for name, entry in entries.items()
+    }
     default = document.get("default_environment")
     if default not in environments:
         raise ModelOnexError(
@@ -78,3 +80,24 @@ def load_sign_in_environments(
             error_code=EnumCoreErrorCode.INVALID_CONFIGURATION,
         )
     return str(default), environments
+
+
+def _environment(path: Path, name: str, entry: object) -> ModelSignInEnvironment:
+    """One entry, or an error naming the environment and its unusable settings."""
+    if not isinstance(entry, dict):
+        raise ModelOnexError(
+            f"{path}: environment {name} must be a list of settings "
+            "(issuer, client_id, dashboard, gateway).",
+            error_code=EnumCoreErrorCode.INVALID_CONFIGURATION,
+        )
+    try:
+        return ModelSignInEnvironment(**{**entry, "name": name})
+    except ValidationError as exc:
+        fields = sorted(
+            {str(error["loc"][0]) for error in exc.errors() if error["loc"]}
+        )
+        raise ModelOnexError(
+            f"{path}: environment {name} is missing or has a wrong value for: "
+            f"{', '.join(fields)}.",
+            error_code=EnumCoreErrorCode.INVALID_CONFIGURATION,
+        ) from exc

@@ -268,13 +268,16 @@ class HandlerOnexSignIn:
         except ValueError:
             body = None
         if not isinstance(body, dict):
-            raise _fail(
-                f"the sign-in server for {self._environment.name} did not answer "
-                "as a sign-in server; check the network (a Wi-Fi sign-in page or a "
-                "proxy can answer instead).",
-                EnumCoreErrorCode.SERVICE_UNAVAILABLE,
-            )
+            raise self._not_the_server()
         return body
+
+    def _not_the_server(self) -> ModelOnexError:
+        return _fail(
+            f"the sign-in server for {self._environment.name} did not answer "
+            "as a sign-in server; check the network (a Wi-Fi sign-in page or a "
+            "proxy can answer instead).",
+            EnumCoreErrorCode.SERVICE_UNAVAILABLE,
+        )
 
     # -- browser sign-in ---------------------------------------------------
 
@@ -573,6 +576,9 @@ class HandlerOnexSignIn:
         body = self._body(response)
         access = str(body.get("access_token") or "")
         refresh = str(body.get("refresh_token") or "")
+        if not refresh and previous is not None:
+            # A refresh may send no new refresh token (RFC 6749, section 6).
+            refresh = previous.refresh_token.get_secret_value()
         if not access or not refresh:
             raise _fail(
                 "the sign-in server returned no access or refresh token; "
@@ -645,7 +651,11 @@ class HandlerOnexSignIn:
             raise self._unreachable(exc) from exc
         self._refuse_outage(response, any_error=True)
         try:
-            keys = jwt.PyJWKSet.from_dict(response.json())
+            page = response.json()
+        except ValueError as exc:
+            raise self._not_the_server() from exc
+        try:
+            keys = jwt.PyJWKSet.from_dict(page)
             kid = jwt.get_unverified_header(id_token).get("kid")
             key = next(k for k in keys.keys if k.key_id == kid)
             claims: dict[str, object] = jwt.decode(
