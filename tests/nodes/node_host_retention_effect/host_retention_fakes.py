@@ -90,8 +90,8 @@ class FakeUv:
 
 class FakeUvArchive:
     """The uv archive port. ``entries`` is a list (the ``archive-v0`` bucket) or a dict bucket -> list; the port records each scan
-    (bucket folder, depth) and each removed ``bucket/name``, can fail a scan (all, or the buckets named in ``fail_buckets``) or a
-    remove, and really deletes the folder when given a cache ``root``."""
+    (bucket folder, depth) and each removed ``bucket/name`` with its marker suffix (``removed_markers``), can fail a scan (all,
+    or the buckets named in ``fail_buckets``) or a remove, and really deletes the folder when given a cache ``root``."""
 
     def __init__(
         self,
@@ -113,6 +113,7 @@ class FakeUvArchive:
         self.root = root
         self.scans: list[tuple[str, int]] = []
         self.removed: list[str] = []
+        self.removed_markers: list[str | None] = []
 
     def _bucket(self, bucket_dir: str) -> str:
         for bucket in self.entries:
@@ -121,7 +122,11 @@ class FakeUvArchive:
         return ""
 
     def scan(
-        self, bucket_dir: str, depth: int, timeout_s: float
+        self,
+        bucket_dir: str,
+        depth: int,
+        timeout_s: float,
+        marker_suffix: str | None = None,
     ) -> list[ModelUvArchiveEntry]:
         self.scans.append((bucket_dir, depth))
         bucket = self._bucket(bucket_dir)
@@ -134,20 +139,31 @@ class FakeUvArchive:
         return list(self.entries.get(bucket, []))
 
     def walk(
-        self, bucket_dir: str, depth: int, timeout_s: float
+        self,
+        bucket_dir: str,
+        depth: int,
+        timeout_s: float,
+        marker_suffix: str | None = None,
     ) -> Iterator[ModelUvArchiveEntry]:
         """The streaming port over ``scan``: the entries a scan read, then its error."""
         try:
-            entries = self.scan(bucket_dir, depth, timeout_s)
+            entries = (
+                self.scan(bucket_dir, depth, timeout_s)
+                if marker_suffix is None
+                else self.scan(bucket_dir, depth, timeout_s, marker_suffix)
+            )
         except ScanIncompleteError as exc:
             yield from sorted(exc.entries, key=lambda e: e.newest_mtime)
             raise
         yield from sorted(entries, key=lambda e: e.newest_mtime)
 
-    def remove(self, bucket_dir: str, name: str) -> None:
+    def remove(
+        self, bucket_dir: str, name: str, marker_suffix: str | None = None
+    ) -> None:
         if self.fail_remove:
             raise OSError("remove refused")
         self.removed.append(f"{self._bucket(bucket_dir)}/{name}")
+        self.removed_markers.append(marker_suffix)
         if self.root is not None:
             shutil.rmtree(self.root / name, ignore_errors=True)
 
@@ -443,6 +459,7 @@ def run(
     refs: Any = None,
     dry_run: bool = False,
     classes: tuple[Any, ...] = (),
+    lane_run_roots_only: bool = False,
     uid: int = UID,
 ) -> ModelHostRetentionResult:
     references = ProcessReferences() if refs is None else refs
@@ -458,5 +475,6 @@ def run(
             overlay_file=overlay_file(tmp_path, **host_fields),
             dry_run=dry_run,
             classes=classes,
+            lane_run_roots_only=lane_run_roots_only,
         )
     )

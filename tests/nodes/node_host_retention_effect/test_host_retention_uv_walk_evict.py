@@ -71,7 +71,11 @@ class _Lazy(FakeUvArchive):
         self.then_timeout = then_timeout
 
     def walk(
-        self, bucket_dir: str, depth: int, timeout_s: float
+        self,
+        bucket_dir: str,
+        depth: int,
+        timeout_s: float,
+        marker_suffix: str | None = None,
     ) -> Iterator[ModelUvArchiveEntry]:
         self.budgets.append((bucket_dir.rsplit("/", 1)[-1], timeout_s))
         for entry in self.entries.get(self._bucket(bucket_dir), []):
@@ -82,7 +86,9 @@ class _Lazy(FakeUvArchive):
                 errno.ETIMEDOUT, "scan past the deadline", bucket_dir, entries=[]
             )
 
-    def remove(self, bucket_dir: str, name: str) -> None:
+    def remove(
+        self, bucket_dir: str, name: str, marker_suffix: str | None = None
+    ) -> None:
         self.log.append(f"remove:{name}")
         super().remove(bucket_dir, name)
 

@@ -83,7 +83,9 @@ class _PerEntryArchive(FakeUvArchive):
         super().__init__(entries)
         self.deny = deny
 
-    def remove(self, bucket_dir: str, name: str) -> None:
+    def remove(
+        self, bucket_dir: str, name: str, marker_suffix: str | None = None
+    ) -> None:
         if name in self.deny:
             code = self.deny[name]
             raise OSError(code, os.strerror(code), f"{bucket_dir}/{name}/file")
@@ -96,7 +98,11 @@ class _RaisingScan(FakeUvArchive):
         self.failure = failure
 
     def scan(
-        self, bucket_dir: str, depth: int, timeout_s: float
+        self,
+        bucket_dir: str,
+        depth: int,
+        timeout_s: float,
+        marker_suffix: str | None = None,
     ) -> list[ModelUvArchiveEntry]:
         raise self.failure
 
@@ -173,7 +179,9 @@ def test_one_unreadable_entry_does_not_hide_the_readable_ones(tmp_path: Path) ->
     archive.removed = []
 
     class _Removing(_Partial):
-        def remove(self, bucket_dir: str, name: str) -> None:
+        def remove(
+            self, bucket_dir: str, name: str, marker_suffix: str | None = None
+        ) -> None:
             self.removed.append(name)
 
     removing = _Removing(partial)
