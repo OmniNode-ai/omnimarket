@@ -786,7 +786,7 @@ words:
   claude_ready: "Claude Code: ready"
   claude_ready_off: "Ready to connect. Press space to turn it on."
   claude_connected: "Connected. Your prompts go to your models first."
-  claude_no_model: "Not ready. No model is set up yet."
+  claude_no_model: "Not ready. Add a model in the Config tab first."
   claude_no_plugin: "Not ready. The ONEX plugin is missing from Claude Code; turn this off and on again."
   claude_state_unread: "Not ready. Delegation's state could not be read. Run /doctor."
   claude_installed: "Ready to connect. Turning it on adds the ONEX plugin and its hook."

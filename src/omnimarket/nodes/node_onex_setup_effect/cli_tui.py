@@ -6713,7 +6713,7 @@ class OnexTui(App[int]):
             self.tab_pending = None
 
     def must_sign_in(self) -> bool:
-        """Whether a sign-in is needed first: asked of the beta install only."""
+        """Whether this install needs a sign-in before continuing."""
         return sign_in_required() and self.signed_out()
 
     def signed_out(self) -> bool:

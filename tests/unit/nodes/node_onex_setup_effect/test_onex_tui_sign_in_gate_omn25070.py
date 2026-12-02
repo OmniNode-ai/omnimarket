@@ -26,11 +26,12 @@ from collections.abc import Callable
 from typing import Any, cast
 
 import pytest
+from click import ClickException
 from omnibase_core.cli.cli_commands import cli
 from textual.pilot import Pilot
 from textual.widgets import Input, OptionList
 
-from omnimarket.nodes.node_onex_setup_effect import cli_tui
+from omnimarket.nodes.node_onex_setup_effect import cli_dashboard, cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     ModelTuiStatus,
     OnexTui,
@@ -741,13 +742,13 @@ def test_g28_the_name_is_not_drawn_once_every_screen_is_gone() -> None:
     app._draw_who()
 
 
-# -- The sign-in is asked of the beta install only (YES ONEX-FIX-A, 2026-12-01) --
+# -- The beta and the 0.0.2 release open the reference sign-in screen --
 #
-#   B1  someone already using onex, on no beta package, meets the sign-in screen
-#   B2  the beta install opens without asking
-#   B3  without the beta, a missing sign-in shuts the dashboard that opened before
-#   B4  without the beta, signing out brings the sign-in screen up
-#   B5  (failure) a stable or unreadable version is taken for the beta
+#   B1  an older onex install meets the new sign-in screen
+#   B2  the beta or 0.0.2 opens without asking
+#   B3  a signed-out person on 0.0.2 can open the dashboard
+#   B4  signing out in an older install brings the sign-in screen up
+#   B5  an unreadable version takes the gated path
 
 
 def _installed(monkeypatch: pytest.MonkeyPatch, version: str | None) -> None:
@@ -763,6 +764,7 @@ def _installed(monkeypatch: pytest.MonkeyPatch, version: str | None) -> None:
 _VERSIONS = [
     ("0.0.1.dev1", True),
     ("0.0.2b1", True),
+    ("0.0.2", True),
     ("0.0.1.post1", False),
     ("0.0.1", False),
     ("not a version", False),
@@ -771,7 +773,7 @@ _VERSIONS = [
 
 
 @pytest.mark.parametrize(("version", "asks"), _VERSIONS)
-async def test_b1_b2_b5_only_the_beta_install_is_asked(
+async def test_b1_b2_b5_the_beta_and_release_are_asked(
     disk: _Disk, monkeypatch: pytest.MonkeyPatch, version: str | None, asks: bool
 ) -> None:
     _installed(monkeypatch, version)
@@ -783,7 +785,7 @@ async def test_b1_b2_b5_only_the_beta_install_is_asked(
 
 
 @pytest.mark.parametrize(("version", "asks"), _VERSIONS)
-async def test_b3_the_dashboard_tab_is_shut_only_for_the_beta(
+async def test_b3_the_dashboard_tab_is_shut_for_the_beta_and_release(
     disk: _Disk, monkeypatch: pytest.MonkeyPatch, version: str | None, asks: bool
 ) -> None:
     disk.email = EMAIL
@@ -796,6 +798,24 @@ async def test_b3_the_dashboard_tab_is_shut_only_for_the_beta(
         assert app.signed_out() is True
         assert app.must_sign_in() is asks
         await pilot.pause()
+
+
+def test_b3_the_release_dashboards_local_open_requires_sign_in(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_dashboard import (
+        HandlerSetupDashboard,
+    )
+
+    _installed(monkeypatch, "0.0.2")
+    monkeypatch.setattr(cli_dashboard, "signed_in_dashboard", lambda: None)
+
+    def unexpected_open(_handler: HandlerSetupDashboard) -> None:
+        pytest.fail("The dashboard was opened before sign-in")
+
+    monkeypatch.setattr(HandlerSetupDashboard, "open_address", unexpected_open)
+    with pytest.raises(ClickException, match="Run `onex login` first"):
+        cli_dashboard._open_local(False)
 
 
 @pytest.mark.parametrize("version", [None, "0.0.1.post1"])

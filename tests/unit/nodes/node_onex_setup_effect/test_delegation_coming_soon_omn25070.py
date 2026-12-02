@@ -58,9 +58,15 @@ _HAS, _LACKS = {"prompt_hook": "installed"}, {"prompt_hook": "missing"}
         (_OFF, {}, "ready", True, "Ready to connect. Press space to turn it on."),
         (_OFF, {}, "installed", True, "Ready to connect. Turning it on adds"),
         (_ON, _HAS, "ready", True, "Connected. Your prompts go to your models first."),
-        (_OFF, {}, "ready", False, "Not ready. No model is set up yet."),
-        (_OFF, {}, "installed", False, "Not ready. No model is set up yet."),
-        (_ON, _HAS, "ready", False, "Not ready. No model is set up yet."),
+        (_OFF, {}, "ready", False, "Not ready. Add a model in the Config tab first."),
+        (
+            _OFF,
+            {},
+            "installed",
+            False,
+            "Not ready. Add a model in the Config tab first.",
+        ),
+        (_ON, _HAS, "ready", False, "Not ready. Add a model in the Config tab first."),
         (_ON, _HAS, "installed", True, "Not ready. The ONEX plugin is missing from"),
         ("unknown", {}, "ready", True, "Not ready. Delegation's state could not be"),
         (_OFF, {}, "signed_out", True, "Not ready. Claude Code is not signed in"),
@@ -156,4 +162,4 @@ async def test_the_message_agrees_with_the_note_when_there_is_no_model() -> None
     assert tui_design().delegation.no_models in shown
     assert "Ready to connect" not in shown
     assert "Not ready." in shown
-    assert shown.count("Config tab") == 1
+    assert "Not ready. Add a model in the Config tab first." in shown

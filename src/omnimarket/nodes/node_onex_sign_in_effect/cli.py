@@ -66,7 +66,8 @@ __all__ = [
     "signed_in_session",
 ]
 
-_BETA_PACKAGE: Final[str] = "omninode-onex"
+_ONEX_PACKAGE: Final[str] = "omninode-onex"
+_FIRST_GATED_RELEASE: Final = (0, 0, 2)
 
 _ENVIRONMENT_CHOICES: Final[tuple[str, ...]] = ("dev", "staging", "prod")
 _DAMAGED_SIGN_IN: Final = frozenset(
@@ -145,14 +146,16 @@ def browser_can_open(
 
 
 def sign_in_required() -> bool:
-    """Whether this install asks for a sign-in: the beta of omninode-onex only.
+    """Whether this install opens the sign-in screen used by onex-latest.
 
-    Everyone already using onex keeps it as it is (operator 2026-12-01).
+    The beta and 0.0.2 onward use that screen. Older stable installs keep their
+    existing startup behavior.
     """
     try:
-        return Version(metadata.version(_BETA_PACKAGE)).is_prerelease
+        version = Version(metadata.version(_ONEX_PACKAGE))
     except (metadata.PackageNotFoundError, InvalidVersion):
         return False
+    return version.is_prerelease or version.release >= _FIRST_GATED_RELEASE
 
 
 def signed_in_account() -> str | None:
