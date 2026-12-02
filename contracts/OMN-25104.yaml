@@ -193,3 +193,10 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/ci/test_onex_pins_dashboard_1118_omn25104.py -q -p no:randomly
         cwd: .
+  - id: dod-omn25104-sweep-reads-both-repository-contracts
+    description: The DoD sweep reads the ticket's contract from every repository that carries one and merges their bindings, because OMN-25104's criteria are bound in omnimarket's contract (AC1, AC2, AC5) and omnidash's (AC3, AC6). The cases fail on the merge base, where the sweep takes one contract_root.
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest -q tests/test_dod_sweep_two_repo_contracts_omn25104.py tests/test_golden_chain_dod_sweep_orchestrator.py --no-cov -n 0 -p no:randomly
+        cwd: .
