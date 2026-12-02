@@ -5,6 +5,13 @@ summary: The ticket-contract prerequisite no longer charges a pull request with 
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn23283-ac2-missing-base:
+    - label: AC2
+      criterion_hash: bb400b52e00990bfd90decc2736b45256fc7178a4c43d5094eea99c14832eb60
+      proposed_by: lane=dod-closeout-bind-2026-11-29T0745Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-11-29T0745Z-c1
 requirements:
 - id: req-omn23283-judge-own-entries
   statement: The prerequisite judges only the entries and paths the pull request adds or changes against the base tip, and the suite runs from a lab worktree.
@@ -29,7 +36,7 @@ dod_evidence:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_ticket_contract_prerequisite_effect/test_staged_merge_omn23283.py tests/nodes/node_ticket_contract_prerequisite_effect/test_umbrella_append_omn19998.py tests/nodes/node_ticket_contract_prerequisite_effect/test_stale_base_omn21887.py -q -n 0 --no-cov -p no:randomly
+    check_value: uv run pytest tests/nodes/node_ticket_contract_prerequisite_effect/test_staged_merge_omn23283.py tests/nodes/node_ticket_contract_prerequisite_effect/test_umbrella_append_omn19998.py tests/nodes/node_ticket_contract_prerequisite_effect/test_stale_base_omn21887.py -q -n 0 --no-cov -p no:randomly
     cwd: .
 - id: dod-omn23283-ac2-missing-base
   description: Runs the missing-base control with an unresolvable hook-run ref in the adapter's environment, as the lab pre-check exports one. The adapter falls back to HEAD for a ref its repository does not hold, so it exits 0 instead of 128 on git rev-parse.
@@ -38,7 +45,7 @@ dod_evidence:
   - AC2
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_ticket_contract_prerequisite_effect/test_missing_base.py -q -k test_unresolvable_hook_run_ref_falls_back_to_head -n 0 --no-cov -p no:randomly
+    check_value: uv run pytest tests/nodes/node_ticket_contract_prerequisite_effect/test_missing_base.py -q -k test_unresolvable_hook_run_ref_falls_back_to_head -n 0 --no-cov -p no:randomly
     cwd: .
 - id: dod-omn23283-integration-proof
   description: Run this pull request's own check on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
