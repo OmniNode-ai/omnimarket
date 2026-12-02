@@ -52,12 +52,10 @@ def test_a_file_that_vanishes_or_is_denied_skips_its_entry_and_the_walk_finishes
     bucket = _bucket(tmp_path)
     real_lstat = os.lstat
 
-    def lstat(
-        path: str | os.PathLike[str], *args: object, **kwargs: object
-    ) -> os.stat_result:
+    def lstat(path: str | os.PathLike[str]) -> os.stat_result:
         if str(path).endswith("/bad/f"):
             raise error
-        return real_lstat(path, *args, **kwargs)  # type: ignore[arg-type]
+        return real_lstat(path)
 
     monkeypatch.setattr(os, "lstat", lstat)
 
