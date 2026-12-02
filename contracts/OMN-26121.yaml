@@ -148,3 +148,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/lab_work/test_workspace_root_env.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
+- id: dod-omn26121-lab-work-root-test-hermetic
+  description: 'The workspace-root test deletes CONTRACT_REPO_DIR before it runs the verifier, because the Done gate exports it and the verifier then runs the item in that directory, so the test read green in a plain pytest run and red under dod_verify; with the variable set the test fails at the merge base and passes at the head.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/lab_work/test_workspace_root_env.py -q -n 0 --no-cov -p no:cacheprovider -k exports_its_working_directory
+    cwd: .
