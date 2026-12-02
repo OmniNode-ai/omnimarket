@@ -39,10 +39,10 @@ class ProtocolSecretStoreHandler(Protocol):
     ) -> ModelSecretStoreResult: ...
 
 
-def _run[T](coro: Awaitable[T]) -> T:
+def _run(coro: Awaitable[ModelSecretStoreResult]) -> ModelSecretStoreResult:
     """Run a coroutine on a private loop in a worker thread, so a caller already inside a loop can use the sync seam."""
 
-    async def _await() -> T:
+    async def _await() -> ModelSecretStoreResult:
         return await coro
 
     with ThreadPoolExecutor(max_workers=1) as pool:
