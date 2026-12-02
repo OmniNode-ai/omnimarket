@@ -109,6 +109,11 @@ requirements:
     acceptance:
       - id: AC12
         statement: 'AC12: the shared-claim fixture starts one replacement with the original brief, overlay memory and any repository change, joins redeliveries, keeps evidenced salvage and escalates a second OOM once -- falsifier: uv run pytest tests/nodes/node_lane_failure_recovery_effect/test_golden_chain_lane_failure_class.py -k lane_failure_class -q'
+  - id: req-omn19998-uv-retention-failed-tick
+    statement: A uv cache retention tick that hit an OSError, or freed 0 bytes under the placement bar, reports failed and alarms on the declared failure topic.
+    acceptance:
+      - id: AC148
+        statement: 'AC148: each OSError of the uv cache class is recorded with its errno and path, an entry that fails or is unreadable never aborts the others, entries are removed as the walk reads them with each bucket on a share of the time budget, and a tick with an error or one that frees 0 bytes under min_free_gib reports failed and publishes on the contract failure topic -- falsifier: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_failed_tick.py tests/nodes/node_host_retention_effect/test_host_retention_uv_walk_evict.py -q --no-cov -n 0 -p no:randomly'
   - id: req-omn19998-retention-install-readback
     statement: Read-only scans distinguish receipts started after installation from older artifacts.
     acceptance:
@@ -1290,6 +1295,30 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_topic_provision_dry_run_effect/test_externally_consumed_topic_apply.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-landing-venv-retention
+    description: The node_retention_cleanup cache_tree_retention block declares the landing-venvs class (path ~/.cache, pattern landing-*, keep_days 14, removed whole, never archived), and a failed removal records its errno in the entry error. At the base all four new tests fail; with the change they pass. This scoped proof does not assert the controller timer criteria or a live receipt, and no retention unit is installed.
+    source: manual
+    binds_ac: [AC143]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/test_omn19998_landing_venv_retention.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-uv-retention-failed-tick
+    description: Replays the recorded h105 uv cache tick shape (a scan or removal OSError, 0 bytes freed at 3 of a 50 GiB placement bar) through HandlerHostRetention and the command line. Errors carry errno and path; each entry is removed as the walk reads it, oldest first, each bucket on an equal share of the class budget, and a failing entry leaves the rest evicted; the tick reads failed and publishes on the declared failure topic; a clean tick, an over-the-bar tick and a dry run stay ok with no alarm. This scoped proof does not assert the controller timer criteria and was not run against the retention unit on any host.
+    source: manual
+    binds_ac: [AC148]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_failed_tick.py tests/nodes/node_host_retention_effect/test_host_retention_uv_walk_evict.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-dodverify-symlink-containment
+    description: The dod_verify containment check takes one helper, containment_roots, naming OMNI_HOME and OMNI_HOME/omni_worktrees each resolved, for both the cwd check and the file-exists check. With omni_worktrees a symlink to another volume a path inside it passes, and a dot-dot path or a path outside both roots is refused with the roots named. At the base the helper does not exist and a worktree behind the symlink resolves outside OMNI_HOME. This scoped proof does not assert a live dev reading.
+    source: manual
+    binds_ac: [AC148]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_dod_verify/test_omn19998_containment_roots_symlinked_worktrees.py -q --no-cov -n 0 -p no:randomly
         cwd: .
 
   - id: dod-omn19998-retention-overlay-host-independent
