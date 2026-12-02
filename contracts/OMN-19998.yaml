@@ -336,6 +336,11 @@ requirements:
     acceptance:
       - id: AC148
         statement: 'AC148: the apply creates onex.evt.omnimarket.tenant-api-key-revoke-completed.v1 from the real node_tenant_api_key_effect contract, creates a published and externally consumed topic of a fixture contract once, and leaves an unpublished or internal topic to the runtime boot -- falsifier: uv run --frozen pytest tests/unit/nodes/node_topic_provision_dry_run_effect/test_externally_consumed_topic_apply.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-job-log-filler-draft
+    statement: The job-log filler also reads the red job logs of a draft pull request whose CI record is of its head, after every live run.
+    acceptance:
+      - id: AC149
+        statement: 'AC149: a draft whose CI record is at its head has its red job selected after the live runs and inside the per-pass cap, a non-draft hold and a draft with a stale CI row stay excluded -- falsifier: uv run --frozen pytest tests/nodes/node_job_log_filler_effect/test_job_log_filler_draft.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -1285,4 +1290,12 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_topic_provision_dry_run_effect/test_externally_consumed_topic_apply.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-job-log-filler-draft
+    description: The job-log filler selects a draft pull request's red job when its CI record is at its head, ranked after every live run and inside the per-pass cap; a non-draft hold and a stale CI row stay excluded. Without the change the draft job is never selected and the new tests fail. This scoped proof does not assert the live dev cache.
+    source: manual
+    binds_ac: [AC149]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_job_log_filler_effect/test_job_log_filler_draft.py -q --no-cov -n 0 -p no:randomly
         cwd: .

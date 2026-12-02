@@ -117,14 +117,17 @@ def select_merge_relevant_runs(
 ) -> tuple[list[ModelMergeRelevantRun], int]:
     """The runs that decide a merge, and how many pull requests had a stale CI record.
 
-    Open, non-draft pull requests in the overlay's classes whose CI record is of their
-    current head. Per job name the latest completed attempt's id is the one read: the
+    Open pull requests whose CI record is of their current head: a non-draft in the overlay's
+    classes, or a draft of any class (a draft is held out of the merge classes, yet its failing job
+    log is read by the lanes that fix it, and a log never cached answers every read with a cache
+    miss). Per job name the latest completed attempt's id is the one read: the
     watcher keeps the job id of each name in ``ci.detail``.
 
     The list is ordered for the per-pass cap: red jobs before named ones, and within each the
     most recently completed first. A backlog of old reds (a first pass over every open pull
     request) therefore never holds a fresh failure behind it; the fresh failure is filled in
-    the pass after it appears.
+    the pass after it appears. A draft's runs rank after every live run, so the per-pass cap
+    never starves a live pull request for a draft.
     """
     wanted = {r.lower() for r in repos}
     ranked: list[tuple[int, str, ModelMergeRelevantRun]] = []
@@ -132,11 +135,11 @@ def select_merge_relevant_runs(
     for record in (state.get("prs") or {}).values():
         facts = record.get("facts") or {}
         ci = record.get("ci")
+        is_draft = bool(facts.get("draft"))
         if (
-            record.get("cls") not in overlay.pr_classes
-            or facts.get("state") != "OPEN"
-            or facts.get("draft")
+            facts.get("state") != "OPEN"
             or not ci
+            or (not is_draft and record.get("cls") not in overlay.pr_classes)
         ):
             continue
         repo = f"{overlay.github_owner}/{facts['repo']}"
@@ -164,7 +167,8 @@ def select_merge_relevant_runs(
                 continue
             ranked.append(
                 (
-                    0 if reason is EnumJobLogFillReason.RED else 1,
+                    (2 if is_draft else 0)
+                    + (0 if reason is EnumJobLogFillReason.RED else 1),
                     str(completed_at),
                     ModelMergeRelevantRun(
                         repo=repo,
@@ -176,7 +180,7 @@ def select_merge_relevant_runs(
                     ),
                 )
             )
-    # Stable two-key order: newest completion first, then red before named.
+    # Stable two-key order: newest completion first, then live red, live named, draft red, draft named.
     ranked.sort(key=lambda item: item[1], reverse=True)
     ranked.sort(key=lambda item: item[0])
     return [run for _, _, run in ranked], stale

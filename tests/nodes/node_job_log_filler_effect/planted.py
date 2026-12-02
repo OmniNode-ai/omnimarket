@@ -100,10 +100,12 @@ def watcher_state() -> dict[str, object]:
                     ["lint", str(GREEN_JOB), "2026-11-07T22:02:00Z"],
                 ],
             ),
-            # a draft, a merged PR, a class outside the overlay and a stale CI record
-            "omnimarket#2": _record(
-                2, "red", red=["x"], detail=[["x", "9", "t"]], draft=True
-            ),
+            # a draft with no CI record yet (a draft with one at its head is read, see
+            # test_job_log_filler_draft.py), a merged PR, a class outside the overlay and a stale CI record
+            "omnimarket#2": {
+                **_record(2, "red", red=["x"], detail=[["x", "9", "t"]], draft=True),
+                "ci": None,
+            },
             "omnimarket#3": _record(
                 3, "merged", red=["x"], detail=[["x", "9", "t"]], state="MERGED"
             ),
