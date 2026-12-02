@@ -347,3 +347,33 @@ def test_the_header_logo_is_the_tui_wordmark() -> None:
     script = HandlerOnexInstallerRender().handle(REQUEST).script
     for row in design["wordmark"]["rows"]:
         assert row in script
+
+
+@pytest.mark.parametrize(
+    ("colorterm", "code"), [("truecolor", "38;2;240;185;11"), ("", "38;5;214")]
+)
+def test_the_header_card_reads_like_the_tui_start_screen(
+    tmp_path: Path, colorterm: str, code: str
+) -> None:
+    design = yaml.safe_load(
+        (
+            REPO_ROOT / "src/omnimarket/nodes/node_onex_setup_effect/tui_design.yaml"
+        ).read_text(encoding="utf-8")
+    )
+    welcome = design["welcome"]
+    # The primary colour as the truecolour sequence a terminal takes.
+    primary = design["theme"]["primary"].lstrip("#")
+    rgb = ";".join(str(int(primary[i : i + 2], 16)) for i in (0, 2, 4))
+    assert rgb == "240;185;11"
+    machine = Machine(tmp_path)
+    machine.env["COLORTERM"] = colorterm
+    status, screen = machine.run_in_terminal("l")
+    assert status == 0, screen
+    for line in (
+        welcome["headline"],
+        welcome["subline"],
+        welcome["brand"].format(version=machine.version),
+    ):
+        assert line in screen
+    row = design["wordmark"]["rows"][0]
+    assert f"\x1b[{code}m{row}\x1b[0m" in screen

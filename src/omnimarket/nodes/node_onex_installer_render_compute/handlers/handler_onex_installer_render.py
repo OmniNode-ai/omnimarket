@@ -96,11 +96,17 @@ if [ -t 2 ] && [ -z "${NO_COLOR:-}" ]; then
     RED="$(printf '\033[31m')"
     YELLOW="$(printf '\033[33m')"
     RESET="$(printf '\033[0m')"
+    # The TUI's primary colour, #F0B90B, or its nearest of 256.
+    case "${COLORTERM:-}" in
+        *truecolor* | *24bit*) GOLD="$(printf '\033[38;2;240;185;11m')" ;;
+        *) GOLD="$(printf '\033[38;5;214m')" ;;
+    esac
 else
     BOLD=""
     RED=""
     YELLOW=""
     RESET=""
+    GOLD=""
 fi
 
 say() { printf '%s==>%s %s\n' "$BOLD" "$RESET" "$*" >&2; }
@@ -148,10 +154,13 @@ card() {
 header_card() {
     [ "$INTERACTIVE" = "1" ] || return 0
     if [ "$UTF8" = "1" ]; then
-        card "▄▀▄ █▄ █ █▀▀ ▀▄▀" "▀▄▀ █ ▀█ ██▄ █ █" "" \
-            "Build more. Spend less." "Installing onex $ONEX_VERSION"
+        card "${GOLD}▄▀▄ █▄ █ █▀▀ ▀▄▀${RESET}" "${GOLD}▀▄▀ █ ▀█ ██▄ █ █${RESET}" "" \
+            "Build more. Spend less." "The right intelligence, at the right cost." "" \
+            "OmniNode Delegation · $ONEX_VERSION"
     else
-        card "ONEX" "" "Build more. Spend less." "Installing onex $ONEX_VERSION"
+        card "${GOLD}ONEX${RESET}" "" \
+            "Build more. Spend less." "The right intelligence, at the right cost." "" \
+            "OmniNode Delegation - $ONEX_VERSION"
     fi
 }
 
