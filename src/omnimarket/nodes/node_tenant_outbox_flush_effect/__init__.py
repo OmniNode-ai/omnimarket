@@ -4,6 +4,7 @@
 
 from omnimarket.nodes.node_tenant_outbox_flush_effect.handlers.handler_tenant_outbox_flush import (
     HandlerTenantOutboxFlush,
+    HandlerTenantOutboxFlushOnBuild,
 )
 
-__all__ = ["HandlerTenantOutboxFlush"]
+__all__ = ["HandlerTenantOutboxFlush", "HandlerTenantOutboxFlushOnBuild"]
