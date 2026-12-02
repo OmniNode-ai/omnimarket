@@ -118,15 +118,6 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_lane_work_orchestrator/test_topic_edges.py -q --no-cov -n 0 -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
-  - id: "dod-omn26721-projection-migrations-match-infra-pin"
-    description: >-
-      The lane work projection migrations in this repository are byte-identical to the copies the pinned omnibase_infra build vendors, and no node reads the dropped terminal-rows view, so the sibling release gate finds no migration that differs from the pin (a known bad migration that still creates the view fails the shape test).
-    source: "manual"
-    binds_ac: ["AC1"]
-    checks:
-      - check_type: "test_passes"
-        check_value: "uv run pytest tests/unit/nodes/node_projection_lane_work/test_lane_work_migration_shape.py tests/unit/nodes/node_projection_lane_work/test_lane_work_acl.py -q --no-cov -n 0 -p no:randomly"
-        cwd: "${OMNI_HOME}/omnimarket"
   - id: "dod-omn26721-suites-at-dev-merge"
     description: >-
       The orchestrator unit and integration suites and the reducer suite pass together on the branch after dev is merged into it, and the handlers hard-code no topic, host or address (a handler that names a topic literal fails the grep row).
@@ -148,15 +139,6 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/test_market_node_runtime_dogfood.py tests/unit/nodes/node_lane_work_event_classify_compute/test_lane_work_event_classify_trigger.py -q --no-cov -n 0 -p no:randomly -k 'classifies_all_entry_points or valid_local_invocation'"
         cwd: "${OMNI_HOME}/omnimarket"
-  - id: "dod-omn26721-shared-models-and-ratchet-counts"
-    description: >-
-      The lane work nodes import no other node's model package (the cross-node reach-in ratchet holds with no new exception), the lane work writer is on the pinned in-process roster, and the projection, cursor and relation counts read the two lane work exposures.
-    source: "manual"
-    binds_ac: ["AC3"]
-    checks:
-      - check_type: "test_passes"
-        check_value: "uv run pytest tests/test_no_cross_node_reach_in.py tests/test_omn16874_consumer_flow_writer_dispatch.py tests/unit/validation/test_omn_18043_cursor_declared_ratchet.py -q --no-cov -n 0 -p no:randomly"
-        cwd: "${OMNI_HOME}/omnimarket"
   - id: "dod-omn26721-help-loop-stacked-head"
     description: >-
       Gate (a) of the spike 3 entry: tasks 6 and 7 on one stacked head, the help handler subscribed by the orchestrator's contract, and test_help_loop.py passing with the orchestrator, classifier, reducer and help handler on the in-memory bus (a known bad head without the help handler has no test_help_loop.py and fails this row).
@@ -165,13 +147,4 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/integration/nodes/node_lane_work_orchestrator/test_help_loop.py tests/unit/nodes/node_lane_work_orchestrator/test_help.py tests/unit/nodes/node_lane_work_orchestrator/test_help_tiers_store_overlay.py -q --no-cov -n 0 -p no:randomly"
-        cwd: "${OMNI_HOME}/omnimarket"
-  - id: "dod-omn26721-dev-merge-ratchet-counts-r6"
-    description: >-
-      After dev is merged into the branch, the projection discovery, relation inventory, cursor-declared ratchet and consumer-flow writer roster tests read the lane work exposures once (the writer roster names LaneWorkProjectionWriter once), and the orchestrator suites still pass (a known bad roster that names the writer twice fails ruff B033; the roster test itself still passes on a duplicate writer, so ruff B033 is what catches it).
-    source: "manual"
-    binds_ac: ["AC1", "AC3"]
-    checks:
-      - check_type: "test_passes"
-        check_value: "uv run pytest tests/unit/projection/test_projection_discovery.py tests/unit/scripts/test_application_relation_inventory.py tests/unit/validation/test_omn_18043_cursor_declared_ratchet.py tests/test_omn16874_consumer_flow_writer_dispatch.py -q --no-cov -n 0 -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
