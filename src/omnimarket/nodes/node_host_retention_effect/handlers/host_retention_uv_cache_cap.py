@@ -78,13 +78,14 @@ def evict_oldest(
     cutoff = now - rule.keep_days * _DAY
     seen: dict[str, set[str]] = {}
     freed = 0
-    class_deadline = time.monotonic() + cache.timeout_seconds
+    class_deadline = time.monotonic() + out.remaining(cache.timeout_seconds)
     remaining_buckets = len(rule.buckets)
     for bucket in rule.buckets:
         if freed >= bytes_needed:
             return
         bucket_dir = str(Path(cache.path) / bucket)
         keep_linked = buckets[bucket].keep_linked
+        marker_suffix = buckets[bucket].marker_suffix
         # Each bucket gets an equal share of what is left of the class budget; one that ends early leaves its time to the next.
         budget = max(
             (class_deadline - time.monotonic()) / remaining_buckets, _MIN_BUDGET_S
@@ -93,7 +94,7 @@ def evict_oldest(
         try:
             # The walk hands over one entry at a time, the oldest first, and each is removed before the next is read.
             for entry in ports.uv_archive.walk(
-                bucket_dir, buckets[bucket].depth, budget
+                bucket_dir, buckets[bucket].depth, budget, marker_suffix
             ):
                 if freed >= bytes_needed:
                     return
@@ -121,11 +122,11 @@ def evict_oldest(
                 )
                 if not dry_run:
                     try:
-                        ports.uv_archive.remove(bucket_dir, entry.name)
+                        ports.uv_archive.remove(bucket_dir, entry.name, marker_suffix)
                     except OSError as exc:
                         out.os_error(CLASS_NAME, path, exc)
                         continue
-                    out.done(CLASS_NAME, entry.bytes)
+                    out.done(CLASS_NAME, entry.bytes, path)
                 freed += entry.bytes
         except OSError as exc:
             # An unreadable tree or this bucket's spent budget: record errno and path, keep what was freed, go on to the next bucket.
