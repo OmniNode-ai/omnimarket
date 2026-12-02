@@ -13,6 +13,8 @@ Failure modes (drafted by onex delegate run cca1ea97, checked here):
   D5  Enter does not open it.
   D6  X does not stop it.
   D7  a failed action shows no reason and no Failed pop-up.
+  D8  an open that worked reads as failed.
+  D9  a refused open does not say why.
 """
 
 from __future__ import annotations
@@ -27,7 +29,10 @@ from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     DelegationScreen,
     DockerScreen,
     OnexTui,
-    SetupScreen,
+    ProvidersScreen,
+)
+from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
+    tui_design,
 )
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import (
     _root,
@@ -118,7 +123,7 @@ async def test_dashboard_is_the_fourth_tab_after_delegation() -> None:
         assert isinstance(app.screen, DockerScreen)
         await pilot.press("tab")  # and round again to the first tab
         await _settle(pilot)
-        assert isinstance(app.screen, SetupScreen)
+        assert isinstance(app.screen, ProvidersScreen)
 
 
 async def test_a_running_dashboard_shows_its_url_and_process() -> None:
@@ -190,3 +195,44 @@ async def test_a_failed_start_shows_the_fix_and_pops_up_failed(
         assert "Could not start the dashboard. Run /doctor." in note
         assert "onex setup --action repair" not in note
         assert ("Failed", "error") in shown
+
+
+class _OpenAnswers(_Dashboard):
+    """`onex dashboard open --json` as the command prints it: no step, no status."""
+
+    def __init__(self, code: int, out: str, err: str = "") -> None:
+        super().__init__(running=True)
+        self.answer = (code, out, err)
+
+    async def capture(
+        self, argv: tuple[str, ...], stdin: str | None = None
+    ) -> tuple[int, str, str]:
+        if argv[:2] == ("dashboard", "open"):
+            self.calls.append(argv)
+            return self.answer
+        return await super().capture(argv, stdin)
+
+
+async def test_an_opened_answer_is_not_a_failure() -> None:
+    """D8: the open command answers {"opened": url}; that is a success."""
+    app = _app(_OpenAnswers(0, json.dumps({"opened": _URL})))
+    async with app.run_test(size=(160, 44)) as pilot:
+        await _open_dashboard(pilot)
+        await pilot.press("enter")
+        await _settle(pilot, 16)
+        note = str(app.screen.query_one("#bnote").render())
+        assert "Could not" not in note, note
+        assert tui_design().dashboard.note_opened in note, note
+        line = str(await app.dashboard_action("open"))
+        assert tui_design().dashboard.opened.format(url=_URL) in line, line
+
+
+async def test_a_refused_open_says_the_commands_reason() -> None:
+    """D9: the command's own reason, not only "could not open"."""
+    why = "No browser could be opened here."
+    app = _app(_OpenAnswers(1, "", f"Error: {why}\n"))
+    async with app.run_test(size=(160, 44)) as pilot:
+        await _open_dashboard(pilot)
+        await pilot.press("enter")
+        await _settle(pilot, 16)
+        assert why in str(app.screen.query_one("#bnote").render())

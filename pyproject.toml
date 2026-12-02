@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "omnimarket"
-version = "0.4.333"
+version = "0.4.334"
 description = "OmniMarket - Portable ONEX workflow package registry"
 authors = [
     {name = "OmniNode.ai", email = "contact@omninode.ai"}
@@ -1814,7 +1814,7 @@ work-ledger = "Append exact lab-host rows to the ledger host over the declared b
 job-log-fill = "Fill the job-log cache from the merge-relevant runs of open pull requests."
 bus-binding = "The bus binding a command used, and the outbox it holds while degraded."
 secret = "Manage the provider credentials this machine resolves references to."
-models = "Set up the models delegation can use: Google Gemini, OpenRouter, OpenAI, Reflection AI, Anthropic, GLM (z.ai), or a Local Model: any model server you run, by its endpoint URL."
+models = "Set up the models delegation can use: Google Gemini, OpenRouter, OpenAI, Reflection AI, Anthropic, Z.AI, or a Local Model: any model server you run, by its endpoint URL."
 seed = "Seed labelled fixture delegations through the real projection."
 tenant = "Create a tenant and mint and revoke its gateway keys, over the event bus."
 scm = "GitHub work through the source-control nodes: one verb, one typed answer."

@@ -4,7 +4,7 @@
 schema_version: "1.0.0"
 ticket_id: "OMN-26620"
 title: "the onex TUI looks current: a small header, task cards, a key footer, light and dark themes and optional icons"
-summary: "The onex Textual TUI shows a header of at most four lines, task cards, a key footer, a theme switch and optional icons, all read from tui_design.yaml."
+summary: "The onex Textual TUI shows the large welcome on its start screen, task cards, a key footer, a theme switch and optional icons, all read from tui_design.yaml."
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -13,7 +13,7 @@ requirements:
   statement: "The onex TUI header, task cards, footer, themes, icons and status seeding are driven by tui_design.yaml with no new literal in code."
   acceptance:
   - id: AC2
-    statement: 'AC2: the start screen header is at most four lines and the full tips show only on the first launch; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_header.py::test_header_no_taller_than_four_lines'
+    statement: 'AC2: the start screen shows the large welcome exactly as onex-latest does -- falsifier: a Textual pilot snapshot test at 80x24 and 140x40 fails on any difference from the onex-latest start screen, including when tips show'
   - id: AC3
     statement: 'AC3: each delegated task shows as a card with a coloured state bar and one facts line; Falsifier: tests/unit/nodes/node_onex_setup_effect/test_task_card.py::test_task_card_renders'
   - id: AC4
@@ -139,3 +139,35 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_third_party_notices.py::test_third_party_notices tests/unit/nodes/node_onex_setup_effect/test_third_party_notices.py::test_a_planted_marker_with_its_entry_passes tests/unit/nodes/node_onex_setup_effect/test_third_party_notices.py::test_a_planted_marker_without_its_entry_fails tests/unit/nodes/node_onex_setup_effect/test_third_party_notices.py::test_the_design_reference_names_the_spinner_that_ships -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
+
+- id: dod-omn26620-ac2-onex-latest
+  description: 'AC2: the start screen shows the large welcome exactly as onex-latest does: a Textual pilot snapshot at 80x24 and 140x40, on a first and a later launch, fails on any difference.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_start_screen_matches_onex_latest.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+  supersedes_ac_binding:
+  - item: dod-omn26620-ac2
+    label: AC2
+    reason_kind: superseded_by
+    superseded_by: dod-omn26620-ac2-onex-latest
+    reason: 'AC2 was amended on 2026-12-02: the start screen is the large welcome as onex-latest draws it, not a header of at most four lines.'
+    retired_by: claude-8df19bd9
+    retired_at: '2026-12-02T16:37:09Z'
+  - item: dod-omn26620-first-launch-tip
+    label: AC2
+    reason_kind: superseded_by
+    superseded_by: dod-omn26620-ac2-onex-latest
+    reason: 'AC2 was amended on 2026-12-02; when the tips show is now graded by the onex-latest snapshot, not by the wording of the tip.'
+    retired_by: claude-8df19bd9
+    retired_at: '2026-12-02T16:37:09Z'
+  - item: dod-omn26620-compact-header-small-terminal
+    label: AC2
+    reason_kind: superseded_by
+    superseded_by: dod-omn26620-ac2-onex-latest
+    reason: 'AC2 was amended on 2026-12-02; the small-terminal screen is now graded cell for cell against onex-latest.'
+    retired_by: claude-8df19bd9
+    retired_at: '2026-12-02T16:37:09Z'

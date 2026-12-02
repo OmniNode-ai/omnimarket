@@ -75,7 +75,9 @@ def test_missing_bundle_refuses_before_vendor_commands(
     )
     assert result is not None
     assert result.status == "action_required"
-    assert "onex install omninode-claude" in (result.fix or "")
+    assert "Reinstall onex" in (result.fix or "")
+    assert "entry point" not in (result.fix or "")
+    assert "omninode-claude" not in (result.fix or "")
 
 
 def fixture(tmp_path: Path, *, logged_in: bool = True) -> tuple[Path, Path, Path]:
