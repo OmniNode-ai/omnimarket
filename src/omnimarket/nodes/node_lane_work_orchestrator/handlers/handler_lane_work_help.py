@@ -25,6 +25,12 @@ from pydantic import ValidationError
 from omnimarket.models.delegation.wire.model_delegate_skill_request import (
     ModelDelegateSkillRequest,
 )
+from omnimarket.models.model_lane_work_fold_input import (
+    ModelLaneWorkFoldInput,
+)
+from omnimarket.models.model_lane_work_reducer_state import (
+    ModelLaneWorkReducerState,
+)
 from omnimarket.models.work_ledger_append.model_work_ledger_append import (
     ModelWorkLedgerAppendRequest,
 )
@@ -46,12 +52,6 @@ from omnimarket.nodes.node_lane_work_orchestrator.models.model_lane_work_ingress
 )
 from omnimarket.nodes.node_lane_work_orchestrator.orchestration.lane_work_orchestrator import (
     correlation_of_action,
-)
-from omnimarket.nodes.node_lane_work_reducer.models.model_lane_work_fold_input import (
-    ModelLaneWorkFoldInput,
-)
-from omnimarket.nodes.node_lane_work_reducer.models.model_lane_work_reducer_state import (
-    ModelLaneWorkReducerState,
 )
 
 # The key the correlation id is derived under: the same help action always carries the same id, so a replay re-sends

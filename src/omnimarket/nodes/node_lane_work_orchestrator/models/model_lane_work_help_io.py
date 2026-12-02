@@ -10,17 +10,17 @@ from pydantic import BaseModel, ConfigDict, Field
 from omnimarket.models.delegation.wire.model_delegate_skill_request import (
     ModelDelegateSkillRequest,
 )
-from omnimarket.nodes.node_lane_work_orchestrator.models.model_lane_help_receipt import (
-    ModelLaneHelpReceipt,
-)
-from omnimarket.nodes.node_lane_work_reducer.models.model_lane_work_fold_input import (
+from omnimarket.models.model_lane_work_fold_input import (
     ModelLaneWorkFoldInput,
 )
-from omnimarket.nodes.node_lane_work_reducer.models.model_lane_work_intent import (
+from omnimarket.models.model_lane_work_intent import (
     ModelLaneWorkIntent,
 )
-from omnimarket.nodes.node_lane_work_reducer.models.model_lane_work_reducer_state import (
+from omnimarket.models.model_lane_work_reducer_state import (
     ModelLaneWorkReducerState,
+)
+from omnimarket.nodes.node_lane_work_orchestrator.models.model_lane_help_receipt import (
+    ModelLaneHelpReceipt,
 )
 
 
