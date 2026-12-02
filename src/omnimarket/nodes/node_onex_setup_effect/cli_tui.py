@@ -1330,8 +1330,12 @@ class _Choices(OptionList):
 _GATE_SECONDS = 3.0
 #: The longest name shown at the top right.
 _NAME_CELLS = 32
-#: The longest reason shown for a failed sign-in, so the choices stay on screen.
-_WHY_CHARS = 300
+# The sign-in command's --code output shares a stream with diagnostics.
+_SIGN_IN_CODE_LINE = re.compile(
+    r"If the link does not open automatically, please visit https?://\S+"
+    r" and enter code .+ to complete sign-in\."
+)
+_SIGN_IN_WAIT_LINE = "Waiting for sign-in to complete..."
 
 
 class SignInScreen(Screen[None]):
@@ -1440,11 +1444,14 @@ class SignInScreen(Screen[None]):
             self._begin()
 
     def _hear(self, line: str) -> None:
-        self._heard.append(line)
-        self.say("\n".join(self._heard[-6:]))
+        if line == _SIGN_IN_WAIT_LINE or (
+            line.isprintable() and _SIGN_IN_CODE_LINE.fullmatch(line)
+        ):
+            self._heard.append(line)
+            self.say("\n".join(self._heard[-6:]))
 
-    def _stopped(self, words: str, *, why: str = "") -> None:
-        self.say(_say(f"{words}_why", why=why) if why else _say(words))
+    def _stopped(self, words: str) -> None:
+        self.say(_say(words))
         self._choices(True)
 
     async def sign_in(self, runner: ProtocolTuiRunner, argv: tuple[str, ...]) -> None:
@@ -1457,21 +1464,14 @@ class SignInScreen(Screen[None]):
             if self.is_attached:
                 self._stopped("gate_cancelled")
             raise
-        except OSError as error:
-            _LOG.warning("the sign-in could not start: %s", error)
+        except OSError:
+            _LOG.debug("the sign-in could not start")
             self._stopped("gate_failed")
             return
         finally:
             self._signing = False
         if code or signed_in_account() is None:
-            # Only the command's own words: never the code, never a traceback.
-            why = next(
-                (x for x in reversed(self._heard) if x.startswith("Error: ")), ""
-            )
-            why = why.removeprefix("Error: ").removeprefix("sign-in failed: ").strip()
-            why = "".join(c for c in why if c.isprintable())[:_WHY_CHARS]
-            _LOG.warning("the sign-in did not finish (%s): %s", code, why)
-            self._stopped("gate_failed", why=why)
+            self._stopped("gate_failed")
             return
         app = cast(OnexTui, self.app)
         app.show_account(signed_in_account())
@@ -5321,9 +5321,16 @@ class SettingsScreen(ModalScreen[None]):
         said: list[str] = []
         try:
             view = await asyncio.to_thread(settings_view, environment, said.append)
-        except click.ClickException as error:
+        except (click.ClickException, OSError):
+            if environment is None:
+                self.query_one("#saccount", Static).update("")
+            words = (
+                "settings_read_failed"
+                if environment is None
+                else "settings_switch_failed"
+            )
             self.query_one("#snote", Static).update(
-                Text(error.message, style=_style("warning"))
+                Text(_say(words), style=_style("warning"))
             )
             return
         await self._show(view, said)
@@ -6749,14 +6756,14 @@ class OnexTui(App[int]):
 
     async def _run_sign_in(self, command: str) -> None:
         argv = _LOGIN_ARGV if command == "login" else (command,)
-        heard: list[str] = []
-        code = await self._runner.stream(argv, heard.append)
-        if code:
-            # The screen that follows says a success; only a failure needs words.
+        try:
+            failed = bool(await self._runner.stream(argv, lambda _line: None))
+        except OSError:
+            failed = True
+        if failed:
             self._finish_welcome()
-            for line in heard:
-                self._emit(line)
-            self._write(_say("exit_code", code=code))
+            words = "login_failed" if command == "login" else "logout_failed"
+            self._write(Text(_say(words), style=_style("warning")))
         self.refresh_status_soon()
         self.sync_gate()
 

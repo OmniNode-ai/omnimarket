@@ -708,7 +708,8 @@ words:
   gate_sign_in: Login
   gate_exit: Exit
   gate_failed: The sign-in did not finish. Choose Login to try again.
-  gate_failed_why: "The sign-in did not finish: {why}\nChoose Login to try again."
+  login_failed: The sign-in did not finish. Try /login again.
+  logout_failed: The sign-out did not finish. Try /logout again.
   signing_in: Signing in
   name_cut: "{shown}…"
   signing_out: Signing out
@@ -730,6 +731,8 @@ words:
   settings_theme: "Theme        {theme}"
   settings_theme_button: Change theme
   settings_reading: Reading your sign-in...
+  settings_read_failed: Your settings could not be read. Press Esc, then open /settings again.
+  settings_switch_failed: The environment could not be changed. Choose it again to retry.
   status_first: "{model} first"
   # Claude Code delegation in the status bar, as it is (OMN-23413).
   delegation_off: "delegation off"
