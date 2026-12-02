@@ -65,9 +65,9 @@ requirements:
   - id: req-omn25070-relation-inventory
     statement: omnimarket dev's generated relation inventory matches its generator, so the omninode-onex release and its version bump can pass CI.
     acceptance:
-      - id: AC8
+      - id: AC14
         statement: >-
-          AC8 (amendment 2026-12-02): docs/evidence/OMN-15423-relation-inventory.json equals the output of
+          AC14 (amendment 2026-12-02): docs/evidence/OMN-15423-relation-inventory.json equals the output of
           scripts/generate_application_relation_inventory.py, so the release pull requests are not held by a stale
           inventory -- falsifier: uv run --frozen pytest tests/unit/scripts/test_application_relation_inventory.py -q
           --no-cov, which fails on dev e6b5f20c2affd1cf776bdffbb8506c5612a0a6b2 (3 failed, 27 passed), where the
@@ -142,7 +142,7 @@ dod_evidence:
     description: The generated relation inventory matches its generator. Fails on dev e6b5f20c2affd1cf776bdffbb8506c5612a0a6b2, where node_overlay_drift_effect is missing from it.
     source: manual
     binds_ac:
-      - AC8
+      - AC14
     execution_scope: hosted_and_local
     checks:
       - check_type: test_passes
