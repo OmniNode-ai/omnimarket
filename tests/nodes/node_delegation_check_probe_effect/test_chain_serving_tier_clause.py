@@ -68,10 +68,12 @@ def _run(
     gateway = gateway or FakeGateway()
     gateway.chosen_provider = chosen_provider
     if receipt_provider is not None:
-        original = gateway.call
+        answer = gateway._answer
 
-        def call(method: str, path: str, **kw: Any) -> ModelGatewayObservation:
-            observed = original(method, path, **kw)
+        def replace(
+            method: str, path: str, auth: str, body: Any
+        ) -> ModelGatewayObservation | None:
+            observed = answer(method, path, auth, body)
             if (
                 "/receipt" in path
                 and observed.status == 200
@@ -81,9 +83,9 @@ def _run(
                 return ModelGatewayObservation(
                     status=200, body={**observed.body, "provider": receipt_provider}
                 )
-            return observed
+            return None
 
-        gateway.call = call  # type: ignore[method-assign]
+        gateway.override = replace
     reading = ModelResponderReading(
         base_url=BASE,
         answered=local_answers,
@@ -208,14 +210,15 @@ def test_a_request_naming_a_model_backend_or_provider_fails_the_clause() -> None
 def test_the_requests_a_check_sends_name_no_model() -> None:
     gateway = FakeGateway()
     seen: list[dict[str, Any]] = []
-    original = gateway.call
 
-    def call(method: str, path: str, **kw: Any) -> ModelGatewayObservation:
-        if method == "POST" and kw.get("body"):
-            seen.append(kw["body"]["payload"])
-        return original(method, path, **kw)
+    def record(
+        method: str, _path: str, _auth: str, body: Any
+    ) -> ModelGatewayObservation | None:
+        if method == "POST" and body:
+            seen.append(body["payload"])
+        return None
 
-    gateway.call = call  # type: ignore[method-assign]
+    gateway.override = record
     _run("C15", gateway=gateway)
     assert seen
     assert all(
