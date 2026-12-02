@@ -41,6 +41,23 @@ PYTHON = "3.12"
 INSTALL_LINE = "curl -fsSL https://omninode.ai/install.sh | bash"
 _CARRIED_KEYS = frozenset({"name", "specifier", "extras"})
 
+# Loads every command onex lists, in the installed environment's own python.
+# `onex --help` cannot do this: it prints declared help without importing. The
+# installer carries the same text; a test holds them together.
+COMMAND_LOAD_PROBE = """import sys
+import click
+from omnibase_core.cli.cli_commands import cli
+
+ctx = click.Context(cli, info_name="onex")
+for name in cli.list_commands(ctx):
+    try:
+        found = cli.get_command(ctx, name)
+    except Exception as error:
+        sys.exit(f"onex {name} cannot load: {type(error).__name__}: {error}")
+    if found is None:
+        sys.exit(f"onex {name} cannot load: it is listed but not found")
+"""
+
 
 class HandlerOnexUpdate:
     """Handler for ``node_onex_update_effect``."""
@@ -116,10 +133,10 @@ class HandlerOnexUpdate:
                 f" else than {self._env}. Run the installer again: {INSTALL_LINE}"
             )
         onex = str(self._env / "bin" / "onex")
-        # --help loads every command, so a command that cannot import shows here.
-        if not self._succeeds([onex, "--help"]):
+        broken = self._broken_command()
+        if broken:
             raise ModelOnexError(
-                f"onex {plan.target} was installed but does not start. Go back with:"
+                f"onex {plan.target} was installed but {broken}. Go back with:"
                 f" uv tool install --python {PYTHON} --no-build"
                 f" {PACKAGE}=={plan.installed}"
             )
@@ -237,6 +254,25 @@ class HandlerOnexUpdate:
         except (OSError, ValueError, KeyError, TypeError):
             return False
         return True
+
+    def _broken_command(self) -> str | None:
+        """Why a command of the new install cannot load, or None when all load."""
+        python = str(self._env / "bin" / "python")
+        try:
+            completed = subprocess.run(
+                [python, "-P", "-c", COMMAND_LOAD_PROBE],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=240,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return f"its commands could not be checked ({type(error).__name__})"
+        if completed.returncode == 0:
+            return None
+        lines = completed.stderr.strip().splitlines()
+        return lines[-1][:300] if lines else "its commands cannot load"
 
     @staticmethod
     def _succeeds(command: list[str]) -> bool:

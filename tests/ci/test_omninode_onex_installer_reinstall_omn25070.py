@@ -25,6 +25,7 @@ import re
 import select
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -55,7 +56,9 @@ TOOLS = (
 _FAKE_UV = r"""#!/bin/sh
 case "$1 $2" in
     "--version ") echo "uv 0.13.8" ;;
-    "tool dir") echo "$FAKE_BIN" ;;
+    "tool dir")
+        if [ "$3" = "--bin" ]; then echo "$FAKE_BIN"; else echo "$FAKE_TOOLS"; fi
+        ;;
     "tool list") cat "$FAKE_STATE/list" 2>/dev/null ;;
     "tool install")
         echo "$*" >> "$FAKE_STATE/installs"
@@ -81,6 +84,44 @@ case "$*" in
     "") echo "launched @V@" >> "$FAKE_STATE/launched" ;;
 esac
 """
+
+
+# A stand-in for the installed omnibase_core: root help is metadata and always
+# answers, while loading ``models`` can fail, as a broken release would.
+_FAKE_CORE = """
+import os
+
+import click
+
+
+class _Lazy(click.Group):
+    def list_commands(self, ctx):
+        return ["models", "setup"]
+
+    def get_command(self, ctx, name):
+        if name == "models" and os.path.exists(os.environ["FAKE_BROKEN"]):
+            raise ImportError("No module named 'gone'")
+        return click.Command(name)
+
+
+cli = _Lazy()
+"""
+
+
+def _tool_python(root: Path, path: Path, broken: Path) -> None:
+    """The tool environment's python, with the stand-in core on its path."""
+    package = root / "fakecore" / "omnibase_core"
+    (package / "cli").mkdir(parents=True, exist_ok=True)
+    (package / "__init__.py").write_text("")
+    (package / "cli" / "__init__.py").write_text("")
+    (package / "cli" / "cli_commands.py").write_text(_FAKE_CORE)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "#!/bin/sh\n"
+        f"PYTHONPATH='{root / 'fakecore'}' FAKE_BROKEN='{broken}' "
+        f"exec '{sys.executable}' \"$@\"\n"
+    )
+    path.chmod(0o755)
 
 
 class Machine:
@@ -109,6 +150,11 @@ class Machine:
             if found:
                 (tools / name).symlink_to(found)
         self.stub("uv", _FAKE_UV)
+        _tool_python(
+            root,
+            root / "tool-envs" / "omninode-onex" / "bin" / "python",
+            self.state / "command.broken",
+        )
         (self.state / "onex.template").write_text(_FAKE_ONEX)
         self.env = {
             "HOME": str(self.home),
@@ -116,6 +162,7 @@ class Machine:
             "SHELL": "/bin/bash",
             "LANG": "en_US.UTF-8",
             "FAKE_BIN": str(self.bin),
+            "FAKE_TOOLS": str(root / "tool-envs"),
             "FAKE_STATE": str(self.state),
         }
 
@@ -292,6 +339,17 @@ def test_a_dashboard_that_will_not_restart_is_a_warning(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert "onex dashboard start" in result.stderr
     assert "warning:" in result.stderr
+
+
+def test_a_command_that_cannot_load_fails_the_install(tmp_path: Path) -> None:
+    """Root help is declared metadata, so it answers even when a command is broken."""
+    machine = Machine(tmp_path)
+    (machine.state / "command.broken").touch()
+    result = machine.run()
+    assert result.returncode == 1, result.stderr
+    assert "onex models cannot load" in result.stderr
+    assert "No module named 'gone'" in result.stderr
+    assert "Done." not in result.stderr
 
 
 def test_a_terminal_shows_the_header_rail_and_ready_card(tmp_path: Path) -> None:

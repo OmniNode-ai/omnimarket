@@ -58,9 +58,46 @@ if not (state / "uv.noop").exists():
 
 _FAKE_ONEX = """#!/bin/sh
 echo "$*" >> {state}/onex.log
-if [ "$1" = "--help" ] && [ -e {state}/onex.broken ]; then exit 1; fi
 if [ "$1" = "dashboard" ] && [ -e {state}/dashboard.broken ]; then exit 1; fi
 """
+
+
+# A stand-in for the installed omnibase_core: root help is metadata and always
+# answers, while loading ``models`` can fail, as a broken release would.
+_FAKE_CORE = """
+import os
+
+import click
+
+
+class _Lazy(click.Group):
+    def list_commands(self, ctx):
+        return ["models", "setup"]
+
+    def get_command(self, ctx, name):
+        if name == "models" and os.path.exists(os.environ["FAKE_BROKEN"]):
+            raise ImportError("No module named 'gone'")
+        return click.Command(name)
+
+
+cli = _Lazy()
+"""
+
+
+def _tool_python(root: Path, path: Path, broken: Path) -> None:
+    """The tool environment's python, with the stand-in core on its path."""
+    package = root / "fakecore" / "omnibase_core"
+    (package / "cli").mkdir(parents=True, exist_ok=True)
+    (package / "__init__.py").write_text("")
+    (package / "cli" / "__init__.py").write_text("")
+    (package / "cli" / "cli_commands.py").write_text(_FAKE_CORE)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "#!/bin/sh\n"
+        f"PYTHONPATH='{root / 'fakecore'}' FAKE_BROKEN='{broken}' "
+        f"exec '{sys.executable}' \"$@\"\n"
+    )
+    path.chmod(0o755)
 
 
 class _Quiet(SimpleHTTPRequestHandler):
@@ -94,6 +131,7 @@ class Machine:
             )
         self.receipt('{ name = "omninode-onex", specifier = "==0.0.1.post2" }')
         self._executable(self.env / "bin" / "onex", _FAKE_ONEX.format(state=self.state))
+        _tool_python(root, self.env / "bin" / "python", self.state / "command.broken")
         self.add_uv(self.path / "uv")
         onex = self.home / ".onex"
         onex.mkdir()
@@ -298,7 +336,7 @@ def test_a_failed_install_says_what_is_still_installed(machine: Machine) -> None
 
 @pytest.mark.parametrize(
     ("fault", "said"),
-    [("uv.noop", f"still {OLD}"), ("onex.broken", "does not start")],
+    [("uv.noop", f"still {OLD}"), ("command.broken", "onex models cannot load")],
 )
 def test_an_install_that_did_not_work_is_not_reported_as_done(
     machine: Machine, fault: str, said: str
@@ -353,6 +391,23 @@ def test_a_dashboard_that_will_not_restart_is_a_warning(machine: Machine) -> Non
     result = machine.run()
     assert result.exit_code == 0, result.output
     assert "Run `onex dashboard start`" in result.output
+
+
+def test_the_installer_and_the_update_load_commands_the_same_way() -> None:
+    from omnimarket.nodes.node_onex_installer_render_compute.handlers.handler_onex_installer_render import (
+        HandlerOnexInstallerRender,
+    )
+    from omnimarket.nodes.node_onex_installer_render_compute.models.model_onex_installer import (
+        ModelOnexInstallerRequest,
+    )
+    from omnimarket.nodes.node_onex_update_effect.handlers import handler_onex_update
+
+    root = Path(__file__).resolve().parents[3]
+    request = ModelOnexInstallerRequest.model_validate_json(
+        (root / "packages/omninode-onex/installer.json").read_text()
+    )
+    script = HandlerOnexInstallerRender().handle(request).script
+    assert f"COMMAND_LOAD_PROBE='{handler_onex_update.COMMAND_LOAD_PROBE}'" in script
 
 
 def test_the_update_installs_under_the_installers_python() -> None:

@@ -46,8 +46,8 @@ _TEMPLATE = r"""
 #      from PyPI. uv downloads Python 3.12 itself if you do not have it.
 #      Running the installer again is safe: the same version is a no-op and a
 #      newer installer upgrades in place.
-#   6. Runs `onex --version` and tells you how to put uv's bin directory on
-#      PATH if it is not there yet.
+#   6. Runs `onex --version`, loads every onex command, and tells you how to
+#      put uv's bin directory on PATH if it is not there yet.
 #   7. Restarts a dashboard still running from an older onex.
 #
 # In a terminal it shows a header, a step rail and, at the end, a choice to
@@ -76,6 +76,22 @@ UV_VERSION="@UV_VERSION@"
 UV_MIN_VERSION="@UV_MIN_VERSION@"
 UV_DEFAULT_BASE_URL="@UV_DOWNLOAD_BASE_URL@"
 SUPPORT_URL="@SUPPORT_URL@"
+
+# Loads every command onex lists. `onex --help` cannot do this: it prints each
+# command's declared help without importing it.
+COMMAND_LOAD_PROBE='import sys
+import click
+from omnibase_core.cli.cli_commands import cli
+
+ctx = click.Context(cli, info_name="onex")
+for name in cli.list_commands(ctx):
+    try:
+        found = cli.get_command(ctx, name)
+    except Exception as error:
+        sys.exit(f"onex {name} cannot load: {type(error).__name__}: {error}")
+    if found is None:
+        sys.exit(f"onex {name} cannot load: it is listed but not found")
+'
 
 TMP_DIR=""
 INTERACTIVE=0
@@ -517,12 +533,11 @@ EOF
     local reported
     reported="$("$bin_dir/onex" --version 2>&1)" ||
         fail "onex was installed but 'onex --version' failed:" "$reported"
-    # --help loads every command's entry point, so it catches a command that
-    # cannot import, which --version alone does not.
-    local help_output
-    help_output="$("$bin_dir/onex" --help 2>&1)" ||
-        fail "onex was installed but 'onex --help' failed, so a command cannot load:" \
-            "$(printf '%s\n' "$help_output" | grep -E 'Error' | tail -n 1 | cut -c1-300)" \
+    local tool_python load_output
+    tool_python="$("$uv" tool dir </dev/null)/$ONEX_PACKAGE/bin/python"
+    load_output="$("$tool_python" -P -c "$COMMAND_LOAD_PROBE" 2>&1 </dev/null)" ||
+        fail "onex was installed but a command cannot load:" \
+            "$(printf '%s\n' "$load_output" | tail -n 1 | cut -c1-300)" \
             "Report it at $SUPPORT_URL; installing again will not fix it."
     say "Installed: $reported ($bin_dir/onex)"
     if [ "$replace_dashboard" = "1" ]; then
