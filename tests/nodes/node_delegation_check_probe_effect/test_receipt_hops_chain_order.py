@@ -34,7 +34,7 @@ def _obs(*hops: ModelDelegationHop) -> ModelDelegateObservation:
 
 def test_local_then_openrouter_then_claude_reads_green() -> None:
     clause = grade_hop_chain_order(
-        _obs(_hop("local"), _hop("openrouter"), _hop("claude_api", outcome="accept"))
+        _obs(_hop("local"), _hop("openrouter"), _hop("claude", outcome="accept"))
     )
     assert clause.ok, clause.detail
 
@@ -44,7 +44,7 @@ def test_any_model_passes_when_the_order_holds() -> None:
 
 
 def test_claude_before_openrouter_reads_red() -> None:
-    assert not grade_hop_chain_order(_obs(_hop("claude_api"), _hop("openrouter"))).ok
+    assert not grade_hop_chain_order(_obs(_hop("claude"), _hop("openrouter"))).ok
 
 
 def test_a_local_hop_after_a_cloud_hop_reads_red() -> None:
@@ -63,3 +63,7 @@ def test_a_hop_missing_backend_model_or_outcome_reads_red() -> None:
 
 def test_a_tier_outside_the_chain_reads_red() -> None:
     assert not grade_hop_chain_order(_obs(_hop("cheap_cloud"))).ok
+
+
+def test_the_retired_claude_api_tier_name_reads_red() -> None:
+    assert not grade_hop_chain_order(_obs(_hop("local"), _hop("claude_api"))).ok
