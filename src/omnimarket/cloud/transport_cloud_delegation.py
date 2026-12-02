@@ -561,11 +561,10 @@ class TransportCloudDelegation:
 
         if response.status_code in (401, 403):
             raise ModelOnexError(
-                f"the gateway rejected the API key ({response.status_code}) "
-                f"when asked to {operation}. A key is valid only at the gateway "
-                f"that minted it, and this call went to {self._base_url}; the "
-                f"key may also be revoked or truncated on paste. "
-                f"To replace it, {_LOGIN_HINT}.",
+                f"the gateway rejected the API key ({response.status_code}) when asked "
+                f"to {operation}. A key is valid only at the gateway that minted it, "
+                f"and this call went to {self._base_url}; the key may also be revoked "
+                f"or truncated on paste. To replace it, {_LOGIN_HINT}.",
                 error_code=EnumCoreErrorCode.AUTHENTICATION_ERROR,
             )
 
