@@ -20,6 +20,7 @@ from omnimarket.nodes.node_dev_tag_pin_mover_compute.models import (
     EnumPinSupersedeVerdict,
     ModelOpenPinPr,
     ModelPinSupersedeRequest,
+    ModelPinSupersedeResult,
 )
 
 pytestmark = pytest.mark.unit
@@ -42,7 +43,7 @@ def _cascade(infra: str, core: str = "0.47.12") -> ModelOpenPinPr:
     )
 
 
-def _run(successor: ModelOpenPinPr, age: int | None = None):  # type: ignore[no-untyped-def]
+def _run(successor: ModelOpenPinPr, age: int | None = None) -> ModelPinSupersedeResult:
     return HandlerDevTagPinSupersede().handle(
         ModelPinSupersedeRequest(
             consumer="omnimarket",
