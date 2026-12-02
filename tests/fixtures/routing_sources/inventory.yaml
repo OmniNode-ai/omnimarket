@@ -135,6 +135,15 @@ sources:
       - "src/omnimarket/handlers/delegation_model_scope.py:resolve_path_config(MODEL_SCOPE_CONFIG_PATH_ENV_KEY)"
     precedence:
       probe: model_scope_local_tiers
+  - id: lane_work_help_tiers
+    selects: the help escalation chain, which backend, harness, model and effort each help tier runs with
+    resolver: omnimarket.nodes.node_lane_work_orchestrator.handlers.overlay_help_tiers:load_help_tiers
+    packaged_defaults: []
+    overlay: the node_lane_work_orchestrator overlay document, settings store root first and then the declared ONEX_SKILL_OVERLAY_ROOTS file; no overlay document is a refusal, there is no built-in chain
+    resolution_sites:
+      - "src/omnimarket/nodes/node_lane_work_orchestrator/handlers/overlay_help_tiers.py:find_node_overlay(NODE_NAME)"
+    precedence:
+      probe: lane_work_help_tiers
 not_routing_resolution_sites:
   - site: "src/omnimarket/nodes/node_host_installer_overlay_env_probe/handlers/handler_overlay_env_probe.py:find_node_overlay(node)"
     reason: finds the overlay file of a node to read the names of the environment variables it declares; it chooses no backend, model, tier or provider

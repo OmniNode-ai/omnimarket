@@ -2828,6 +2828,7 @@
       "partitioning": [],
       "producer": "node_projection_agent_actions",
       "readers": [
+        "node_lane_work_orchestrator",
         "node_observability_sink_effect",
         "node_retention_cleanup"
       ],
