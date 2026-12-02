@@ -39,7 +39,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Sequence
-from datetime import UTC, datetime
+from datetime import datetime
 from threading import Lock
 from uuid import UUID
 
@@ -83,6 +83,7 @@ from omnimarket.events.model_ledger_row_event import (
     ModelLedgerRulingEvent,
     ModelLedgerTerminalEvent,
 )
+from omnimarket.handlers.ledger_stamp import parse_stamp
 from omnimarket.models.model_work_ledger_fold_request import (
     ModelWorkLedgerFoldRequest,
 )
@@ -113,10 +114,6 @@ _RELATION_FIELDS: tuple[Relation, ...] = (
 
 class WorkLedgerFoldError(ValueError):
     """The row cannot be folded: it is not a canonical ledger row."""
-
-
-def parse_stamp(value: str) -> datetime:
-    return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
 
 
 def target_stamp_of(ref: str) -> datetime | None:

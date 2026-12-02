@@ -38,7 +38,7 @@ from omnimarket.events.model_ledger_row_event import (
     ModelLedgerRowEventBase,
     ModelLedgerTerminalEvent,
 )
-from omnimarket.handlers.work_ledger_fold import parse_stamp
+from omnimarket.handlers.ledger_stamp import parse_stamp
 from omnimarket.nodes.node_compaction_ground_truth_compute.handlers.ledger_view import (
     LedgerView,
     build_view,

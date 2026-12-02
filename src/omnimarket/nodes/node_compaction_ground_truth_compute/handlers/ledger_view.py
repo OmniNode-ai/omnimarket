@@ -13,27 +13,21 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from omnimarket.events.model_ledger_row_event import (
     ModelLedgerRowEventBase,
 )
-from omnimarket.handlers.work_ledger_fold import (
-    WorkLedgerFoldError,
-    apply_ops,
-    close_relationships,
-    fold_row,
-    parse_stamp,
-)
-from omnimarket.models.model_work_ledger_fold_request import (
-    ModelWorkLedgerFoldRequest,
-)
-from omnimarket.models.model_work_ledger_fold_result import (
-    ModelWorkLedgerFoldResult,
-    ModelWorkLedgerLink,
-)
+from omnimarket.handlers.ledger_stamp import parse_stamp
 from omnimarket.nodes.node_work_ledger_emit_effect.handlers.row_parser import (
     parse_ledger_row,
 )
+
+if TYPE_CHECKING:
+    from omnimarket.models.model_work_ledger_fold_result import (
+        ModelWorkLedgerFoldResult,
+        ModelWorkLedgerLink,
+    )
 
 
 @dataclass(frozen=True)
@@ -61,6 +55,19 @@ def split_list(value: str | None) -> tuple[str, ...]:
 
 
 def build_view(rows: tuple[str, ...], now: datetime) -> LedgerView:
+    # The fold and its work event union cost about 0.6 s to import. Wiring this handler at
+    # runtime boot runs on the event loop, so the fold is read on the first view, not then
+    # (OMN-24052: the composed-runtime-boot loop-hold bound is 1.0 s).
+    from omnimarket.handlers.work_ledger_fold import (
+        WorkLedgerFoldError,
+        apply_ops,
+        close_relationships,
+        fold_row,
+    )
+    from omnimarket.models.model_work_ledger_fold_request import (
+        ModelWorkLedgerFoldRequest,
+    )
+
     kept = [row.strip() for row in rows if row.strip()]
     prefix_hash = hashlib.sha256("\n".join(kept).encode("utf-8")).hexdigest()
     parsed: list[
