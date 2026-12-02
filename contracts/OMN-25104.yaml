@@ -31,8 +31,8 @@ requirements:
   - id: req-omn25104-onex-carries-1118
     statement: The customer onex package installs the omnimarket release that serves OmniDash v1.1.18.
     acceptance:
-      - id: AC10
-        statement: 'AC10: omninode-onex 0.0.1.post2 pins omnimarket 0.4.333 or later, the first release carrying the OmniDash v1.1.18 pin, and its installer names the same version -- falsifier: the onex dashboard pin test fails on the 0.0.1.post1 package that pins omnimarket 0.4.324'
+      - id: AC16
+        statement: 'AC16: omninode-onex 0.0.1.post2 pins omnimarket 0.4.333 or later, the first release carrying the OmniDash v1.1.18 pin, and its installer names the same version -- falsifier: the onex dashboard pin test fails on the 0.0.1.post1 package that pins omnimarket 0.4.324'
 evidence_requirements:
   - kind: tests
     description: The done-items compute and projection writer cases.
@@ -184,11 +184,11 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/projection/test_dashboard_bundle_pin_omn23212.py -q -p no:randomly
         cwd: .
-  - id: dod-omn25104-ac10-onex-carries-1118
-    description: AC10 the onex package pins omnimarket 0.4.333 or later under a new version that its installer names; it fails on the 0.0.1.post1 package.
+  - id: dod-omn25104-ac16-onex-carries-1118
+    description: AC16 the onex package pins omnimarket 0.4.333 or later under a new version that its installer names; it fails on the 0.0.1.post1 package.
     source: manual
     binds_ac:
-      - AC10
+      - AC16
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/ci/test_onex_pins_dashboard_1118_omn25104.py -q -p no:randomly

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The customer onex package installs the omnimarket that serves OmniDash v1.1.18.
 
-OMN-25104 AC10. omnimarket v0.4.333 is the first release cut after
+OMN-25104 AC16. omnimarket v0.4.333 is the first release cut after
 omnimarket#7270 moved the dashboard bundle pin to OmniDash v1.1.18. A customer
 install of omninode-onex that pins an older omnimarket serves v1.1.17, whose
 Overview cards overlap, and a release that keeps the old package version never
