@@ -2340,6 +2340,26 @@ class _SiblingCheckoutMissing(str):
     """Typed cwd refusal; a command's output cannot manufacture this cause."""
 
 
+def containment_roots(registry_root: str | Path) -> tuple[Path, Path]:
+    """The two resolved roots a check path may live under.
+
+    ``OMNI_HOME`` itself and ``OMNI_HOME/omni_worktrees``, each resolved. On a
+    host where ``omni_worktrees`` is a symlink to another volume the second root
+    is the symlink's target, so a worktree there passes while ``..`` and paths
+    outside both roots are still refused.
+    """
+    home = Path(registry_root)
+    return home.resolve(), (home / "omni_worktrees").resolve()
+
+
+def _outside_roots(candidate: Path, roots: tuple[Path, ...]) -> bool:
+    return not any(candidate.is_relative_to(root) for root in roots)
+
+
+def _roots_text(roots: tuple[Path, ...]) -> str:
+    return " or ".join(str(root) for root in roots)
+
+
 class EvidenceCollector:
     """Loads a ticket contract and runs dod_evidence checks.
 
@@ -4709,14 +4729,15 @@ class EvidenceCollector:
         anchor = contract_tree.resolve() if relative and contract_tree else None
         candidate = (anchor / rendered if anchor else Path(rendered)).resolve()
 
-        omni_home = os.environ.get("OMNI_HOME")
-        if omni_home:
-            base = Path(omni_home).resolve()
+        home_env = os.environ.get("OMNI_HOME")
+        if home_env:
+            roots = containment_roots(home_env)
+            base = roots[0]
             in_own_tree = anchor is not None and candidate.is_relative_to(anchor)
-            if not in_own_tree and not candidate.is_relative_to(base):
+            if not in_own_tree and _outside_roots(candidate, roots):
                 return None, (
                     f"cwd escapes OMNI_HOME containment: {cwd_template!r} "
-                    f"resolved to {candidate}"
+                    f"resolved to {candidate}, outside {_roots_text(roots)}"
                 )
 
             sibling = re.fullmatch(
@@ -6968,10 +6989,11 @@ class EvidenceCollector:
         if ".." in raw_path_obj.parts:
             return False, f"Path traversal not allowed: {raw_path}"
 
-        omni_home = os.environ.get("OMNI_HOME")
+        home_env = os.environ.get("OMNI_HOME")
         # Containment base: OMNI_HOME (or cwd fallback). All resolved paths must
         # land inside this boundary regardless of where they were resolved from.
-        base = Path(omni_home).resolve() if omni_home else Path.cwd().resolve()
+        roots = containment_roots(home_env) if home_env else (Path.cwd().resolve(),)
+        base = roots[0]
 
         # Relative-path resolution root: prefer the OCC repo root when this
         # contract lives under onex_change_control/, mirroring the cwd
@@ -6989,15 +7011,17 @@ class EvidenceCollector:
             safe_matches: list[Path] = []
             for match in glob.glob(str(candidate)):
                 resolved_match = Path(match).resolve()
-                if resolved_match.is_relative_to(base):
+                if not _outside_roots(resolved_match, roots):
                     safe_matches.append(resolved_match)
             if not safe_matches:
                 return False, f"No matches for glob: {raw_path}"
             return True, f"OK: {len(safe_matches)} match(es) for {raw_path}"
 
         resolved_target = candidate.resolve()
-        if not resolved_target.is_relative_to(base):
-            return False, f"Path traversal not allowed: {raw_path}"
+        if _outside_roots(resolved_target, roots):
+            return False, (
+                f"Path traversal not allowed: {raw_path} (outside {_roots_text(roots)})"
+            )
         if not resolved_target.exists():
             return False, f"Path does not exist: {raw_path}"
         return True, f"OK: exists {raw_path}"
