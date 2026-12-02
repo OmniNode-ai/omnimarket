@@ -46,6 +46,17 @@ event_bus:
     - "onex.evt.omnimarket.pool-usage-verdict-evaluated.v1"
     - "onex.evt.omniclaude.tool-executed.v1"
 externally_produced_topics: []
+# Served only by the runtime's http_mount below; the onex.nodes entry point in pyproject.toml is what the runtime's
+# discovery loads, so a customer's POST is the trigger and no bus topic starts it.
+runtime_dispatch:
+  callers:
+    - path: pyproject.toml
+# The runtime's discovery gate skips a contract whose publish_topics reach a package domain outside
+# ONEX_ACTIVE_RUNTIME_PACKAGES (omnibase_infra,omnimarket on dev), so without this key the door answered 404 on dev.
+# This door produces a tenant's own ToolExecuted records for omniclaude and consumes nothing from it; the same
+# per-contract escape hatch node_event_emit_effect uses (OMN-15971) wires it without activating the omniclaude domain.
+compatibility_publish_topics:
+  - "onex.evt.omniclaude.tool-executed.v1"
 published_events:
   - topic: "onex.evt.omnimarket.pool-usage-verdict-evaluated.v1"
     event_type: "PoolUsageVerdictEvaluated"
