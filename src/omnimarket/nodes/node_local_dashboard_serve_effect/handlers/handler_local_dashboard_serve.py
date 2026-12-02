@@ -89,6 +89,7 @@ from omnimarket.models.model_projection_read import (
 from omnimarket.nodes.node_local_dashboard_serve_effect.bundle import (
     DashboardBundleError,
     ensure_bundle,
+    load_pin,
 )
 from omnimarket.nodes.node_local_dashboard_serve_effect.handlers.handler_native_environment_report import (
     build_native_report,
@@ -204,6 +205,7 @@ def create_dashboard_app(
     topic_map: dict[str, ProjectionTableConfig] | None = None,
     pages: Path | None = None,
     row_source: ProtocolProjectionRowSource | None = None,
+    pages_version: str | None = None,
 ) -> FastAPI:
     """The loopback app: the catalogue, reads dispatched to the read node, and the pages.
 
@@ -235,6 +237,10 @@ def create_dashboard_app(
         return JSONResponse(
             {
                 "tenant": tenant,
+                "dashboard_protocol": DASHBOARD_PROTOCOL,
+                # The dashboard pages this process serves (the pinned OmniDash
+                # version), so onex replaces it after an upgrade brings newer pages.
+                "dashboard_pages": pages_version,
                 "topics": [
                     _catalogue_row(cfg, failures.get(cfg.topic))
                     for cfg in topics.values()
@@ -528,6 +534,12 @@ def _token_required() -> JSONResponse:
     )
 
 
+#: What this server serves, named on its catalogue answer. onex replaces a running
+#: dashboard that names another, or none: that one was started by an older onex and
+#: lacks what this one needs (the open code below, first of all). Raise it whenever
+#: onex starts to depend on a route or field an earlier server does not have.
+DASHBOARD_PROTOCOL = 2
+
 #: Where ``onex dashboard open --local`` asks for a code to open the page with.
 OPEN_CODE_PATH = "/local-open"
 _OPEN_CODE_PARAM = "open"
@@ -688,12 +700,17 @@ class HandlerLocalDashboardServe:
             else None
         )
         pages = self._pages if self._pages is not None else self._resolve_pages()
+        try:
+            pages_version: str | None = load_pin().version
+        except DashboardBundleError:
+            pages_version = None
         app = create_dashboard_app(
             handler=HandlerProjectionRead(topic_map=topics, row_source=source),
             tenant=request.tenant_id,
             topic_map=topics,
             pages=pages,
             row_source=source,
+            pages_version=pages_version,
         )
         require_local_access(
             app, token=request.access_token.get_secret_value(), port=request.port

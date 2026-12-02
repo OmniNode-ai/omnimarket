@@ -100,6 +100,24 @@ class HandlerSetupDashboard:
             temporary.unlink(missing_ok=True)
 
     def _ready(self, record: ModelSetupDashboardProcess) -> bool:
+        """Ours, alive, answering for this tenant, and serving what this onex needs.
+
+        That is this onex's dashboard protocol and the dashboard pages installed
+        with it; a server from an older onex, or with older pages, is replaced.
+        """
+        from omnimarket.nodes.node_local_dashboard_serve_effect.bundle import (
+            DashboardBundleError,
+            load_pin,
+        )
+        from omnimarket.nodes.node_local_dashboard_serve_effect.handlers.handler_local_dashboard_serve import (
+            DASHBOARD_PROTOCOL,
+        )
+
+        try:
+            pages: str | None = load_pin().version
+        except DashboardBundleError:
+            pages = None  # no installed pin to compare: the protocol decides
+
         identity = read_local_tenant_identity(db_path=self._store.db_path)
         if identity is None or str(identity.tenant_uuid) != record.tenant_id:
             return False
@@ -113,9 +131,14 @@ class HandlerSetupDashboard:
                 record.url + "/projections",
                 headers={"authorization": "Bearer " + token},
             )
+        if response.status_code != 200:
+            return False
+        answer = response.json()
         return (
-            response.status_code == 200
-            and response.json().get("tenant") == record.tenant_id
+            isinstance(answer, dict)
+            and answer.get("tenant") == record.tenant_id
+            and answer.get("dashboard_protocol") == DASHBOARD_PROTOCOL
+            and (pages is None or answer.get("dashboard_pages") == pages)
         )
 
     def observe(self, plan: ModelSetupPlan) -> ModelSetupObservation:
@@ -147,12 +170,23 @@ class HandlerSetupDashboard:
         """The running dashboard's address, and the same with a code to open it once.
 
         Never the token: the browser's command line can be read by every user of
-        this machine. None when it is not running; raises when it gives no code (it
-        was started by an older onex).
+        this machine. None when it is not running. A running one started by an
+        older onex is replaced once first; raises when the replacement is still
+        not current, or gives no code.
         """
         record = self._read()
-        if record is None or not self._ready(record):
+        if record is None:
             return None
+        if not self._ready(record):
+            if _stamp(record.pid) != record.process_stamp:
+                return None  # not running: nothing to replace
+            self.start()
+            record = self._read()
+            if record is None or not self._ready(record):
+                raise RuntimeError(
+                    "The local dashboard was started again but still does not "
+                    "serve this onex"
+                )
         token = asyncio.run(self._store.get_secret(record.credential_ref)) or ""
         with httpx.Client(timeout=3, trust_env=False, follow_redirects=False) as client:
             answer = client.post(
@@ -189,6 +223,10 @@ class HandlerSetupDashboard:
             self._stop_record(record)
 
     def apply(self, plan: ModelSetupPlan) -> None:
+        self.start()
+
+    def start(self) -> None:
+        """Serve a current dashboard: keep a ready one, replace any other we own."""
         self._home.mkdir(mode=0o700, parents=True, exist_ok=True)
         fd = os.open(
             self._home / "dashboard.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600
