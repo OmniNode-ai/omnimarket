@@ -5,14 +5,14 @@
 The seam test drives the handler through omnibase_core's ``RuntimeDispatch``,
 which publishes a bare ``list`` return. The compose runtime does not: it wires
 this node through omnibase_infra ``handler_wiring``, whose
-``_normalize_handler_result`` drops a bare sequence unless the def-B fan-out
-seam flag is set, and the state_io in-row outbox then captures nothing. On the
+``_normalize_handler_result`` once dropped a bare sequence unless the def-B fan-out
+seam flag was set (omnibase_infra removed that switch), and the state_io in-row outbox then captures nothing. On the
 .201 dev lane that left every pr_landing_workflow_state row at UNSEEN with a
 GitHub read recorded in flight and nothing on the request topic.
 
 These tests go through the two functions the kernel itself calls: the one that
 picks the entrypoint, and the one that turns its return into output events,
-with the seam flag unset as it is on every lane.
+with no seam flag, as the runtime publishes a fan-out return unconditionally.
 """
 
 from __future__ import annotations
@@ -20,7 +20,6 @@ from __future__ import annotations
 import pytest
 from omnibase_core.enums.enum_node_kind import EnumNodeKind
 from omnibase_infra.runtime.auto_wiring.handler_wiring import (
-    ENV_MULTI_EVENT_PUBLISH_SEAM,
     _normalize_handler_result,
     _resolve_effective_handle_method,
 )
@@ -79,10 +78,9 @@ def test_the_handler_class_declares_the_runtime_entrypoint() -> None:
 
 
 @pytest.mark.asyncio
-async def test_handle_async_a_push_prompt_reaches_the_kernel_as_one_read_request(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv(ENV_MULTI_EVENT_PUBLISH_SEAM, raising=False)
+async def test_handle_async_a_push_prompt_reaches_the_kernel_as_one_read_request() -> (
+    None
+):
     message = prompt()
 
     events = await _kernel_output_events(_handler(), message)
@@ -95,10 +93,7 @@ async def test_handle_async_a_push_prompt_reaches_the_kernel_as_one_read_request
 
 
 @pytest.mark.asyncio
-async def test_handle_async_a_dropped_message_publishes_nothing(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv(ENV_MULTI_EVENT_PUBLISH_SEAM, raising=False)
+async def test_handle_async_a_dropped_message_publishes_nothing() -> None:
     handler = _handler()
     first = prompt()
     await _kernel_output_events(handler, first)
