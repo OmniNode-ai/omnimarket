@@ -33,6 +33,11 @@ requirements:
     acceptance:
       - id: AC16
         statement: 'AC16: omninode-onex 0.0.1.post2 pins omnimarket 0.4.333 or later, the first release carrying the OmniDash v1.1.18 pin, and its installer names the same version -- falsifier: the onex dashboard pin test fails on the 0.0.1.post1 package that pins omnimarket 0.4.324'
+  - id: req-omn25104-sweep-reads-both-contracts
+    statement: The DoD sweep reads a ticket's contract from every repository that carries one and merges their bindings.
+    acceptance:
+      - id: AC17
+        statement: 'AC17: the DoD sweep reads the ticket''s contract from every repository that carries one and merges dod_evidence counts and binds_ac labels -- falsifier: uv run pytest -q tests/test_dod_sweep_two_repo_contracts_omn25104.py --no-cov -n 0 -p no:randomly fails 3 of 3 on the merge base, where the request rejects contract_roots'
 evidence_requirements:
   - kind: tests
     description: The done-items compute and projection writer cases.
@@ -196,6 +201,8 @@ dod_evidence:
   - id: dod-omn25104-sweep-reads-both-repository-contracts
     description: The DoD sweep reads the ticket's contract from every repository that carries one and merges their bindings, because OMN-25104's criteria are bound in omnimarket's contract (AC1, AC2, AC5) and omnidash's (AC3, AC6). The cases fail on the merge base, where the sweep takes one contract_root.
     source: manual
+    binds_ac:
+      - AC17
     checks:
       - check_type: test_passes
         check_value: uv run pytest -q tests/test_dod_sweep_two_repo_contracts_omn25104.py tests/test_golden_chain_dod_sweep_orchestrator.py --no-cov -n 0 -p no:randomly
