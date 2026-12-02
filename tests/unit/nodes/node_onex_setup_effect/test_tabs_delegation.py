@@ -78,7 +78,7 @@ async def test_one_toggle_and_no_save(size: tuple[int, int]) -> None:
         buttons = [button.id for button in app.screen.query("#deleg Button")]
         saves = list(app.screen.query("#dsave"))
         text = sup.screen_text(app)
-    assert len(switches) == len(set(switches)) == 20, switches
+    assert len(switches) == len(set(switches)) == 1, switches
     assert claude == "claude_code", claude
     assert buttons == ["dcancel"], buttons
     assert saves == [], saves

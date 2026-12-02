@@ -38,6 +38,7 @@ from textual.widgets import Static
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_toggle import WIDTH, ToggleSwitch, pill
+from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from tests.unit.nodes.node_onex_setup_effect import tabs_redesign_support as sup
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import _Runner
 
@@ -53,20 +54,19 @@ AGENTS = [
     "Hermes Agent",
     "GitHub Copilot CLI",
     "Google Antigravity CLI",
-    "Kilo Code",
-    "Kiro CLI",
-    "Goose",
-    "Cline CLI",
-    "Command Code",
-    "Mistral Vibe CLI",
-    "Kimi Code CLI",
-    "Qwen Code",
-    "Amp",
-    "DeepSeek Harness",
-    "Oh My Pi (OMP)",
 ]
 MARK = "ⓘ"
 IN_PROGRESS = "integration in progress"
+
+
+@pytest.fixture(autouse=True)
+def _agents_in_progress_have_rows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only Claude Code is on the tab today; these tests hold the rows and
+    switches an agent in progress gets once it joins it."""
+    agents = list(tui_design().delegation.agents[: len(AGENTS)])
+    monkeypatch.setattr(
+        cli_tui.DelegationScreen, "_listed", staticmethod(lambda: agents)
+    )
 
 
 def _texts(app: cli_tui.OnexTui, selector: str) -> list[str]:
@@ -244,8 +244,14 @@ async def test_the_row_with_the_keyboard_is_marked() -> None:
 
 
 @pytest.mark.parametrize("size", [*sup.SIZES, (173, 42)])
-async def test_the_switches_keep_clear_of_the_scrollbar(size: tuple[int, int]) -> None:
+async def test_the_switches_keep_clear_of_the_scrollbar(
+    size: tuple[int, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A11."""
+    agents_all = list(tui_design().delegation.agents)  # long enough to scroll
+    monkeypatch.setattr(
+        cli_tui.DelegationScreen, "_listed", staticmethod(lambda: agents_all)
+    )
     app = sup.app()
     async with app.run_test(size=size) as pilot:
         await sup.open_tab(pilot, app, "delegation")

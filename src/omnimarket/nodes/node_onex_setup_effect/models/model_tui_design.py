@@ -325,6 +325,8 @@ class ModelTuiDelegationAgent(BaseModel):
     #: agent's integration is in progress: its switch is remembered and sends
     #: nothing yet.
     live: bool = False
+    #: Not on the tab yet: no row and no switch.
+    soon: bool = False
 
 
 class ModelTuiDelegation(BaseModel):

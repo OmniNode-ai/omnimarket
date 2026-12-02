@@ -207,6 +207,14 @@ def _adds(runner: _Runner) -> list[tuple[str, ...]]:
     ]
 
 
+def _offered() -> set[str]:
+    """The providers written for /config, less any its feature flag keeps off."""
+    from omnimarket.nodes.node_onex_setup_effect import cli_tui
+
+    written = {e.provider for e in cli_tui.setup_provider_traits().picker}
+    return written & {e.provider for e in cli_tui._picker()}
+
+
 async def test_config_is_two_tabs_of_provider_and_status() -> None:
     """T1: yours under Configured, the rest under Available."""
     app, _ = _make(_runner())
@@ -218,9 +226,8 @@ async def test_config_is_two_tabs_of_provider_and_status() -> None:
         assert screen.view == "configured"
         assert _rows(screen) == ["openrouter", "ollama"]
         assert "ready" in _cells(screen, "openrouter")[1]
-        from omnimarket.nodes.node_onex_setup_effect import cli_tui
 
-        picker = {e.provider for e in cli_tui._picker()}
+        picker = _offered()
         tabs = [str(t.label) for t in screen.query("#views Tab")]
         available = picker - {"openrouter", "ollama"}
         assert tabs == ["Configured 2", f"Available {len(available)}"]
@@ -253,9 +260,7 @@ async def test_a_new_user_opens_on_available_and_search_finds_either_tab() -> No
         await _settle(pilot, 3)
         assert screen.view == "available"
         assert _rows(screen) == ["anthropic"]
-        available_count = len(
-            {entry.provider for entry in cli_tui._picker()} - {"openrouter", "ollama"}
-        )
+        available_count = len(_offered() - {"openrouter", "ollama"})
         assert _text(screen.query_one("#cfg-count")) == f"1 of {available_count}"
         await pilot.press("enter")
         await _settle(pilot, 3)
@@ -629,7 +634,7 @@ async def test_providers_read_as_a_framed_table_across_the_width() -> None:
 
 
 async def test_config_lists_catalogue_providers_without_fetching_models_dev() -> None:
-    """T15: the shipped list is offered without a runtime models.dev fetch."""
+    """T15: /config is filled without a runtime models.dev fetch."""
     runner = _runner()
     app, _ = _make(runner)
     async with app.run_test(size=(160, 40)) as pilot:
@@ -637,9 +642,9 @@ async def test_config_lists_catalogue_providers_without_fetching_models_dev() ->
         await _go_to(pilot, screen, "anthropic")
         from omnimarket.nodes.node_onex_setup_effect import cli_tui
 
-        offered = {e.provider for e in cli_tui._picker()}
-        assert set(_rows(screen)) == offered - {"openrouter"}
-        assert "deepseek" in offered
+        listed = {e.provider for e in cli_tui._picker()}
+        assert "deepseek" in listed  # control: the shipped list is longer
+        assert set(_rows(screen)) == _offered() - {"openrouter"}
         await pilot.press("enter")
         await _settle(pilot)
         window = app.screen

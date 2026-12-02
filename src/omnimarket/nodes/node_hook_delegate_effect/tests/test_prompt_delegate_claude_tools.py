@@ -44,14 +44,18 @@ pytestmark = pytest.mark.unit
 
 #: The two replies recorded on 2026-11-26 (delegation store rows 664 and 654).
 _RECORDED_REFUSALS = [
-    "I can't launch an Agent tool or any subagent from here, so I can't run that "
-    "task or repeat a subagent's answer. If you'd like, I can just answer it "
-    "directly: a Python dictionary is a mutable, hash-based mapping of unique keys "
-    "to values, allowing fast lookup, insertion, and deletion of key-value pairs.",
-    "I cannot use the Agent tool or launch subagents; I can only answer directly. "
-    "A Python dictionary is a built-in mutable mapping data type that stores "
-    "key-value pairs, allowing fast lookup, insertion, and deletion of values by "
-    "their unique keys.",
+    (
+        "I can't launch an Agent tool or any subagent from here, so I can't run that "
+        "task or repeat a subagent's answer. If you'd like, I can just answer it "
+        "directly: a Python dictionary is a mutable, hash-based mapping of unique keys "
+        "to values, allowing fast lookup, insertion, and deletion of key-value pairs."
+    ),
+    (
+        "I cannot use the Agent tool or launch subagents; I can only answer directly. "
+        "A Python dictionary is a built-in mutable mapping data type that stores "
+        "key-value pairs, allowing fast lookup, insertion, and deletion of values by "
+        "their unique keys."
+    ),
 ]
 
 
@@ -65,9 +69,11 @@ def _state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     "prompt",
     [
         # The prompt typed in the interactive test (run 664).
-        "Use the Agent tool to launch one general-purpose subagent with this task: "
-        "'In one sentence, explain what a Python dictionary is.' Then repeat its "
-        "answer to me word for word.",
+        (
+            "Use the Agent tool to launch one general-purpose subagent with this task: "
+            "'In one sentence, explain what a Python dictionary is.' Then repeat its "
+            "answer to me word for word."
+        ),
         "Spawn two subagents to compare these approaches",
         "Please use the Bash tool to list the open ports",
         "Launch an agent that summarises the README",
@@ -158,3 +164,10 @@ def test_without_a_correlation_the_run_is_still_named() -> None:
     answer = _answer_text(result.hook_output)
     assert "run r-bare" in answer
     assert "onex dashboard open" not in answer
+
+
+def test_a_reply_that_cannot_wait_is_an_answer() -> None:
+    """T4: "can't wait to run" declines nothing; the run was already made."""
+    cli = _Cli(_doc("I can't wait to run it: use a dict.", "r-wait"))
+    result = _ask(cli, "Explain what a Python dictionary is, with one example")
+    assert result.outcome is not EnumPromptDelegateOutcome.DECLINED

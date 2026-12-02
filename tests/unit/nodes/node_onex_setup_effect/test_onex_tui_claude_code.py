@@ -121,7 +121,8 @@ async def test_an_installed_claude_code_lets_save_add_the_plugin() -> None:
         ),
         save=True,
     )
-    assert "Claude Code: installed" in line
+    assert "Ready to connect" in line
+    assert "adds the ONEX plugin" in line
     assert any(call[:2] == _ENABLE for call in runner.calls)
 
 

@@ -113,7 +113,7 @@ async def test_delegation_is_boxed_with_one_footer_row(size: tuple[int, int]) ->
     words = tui_design().words
     title = _row_with(rows, tui_design().delegation.title)
     assert title is not None
-    assert "/20 enabled" in rows[title], rows[title]  # the count on its row
+    assert "/1 enabled" in rows[title], rows[title]  # the count on its row
     assert _row_with(rows, "Claude Code") is not None
     assert _row_with(rows, words["order_title"]) is None  # no models table
     row = _row_with(rows, "esc close", "Close")

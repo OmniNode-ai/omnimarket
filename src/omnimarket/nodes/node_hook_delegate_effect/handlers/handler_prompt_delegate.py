@@ -104,7 +104,7 @@ _CLAUDE_TOOLS = re.compile(
 _CANNOT = re.compile(
     r"\W*(?:(?:sorry|unfortunately)\W+)?i\s*(?:can(?:'|\u2019)?t|cannot|can\s+not"
     r"|(?:am|'m|\u2019m)\s+(?:not\s+able|unable)|do\s*(?:not|n't|n\u2019t)\s+have"
-    r"\s+(?:access|the\s+ability))\b(?:\W+\w+){0,6}?\W+"
+    r"\s+(?:access|the\s+ability))\b(?!\s+wait\b)(?:\W+\w+){0,6}?\W+"
     r"(?:use|launch|run|access|execute|call|open|read|spawn|start|invoke|perform"
     r"|complete|browse|check|edit|write|modify)\b",
     re.IGNORECASE,
