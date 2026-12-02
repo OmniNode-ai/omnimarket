@@ -341,6 +341,11 @@ requirements:
     acceptance:
       - id: AC148
         statement: 'AC148: the apply creates onex.evt.omnimarket.tenant-api-key-revoke-completed.v1 from the real node_tenant_api_key_effect contract, creates a published and externally consumed topic of a fixture contract once, and leaves an unpublished or internal topic to the runtime boot -- falsifier: uv run --frozen pytest tests/unit/nodes/node_topic_provision_dry_run_effect/test_externally_consumed_topic_apply.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-job-log-run-id
+    statement: A job-log read that gets a 404 on an id that is a run id of the repo names the run's job ids.
+    acceptance:
+      - id: AC149
+        statement: 'AC149: a gateway job-log read answered 404 on an id that is a run id of the repo fails with "this is a run id; its jobs are: <ids>", and a 404 on an id that is no run id keeps "job log not cached: HTTP 404" -- falsifier: uv run --frozen pytest tests/nodes/node_github_repo_gateway_effect/test_job_log_run_id_404.py tests/nodes/node_github_repo_gateway_effect/test_job_log_fill_on_miss.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -1306,4 +1311,12 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_failed_tick.py tests/nodes/node_host_retention_effect/test_host_retention_uv_walk_evict.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-job-log-run-id
+    description: 'A gateway job-log read that gets a 404 on an id that is a run id of the repo fails with "this is a run id; its jobs are: <ids>" (run 46802802764 style input); a 404 on an id that is no run id keeps "job log not cached: HTTP 404". At the merge base the new tests fail; with the change they pass. This scoped proof does not assert the live dev gateway.'
+    source: manual
+    binds_ac: [AC149]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_github_repo_gateway_effect/test_job_log_run_id_404.py tests/nodes/node_github_repo_gateway_effect/test_job_log_fill_on_miss.py -q --no-cov -n 0 -p no:randomly
         cwd: .
