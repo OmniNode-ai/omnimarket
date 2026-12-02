@@ -38,8 +38,8 @@ _TEMPLATE = r"""
 #      pinned uv release from GitHub, checks its sha256 against the value
 #      written in this script, and keeps it in a private directory
 #      (~/.local/share/omninode/uv). It never changes your own uv.
-#   4. Refuses, before installing anything, if an onex or omni-agent it did
-#      not install is already in uv's bin directory, and names the file.
+#   4. Refuses, before installing anything, if an onex it did not install
+#      is already in uv's bin directory, and names the file.
 #   5. Runs `uv tool install --python 3.12 --no-build omninode-onex==<version>`
 #      from PyPI. uv downloads Python 3.12 itself if you do not have it.
 #      Running the installer again is safe: the same version is a no-op and a
@@ -240,6 +240,26 @@ ensure_uv() {
     echo "$dir/uv"
 }
 
+# Look only before uv's bin entry. A later launcher cannot shadow the install.
+check_path_conflicts() {
+    local bin_dir="$1" remaining="${PATH:-}:" directory name path
+    while [ -n "$remaining" ]; do
+        directory="${remaining%%:*}"
+        remaining="${remaining#*:}"
+        directory="${directory:-.}"
+        if [ "$directory" = "$bin_dir" ] || [ "$directory" -ef "$bin_dir" ]; then
+            return 0
+        fi
+        for name in $ONEX_LAUNCHERS; do
+            path="$directory/$name"
+            if [ -f "$path" ] && [ -x "$path" ]; then
+                fail "$path is first on PATH and would hide $bin_dir/$name." \
+                    "Move it off PATH or put $bin_dir first, then run this installer again."
+            fi
+        done
+    done
+}
+
 # Refuse when a launcher already in uv's bin directory belongs to anything
 # other than this package, and leave that file untouched.
 check_conflicts() {
@@ -295,7 +315,7 @@ Install the OmniNode onex command line on Apple Silicon macOS or Linux (x86_64, 
     curl -fsSL https://omninode.ai/install.sh | bash
 
 Installs $ONEX_PACKAGE $ONEX_VERSION with uv into your home directory (no sudo,
-no git) and puts onex and omni-agent in uv's bin directory. Running it again is
+no git) and puts onex in uv's bin directory. Running it again is
 safe; a newer installer upgrades in place.
 EOF
         return 0
@@ -330,6 +350,7 @@ EOF
     local uv bin_dir
     uv="$(ensure_uv "$target")"
     bin_dir="$("$uv" tool dir --bin)"
+    check_path_conflicts "$bin_dir"
     check_conflicts "$uv" "$bin_dir"
 
     set -- tool install --python "$ONEX_PYTHON" --no-build

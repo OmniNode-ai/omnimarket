@@ -14,7 +14,7 @@ uv target without a checksum; a platform mapped to the wrong uv build, or an
 unsupported one accepted; a missing tool reported late or not at all; a uv
 download that is run although its sha256 differs; a launcher another tool owns
 being overwritten; and (opt-in, real network) a clean install, reinstall or
-upgrade that leaves anything but onex and omni-agent on PATH.
+upgrade that leaves anything but onex on PATH.
 """
 
 from __future__ import annotations
@@ -324,6 +324,58 @@ def test_a_launcher_another_tool_owns_is_left_alone(tmp_path: Path) -> None:
     assert not (bin_dir / "omni-agent").exists()
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize("foreign_first", [True, False])
+def test_only_a_foreign_launcher_that_shadows_the_install_is_refused(
+    tmp_path: Path, foreign_first: bool
+) -> None:
+    if _native_target() == "x86_64-apple-darwin":
+        pytest.skip("Intel Macs are not supported yet; the installer refuses first")
+    tools = _toolbox(tmp_path / "tools")
+    _stub(
+        tools,
+        "uv",
+        r"""
+case "$1 ${2:-}" in
+    "--version ") echo "uv 0.13.8" ;;
+    "tool dir") echo "$UV_TOOL_BIN_DIR" ;;
+    "tool list") ;;
+    "tool install")
+        printf '#!/bin/sh\necho installed-onex\n' > "$UV_TOOL_BIN_DIR/onex"
+        chmod +x "$UV_TOOL_BIN_DIR/onex"
+        ;;
+    *) exit 2 ;;
+esac
+""",
+    )
+    home, bin_dir = tmp_path / "home", tmp_path / "uv-bin"
+    home.mkdir()
+    bin_dir.mkdir()
+    foreign = tmp_path / "foreign tools"
+    _stub(foreign, "onex", "echo foreign-onex")
+    before = (foreign / "onex").read_bytes()
+    launchers = (foreign, bin_dir) if foreign_first else (bin_dir, foreign)
+
+    result = _run(
+        {
+            "HOME": str(home),
+            "PATH": os.pathsep.join(str(path) for path in (*launchers, tools)),
+            "UV_TOOL_BIN_DIR": str(bin_dir),
+            "TMPDIR": str(tmp_path),
+        }
+    )
+
+    assert (foreign / "onex").read_bytes() == before
+    if foreign_first:
+        assert result.returncode == 1, result.stderr
+        assert str(foreign / "onex") in result.stderr
+        assert "first on PATH" in result.stderr
+        assert not (bin_dir / "onex").exists()
+    else:
+        assert result.returncode == 0, result.stderr
+        assert (bin_dir / "onex").is_file()
+
+
 @pytest.mark.e2e
 @pytest.mark.release_proof
 def test_install_reinstall_and_upgrade_for_real(tmp_path: Path) -> None:
@@ -357,12 +409,12 @@ def test_install_reinstall_and_upgrade_for_real(tmp_path: Path) -> None:
     first = _run(env, timeout=1800)
     assert first.returncode == 0, first.stderr
     assert "checksum verified" in first.stderr
-    assert {p.name for p in bin_dir.iterdir()} == {"onex", "omni-agent"}
+    assert {p.name for p in bin_dir.iterdir()} == {"onex"}
     assert "is not on your PATH yet" in first.stderr
 
     again = _run(env, timeout=1800)
     assert again.returncode == 0, again.stderr
-    assert {p.name for p in bin_dir.iterdir()} == {"onex", "omni-agent"}
+    assert {p.name for p in bin_dir.iterdir()} == {"onex"}
 
     uv_bin = shutil.which("uv")
     if uv_bin is None:
@@ -399,7 +451,7 @@ def test_install_reinstall_and_upgrade_for_real(tmp_path: Path) -> None:
     upgraded = _run({**env, "ONEX_INSTALL_FIND_LINKS": str(wheels)}, newer_script, 1800)
     assert upgraded.returncode == 0, upgraded.stderr
     assert f"omninode-onex=={newer}" in upgraded.stderr
-    assert {p.name for p in bin_dir.iterdir()} == {"onex", "omni-agent"}
+    assert {p.name for p in bin_dir.iterdir()} == {"onex"}
 
 
 @pytest.mark.unit
