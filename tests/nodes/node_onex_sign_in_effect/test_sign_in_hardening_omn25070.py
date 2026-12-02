@@ -356,6 +356,7 @@ def test_h11_a_loose_credentials_file_is_signed_out_locally(
         assert base._store(home).chosen_environment() == "staging"
     else:
         assert "Signed out of dev on this machine." in result.output
+        assert "server-side sign-out could not be confirmed" in result.output
     assert realm.calls.get("revoke", 0) == 0
     assert base._store(home).load("dev") is None
 

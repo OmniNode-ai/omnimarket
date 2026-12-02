@@ -423,6 +423,13 @@ def _sign_out(
     return reason
 
 
+def _warn_server_sign_out_unconfirmed(reason: str) -> None:
+    click.echo(
+        "The sign-out was done on this machine, but the server-side sign-out "
+        f"could not be confirmed: {reason}"
+    )
+
+
 @click.command("logout")
 def logout_command() -> None:
     """Sign out of OmniNode on this machine and at the sign-in server."""
@@ -430,7 +437,7 @@ def logout_command() -> None:
     environment = _current_environment(store)
     try:
         session = store.load(environment.name)
-    except ModelOnexError:
+    except ModelOnexError as unreadable:
         # An entry that cannot be read is still removed locally.
         try:
             with store.one_at_a_time():
@@ -439,6 +446,7 @@ def logout_command() -> None:
         except ModelOnexError as exc:
             raise click.ClickException(_plain(exc)) from exc
         click.echo(f"Signed out of {environment.name} on this machine.")
+        _warn_server_sign_out_unconfirmed(_plain(unreadable))
         return
     if session is None:
         click.echo(f"Not signed in to {environment.name}.")
@@ -449,10 +457,7 @@ def logout_command() -> None:
         raise click.ClickException(_plain(exc)) from exc
     click.echo(f"Signed out of {environment.name} ({session.email}).")
     if reason is not None:
-        click.echo(
-            "The sign-out was done on this machine, but the server-side sign-out "
-            f"could not be confirmed: {reason}"
-        )
+        _warn_server_sign_out_unconfirmed(reason)
 
 
 def _settings_lines(
