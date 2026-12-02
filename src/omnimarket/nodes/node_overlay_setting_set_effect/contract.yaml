@@ -169,6 +169,7 @@ settable_settings:
   # OMN-26722: the lane work orchestrator's help chain, the eight ordered tiers a help request climbs (local, GLM, Codex, Claude).
   # One list-valued row. The row holds no secret: a tier names a backend id, a harness, a model and an effort.
   - overlay_id: node_lane_work_orchestrator
+    loader_asserted: false
     key: help_tiers
     path: help_tiers
     document_model: "omnimarket.models.overlay_documents.model_lane_work_orchestrator_overlay:ModelLaneWorkOrchestratorOverlay"
