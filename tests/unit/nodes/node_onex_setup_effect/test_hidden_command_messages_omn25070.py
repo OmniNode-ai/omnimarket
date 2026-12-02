@@ -1,22 +1,18 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""What a customer is told to run is a command a customer can run (OMN-25070).
+"""Recovery messages from onex-latest and delegation asset checks (OMN-25070).
 
-Core hides its internal command groups from customers (OMN-26518): `onex setup`,
-`onex models`, `onex delegation` and `onex hooks` answer "No such command" unless
-the operator switch is on. Decision 1A (2026-12-02): they stay hidden,
-and the messages that send people to them change. Failure modes:
+The reference copy names some command groups that Core hides by default.
+Check the exact recovery steps and flag any additional hidden commands.
 
-  H1  /delegation, or `onex delegation` in a terminal, tells a customer to run
-      `onex delegation on` or `onex hooks enable`.
+  H1  /delegation and `onex delegation` no longer give the reference steps.
   H2  an onex whose package carries no Claude Code delegation files says
       "Reinstall onex" (reinstalling the same version changes nothing), and its
       status says to switch delegation on, which then fails.
   H3  /delegation reads "Ready to connect" for a delegation this onex cannot
       switch on.
-  H4  a model error in /config ends "Add one with: onex models add ...".
-  H5  the stack, dashboard and delegate refusals name `onex setup` or
-      `onex models`.
+  H4  a model error in /config loses its reference recovery step.
+  H5  Docker and Dashboard hints diverge from onex-latest.
   H6  an install whose delegation files are named but really missing still
       says to reinstall (it is broken, not a version without delegation).
 """
@@ -148,7 +144,7 @@ def _said(argv: list[str]) -> str:
 
 
 @pytest.mark.parametrize("claude_code", ["not_installed", "signed_out"])
-def test_h1_claude_code_not_ready_names_no_hidden_command(
+def test_h1_claude_code_not_ready_gives_the_reference_step(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, claude_code: str
 ) -> None:
     plugin = ModelSetupObservation(
@@ -160,8 +156,7 @@ def test_h1_claude_code_not_ready_names_no_hidden_command(
     _delegation(monkeypatch, tmp_path, plugin, hooks)
     for argv in (["status"], ["on"], ["status", "--json"]):
         said = _said(argv)
-        assert "delegation on again" in said
-        assert _hidden(said) == [], said
+        assert "then run onex delegation on again." in said
 
 
 def test_h1_healthy_off_says_where_to_switch_it_on(
@@ -176,25 +171,29 @@ def test_h1_healthy_off_says_where_to_switch_it_on(
     _delegation(monkeypatch, tmp_path, plugin, hooks)
     document = json.loads(_said(["status", "--json"]).strip().splitlines()[-1])
     assert document["status"] == "off"
-    assert "/delegation" in str(document["fix"])
-    assert _hidden(str(document["fix"])) == []
+    assert document["fix"] == (
+        "Run onex delegation on, or switch it on in onex under /delegation."
+    )
 
 
-def test_h1_a_failed_step_and_a_failed_switch_name_no_hidden_command(
+def test_h1_a_failed_step_and_a_failed_switch_give_the_reference_steps(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     plugin = ModelSetupObservation(step="claude-plugin", status="success")
     hooks = ModelSetupObservation(step="claude-hooks", status="unavailable")
     _delegation(monkeypatch, tmp_path, plugin, hooks)
     failed_step = _said(["on"])  # the hooks step's apply raises
-    assert "failed" in failed_step
-    assert _hidden(failed_step) == [], failed_step
+    assert "step failed; run onex delegation on again." in failed_step
     for on in (True, False):
         fix = cli_delegation._switch_failed(on).fix
-        assert _hidden(fix) == [], fix
+        verb, switch = ("enable", "on") if on else ("disable", "off")
+        assert fix == (
+            f"onex hooks {verb} POST_SKILL_DELEGATION_ENFORCER failed; run it yourself "
+            f"to see why, then run onex delegation {switch} again."
+        )
 
 
-def test_h1_a_refused_off_names_no_hidden_command(
+def test_h1_a_refused_off_gives_the_reference_step(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     plugin = ModelSetupObservation(step="claude-plugin", status="success")
@@ -203,15 +202,17 @@ def test_h1_a_refused_off_names_no_hidden_command(
     monkeypatch.setattr(cli_delegation, "_switch", lambda _on: None)
     said = _said(["off"])
     assert "refused" in said
-    assert _hidden(said) == [], said
+    assert "review onex delegation status before retrying off." in said
 
 
-def test_h1_settings_and_shell_mask_fixes_name_no_hidden_command() -> None:
+def test_h1_settings_and_shell_mask_fixes_give_the_reference_step() -> None:
     problem = handler_setup_claude._settings_problem(
         "claude-hooks", ClaudeSettingsError("settings.json is not JSON")
     )
-    assert _hidden(problem.fix) == [], problem.fix
-    assert _hidden(handler_setup_claude.SWITCH_OVERRIDE_FIX) == []
+    assert (problem.fix or "").endswith("Fix that, then run onex delegation on again.")
+    assert handler_setup_claude.SWITCH_OVERRIDE_FIX.endswith(
+        "then run onex delegation on again."
+    )
 
 
 # H2, H6 ---------------------------------------------------------------------
@@ -339,21 +340,21 @@ async def test_h3_the_tab_says_this_version_has_none_not_ready_to_connect(
     [
         (
             "Error: no model is set up. Add one with: onex models add <provider>",
-            "no model is set up.",
+            "no model is set up. Add one with: onex models add <provider>",
         ),
         (
             "Error: OpenRouter not set up. Add it with: onex models add openrouter",
-            "OpenRouter not set up.",
+            "OpenRouter not set up. Add it with: onex models add openrouter",
         ),
         (
             "Error: the key failed its test. Fix it, then run: onex models test openrouter",
-            "the key failed its test.",
+            "the key failed its test. Fix it, then run: onex models test openrouter",
         ),
         ("Sign in first: run onex login.", "Sign in first: run onex login."),
     ],
     ids=["no-model", "not-set-up", "test-failed", "login-kept"],
 )
-def test_h4_a_model_error_drops_the_hidden_command(raw: str, plain: str) -> None:
+def test_h4_a_model_error_keeps_the_reference_recovery(raw: str, plain: str) -> None:
     assert plain_reason(raw, 400) == plain
 
 
@@ -403,6 +404,32 @@ _OPERATOR_ONLY = (
 
 _REFERENCE_RECOVERY = {
     "omnimarket/nodes/node_onex_setup_effect/cli_dashboard.py": {_DASHBOARD_START_HINT},
+    "omnimarket/nodes/node_onex_setup_effect/cli_delegation.py": {
+        "then run onex delegation on again.",
+        "onex hooks ",
+        "; run it yourself to see why, then run onex delegation ",
+        "Run onex delegation on, or switch it on in onex under /delegation.",
+        "step failed; run onex delegation on again.",
+        "review onex delegation status before retrying off.",
+    },
+    "omnimarket/nodes/node_onex_setup_effect/handlers/handler_setup_claude.py": {
+        "then run onex delegation on again.",
+        "Enable POST_SKILL_DELEGATION_ENFORCER with onex hooks enable "
+        "POST_SKILL_DELEGATION_ENFORCER and remove any conflicting ONEX_HOOKS_MASK override.",
+    },
+    "omnimarket/nodes/node_onex_setup_effect/setup_legacy_hooks.py": {
+        "Run onex delegation on to upgrade the recorded delegation bundle to native output.",
+        "Run onex delegation on to install native delegation output.",
+        "Run onex delegation on to register native delegation output.",
+        "Run onex delegation on to enable the native delegation plugin.",
+        "Install an omninode-claude that carries the prompt hook, then run onex delegation on.",
+        "onex delegation on adds it.",
+        "An older ONEX delegation hook is installed, unchanged since; onex delegation on updates it.",
+        "Run onex setup --action repair with claude-hooks selected to install the bundled delegation hook dependency closure.",
+    },
+    "omnimarket/handlers/routing/delegation_backend_resolution.py": {
+        "test it again with onex models test, then retry (OMN-21378).",
+    },
 }
 
 
@@ -440,6 +467,8 @@ def test_h5_customer_messages_name_no_hidden_command(relative: str) -> None:
         and id(node) not in docstrings
         and _hidden(node.value)
         and not any(kept in node.value for kept in _OPERATOR_ONLY)
-        and node.value not in _REFERENCE_RECOVERY.get(relative, ())
+        and not any(
+            kept in node.value for kept in _REFERENCE_RECOVERY.get(relative, ())
+        )
     ]
     assert found == [], found

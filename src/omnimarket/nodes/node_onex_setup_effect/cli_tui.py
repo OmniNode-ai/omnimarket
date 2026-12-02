@@ -115,7 +115,6 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
 )
 from omnimarket.nodes.node_onex_setup_effect.plain_messages import (
     plain_message,
-    without_hidden_commands,
 )
 
 if TYPE_CHECKING:
@@ -857,7 +856,7 @@ def plain_reason(raw: str, limit: int) -> str:
         if " " not in clause.strip() or any(f in clause for f in _FRAMING):
             continue
         kept.append(clause.strip())
-    text = without_hidden_commands(_TICKET_NOTE.sub("", "; ".join(kept)))
+    text = _TICKET_NOTE.sub("", "; ".join(kept))
     if text.count("(") > text.count(")"):
         text += ")"
     cut = text.endswith("...")

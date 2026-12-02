@@ -944,7 +944,7 @@ def refuse_undeclared_local_model(
             "for it. Your key is registered; the route is what is absent. "
             + (
                 f"Delegation skips a key that failed its last test ({', '.join(failed)}); "
-                "test it again in onex under /config, then retry (OMN-21378)."
+                "test it again with onex models test, then retry (OMN-21378)."
                 if failed
                 else "Bind a delegation routing overlay that declares the "
                 "registered-key tier (DELEGATION_ROUTING_OVERLAY_PATH), "

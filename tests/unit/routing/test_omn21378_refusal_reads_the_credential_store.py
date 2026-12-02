@@ -123,8 +123,5 @@ def test_a_key_that_failed_its_last_test_is_named_as_skipped(
     message = _refusal()
 
     assert "failed its last test (gemini)" in message
-    # `onex models` is an operator command (OMN-26518, decision 1A): the
-    # refusal sends a customer to /config, where t tests a key.
-    assert "under /config" in message
-    assert "onex models" not in message
+    assert "test it again with onex models test, then retry" in message
     assert "bifrost_overrides.yaml" not in message

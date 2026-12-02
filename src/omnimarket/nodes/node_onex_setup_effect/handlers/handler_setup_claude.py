@@ -68,7 +68,7 @@ class DelegationNotInThisVersionError(ValueError):
 SWITCH_OVERRIDE_FIX = (
     "Your shell sets ONEX_HOOKS_MASK without the delegation bit, and it overrides "
     "the switch onex saves, so delegation stays off. Unset ONEX_HOOKS_MASK (or add "
-    "POST_SKILL_DELEGATION_ENFORCER to it), then switch delegation on again."
+    "POST_SKILL_DELEGATION_ENFORCER to it), then run onex delegation on again."
 )
 
 
@@ -76,7 +76,7 @@ def _settings_problem(step: str, error: ClaudeSettingsError) -> ModelSetupObserv
     return ModelSetupObservation(
         step=step,
         status="action_required",
-        fix=f"Claude Code's settings cannot be used: {error}. Fix that, then switch delegation on again.",
+        fix=f"Claude Code's settings cannot be used: {error}. Fix that, then run onex delegation on again.",
     )
 
 
@@ -308,7 +308,7 @@ class HandlerSetupClaude:
                         step=self.name,
                         status="unavailable",
                         evidence=hooks,
-                        fix="Switch delegation on in onex under /delegation.",
+                        fix="Enable POST_SKILL_DELEGATION_ENFORCER with onex hooks enable POST_SKILL_DELEGATION_ENFORCER and remove any conflicting ONEX_HOOKS_MASK override.",
                     )
                 return ModelSetupObservation(
                     step=self.name,

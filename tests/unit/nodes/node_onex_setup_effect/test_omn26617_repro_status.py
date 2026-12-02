@@ -80,16 +80,14 @@ def _run_status(
 def test_ac1_off_and_ready_names_where_to_switch_it_on_not_an_install(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """`onex delegation` is an operator command (OMN-26518, decision 1A
-    2026-12-02), so a healthy off names /delegation, the TUI's switch."""
+    """A healthy off uses the reference terminal and TUI recovery steps."""
     text, document = _run_status(monkeypatch, tmp_path, switch=False)
     assert document["status"] == "off"
     assert document["claude_code"] == "ready"
-    assert "under /delegation" in text
-    assert "onex delegation on" not in text
+    fix = "Run onex delegation on, or switch it on in onex under /delegation."
+    assert fix in text
     assert "onex install" not in text
-    assert "under /delegation" in str(document["fix"])
-    assert "onex install" not in str(document["fix"])
+    assert document["fix"] == fix
 
 
 def _break_the_hook_assets(

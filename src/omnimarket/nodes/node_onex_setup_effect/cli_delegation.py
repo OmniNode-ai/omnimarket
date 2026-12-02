@@ -44,12 +44,9 @@ from omnimarket.nodes.node_onex_setup_effect.protocols.protocol_setup_step impor
 _SWITCH = "POST_SKILL_DELEGATION_ENFORCER"
 #: What the user does when Claude Code is not ready; ONEX never does it for them.
 _USER_STEP = {
-    "not_installed": "Claude Code is not installed. Install it yourself (claude.com/claude-code), then switch delegation on again.",
-    "signed_out": "Claude Code is not signed in. Run claude and sign in, then switch delegation on again.",
+    "not_installed": "Claude Code is not installed. Install it yourself (claude.com/claude-code), then run onex delegation on again.",
+    "signed_out": "Claude Code is not signed in. Run claude and sign in, then run onex delegation on again.",
 }
-#: Where a customer switches delegation on: `onex delegation` is an operator
-#: command (OMN-26518, decision 1A 2026-12-02), and /delegation is the TUI's.
-_SWITCH_IT_ON = "Switch it on in onex under /delegation."
 _Step = Literal["claude-plugin", "claude-hooks"]
 _STEPS: tuple[_Step, ...] = ("claude-plugin", "claude-hooks")
 
@@ -88,11 +85,11 @@ def _switch_words() -> dict[str, str]:
 
 
 def _switch_failed(on: bool) -> ModelSetupObservation:
-    # `onex hooks` is an operator command (OMN-26518), so the fix names none.
+    verb = "enable" if on else "disable"
     return ModelSetupObservation(
         step="switch",
         status="failure",
-        fix=f"Delegation's switch could not be saved. Switch delegation {'on' if on else 'off'} again; if it fails again, run onex doctor.",
+        fix=f"onex hooks {verb} {_SWITCH} failed; run it yourself to see why, then run onex delegation {'on' if on else 'off'} again.",
     )
 
 
@@ -114,7 +111,7 @@ def _advice(observations: list[ModelSetupObservation]) -> str | None:
     if older:
         return older[0].fix
     if any(o.status == "unavailable" for o in observations):
-        return _SWITCH_IT_ON
+        return "Run onex delegation on, or switch it on in onex under /delegation."
     return None
 
 
@@ -146,7 +143,7 @@ def _report(
     )
     fix: str | None
     if healthy_off:
-        fix = _SWITCH_IT_ON
+        fix = "Run onex delegation on, or switch it on in onex under /delegation."
     else:
         fix = (cause.fix if cause is not None else None) or (
             _USER_STEP.get(claude_code) or _advice(observations)
@@ -198,7 +195,7 @@ def _ensure(
         return ModelSetupObservation(
             step=name,
             status="failure",
-            fix=f"The {name} step failed; switch delegation on again.",
+            fix=f"The {name} step failed; run onex delegation on again.",
         )
     # Like onex setup, a step that had to be applied reads changed (review 2026-11-15).
     return applied or step.observe(plan).model_copy(update={"changed": True})
@@ -310,8 +307,8 @@ def off_command(json_output: bool) -> None:
             status="action_required",
             fix=(
                 "Delegation is disabled, but its hook removal was refused. "
-                "Preserve any edited delegation hooks and check them in onex "
-                "under /delegation before switching it off again."
+                "Preserve any edited delegation hooks and review "
+                "onex delegation status before retrying off."
             ),
         )
         _report(
