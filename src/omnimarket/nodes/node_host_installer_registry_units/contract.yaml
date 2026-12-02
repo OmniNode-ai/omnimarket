@@ -724,6 +724,26 @@ units:
     evidence_file: .local/state/omni/tailscale-key-expiry-alarm/last-run.json
     state_directory: .onex_state/tailscale-key-expiry-alarm
     log_directory: .local/state/omni/tailscale-key-expiry-alarm
+  # OMN-26464: the dev host's tenant commands. `onex tenant key mint --store-dev-secret` reads the `secret_store` block of
+  # ~/.onex/config.yaml, and every tenant command reads config/lab/ci_bus_lanes.yaml under $ONEX_WORKSPACE_CONFIG_ROOT. A
+  # dev_host_config unit runs no job: an install renders the whole config document (existing blocks kept, the `secret_store` block
+  # of the overlay_node's overlay added; a non-dev environment or a credential value is refused), pipes it to apply_argv, and writes
+  # the unit's environment entries (the workspace config root first: an environment variable, never a config.yaml key) to
+  # ~/.onex/workspace.env. `--status` is the doctor: it fails while either is absent. Dev hosts only; never a prod or cloud host.
+  dev-host-config:
+    platform: any
+    kind: dev_host_config
+    label: dev-host-config
+    overlay_node: node_dev_signed_in_read_effect
+    apply_argv: [onex, bootstrap, apply]
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+      # The tenant commands also read the workspace root, to find the lane declaration they dial the bus from (OMN-26464).
+      OMNIBASE_PATH: "{registry_root}"
+    state_directory: .onex_state/dev-host-config
   # OMN-26553: the lab alarm's two condition schedules, declared in the lab alarm overlay (condition_schedules) and rendered by the
   # node's own `schedule install --condition <verb>`, ran nowhere: no installer installed them. A node_schedule unit hands the
   # render, the load and the removal to that scheduler for the host the request names (--host-name), so the label, the interval and
@@ -966,7 +986,7 @@ units:
     state_directory: .onex_state/c31-local-dashboard-parity-probe
   # The delegation checks C13, C14 and C17 (node_delegation_check_probe_effect, OMN-26043), once an hour on a Linux lab host: a
   # systemd user service and timer. One run sends each check's task through the responder row of the settings store (local
-  # least busy, then openrouter, then claude_api) and publishes each run on the node's result topic, where the beta board reads
+  # least busy, then openrouter, then claude) and publishes each run on the node's result topic, where the beta board reads
   # the check. The checks, the history size and the responder timeout are the node's overlay and the responder chain is the
   # settings store's delegation_check_responders row, both found under ONEX_SKILL_OVERLAY_ROOTS; this unit holds none of them.
   delegation-check-probe:
@@ -2019,6 +2039,80 @@ units:
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
     evidence_file: .local/state/omni/lab-disk-hygiene/last-run.json
     state_directory: .onex_state/lab-disk-hygiene
+  # The uv cache class of the host retention node (node_host_retention_effect) on a Linux pool host: the node is host-local
+  # (its contract forbids a shared runtime from subscribing to its command topic), so a host unit is its runner. Six hours,
+  # the cadence of the lab disk hygiene unit; the pass is the uv cache, the pre-commit store and the ended lanes' run folders
+  # (the lane_results classes on a declared lane run root); the runner work and lane scratch classes stay unscheduled. The host's name comes from the ledger host name input; the retention overlay (the host's row, its cap)
+  # is found under the overlay roots.
+  host-retention-uv-cache-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-host-retention-uv-cache
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 21600
+      run_timeout_s: 3600
+      run_at_load: false
+      description: every 6 hours
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_host_retention_effect.runtime_host_retention_tick
+    entry_file: src/omnimarket/nodes/node_host_retention_effect/runtime_host_retention_tick.py
+    probe_argv: ["--probe"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+    environment_inputs:
+      ONEX_HOST_NAME: ledger_host_name
+    required_environment_inputs: [ONEX_HOST_NAME]
+    evidence_file: .local/state/omni/host-retention-uv-cache/last-run.json
+    state_directory: .onex_state/host-retention-uv-cache
+  # The same tick on a Mac host (h101, h105), as a launchd agent. The retention overlay declares no cadence for either Mac
+  # row, so the default is once a day (86400 s), which is less often than the six hours of the Linux unit. The pass runs
+  # `uv cache size`, which walks every file of a cache that held 245 GB on h101, so the run limit is the Linux unit's 3600 s;
+  # the agent does not run at load, so an install never starts a cache walk on its own. The pass is the uv cache, the pre-commit
+  # store and the ended lanes' run folders, as on the Linux unit.
+  host-retention-uv-cache-launchd:
+    platform: launchd
+    kind: registry_module_tick
+    label: ai.omninode.host-retention-uv-cache
+    template: templates/ai.omninode.registry-module-tick.plist.tmpl
+    schedule:
+      start_interval: 86400
+      run_at_load: false
+      description: every 24 hours
+    registry_project: omnimarket
+    run_timeout_s: 3600
+    tick_no_sync: true
+    interpreter_candidates:
+      - /opt/homebrew/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_host_retention_effect.runtime_host_retention_tick
+    entry_file: src/omnimarket/nodes/node_host_retention_effect/runtime_host_retention_tick.py
+    probe_argv: ["--probe"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+    environment_inputs:
+      ONEX_HOST_NAME: ledger_host_name
+    required_environment_inputs: [ONEX_HOST_NAME]
+    evidence_file: .local/state/omni/host-retention-uv-cache/last-run.json
+    state_directory: .onex_state/host-retention-uv-cache
   # The Temporal health alarm on the lab host that runs the self-hosted Temporal server (OMN-24900): every 60 s it reads
   # the server's cluster health and the worker's task queue pollers and appends one alarm row per episode.
   temporal-health-alarm-systemd:
@@ -2470,6 +2564,43 @@ units:
     required_environment_inputs: [ONEX_HOST_NAME]
     evidence_file: .local/state/omni/host-thermal-guard/last-run.json
     state_directory: .onex_state/host-thermal-guard
+  # The topic provision apply (OMN-19998, node_topic_provision_dry_run_effect's runtime_topic_provision_apply_tick): every 900 s and at
+  # load one pass runs the node's --apply, which creates each declared topic the lane's broker does not hold (an existing topic is accepted),
+  # so a new contract topic appears with no hand run. The lane, contract roots and broker identity are the node overlay's and the host's
+  # lane login; this unit holds none of them.
+  topic-provision-apply-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-topic-provision-apply
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 900
+      run_timeout_s: 300
+      run_at_load: true
+      description: every 900 s and at load
+    registry_project: omnimarket
+    tick_no_sync: true
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_topic_provision_dry_run_effect.runtime_topic_provision_apply_tick
+    entry_file: src/omnimarket/nodes/node_topic_provision_dry_run_effect/runtime_topic_provision_apply_tick.py
+    probe_argv: ["--probe"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_STATE_DIR: "{registry_root}/.onex_state"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+    evidence_file: .local/state/omni/topic-provision-apply/last-run.json
+    state_directory: .onex_state/topic-provision-apply
   claude-pool-rotation-tick:
     platform: launchd
     kind: registry_module_tick

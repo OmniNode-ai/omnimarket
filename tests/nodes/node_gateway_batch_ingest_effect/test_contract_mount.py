@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 from pathlib import Path
 from typing import Any
@@ -138,3 +139,37 @@ async def test_overlay_bounds_move_the_refusal_point_with_no_code_change(
     assert result.status == status
     if status == 422:
         assert result.body["error"] == "batch-too-large"
+
+
+def test_contract_mount_without_an_overlay_boots_and_answers_503(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("GATEWAY_BATCH_INGEST_OVERLAY_FILE", raising=False)
+    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path))
+    app = asgi.create_app()
+    assert isinstance(app, asgi.UnconfiguredApp)
+
+    sent: list[dict[str, object]] = []
+    queue = [{"type": "lifespan.startup"}, {"type": "lifespan.shutdown"}]
+
+    async def receive() -> dict[str, object]:
+        return queue.pop(0)
+
+    async def send(message: dict[str, object]) -> None:
+        sent.append(message)
+
+    async def http_receive() -> dict[str, object]:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def run() -> None:
+        await app({"type": "lifespan"}, receive, send)
+        await app(
+            {"type": "http", "path": "/v1/gateway/batch-ingest"}, http_receive, send
+        )
+
+    asyncio.run(run())
+    assert [m["type"] for m in sent[:2]] == [
+        "lifespan.startup.complete",
+        "lifespan.shutdown.complete",
+    ]
+    assert sent[2]["status"] == 503

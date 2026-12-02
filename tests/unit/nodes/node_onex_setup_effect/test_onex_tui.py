@@ -123,6 +123,14 @@ async def _wait_for_models[T](pilot: Pilot[T]) -> None:
     await pilot.pause()
 
 
+async def _wait_for_row[T](pilot: Pilot[T], app: OnexTui, model_id: str) -> None:
+    """Wait until the list shows ``model_id``; a loaded runner can outlast the fixed pause."""
+    for _ in range(50):
+        if any(e.model_id == model_id for e in _found(app).entries):
+            return
+        await pilot.pause(0.2)
+
+
 _OLLAMA_DEFAULT = loopback_url(11434)
 
 
@@ -650,6 +658,7 @@ async def test_config_takes_several_providers_and_keeps_keys_out_of_argv_and_log
         await _press(pilot, app, "add")
         screen.query_one("#provider").value = "local"
         await _wait_for_models(pilot)
+        await _wait_for_row(pilot, app, "llama3.2")
         _tick(app, "llama3.2")
         await _press(pilot, app, "add")
         basket = str(screen.query_one("#basket").render())
