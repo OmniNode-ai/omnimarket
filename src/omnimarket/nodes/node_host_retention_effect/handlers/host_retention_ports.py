@@ -20,7 +20,7 @@ import sqlite3
 import stat
 import subprocess
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -117,6 +117,11 @@ class UvArchivePort(Protocol):
         self, bucket_dir: str, depth: int, timeout_s: float
     ) -> list[ModelUvArchiveEntry]:
         """List entries; raises OSError on failure or past the deadline."""
+
+    def walk(
+        self, bucket_dir: str, depth: int, timeout_s: float
+    ) -> Iterator[ModelUvArchiveEntry]:
+        """Yield entries one at a time, oldest first; may raise ScanIncompleteError after some were yielded."""
 
     def remove(self, bucket_dir: str, name: str) -> None:
         """Remove one entry; raises OSError on failure."""
@@ -333,8 +338,27 @@ class FilesystemUvArchive:
         self, bucket_dir: str, depth: int, timeout_s: float
     ) -> list[ModelUvArchiveEntry]:
         """Every entry of the bucket. An unreadable entry or a scan past the deadline raises ScanIncompleteError carrying the entries read."""
-        deadline = time.monotonic() + timeout_s
         entries: list[ModelUvArchiveEntry] = []
+        try:
+            entries.extend(self.walk(bucket_dir, depth, timeout_s))
+        except ScanIncompleteError as exc:
+            raise ScanIncompleteError(
+                exc.errno or errno.EIO,
+                exc.strerror or "scan incomplete",
+                str(exc.filename),
+                entries=entries,
+            ) from None
+        return entries
+
+    def walk(
+        self, bucket_dir: str, depth: int, timeout_s: float
+    ) -> Iterator[ModelUvArchiveEntry]:
+        """Yield each whole entry as soon as it is measured, the entry folder with the oldest own mtime first, so the caller can remove it before the next is read.
+
+        An unreadable tree is recorded and the walk goes on; once the walk is done a ScanIncompleteError names the first one.
+        Past ``timeout_s`` the ScanIncompleteError (ETIMEDOUT) is raised at once, after the entries already yielded.
+        """
+        deadline = time.monotonic() + timeout_s
         first_failure: list[OSError] = []
 
         def check_time() -> None:
@@ -343,7 +367,7 @@ class FilesystemUvArchive:
                     errno.ETIMEDOUT,
                     "scan past the deadline",
                     bucket_dir,
-                    entries=entries,
+                    entries=[],
                 )
 
         def special(name: str) -> ModelUvArchiveEntry:
@@ -374,37 +398,46 @@ class FilesystemUvArchive:
                 name=name, bytes=total, newest_mtime=newest, linked=linked
             )
 
-        def visit(path: str, relative: str, level: int) -> None:
+        def own_mtime(item: os.DirEntry[str]) -> tuple[float, str]:
+            try:
+                return (item.stat(follow_symlinks=False).st_mtime, item.name)
+            except OSError:
+                return (0.0, item.name)
+
+        def visit(
+            path: str, relative: str, level: int
+        ) -> Iterator[ModelUvArchiveEntry]:
             with os.scandir(path) as listing:
-                children = sorted(listing, key=lambda item: item.name)
+                children = sorted(listing, key=own_mtime)
             for child in children:
                 check_time()
                 name = f"{relative}/{child.name}" if relative else child.name
                 if not child.is_dir(follow_symlinks=False):
-                    entries.append(special(name))
+                    yield special(name)
                 elif level >= depth:
                     try:
-                        entries.append(measure(child.path, name))
+                        entry = measure(child.path, name)
                     except ScanIncompleteError:
                         raise
                     except OSError as exc:
-                        # One unreadable tree: record it, keep the entry out of the list and go on with the others.
+                        # One unreadable tree: record it, keep the entry out of the walk and go on with the others.
                         if exc.filename is None:
                             exc.filename = child.path
                         first_failure.append(exc)
+                        continue
+                    yield entry
                 else:
-                    visit(child.path, name, level + 1)
+                    yield from visit(child.path, name, level + 1)
 
-        visit(bucket_dir, "", 1)
+        yield from visit(bucket_dir, "", 1)
         if first_failure:
             failure = first_failure[0]
             raise ScanIncompleteError(
                 failure.errno or errno.EIO,
                 failure.strerror or "unreadable entry",
                 str(failure.filename),
-                entries=entries,
+                entries=[],
             )
-        return entries
 
     def remove(self, bucket_dir: str, name: str) -> None:
         parts = name.split("/")
