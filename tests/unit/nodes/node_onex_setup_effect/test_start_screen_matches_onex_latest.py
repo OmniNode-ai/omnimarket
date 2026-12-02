@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 """The start screen is the one onex-latest draws, cell for cell (OMN-26688,
-operator 2026-12-02; the amendment to OMN-26620 AC2 is still to be approved).
+OMN-26620 AC2 as amended and approved on 2026-12-02).
 
 The files under ``fixtures/start_screen_onex_latest`` were recorded from the
 onex-latest build's source by ``start_screen()`` below. This test never writes

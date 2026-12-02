@@ -3,7 +3,7 @@
 """The start screen: the large welcome in a roomy terminal, the compact header in
 a small one, with the full tips there only on the first launch. OMN-26620 AC2 (D5)
 had the compact header at every size; the operator chose the large welcome for
-onex 0.0.2 on 2026-12-02. The amendment to AC2 is still to be approved.
+onex 0.0.2 on 2026-12-02 (AC2 as amended that day).
 
 Failure modes:
   D5-F1  the large welcome is drawn in a small terminal, or missing in a roomy one.
