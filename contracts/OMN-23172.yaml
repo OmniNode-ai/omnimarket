@@ -48,3 +48,10 @@ dod_evidence:
   - check_type: command
     check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23172 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_delegation_scenario_r2_effect -q --no-cov'
     cwd: .
+- id: dod-omn23172-store-document-drift
+  description: The overlay drift read validates each declared overlay's current store document against its document_model; a store document the model refuses (the claude_api tier of the responders row) reads NOT_WORKING naming the field, a valid one reads WORKING, an unreadable store reads UNKNOWN.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_overlay_drift_effect/test_overlay_drift_store_documents.py -q --no-cov -n 0 -p no:randomly
+    cwd: .

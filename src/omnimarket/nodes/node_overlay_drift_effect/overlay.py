@@ -145,6 +145,16 @@ class ModelOverlayDriftUpstream(BaseModel):
     cid_cell: str = Field(min_length=1, pattern=r"^[a-z][a-z0-9_]*$")
 
 
+class ModelStoreDocumentDeclaration(BaseModel):
+    """One overlay whose current store document the read validates, and the model it must satisfy."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    overlay_id: str = Field(pattern=r"^[a-z0-9_]+$")
+    #: ``<module>:<class>``, the ``document_model`` the overlay's settable setting declares.
+    model: str = Field(pattern=r"^[A-Za-z_][\w.]*:[A-Za-z_]\w*$")
+
+
 class ModelOverlayDriftOverlay(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -164,12 +174,18 @@ class ModelOverlayDriftOverlay(BaseModel):
     emission: ModelOverlayDriftEmission | None = None
     #: The upstream piece this read answers; absent means the row never names an upstream chain.
     upstream: ModelOverlayDriftUpstream | None = None
+    #: Each overlay whose current store document is validated against the model each names; absent means the
+    #: store is not read and the drift read judges the overlay home only.
+    store_documents: tuple[ModelStoreDocumentDeclaration, ...] = ()
 
     @model_validator(mode="after")
     def _shape(self) -> ModelOverlayDriftOverlay:
         names = [host.name for host in self.schedule_hosts]
         if len(names) != len(set(names)):
             raise ValueError("a schedule host is declared twice")
+        ids = [declared.overlay_id for declared in self.store_documents]
+        if len(ids) != len(set(ids)):
+            raise ValueError("a store document is declared twice")
         return self
 
     def overlay_hash(self) -> str:
@@ -187,6 +203,15 @@ class ModelOverlayDriftOverlay(BaseModel):
                 **(
                     {"emission": self.emission.model_dump(mode="json")}
                     if self.emission
+                    else {}
+                ),
+                **(
+                    {
+                        "store_documents": [
+                            d.model_dump(mode="json") for d in self.store_documents
+                        ]
+                    }
+                    if self.store_documents
                     else {}
                 ),
             },
@@ -209,5 +234,6 @@ __all__ = [
     "ModelOverlayHomeSettings",
     "ModelRuntimeRevisionSource",
     "ModelRuntimeSettings",
+    "ModelStoreDocumentDeclaration",
     "load_overlay",
 ]

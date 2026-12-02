@@ -16,7 +16,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -42,6 +42,9 @@ from omnimarket.nodes.node_overlay_drift_effect.adapters.runtime_validator impor
     InterpreterRuntimeValidator,
     RevisionTreeRuntimeValidator,
 )
+from omnimarket.nodes.node_overlay_drift_effect.adapters.store_documents import (
+    ReaderStoreDocuments,
+)
 from omnimarket.nodes.node_overlay_drift_effect.handlers.handler_overlay_drift import (
     HandlerOverlayDrift,
 )
@@ -62,6 +65,14 @@ from omnimarket.nodes.node_overlay_drift_effect.overlay import (
 )
 from omnimarket.nodes.node_overlay_drift_effect.protocols import (
     ProtocolRuntimeValidator,
+    ProtocolStoreDocuments,
+    StoreDocumentsError,
+)
+from omnimarket.nodes.node_overlay_store_read_effect.handlers.handler_overlay_store_read import (
+    OverlayAbsentError,
+)
+from omnimarket.nodes.node_overlay_store_read_effect.runtime_overlay_store_read import (
+    read_overlay,
 )
 from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
     LedgerRouteError,
@@ -75,6 +86,22 @@ def _required(name: str, environ: Mapping[str, str]) -> str:
     if not value:
         raise ValueError(f"{name} is not set; the {NODE_NAME} overlay names it")
     return value
+
+
+def _store_document(
+    environ: Mapping[str, str],
+) -> Callable[[str], Mapping[str, object]]:
+    """One overlay's current store document, read from the store's snapshot (no broker, no database)."""
+
+    def read(overlay_id: str) -> Mapping[str, object]:
+        try:
+            return read_overlay(overlay_id, environ).document
+        except OverlayAbsentError:
+            raise KeyError(overlay_id) from None
+        except NodeOverlayError as exc:
+            raise StoreDocumentsError(type(exc).__name__) from None
+
+    return read
 
 
 def build_handler(
@@ -105,7 +132,16 @@ def build_handler(
         if overlay.emission
         else None
     )
+    store: ProtocolStoreDocuments | None = (
+        ReaderStoreDocuments(
+            {d.overlay_id: d.model for d in overlay.store_documents},
+            _store_document(environ),
+        )
+        if overlay.store_documents
+        else None
+    )
     handler = HandlerOverlayDrift(
+        store=store,
         overlay=overlay,
         host=host,
         home=home,

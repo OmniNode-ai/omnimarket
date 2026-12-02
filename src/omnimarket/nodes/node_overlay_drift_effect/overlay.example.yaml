@@ -86,3 +86,8 @@ unit_environment:
   EXAMPLE_RUNTIME_PYTHON: /var/lib/example/runtime/bin/python
   EXAMPLE_LEDGER_APPEND_COMMAND: /usr/local/bin/example-append --bus-lane example
   EXAMPLE_HOST_NAME: host-a
+# store_documents  optional: each overlay whose current settings-store document is validated, through the runtime's
+#                  models, against the model each names (the document_model of its settable setting)
+store_documents:
+  - overlay_id: example_overlay
+    model: omnimarket.nodes.node_overlay_drift_effect.overlay:ModelOverlayDriftOverlay

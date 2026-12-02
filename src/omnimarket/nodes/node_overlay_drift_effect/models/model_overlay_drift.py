@@ -23,6 +23,20 @@ class ModelOverlayPin(BaseModel):
     model: str = Field(pattern=r"^[A-Za-z_][\w.]*:[A-Za-z_]\w*$")
 
 
+class ModelStoreDocument(BaseModel):
+    """One overlay's current document as the settings store holds it, and the model it must satisfy.
+
+    ``model`` is the ``document_model`` the overlay's settable setting declares; ``text`` is the document as JSON
+    (a YAML subset), so the runtime validator reads it as it reads an overlay file.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    overlay_id: str = Field(pattern=r"^[a-z0-9_]+$")
+    model: str = Field(pattern=r"^[A-Za-z_][\w.]*:[A-Za-z_]\w*$")
+    text: str
+
+
 class ModelRuntimeIdentity(BaseModel):
     """What the runtime interpreter has installed."""
 
@@ -69,6 +83,8 @@ class ModelOverlayDriftCounts(BaseModel):
     unpinned: int = 0
     #: Pins whose omnimarket revision is not on the merged branch (a squashed branch commit).
     pin_unmerged: int = 0
+    #: Store documents judged (accepted, rejected or model_missing), counted inside ``checked`` as well.
+    store_checked: int = 0
 
     @property
     def failing(self) -> int:
@@ -124,4 +140,5 @@ __all__ = [
     "ModelOverlayPin",
     "ModelRuntimeIdentity",
     "ModelRuntimeValidation",
+    "ModelStoreDocument",
 ]

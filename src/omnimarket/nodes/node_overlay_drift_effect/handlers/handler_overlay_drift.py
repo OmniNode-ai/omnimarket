@@ -36,6 +36,7 @@ from omnimarket.nodes.node_overlay_drift_effect.models.model_overlay_drift impor
     ModelOverlayDriftCounts,
     ModelOverlayDriftResult,
     ModelOverlayPin,
+    ModelRuntimeValidation,
 )
 from omnimarket.nodes.node_overlay_drift_effect.overlay import (
     ModelOverlayDriftOverlay,
@@ -46,7 +47,9 @@ from omnimarket.nodes.node_overlay_drift_effect.protocols import (
     ProtocolOverlayHome,
     ProtocolPinHistory,
     ProtocolRuntimeValidator,
+    ProtocolStoreDocuments,
     RuntimeValidatorError,
+    StoreDocumentsError,
 )
 from omnimarket.nodes.node_reading_compute.handlers.handler_reading_compute import (
     reason_token,
@@ -58,6 +61,8 @@ from omnimarket.nodes.node_reading_writer_effect.protocols import (
 
 CONTRACT = Path(__file__).resolve().parents[1] / "contract.yaml"
 UPSTREAM_PREFIX = "upstream_"
+#: A store document is judged under the overlay's id behind this prefix, so a row names it apart from the home's overlay.
+STORE_PREFIX = "store_"
 _ROW_TYPE = "STATUS"
 _ROW_SOURCE_CELL = "src=overlay-drift"
 
@@ -94,7 +99,9 @@ class HandlerOverlayDrift:
         clock: Callable[[], datetime],
         pin_history: ProtocolPinHistory | None = None,
         emissions: ProtocolEmissionSink | None = None,
+        store: ProtocolStoreDocuments | None = None,
     ) -> None:
+        self._store = store
         self._emissions = emissions
         self._pin_history = pin_history
         self._overlay = overlay
@@ -231,7 +238,8 @@ class HandlerOverlayDrift:
             for pin in pins
             if pin.overlay_id not in held
         )
-        checks = (*answer.results, *missing)
+        store_checks, store_reason = self._store_checks()
+        checks = (*answer.results, *store_checks, *missing)
 
         def count(verdict: EnumOverlayVerdict) -> int:
             return sum(check.verdict is verdict for check in checks)
@@ -239,7 +247,11 @@ class HandlerOverlayDrift:
         unpinned = tuple(sorted(held - pinned))
         unmerged_pins, pin_reason = self._unmerged_pins(pins)
         counts = ModelOverlayDriftCounts(
-            checked=len(answer.results),
+            checked=len(answer.results) + len(store_checks),
+            store_checked=sum(
+                check.verdict is not EnumOverlayVerdict.OVERLAY_MISSING
+                for check in store_checks
+            ),
             accepted=count(EnumOverlayVerdict.ACCEPTED),
             rejected=count(EnumOverlayVerdict.REJECTED),
             model_missing=count(EnumOverlayVerdict.MODEL_MISSING),
@@ -285,6 +297,13 @@ class HandlerOverlayDrift:
         else:
             verdict = EnumReadingVerdict.WORKING
             reasons = (f"all-{counts.checked}-pinned-overlays-accepted",)
+        if store_reason:
+            reasons = (*reasons, store_reason)
+            if verdict is EnumReadingVerdict.WORKING:
+                # A store that could not be read leaves its documents unjudged: the reading is not a clean one.
+                return self._store_unknown(
+                    correlation_id, counts, failing, unpinned, answer, reasons
+                )
         # An unmerged pin is reported on its own count; it does not decide the verdict.
         if counts.pin_unmerged:
             reasons = (*reasons, f"pin_unmerged-{counts.pin_unmerged}")
@@ -301,6 +320,73 @@ class HandlerOverlayDrift:
             failing=failing,
             unpinned=unpinned,
             unmerged_pins=unmerged_pins,
+            runtime=answer.runtime,
+            home_revision=self._home.revision(),
+        )
+
+    def _store_checks(self) -> tuple[tuple[ModelOverlayCheck, ...], str]:
+        """Each declared overlay's current store document judged through the runtime's model; a reason when the store is unread.
+
+        An overlay the store holds no document of reads ``overlay_missing`` (drift), as a pinned overlay the home lacks does.
+        """
+        if self._store is None:
+            return (), ""
+        try:
+            documents = self._store.documents()
+            absent = self._store.absent()
+        except StoreDocumentsError as exc:
+            return (), reason_token(f"store-unreadable-{exc}")
+        entries = tuple(
+            (
+                ModelOverlayPin(
+                    overlay_id=f"{STORE_PREFIX}{document.overlay_id}",
+                    revision="store",
+                    model=document.model,
+                ),
+                document.text,
+            )
+            for document in documents
+        )
+        judged: tuple[ModelOverlayCheck, ...] = ()
+        if entries:
+            try:
+                answer = self._validator.validate(entries)
+            except RuntimeValidatorError as exc:
+                return (), reason_token(f"store-runtime-unreadable-{exc}")
+            asked = {pin.overlay_id for pin, _ in entries}
+            if {c.overlay_id for c in answer.results} != asked or len(
+                answer.results
+            ) != len(asked):
+                return (), "store-runtime-answer-does-not-match-request"
+            judged = answer.results
+        missing = tuple(
+            ModelOverlayCheck(
+                overlay_id=f"{STORE_PREFIX}{overlay_id}",
+                verdict=EnumOverlayVerdict.OVERLAY_MISSING,
+            )
+            for overlay_id in absent
+        )
+        return (*judged, *missing), ""
+
+    def _store_unknown(
+        self,
+        correlation_id: str,
+        counts: ModelOverlayDriftCounts,
+        failing: tuple[ModelOverlayCheck, ...],
+        unpinned: tuple[str, ...],
+        answer: ModelRuntimeValidation,
+        reasons: tuple[str, ...],
+    ) -> ModelOverlayDriftResult:
+        return ModelOverlayDriftResult(
+            correlation_id=correlation_id,
+            status="completed",
+            host=self._host,
+            verdict=EnumReadingVerdict.UNKNOWN,
+            outcome=EnumReadingOutcome.SOURCE_UNREADABLE,
+            reasons=reasons,
+            counts=counts,
+            failing=failing,
+            unpinned=unpinned,
             runtime=answer.runtime,
             home_revision=self._home.revision(),
         )
@@ -369,6 +455,7 @@ class HandlerOverlayDrift:
             "overlay_missing": str(counts.overlay_missing),
             "unpinned": str(counts.unpinned),
             "pin_unmerged": str(counts.pin_unmerged),
+            "store_checked": str(counts.store_checked),
             "failing": self._named(result),
             "unmerged_pins": self._named_pins(result),
         }

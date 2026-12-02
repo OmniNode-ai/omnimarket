@@ -10,6 +10,7 @@ from typing import Protocol
 from omnimarket.nodes.node_overlay_drift_effect.models.model_overlay_drift import (
     ModelOverlayPin,
     ModelRuntimeValidation,
+    ModelStoreDocument,
 )
 
 
@@ -27,6 +28,10 @@ class RuntimeValidatorError(RuntimeError):
 
 class RuntimeRevisionError(RuntimeError):
     """The runtime's revision could not be read, or its source tree could not be exported."""
+
+
+class StoreDocumentsError(RuntimeError):
+    """The settings store could not be read."""
 
 
 class ProtocolOverlayHome(Protocol):
@@ -55,6 +60,18 @@ class ProtocolRuntimeValidator(Protocol):
         ...
 
 
+class ProtocolStoreDocuments(Protocol):
+    """The current document of each overlay the settings store is declared to hold."""
+
+    def documents(self) -> tuple[ModelStoreDocument, ...]:
+        """One entry per declared overlay the store holds; raises ``StoreDocumentsError`` when the store cannot be read."""
+        ...
+
+    def absent(self) -> tuple[str, ...]:
+        """The declared overlay ids the store holds no document of (read by ``documents`` just before)."""
+        ...
+
+
 __all__ = [
     "OverlayHomeError",
     "ProtocolOverlayHome",
@@ -62,8 +79,10 @@ __all__ = [
     "ProtocolRevisionTree",
     "ProtocolRuntimeRevision",
     "ProtocolRuntimeValidator",
+    "ProtocolStoreDocuments",
     "RuntimeRevisionError",
     "RuntimeValidatorError",
+    "StoreDocumentsError",
 ]
 
 
