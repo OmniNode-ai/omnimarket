@@ -72,6 +72,18 @@ metadata:
   transport_type: local
   description: A person's sign-in to OmniNode through the onex login, logout and settings commands.
 
+# What HandlerOnexSignIn's constructor needs; the onex login, logout and settings
+# commands build both and pass them in.
+dependencies:
+  - name: "environment"
+    dependency_type: "internal"
+    description: "ModelSignInEnvironment: the realm, client id and issuer of the environment chosen in onex settings."
+    required: true
+  - name: "http"
+    dependency_type: "service"
+    description: "httpx.Client used for every request to that environment's Keycloak realm."
+    required: true
+
 descriptor:
   node_archetype: effect
   purity: effectful

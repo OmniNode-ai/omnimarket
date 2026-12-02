@@ -44,7 +44,8 @@ class _Said:
     def _hook_problem(self, key: str) -> bool:
         return cli_tui.DelegationScreen._hook_problem(self, key)  # same rule
 
-    def _show_ready(self) -> None: ...
+    def _show_ready(self) -> None:
+        return None
 
     def _note(self, text: str, *_: object) -> None:
         self.notes.append(text)

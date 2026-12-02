@@ -4,9 +4,6 @@ name: node_onex_sign_in_effect
 version: 1.0.0
 description: 'Signs a person in to OmniNode from a terminal and keeps the session at 0600; provides onex login, onex logout and onex settings.'
 omnibase_core_compat: '>=0.39.0,<1.0.0'
-entry_points:
-  onex.nodes:
-    node_onex_sign_in_effect: omnimarket.nodes.node_onex_sign_in_effect
 capabilities:
   standalone: true
   full_runtime: false
