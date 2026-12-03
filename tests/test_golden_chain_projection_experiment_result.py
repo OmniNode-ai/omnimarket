@@ -421,3 +421,13 @@ def test_control_accuracy_is_recomputed_from_the_counts_not_read_off_the_envelop
     )
     assert payload["accuracy"] == pytest.approx(0.8)
     assert row.accuracy == pytest.approx(0.5)
+
+
+def test_a_forward_migration_enables_row_level_security() -> None:
+    # The released 0000 never enabled RLS; 0003 is the forward step that does.
+    enable = (
+        _NODE / "migrations/0003_enable_rls_experiment_arm_results.sql"
+    ).read_text()
+    assert (
+        "ALTER TABLE public.experiment_arm_results ENABLE ROW LEVEL SECURITY" in enable
+    )

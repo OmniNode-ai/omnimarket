@@ -8,6 +8,7 @@ actual upsert. Without INTEGRATION_POSTGRES credentials this proof skips.
 
 from __future__ import annotations
 
+import hashlib
 import math
 import os
 from datetime import UTC, datetime, timedelta
@@ -142,9 +143,30 @@ def _build_row(measured_at: datetime) -> object:
     return HandlerProjectionExperimentResult().handle(request).row
 
 
+_EXPECTED_MIGRATIONS = (
+    "0000_create_experiment_arm_results.sql",
+    "0001_grant_tenant_projection_writer_experiment_arm_results.sql",
+    "0002_force_rls_experiment_arm_results.sql",
+    "0003_enable_rls_experiment_arm_results.sql",
+)
+# The released 0000 as vendored in omnibase_infra; a released migration is never edited.
+_RELEASED_0000_SHA1_PREFIX = "d8dbcdb0fbd3"
+
+
+def test_migrations_are_0000_to_0003_with_0000_at_its_released_bytes() -> None:
+    assert tuple(p.name for p in sorted(_MIGRATIONS.glob("*.sql"))) == (
+        _EXPECTED_MIGRATIONS
+    )
+    released = hashlib.sha1(
+        (_MIGRATIONS / _EXPECTED_MIGRATIONS[0]).read_bytes(), usedforsecurity=False
+    ).hexdigest()
+    assert released.startswith(_RELEASED_0000_SHA1_PREFIX)
+
+
 async def _open_scratch(conn: asyncpg.Connection, schema: str) -> None:
     await conn.execute(f"CREATE SCHEMA {schema}")
-    for migration in sorted(_MIGRATIONS.glob("*.sql")):
+    for name in _EXPECTED_MIGRATIONS:
+        migration = _MIGRATIONS / name
         await conn.execute(_scoped(migration.read_text(encoding="utf-8"), schema))
 
 
@@ -270,6 +292,14 @@ async def test_row_level_security_hides_another_tenants_rows() -> None:
     try:
         await transaction.start()
         await _open_scratch(conn, schema)
+        flags = await conn.fetchrow(
+            "SELECT relrowsecurity, relforcerowsecurity FROM pg_class "
+            "WHERE oid = to_regclass($1)",
+            f"{schema}.experiment_arm_results",
+        )
+        assert flags is not None
+        assert flags["relrowsecurity"] is True
+        assert flags["relforcerowsecurity"] is True
         await conn.execute("SELECT set_config('app.tenant_id', $1, true)", str(_TENANT))
 
         row = _build_row(_MEASURED_AT)
