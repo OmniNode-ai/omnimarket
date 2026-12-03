@@ -46,3 +46,11 @@ dod_evidence:
         check_value: "uv run pytest tests/test_host_reconcile_effect.py tests/test_host_reconcile_topics.py -q -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC2"]
+  - id: "dod-omn20670-host-reconcile-check-takes-no-lock"
+    description: "onex-host-reconcile --check does not take the registry-root lock, so a read-only root returns the verdict; repair keeps the lock and still refuses."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_host_reconcile_effect.py -q -p no:randomly -k 'read_only_root or live_holder_and_leaves or byte_identical or dead_local_holder'"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC2"]
