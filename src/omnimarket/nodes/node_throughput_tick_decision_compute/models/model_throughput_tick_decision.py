@@ -58,12 +58,12 @@ class ModelLabReceipt(BaseModel):
     )
     ticket: str | None = Field(
         default=None,
-        description="The dispatched ticket; a later running or done receipt of the same ticket supersedes a failed one.",
+        description="The dispatched ticket. A later receipt for this ticket showing that the lane ran supersedes a failed dispatch.",
     )
     run_id: str | None = None
     brief: str | None = Field(
         default=None,
-        description="The brief path the lane ran; a later receipt of the same brief supersedes a failed one.",
+        description="The dispatched brief path. A later receipt for this brief showing that the lane ran supersedes a failed dispatch.",
     )
     reason: str | None = Field(
         default=None,
