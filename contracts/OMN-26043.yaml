@@ -497,3 +497,28 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_c13_c14_customer_machine_collector.py -q --no-cov -n 0 -p no:randomly -k "chosen_model or openrouter_rung or no_model or fall_through_arguments"
     cwd: .
+- id: dod-omn26043-gateway-starting-503-wait
+  description: "A delegation check run that begins while the runtime is still starting (GET /health answers 503, as it did at the 05:12:14Z scheduled run 76 s after the dev recreate, which read C11 positive_control FAIL) waits up to settle_s for /health to leave 503 or silence before grading, then grades; a runtime still on 503 after the window reads NOT_MEASURED with cause gateway and no clause, never a pass and never a clause read against a starting runtime. A /health that answers another non-200 status (401, 500) is still graded, so the C11 positive control and the C17 surface clause still FAIL on it. The two new tests fail on the previous commit and pass after. This binds AC5."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_gateway_checks.py tests/nodes/node_delegation_check_probe_effect/test_golden_answers_gateway_graders.py -q --no-cov -n 0 -p no:randomly -k "503 or positive_control or surface_answers"
+    cwd: .
+- id: dod-omn26043-engine-exit-read-race
+  description: "The lane host transport's engine exit read checks the exit file, then liveness, and read an engine that ended between the two checks as signalled (exit 143) with its exit file already written; it was the one red of Tests (Split 9/20) at head 32548b9be1 (test_the_engine_runs_on_the_drawn_token_and_no_token_leaves_the_host, assert 143 == 0). The read now looks at the exit file once more before it answers gone, so an engine gone with no exit file still reads 143. The race test fails on the previous commit (143 == 0) and passes after; a control shows a gone engine with no exit file still reads 143. This binds AC5."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_remote_lane_start_orchestrator/test_remote_lane_start_pool_login.py -q --no-cov -n 0 -p no:randomly -k "between_the_two or gone_with_no"
+    cwd: .
+- id: dod-omn26043-start-effect-trigger-declared
+  description: "node_remote_lane_start_effect, which this change's adapter edit puts in the changed-node set, declares runtime_dispatch.callers naming the lane start orchestrator handler that runs it, so the Node Trigger Declaration Check passes where it refused the node as no-trigger-declared. A control: the same check on the contract without the callers block refuses it. This binds no criterion of this ticket."
+  source: manual
+  checks:
+  - check_type: command
+    check_value: uv run python -m omnimarket.nodes.node_trigger_declaration_check_effect --root . --contract src/omnimarket/nodes/node_remote_lane_start_effect/contract.yaml
+    cwd: .
