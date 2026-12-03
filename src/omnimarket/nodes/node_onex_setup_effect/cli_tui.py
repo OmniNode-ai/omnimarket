@@ -5321,7 +5321,7 @@ class SettingsScreen(ModalScreen[None]):
         said: list[str] = []
         try:
             view = await asyncio.to_thread(settings_view, environment, said.append)
-        except (click.ClickException, OSError):
+        except Exception:  # anything uncaught here closes the app with a traceback
             if environment is None:
                 self.query_one("#saccount", Static).update("")
             words = (
