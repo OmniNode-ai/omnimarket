@@ -83,7 +83,8 @@ def test_a_request_for_claudes_tools_stays_with_claude(prompt: str) -> None:
     """T1."""
     cli = _Cli(_doc(_ANSWER, "r-tools"))
     result = _ask(cli, prompt)
-    assert result.outcome is EnumPromptDelegateOutcome.CONTROL
+    assert result.outcome is EnumPromptDelegateOutcome.NOT_SELF_CONTAINED
+    assert result.rule == "needs_tool"
     assert result.hook_output == ""
     assert cli.calls == []
 
