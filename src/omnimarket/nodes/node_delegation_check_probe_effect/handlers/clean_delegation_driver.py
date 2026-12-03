@@ -34,7 +34,13 @@ from typing import Any
 from urllib.parse import urlsplit
 
 OUTPUT_CAP = 20000
-PROMPT = "Reply with the single word: ready."
+#: The measured delegation asks for a paragraph, not one word: llama.cpp prints its generation counters at six significant
+#: digits (steps of ten, of a hundred past ten million), and a two-token answer moved the printed sum only by chance (the
+#: 2026-11-28 15:42Z zero_provider red). A counting prompt was tried first and the document quality gate vetoed it
+#: (quality_veto, no higher tier), so the prompt is a plain paragraph the gate accepts; it ran 169 to 215 tokens on the lab
+#: responder, and ``EXPECTED_ANSWER_TOKENS`` is the floor the check relies on.
+PROMPT = "Write a plain-English paragraph of about 150 words explaining what a package index is and why a project installs from one."
+EXPECTED_ANSWER_TOKENS = 100
 EGRESS_LOG_ENV = "ONEX_CHECK_EGRESS_LOG"
 RECORDER_HEADER = "# recorder-loaded"
 #: A documentation-range address (never routed): the deliberate outbound connect that must be classified external.
@@ -147,6 +153,19 @@ def generated_tokens(metrics_text: str) -> float:
     return sum(float(m.group("value")) for m in GENERATED_TOKENS.finditer(metrics_text))
 
 
+def counter_resolution(metrics_text: str) -> float:
+    """The largest step the generation counters of a ``/metrics`` page can show: llama.cpp prints them at six significant digits.
+
+    A counter past a million moves in tens, past ten million in hundreds; an answer shorter than that step can leave the
+    printed sum where it was, which reads as a responder that generated nothing.
+    """
+    step = 0.0
+    for m in GENERATED_TOKENS.finditer(metrics_text):
+        whole = int(float(m.group("value")))
+        step = max(step, float(10 ** max(0, len(str(whole)) - 6)))
+    return step
+
+
 def _json_file(path: Path) -> dict[str, Any] | None:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
@@ -177,6 +196,16 @@ def read_run(
     # The routing ladder files OpenRouter under its own tier name (cheap_frontier); the chain the checks declare names the rung
     # by its provider, so an attempt the openrouter provider answered reads as that rung.
     tiers = [_rung(a) for a in attempts if isinstance(a, dict)]
+    hops = [
+        {
+            "tier": _rung(a),
+            "backend": a.get("backend_ref") or a.get("backend"),
+            "model": a.get("model_used") or a.get("model"),
+            "outcome": a.get("acceptance_decision"),
+        }
+        for a in attempts
+        if isinstance(a, dict)
+    ]
     last = attempts[-1] if attempts and isinstance(attempts[-1], dict) else {}
     receipt_tier = (receipt or {}).get("routing_tier")
     if last.get("provider_id") == "openrouter":
@@ -202,6 +231,7 @@ def read_run(
         "receipt_model": (receipt or {}).get("model"),
         "receipt_endpoint": (receipt or {}).get("endpoint"),
         "attempt_tiers": tiers,
+        "attempt_hops": hops,
         "accepted_last": last.get("acceptance_decision") == "accept",
         "escalated": bool(result.get("escalation_count")),
         "cost_usd": float(cost) if isinstance(cost, int | float) else 0.0,

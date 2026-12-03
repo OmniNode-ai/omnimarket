@@ -23,6 +23,9 @@ import pytest
 from _gateway_fake import GATEWAY, TENANT, FakeClock, FakeGateway
 from pydantic import SecretStr
 
+from omnimarket.handlers.routing.delegation_check_responder_chain import (
+    ModelResponderReading,
+)
 from omnimarket.models.model_http_tenant_identity import ModelHttpTenantIdentity
 from omnimarket.models.overlay_documents.model_delegation_check_gateway_overlay import (
     ModelDelegationCheckGatewayOverlay,
@@ -298,14 +301,72 @@ def test_a_gateway_that_cannot_be_reached_is_not_measured_never_green() -> None:
     assert reading.verdict() is EnumCheckVerdict.NOT_MEASURED
 
 
+@pytest.mark.unit
+def test_a_gateway_recreating_during_the_run_is_waited_out_not_read_not_measured() -> (
+    None
+):
+    """A dev recreate takes the gateway away for minutes; the 15Z run of 2026-11-28 read 7 of 10 NOT_MEASURED across one."""
+    gateway = FakeGateway()
+    down = {"left": 40}  # unanswered calls: the recreate window, in clock seconds
+
+    def recreate(m: str, p: str, a: str, b: Any) -> ModelGatewayObservation | None:
+        if down["left"] > 0:
+            down["left"] -= 1
+            return ModelGatewayObservation(status=None, error="URLError")
+        return None
+
+    gateway.override = recreate
+    clock = FakeClock()
+    reading = run_gateway_check(
+        "C11",
+        gateway,
+        GatewayRunSettings(run_budget_s=5.0, poll_interval_s=0.0, settle_s=120.0),
+        sleep=clock.sleep,
+        monotonic=clock.monotonic,
+    )
+    assert reading.verdict() is EnumCheckVerdict.PASS
+
+
+@pytest.mark.unit
+def test_a_gateway_that_never_returns_is_still_not_measured_after_the_settle_window() -> (
+    None
+):
+    gateway = FakeGateway()
+    gateway.override = lambda _m, _p, _a, _b: ModelGatewayObservation(
+        status=None, error="URLError"
+    )
+    clock = FakeClock()
+    reading = run_gateway_check(
+        "C11",
+        gateway,
+        GatewayRunSettings(run_budget_s=5.0, poll_interval_s=0.0, settle_s=30.0),
+        sleep=clock.sleep,
+        monotonic=clock.monotonic,
+    )
+    assert reading.verdict() is EnumCheckVerdict.NOT_MEASURED
+    assert clock.now <= 40.0  # the wait is bounded by settle_s, not unbounded
+
+
 _CLOCK = FakeClock()
 
 
 # The handler path: the run record names the gateway address and the tenant.
+LOCAL_BASE = "http://127.0.0.12:8000"
+
+
 def _handler(gateway: FakeGateway | None) -> HandlerDelegationCheckProbe:
     return HandlerDelegationCheckProbe(
-        responders=(ModelDelegationCheckResponder(tier="openrouter"),),
-        reader=InMemoryResponderReader({}),
+        responders=(
+            ModelDelegationCheckResponder(tier="local", base_url=LOCAL_BASE),
+            ModelDelegationCheckResponder(tier="openrouter"),
+        ),
+        reader=InMemoryResponderReader(
+            {
+                LOCAL_BASE: ModelResponderReading(
+                    base_url=LOCAL_BASE, answered=True, served_model="m", n_ctx=4096
+                )
+            }
+        ),
         machine=AbsentCustomerMachine("none"),
         publisher=InMemoryCheckPublisher(),
         topic="onex.evt.omnimarket.delegation-check-probe-completed.v1",

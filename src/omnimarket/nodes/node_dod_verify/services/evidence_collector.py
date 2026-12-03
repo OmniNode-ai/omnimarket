@@ -88,6 +88,7 @@ from omnimarket.models.model_local_done_gate_receipt import (
 from omnimarket.models.model_local_done_gate_receipt_store import (
     ProtocolLocalDoneGateReceiptSource,
     default_receipt_source,
+    missing_receipt_reason,
     receipt_reads_verified,
 )
 from omnimarket.nodes.node_dod_verify.handlers.dod_evidence_local_source import (
@@ -146,6 +147,7 @@ from omnimarket.nodes.node_dod_verify.services.ac_falsifier_checks import (
 )
 from omnimarket.nodes.node_dod_verify.services.behavior_check_execution import (
     command_failure,
+    scrub_broker_environment,
     scrub_database_environment,
 )
 from omnimarket.nodes.node_dod_verify.services.check_proof_class import (
@@ -178,6 +180,9 @@ from omnimarket.nodes.node_dod_verify.services.durable_evidence_gate import (
     apply_supersessions,
     default_contract_path,
     resolve_repo_contracts,
+)
+from omnimarket.nodes.node_dod_verify.services.integration_proof_budget import (
+    integration_proof_ceiling_s,
 )
 from omnimarket.nodes.node_dod_verify.services.local_gh_reads import (
     REAL_GH_ENV,
@@ -214,6 +219,14 @@ _CANONICAL_DOD_ITEM_FIELDS = frozenset(ModelRepoContractDodItem.model_fields)
 # this consumer is their authority.
 _LOCAL_PR_BINDING_FIELDS = frozenset({"pr", "repo", "pr_number"})
 _LOCAL_DOD_ITEM_FIELDS = _CANONICAL_DOD_ITEM_FIELDS | _LOCAL_PR_BINDING_FIELDS
+
+
+def _dirty_detail(porcelain: str) -> str:
+    """Count the modified tracked paths and name the first few of them."""
+    lines = porcelain.splitlines()
+    names = ", ".join(line.strip().split(None, 1)[-1] for line in lines[:5])
+    more = f" (+{len(lines) - 5} more)" if len(lines) > 5 else ""
+    return f"{len(lines)} tracked path(s) modified: {names}{more}"
 
 
 def _draft_binding_labels(
@@ -444,6 +457,30 @@ def _check_timeout_s() -> float:
 # check as unverifiable rather than
 # pretending the tree was current.
 _ALLOW_STALE_PRODUCT_CLONE_ENV = "DOD_VERIFY_ALLOW_STALE_PRODUCT_CLONE"
+# OMN-26725: the runtime declares that a clean, behind-only product clone is
+# fast-forwarded before its verdict instead of being refused.
+_REFRESH_PRODUCT_CLONE_ENV = "DOD_VERIFY_REFRESH_PRODUCT_CLONE"
+
+
+def _is_read_only_fetch_failure(stderr: str) -> bool:
+    """True when git could not fetch because the clone's filesystem is read-only."""
+    return "read-only file system" in stderr.lower()
+
+
+def apply_execution_audience_defaults(
+    audience: EnumDodVerifyExecutionAudience,
+) -> None:
+    """Default the product-clone fast-forward on for the local Done gate (OMN-26725).
+
+    dev moves every 10 to 20 minutes, so a local check bound to a clone that is
+    one commit behind was skipped with PRODUCT_CLONE_NOT_FRESH. The collector
+    fast-forwards a clean, behind-only clone when this variable is set; nothing
+    set it. ``setdefault``: an explicit value, ``0`` included, wins. Hosted is
+    unchanged.
+    """
+    if audience is EnumDodVerifyExecutionAudience.LOCAL_DONE_GATE:
+        os.environ.setdefault(_REFRESH_PRODUCT_CLONE_ENV, "1")
+
 
 # OMN-20858: set by the OCC replay (``handler_occ_replay``) on the verifier it
 # runs against an already-merged head. The live ticket's criteria today are not
@@ -552,7 +589,15 @@ _HERMETIC_ENV_FAILURE_MARKER = "HERMETIC_ENV_UNAVAILABLE:"
 # Anything else (``gh api ...``, ``grep``, ``./verify.sh``) is unaffected, so
 # the blast radius of this routing is exactly the commands that resolve a uv
 # project environment.
-_UV_INVOCATION_RE = re.compile(r"(?:^|[;&|(]\s*|\bthen\s+|\bdo\s+)uv\s", re.MULTILINE)
+# OMN-26725: ``uv`` may sit behind an ``env`` prefix (``env -u OMNI_HOME uv run``,
+# ``env NAME=value uv run``) or bare ``NAME=value`` assignments. Those commands
+# resolve the same project environment, and on the runtime, where every product
+# clone is mounted read-only, skipping the hermetic environment made uv try to
+# rebuild ``.venv`` inside the clone and fail the item.
+_UV_ENV_PREFIX = r"(?:env\s+(?:(?:-u\s+\S+|-\S+|\w+=\S*)\s+)*|(?:\w+=\S*\s+)+)?"
+_UV_INVOCATION_RE = re.compile(
+    r"(?:^|[;&|(]\s*|\bthen\s+|\bdo\s+)" + _UV_ENV_PREFIX + r"uv\s", re.MULTILINE
+)
 
 
 def _hermetic_sync_timeout_s() -> float:
@@ -747,6 +792,10 @@ _LAB_WORK_INVOCATION_RE: Final[re.Pattern[str]] = re.compile(
 LAB_WORK_BUS_LANE_ENV: Final[str] = "ONEX_LAB_WORK_BUS_LANE"
 _VERIFIER_BUS_LANE_ENV: Final[str] = "ONEX_DOD_VERIFY_SCM_BUS_LANE"
 _VERIFIER_DEFAULT_BUS_LANE: Final[str] = "dev"
+# OMN-26121: the same item gets the directory it runs in as its workspace root in
+# ``OMNIBASE_PATH`` (what the CLI's ``--omnibase-path`` option reads), so the lane declaration
+# is found without every contract naming ``--omnibase-path``.
+LAB_WORK_WORKSPACE_ROOT_ENV: Final[str] = "OMNIBASE_PATH"
 
 # OMN-20768: a command check that runs ``gh pr ...`` or ``gh api ...`` gets the
 # local ``gh`` shim first on its PATH (see ``local_gh_reads``).
@@ -2313,6 +2362,26 @@ class _SiblingCheckoutMissing(str):
     """Typed cwd refusal; a command's output cannot manufacture this cause."""
 
 
+def containment_roots(registry_root: str | Path) -> tuple[Path, Path]:
+    """The two resolved roots a check path may live under.
+
+    ``OMNI_HOME`` itself and ``OMNI_HOME/omni_worktrees``, each resolved. On a
+    host where ``omni_worktrees`` is a symlink to another volume the second root
+    is the symlink's target, so a worktree there passes while ``..`` and paths
+    outside both roots are still refused.
+    """
+    home = Path(registry_root)
+    return home.resolve(), (home / "omni_worktrees").resolve()
+
+
+def _outside_roots(candidate: Path, roots: tuple[Path, ...]) -> bool:
+    return not any(candidate.is_relative_to(root) for root in roots)
+
+
+def _roots_text(roots: tuple[Path, ...]) -> str:
+    return " or ".join(str(root) for root in roots)
+
+
 class EvidenceCollector:
     """Loads a ticket contract and runs dod_evidence checks.
 
@@ -2457,6 +2526,13 @@ class EvidenceCollector:
         self.acceptance_summary: ModelDodAcceptanceSummary | None = None
         # OMN-20696: subject of the contract loaded for the current verdict.
         self.contract_subject: ModelDodContractSubject | None = None
+        # OMN-26725: one (subject, results) pair per governing contract of a
+        # multi-contract ticket, results under their own unprefixed item ids.
+        # Empty for any other run: the aggregate subject of a multi-contract
+        # run is UNBOUND, so a receipt is built per contract from these.
+        self.contract_groups: list[
+            tuple[ModelDodContractSubject, list[ModelEvidenceCheckResult]]
+        ] = []
         # OMN-20945: why the last ``_load_yaml`` returned None (file, line, key
         # for a duplicate mapping key); read when reporting a contract that
         # failed to parse.
@@ -2497,6 +2573,7 @@ class EvidenceCollector:
         it, return one failed CONTRACT_MISSING result without consulting
         onex_change_control or fetching or materializing an OCC worktree.
         """
+        apply_execution_audience_defaults(execution_audience)
         self._durable_gate_inputs = None
         if contract_path is not None:
             return self._collect_impl(ticket_id, contract_path, execution_audience)
@@ -2626,6 +2703,9 @@ class EvidenceCollector:
         governing = sorted(resolved, key=lambda engaged: engaged.pr.repo)
         multi = len(governing) > 1
         results: list[ModelEvidenceCheckResult] = []
+        groups: list[
+            tuple[ModelDodContractSubject, list[ModelEvidenceCheckResult]]
+        ] = []
         summaries: list[ModelDodAcceptanceSummary] = []
         subjects: list[ModelDodContractSubject] = []
         # OMN-20886: each contract's collection resets the criteria pins, so the
@@ -2653,6 +2733,8 @@ class EvidenceCollector:
                 ),
             )
             name = pr.repo.split("/", 1)[-1]
+            if self.contract_subject is not None:
+                groups.append((self.contract_subject, list(item_results)))
             if self._criteria_pins is not None:
                 pin_parts.append((name, self._criteria_pins))
                 if first_criteria_read is None:
@@ -2685,6 +2767,7 @@ class EvidenceCollector:
             self.acceptance_summary = _merge_acceptance_summaries(summaries)
             self._criteria_pins = merge_criteria_pins(pin_parts)
             self._criteria_read_before = first_criteria_read if pin_parts else None
+            self.contract_groups = groups
         elif subjects:
             self.contract_subject = subjects[0]
         self._durable_gate_inputs = ModelDurableEvidenceGateRunCommand(
@@ -2745,6 +2828,7 @@ class EvidenceCollector:
         """
         self.acceptance_summary = None
         self.contract_subject = None
+        self.contract_groups = []
         self.contract_load_error = None
         self.criteria_check = None
         self._criteria_pins = None
@@ -3278,6 +3362,25 @@ class EvidenceCollector:
             item_id=item_id,
         )
 
+    def _local_done_gate_receipt_absence(self, ticket_id: str, item_id: str) -> str:
+        """Why ``_local_done_gate_receipt_for`` found no receipt (OMN-26725)."""
+        subject = self.contract_subject
+        sha = subject.commit_sha if subject is not None else None
+        source = self._local_done_gate_receipts
+        if source is None:
+            source = default_receipt_source()
+        if source is None:
+            return (
+                "no receipt store is readable: neither ONEX_STATE_DIR nor "
+                "ONEX_STATE_ROOT is set in the verifier's environment"
+            )
+        return missing_receipt_reason(
+            source.receipts_for(ticket_id),
+            ticket_id=ticket_id,
+            contract_sha=sha,
+            item_id=item_id,
+        )
+
     def _execute_item(
         self,
         item: Any,
@@ -3350,7 +3453,11 @@ class EvidenceCollector:
                             "NOT_EVALUATED [local_done_gate] -- hosted "
                             "node_dod_verify is not an authorized consumer; "
                             "the local Done gate must execute this item and "
-                            "persist its result."
+                            "persist its result. No receipt cleared it: "
+                            + self._local_done_gate_receipt_absence(
+                                ticket_id, skipped_label
+                            )
+                            + "."
                         ),
                     )
                 ]
@@ -4668,14 +4775,15 @@ class EvidenceCollector:
         anchor = contract_tree.resolve() if relative and contract_tree else None
         candidate = (anchor / rendered if anchor else Path(rendered)).resolve()
 
-        omni_home = os.environ.get("OMNI_HOME")
-        if omni_home:
-            base = Path(omni_home).resolve()
+        home_env = os.environ.get("OMNI_HOME")
+        if home_env:
+            roots = containment_roots(home_env)
+            base = roots[0]
             in_own_tree = anchor is not None and candidate.is_relative_to(anchor)
-            if not in_own_tree and not candidate.is_relative_to(base):
+            if not in_own_tree and _outside_roots(candidate, roots):
                 return None, (
                     f"cwd escapes OMNI_HOME containment: {cwd_template!r} "
-                    f"resolved to {candidate}"
+                    f"resolved to {candidate}, outside {_roots_text(roots)}"
                 )
 
             sibling = re.fullmatch(
@@ -5750,7 +5858,21 @@ class EvidenceCollector:
         remote, branch = upstream.split("/", 1)
 
         rc, _out, stderr = self._run_git(cwd_path, "fetch", "--quiet", remote, branch)
-        if rc != 0:
+        if rc != 0 and _is_read_only_fetch_failure(stderr):
+            # OMN-26725: a read-only product mount (the dev runtime mounts every
+            # clone ``ro``) can never take a fetch, so the fetch cannot be the
+            # freshness test there. The host's canonical-clone sync keeps the
+            # remote-tracking ref current, and HEAD..<upstream> below still
+            # refuses a clone that is behind it. Only a failure that is not a
+            # read-only filesystem stays UNKNOWN.
+            logger.warning(
+                "OMN-26725: %s is read-only, so the fetch of %s cannot run; "
+                "measuring HEAD against the host-synced %s as it stands.",
+                repo_root,
+                upstream,
+                upstream,
+            )
+        elif rc != 0:
             return ModelProductCloneResolution(
                 repo_root=repo_root,
                 freshness=EnumProductCloneFreshness.UNKNOWN,
@@ -5762,6 +5884,16 @@ class EvidenceCollector:
                     f"point: {stderr or f'exit {rc}'}"
                 ),
             )
+
+        if env_flag(_REFRESH_PRODUCT_CLONE_ENV, safe_default=False):
+            self._fast_forward_product_clone(cwd_path, upstream)
+            rc, head_sha, stderr = self._run_git(cwd_path, "rev-parse", "HEAD")
+            if rc != 0 or not head_sha:
+                return ModelProductCloneResolution(
+                    repo_root=repo_root,
+                    freshness=EnumProductCloneFreshness.UNKNOWN,
+                    detail=f"HEAD could not be resolved: {stderr or f'exit {rc}'}",
+                )
 
         rc, behind_raw, stderr = self._run_git(
             cwd_path, "rev-list", "--count", f"HEAD..{upstream}"
@@ -5792,6 +5924,44 @@ class EvidenceCollector:
             comparison_pinned=False,
             behind=behind,
         )
+
+    def _fast_forward_product_clone(self, cwd_path: Path, upstream: str) -> bool:
+        """Fast-forward a clean clone that is only behind ``upstream`` (OMN-26725).
+
+        Runs after the fetch, before the verdict, and only when the runtime
+        declares ``DOD_VERIFY_REFRESH_PRODUCT_CLONE``. Never forces: a dirty
+        tree, a diverged HEAD (local commits upstream lacks) and a failed
+        merge leave the clone as it was, and the caller then measures and
+        refuses it as before.
+
+        The canonical registry-root omnimarket clone is never moved here: the
+        OMN-14060 drift guard compares the dispatch venv's installed commit with
+        that clone's HEAD, so a mid-run move would trip it.
+        """
+        registry_root = os.environ.get("OMNI_HOME", "").strip()
+        if registry_root:
+            canonical = os.path.realpath(os.path.join(registry_root, "omnimarket"))
+            rc, top, _stderr = self._run_git(cwd_path, "rev-parse", "--show-toplevel")
+            if rc == 0 and os.path.realpath(top) == canonical:
+                return False
+        rc, dirty, _stderr = self._run_git(cwd_path, "status", "--porcelain")
+        if rc != 0 or dirty:
+            return False
+        rc, _out, _stderr = self._run_git(
+            cwd_path, "merge-base", "--is-ancestor", "HEAD", upstream
+        )
+        if rc != 0:
+            return False
+        rc, _out, stderr = self._run_git(cwd_path, "merge", "--ff-only", upstream)
+        if rc != 0:
+            logger.warning(
+                "OMN-26725: fast-forward of %s to %s failed: %s",
+                cwd_path,
+                upstream,
+                stderr,
+            )
+            return False
+        return True
 
     def _is_deployed_product_clone(self, cwd: Path) -> bool:
         owner_tree = (
@@ -5975,7 +6145,7 @@ class EvidenceCollector:
                 comparison_sha=comparison_sha,
                 comparison_pinned=comparison_pinned,
                 behind_count=behind,
-                detail=f"{len(porcelain.splitlines())} tracked path(s) modified",
+                detail=_dirty_detail(porcelain),
             )
 
         return ModelProductCloneResolution(
@@ -6702,6 +6872,10 @@ class EvidenceCollector:
                 run_env[LAB_WORK_BUS_LANE_ENV] = (
                     os.environ.get(_VERIFIER_BUS_LANE_ENV) or _VERIFIER_DEFAULT_BUS_LANE
                 )
+            # OMN-26121: and its workspace root; a root the caller set stays, and so does an
+            # --omnibase-path flag in the command (the flag beats the environment).
+            if not run_env.get(LAB_WORK_WORKSPACE_ROOT_ENV):
+                run_env[LAB_WORK_WORKSPACE_ROOT_ENV] = run_cwd or os.getcwd()
 
         # OMN-20768: a command that reads PR facts through ``gh`` runs against a
         # shim that answers the clone-held shapes locally (see local_gh_reads).
@@ -6727,8 +6901,15 @@ class EvidenceCollector:
             run_env = scrub_database_environment(
                 run_env if run_env is not None else os.environ
             )
+            # OMN-26725: the verifier's broker login is withheld the same way, except
+            # from a lab-work item, which reaches the bus with it.
+            if _LAB_WORK_INVOCATION_RE.search(cmd_str) is None:
+                run_env = scrub_broker_environment(run_env)
 
-        timeout_s = clamp_to_budget(_check_timeout_s())
+        # OMN-26725: an integration proof declares its own wait; every other
+        # command keeps the global ceiling, and the dispatch budget still clamps.
+        proof_ceiling_s = integration_proof_ceiling_s(cmd_str)
+        timeout_s = clamp_to_budget(max(_check_timeout_s(), proof_ceiling_s or 0.0))
         start = time.monotonic()
         try:
             # OMN-15382: list-form + explicit pipefail (not shell=True /
@@ -6878,10 +7059,11 @@ class EvidenceCollector:
         if ".." in raw_path_obj.parts:
             return False, f"Path traversal not allowed: {raw_path}"
 
-        omni_home = os.environ.get("OMNI_HOME")
+        home_env = os.environ.get("OMNI_HOME")
         # Containment base: OMNI_HOME (or cwd fallback). All resolved paths must
         # land inside this boundary regardless of where they were resolved from.
-        base = Path(omni_home).resolve() if omni_home else Path.cwd().resolve()
+        roots = containment_roots(home_env) if home_env else (Path.cwd().resolve(),)
+        base = roots[0]
 
         # Relative-path resolution root: prefer the OCC repo root when this
         # contract lives under onex_change_control/, mirroring the cwd
@@ -6899,15 +7081,17 @@ class EvidenceCollector:
             safe_matches: list[Path] = []
             for match in glob.glob(str(candidate)):
                 resolved_match = Path(match).resolve()
-                if resolved_match.is_relative_to(base):
+                if not _outside_roots(resolved_match, roots):
                     safe_matches.append(resolved_match)
             if not safe_matches:
                 return False, f"No matches for glob: {raw_path}"
             return True, f"OK: {len(safe_matches)} match(es) for {raw_path}"
 
         resolved_target = candidate.resolve()
-        if not resolved_target.is_relative_to(base):
-            return False, f"Path traversal not allowed: {raw_path}"
+        if _outside_roots(resolved_target, roots):
+            return False, (
+                f"Path traversal not allowed: {raw_path} (outside {_roots_text(roots)})"
+            )
         if not resolved_target.exists():
             return False, f"Path does not exist: {raw_path}"
         return True, f"OK: exists {raw_path}"

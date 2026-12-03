@@ -6,6 +6,11 @@ is_seam_ticket: false
 interface_change: true
 interfaces_touched: [events, public_api]
 requirements:
+  - id: req-omn19998-smoke-pinned-core
+    statement: The Latest Core Smoke installs the omnibase-core this change pins and still fails when that core breaks a node.
+    acceptance:
+      - id: AC147
+        statement: 'AC147: the smoke reads the pinned dev merge tag from the uv git source and installs that spec, empty only when the pin is a published version; a pinned core missing a module a node imports fails the smoke and the same core with the module passes -- falsifier: uv run --frozen pytest tests/ci/test_latest_core_smoke.py -q --no-cov -n 0 -p no:randomly'
   - id: req-omn19998-floor-current-gate
     statement: The floor uses the newest verdict across the gate's configured wave spellings and names a failed check's recorded cause.
     acceptance:
@@ -104,6 +109,11 @@ requirements:
     acceptance:
       - id: AC12
         statement: 'AC12: the shared-claim fixture starts one replacement with the original brief, overlay memory and any repository change, joins redeliveries, keeps evidenced salvage and escalates a second OOM once -- falsifier: uv run pytest tests/nodes/node_lane_failure_recovery_effect/test_golden_chain_lane_failure_class.py -k lane_failure_class -q'
+  - id: req-omn19998-uv-retention-failed-tick
+    statement: A uv cache retention tick that hit an OSError, or freed 0 bytes under the placement bar, reports failed and alarms on the declared failure topic.
+    acceptance:
+      - id: AC148
+        statement: 'AC148: each OSError of the uv cache class is recorded with its errno and path, an entry that fails or is unreadable never aborts the others, entries are removed as the walk reads them with each bucket on a share of the time budget, and a tick with an error or one that frees 0 bytes under min_free_gib reports failed and publishes on the contract failure topic -- falsifier: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_failed_tick.py tests/nodes/node_host_retention_effect/test_host_retention_uv_walk_evict.py -q --no-cov -n 0 -p no:randomly'
   - id: req-omn19998-retention-install-readback
     statement: Read-only scans distinguish receipts started after installation from older artifacts.
     acceptance:
@@ -271,7 +281,75 @@ requirements:
     acceptance:
       - id: AC135
         statement: 'AC135: a lab-agent backend with a bound local rung answers through it with the local model named on the receipt, and with none bound still returns launch_failed; the local rung adapter takes the local tier pick from the routing authority and runs the local dispatch port pinned to it -- falsifier: uv run --frozen pytest tests/unit/delegation/test_harness_lab_agent_local_rung.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-hmac-key-store
+    statement: The branch deploy command resolves its signing key from the environment first and then from the declared secret store, so a host that holds the key only in the store can send the command.
+    acceptance:
+      - id: AC137
+        statement: 'AC137: with the signing key absent from the environment and present in a fake store the command publishes a signed message, with the key in the environment the store is not asked, with the key in neither the command is refused, and the node entry injects the secret store reader -- falsifier: uv run --frozen pytest tests/nodes/node_branch_deploy_command_effect/test_store_resolved_signing_key_omn19998.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-key-check-store
+    statement: The deploy agent key check resolves the expected key from the environment first and then from the declared secret store folder and key the overlay names, so a host that holds the key only in the store can serve its check value.
+    acceptance:
+      - id: AC138
+        statement: 'AC138: with the expected key absent from the environment and present in a fake store the key check serves its check value, with the key in the environment the store is not asked, with the key in neither it refuses, and the overlay names the store folder and key and refuses a relative folder -- falsifier: uv run --frozen pytest tests/nodes/node_deploy_agent_key_check_effect/test_store_resolved_key_omn19998.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-key-check-store-passthrough
+    statement: The runtime-built key check handler, which receives no injected store, resolves the key through the real secret store reader when the overlay names a store folder or key, and asks no store when the overlay names none.
+    acceptance:
+      - id: AC139
+        statement: 'AC139: a handler built with no store and an overlay naming a store folder and key reads that folder and key through the secret store reader, and with an overlay naming neither asks no store and refuses -- falsifier: uv run --frozen pytest tests/nodes/node_deploy_agent_key_check_effect/test_store_resolved_key_omn19998.py -q --no-cov -n 0 -p no:randomly -k runtime_built'
+  - id: req-omn19998-scratch-postgres-packaged
+    statement: The scratch Postgres fixture finds initdb and pg_ctl in the pixeltable-pgserver dev dependency on a host with no system Postgres, so the api-key expiry tests run on lab hosts.
+    acceptance:
+      - id: AC140
+        statement: 'AC140: with no initdb or pg_ctl on PATH or under /usr/lib/postgresql the fixture resolves both from the pixeltable-pgserver wheel, an unknown binary name still resolves to none, and the six api-key expiry tests that start a private cluster pass -- falsifier: uv run --frozen pytest tests/nodes/test_scratch_identity_postgres_binaries.py tests/nodes/node_workflow_gateway_effect/test_identity_api_key_expiry.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-tick-units-no-sync
+    statement: Every registry module tick unit runs its launchd job with --no-sync, so no tick syncs a canonical clone's venv back to its own lock.
+    acceptance:
+      - id: AC141
+        statement: 'AC141: every registry_module_tick unit declares tick_no_sync and every rendered launchd tick runs uv with --no-sync, silent-failure-alarm, consumer-group-guard and rescue-patch-review included -- falsifier: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_every_tick_unit_runs_no_sync.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-inference-lazy-exports
+    statement: Importing one omnimarket.inference submodule does not build the task-class, protocol and bridge models, so the review gateway handler import stays inside the composed-runtime boot loop-hold bound.
+    acceptance:
+      - id: AC142
+        statement: 'AC142: importing omnimarket.inference.provider_response_error or the BYOK model discovery module loads none of the heavy sibling modules, every name in omnimarket.inference.__all__ still resolves on first use, and an unknown name raises AttributeError -- falsifier: uv run --frozen pytest tests/unit/inference/test_inference_package_lazy_exports_omn19998.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-lane-chain-escalation
+    statement: A lane tenant whose chain the settings store declares climbs to the chain's next live tier when its answer is an ambiguous unmarked deliverable, and a customer's own-key session never leaves its chosen provider.
+    acceptance:
+      - id: AC143
+        statement: 'AC143: a refused unmarked reply on a listed lane tenant on its one rung re-routes to the next tier instead of ending the receipt; the same tenant unlisted and a customer own-key route end on their own route -- falsifier: uv run --frozen pytest tests/unit/delegation/test_omn19998_ambiguous_unmarked_escalates.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-tui-prompt-changed-off-main
+    statement: The onex TUI handles a prompt change while a tab or modal is open without raising NoMatches for its palette.
+    acceptance:
+      - id: AC144
+        statement: 'AC144: a prompt Input.Changed while a modal is on top no longer raises NoMatches on the palette, and typing at launch is accepted -- falsifier: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_prompt_changed_off_main.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-venv-floor-reconcile
+    statement: The host reconcile judges the dispatch venv against the lower bounds omnimarket declares, so a dist the infra lock pins below a floor is reported unhealthy instead of passing on the build lock alone.
+    acceptance:
+      - id: AC145
+        statement: 'AC145: an installed dist under a >= floor declared in the omnimarket pyproject yields an UNHEALTHY venv:omnimarket-floor surface naming the dist, its version and the floor; a dist at or above the floor, one not installed and a missing pyproject yield none -- falsifier: uv run --frozen pytest tests/test_host_reconcile_venv_floor_effect.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-tui-enter-in-flight-search
+    statement: Enter in the TUI key or URL field starts no second model search while the typing-scheduled search for the same provider and source is already in flight.
+    acceptance:
+      - id: AC146
+        statement: 'AC146: with the scheduled search already in flight, Enter in the URL field starts no second discovery, and Enter with no search in flight still searches once -- falsifier: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_late_reads.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-alarm-unit-runtime-imports
+    statement: The lab alarm schedule install refuses an interpreter that cannot import what the verb loads at run time, and the alarm digest scores a send that returns no Slack timestamp as failed with a reason.
+    acceptance:
+      - id: AC147
+        statement: 'AC147: the lab alarm schedule install refuses an interpreter whose omnibase_core lacks omnibase_core.enums.enum_event_bus_type, and a digest send that reports delivered with no Slack timestamp is scored failed with its reason and keeps the day -- falsifier: uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_schedule.py tests/nodes/node_lab_alarm/test_lab_alarm_severity_routing.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-externally-consumed-topic-apply
+    statement: The topic provision apply creates a contract's own publish topic that the contract lists as externally consumed.
+    acceptance:
+      - id: AC148
+        statement: 'AC148: the apply creates onex.evt.omnimarket.tenant-api-key-revoke-completed.v1 from the real node_tenant_api_key_effect contract, creates a published and externally consumed topic of a fixture contract once, and leaves an unpublished or internal topic to the runtime boot -- falsifier: uv run --frozen pytest tests/unit/nodes/node_topic_provision_dry_run_effect/test_externally_consumed_topic_apply.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-host-retention-example-overlay-host-independent
+    statement: The host retention example overlay tests read each declared path as written, so a CI shard on a host whose runner roots are symlinks no longer fails them on an unchanged tree.
+    acceptance:
+      - id: AC149
+        statement: 'AC149: the host retention example overlay declarations validate inside the contract bounds on a host whose /data/scratch runner roots are symlinks, and the same read without the fixture still refuses them -- falsifier: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_example_overlay_host_independent_omn19998.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
+  - kind: tests
+    description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
+    command: uv run --frozen pytest tests/unit/nodes/node_topic_provision_dry_run_effect/test_externally_consumed_topic_apply.py -q --no-cov -n 0 -p no:randomly
   - kind: tests
     description: Recorded gate subject spellings and named causes run through the production ledger parser and contract handler.
     command: uv run --frozen pytest tests/nodes/node_factory_floor_compute/test_gate_verdict_readback.py -q --no-cov -n 0 -p no:randomly
@@ -290,11 +368,34 @@ evidence_requirements:
   - kind: tests
     description: The guard folds recorded diffs of a declared shared catalog fingerprint line through parse_diff and the contract handler; the identical-change and pure-deletion controls still refuse, and a pin manifest the overlay does not declare keeps its removed lines.
     command: uv run --frozen pytest tests/nodes/node_pr_duplicate_guard_compute/test_pr_duplicate_guard_shared_base_line.py tests/unit/handlers/scm/test_scm_duplicate_guard_replaces.py -q --no-cov -n 0 -p no:randomly
+  - kind: tests
+    description: The registry units contract and its rendered launchd jobs run through the host installer handler; the three units that synced carry --no-sync.
+    command: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_every_tick_unit_runs_no_sync.py -q --no-cov -n 0 -p no:randomly
+  - kind: tests
+    description: A fresh interpreter importing one inference submodule or the BYOK discovery module loads no heavy sibling, and the package names resolve lazily.
+    command: uv run --frozen pytest tests/unit/inference/test_inference_package_lazy_exports_omn19998.py -q --no-cov -n 0 -p no:randomly
+  - kind: tests
+    description: The recorded unmarked reply runs through the bus orchestrator, the quality gate and the escalation decision for a listed lane tenant, an unlisted one and a customer's own-key route.
+    command: uv run --frozen pytest tests/unit/delegation/test_omn19998_ambiguous_unmarked_escalates.py -q --no-cov -n 0 -p no:randomly
+  - kind: tests
+    description: The onex TUI runs under a Textual pilot; a prompt change under an open modal reaches the palette on the main screen.
+    command: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_prompt_changed_off_main.py -q --no-cov -n 0 -p no:randomly
+  - kind: tests
+    description: The host reconcile handler runs against a fixture workspace; an installed textual 0.89.1 under a declared floor surfaces as UNHEALTHY and 8.2.8 does not.
+    command: uv run --frozen pytest tests/test_host_reconcile_venv_floor_effect.py -q --no-cov -n 0 -p no:randomly
 emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
+  - id: dod-omn19998-smoke-pinned-core
+    description: The smoke job installs the spec read from the uv git source (tests/ci/latest_core_pin.py); a fake pinned core missing a module a node imports fails the smoke and passes once the module exists. This scoped proof does not assert the controller timer criteria.
+    source: manual
+    binds_ac: [AC147]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_latest_core_smoke.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn19998-floor-current-gate
     description: Replays the October 31 and November 2 subject mismatch through parse_ledger_text and HandlerFactoryFloor.handle. Positive pass and fail controls cover each spelling and configurable aliases. This scoped proof does not assert controller timer criteria or that the alignment gate passes.
     source: manual
@@ -1027,4 +1128,204 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/delegation/test_harness_lab_agent_local_rung.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+
+  - id: dod-omn19998-bare-cache-origin
+    description: The runner's bare cache gets the repository origin on a fresh cache and on an existing cache with none, and leaves an origin already set. At the base the fresh and repair tests fail (the worktree has no origin); with the change all three pass.
+    source: manual
+    binds_ac: [AC136]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_work_unit_effect/test_bare_cache_origin_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+
+  - id: dod-omn19998-serve-restart-behind-clone
+    description: An install of a serve unit whose files are unchanged restarts a running unit that started before its serve clone's HEAD commit, and holds the restart while the serve has a lab work unit running. At the base the restart and hold tests fail (a running unit is never restarted); with the change they pass.
+    source: manual
+    binds_ac: [AC136]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_host_installer_serve_units/test_host_serve_units.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+
+  - id: dod-omn19998-serve-launchd-path
+    description: The declared serve installer renders and installs a launchd property list for the serve of a macOS host (platform launchd), restarts a running serve that started before its clone's HEAD commit with kickstart, holds that restart while the serve has a lab work unit running, and runs no systemd command. At the base the request has no platform field and every launchd test fails; with the change they pass.
+    source: manual
+    binds_ac: [AC136]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_host_installer_serve_units/test_host_serve_units_launchd.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+
+  - id: dod-omn19998-hmac-key-store
+    description: The branch deploy command signs with a key held only in a fake store (the environment lacks it), asks no store when the environment holds the key, refuses when neither holds it, and the node entry injects the store reader. At the base the new tests fail (the handler takes no store); with the change they pass.
+    source: manual
+    binds_ac: [AC137]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_branch_deploy_command_effect/test_store_resolved_signing_key_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+
+  - id: dod-omn19998-key-check-store
+    description: The deploy agent key check serves the check value of a key held only in a fake store (the environment lacks it), asks no store when the environment holds the key, refuses when neither holds it, and takes the store folder and key from the overlay. At the base the new tests fail (the handler takes no store); with the change they pass.
+    source: manual
+    binds_ac: [AC138]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_deploy_agent_key_check_effect/test_store_resolved_key_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+
+  - id: dod-omn19998-key-check-store-passthrough
+    description: A key check handler built with no injected store reads the store folder and key the overlay names through the secret store reader, and asks no store when the overlay names none. At the base the runtime_built tests fail (the handler has no reader to fall back to); with the change they pass.
+    source: manual
+    binds_ac: [AC139]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_deploy_agent_key_check_effect/test_store_resolved_key_omn19998.py -q --no-cov -n 0 -p no:randomly -k runtime_built
+        cwd: .
+
+  - id: dod-omn19998-scratch-postgres-packaged-binaries
+    description: With no initdb or pg_ctl on PATH or under /usr/lib/postgresql, the scratch Postgres fixture resolves both from the pixeltable-pgserver wheel in the dev group, and the six api-key-expiry tests that start a private cluster pass. At the base both resolution tests fail (the fixture returns none) and the expiry tests fail with "no scratch Postgres" on a host with no Postgres.
+    source: manual
+    binds_ac: [AC140]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/test_scratch_identity_postgres_binaries.py tests/nodes/node_workflow_gateway_effect/test_identity_api_key_expiry.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-tick-units-no-sync
+    description: Every registry_module_tick unit declares tick_no_sync and every rendered launchd tick runs uv with --no-sync, so silent-failure-alarm, consumer-group-guard and rescue-patch-review stop syncing the omnimarket venv back to its lock on each tick. At the base the three units' tests fail (the rendered job carries no --no-sync); with the change all pass.
+    source: manual
+    binds_ac: [AC141]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_every_tick_unit_runs_no_sync.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-inference-lazy-exports
+    description: Importing omnimarket.inference.provider_response_error or the BYOK model discovery module loads none of task_class_authority, protocol_config, openrouter_models or adapter_inference_bridge, every name in __all__ still resolves, and an unknown name raises AttributeError. At the base the two import tests fail (the package init loads every sibling); with the change all three pass.
+    source: manual
+    binds_ac: [AC142]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/inference/test_inference_package_lazy_exports_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-tui-prompt-changed-off-main
+    description: With a modal open over the main screen a change of the prompt value no longer raises NoMatches for #palette in OnexTui.on_input_changed (textual 0.89.1, the version the released onex runs). At the base the modal test fails with NoMatches at cli_tui.py:4736; with the change it passes.
+    source: manual
+    binds_ac: [AC144]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_prompt_changed_off_main.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-venv-floor-reconcile
+    description: The host reconcile reports a dispatch venv dist below an omnimarket-declared floor (textual 0.89.1, the version the infra lock pins) as UNHEALTHY on venv:omnimarket-floor. At the base the surface is absent and the venv reads healthy; with the change it is reported.
+    source: manual
+    binds_ac: [AC145]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_host_reconcile_venv_floor_effect.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-closer-space-list-selector
+    description: The dod-closeout-sweep closer rules admit a test selector that is a single-space list of pytest node ids (a contract that binds two test modules) and still refuse -k, a semicolon, &&, a substitution and a pipe. At the base the three admitted cases fail (refused as test-selector-not-a-test-id); with the change all pass.
+    source: manual
+    binds_ac: [AC141]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_dod_closeout_sweep_compute/test_space_list_selector_dod_closeout_sweep_compute.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-hook-parse-probe-short-tmp-root
+    description: The hook parse probe tests run under a short temp root, so the probe's 160-character reason cap no longer cuts the marketplace path an expected line names on a runner whose pytest base temp is long. At the base the directory fails six tests under a 115-character base temp; with the change all 19 pass.
+    source: manual
+    binds_ac: [AC141]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_hook_parse_probe_compute -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-topic-provision-apply-timer
+    description: The topic provision apply has a declared trigger, a host timer unit (topic-provision-apply-systemd, every 900 s and at load) that runs the node's --apply, so a new contract topic appears on a lane's broker with no hand run. At the base the unit and its tick module do not exist and the six tests of the new file fail; with the change all six pass.
+    source: manual
+    binds_ac: [AC141]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_topic_provision_apply_unit.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-gw-named-tests-no-file-refused
+    description: The gateway refuses a delegation-inference submission whose named_tests carry no test file with a 400 that names the missing file, instead of accepting it with 202 and leaving the workflow at published with no terminal. At the base the new test fails (202); with the change it passes and a submission that carries its file still answers 202.
+    source: manual
+    binds_ac: [AC141]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_workflow_gateway_effect/test_named_tests_submission.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-lane-chain-escalation
+    description: Replays the unmarked reply of the stability lane's one rung through HandlerDelegationWorkflow, the quality gate reducer and the escalation decision. The listed lane tenant climbs; at the base it ends failed. The unlisted tenant and the customer's own-key route end on their own route. The recorded reply is reconstructed from the measured failure class, not a byte capture. This scoped proof does not assert the controller timer criteria or a live receipt.
+    source: manual
+    binds_ac: [AC143]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/delegation/test_omn19998_ambiguous_unmarked_escalates.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-tui-enter-in-flight-search
+    description: With the scheduled model search in flight (a loaded runner), Enter in the URL field starts no second discovery. At the base the in-flight test fails with two discover calls, the assertion Tests split 9 showed on dev; with the change it passes next to the existing Enter test.
+    source: manual
+    binds_ac: [AC146]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_late_reads.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-alarm-unit-runtime-imports
+    description: The lab alarm schedule install probes the unit interpreter for the modules the verb imports at run time (including omnibase_core.enums.enum_event_bus_type) and refuses a host that lacks one; a digest send delivered without a Slack timestamp is scored failed with a reason and the day is kept. Both new tests fail on the base.
+    source: manual
+    binds_ac: [AC147]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_schedule.py tests/nodes/node_lab_alarm/test_lab_alarm_severity_routing.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-code-ref-pin-form
+    description: The node_branch_deploy_command_effect code_ref_pin form signs the deploy agent's code-ref pin command with the dev key. A set and a release envelope verify under the agent's HMAC rule and satisfy the pin model's rules; an unsigned, tampered, wrong-key or wrong-lane command is refused, and without the form the new tests fail. This scoped proof does not assert the live dev agent applying a pin.
+    source: manual
+    binds_ac: [AC143]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_branch_deploy_command_effect/test_code_ref_pin_form_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-externally-consumed-topic-apply
+    description: The topic provision apply creates the revoke completed topic that the tenant key node publishes and the operator CLI waits on, and a second apply creates nothing. At the merge base the plan carries no externally consumed publish topic and the new tests fail; with the change they pass. This scoped proof does not assert the dev broker holding the topic.
+    source: manual
+    binds_ac: [AC148]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_topic_provision_dry_run_effect/test_externally_consumed_topic_apply.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-landing-venv-retention
+    description: The node_retention_cleanup cache_tree_retention block declares the landing-venvs class (path ~/.cache, pattern landing-*, keep_days 14, removed whole, never archived), and a failed removal records its errno in the entry error. At the base all four new tests fail; with the change they pass. This scoped proof does not assert the controller timer criteria or a live receipt, and no retention unit is installed.
+    source: manual
+    binds_ac: [AC143]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/test_omn19998_landing_venv_retention.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-uv-retention-failed-tick
+    description: Replays the recorded h105 uv cache tick shape (a scan or removal OSError, 0 bytes freed at 3 of a 50 GiB placement bar) through HandlerHostRetention and the command line. Errors carry errno and path; each entry is removed as the walk reads it, oldest first, each bucket on an equal share of the class budget, and a failing entry leaves the rest evicted; the tick reads failed and publishes on the declared failure topic; a clean tick, an over-the-bar tick and a dry run stay ok with no alarm. This scoped proof does not assert the controller timer criteria and was not run against the retention unit on any host.
+    source: manual
+    binds_ac: [AC148]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_failed_tick.py tests/nodes/node_host_retention_effect/test_host_retention_uv_walk_evict.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-dodverify-symlink-containment
+    description: The dod_verify containment check takes one helper, containment_roots, naming OMNI_HOME and OMNI_HOME/omni_worktrees each resolved, for both the cwd check and the file-exists check. With omni_worktrees a symlink to another volume a path inside it passes, and a dot-dot path or a path outside both roots is refused with the roots named. At the base the helper does not exist and a worktree behind the symlink resolves outside OMNI_HOME. This scoped proof does not assert a live dev reading.
+    source: manual
+    binds_ac: [AC148]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_dod_verify/test_omn19998_containment_roots_symlinked_worktrees.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+
+  - id: dod-omn19998-retention-overlay-host-independent
+    description: The two example-overlay tests of test_host_retention_seams.py read each declared path as written. On h053 at dev head 321b37cab3 both failed with "runner host root '/data/scratch/runners/mq-1/work' is a symlink or sits under one" and the 28 refusals behind it; the new test simulates a symlinked scratch root, shows the disk read refuses the overlay (control), and shows the overlay validates with the fixture. At the base the second test fails (the fixture does not exist). This scoped proof does not assert the controller timer criteria or a live receipt.
+    source: manual
+    binds_ac: [AC149]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_example_overlay_host_independent_omn19998.py -q --no-cov -n 0 -p no:randomly
         cwd: .

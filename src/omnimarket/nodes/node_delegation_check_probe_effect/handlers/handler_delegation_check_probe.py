@@ -17,6 +17,7 @@ import uuid
 from collections.abc import Callable, Collection, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Final
 
 import yaml
 
@@ -92,6 +93,14 @@ def _new_run_id(check_id: str, now: datetime) -> str:
     return f"{check_id.lower()}-{now.strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}"
 
 
+#: Checks that run a delegation through the responder chain: the serving tier must be the chain's pick (OMN-26043).
+CHAIN_ROUTED_CHECKS: Final[frozenset[str]] = frozenset(
+    {"C13", "C14", "C15", "C16", "C28", "C30"}
+)
+#: Checks that run under the tenant's own key: only the provider the tenant chose may answer.
+OWN_KEY_CHECKS: Final[frozenset[str]] = frozenset({"C29"})
+
+
 class HandlerDelegationCheckProbe:
     def __init__(
         self,
@@ -104,6 +113,7 @@ class HandlerDelegationCheckProbe:
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         run_id_factory: Callable[[str, datetime], str] = _new_run_id,
         gateway: ProtocolGatewayClient | None = None,
+        chain_gateway: ProtocolGatewayClient | None = None,
         gateway_settings: GatewayRunSettings | None = None,
         chain_source: ModelChainSource | None = None,
         fall_through_checks: Collection[CheckId] = (),
@@ -118,12 +128,24 @@ class HandlerDelegationCheckProbe:
         self._clock = clock
         self._run_id = run_id_factory
         self._gateway = gateway
+        # The keyless tenant's client: the chain-routed checks act through it, so the gateway walks the chain for them.
+        self._chain_gateway = chain_gateway
         self._gateway_settings = gateway_settings or GatewayRunSettings()
         self._chain_source = chain_source
         # The checks the overlay's declared fall_through setting turns the leg on for; none by default.
         self._fall_through_checks = frozenset(fall_through_checks)
         self._sleep = sleep
         self._monotonic = monotonic
+
+    def _absent_reading(self, name: str, detail: str) -> ModelDelegationCheckReading:
+        assert self._gateway is not None
+        return ModelDelegationCheckReading(
+            endpoint=self._gateway.gateway_url,
+            tenant_slug=self._gateway.tenant_slug,
+            preconditions=(
+                ModelCheckPrecondition(name=name, present=False, detail=detail),
+            ),
+        )
 
     def _gateway_check(
         self, request: ModelDelegationCheckRequest
@@ -139,13 +161,34 @@ class HandlerDelegationCheckProbe:
                     ),
                 )
             )
+        client = self._gateway
+        chain_tier: str | None = None
+        own_key_provider: str | None = None
+        if request.check_id in CHAIN_ROUTED_CHECKS:
+            if self._responders is None:
+                return self._absent_reading(
+                    "responders_row",
+                    "the settings store serves no delegation_check_responders row, so the tier the chain picks is unknown",
+                )
+            chain_tier = resolve_chain(self._responders, self._reader.read).tier
+            if self._chain_gateway is not None:
+                client = self._chain_gateway
+        elif request.check_id in OWN_KEY_CHECKS:
+            own_key_provider = self._gateway.chosen_provider
+            if own_key_provider is None:
+                return self._absent_reading(
+                    "chosen_provider",
+                    "the delegation_check_gateway row names no chosen_provider, so which provider the tenant's own key must reach is unknown",
+                )
         try:
             return run_gateway_check(
                 request.check_id,
-                self._gateway,
+                client,
                 self._gateway_settings,
                 sleep=self._sleep,
                 monotonic=self._monotonic,
+                chain_tier=chain_tier,
+                own_key_provider=own_key_provider,
             )
         except CollectorAbsentError as exc:
             # The row was read; the run keeps the address and the tenant beside the credential that is absent.

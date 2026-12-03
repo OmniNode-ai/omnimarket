@@ -373,6 +373,7 @@ def main(
         sys.stderr.write(f"{NODE}: {reading['error']}\n")
         return EXIT_OVERLAY
     wanted = (args.check,) if args.check else overlay.checks
+    chain_gateway: ProtocolGatewayClient | None = None
     if gateway is None and any(c in GATEWAY_CHECKS for c in wanted):
         # The gateway address and the test tenant are the settings store's row; with none served the gateway checks read
         # PRECONDITION-ABSENT. A row that is served but broken ends the tick like any other unreadable overlay.
@@ -384,6 +385,14 @@ def main(
                 overlay.responder_timeout_s,
                 submit_timeout_s=overlay.submit_timeout_s,
             )
+            if gateway_row.chain_tenant_slug is not None:
+                chain_gateway = HttpGatewayCaller(
+                    gateway_row,
+                    DevTenantCredential(secret_name=gateway_row.chain_secret_name),
+                    overlay.responder_timeout_s,
+                    submit_timeout_s=overlay.submit_timeout_s,
+                    tenant_slug=gateway_row.chain_tenant_slug,
+                )
         except NodeOverlayNotFoundError:
             gateway = None
         except (NodeOverlayError, ModelOnexError, ValueError, OSError) as exc:
@@ -410,6 +419,7 @@ def main(
         publisher=publisher or DeclaredBrokerPublisher(NODE, flat=True),
         topic=overlay.result_topic,
         gateway=gateway,
+        chain_gateway=chain_gateway,
         chain_source=chain_source,
     )
     results: list[ModelDelegationCheckResult] = []

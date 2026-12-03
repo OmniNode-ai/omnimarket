@@ -91,6 +91,49 @@ def test_the_token_counter_sums_the_generation_samples_and_ignores_the_rest() ->
     assert driver.generated_tokens("") == 0.0
 
 
+# A llama.cpp /metrics page as the lab responder printed it on 2026-11-28: every counter at six significant digits.
+LLAMACPP_METRICS = (
+    "llamacpp:prompt_tokens_total 2.93098e+07\n"
+    "llamacpp:tokens_predicted_total 5.57032e+06\n"
+    "llamacpp:n_decode_total 1.40741e+06\n"
+)
+
+
+def _after_generating(text: str, tokens: int) -> str:
+    """The same page after the responder generated ``tokens`` more tokens, printed the way llama.cpp prints (``%g``)."""
+    out = []
+    for line in text.splitlines():
+        name, value = line.rsplit(" ", 1)
+        if "tokens_predicted" in name or "n_decode" in name:
+            value = f"{float(value) + tokens:g}"
+        out.append(f"{name} {value}")
+    return "\n".join(out) + "\n"
+
+
+def test_a_two_token_answer_is_invisible_to_a_counter_printed_at_six_digits() -> None:
+    """The control: why the single-word prompt read zero_provider on 2026-11-28 though the responder did answer."""
+    before = driver.generated_tokens(LLAMACPP_METRICS)
+    assert driver.generated_tokens(_after_generating(LLAMACPP_METRICS, 2)) == before
+
+
+def test_the_answer_the_prompt_asks_for_outruns_the_counters_printed_resolution() -> (
+    None
+):
+    before = driver.generated_tokens(LLAMACPP_METRICS)
+    asked = driver.EXPECTED_ANSWER_TOKENS
+    assert driver.generated_tokens(_after_generating(LLAMACPP_METRICS, asked)) > before
+    # and with a margin: the counters grow, and a counter past ten million prints in steps of a hundred
+    assert asked >= driver.counter_resolution(LLAMACPP_METRICS.replace("e+06", "e+07"))
+
+
+def test_counter_resolution_is_the_largest_step_the_printed_generation_counters_can_show() -> (
+    None
+):
+    assert driver.counter_resolution(LLAMACPP_METRICS) == 10.0
+    assert driver.counter_resolution("llamacpp:tokens_predicted_total 30\n") == 1.0
+    assert driver.counter_resolution("") == 0.0
+
+
 def test_a_counter_published_a_moment_after_the_answer_is_waited_for(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -121,7 +164,14 @@ def _write_run(root: Path, **over: Any) -> Path:
         "receipt": {
             "correlation_id": "corr-1",
             "result": {
-                "attempts": [{"tier": "local", "acceptance_decision": "accept"}],
+                "attempts": [
+                    {
+                        "tier": "local",
+                        "backend_ref": "local-omnipc2-chat",
+                        "model_used": MODEL,
+                        "acceptance_decision": "accept",
+                    }
+                ],
                 "escalation_count": 0,
                 "metrics": {"cost_usd": 0.0},
             },
@@ -150,6 +200,14 @@ def test_a_run_directory_with_three_agreeing_files_reads_local_and_free(
     assert read["receipt_tier"] == "local"
     assert read["receipt_model"] == MODEL
     assert read["attempt_tiers"] == ["local"]
+    assert read["attempt_hops"] == [
+        {
+            "tier": "local",
+            "backend": "local-omnipc2-chat",
+            "model": MODEL,
+            "outcome": "accept",
+        }
+    ]
     assert read["accepted_last"] is True
     assert read["escalated"] is False
     assert read["cost_usd"] == 0.0
@@ -254,6 +312,14 @@ def _record(**over: Any) -> dict[str, Any]:
         "receipt_model": MODEL,
         "receipt_endpoint": f"{BASE}/v1/chat/completions",
         "attempt_tiers": ["local"],
+        "attempt_hops": [
+            {
+                "tier": "local",
+                "backend": "local-omnipc2-chat",
+                "model": MODEL,
+                "outcome": "accept",
+            }
+        ],
         "accepted_last": True,
         "escalated": False,
         "cost_usd": 0.0,
@@ -320,7 +386,7 @@ def _handler(machine: CleanInstallCustomerMachine) -> HandlerDelegationCheckProb
         responders=(
             ModelDelegationCheckResponder(tier="local", base_url=BASE),
             ModelDelegationCheckResponder(tier="openrouter"),
-            ModelDelegationCheckResponder(tier="claude_api"),
+            ModelDelegationCheckResponder(tier="claude"),
         ),
         reader=InMemoryResponderReader(
             {
@@ -388,9 +454,7 @@ def test_the_routing_collection_comes_from_the_same_clean_machine_record(
 def test_known_bad_a_receipt_naming_another_model_reads_c13_fail(
     tmp_path: Path,
 ) -> None:
-    runner = _Runner(
-        _record(receipt_model="claude-sonnet-5-5", receipt_tier="claude_api")
-    )
+    runner = _Runner(_record(receipt_model="claude-sonnet-5-5", receipt_tier="claude"))
     result = _run("C13", _handler(_machine(tmp_path, runner)))
     assert result.verdict is EnumCheckVerdict.FAIL
     assert "local_model" in {c.name for c in result.clauses if not c.ok}

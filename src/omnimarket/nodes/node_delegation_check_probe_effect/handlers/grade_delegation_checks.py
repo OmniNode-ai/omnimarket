@@ -8,7 +8,8 @@ recorded one was running and saw the process that did the work, so a clause over
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from typing import Final
 from urllib.parse import urlsplit
 
 from omnimarket.handlers.routing.delegation_check_responder_chain import (
@@ -67,6 +68,36 @@ def _zero_provider(obs: ModelDelegateObservation) -> ModelCheckClause:
     )
 
 
+def grade_hop_chain_order(obs: ModelDelegateObservation) -> ModelCheckClause:
+    """The receipt's own hop record follows the chain order, and each hop names its tier, backend, model and outcome.
+
+    The order is read from what the run tried, never from a pinned model: a hop on a tier that precedes an earlier hop's
+    tier, a tier outside the chain, or a hop missing a field it must record reads red.
+    """
+    hops = obs.attempt_hops
+    if not hops:
+        return ModelCheckClause(
+            name="receipt_hops_chain_order",
+            ok=False,
+            detail="the receipt records no hop the chain tried",
+        )
+    unnamed = [
+        i for i, h in enumerate(hops) if not (h.backend and h.model and h.outcome)
+    ]
+    unknown = [h.tier for h in hops if h.tier not in CHAIN_TIER_ORDER]
+    rank = [CHAIN_TIER_ORDER.index(h.tier) for h in hops if h.tier in CHAIN_TIER_ORDER]
+    in_order = rank == sorted(rank)
+    ok = not unnamed and not unknown and in_order
+    walked = " then ".join(h.tier for h in hops)
+    return ModelCheckClause(
+        name="receipt_hops_chain_order",
+        ok=ok,
+        detail=f"the receipt records the hops {walked}, each with tier, backend, model and outcome, in chain order"
+        if ok
+        else f"hops {walked}: missing fields at {unnamed}, tiers outside the chain {unknown}, in chain order {in_order}",
+    )
+
+
 def grade_c13(
     obs: ModelDelegateObservation, *, responder_base: str, served_model: str
 ) -> tuple[ModelCheckClause, ...]:
@@ -107,6 +138,7 @@ def grade_c13(
             if local
             else f"receipt tier {obs.receipt_tier}, model {obs.receipt_model}, endpoint {obs.receipt_endpoint}, ladder {list(obs.attempt_tiers)} against responder {responder_base} serving {served_model}",
         ),
+        grade_hop_chain_order(obs),
         _zero_provider(obs),
     )
 
@@ -144,6 +176,7 @@ def grade_c14(
             if obs.no_checkout
             else "an OmniNode distribution did not come from the package index",
         ),
+        grade_hop_chain_order(obs),
         ModelCheckClause(
             name="row1_local_answer_ends_chain",
             ok=row1,
@@ -181,6 +214,75 @@ def grade_chain_tier_order(
         detail=f"the chain is declared {' then '.join(declared)}"
         if ok
         else f"the chain is declared {' then '.join(declared) or 'empty'}, not {' then '.join(CHAIN_TIER_ORDER)}",
+    )
+
+
+#: Request fields that would pin a delegation to one model, backend or provider instead of leaving the choice to the chain.
+PINNING_FIELDS: tuple[str, ...] = (
+    "model",
+    "model_id",
+    "backend_id",
+    "provider",
+    "endpoint",
+    "base_url",
+)
+
+
+def grade_no_model_named(
+    payloads: Sequence[Mapping[str, object]],
+) -> ModelCheckClause:
+    """A delegation check hands the task to the chain: no request it sent names a model, backend or provider."""
+    pinned = sorted({f for payload in payloads for f in PINNING_FIELDS if f in payload})
+    ok = bool(payloads) and not pinned
+    return ModelCheckClause(
+        name="no_model_named_in_request",
+        ok=ok,
+        detail=f"{len(payloads)} delegation request(s) carry no model, backend or provider field"
+        if ok
+        else f"the delegation requests sent {len(payloads)} payload(s) and name {pinned or 'no payload at all'}",
+    )
+
+
+#: The provider words a receipt carries for each chain tier: the local tier stamps "local", the OpenRouter tier "openrouter",
+#: and the Claude tier, the delegation feature's Claude harness handler on the subscription, stamps "anthropic", the provider
+#: the Claude harness backends of the delegation routing overlay declare. Never "gemini": no Gemini credit backs the chain
+#: (operator ruling 2026-11-26T13:43:36Z), and a receipt that names it for the Claude tier reads FAIL.
+CHAIN_TIER_PROVIDER_WORDS: Final[Mapping[str, tuple[str, ...]]] = {
+    "local": ("local",),
+    "openrouter": ("openrouter",),
+    "claude": ("anthropic",),
+}
+
+
+def grade_serving_tier(
+    receipt_provider: str | None, chain_tier: str | None
+) -> ModelCheckClause:
+    """The tier that served the run is the one the chain picked: the first available tier in the declared order."""
+    ok = (
+        receipt_provider is not None
+        and chain_tier is not None
+        and receipt_provider in CHAIN_TIER_PROVIDER_WORDS.get(chain_tier, ())
+    )
+    return ModelCheckClause(
+        name="serving_tier_is_chain_pick",
+        ok=ok,
+        detail=f"the receipt names provider {receipt_provider}, the one the chain's {chain_tier} tier stamps"
+        if ok
+        else f"the receipt names provider {receipt_provider!r}; the chain picked {chain_tier!r} out of {list(CHAIN_TIER_ORDER)} ({CHAIN_TIER_PROVIDER_WORDS.get(chain_tier or '')} expected)",
+    )
+
+
+def grade_own_key_provider(
+    receipt_provider: str | None, chosen_provider: str | None
+) -> ModelCheckClause:
+    """An own-key run is answered by the provider the tenant chose, never by a house or fallback provider."""
+    ok = chosen_provider is not None and receipt_provider == chosen_provider
+    return ModelCheckClause(
+        name="only_chosen_provider_answered",
+        ok=ok,
+        detail=f"the receipt names the tenant's chosen provider {chosen_provider}"
+        if ok
+        else f"the receipt names provider {receipt_provider!r}; the tenant chose {chosen_provider!r}",
     )
 
 
@@ -256,11 +358,12 @@ def grade_fall_through(
     obs: ModelDelegateObservation, resolution: ModelChainResolution
 ) -> tuple[ModelCheckClause, ...]:
     """C13 and C14 fall-through leg: with the local rung unusable for the run, OpenRouter answered and the attempts show it."""
-    local = [a for a in resolution.attempts if a.tier == "local"]
+    first_rung, fall_through_rung = CHAIN_TIER_ORDER[0], CHAIN_TIER_ORDER[1]
+    local = [a for a in resolution.attempts if a.tier == first_rung]
     unusable = (
         bool(local)
         and all(a.outcome == "unusable-by-override" for a in local)
-        and resolution.tier == "openrouter"
+        and resolution.tier == fall_through_rung
     )
     ranks = [
         CHAIN_TIER_ORDER.index(t) if t in CHAIN_TIER_ORDER else -1
@@ -270,10 +373,10 @@ def grade_fall_through(
         bool(obs.attempt_tiers)
         and -1 not in ranks
         and ranks == sorted(ranks)
-        and obs.attempt_tiers[-1] == "openrouter"
+        and obs.attempt_tiers[-1] == fall_through_rung
         and obs.accepted_last
     )
-    answered = obs.rc == 0 and obs.receipt_tier == "openrouter"
+    answered = obs.rc == 0 and obs.receipt_tier == fall_through_rung
     return (
         ModelCheckClause(
             name="fall_through_local_rung_unusable",

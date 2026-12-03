@@ -46,7 +46,7 @@ CHAIN = (
     ModelDelegationCheckResponder(tier="local", base_url=BASE),
     ModelDelegationCheckResponder(tier="local", base_url=OTHER),
     ModelDelegationCheckResponder(tier="openrouter"),
-    ModelDelegationCheckResponder(tier="claude_api"),
+    ModelDelegationCheckResponder(tier="claude"),
 )
 READING = ModelResponderReading(
     base_url=BASE, answered=True, served_model="m", n_ctx=4096
@@ -65,7 +65,7 @@ def test_the_override_makes_every_local_rung_unusable_without_reading_it() -> No
         ("local", "unusable-by-override"),
         ("local", "unusable-by-override"),
         ("openrouter", "advanced-to-tier"),
-        ("claude_api", "advanced-to-tier"),
+        ("claude", "advanced-to-tier"),
     ]
 
 
@@ -102,14 +102,14 @@ def test_known_good_openrouter_answered_after_the_local_rung_was_tried_and_refus
     ("tiers", "receipt_tier", "expected"),
     [
         # Claude answered: OpenRouter was skipped, the declared order is broken.
-        (("local", "claude_api"), "claude_api", "fall_through_openrouter_answered"),
+        (("local", "claude"), "claude", "fall_through_openrouter_answered"),
         # The local rung answered although it was made unusable for the run.
         (("local",), "local", "fall_through_openrouter_answered"),
         # No attempt list on the receipt: the fall-through is unrecorded.
         ((), "openrouter", "fall_through_attempts_recorded"),
         # The attempts run out of the declared order (Claude before OpenRouter).
         (
-            ("local", "claude_api", "openrouter"),
+            ("local", "claude", "openrouter"),
             "openrouter",
             "fall_through_attempts_recorded",
         ),
@@ -184,7 +184,7 @@ def test_the_handler_runs_the_leg_and_records_the_attempt_list(check_id: Any) ->
 
 @pytest.mark.parametrize("check_id", ["C13", "C14"])
 def test_the_handler_fails_the_leg_when_claude_answered(check_id: Any) -> None:
-    machine = _FallThroughMachine(_observation(("local", "claude_api"), "claude_api"))
+    machine = _FallThroughMachine(_observation(("local", "claude"), "claude"))
     result = _handler(machine).handle(
         ModelDelegationCheckRequest(
             check_id=check_id, trigger="schedule", correlation_id="t"
