@@ -88,6 +88,7 @@ from omnimarket.models.model_local_done_gate_receipt import (
 from omnimarket.models.model_local_done_gate_receipt_store import (
     ProtocolLocalDoneGateReceiptSource,
     default_receipt_source,
+    missing_receipt_reason,
     receipt_reads_verified,
 )
 from omnimarket.nodes.node_dod_verify.handlers.dod_evidence_local_source import (
@@ -459,6 +460,11 @@ _ALLOW_STALE_PRODUCT_CLONE_ENV = "DOD_VERIFY_ALLOW_STALE_PRODUCT_CLONE"
 # OMN-26725: the runtime declares that a clean, behind-only product clone is
 # fast-forwarded before its verdict instead of being refused.
 _REFRESH_PRODUCT_CLONE_ENV = "DOD_VERIFY_REFRESH_PRODUCT_CLONE"
+
+
+def _is_read_only_fetch_failure(stderr: str) -> bool:
+    """True when git could not fetch because the clone's filesystem is read-only."""
+    return "read-only file system" in stderr.lower()
 
 
 def apply_execution_audience_defaults(
@@ -3356,6 +3362,25 @@ class EvidenceCollector:
             item_id=item_id,
         )
 
+    def _local_done_gate_receipt_absence(self, ticket_id: str, item_id: str) -> str:
+        """Why ``_local_done_gate_receipt_for`` found no receipt (OMN-26725)."""
+        subject = self.contract_subject
+        sha = subject.commit_sha if subject is not None else None
+        source = self._local_done_gate_receipts
+        if source is None:
+            source = default_receipt_source()
+        if source is None:
+            return (
+                "no receipt store is readable: neither ONEX_STATE_DIR nor "
+                "ONEX_STATE_ROOT is set in the verifier's environment"
+            )
+        return missing_receipt_reason(
+            source.receipts_for(ticket_id),
+            ticket_id=ticket_id,
+            contract_sha=sha,
+            item_id=item_id,
+        )
+
     def _execute_item(
         self,
         item: Any,
@@ -3428,7 +3453,11 @@ class EvidenceCollector:
                             "NOT_EVALUATED [local_done_gate] -- hosted "
                             "node_dod_verify is not an authorized consumer; "
                             "the local Done gate must execute this item and "
-                            "persist its result."
+                            "persist its result. No receipt cleared it: "
+                            + self._local_done_gate_receipt_absence(
+                                ticket_id, skipped_label
+                            )
+                            + "."
                         ),
                     )
                 ]
@@ -5829,7 +5858,21 @@ class EvidenceCollector:
         remote, branch = upstream.split("/", 1)
 
         rc, _out, stderr = self._run_git(cwd_path, "fetch", "--quiet", remote, branch)
-        if rc != 0:
+        if rc != 0 and _is_read_only_fetch_failure(stderr):
+            # OMN-26725: a read-only product mount (the dev runtime mounts every
+            # clone ``ro``) can never take a fetch, so the fetch cannot be the
+            # freshness test there. The host's canonical-clone sync keeps the
+            # remote-tracking ref current, and HEAD..<upstream> below still
+            # refuses a clone that is behind it. Only a failure that is not a
+            # read-only filesystem stays UNKNOWN.
+            logger.warning(
+                "OMN-26725: %s is read-only, so the fetch of %s cannot run; "
+                "measuring HEAD against the host-synced %s as it stands.",
+                repo_root,
+                upstream,
+                upstream,
+            )
+        elif rc != 0:
             return ModelProductCloneResolution(
                 repo_root=repo_root,
                 freshness=EnumProductCloneFreshness.UNKNOWN,

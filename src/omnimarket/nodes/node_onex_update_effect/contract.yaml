@@ -62,6 +62,6 @@ output_model:
   description: The plan, whether it was installed and what happened to a running dashboard.
 
 metadata:
-  transport_type: local
+  transport_type: http
   author: OmniNode Team
   tags: [effect, onex-update]

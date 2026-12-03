@@ -13,7 +13,6 @@ from omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update impor
     HandlerOnexUpdate,
 )
 from omnimarket.nodes.node_onex_update_effect.models.model_onex_update import (
-    PYPI_INDEX_URL,
     EnumOnexDashboardAfterUpdate,
     EnumOnexUpdateStatus,
     ModelOnexUpdatePlan,
@@ -40,13 +39,13 @@ def _show(plan: ModelOnexUpdatePlan) -> None:
 @click.option("--check", is_flag=True, help="Show what would change and stop.")
 @click.option("--to", "target", help="Update to this version instead of the latest.")
 @click.option("--yes", "-y", is_flag=True, help="Do not ask before updating.")
-@click.option("--index-url", default=PYPI_INDEX_URL, hidden=True)
+@click.option("--index-url", hidden=True)
 @click.option("--find-links", type=click.Path(exists=True), hidden=True)
 def update_command(
     check: bool,
     target: str | None,
     yes: bool,
-    index_url: str,
+    index_url: str | None,
     find_links: str | None,
 ) -> None:
     """Update onex in place; your settings and login stay."""
