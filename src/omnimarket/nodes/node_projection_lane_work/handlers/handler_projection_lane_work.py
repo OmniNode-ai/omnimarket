@@ -177,7 +177,12 @@ class LaneWorkProjectionWriter(BaseProjectionRunner):
         """
         if topic not in self.subscribe_topics:
             raise ValueError(f"unsubscribed topic {topic!r}")
-        receipt = ModelLaneWorkReceipt.model_validate(data)
+        # The orchestrator publishes the whole transition record with the receipt
+        # nested under "receipt"; a bare receipt (the pure fold's input) has none.
+        nested = data.get("receipt")
+        receipt = ModelLaneWorkReceipt.model_validate(
+            nested if isinstance(nested, dict) else data
+        )
         now = datetime.now(UTC)
         row = row_from_receipt(receipt)
         written = await self._db.fetchval(

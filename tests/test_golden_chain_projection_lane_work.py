@@ -28,6 +28,7 @@ from omnimarket.nodes.node_projection_lane_work.handlers.handler_projection_lane
     HandlerProjectionLaneWork,
     LaneWorkProjectionWriter,
 )
+from tests.unit.nodes.node_lane_work_orchestrator.rig_lane_work import Rig
 from tests.unit.nodes.node_projection_lane_work.receipts import handed_off_workflow
 from tests.unit.nodes.node_projection_lane_work.test_lane_work_writer import _FakeDb
 
@@ -91,3 +92,39 @@ def test_hop3_the_writer_republishes_the_row_and_the_terminal_declares_its_event
         _contract()["terminal_event"]
         == "onex.evt.omnimarket.projection-lane-work-applied.v1"
     )
+
+
+def test_hop4_the_orchestrators_published_transition_records_become_rows() -> None:
+    """Reducer event to projection row: what the orchestrator publishes on the
+    transition topic (the whole record, receipt nested) is what the writer folds."""
+    rig = Rig()
+    rig.to_handed_off()
+    records = [p for _, p in rig.orchestrator.journal.read("transition")]
+    assert len(records) == 8
+    writer = LaneWorkProjectionWriter()
+    cast(Any, writer)._db = _FakeDb()
+    published: list[str] = []
+
+    async def _capture(exposure: Any, **_kwargs: Any) -> bool:
+        published.append(exposure.topic)
+        return True
+
+    async def _no_producer() -> None:
+        return None
+
+    cast(Any, writer).publish_snapshot_delta = _capture
+    cast(Any, writer)._stop_producer = _no_producer
+    for offset, payload in enumerate(records):
+        written = writer.project_request(
+            ModelProjectionRequest(
+                topic=TOPIC_LANE_WORK_TRANSITION,
+                partition=0,
+                offset=offset,
+                has_coordinates=True,
+                fallback_id=f"o{offset}",
+                payload=payload,
+            )
+        )
+        assert written["rows_upserted"] == 1
+    assert published.count(TOPIC_EXPOSURE_WORKFLOW) == 8
+    assert published.count(TOPIC_EXPOSURE_TERMINAL) == 1

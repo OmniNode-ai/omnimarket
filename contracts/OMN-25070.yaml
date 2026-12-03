@@ -62,6 +62,18 @@ requirements:
           scripts/run_four_node_proof.sh and scripts/run_l1_proof.sh run uv run python -m
           omnibase_core.cli.cli_commands node with the same arguments and run no onex launcher -- falsifier: uv run
           pytest tests/ci/test_proof_scripts_run_core_module_omn25070.py, which fails on dev, where both run uv run onex node.
+  - id: req-omn25070-onex-sign-in
+    statement: A person signs in and out of OmniNode from onex, in the CLI and the TUI.
+    acceptance:
+      - id: AC8
+        statement: "AC8: onex login signs a person in with the browser or a code and stores the session
+          -- falsifier: uv run pytest tests/nodes/node_onex_sign_in_effect/test_sign_in_omn25070.py"
+      - id: AC9
+        statement: "AC9: onex logout revokes the session and removes it from this machine -- falsifier:
+          uv run pytest tests/nodes/node_onex_sign_in_effect/test_sign_in_omn25070.py"
+      - id: AC12
+        statement: "AC12: the TUI runs /login, /logout and /settings through the same code -- falsifier:
+          uv run pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui_sign_in_omn25070.py"
   - id: req-omn25070-relation-inventory
     statement: omnimarket dev's generated relation inventory matches its generator, so the omninode-onex release and its version bump can pass CI.
     acceptance:
@@ -137,6 +149,22 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/ci/test_proof_scripts_run_core_module_omn25070.py -q --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-ac8-ac9-sign-in
+    description: A person signs in and out from the CLI. The node does not exist at the merge base.
+    source: manual
+    binds_ac: [AC8, AC9]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_onex_sign_in_effect/test_sign_in_omn25070.py -q --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-ac12-tui-sign-in
+    description: The TUI runs sign-in, sign-out and settings. The commands do not exist at the merge base.
+    source: manual
+    binds_ac: [AC12]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui_sign_in_omn25070.py -q --no-cov
         cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-relation-inventory
     description: The generated relation inventory matches its generator. Fails on dev e6b5f20c2affd1cf776bdffbb8506c5612a0a6b2, where node_overlay_drift_effect is missing from it.
