@@ -1133,7 +1133,6 @@ node_onex_installer_render_compute = "omnimarket.nodes.node_onex_installer_rende
 node_onex_ledger_admission_compute = "omnimarket.nodes.node_onex_ledger_admission_compute"
 node_onex_pillar_owner_compute = "omnimarket.nodes.node_onex_pillar_owner_compute"
 node_onex_setup_effect = "omnimarket.nodes.node_onex_setup_effect"
-node_onex_update_effect = "omnimarket.nodes.node_onex_update_effect"
 node_operator_access_mode_effect = "omnimarket.nodes.node_operator_access_mode_effect"
 node_operator_capture_compute = "omnimarket.nodes.node_operator_capture_compute"
 node_operator_capture_effect = "omnimarket.nodes.node_operator_capture_effect"
