@@ -1,0 +1,37 @@
+---
+schema_version: "1.0.0"
+ticket_id: OMN-26850
+title: "The work-ledger reader CLI takes --since and --until so a read older than the window cap is not refused"
+summary: "Add --since and --until to runtime_work_ledger_reader, mapped to the request's since and until fields."
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+evidence_requirements:
+  - kind: "tests"
+    description: "Focused reader CLI tests pass"
+    command: "uv run pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_cli_since_until.py"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-26850-ac1-cli-since-until-tests"
+    description: "AC1: a rows read with since 2000 hours back is not refused by the window cap, and a window_hours above the cap still is"
+    source: "generated"
+    checks:
+      - check_type: "command"
+        check_value: "uv run pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_cli_since_until.py -q"
+  - id: "dod-26850-ac2-cli-flags-present"
+    description: "AC2: the reader CLI declares --since and --until"
+    source: "generated"
+    checks:
+      - check_type: "command"
+        check_value: "grep -c -e '\"--since\"' -e '\"--until\"' src/omnimarket/nodes/node_work_ledger_reader_effect/runtime_work_ledger_reader.py"
+  - id: "dod-26850-integration-proof"
+    description: "Run the reader CLI tests on a lab host at the pushed revision."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-26850 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_cli_since_until.py -q -n 0 --no-cov --refuse-skips"
+        cwd: .
