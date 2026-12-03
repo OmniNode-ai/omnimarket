@@ -1836,9 +1836,9 @@ delegation = "Claude Code delegation, for every folder you run claude in."
 plugins = "Manage ONEX capability plugins; Claude bundles keep their host's format."
 lab = "Lab host operations."
 trajectory-eval = "Publish trajectory evaluation commands by hand."
-update = "Update onex in place; your settings and login stay."
 login = "Sign in to OmniNode in your browser, or with a code over ssh."
 logout = "Sign out of OmniNode on this machine and at the sign-in server."
+update = "Update onex in place; your settings and login stay."
 
 [project.entry-points."onex.config"]
 validate = "omnimarket.nodes.node_onex_setup_effect.cli_configuration:validate_command"

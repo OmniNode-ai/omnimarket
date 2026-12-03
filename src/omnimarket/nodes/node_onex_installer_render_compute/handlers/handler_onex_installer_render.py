@@ -99,6 +99,22 @@ VERSION_ORDER_PROBE='import sys
 from packaging.version import Version
 print("newer" if Version(sys.argv[1]) > Version(sys.argv[2]) else "not-newer")'
 
+# Prints what uv records the person added to the tool, one requirement a line,
+# so a re-install carries it; exits naming one it cannot carry.
+ADDED_PACKAGES_PROBE='import sys
+import tomllib
+
+with open(sys.argv[1], "rb") as receipt:
+    items = tomllib.load(receipt)["tool"]["requirements"]
+for item in items:
+    name = item["name"]
+    if name.lower().replace("_", "-") == sys.argv[2]:
+        continue
+    if set(item) - {"name", "specifier", "extras"}:
+        sys.exit(name)
+    extras = ",".join(item.get("extras", []))
+    print(name + ("[" + extras + "]" if extras else "") + item.get("specifier", ""))'
+
 TMP_DIR=""
 INTERACTIVE=0
 UTF8=0
@@ -522,6 +538,20 @@ EOF
     set -- tool install --python "$ONEX_PYTHON" --no-build
     if [ -n "${ONEX_INSTALL_FIND_LINKS:-}" ]; then
         set -- "$@" --find-links "$ONEX_INSTALL_FIND_LINKS"
+    fi
+    local receipt added requirement
+    receipt="${tool_python%/bin/python}/uv-receipt.toml"
+    if [ -n "$previous" ] && [ -f "$receipt" ] && ! "$tool_python" -P -c "" >/dev/null 2>&1 </dev/null; then
+        warn "this onex cannot run, so packages added to it cannot be read; add them again afterwards."
+    elif [ -n "$previous" ] && [ -f "$receipt" ]; then
+        added="$("$tool_python" -P -c "$ADDED_PACKAGES_PROBE" "$receipt" "$ONEX_PACKAGE" 2>&1 </dev/null)" ||
+            fail "a package added to onex cannot be carried over: $(printf '%s\n' "$added" | tail -n 1)" \
+                "Remove it first, then run this installer again and add it back. Nothing was changed."
+        while IFS= read -r requirement; do
+            [ -z "$requirement" ] || set -- "$@" --with "$requirement"
+        done <<EOF
+$added
+EOF
     fi
     set -- "$@" "$ONEX_PACKAGE==$ONEX_VERSION"
     step 4 "Install onex"

@@ -27,10 +27,12 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import httpx
 import pytest
 from click.testing import CliRunner, Result
 
 from omnimarket.nodes.node_onex_update_effect import cli as update_cli
+from omnimarket.nodes.node_onex_update_effect.handlers import handler_onex_update
 
 pytestmark = pytest.mark.unit
 
@@ -39,9 +41,15 @@ NEW = "0.0.2"
 SETTINGS = {"config.yaml": b"theme: dark\n", "credentials.json": b'{"x": 1}\n'}
 
 _FAKE_UV = """#!{python}
-import pathlib, shutil, sys
+import os, pathlib, shutil, sys
 state = pathlib.Path({state!r})
 env = pathlib.Path({env!r})
+if sys.argv[1:] == ["--version"]:
+    print("uv 0.13.8 (stand-in)")
+    sys.exit(0)
+with (state / "uv.dirs").open("a") as dirs:
+    dirs.write(os.environ.get("UV_TOOL_DIR", "-") + "\\n")
+    dirs.write(os.environ.get("UV_TOOL_BIN_DIR", "-") + "\\n")
 with (state / "uv.log").open("a") as log:
     log.write("\\t".join(sys.argv[1:]) + "\\n")
 if (state / "uv.fails").exists():
@@ -429,6 +437,12 @@ def test_the_installer_and_the_update_load_commands_the_same_way() -> None:
     assert f"COMMAND_LOAD_PROBE='{handler_onex_update.COMMAND_LOAD_PROBE}'" in script
 
 
+def test_the_update_accepts_the_uv_the_installer_accepts() -> None:
+    pins = Path(__file__).resolve().parents[3] / "packages/omninode-onex/installer.json"
+    declared = json.loads(pins.read_text(encoding="utf-8"))["uv_min_version"]
+    assert declared == handler_onex_update.UV_MIN_VERSION
+
+
 def test_the_update_installs_under_the_installers_python() -> None:
     from omnimarket.nodes.node_onex_update_effect.handlers import handler_onex_update
 
@@ -436,3 +450,73 @@ def test_the_update_installs_under_the_installers_python() -> None:
     pinned = json.loads((root / "packages/omninode-onex/installer.json").read_text())
     assert pinned["python"] == handler_onex_update.PYTHON
     assert pinned["package"] == handler_onex_update.PACKAGE
+
+
+def test_the_update_installs_where_this_onex_is(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A shell without the install's XDG_DATA_HOME must not make a second onex."""
+    monkeypatch.delenv("UV_TOOL_DIR", raising=False)
+    monkeypatch.delenv("UV_TOOL_BIN_DIR", raising=False)
+    launchers = machine.root / "elsewhere" / "bin"
+    (machine.env / "uv-receipt.toml").write_text(
+        '[tool]\nrequirements = [{ name = "omninode-onex" }]\n'
+        f'entrypoints = [{{ name = "onex", install-path = "{launchers}/onex" }}]\n'
+    )
+    result = machine.run()
+    assert result.exit_code == 0, result.output
+    assert machine.log("uv.dirs") == [str(machine.env.parent), str(launchers)]
+
+
+def test_a_version_typed_another_way_is_still_the_version(machine: Machine) -> None:
+    result = machine.run("--to", f"v{NEW}")
+    assert result.exit_code == 0, result.output
+    assert f"onex is now {NEW}" in result.output
+    assert machine.installed() == NEW
+    assert machine.log("uv.log")[-1].endswith(f"omninode-onex=={NEW}")
+
+
+def test_a_uv_older_than_the_installer_accepts_is_not_used(machine: Machine) -> None:
+    old = '#!/bin/sh\n[ "$1" = --version ] && echo "uv 0.4.0" && exit 0\nexit 2\n'
+    machine._executable(machine.path / "uv", old)
+    machine.add_uv(machine.home / ".local/share/omninode/uv/uv")
+    result = machine.run()
+    assert result.exit_code == 0, result.output
+    assert machine.installed() == NEW
+
+
+def test_an_old_uv_and_no_other_names_the_installer(machine: Machine) -> None:
+    old = '#!/bin/sh\n[ "$1" = --version ] && echo "uv 0.4.0" && exit 0\nexit 2\n'
+    machine._executable(machine.path / "uv", old)
+    result = machine.run()
+    assert result.exit_code == 1, result.output
+    assert "older than 0.8.0" in result.output
+    assert "https://omninode.ai/install.sh" in result.output
+    assert machine.installed() == OLD
+
+
+@pytest.mark.parametrize("args", [(), ("--to", NEW)])
+def test_a_proxy_onex_cannot_use_is_said_plainly(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch, args: tuple[str, ...]
+) -> None:
+    def refuse(url: str, **_: object) -> None:
+        # What httpx raises for ALL_PROXY=socks5://... without socksio.
+        raise ImportError(
+            "Using SOCKS proxy, but the 'socksio' package is not installed."
+        )
+
+    monkeypatch.setattr(httpx, "get", refuse)
+    result = machine.run(*args)
+    assert result.exit_code == 1, result.output
+    assert isinstance(result.exception, SystemExit), repr(result.exception)
+    assert "SOCKS proxy" in result.output
+    assert "Nothing was changed" in result.output
+    assert "socksio" not in result.output
+    assert machine.log("uv.log") == []
+
+
+def test_the_way_back_names_the_uv_that_was_used(machine: Machine) -> None:
+    (machine.state / "command.broken").write_text("")
+    result = machine.run()
+    assert result.exit_code == 1, result.output
+    assert f"Go back with: {machine.path / 'uv'} tool install" in result.output
