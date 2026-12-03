@@ -33,9 +33,8 @@ dod_evidence:
     description: >-
       The omnibase-infra and omninode-memory pins each lock an omnibase-core that carries the lane work models. The test
       file is new on this pull request; the memory tag before the lane work core (dev-20261120144838-db14a337f1ab, the
-      stale draft's pin) is the known bad and fails it, dev's pin is the known good and passes.
+      stale draft's pin) is the known bad and fails it, dev's pin is the known good and passes. It is not bound to an acceptance criterion because dev already holds the good pins, so the test passes at the merge base and has no failing control.
     source: "manual"
-    binds_ac: ["AC1"]
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/test_infra_pin_carries_lane_work_core.py -m unit -q --no-cov -p no:randomly"
@@ -46,7 +45,7 @@ dod_evidence:
       repo verdict) are classified and folded to the recorded verdicts. The known bad is the dev classifier overlay without
       the new rules, which classifies none of them; the known good is this head.
     source: "manual"
-    binds_ac: ["AC2"]
+    binds_ac: ["AC1", "AC2"]
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_lane_work_event_classify_compute/test_lane_work_spike3_logs.py tests/unit/nodes/node_lane_work_reducer/test_spike3_replay.py -m unit -q --no-cov -p no:randomly"
