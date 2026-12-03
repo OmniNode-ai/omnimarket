@@ -96,6 +96,7 @@ class HandlerDelegationCheckProbe:
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         run_id_factory: Callable[[str, datetime], str] = _new_run_id,
         gateway: ProtocolGatewayClient | None = None,
+        chain_gateway: ProtocolGatewayClient | None = None,
         gateway_settings: GatewayRunSettings | None = None,
         chain_source: ModelChainSource | None = None,
         sleep: Callable[[float], None] = time.sleep,
@@ -109,6 +110,8 @@ class HandlerDelegationCheckProbe:
         self._clock = clock
         self._run_id = run_id_factory
         self._gateway = gateway
+        # The keyless tenant's client: the chain-routed checks act through it, so the gateway walks the chain for them.
+        self._chain_gateway = chain_gateway
         self._gateway_settings = gateway_settings or GatewayRunSettings()
         self._chain_source = chain_source
         self._sleep = sleep
@@ -138,6 +141,7 @@ class HandlerDelegationCheckProbe:
                     ),
                 )
             )
+        client = self._gateway
         chain_tier: str | None = None
         own_key_provider: str | None = None
         if request.check_id in CHAIN_ROUTED_CHECKS:
@@ -147,6 +151,8 @@ class HandlerDelegationCheckProbe:
                     "the settings store serves no delegation_check_responders row, so the tier the chain picks is unknown",
                 )
             chain_tier = resolve_chain(self._responders, self._reader.read).tier
+            if self._chain_gateway is not None:
+                client = self._chain_gateway
         elif request.check_id in OWN_KEY_CHECKS:
             own_key_provider = self._gateway.chosen_provider
             if own_key_provider is None:
@@ -157,7 +163,7 @@ class HandlerDelegationCheckProbe:
         try:
             return run_gateway_check(
                 request.check_id,
-                self._gateway,
+                client,
                 self._gateway_settings,
                 sleep=self._sleep,
                 monotonic=self._monotonic,
