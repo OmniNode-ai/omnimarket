@@ -108,12 +108,15 @@ async def run(
     *,
     producer: str,
     clock: Callable[[], datetime] | None = None,
+    event_publisher: ProtocolEnvelopePublisher | None = None,
 ) -> ModelFloorProjectionPublishResult:
     """One pass with its chain: a start, then a success with the rows published, or a typed failure."""
     chain = _chain(sink, clock)
     chain.start()
     projection = HandlerIntegrationProjection().handle(batch)
-    handler = HandlerIntegrationReadingPublish(publisher=publisher, producer=producer)
+    handler = HandlerIntegrationReadingPublish(
+        publisher=publisher, producer=producer, event_publisher=event_publisher
+    )
     try:
         result = await handler.handle(
             ModelIntegrationPublishCommand(
@@ -167,6 +170,7 @@ def _publish_incremental(
     publisher: ProtocolEnvelopePublisher,
     sink: ProtocolEmissionSink,
     producer: str,
+    event_publisher: ProtocolEnvelopePublisher | None = None,
 ) -> ModelFloorProjectionPublishResult:
     runtime = _contract()["runtime"]
     config = runtime["incremental"]
@@ -197,7 +201,14 @@ def _publish_incremental(
         except Exception as exc:
             refuse("integration_previous_snapshot_unread", type(exc).__name__, sink)
             raise
-        return await run(merged, overlay, publisher, sink, producer=producer)
+        return await run(
+            merged,
+            overlay,
+            publisher,
+            sink,
+            producer=producer,
+            event_publisher=event_publisher,
+        )
 
     # Every ready-edge publisher on this worker shares one read-and-publish lock.
     # A process exit also releases it, so a timed-out attempt cannot strand the next read.
@@ -242,6 +253,8 @@ def main(argv: list[str] | None = None) -> int:
     host = env.get("HOSTNAME", "") or os.uname().nodename
     try:
         publisher = build_publisher(overlay, env, runtime["topic"])
+        # OMN-25103: the same pass on the event topic node_projection_floor_integration reads.
+        event_publisher = build_publisher(overlay, env, runtime["event_topic"])
         producer = f"{NODE}:{host}"
         if args.incremental:
             result = _publish_incremental(
@@ -251,10 +264,18 @@ def main(argv: list[str] | None = None) -> int:
                 publisher=publisher,
                 sink=sink,
                 producer=producer,
+                event_publisher=event_publisher,
             )
         else:
             result = asyncio.run(
-                run(batch, overlay, publisher, sink, producer=producer)
+                run(
+                    batch,
+                    overlay,
+                    publisher,
+                    sink,
+                    producer=producer,
+                    event_publisher=event_publisher,
+                )
             )
     except Exception as exc:
         sys.stderr.write(f"{NODE}: {type(exc).__name__}: {exc}\n")

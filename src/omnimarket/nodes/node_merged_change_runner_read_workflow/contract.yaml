@@ -48,6 +48,19 @@ handler_routing:
       handler:
         name: HandlerRunnerReadingIntegration
         module: omnimarket.nodes.node_merged_change_runner_read_workflow.handlers.handler_runner_reading_integration
+    - operation: ready_edge
+      handler:
+        name: HandlerRunnerReadReadyEdge
+        module: omnimarket.nodes.node_merged_change_runner_read_workflow.handlers.handler_runner_read_ready_edge
+env_dependencies:
+  ONEX_TEMPORAL_ADDRESS:
+    required: false
+    default: 127.0.0.1:7233
+    description: "Temporal frontend address of the worker, schedule and start verbs; runner_read.address is the value the node uses when it is unset."
+  ONEX_TEMPORAL_NAMESPACE:
+    required: false
+    default: default
+    description: "Temporal namespace of the worker, schedule and start verbs; runner_read.namespace is the value the node uses when it is unset."
 event_bus:
   subscribe_topics: []
   publish_topics: []
