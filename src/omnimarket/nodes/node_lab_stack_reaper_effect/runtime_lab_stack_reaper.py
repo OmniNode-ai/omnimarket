@@ -11,9 +11,9 @@ from collections.abc import Sequence
 from pathlib import Path
 from types import FrameType
 
-from ..models import ModelLabStackReaperRequest
-from ..models.model_lab_stack_reaper_request import default_lease_dir
-from .handler_lab_stack_reaper import HandlerLabStackReaper
+from .handlers.handler_lab_stack_reaper import HandlerLabStackReaper
+from .models import ModelLabStackReaperRequest
+from .models.model_lab_stack_reaper_request import default_lease_dir
 
 
 def build_parser() -> argparse.ArgumentParser:

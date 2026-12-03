@@ -20,11 +20,11 @@ from typing import Any
 import pytest
 
 from omnimarket.handlers.claim_index import ClaimStoreIncompleteError
-from omnimarket.nodes.node_lab_stack_reaper_effect.handlers import (
-    handler_lab_stack_reaper as reaper,
+from omnimarket.nodes.node_lab_stack_reaper_effect import (
+    runtime_lab_stack_reaper as cli,
 )
 from omnimarket.nodes.node_lab_stack_reaper_effect.handlers import (
-    lab_stack_reaper_cli as cli,
+    handler_lab_stack_reaper as reaper,
 )
 from omnimarket.nodes.node_lab_stack_reaper_effect.handlers import (
     lab_stack_reaper_leases as leases,
@@ -587,7 +587,7 @@ def test_cli_exit_codes_and_default_dry_run(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "omnimarket.nodes.node_lab_stack_reaper_effect.handlers.lab_stack_reaper_cli.HandlerLabStackReaper",
+        "omnimarket.nodes.node_lab_stack_reaper_effect.runtime_lab_stack_reaper.HandlerLabStackReaper",
         lambda: HandlerLabStackReaper(env.run),
     )
     # CLI uses wall time; keep its scratch ledger fresh.
