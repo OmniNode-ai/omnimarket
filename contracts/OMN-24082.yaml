@@ -6,6 +6,20 @@ summary: "The emit registry routes content.captured through redact_capture, so c
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn24082-ac1-accepted-20261202t1745z:
+      - label: AC1
+        criterion_hash: d68a25b24d755226e472d2fbd25bcd9fc222fa4d6eef892c3dcabd2ecf6f95d4
+        proposed_by: lane=dod-closeout-bind-2026-12-02T1745Z-c1
+        accepted_by: lane=dod-closeout-accept-2026-12-02T1745Z-c1
+        accepted_at: '2026-12-02T18:15:26Z'
+    dod-omn24082-ac2-accepted-20261202t1745z:
+      - label: AC2
+        criterion_hash: 68523a7f5c4e5a2f3acc9ce2ff07198bf843c04ee4262bfdc3d9802ae8e8cf79
+        proposed_by: lane=dod-closeout-bind-2026-12-02T1745Z-c1
+        accepted_by: lane=dod-closeout-accept-2026-12-02T1745Z-c1
+        accepted_at: '2026-12-02T18:15:26Z'
 requirements:
   - id: req-omn24082-redact-before-emit
     statement: "A credential planted in a content.captured record never reaches the published record or the stored row, and the full text around it is kept."
@@ -56,4 +70,20 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24082 -- uv run --frozen pytest tests/unit/nodes/node_event_emit_effect/test_content_redact_before_emit_omn24062.py tests/unit/nodes/test_golden_chain_session_content_omn19550.py -q -p no:randomly --no-cov
+        cwd: "."
+  - id: dod-omn24082-ac1-accepted-20261202t1745z
+    description: "Accepted binding by an independent lane: AC1 re-run at origin/dev 3e2e105b82 on lab host h051 passed (25 passed); the routed-transform tests and the golden chain prove the planted credential is absent from the published record and the stored session_content row with the surrounding text kept. At the parent of b05c3a95e1 the redact-before-emit module does not exist (exit 4), and the golden chain there asserts the passthrough route."
+    source: "manual"
+    binds_ac: [AC1]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_event_emit_effect/test_content_redact_before_emit_omn24062.py tests/unit/nodes/test_golden_chain_session_content_omn19550.py -q -p no:randomly --no-cov"
+        cwd: "."
+  - id: dod-omn24082-ac2-accepted-20261202t1745z
+    description: "Accepted binding by an independent lane: AC2 re-run at origin/dev 3e2e105b82 on lab host h051 passed (3 passed, 20 deselected); the -k selection is exactly the three clauses (old passthrough publishes the token, ungoverned topic refuses, 70000 characters cross uncut). The passthrough and ungoverned clauses predate b05c3a95e1 by design (a control and the OMN-17209 error chain); the size clause runs on the routed redact_capture transform. At the parent of b05c3a95e1 the module does not exist (exit 4)."
+    source: "manual"
+    binds_ac: [AC2]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_event_emit_effect/test_content_redact_before_emit_omn24062.py -q -p no:randomly --no-cov -k \"passthrough or ungoverned or within_the_cap\""
         cwd: "."
