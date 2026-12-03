@@ -135,25 +135,6 @@ CREATE TABLE IF NOT EXISTS delegation_events (
 )
 """
 
-_HOOK_ROUTING_DECISIONS_DDL = """
-CREATE TABLE IF NOT EXISTS hook_routing_decisions (
-    decision_id    TEXT PRIMARY KEY NOT NULL,
-    recorded_at    TEXT NOT NULL,
-    session_sha256 TEXT NOT NULL,
-    route          TEXT NOT NULL CHECK (route IN ('delegated', 'claude')),
-    reason_code    TEXT NOT NULL,
-    rule           TEXT NOT NULL,
-    prompt_length  INTEGER NOT NULL,
-    prompt_sha256  TEXT NOT NULL,
-    model          TEXT,
-    run_id         TEXT,
-    outcome        TEXT,
-    CHECK ((route = 'claude' AND model IS NULL AND run_id IS NULL AND outcome IS NULL)
-        OR (route = 'delegated' AND outcome IS NOT NULL
-            AND outcome IN ('answered', 'declined', 'returned_to_claude')))
-)
-"""
-
 # OMN-19976: every column a contract-declared exposure over delegation_events
 # reads. The read node refuses an exposure whose declared column the relation
 # lacks (projection_column_missing), and the writer adds a column only when a
@@ -712,7 +693,6 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
             if not self._existing_columns(conn, "automation_alarm_episodes"):
                 conn.execute("BEGIN IMMEDIATE")
             conn.execute(_LLM_CALL_METRICS_DDL)
-            conn.execute(_HOOK_ROUTING_DECISIONS_DDL)
             conn.execute(_DELEGATE_SKILL_CLAIMS_DDL)
             conn.execute(_USAGE_BY_MODEL_DAY_CALLS_DDL)
             conn.execute(_USAGE_BY_MODEL_DAY_DDL)
