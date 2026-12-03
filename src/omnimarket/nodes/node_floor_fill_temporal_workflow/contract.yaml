@@ -66,6 +66,12 @@ metadata:
   description: Run the floor fill on a Temporal Schedule and alarm when it stops placing lanes or a placed lane never claims.
   author: OmniNode Team
   created: '2026-11-16'
+# The one setting this node reads from the environment, declared with its default: the project the ledger CLI runs from.
+config:
+  internal_home:
+    env_var: OMNIBASE_INTERNAL_HOME
+    default: ""
+    description: The project that holds the ledger CLI (onex-ledger); it appends to the ledger the worker's own environment names.
 # The declared settings of workflow 2. Every step argv names a node command; {python} is the worker's interpreter.
 floor_fill_schedule:
   schedule_id: onex-floor-fill
@@ -94,3 +100,10 @@ floor_fill_schedule:
   # replaces either. A key left empty makes the step refuse (exit 3) and name it: no substitute fill is ever run here.
   fill_one_run_argv: ["{python}", "-m", "omnimarket.nodes.node_floor_fill_orchestrator.runtime_floor_fill_orchestrator", "--overlay-from-roots", "--profile", "live", "--answer-json", "tick"]
   pool_read_argv: ["{python}", "-m", "omnimarket.nodes.node_floor_fill_orchestrator.runtime_floor_fill_orchestrator", "--overlay-from-roots", "--profile", "live", "--answer-json", "inspect"]
+  # The ledger append the alarm step runs (the ledger CLI writes through the work ledger append node; {internal_home} is the
+  # config setting above). The ledger read is the work ledger reader node's rows read of this window's CLAIM rows: the
+  # deployment's overlay names ``floor-fill-claims`` in its moved readers, and a reader not named there answers not-moved,
+  # which makes the step refuse and never read the file. The worker environment (ONEX_FLOOR_FILL_LEDGER_ARGV,
+  # ONEX_FLOOR_FILL_LEDGER_READ_ARGV) replaces either.
+  ledger_append_argv: ["uv", "run", "--frozen", "--project", "{internal_home}", "onex-ledger", "--append"]
+  ledger_read_argv: ["{python}", "-m", "omnimarket.nodes.node_work_ledger_reader_effect", "--reader", "floor-fill-claims", "--query", "rows", "--window-hours", "2", "--kind", "CLAIM", "--kind", "STATUS"]

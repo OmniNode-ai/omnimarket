@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Collection, Mapping
 from typing import Annotated, Literal, Self
 
 from pydantic import (
@@ -40,11 +41,75 @@ class _Frozen(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
+class ModelLedgerLoader(_Frozen):
+    """The command that reads the rows of the rolling work ledger for the terminal guard.
+
+    ``argv`` starts the one ledger rows loader the contract names, its module given with ``-m`` as the
+    last two elements (a ``~`` or ``$OMNI_HOME`` expands where it runs); the pass appends ``--reader``
+    and ``--window-hours``. The loader reads the bus-fed projection and prints the rows of the window,
+    so the node opens no ledger file itself. ``timeout_seconds`` is the most one call may take.
+    """
+
+    argv: Annotated[tuple[HostPath, ...], Field(min_length=1)]
+    reader: str = Field(pattern=r"^[a-z][a-z0-9-]{0,63}$")
+    window_hours: int = Field(ge=1)
+    timeout_seconds: float = Field(gt=0)
+
+
+class ModelReceiptEvidence(_Frozen):
+    """Where the lane's own receipt files live, and when they say the lane died.
+
+    ``glob`` is a glob relative to ``root`` and may hold the placeholders ``{lane}`` and ``{run}``. A
+    receipt whose JSON ``final`` is true says the run finished; a receipt that is not final and
+    untouched for ``dead_after_days`` says the lane died.
+    """
+
+    root: HostPath
+    glob: NonEmptyStr
+    dead_after_days: float | None = Field(default=None, gt=0)
+
+
+class ModelTerminalGuard(_Frozen):
+    """Hold a lane_results entry until its lane is TERMINAL on the rolling work ledger.
+
+    ``loader`` reads the ledger rows of the last ``window_hours``. ``terminal_keep_days`` is how many days
+    old the lane's newest TERMINAL must be for the entry to go; a lane whose TERMINAL falls outside the
+    loader's window is kept. ``lane_pattern`` is a full-match regular expression of an entry name with a
+    named group ``lane``; an entry the pattern does not match names no lane and is kept. ``receipt`` is
+    required: a lane the ledger window does not hold is judged by its receipts.
+    """
+
+    loader: ModelLedgerLoader
+    terminal_keep_days: float = Field(gt=0)
+    lane_pattern: NonEmptyStr
+    receipt: ModelReceiptEvidence
+
+    @model_validator(mode="after")
+    def lane_pattern_names_lane(self) -> Self:
+        try:
+            pattern = re.compile(self.lane_pattern)
+        except re.error as exc:
+            raise ValueError(
+                f"lane_pattern {self.lane_pattern!r} is not a valid regex: {exc}"
+            ) from exc
+        if "lane" not in pattern.groupindex:
+            raise ValueError(
+                f"lane_pattern {self.lane_pattern!r} must have a group named 'lane'"
+            )
+        if "{run}" in self.receipt.glob and "run" not in pattern.groupindex:
+            raise ValueError(
+                f"lane_pattern {self.lane_pattern!r} must have a group named 'run' "
+                f"when the receipt glob {self.receipt.glob!r} holds {{run}}"
+            )
+        return self
+
+
 class ModelAgeClass(_Frozen):
     """One directory whose direct entries age out after ``keep_days``.
 
     ``protected_name_patterns`` are full-match regular expressions of entry names that are never
-    removed.
+    removed. ``archive`` holds only for ``lane_results``: an entry that ages out is archived before
+    it goes.
     """
 
     name: NonEmptyStr
@@ -53,6 +118,11 @@ class ModelAgeClass(_Frozen):
     keep_days: float = Field(gt=0)
     protected_name_patterns: tuple[NonEmptyStr, ...] = ()
     index_db: HostPath | None = None
+    terminal: ModelTerminalGuard | None = None
+    archive: bool = False
+    plain_delete_consent: NonEmptyStr | None = (
+        None  # the operator consent row that names this root's run folders removable
+    )
 
     @model_validator(mode="after")
     def patterns_compile(self) -> Self:
@@ -72,6 +142,34 @@ class ModelAgeClass(_Frozen):
                 raise ValueError("pre_commit_store requires index_db")
         elif self.index_db is not None:
             raise ValueError("index_db is only for pre_commit_store")
+        return self
+
+    @model_validator(mode="after")
+    def terminal_rule(self) -> Self:
+        if self.terminal is not None and self.kind != "lane_results":
+            raise ValueError("terminal is only for lane_results")
+        if self.archive and self.kind != "lane_results":
+            raise ValueError("archive is only for lane_results")
+        if self.plain_delete_consent is not None:
+            if self.kind != "lane_results":
+                raise ValueError("plain_delete_consent is only for lane_results")
+            if self.archive:
+                raise ValueError(
+                    "plain_delete_consent and archive are exclusive: a class either archives or deletes plain"
+                )
+            if self.keep_days < 1:
+                raise ValueError(
+                    "plain_delete_consent needs keep_days of at least 1 (a run folder under 24 h old is kept)"
+                )
+        if (
+            self.terminal is not None
+            and self.terminal.receipt.dead_after_days is not None
+            and self.terminal.receipt.dead_after_days <= self.keep_days
+        ):
+            raise ValueError(
+                f"receipt dead_after_days {self.terminal.receipt.dead_after_days} must "
+                f"be greater than keep_days {self.keep_days}"
+            )
         return self
 
 
@@ -112,15 +210,13 @@ class ModelRunnerGroup(_Frozen):
         return self
 
 
-class ModelUvCacheCap(_Frozen):
-    """The size cap of a uv cache.
+class _UvEvictionBuckets(_Frozen):
+    """The folders of a uv cache a pass may evict whole entries from, and how old an entry must be.
 
-    When the cache still holds more than ``cap_gib`` after the prune, the whole entries of each bucket
-    (a path relative to the cache, whose depth the contract declares) are evicted oldest first until the
-    cache is at or under the cap. An entry changed inside ``keep_days`` is never evicted.
+    ``buckets`` are paths relative to the cache whose depth the contract declares. An entry changed inside
+    ``keep_days`` is never evicted.
     """
 
-    cap_gib: float = Field(gt=0)
     buckets: Annotated[tuple[NonEmptyStr, ...], Field(min_length=1)]
     keep_days: float = Field(gt=0)
 
@@ -137,6 +233,39 @@ class ModelUvCacheCap(_Frozen):
         return self
 
 
+class ModelUvCacheCap(_UvEvictionBuckets):
+    """The size cap of a uv cache.
+
+    When the cache still holds more than ``cap_gib`` after the prune, the whole entries of each bucket
+    (a path relative to the cache, whose depth the contract declares) are evicted oldest first until the
+    cache is at or under the cap. An entry changed inside ``keep_days`` is never evicted.
+    """
+
+    cap_gib: float = Field(gt=0)
+
+
+class ModelUvFreeDiskRule(_UvEvictionBuckets):
+    """The free-disk and age rule of a uv cache: no size is ever measured.
+
+    The pass reads the free space of the filesystem the cache sits on (one cheap call). At or above
+    ``min_free_gib`` it does nothing. Below it, whole entries of each bucket are evicted oldest first,
+    only those untouched for ``keep_days``, until the entries' own bytes bring the free space to ``target_free_gib``.
+    The walk of the buckets happens only below ``min_free_gib``, never on a healthy host.
+    """
+
+    min_free_gib: float = Field(gt=0)
+    target_free_gib: float = Field(gt=0)
+
+    @model_validator(mode="after")
+    def target_not_below_min(self) -> Self:
+        if self.target_free_gib < self.min_free_gib:
+            raise ValueError(
+                f"target_free_gib {self.target_free_gib} must be at least "
+                f"min_free_gib {self.min_free_gib}"
+            )
+        return self
+
+
 class ModelUvArchiveEntry(_Frozen):
     """One whole entry of a uv cache bucket: ``name`` is its path relative to the bucket."""
 
@@ -148,20 +277,34 @@ class ModelUvArchiveEntry(_Frozen):
 
 
 class ModelUvCache(_Frozen):
-    """One uv cache directory to prune when it exceeds ``min_gib``."""
+    """One uv cache directory, held under control by exactly one of two rules.
+
+    ``min_gib``: measure the cache (``uv cache size`` walks every file) and ``uv cache prune`` it once it holds ``min_gib``,
+    with an optional size ``cap``. ``free_disk``: read the free space of the cache's filesystem and evict old entries only
+    when it is low; the cache is never measured and ``uv_binary`` is not run.
+    """
 
     path: HostPath
     uv_binary: NonEmptyStr
-    min_gib: float = Field(ge=0)
+    min_gib: float | None = Field(default=None, ge=0)
     ci_prune: bool = False
     timeout_seconds: float = Field(
         gt=0
-    )  # `uv cache size` walks every file of the cache and can take minutes
+    )  # `uv cache size` walks every file of the cache and can take minutes; also the bucket scan's deadline
     cap: ModelUvCacheCap | None = None
+    free_disk: ModelUvFreeDiskRule | None = None
 
     @model_validator(mode="after")
-    def cap_not_below_min(self) -> Self:
-        if self.cap is not None and self.cap.cap_gib < self.min_gib:
+    def one_rule(self) -> Self:
+        if (self.min_gib is None) == (self.free_disk is None):
+            raise ValueError("declare exactly one of min_gib and free_disk")
+        if self.free_disk is not None and self.cap is not None:
+            raise ValueError("a free_disk rule takes no cap")
+        if (
+            self.cap is not None
+            and self.min_gib is not None
+            and self.cap.cap_gib < self.min_gib
+        ):
             raise ValueError(
                 f"cap_gib {self.cap.cap_gib} must be at least min_gib {self.min_gib}"
             )
@@ -187,6 +330,35 @@ class ModelHostRetention(_Frozen):
         True  # keep any entry a running container bind-mounts (or holds a mount inside)
     )
 
+    def consent_refusals(
+        self, consent_roots: Mapping[str, str], classes: Collection[str] = ()
+    ) -> list[str]:
+        """Refusal texts for a lane_results class rooted at a root the operator's archive consent names.
+
+        ``consent_roots`` maps an absolute real path to the label of the policy entry that names it. A class
+        whose real root is one of them and whose ``archive`` is false would delete what the consent says is
+        archived, so it is refused unless the class declares ``plain_delete_consent`` (the operator's consent that names the run
+        folders of ended lanes removable); the pass still keeps a folder a live process holds and one newer than ``keep_days``.
+        ``classes`` is the classes the pass runs (empty: every class); a lane_results
+        class the pass does not run is not judged.
+        """
+        refusals: list[str] = []
+        if classes and "lane_results" not in classes:
+            return refusals
+        for age in self.age_classes:
+            label = consent_roots.get(os.path.realpath(age.root))
+            if (
+                age.kind == "lane_results"
+                and label is not None
+                and not age.archive
+                and age.plain_delete_consent is None
+            ):
+                refusals.append(
+                    f"{age.name}: root {age.root} is archived under node_retention_cleanup's "
+                    f"policy entry {label}; set archive: true, a plain delete is refused"
+                )
+        return refusals
+
     @model_validator(mode="after")
     def at_least_one_class(self) -> Self:
         if not self.age_classes and not self.runner_groups and not self.uv_caches:
@@ -208,10 +380,23 @@ class ModelUvBucketBound(_Frozen):
     ``depth`` is how many levels under the folder a whole entry sits. ``keep_linked`` keeps an entry in which any file has
     more than one hard link: in ``archive-v0`` that is a virtual environment sharing the unpacked wheel, but a git checkout is
     hard-linked to uv's own git database (never to a virtual environment), so there the link says nothing and is not a guard.
+    ``marker_suffix`` is the suffix of the zero-byte marker file uv writes beside each entry of the bucket (uv 0.13 writes a
+    ``<revision>.ok`` beside every git checkout): a marker belongs to its checkout, so the scan skips one whose checkout
+    folder is present and a removal unlinks the marker before the folder.
     """
 
     depth: int = Field(ge=1, le=3)
     keep_linked: bool
+    marker_suffix: str | None = Field(
+        default=None, min_length=1, pattern=r"^[A-Za-z0-9._-]+$"
+    )
+
+
+class ModelTerminalLoaderBound(_Frozen):
+    """The ledger rows loader a terminal guard may run: its module, and the longest window it answers."""
+
+    module: NonEmptyStr
+    max_window_hours: int = Field(ge=1)
 
 
 class ModelRetentionBounds(_Frozen):
@@ -233,6 +418,9 @@ class ModelRetentionBounds(_Frozen):
     ]
     allowed_container_roots: Annotated[tuple[NonEmptyStr, ...], Field(min_length=1)]
     protected_leaf_names_always: tuple[NonEmptyStr, ...] = ()
+    terminal_loader: ModelTerminalLoaderBound | None = (
+        None  # the one ledger rows loader a terminal guard may run
+    )
     uv_evictable_buckets: dict[NonEmptyStr, ModelUvBucketBound] = Field(
         default_factory=dict
     )  # bucket path relative to a uv cache -> how its whole entries are found and guarded
@@ -243,7 +431,11 @@ class ModelHostRetentionRequest(_Frozen):
 
     ``overlay_file`` pins the overlay document; when empty the node reads the environment
     variable and then the default overlay path. ``dry_run`` reads and reports and removes
-    nothing. ``classes`` restricts which classes run; empty runs all.
+    nothing. ``classes`` restricts which classes run; empty runs all. ``lane_run_roots_only`` keeps, among the
+    lane_results classes, only those whose root is one of the row's declared lane run roots (the ended lanes' run
+    folders); every other class kind is unaffected. ``class_budget_seconds`` is the most one pass may
+    spend (0 is no limit): an age class stops between entries once it is spent and says so in ``errors``,
+    and a uv cache call gets no more than what is left.
     """
 
     host_name: NonEmptyStr
@@ -259,16 +451,24 @@ class ModelHostRetentionRequest(_Frozen):
         ],
         ...,
     ] = ()
+    lane_run_roots_only: bool = False
+    class_budget_seconds: float = Field(default=0, ge=0)
 
 
 class ModelRetentionItem(_Frozen):
-    """One entry the pass would remove or evict."""
+    """One entry the pass would remove or evict.
+
+    ``finished_by`` names the evidence that said the lane's run finished; ``archived_to`` is where a
+    removed entry's archive sits.
+    """
 
     class_name: NonEmptyStr
     path: NonEmptyStr
     bytes: int = Field(default=0, ge=0)
     action: Literal["remove", "evict", "uv_prune"]
     reason: str = ""
+    finished_by: Literal["", "ledger", "receipt_final", "receipt_dead"] = ""
+    archived_to: str = ""
 
 
 class ModelRetentionKept(_Frozen):
@@ -290,7 +490,16 @@ class ModelRetentionKept(_Frozen):
         "protected",
         "under_budget",
         "below_min",
+        "free_disk_ok",
         "store_locked",
+        "terminal_too_new",
+        "lane_unnamed",
+        "lane_open",
+        "finished_unknown",
+        "receipt_not_final",
+        "not_archivable",
+        "archive_unavailable",
+        "pending_sync",
     ]
 
 
@@ -301,6 +510,7 @@ class ModelDiskReading(_Frozen):
     used_bytes: int
     total_bytes: int
     used_percent: float
+    free_bytes: int = Field(ge=0)  # what a non-root user can still write
 
 
 class ModelClassTotals(_Frozen):
@@ -312,6 +522,18 @@ class ModelClassTotals(_Frozen):
     removed_count: int = 0
     freed_bytes: int = 0
     kept_count: int = 0
+    unknown_count: int = 0
+    archived_count: int = 0
+
+
+class ModelRetentionError(_Frozen):
+    """One OSError of a pass: the class, the path it hit, and the errno (None when the error carried none)."""
+
+    class_name: str
+    path: str
+    errno: int | None = None
+    errno_name: str = ""
+    error_type: str = ""
 
 
 class ModelHostRetentionResult(_Frozen):
@@ -323,7 +545,7 @@ class ModelHostRetentionResult(_Frozen):
 
     host: str
     dry_run: bool
-    status: Literal["ok", "refused"]
+    status: Literal["ok", "refused", "failed"]
     refusals: tuple[str, ...] = ()
     items: tuple[ModelRetentionItem, ...] = ()
     kept: tuple[ModelRetentionKept, ...] = ()
@@ -332,6 +554,7 @@ class ModelHostRetentionResult(_Frozen):
     disk_before: tuple[ModelDiskReading, ...] = ()
     disk_after: tuple[ModelDiskReading, ...] = ()
     errors: tuple[str, ...] = ()
+    error_details: tuple[ModelRetentionError, ...] = ()
     unreadable_process_count: int = 0
 
     @model_validator(mode="after")
@@ -343,5 +566,5 @@ class ModelHostRetentionResult(_Frozen):
                 raise ValueError("status refused requires empty items")
         else:
             if self.refusals:
-                raise ValueError("status ok requires empty refusals")
+                raise ValueError("a non-refused status requires empty refusals")
         return self

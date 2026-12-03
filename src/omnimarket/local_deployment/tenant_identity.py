@@ -54,6 +54,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.handlers.adapter_sqlite_existing_read import connect_existing_for_read
 from omnimarket.handlers.local_identity_mirror import write_mirror_row
 from omnimarket.models.model_local_identity_fold import apply_local_identity_minted
 from omnimarket.models.model_local_identity_minted import ModelLocalIdentityMinted
@@ -281,13 +282,10 @@ def _read_rows_read_only(
     """Rows of ``table`` matching ``filters``, read with no write to the store.
 
     ``SqliteDatabaseAdapter`` applies additive schema DDL whenever it connects,
-    so reading through it changes an older store. This opens the file
-    ``mode=ro`` instead, the way the metering read does. A relation the store
-    does not have reads as zero rows, which is what the adapter's query gave.
+    so reading through it changes an older store; this one is query-only (OMN-25070).
+    A relation the store does not have reads as zero rows, as the adapter's query gave.
     """
-    uri = f"{db_path.resolve().as_uri()}?mode=ro"
-    conn = sqlite3.connect(uri, uri=True)  # no-contract-check: read-only identity read
-    conn.row_factory = sqlite3.Row
+    conn = connect_existing_for_read(db_path, row_factory=sqlite3.Row)
     try:
         clause = " AND ".join(f"{column} = ?" for column in filters)
         try:

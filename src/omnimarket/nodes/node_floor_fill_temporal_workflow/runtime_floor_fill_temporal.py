@@ -59,6 +59,7 @@ ENV_LEDGER_APPEND_ARGV = "ONEX_FLOOR_FILL_LEDGER_ARGV"
 ENV_LEDGER_READ_ARGV = "ONEX_FLOOR_FILL_LEDGER_READ_ARGV"
 ENV_STEP_STATE_DIR = "ONEX_FLOOR_FILL_STEP_STATE_DIR"
 ENV_STEP_KEY = "ONEX_RUN_STEP_KEY"
+ENV_INTERNAL_HOME = "OMNIBASE_INTERNAL_HOME"
 
 
 def contract_config() -> dict[str, Any]:
@@ -213,22 +214,12 @@ def cmd_run_fill(cfg: dict[str, Any]) -> int:
     return 0
 
 
-def _ledger_rows() -> tuple[str, ...]:
-    raw = os.environ.get(ENV_LEDGER_READ_ARGV, "").strip()
-    if raw:
-        proc = subprocess.run(
-            [str(p) for p in json.loads(raw)],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        text = proc.stdout
-    else:
-        ledger = os.environ.get("ONEX_LEDGER_PATH", "").strip()
-        if not ledger:
-            raise SystemExit("refused: ONEX_LEDGER_PATH names no ledger")
-        text = Path(ledger).read_text(encoding="utf-8")
-    return tuple(text.splitlines()[-LEDGER_TAIL_ROWS:])
+def _ledger_rows(cfg: dict[str, Any]) -> tuple[str, ...]:
+    argv = _declared(ENV_LEDGER_READ_ARGV, "ledger_read_argv", cfg)
+    if not argv:
+        raise SystemExit("refused: the contract declares no ledger_read_argv")
+    proc = subprocess.run(argv, capture_output=True, text=True, check=True)
+    return tuple(proc.stdout.splitlines()[-LEDGER_TAIL_ROWS:])
 
 
 def cmd_read_claims(cfg: dict[str, Any]) -> int:
@@ -237,7 +228,7 @@ def cmd_read_claims(cfg: dict[str, Any]) -> int:
         raise SystemExit("refused: read-claims needs the fill step's answer")
     answer = HandlerFloorFillClaimRead().handle(
         ModelFloorFillClaimReadRequest(
-            rows=_ledger_rows(),
+            rows=_ledger_rows(cfg),
             lanes=step.fill.placed_lanes,
             placed_at=step.fill.read_at,
             window_seconds=step.rule.claim_window_seconds,
@@ -248,27 +239,13 @@ def cmd_read_claims(cfg: dict[str, Any]) -> int:
     return 0
 
 
-def _ledger_append_argv(row: str) -> list[str]:
+def _ledger_append_argv(cfg: dict[str, Any], row: str) -> list[str]:
+    home = os.environ.get(ENV_INTERNAL_HOME, "").strip()
     raw = os.environ.get(ENV_LEDGER_APPEND_ARGV, "").strip()
-    if raw:
-        return [*json.loads(raw), row]
-    ledger = os.environ.get("ONEX_LEDGER_PATH", "").strip()
-    home = os.environ.get("OMNIBASE_INTERNAL_HOME", "").strip()
-    if not ledger or not home:
-        raise SystemExit(
-            "refused: ONEX_LEDGER_PATH or OMNIBASE_INTERNAL_HOME names no ledger tool"
-        )
-    return [
-        "uv",
-        "run",
-        "--frozen",
-        "--project",
-        home,
-        "onex-ledger",
-        ledger,
-        "--append",
-        row,
-    ]
+    template = json.loads(raw) if raw else list(cfg["ledger_append_argv"])
+    if any("{internal_home}" in str(part) for part in template) and not home:
+        raise SystemExit(f"refused: {ENV_INTERNAL_HOME} names no ledger tool")
+    return [str(part).replace("{internal_home}", home) for part in template] + [row]
 
 
 def cmd_write_alarm(cfg: dict[str, Any]) -> int:
@@ -284,7 +261,7 @@ def cmd_write_alarm(cfg: dict[str, Any]) -> int:
             prior_zero_streak=step.prior_zero_streak,
             workflow_id=step.workflow_id,
             step_key=step.step_key,
-            lane=os.environ.get("ONEX_FLOOR_FILL_LANE", cfg["lane"]),
+            lane=cfg["lane"],
             ticket=cfg["ticket"],
             written_at=_now(),
         )
@@ -292,7 +269,7 @@ def cmd_write_alarm(cfg: dict[str, Any]) -> int:
     written = 0
     # The counts row and each alarm row carry their own step token; a repeat delivery of this step finds the rows it
     # already wrote on the ledger and appends only what is missing.
-    existing = _ledger_rows()
+    existing = _ledger_rows(cfg)
     for row in (decision.status_row, *decision.rows):
         token = re.search(r"step=(\S+)", row)
         if token is not None and any(
@@ -301,7 +278,7 @@ def cmd_write_alarm(cfg: dict[str, Any]) -> int:
         ):
             continue
         proc = subprocess.run(
-            _ledger_append_argv(row), capture_output=True, text=True, check=False
+            _ledger_append_argv(cfg, row), capture_output=True, text=True, check=False
         )
         if proc.returncode != 0:
             sys.stderr.write(

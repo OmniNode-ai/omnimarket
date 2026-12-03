@@ -75,7 +75,9 @@ from omnimarket.events.topics import (
 from omnimarket.handlers.delivery_cache import load_contract
 from omnimarket.handlers.routing.byok_provider_backends import (
     BYOK_MODEL_UNRESOLVED,
-    resolve_byok_provider_backend,
+)
+from omnimarket.handlers.routing.registered_endpoint_backend import (
+    registered_endpoint_backend,
 )
 from omnimarket.models.delegation.wire.model_delegate_skill_terminal_projection import (
     terminal_event_time,
@@ -96,6 +98,10 @@ from omnimarket.projection.tenant_isolation import (
     TenantRequiredError,
     resolve_write_tenant,
 )
+from omnimarket.projection.tenant_registry_resolution import (
+    async_resolve_write_tenant_uuid,
+    parse_tenant_uuid,
+)
 from omnimarket.routing.tenant_overlay_resolver import BYOK_ALL_TASK_TYPES
 from omnimarket.tenant_credential_ref import is_tenant_credential_ref
 
@@ -107,7 +113,11 @@ from .handler_tenant_credentials_store import (
 logger = logging.getLogger(__name__)
 
 KNOWN_PROJECTION_TABLES: frozenset[str] = frozenset(
-    {"tenant_inference_credentials", "delegation_routing_tenant_overlay"}
+    {
+        "tenant_inference_credentials",
+        "delegation_routing_tenant_overlay",
+        "tenant_registry_mirror",
+    }
 )
 
 
@@ -238,7 +248,11 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
                     "in KNOWN_PROJECTION_TABLES"
                 )
 
-        for required_role in ("credentials", "routing_overlay"):
+        for required_role in (
+            "credentials",
+            "routing_overlay",
+            "tenant_registry_mirror",
+        ):
             if required_role not in _by_role:
                 raise ValueError(
                     f"Contract missing required table role {required_role!r}"
@@ -613,6 +627,26 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
         )
         return True
 
+    async def _registry_tenant_uuid(self, tenant_identity: str) -> str:
+        """The tenant UUID a registration or revoke is stored under (OMN-26594).
+
+        ``onex secret register-tenant-key --tenant <slug>`` publishes the slug,
+        while the router reads the overlay and the catalog by the caller's
+        tenant UUID. A slug is resolved here through ``tenant_registry_mirror``
+        so both tables carry the one id form; a UUID is already that form and is
+        used as given. A slug the registry does not know raises
+        ``TenantRegistryResolutionError`` (the runner's POISON path) and writes
+        nothing, never a row under the slug.
+        """
+        if parse_tenant_uuid(tenant_identity) is not None:
+            return tenant_identity.strip()
+        resolved = await async_resolve_write_tenant_uuid(
+            self.db_for("tenant_registry_mirror", operation="read"), tenant_identity
+        )
+        if resolved is None:
+            raise ValueError("a credential event must name its tenant")
+        return resolved
+
     async def _project_registered(
         self, data: dict[str, Any], meta: MessageMeta
     ) -> bool:
@@ -626,6 +660,7 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
                 "-- skipping"
             )
             return True
+        tenant_id = await self._registry_tenant_uuid(str(tenant_id))
 
         # Defense in depth: the publisher's event model is extra="forbid" with
         # no value-shaped field, so this can never legitimately be present --
@@ -639,6 +674,15 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
                     "persisting a secret value into the ref catalog)"
                 )
 
+        endpoint_metadata = data.get("metadata") or {}
+        if not isinstance(endpoint_metadata, dict):
+            raise ValueError("Credential metadata must be a mapping")
+        registered_endpoint_backend(
+            str(provider),
+            plan=_registered_plan(data),
+            base_url=endpoint_metadata.get("base_url"),
+            connection_id=endpoint_metadata.get("connection_id"),
+        )
         models = registered_models(data)
         expected_version = registered_expected_version(data)
         rows = await self.db_for(self._table_credentials, operation="write").execute(
@@ -693,6 +737,8 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
             model=models[0] if models else _registered_model(data),
             models=models,
             expected_version=expected_version,
+            base_url=endpoint_metadata.get("base_url"),
+            connection_id=endpoint_metadata.get("connection_id"),
         )
         # The route write also records the key's own model choices on its
         # catalog row (OMN-21217); that later row is the one to publish.
@@ -714,6 +760,8 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
         model: str = BYOK_MODEL_UNRESOLVED,
         models: list[str] | None = None,
         expected_version: int | None = None,
+        base_url: object = None,
+        connection_id: object = None,
     ) -> dict[str, Any] | None:
         """Mint the route that actually selects this customer's key (OMN-17372).
 
@@ -742,7 +790,9 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
         # provider's default plan (glm: the general API, byok-glm-general). A
         # detection-only plan (glm coding_plan) resolves to nothing here, so no
         # route to the Coding Plan endpoint is ever minted for a customer.
-        backend = resolve_byok_provider_backend(provider, plan=plan)
+        backend = registered_endpoint_backend(
+            provider, plan=plan, base_url=base_url, connection_id=connection_id
+        )
         if backend is None:
             # Deliberately not a raise and not a DLQ: the credential itself is
             # valid and now visible to its owner. What does not exist is a
@@ -914,6 +964,7 @@ class HandlerTenantCredentialsProjectionRunner(BaseProjectionRunner):
                 "credential-revoked missing api_key_ref/tenant_id -- skipping"
             )
             return True
+        tenant_id = await self._registry_tenant_uuid(str(tenant_id))
 
         # OMN-16324: credential-registered and credential-revoked are
         # published to two separate Kafka topics with no cross-topic

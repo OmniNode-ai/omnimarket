@@ -59,6 +59,7 @@ from omnimarket.nodes.node_floor_fill_temporal_workflow.models import (
     ModelFloorFillRunResult,
 )
 from omnimarket.nodes.node_floor_fill_temporal_workflow.runtime_floor_fill_temporal import (
+    _ledger_append_argv,
     build_plan,
     build_schedule,
     cmd_run_fill,
@@ -820,3 +821,28 @@ def test_run_fill_repeat_delivery_of_one_step_key_runs_the_fill_once(
     assert _steps(log)["fill:run_fill"] == 2
     assert log.read_text().splitlines().count("fill wf/run_fill") == 1
     assert log.read_text().splitlines().count("fill wf2/run_fill") == 1
+
+
+def test_ledger_steps_use_declared_node_commands_not_the_ledger_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = contract_config()
+    monkeypatch.delenv("ONEX_FLOOR_FILL_LEDGER_ARGV", raising=False)
+    monkeypatch.delenv("ONEX_FLOOR_FILL_LEDGER_READ_ARGV", raising=False)
+    monkeypatch.setenv("OMNIBASE_INTERNAL_HOME", "/opt/internal")
+    read = cfg["ledger_read_argv"]
+    assert read[1:3] == ["-m", "omnimarket.nodes.node_work_ledger_reader_effect"]
+    assert read[read.index("--query") + 1] == "rows"
+    assert _ledger_append_argv(cfg, "ROW") == [
+        "uv",
+        "run",
+        "--frozen",
+        "--project",
+        "/opt/internal",
+        "onex-ledger",
+        "--append",
+        "ROW",
+    ]
+    monkeypatch.setenv("OMNIBASE_INTERNAL_HOME", "")
+    with pytest.raises(SystemExit, match="names no ledger tool"):
+        _ledger_append_argv(cfg, "ROW")
