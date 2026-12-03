@@ -47,7 +47,7 @@ dod_evidence:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/chain -q --no-cov --tb=line -k bus_start_failure
+    check_value: uv run pytest tests/chain/test_landing_bus_start_failure.py -q --no-cov --tb=line -k test_bus_start_failure_stops_the_bus
     cwd: ${OMNI_HOME}/omnimarket
 context:
   ac_binding_provenance:
