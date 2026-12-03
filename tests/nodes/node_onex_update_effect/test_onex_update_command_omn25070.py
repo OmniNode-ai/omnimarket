@@ -39,9 +39,12 @@ NEW = "0.0.2"
 SETTINGS = {"config.yaml": b"theme: dark\n", "credentials.json": b'{"x": 1}\n'}
 
 _FAKE_UV = """#!{python}
-import pathlib, shutil, sys
+import os, pathlib, shutil, sys
 state = pathlib.Path({state!r})
 env = pathlib.Path({env!r})
+with (state / "uv.dirs").open("a") as dirs:
+    dirs.write(os.environ.get("UV_TOOL_DIR", "-") + "\\n")
+    dirs.write(os.environ.get("UV_TOOL_BIN_DIR", "-") + "\\n")
 with (state / "uv.log").open("a") as log:
     log.write("\\t".join(sys.argv[1:]) + "\\n")
 if (state / "uv.fails").exists():
@@ -436,3 +439,19 @@ def test_the_update_installs_under_the_installers_python() -> None:
     pinned = json.loads((root / "packages/omninode-onex/installer.json").read_text())
     assert pinned["python"] == handler_onex_update.PYTHON
     assert pinned["package"] == handler_onex_update.PACKAGE
+
+
+def test_the_update_installs_where_this_onex_is(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A shell without the install's XDG_DATA_HOME must not make a second onex."""
+    monkeypatch.delenv("UV_TOOL_DIR", raising=False)
+    monkeypatch.delenv("UV_TOOL_BIN_DIR", raising=False)
+    launchers = machine.root / "elsewhere" / "bin"
+    (machine.env / "uv-receipt.toml").write_text(
+        '[tool]\nrequirements = [{ name = "omninode-onex" }]\n'
+        f'entrypoints = [{{ name = "onex", install-path = "{launchers}/onex" }}]\n'
+    )
+    result = machine.run()
+    assert result.exit_code == 0, result.output
+    assert machine.log("uv.dirs") == [str(machine.env.parent), str(launchers)]

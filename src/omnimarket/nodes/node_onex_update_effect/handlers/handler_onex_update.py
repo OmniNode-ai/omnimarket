@@ -120,7 +120,12 @@ class HandlerOnexUpdate:
             command += ["--with", requirement]
         command.append(f"{PACKAGE}=={plan.target}")
         dashboard_was_running = self._dashboard_running()
-        completed = subprocess.run(command, stdin=subprocess.DEVNULL, check=False)
+        completed = subprocess.run(
+            command,
+            stdin=subprocess.DEVNULL,
+            env={**os.environ, **self._uv_dirs()},
+            check=False,
+        )
         now = self._installed_versions().get(PACKAGE)
         if completed.returncode != 0:
             state = (
@@ -192,6 +197,21 @@ class HandlerOnexUpdate:
             suffix = f"[{','.join(extras)}]" if isinstance(extras, list) else ""
             added.append(f"{name}{suffix}{item.get('specifier', '')}")
         return added
+
+    def _uv_dirs(self) -> dict[str, str]:
+        """uv's tool and bin directories for this install.
+
+        Today's shell may lack the XDG variables the install was made with, and
+        uv would then make a second onex beside this one.
+        """
+        dirs = {"UV_TOOL_DIR": str(self._env.parent)}
+        receipt = tomllib.loads(
+            (self._env / "uv-receipt.toml").read_text(encoding="utf-8")
+        )
+        for entry in receipt["tool"].get("entrypoints", []):
+            if entry.get("name") == "onex" and entry.get("install-path"):
+                dirs["UV_TOOL_BIN_DIR"] = str(Path(entry["install-path"]).parent)
+        return dirs
 
     def _installed_versions(self) -> dict[str, str]:
         paths = [str(path) for path in self._env.glob("lib/python*/site-packages")]
