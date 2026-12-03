@@ -1,32 +1,69 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Store each loaded overlay, then publish what the store holds.
+"""Store each loaded overlay or set, then publish what the store holds.
 
 The snapshot is the store read back after the commit, so a reader on the bus sees what the database
 holds and nothing else, and one whole record per overlay. A malformed load raises, which the runtime
 dead-letters, and the stored overlay stays as it was.
+
+A set (a write that names a write id, the revision it was built on and its audit row) is applied by the store
+only on that revision, in one transaction with its provenance and its audit row. The audit topic then carries the
+row read from the table, and the reply topic carries the committed or conflict answer under the write id. A
+delivery of a write id that was applied before is answered again and applies nothing; it publishes the audit row
+only if an earlier delivery did not.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Coroutine
+import os
+from collections.abc import Callable, Coroutine, Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import yaml
+from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
 from omnimarket.handlers.handler_projection_runtime_writer import (
     RuntimeProjectionWriter,
 )
+from omnimarket.handlers.overlay_store.store_backend_registry import (
+    ProtocolStoreBackend,
+)
 from omnimarket.handlers.overlay_store.store_postgres import PostgresOverlayStore
-from omnimarket.models.overlay_store import ModelOverlayStoreRecord
+from omnimarket.handlers.overlay_store.store_wiring import (
+    KIND_INPUT,
+    build_overlay_store,
+)
+from omnimarket.models.overlay_store import (
+    EnumOverlayWriteOutcome,
+    ModelOverlayStoreRecord,
+    ModelOverlayStoreWrite,
+)
 from omnimarket.projection.envelope import strip_runner_injected_keys
 from omnimarket.projection.runner import BaseProjectionRunner, MessageMeta, PublishFn
 
 PublishKeyedFn = Callable[[str, bytes | None, bytes], Coroutine[Any, Any, None]]
+StoreFactory = Callable[[Any], Any]
+MirrorStoreFactory = Callable[[], ProtocolOverlayStore | None]
 
 _STORE_TABLE = "overlay_store"
 _SNAPSHOT_MARK = "onex.snapshot."
+
+
+def mirror_store_from_environment(
+    environ: Mapping[str, str],
+    *,
+    backends: Mapping[str, ProtocolStoreBackend] | None = None,
+) -> ProtocolOverlayStore | None:
+    """The settings store the process's bootstrap inputs name, or None when they name none (no kind set)."""
+    if not environ.get(KIND_INPUT, "").strip():
+        return None
+    return build_overlay_store(
+        environ,
+        backends=backends,
+        fetch_secrets=lambda names: {name: environ.get(name, "") for name in names},
+    )
 
 
 class HandlerOverlayStoreProjectionRunner(BaseProjectionRunner):
@@ -38,9 +75,16 @@ class HandlerOverlayStoreProjectionRunner(BaseProjectionRunner):
         *,
         publish_fn: PublishFn | None = None,
         publish_keyed_fn: PublishKeyedFn | None = None,
+        store_factory: StoreFactory | None = None,
+        mirror_store_factory: MirrorStoreFactory | None = None,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         super().__init__(publish_fn=publish_fn)
         self._publish_keyed_fn = publish_keyed_fn
+        self._store_factory = store_factory
+        self._clock = clock
+        self._mirror_store_factory = mirror_store_factory or self._environment_store
+        self._environment_built: tuple[ProtocolOverlayStore | None] | None = None
         path = contract_path or Path(__file__).parent.parent / "contract.yaml"
         with open(path) as handle:
             self._contract: dict[str, Any] = yaml.safe_load(handle)
@@ -48,6 +92,15 @@ class HandlerOverlayStoreProjectionRunner(BaseProjectionRunner):
         self._snapshot_topic = next(
             t for t in published if t.startswith(_SNAPSHOT_MARK)
         )
+        write_topics = self._contract["write_topics"]
+        self._audit_topic: str = write_topics["audit"]
+        self._reply_topic: str = write_topics["write_reply"]
+
+    def _environment_store(self) -> ProtocolOverlayStore | None:
+        """Built once from the bootstrap inputs: a delivery reuses the one client."""
+        if self._environment_built is None:
+            self._environment_built = (mirror_store_from_environment(os.environ),)
+        return self._environment_built[0]
 
     @property
     def subscribe_topics(self) -> list[str]:
@@ -91,18 +144,47 @@ class HandlerOverlayStoreProjectionRunner(BaseProjectionRunner):
     ) -> bool:
         payload = strip_runner_injected_keys(data)
         payload.pop("_db", None)
-        loaded = ModelOverlayStoreRecord.model_validate(payload)
-        store = PostgresOverlayStore(self.db_for(_STORE_TABLE, operation="write").pool)
-        await store.write_version(loaded.model_dump(mode="json"))
-        current = await store.read_current(loaded.overlay_id)
+        write = ModelOverlayStoreWrite.model_validate(payload)
+        # Looked up at the call, so a test that replaces the module's store class reaches it.
+        make_store = self._store_factory or PostgresOverlayStore
+        store = make_store(self.db_for(_STORE_TABLE, operation="write").pool)
+        reply = await store.apply_write(write)
+        current = await store.read_current(write.overlay_id)
+        # The settings store the readers query holds what the table holds: the record is put there before anything is
+        # published, so a store that refuses fails the delivery and the redelivery applies the same write id again.
+        settings_store = self._mirror_store_factory()
+        if settings_store is not None and current is not None:
+            # The readers' staleness bound reads the heartbeat: a record the store holds is as fresh as this write.
+            await settings_store.write_version(
+                {**current, "heartbeat_at": self._clock().isoformat()}
+            )
         publish = await self.get_keyed_publish_fn()
-        if publish is not None and current is not None:
+        if publish is None:
+            return True
+        committed = reply.outcome is EnumOverlayWriteOutcome.COMMITTED
+        if write.write_id is not None and committed:
+            # The audit topic carries the row the table holds, once: a delivery after a failed publish sends it.
+            audit = await store.pending_audit(write.write_id)
+            if audit is not None:
+                await publish(
+                    self._audit_topic,
+                    f"{audit.overlay_id}:{audit.key}".encode(),
+                    audit.model_dump_json().encode("utf-8"),
+                )
+                await store.mark_audit_published(write.write_id)
+        if current is not None:
             await publish(
                 self._snapshot_topic,
-                loaded.overlay_id.encode("utf-8"),
+                write.overlay_id.encode("utf-8"),
                 ModelOverlayStoreRecord.model_validate(current)
-                .model_dump_json()
+                .model_dump_json(exclude_defaults=True)
                 .encode("utf-8"),
+            )
+        if write.write_id is not None:
+            await publish(
+                self._reply_topic,
+                write.write_id.encode("utf-8"),
+                reply.model_dump_json().encode("utf-8"),
             )
         return True
 
