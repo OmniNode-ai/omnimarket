@@ -25,7 +25,7 @@ import shlex
 import signal
 import time
 import unicodedata
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from functools import partial
 from pathlib import Path
@@ -1343,6 +1343,17 @@ _SIGNED_OUT_LINE = re.compile(
     r" (\([^\s()]+@[^\s()]+\) first|on this machine; it is not available)\."
 )
 _UNCONFIRMED_LINE = "The server-side sign-out could not be confirmed:"
+#: How much of a failed command's output is kept for the DEBUG log.
+_LOGGED_LINES = 20
+
+
+def _log_failed_command(command: str, code: int, said: Iterable[str]) -> None:
+    """The raw words of a failed sign-in or sign-out, for the DEBUG log only.
+
+    The line carrying the sign-in code is left out.
+    """
+    kept = "\n".join(x for x in said if not _SIGN_IN_CODE_LINE.search(x))
+    _LOG.debug("onex %s did not finish (%s): %s", command, code, kept)
 
 
 class SignInScreen(Screen[None]):
@@ -1369,6 +1380,7 @@ class SignInScreen(Screen[None]):
         #: Opened from /login by a signed-in person: closing it keeps the sign-in.
         self.again = again
         self._heard: list[str] = []
+        self._raw: deque[str] = deque(maxlen=_LOGGED_LINES)
         self._signing = False
 
     def compose(self) -> ComposeResult:
@@ -1451,6 +1463,7 @@ class SignInScreen(Screen[None]):
             self._begin()
 
     def _hear(self, line: str) -> None:
+        self._raw.append(line)
         if line == _SIGN_IN_WAIT_LINE or (
             line.isprintable() and _SIGN_IN_CODE_LINE.fullmatch(line)
         ):
@@ -1463,6 +1476,7 @@ class SignInScreen(Screen[None]):
 
     async def sign_in(self, runner: ProtocolTuiRunner, argv: tuple[str, ...]) -> None:
         self._heard = []
+        self._raw.clear()
         self._choices(False)
         self._signing = True
         try:
@@ -1472,12 +1486,13 @@ class SignInScreen(Screen[None]):
                 self._stopped("gate_cancelled")
             raise
         except OSError:
-            _LOG.debug("the sign-in could not start")
+            _LOG.debug("the sign-in could not start", exc_info=True)
             self._stopped("gate_failed")
             return
         finally:
             self._signing = False
         if code or signed_in_account() is None:
+            _log_failed_command("login", code, self._raw)
             self._stopped("gate_failed")
             return
         app = cast(OnexTui, self.app)
@@ -5329,6 +5344,7 @@ class SettingsScreen(ModalScreen[None]):
         try:
             view = await asyncio.to_thread(settings_view, environment, said.append)
         except Exception:  # anything uncaught here closes the app with a traceback
+            _LOG.debug("settings failed after saying %s", said, exc_info=True)
             if environment is None:
                 self.query_one("#saccount", Static).update("")
             words = (
@@ -5364,6 +5380,7 @@ class SettingsScreen(ModalScreen[None]):
             if line.isprintable() and _SIGNED_OUT_LINE.fullmatch(line):
                 notes.append(line)
             elif line.startswith(_UNCONFIRMED_LINE):
+                _LOG.debug("settings: %s", line)
                 notes.append(_say("settings_sign_out_unconfirmed"))
         self.query_one("#snote", Static).update(Text("\n".join(notes)))
         envs = self.query_one("#senvs", Horizontal)
@@ -6769,9 +6786,14 @@ class OnexTui(App[int]):
 
     async def _run_sign_in(self, command: str) -> None:
         argv = _LOGIN_ARGV if command == "login" else (command,)
+        said: deque[str] = deque(maxlen=_LOGGED_LINES)
         try:
-            failed = bool(await self._runner.stream(argv, lambda _line: None))
+            code = await self._runner.stream(argv, said.append)
+            failed = bool(code)
+            if failed:
+                _log_failed_command(command, code, said)
         except OSError:
+            _LOG.debug("onex %s could not start", command, exc_info=True)
             failed = True
         if failed:
             self._finish_welcome()

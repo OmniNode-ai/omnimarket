@@ -9,11 +9,15 @@ Failure modes:
   F1  a switch whose HTTP client cannot be built closes the app with a traceback.
   F2  a switch whose server cannot revoke shows the node's raw reason: the
       exception name and the server's address.
+  F3  the raw text of a failure is thrown away instead of going to the DEBUG
+      log, or the log is given the sign-in code.
 """
 
 from __future__ import annotations
 
+import logging
 import os
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -147,3 +151,78 @@ async def test_an_unconfirmed_sign_out_is_said_in_plain_words(
         assert f"Signed out of dev ({EMAIL}) first." in note
         assert "The sign-in server did not confirm the sign-out" in note
         assert "Check your connection" in note
+
+
+#: What the failing part says, which may reach the DEBUG log and nothing else.
+RAW = "RAW-CAUSE [Errno 13] config.yaml is not valid YAML"
+CODE_LINE = (
+    "If the link does not open automatically, please visit "
+    "https://auth.example.test/device and enter code WDJB-MJHT to complete sign-in."
+)
+
+
+class _Failing(_Runner):
+    """A sign-in or sign-out that says why and exits 1, or cannot start."""
+
+    def __init__(self, *, starts: bool = True) -> None:
+        super().__init__([])
+        self.starts = starts
+
+    async def stream(
+        self,
+        argv: tuple[str, ...],
+        emit: Callable[[str], None],
+        stdin: str | None = None,
+    ) -> int:
+        self.calls.append(argv)
+        if not self.starts:
+            raise OSError(RAW)
+        if argv[0] == "login":
+            emit(CODE_LINE)
+        emit(f"Error: {RAW}")
+        return 1
+
+
+# F3
+@pytest.mark.parametrize(
+    "case",
+    ["sign-in", "sign-in-start", "logout", "logout-start", "settings", "switch"],
+)
+async def test_the_raw_cause_goes_to_the_debug_log_only(
+    case: str,
+    home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG, logger=cli_tui.__name__)
+    if case.startswith("sign-in"):
+        monkeypatch.setattr(cli_tui, "signed_in_account", lambda: None)
+    if case in ("settings", "switch"):
+
+        def view(environment: str | None, say: object) -> dict[str, object]:
+            if case == "settings":
+                raise ValueError(RAW)
+            assert callable(say)
+            say(f"The server-side sign-out could not be confirmed: {RAW}")
+            return {"environment": "staging", "environments": ["dev", "staging"]}
+
+        monkeypatch.setattr(cli_tui, "settings_view", view)
+    app = sup.app(_Failing(starts=not case.endswith("-start")))
+    async with app.run_test(size=sup.SIZES[1], notifications=True) as pilot:
+        await sup.settle(pilot)
+        if case.startswith("sign-in"):
+            await pilot.press("enter")
+        else:
+            command = "/logout" if case.startswith("logout") else "/settings"
+            await _type(pilot, command)
+            await pilot.press("enter")
+        await sup.settle(pilot, 30)
+        await app.workers.wait_for_complete()
+        await sup.settle(pilot)
+        assert "RAW-CAUSE" not in sup.screen_text(app)
+    records = [r for r in caplog.records if r.name == cli_tui.__name__]
+    formatter = logging.Formatter("%(message)s")
+    holding = [r for r in records if "RAW-CAUSE" in formatter.format(r)]
+    assert holding, [formatter.format(r) for r in records]
+    assert {r.levelno for r in holding} == {logging.DEBUG}
+    assert not [r for r in records if "WDJB-MJHT" in formatter.format(r)]
