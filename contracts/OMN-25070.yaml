@@ -247,3 +247,13 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omninode_onex_package_omn25070.py -k carries_the_store_read_fix
         cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-c17-install-without-onex-named
+    description: The scheduled C17 check reads an install line that exits 0 but links no onex as one named cause on the install
+      clause (its package declares no onex launcher), reads FAIL rather than PRECONDITION-ABSENT, and never runs the driver
+      on an install with no onex. Fails at the merge base, where the check read it as three unrelated failures.
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_delegation_check_probe_effect/test_c17_surface_collector.py -k puts_no_onex
+        cwd: ${OMNI_HOME}/omnimarket
