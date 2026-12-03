@@ -68,6 +68,7 @@ from omnimarket.nodes.node_dod_verify.models.model_occ_replay import (
 from omnimarket.nodes.node_dod_verify.models.model_occ_verdict_difference import (
     ModelNewPathVerdict,
 )
+from omnimarket.nodes.node_dod_verify.services.dispatch_budget import START_BUDGET_ENV
 from omnimarket.nodes.node_dod_verify.services.occ_replay import (
     CONTRACT_HOME_REPOSITORIES,
     DEPENDENCY_BOT_AUTHORS,
@@ -692,6 +693,9 @@ class HandlerOccReplay:
             if key not in {"VIRTUAL_ENV", "ONEX_EVIDENCE_ROOT"}
         }
         env["OMNI_HOME"] = str(home)
+        # The hosted verifier refuses without the overlay's start budget (no default).
+        if os.environ.get(START_BUDGET_ENV):
+            env[START_BUDGET_ENV] = os.environ[START_BUDGET_ENV]
         env["DOD_VERIFY_ALLOW_STALE_PRODUCT_CLONE"] = "1"
         # OMN-20858: a merged head is not verified against its ticket's criteria
         # as they read today.
