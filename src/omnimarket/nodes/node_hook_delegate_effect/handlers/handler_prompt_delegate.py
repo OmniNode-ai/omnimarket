@@ -11,6 +11,11 @@ and a decline token, and nothing from the session: no recent conversation. An
 accepted answer is non-blocking context Claude replies with (OMN-26776); a
 decline or any failure passes the prompt to Claude.
 
+Each decision writes one private row to the local routing log (AC53): the
+route, the reason and rule that decided it, the prompt's length and sha256, and
+for a delegated prompt its model, run and outcome. A row that cannot be written
+never changes the prompt's outcome.
+
 Claude does not see a delegated exchange, so accepted exchanges are kept in a
 bounded per-session history, deduplicated by run id, and handed to Claude once,
 on the next prompt that reaches it.
@@ -23,6 +28,8 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
+import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -45,11 +52,25 @@ from omnimarket.nodes.node_hook_delegate_effect.models import (
     ModelPromptDelegateRequest,
     ModelPromptDelegateResult,
 )
+from omnimarket.nodes.node_hook_delegate_effect.routing_log import (
+    Outcome,
+    record_routing_decision,
+)
 
 if TYPE_CHECKING:
     from omnibase_core.container import ModelONEXContainer
 
 __all__ = ["SKIP_PREFIX", "HandlerPromptDelegate", "route", "skip_reason"]
+
+#: A delegated prompt's outcome in the routing log; any other outcome means the
+#: prompt went straight to Claude.
+_DELEGATED: dict[EnumPromptDelegateOutcome, Outcome] = {
+    EnumPromptDelegateOutcome.ANSWERED: "answered",
+    EnumPromptDelegateOutcome.DECLINED: "declined",
+    EnumPromptDelegateOutcome.NOT_ANSWERED: "returned_to_claude",
+}
+#: The reason code of every delegated row: the allow-list let it through.
+SELF_CONTAINED = "self_contained"
 
 #: Delegated history handed to Claude in one turn.
 HISTORY_CHARS = 6000
@@ -153,6 +174,41 @@ class HandlerPromptDelegate:
         del sensitive
 
     def handle(self, request: ModelPromptDelegateRequest) -> ModelPromptDelegateResult:
+        result = self._decide(request)
+        self._log(request, result)
+        return result
+
+    @staticmethod
+    def _log(
+        request: ModelPromptDelegateRequest, result: ModelPromptDelegateResult
+    ) -> None:
+        """One routing row for this decision; a failed write is reported, never raised."""
+        outcome = _DELEGATED.get(result.outcome)
+        try:
+            if outcome is None:
+                record_routing_decision(
+                    session_id=request.session_id,
+                    prompt=request.prompt,
+                    route="claude",
+                    reason_code=str(result.outcome),
+                    rule=result.rule,
+                )
+            else:
+                record_routing_decision(
+                    session_id=request.session_id,
+                    prompt=request.prompt,
+                    route="delegated",
+                    reason_code=SELF_CONTAINED,
+                    rule=result.rule,
+                    model=result.model or None,
+                    run_id=result.run_id or None,
+                    outcome=outcome,
+                )
+        except (OSError, sqlite3.Error) as exc:
+            # stdout is the hook's answer to Claude Code; stderr is only logged.
+            sys.stderr.write(f"onex: routing log not written: {exc}\n")
+
+    def _decide(self, request: ModelPromptDelegateRequest) -> ModelPromptDelegateResult:
         decided = route(request.prompt)
         if decided.outcome is not None:
             return self._pass(request.session_id, decided.outcome, rule=decided.rule)
@@ -223,8 +279,6 @@ class HandlerPromptDelegate:
     @classmethod
     def history_hook(cls) -> str:
         """The context-only installed adapter: no classifier or model call."""
-        import sys
-
         from omnimarket.handlers.delegation_hook_switch import delegation_switch_enabled
         from omnimarket.nodes.node_hook_delegate_effect import container
 

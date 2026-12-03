@@ -151,9 +151,9 @@ def test_a_delegation_that_never_answers_is_a_misroute_candidate(
 
 
 def test_a_store_that_cannot_be_written_never_breaks_the_prompt(
-    routing_store: Path,
+    routing_store: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """L5: the store path is a directory, so every write fails."""
+    """L5: the store path is a directory, so every write fails, and says so."""
     routing_store.mkdir()
     cli = _Cli("A mutex has an owner; a semaphore counts.")
     assert (
@@ -161,3 +161,4 @@ def test_a_store_that_cannot_be_written_never_breaks_the_prompt(
         is EnumPromptDelegateOutcome.ANSWERED
     )
     assert _send(cli, "continue") is EnumPromptDelegateOutcome.CONTROL
+    assert capsys.readouterr().err.count("onex: routing log not written:") == 2

@@ -14,13 +14,14 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
+from omnimarket.nodes.node_hook_delegate_effect.routing_log import Outcome, Route
 from omnimarket.nodes.node_onex_setup_effect.cli_delegation import delegation_group
 from omnimarket.projection import sqlite_database
 
 pytestmark = pytest.mark.unit
 
 _SESSION = "session-private-81837"
-_DECISIONS = (
+_DECISIONS: tuple[tuple[str, Route, str, str, Outcome | None], ...] = (
     (
         "Write a haiku about café windows.",
         "delegated",
