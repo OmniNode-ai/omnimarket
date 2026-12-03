@@ -1,0 +1,194 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""The reading writer's unit reaches ``onex ledger`` and says so when it cannot (OMN-26578).
+
+Since 2026-11-26 every hourly reading ended ``failed=18``: the unit's read command runs ``onex ledger query --stdin``,
+and the omnibase_core in that venv hides INTERNAL command groups unless ``ONEX_CLI_SHOW_ALL_COMMANDS`` is on, so the
+command exited 2 with ``Error: No such command 'ledger'``. The census of the host installer registry units did not cover
+this unit. Three controls, each red on the render and the code before the change:
+
+- the rendered unit carries the switch when its read or append command runs ``onex``, and only then;
+- the click usage error line of a non-zero exit is kept in the read error;
+- a window in which every piece fails on one read error appends one FRICTION row.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+from omnimarket.models.model_reading import (
+    EnumReadingOutcome,
+    ModelReadingWindowCommand,
+)
+from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import (
+    CommandLedgerRowSource,
+    InMemoryLedger,
+)
+from omnimarket.nodes.node_reading_writer_effect.handlers.handler_reading_writer import (
+    HandlerReadingWriter,
+)
+from omnimarket.nodes.node_reading_writer_effect.handlers.schedule import (
+    load_schedule,
+    render_units,
+)
+from omnimarket.nodes.node_reading_writer_effect.overlay import ModelReadingOverlay
+from omnimarket.nodes.node_reading_writer_effect.protocols import ModelLedgerQuery
+from tests.nodes.node_reading_writer_effect.reading_support import (
+    RUN_AT,
+    START,
+    healthy_ledger,
+    overlay_document,
+)
+
+pytestmark = pytest.mark.unit
+
+SWITCH = "ONEX_CLI_SHOW_ALL_COMMANDS"
+ONEX_READ = "/srv/omni/omnibase_infra/.venv/bin/onex ledger query --stdin"
+PYTHON_APPEND = (
+    "/srv/omni/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append"
+)
+
+
+def _overlay(read: str, append: str) -> ModelReadingOverlay:
+    document = overlay_document()
+    document["ledger_read"] = {
+        "route": "command",
+        "command_env": "READING_TEST_READ",
+        "timeout_seconds": 30,
+        "row_limit": 1000,
+    }
+    document["unit_environment"] = {
+        "READING_TEST_READ": read,
+        "READING_TEST_APPEND": append,
+    }
+    return ModelReadingOverlay.model_validate(document)
+
+
+def _service(overlay: ModelReadingOverlay, tmp_path: Path) -> str:
+    root = tmp_path / "root"
+    service, _timer = render_units(
+        load_schedule(),
+        overlay,
+        omni_root=root,
+        venv=root / "venv-readings",
+        home=tmp_path / "home",
+        overlay_root=tmp_path / "unit-roots",
+    )
+    return service
+
+
+def test_a_unit_whose_read_command_runs_onex_turns_the_command_surface_on(
+    tmp_path: Path,
+) -> None:
+    service = _service(_overlay(ONEX_READ, PYTHON_APPEND), tmp_path)
+    assert f'Environment="{SWITCH}=1"' in service
+
+
+def test_a_unit_whose_append_command_runs_onex_turns_the_command_surface_on(
+    tmp_path: Path,
+) -> None:
+    service = _service(
+        _overlay("/bin/true", "/srv/omni/.venv/bin/onex ledger append-rows"), tmp_path
+    )
+    assert f'Environment="{SWITCH}=1"' in service
+
+
+def test_a_unit_that_runs_no_onex_declares_no_switch(tmp_path: Path) -> None:
+    service = _service(_overlay("/bin/true", PYTHON_APPEND), tmp_path)
+    assert SWITCH not in service
+
+
+def test_the_switch_comes_before_the_overlay_environment_so_the_overlay_may_set_it(
+    tmp_path: Path,
+) -> None:
+    overlay = _overlay(ONEX_READ, PYTHON_APPEND)
+    document = overlay.model_dump()
+    document["unit_environment"][SWITCH] = "0"
+    service = _service(ModelReadingOverlay.model_validate(document), tmp_path)
+    assert f'Environment="{SWITCH}=1"' not in service
+    assert f'Environment="{SWITCH}=0"' in service
+
+
+def _source(stderr: str, code: int = 2) -> CommandLedgerRowSource:
+    script = f"import sys\nsys.stderr.write({stderr!r})\nsys.exit({code})\n"
+    return CommandLedgerRowSource([sys.executable, "-c", script], 30, 1000)
+
+
+QUERY = ModelLedgerQuery(since=START, until=RUN_AT, row_type="STATUS")
+CLICK = (
+    "Usage: onex [OPTIONS] COMMAND [ARGS]...\n"
+    "Try 'onex --help' for help.\n"
+    "\n"
+    "Error: No such command 'ledger'.\n"
+)
+
+
+def test_the_click_usage_error_line_of_a_non_zero_exit_is_kept() -> None:
+    read = _source(CLICK).read(QUERY)
+    assert read.error is not None
+    assert read.error.startswith("read-command-exit-2")
+    assert "No such command 'ledger'" in read.error
+
+
+def test_a_refusal_class_is_still_kept_ahead_of_any_usage_line() -> None:
+    read = _source("Work-ledger read refused (ProjectionUnavailable)\n", 1).read(QUERY)
+    assert read.error == "read-command-exit-1:ProjectionUnavailable"
+
+
+def test_a_failing_command_with_no_error_line_names_the_exit_alone() -> None:
+    assert _source("", 7).read(QUERY).error == "read-command-exit-7"
+
+
+def _run(ledger: InMemoryLedger) -> tuple[list[str], list[str]]:
+    writer = HandlerReadingWriter(
+        overlay=ModelReadingOverlay.model_validate(overlay_document()),
+        source=ledger,
+        appender=ledger,
+        clock=lambda: RUN_AT,
+        pause=lambda _seconds: None,
+    )
+    result = writer.handle(
+        ModelReadingWindowCommand(
+            correlation_id="c-friction", window_start=START, pieces=(), write=True
+        )
+    )
+    assert result.status == "completed"
+    friction = [line for line in ledger.lines if " | FRICTION | " in line]
+    return [str(o.outcome.value) for o in result.pieces], friction
+
+
+def test_a_window_where_every_piece_fails_on_one_read_error_appends_one_friction_row() -> (
+    None
+):
+    ledger = InMemoryLedger(healthy_ledger())
+    ledger.read_error = "read-command-exit-2:Error: No such command 'ledger'."
+    outcomes, friction = _run(ledger)
+    assert EnumReadingOutcome.SOURCE_UNREADABLE.value in outcomes
+    assert len(friction) == 1
+    assert "existing=OMN-26578" in friction[0]
+    assert "lane=reading-writer" in friction[0]
+    assert "cost=" in friction[0]
+    assert "read-command-exit-2" in friction[0]
+
+
+def test_a_window_whose_pieces_read_appends_no_friction_row() -> None:
+    _outcomes, friction = _run(InMemoryLedger(healthy_ledger()))
+    assert friction == []
+
+
+def test_a_window_with_one_failing_piece_appends_no_friction_row() -> None:
+    class OneLaneFails(InMemoryLedger):
+        def read(self, query: ModelLedgerQuery):  # type: ignore[no-untyped-def]
+            if query.lane == "work-ledger-parity":
+                self.read_error = "read-command-exit-2"
+                try:
+                    return super().read(query)
+                finally:
+                    self.read_error = None
+            return super().read(query)
+
+    _outcomes, friction = _run(OneLaneFails(healthy_ledger()))
+    assert friction == []
