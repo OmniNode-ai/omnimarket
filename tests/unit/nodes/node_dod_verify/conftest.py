@@ -84,3 +84,14 @@ def _no_live_durable_gate(monkeypatch: pytest.MonkeyPatch) -> None:
     host's OCC clone; a suite that does not test the gate runs none of them.
     The repo-first suite restores the real method and injects its probes."""
     monkeypatch.setattr(EvidenceCollector, "run_durable_gate", lambda _self: None)
+
+
+@pytest.fixture(autouse=True)
+def _restore_clone_refresh_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``apply_execution_audience_defaults`` setdefaults the clone-refresh flag
+    into ``os.environ`` for the local Done gate, and nothing unsets it. Record
+    the variable as absent now so the teardown removes whatever a test's
+    ``collect`` call left behind, rather than letting it fast-forward the stale
+    clone of a later test in the same process."""
+    monkeypatch.setenv("DOD_VERIFY_REFRESH_PRODUCT_CLONE", "")
+    monkeypatch.delenv("DOD_VERIFY_REFRESH_PRODUCT_CLONE")
