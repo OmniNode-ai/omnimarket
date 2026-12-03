@@ -68,6 +68,15 @@ dod_evidence:
         check_value: >-
           git merge-base --is-ancestor f2a5f4124a HEAD
         cwd: .
+  - id: dod-omn26715-preflight-skips-non-dev-main-base
+    description: "The Repo Evidence Dependency preflights in auto-merge.yml and dep-health-gate.yml exit at once for a pull request whose base is not dev or main (the verifier never runs there), and still wait and fail closed for dev and main."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: command
+        check_value: >-
+          uv run pytest tests/ci/test_repo_evidence_preflight_base_branch_omn26715.py -q
+        cwd: .
   - id: dod-omn26715-integration-proof
     description: "Local Done gate only, so it binds no criterion here: the merged branch's delegation check probe tests run on a lab host at the pushed head."
     source: manual
