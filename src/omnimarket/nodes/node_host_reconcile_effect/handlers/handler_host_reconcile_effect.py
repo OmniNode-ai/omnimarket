@@ -409,17 +409,6 @@ class _ReconcilePass:
         split = lines.index("---DISTS---")
         return lines[:split], [n for n in lines[split + 1 :] if n != "omnimarket"]
 
-    def report_holder(self) -> None:
-        """A check mutates nothing, so it never takes the lock; it only names who holds it."""
-        if not self.lock.is_dir():
-            return
-        fields = read_holder(self.lock)
-        self.say(
-            f"lock {self.lock} is held by pid {fields.get('pid') or '<unrecorded>'} "
-            f"on {fields.get('host') or '<unrecorded>'} since "
-            f"{fields.get('started_at') or '<unrecorded>'}; this check does not take it"
-        )
-
     def acquire(self) -> None:
         try:
             self.lock.mkdir()
@@ -1260,10 +1249,7 @@ class _ReconcilePass:
     def run(self) -> ModelHostReconcileRunResult:
         try:
             repos, governed = self.setup()
-            if self.request.mode == "check":
-                self.report_holder()
-            else:
-                self.acquire()
+            self.acquire()
             self.plan_owner(
                 sorted(
                     {
