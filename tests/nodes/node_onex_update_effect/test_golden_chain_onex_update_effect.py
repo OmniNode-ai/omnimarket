@@ -112,3 +112,20 @@ def test_a_request_without_an_index_reads_the_one_the_catalog_declares(
     handler = handler_type(tool_env=_tool_env(tmp_path), home=tmp_path)
     handler.handle(request_type())
     assert asked == [f"{declared}/omninode-onex/json"]
+
+
+def test_error_chain_onex_update_effect_refuses_pins_that_are_not_a_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    handler_type, request_type, _ = _routed()
+
+    def answer(url: str, **_: object) -> httpx.Response:
+        info = {"version": "0.0.2", "requires_dist": 5}
+        return httpx.Response(
+            200, json={"info": info}, request=httpx.Request("GET", url)
+        )
+
+    monkeypatch.setattr(httpx, "get", answer)
+    handler = handler_type(tool_env=_tool_env(tmp_path), home=tmp_path)
+    with pytest.raises(ModelOnexError, match=r"Could not read onex 0\.0\.2"):
+        handler.handle(request_type(index_url="http://index.invalid"))

@@ -209,7 +209,7 @@ class Machine:
         script_file = self.state / "install.sh"
         script_file.write_text(self.script)
         pid, master = pty.fork()
-        if pid == 0:  # pragma: no cover - child
+        if pid == 0:
             fd = os.open(script_file, os.O_RDONLY)
             os.dup2(fd, 0)
             os.execve("/bin/bash", ["bash"], self.env)
