@@ -27,6 +27,11 @@ from urllib.parse import quote
 import httpx
 import pytest
 
+from omnimarket.nodes.node_local_dashboard_serve_effect.bundle import load_pin
+from omnimarket.nodes.node_local_dashboard_serve_effect.handlers import (
+    handler_local_dashboard_serve as serve,
+)
+
 pytestmark = pytest.mark.e2e
 
 
@@ -551,7 +556,14 @@ def test_dashboard_observation_rejects_changed_current_tenant(
             return
 
         def do_GET(self) -> None:
-            body = json.dumps({"tenant": str(served_tenant.tenant_uuid)}).encode()
+            # A current dashboard names the protocol it serves (OMN-25070).
+            body = json.dumps(
+                {
+                    "tenant": str(served_tenant.tenant_uuid),
+                    "dashboard_protocol": serve.DASHBOARD_PROTOCOL,
+                    "dashboard_pages": load_pin().version,
+                }
+            ).encode()
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()

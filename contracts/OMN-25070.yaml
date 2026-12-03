@@ -62,6 +62,18 @@ requirements:
           scripts/run_four_node_proof.sh and scripts/run_l1_proof.sh run uv run python -m
           omnibase_core.cli.cli_commands node with the same arguments and run no onex launcher -- falsifier: uv run
           pytest tests/ci/test_proof_scripts_run_core_module_omn25070.py, which fails on dev, where both run uv run onex node.
+  - id: req-omn25070-onex-sign-in
+    statement: A person signs in and out of OmniNode from onex, in the CLI and the TUI.
+    acceptance:
+      - id: AC8
+        statement: "AC8: onex login signs a person in with the browser or a code and stores the session
+          -- falsifier: uv run pytest tests/nodes/node_onex_sign_in_effect/test_sign_in_omn25070.py"
+      - id: AC9
+        statement: "AC9: onex logout revokes the session and removes it from this machine -- falsifier:
+          uv run pytest tests/nodes/node_onex_sign_in_effect/test_sign_in_omn25070.py"
+      - id: AC12
+        statement: "AC12: the TUI runs /login, /logout and /settings through the same code -- falsifier:
+          uv run pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui_sign_in_omn25070.py"
   - id: req-omn25070-relation-inventory
     statement: omnimarket dev's generated relation inventory matches its generator, so the omninode-onex release and its version bump can pass CI.
     acceptance:
@@ -72,6 +84,16 @@ requirements:
           inventory -- falsifier: uv run --frozen pytest tests/unit/scripts/test_application_relation_inventory.py -q
           --no-cov, which fails on dev e6b5f20c2affd1cf776bdffbb8506c5612a0a6b2 (3 failed, 27 passed), where the
           inventory lacks node_overlay_drift_effect.
+  - id: req-omn25070-sign-in-failure-messages
+    statement: When sign-in, sign-out or settings fail, the TUI says in plain words what happened and what to do next, and stays open.
+    acceptance:
+      - id: AC15
+        statement: >-
+          AC15 (amendment 2026-12-03): a failing settings load, an unconfirmed sign-out, a repeated sign-in
+          failure and a failed environment switch each show a message naming the next step, keep the raw error
+          in the DEBUG log only, and leave the app open -- falsifier: uv run --frozen pytest
+          tests/unit/nodes/node_onex_setup_effect/test_sign_in_failures_ac9_omn25070.py -q --no-cov, which fails
+          on dev a58276b73f5992570883af9d56ab8cc3d622fc21, where the file does not exist.
 evidence_requirements:
   - kind: tests
     description: The package tests; the opt-in install check runs with ONEX_TEST_ONEX_WHEEL set.
@@ -138,6 +160,22 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/ci/test_proof_scripts_run_core_module_omn25070.py -q --no-cov
         cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-ac8-ac9-sign-in
+    description: A person signs in and out from the CLI. The node does not exist at the merge base.
+    source: manual
+    binds_ac: [AC8, AC9]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_onex_sign_in_effect/test_sign_in_omn25070.py -q --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-ac12-tui-sign-in
+    description: The TUI runs sign-in, sign-out and settings. The commands do not exist at the merge base.
+    source: manual
+    binds_ac: [AC12]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui_sign_in_omn25070.py -q --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-relation-inventory
     description: The generated relation inventory matches its generator. Fails on dev e6b5f20c2affd1cf776bdffbb8506c5612a0a6b2, where node_overlay_drift_effect is missing from it.
     source: manual
@@ -147,4 +185,32 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/scripts/test_application_relation_inventory.py -q --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-ac15-sign-in-failure-messages
+    description: The TUI sign-in, sign-out and settings failure paths say what to do next and keep the app open. The bound test file does not exist at the merge base.
+    source: manual
+    binds_ac:
+      - AC15
+    execution_scope: hosted_and_local
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_sign_in_failures_ac9_omn25070.py -q --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-installer-reinstall
+    description: The rendered installer refuses a foreign onex on PATH and leaves it, never downgrades, restarts a
+      dashboard served by an older onex and shows the interactive look only in a terminal.
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omninode_onex_installer_reinstall_omn25070.py
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-onex-update
+    description: onex update shows what changes, upgrades the uv-installed customer package in place, keeps settings
+      and refuses an onex installed any other way.
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_onex_update_effect
         cwd: ${OMNI_HOME}/omnimarket
