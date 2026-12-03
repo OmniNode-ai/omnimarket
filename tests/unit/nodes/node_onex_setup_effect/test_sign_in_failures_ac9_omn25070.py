@@ -15,6 +15,7 @@ Failure modes:
       every time, so the person never learns what is wrong.
   F5  /logout says nothing when the server did not confirm the sign-out (AC9 of
       OMN-25070), or says it when the server did.
+  F6  a settings read that keeps failing says to open /settings again for ever.
 """
 
 from __future__ import annotations
@@ -399,3 +400,60 @@ async def test_a_confirmed_logout_does_not_warn(
         text = await _run_command(pilot, app, "/logout")
         assert UNCONFIRMED not in text, text
         assert UNCONFIRMED not in _shown(app)
+
+
+async def _read_settings(pilot: Pilot[int], app: cli_tui.OnexTui) -> str:
+    """Open /settings, return its note on one line, and close it."""
+    await _run_command(pilot, app, "/settings")
+    note = " ".join(_settings_note(app).split())
+    assert note.split()[-1] in sup.screen_text(app)
+    await pilot.press("escape")
+    await sup.settle(pilot, 10)
+    return note
+
+
+# F6
+@pytest.mark.parametrize("size", sup.SIZES)
+async def test_a_settings_read_that_keeps_failing_says_what_to_do_instead(
+    size: tuple[int, int], home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli_tui, "sign_in_required", lambda: False)
+    (home / ".onex" / "config.yaml").write_text("sign_in: [\n", encoding="utf-8")
+    app = sup.app(_Runner([]))
+    async with app.run_test(size=size) as pilot:
+        await sup.settle(pilot)
+        first = await _read_settings(pilot, app)
+        second = await _read_settings(pilot, app)
+    assert "open /settings again" in first, first
+    assert "run onex settings in your terminal to see why" in second, second
+    assert "open /settings again" not in second, second
+    assert "YAML" not in second, second
+    # The step it names does say why.
+    result = CliRunner().invoke(sign_in_cli.settings_command, [])
+    assert result.exit_code != 0
+    assert "not valid YAML" in result.output
+
+
+# F6: only failures in a row count
+async def test_a_settings_read_that_works_starts_the_count_again(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outcomes = [False, True, False]
+
+    def view(environment: str | None, say: object) -> dict[str, object]:
+        if not outcomes.pop(0):
+            raise OSError("cannot read")
+        return {"environment": "dev", "environments": ["dev"]}
+
+    monkeypatch.setattr(cli_tui, "settings_view", view)
+    app = sup.app(_Runner([]))
+    async with app.run_test(size=sup.SIZES[1]) as pilot:
+        await sup.settle(pilot)
+        notes = []
+        for _ in range(3):
+            await _run_command(pilot, app, "/settings")
+            notes.append(" ".join(_settings_note(app).split()))
+            await pilot.press("escape")
+            await sup.settle(pilot, 10)
+    assert "open /settings again" in notes[2], notes
+    assert not outcomes

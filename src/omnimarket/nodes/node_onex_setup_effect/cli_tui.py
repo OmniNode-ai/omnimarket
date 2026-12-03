@@ -5357,17 +5357,17 @@ class SettingsScreen(ModalScreen[None]):
             view = await asyncio.to_thread(settings_view, environment, said.append)
         except Exception:  # anything uncaught here closes the app with a traceback
             _LOG.debug("settings failed after saying %s", said, exc_info=True)
+            words = "settings_switch_failed"
             if environment is None:
                 self.query_one("#saccount", Static).update("")
-            words = (
-                "settings_read_failed"
-                if environment is None
-                else "settings_switch_failed"
-            )
+                words = "settings_read_failed"
+                if cast("OnexTui", self.app).sign_command_failed("settings"):
+                    words += "_again"
             self.query_one("#snote", Static).update(
                 Text(_say(words), style=_style("warning"))
             )
             return
+        cast("OnexTui", self.app).sign_command_worked("settings")
         await self._show(view, said)
         if environment is not None:
             cast("OnexTui", self.app).refresh_status_soon()
@@ -6194,8 +6194,8 @@ class OnexTui(App[int]):
         return Text(shown, style=_style(tone))
 
     def sign_command_failed(self, command: str) -> bool:
-        """Count a failed `onex login` or `onex logout`; True from the second in a
-        row, when "try again" is no longer a next step."""
+        """Count a failed `onex login`, `logout` or `settings` read; True from the
+        second in a row, when "try again" is no longer a next step."""
         self._sign_failures[command] += 1
         return self._sign_failures[command] > 1
 

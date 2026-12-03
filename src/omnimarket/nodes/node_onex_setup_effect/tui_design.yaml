@@ -736,6 +736,7 @@ words:
   settings_theme_button: Change theme
   settings_reading: Reading your sign-in...
   settings_read_failed: Your settings could not be read. Press Esc, then open /settings again.
+  settings_read_failed_again: Your settings still cannot be read. Press Esc, type /quit, then run onex settings in your terminal to see why.
   settings_switch_failed: The environment could not be changed. Choose it again to retry.
   settings_sign_out_unconfirmed: The sign-in server did not confirm the sign-out. Check your connection before you sign in again.
   status_first: "{model} first"
