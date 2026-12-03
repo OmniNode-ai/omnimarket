@@ -112,7 +112,9 @@ def test_tenant_identity_read_after_a_killed_writer(store: tuple[Path, str]) -> 
 
 @pytest.mark.unit
 def test_store_read_never_creates_a_missing_store(tmp_path: Path) -> None:
-    from omnimarket.projection.sqlite_read_adapter import connect_existing_for_read
+    from omnimarket.handlers.adapter_sqlite_existing_read import (
+        connect_existing_for_read,
+    )
 
     missing = tmp_path / "missing.sqlite"
     with pytest.raises(sqlite3.OperationalError):
@@ -122,7 +124,9 @@ def test_store_read_never_creates_a_missing_store(tmp_path: Path) -> None:
 
 @pytest.mark.unit
 def test_store_read_refuses_writes(store: tuple[Path, str]) -> None:
-    from omnimarket.projection.sqlite_read_adapter import connect_existing_for_read
+    from omnimarket.handlers.adapter_sqlite_existing_read import (
+        connect_existing_for_read,
+    )
 
     db, _ = store
     conn = connect_existing_for_read(db)

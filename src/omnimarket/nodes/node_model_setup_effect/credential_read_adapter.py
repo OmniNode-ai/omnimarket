@@ -14,12 +14,12 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+from omnimarket.handlers.adapter_sqlite_existing_read import connect_existing_for_read
 from omnimarket.inference import local_byok_credential_adapter as store
 from omnimarket.inference.local_byok_credential_adapter import (
     LOCAL_CREDENTIAL_MODEL_TABLE,
     LOCAL_CREDENTIAL_TABLE,
 )
-from omnimarket.projection.sqlite_read_adapter import connect_existing_for_read
 
 
 def _default_path() -> Path:

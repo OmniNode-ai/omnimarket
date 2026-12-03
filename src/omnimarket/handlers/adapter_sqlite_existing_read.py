@@ -25,7 +25,10 @@ READ_BUSY_TIMEOUT_SECONDS = 10.0
 
 
 def connect_existing_for_read(
-    db_path: Path, *, timeout: float = READ_BUSY_TIMEOUT_SECONDS
+    db_path: Path,
+    *,
+    timeout: float = READ_BUSY_TIMEOUT_SECONDS,
+    row_factory: type[sqlite3.Row] | None = None,
 ) -> sqlite3.Connection:
     """A connection to the existing store at ``db_path`` that cannot change it.
 
@@ -37,6 +40,8 @@ def connect_existing_for_read(
     )
     try:
         conn.execute("PRAGMA query_only = ON")
+        if row_factory is not None:
+            conn.row_factory = row_factory
     except BaseException:
         conn.close()
         raise

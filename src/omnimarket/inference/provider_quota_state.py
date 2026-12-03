@@ -66,6 +66,7 @@ from omnimarket.events.provider_quota import (
     ModelProviderQuotaObserved,
     credential_ref_for,
 )
+from omnimarket.handlers.adapter_sqlite_existing_read import connect_existing_for_read
 from omnimarket.inference.provider_quota_policy import (
     declared_quota_limit_for,
     load_provider_quota_policy,
@@ -77,7 +78,6 @@ from omnimarket.models.delegation.model_provider_quota_limit import (
 from omnimarket.models.delegation.wire.model_bifrost_delegation_config import (
     EnumQuotaScope,
 )
-from omnimarket.projection.sqlite_read_adapter import connect_existing_for_read
 from omnimarket.projection.tenant_isolation import (
     TENANT_GUC,
     resolve_rls_read_tenant,

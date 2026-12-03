@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+from omnimarket.handlers.adapter_sqlite_existing_read import connect_existing_for_read
 from omnimarket.handlers.projection_table_sql import (
     _parse_timestamp,
     order_clause,
@@ -42,7 +43,6 @@ from omnimarket.handlers.projection_table_sql import (
 )
 from omnimarket.models.priced_spend import historical_unpriced_zero_reader
 from omnimarket.projection.models import ProjectionTableConfig
-from omnimarket.projection.sqlite_read_adapter import connect_existing_for_read
 from omnimarket.projection.table_reader import (
     RETAINED_WINDOW_FACTOR,
     TENANT_REGISTRY_UNREADABLE,

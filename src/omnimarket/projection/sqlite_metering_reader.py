@@ -43,6 +43,7 @@ from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 
+from omnimarket.handlers.adapter_sqlite_existing_read import connect_existing_for_read
 from omnimarket.nodes.node_metering_summary_compute.models.model_metering_record_row import (
     METERING_CALLS_PRESENT,
     METERING_CAUSE_COLUMN,
@@ -55,7 +56,6 @@ from omnimarket.nodes.node_metering_summary_compute.models.model_metering_summar
     ModelMeteringRecord,
 )
 from omnimarket.projection.sqlite_database import default_evidence_db_path
-from omnimarket.projection.sqlite_read_adapter import connect_existing_for_read
 
 __all__ = [
     "METERING_COLUMNS",

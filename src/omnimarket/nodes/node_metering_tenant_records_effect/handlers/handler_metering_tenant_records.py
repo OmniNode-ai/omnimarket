@@ -23,6 +23,7 @@ from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 
+from omnimarket.handlers.adapter_sqlite_existing_read import connect_existing_for_read
 from omnimarket.nodes.node_metering_summary_compute import ModelMeteringRecord
 from omnimarket.nodes.node_metering_tenant_records_effect.models.model_metering_tenant_records_request import (
     ModelMeteringTenantRecordsRequest,
@@ -32,7 +33,6 @@ from omnimarket.projection.sqlite_metering_reader import (
     default_metering_db_path,
     read_metering_records,
 )
-from omnimarket.projection.sqlite_read_adapter import connect_existing_for_read
 from omnimarket.projection.tenant_registry_resolution import (
     TENANT_REGISTRY_MIRROR_TABLE,
     TenantRegistryResolutionError,
