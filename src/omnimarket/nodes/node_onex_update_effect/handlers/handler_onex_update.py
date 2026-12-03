@@ -25,6 +25,7 @@ from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
+from omnimarket.config.service_endpoints import service_endpoint_url
 from omnimarket.nodes.node_onex_update_effect.models.model_onex_update import (
     EnumOnexDashboardAfterUpdate,
     EnumOnexUpdateStatus,
@@ -81,7 +82,8 @@ class HandlerOnexUpdate:
         installed = versions.get(PACKAGE)
         if installed is None:
             raise ModelOnexError(self._not_ours())
-        base = f"{request.index_url.rstrip('/')}/{PACKAGE}"
+        index_url = request.index_url or f"{service_endpoint_url('pypi.base_url')}/pypi"
+        base = f"{index_url.rstrip('/')}/{PACKAGE}"
         target = request.target or self._latest(base)
         try:
             old, new = Version(installed), Version(target)

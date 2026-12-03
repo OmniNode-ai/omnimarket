@@ -8,8 +8,6 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
-PYPI_INDEX_URL = "https://pypi.org/pypi"
-
 
 class EnumOnexUpdateStatus(StrEnum):
     UPDATE = "update"
@@ -28,8 +26,9 @@ class ModelOnexUpdateRequest(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    index_url: str = Field(
-        default=PYPI_INDEX_URL, description="Base of the package index JSON API."
+    index_url: str | None = Field(
+        default=None,
+        description="Base of the package index JSON API; the endpoint catalog's when absent.",
     )
     find_links: str | None = Field(
         default=None, description="Extra local directory of wheels for uv."
