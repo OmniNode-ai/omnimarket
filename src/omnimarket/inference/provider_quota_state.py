@@ -77,6 +77,7 @@ from omnimarket.models.delegation.model_provider_quota_limit import (
 from omnimarket.models.delegation.wire.model_bifrost_delegation_config import (
     EnumQuotaScope,
 )
+from omnimarket.projection.sqlite_read_adapter import connect_existing_for_read
 from omnimarket.projection.tenant_isolation import (
     TENANT_GUC,
     resolve_rls_read_tenant,
@@ -681,8 +682,7 @@ class SqliteProviderQuotaReader:
     ) -> Sequence[ModelProviderQuotaBlock]:
         if not self._db_path.exists():
             return ()
-        uri = f"file:{self._db_path}?mode=ro"
-        conn = sqlite3.connect(uri, uri=True)  # no-contract-check: local store
+        conn = connect_existing_for_read(self._db_path)
         conn.row_factory = sqlite3.Row
         try:
             try:
@@ -724,9 +724,7 @@ def _sqlite_window_usage(
 ) -> tuple[ModelProviderQuotaUsage, ...]:
     if not db_path.exists():
         return ()
-    conn = sqlite3.connect(  # no-contract-check: local store
-        f"file:{db_path}?mode=ro", uri=True
-    )
+    conn = connect_existing_for_read(db_path)
     conn.row_factory = sqlite3.Row
     try:
         try:

@@ -42,6 +42,7 @@ from omnimarket.handlers.projection_table_sql import (
 )
 from omnimarket.models.priced_spend import historical_unpriced_zero_reader
 from omnimarket.projection.models import ProjectionTableConfig
+from omnimarket.projection.sqlite_read_adapter import connect_existing_for_read
 from omnimarket.projection.table_reader import (
     RETAINED_WINDOW_FACTOR,
     TENANT_REGISTRY_UNREADABLE,
@@ -288,9 +289,7 @@ class SqliteTableRowSource:
                 "the local projection store named by the runtime binding does not exist",
             )
         try:
-            conn = sqlite3.connect(  # no-contract-check: read-only projection boundary; local SQLite projection reader (OMN-20329)
-                f"{self._db_path.resolve().as_uri()}?mode=ro", uri=True
-            )
+            conn = connect_existing_for_read(self._db_path)
         except sqlite3.Error as exc:
             raise ProjectionReadError(
                 "projection_database_unavailable",

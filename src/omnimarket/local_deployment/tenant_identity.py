@@ -61,6 +61,7 @@ from omnimarket.projection.sqlite_database import (
     SqliteDatabaseAdapter,
     default_evidence_db_path,
 )
+from omnimarket.projection.sqlite_read_adapter import connect_existing_for_read
 from omnimarket.projection.tenant_registry_resolution import (
     TENANT_REGISTRY_MIRROR_TABLE,
 )
@@ -281,12 +282,12 @@ def _read_rows_read_only(
     """Rows of ``table`` matching ``filters``, read with no write to the store.
 
     ``SqliteDatabaseAdapter`` applies additive schema DDL whenever it connects,
-    so reading through it changes an older store. This opens the file
-    ``mode=ro`` instead, the way the metering read does. A relation the store
+    so reading through it changes an older store. This opens it through
+    ``connect_existing_for_read``, which cannot change it and still recovers a
+    killed writer's journal (OMN-25070). A relation the store
     does not have reads as zero rows, which is what the adapter's query gave.
     """
-    uri = f"{db_path.resolve().as_uri()}?mode=ro"
-    conn = sqlite3.connect(uri, uri=True)  # no-contract-check: read-only identity read
+    conn = connect_existing_for_read(db_path)
     conn.row_factory = sqlite3.Row
     try:
         clause = " AND ".join(f"{column} = ?" for column in filters)

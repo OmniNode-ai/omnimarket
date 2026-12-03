@@ -19,6 +19,7 @@ from omnimarket.inference.local_byok_credential_adapter import (
     LOCAL_CREDENTIAL_MODEL_TABLE,
     LOCAL_CREDENTIAL_TABLE,
 )
+from omnimarket.projection.sqlite_read_adapter import connect_existing_for_read
 
 
 def _default_path() -> Path:
@@ -29,8 +30,7 @@ def _default_path() -> Path:
 
 def read_credentials(db_path: Path) -> sqlite3.Connection:
     """Open existing credential metadata without creating, migrating or chmodding it."""
-    target = db_path.absolute().as_uri() + "?mode=ro"
-    conn = sqlite3.connect(target, uri=True)  # no-contract-check: secret-store boundary
+    conn = connect_existing_for_read(db_path.absolute())
     conn.row_factory = sqlite3.Row
     return conn
 
