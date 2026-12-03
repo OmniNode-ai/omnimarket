@@ -35,18 +35,20 @@ from click.testing import CliRunner
 
 from omnimarket.cli import cli_secret
 from omnimarket.cli.cli_secret import models_group
-from omnimarket.handlers import handler_model_keys
+from omnimarket.handlers import handler_model_keys, model_provider_labels
 from omnimarket.handlers.routing.byok_plan_detection import ModelByokPlanDetection
 from omnimarket.handlers.routing.byok_provider_backends import (
     byok_routable_plans,
     customer_provider_catalogue,
     resolve_byok_provider_backend,
 )
+from omnimarket.handlers.routing.provider_feature_flags import provider_turned_off
 from omnimarket.inference.local_byok_credential_adapter import (
     LocalByokCredentialStore,
     registered_local_byok_providers,
     resolve_local_byok_credential_model,
 )
+from omnimarket.models.model_provider_name import all_providers
 from omnimarket.nodes.node_model_setup_effect.handlers import handler_model_setup
 from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup import (
     PROVIDERS,
@@ -145,7 +147,8 @@ def _add(*args: str, stdin: str = f"{_KEY}\n") -> Any:
 class TestTheProviderListFollowsTheCatalogue:
     def test_every_catalogue_provider_a_customer_can_route_is_offered(self) -> None:
         routable = {p for p in customer_provider_catalogue() if byok_routable_plans(p)}
-        missing = sorted(routable - set(PROVIDERS))
+        # OMN-26688: the shipped models.dev list's providers are offered by id.
+        missing = sorted(routable - set(all_providers()))
         assert missing == [], f"onex models does not offer {missing}"
 
     def test_glm_is_in_the_catalogue_and_in_onex_models(self) -> None:
@@ -155,13 +158,16 @@ class TestTheProviderListFollowsTheCatalogue:
     def test_a_fresh_profile_lists_glm_not_set_up(self) -> None:
         result = CliRunner().invoke(models_group, ["list"])
         assert result.exit_code == 0, result.output
-        assert "GLM         not set up" in result.output.splitlines()
+        assert (
+            f"{model_provider_labels.MODEL_LABELS['glm']:<{model_provider_labels.LABEL_WIDTH}} not set up"
+            in (result.output.splitlines())
+        )
 
     def test_a_fresh_profile_lists_every_offered_provider(self) -> None:
         result = CliRunner().invoke(models_group, ["list", "--json"])
         assert result.exit_code == 0, result.output
         listed = [json.loads(line)["provider"] for line in result.output.splitlines()]
-        assert listed == list(PROVIDERS)
+        assert listed == [p for p in PROVIDERS if provider_turned_off(p) is None]
         assert all(
             not json.loads(line)["set_up"] for line in result.output.splitlines()
         )
@@ -197,7 +203,10 @@ class TestModelsAddGlm:
         assert "glm" in registered_local_byok_providers()
         assert resolve_local_byok_credential_model("glm") == "glm-5.3-flash"
         assert delegate.pins == ["byok-glm-general"]
-        assert "GLM         ✓ answered (glm-5.3-flash)" in result.output
+        assert (
+            f"{model_provider_labels.MODEL_LABELS['glm']:<{model_provider_labels.LABEL_WIDTH}} "
+            "✓ answered (glm-5.3-flash)"
+        ) in result.output
 
     def test_list_shows_glm_set_up_after_add(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -206,7 +215,11 @@ class TestModelsAddGlm:
         assert _add().exit_code == 0
 
         result = CliRunner().invoke(models_group, ["list"])
-        glm = [line for line in result.output.splitlines() if line.startswith("GLM")]
+        glm = [
+            line
+            for line in result.output.splitlines()
+            if line.startswith(model_provider_labels.MODEL_LABELS["glm"])
+        ]
         assert len(glm) == 1
         assert "set up, last test passed" in glm[0]
         assert "glm-5.3-flash" in glm[0]

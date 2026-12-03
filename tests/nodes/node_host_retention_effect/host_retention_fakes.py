@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import os
 import shutil
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
@@ -17,11 +17,15 @@ from omnimarket.nodes.node_host_retention_effect.handlers.handler_host_retention
 )
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports import (
     HostRetentionPorts,
+    LaneLedgerState,
+    ReceiptReading,
+    ScanIncompleteError,
 )
 from omnimarket.nodes.node_host_retention_effect.models.model_host_retention import (
     ModelDiskReading,
     ModelHostRetentionRequest,
     ModelHostRetentionResult,
+    ModelLedgerLoader,
     ModelUvArchiveEntry,
 )
 from omnimarket.nodes.node_temp_retention_effect.handlers.handler_temp_retention import (
@@ -86,8 +90,8 @@ class FakeUv:
 
 class FakeUvArchive:
     """The uv archive port. ``entries`` is a list (the ``archive-v0`` bucket) or a dict bucket -> list; the port records each scan
-    (bucket folder, depth) and each removed ``bucket/name``, can fail a scan (all, or the buckets named in ``fail_buckets``) or a
-    remove, and really deletes the folder when given a cache ``root``."""
+    (bucket folder, depth) and each removed ``bucket/name`` with its marker suffix (``removed_markers``), can fail a scan (all,
+    or the buckets named in ``fail_buckets``) or a remove, and really deletes the folder when given a cache ``root``."""
 
     def __init__(
         self,
@@ -109,6 +113,7 @@ class FakeUvArchive:
         self.root = root
         self.scans: list[tuple[str, int]] = []
         self.removed: list[str] = []
+        self.removed_markers: list[str | None] = []
 
     def _bucket(self, bucket_dir: str) -> str:
         for bucket in self.entries:
@@ -117,7 +122,11 @@ class FakeUvArchive:
         return ""
 
     def scan(
-        self, bucket_dir: str, depth: int, timeout_s: float
+        self,
+        bucket_dir: str,
+        depth: int,
+        timeout_s: float,
+        marker_suffix: str | None = None,
     ) -> list[ModelUvArchiveEntry]:
         self.scans.append((bucket_dir, depth))
         bucket = self._bucket(bucket_dir)
@@ -129,10 +138,32 @@ class FakeUvArchive:
             raise OSError("scan refused")
         return list(self.entries.get(bucket, []))
 
-    def remove(self, bucket_dir: str, name: str) -> None:
+    def walk(
+        self,
+        bucket_dir: str,
+        depth: int,
+        timeout_s: float,
+        marker_suffix: str | None = None,
+    ) -> Iterator[ModelUvArchiveEntry]:
+        """The streaming port over ``scan``: the entries a scan read, then its error."""
+        try:
+            entries = (
+                self.scan(bucket_dir, depth, timeout_s)
+                if marker_suffix is None
+                else self.scan(bucket_dir, depth, timeout_s, marker_suffix)
+            )
+        except ScanIncompleteError as exc:
+            yield from sorted(exc.entries, key=lambda e: e.newest_mtime)
+            raise
+        yield from sorted(entries, key=lambda e: e.newest_mtime)
+
+    def remove(
+        self, bucket_dir: str, name: str, marker_suffix: str | None = None
+    ) -> None:
         if self.fail_remove:
             raise OSError("remove refused")
         self.removed.append(f"{self._bucket(bucket_dir)}/{name}")
+        self.removed_markers.append(marker_suffix)
         if self.root is not None:
             shutil.rmtree(self.root / name, ignore_errors=True)
 
@@ -145,6 +176,91 @@ class FakeLanes:
         self, run_roots: Sequence[str], receipt_roots: Sequence[str]
     ) -> set[str] | None:
         return self.lanes
+
+
+class FakeClosure:
+    """The lane closure port: ``closed`` maps lane -> its newest TERMINAL epoch (a float) or a full
+    ``LaneLedgerState``; ``None`` is an unreadable ledger."""
+
+    def __init__(self, closed: dict[str, float | LaneLedgerState] | None) -> None:
+        self.closed = closed
+        self.calls: list[ModelLedgerLoader] = []
+
+    def lane_states(
+        self, loader: ModelLedgerLoader
+    ) -> dict[str, LaneLedgerState] | None:
+        self.calls.append(loader)
+        if self.closed is None:
+            return None
+        return {
+            lane: value
+            if isinstance(value, LaneLedgerState)
+            else LaneLedgerState(claim=None, terminal=value)
+            for lane, value in self.closed.items()
+        }
+
+
+class FakeReceipts:
+    """The lane receipts port: ``readings`` maps a receipt glob pattern -> what its files say; a
+    pattern it does not list reads as no files at all."""
+
+    def __init__(self, readings: dict[str, ReceiptReading] | None = None) -> None:
+        self.readings = readings or {}
+        self.calls: list[tuple[str, str]] = []
+
+    def read(self, root: str, pattern: str) -> ReceiptReading:
+        self.calls.append((root, pattern))
+        return self.readings.get(
+            pattern,
+            ReceiptReading(files=0, unreadable=0, not_final=0, newest_mtime=0.0),
+        )
+
+
+class FakeArchive:
+    """The archive port: an archive is a one-line file under the declared root (or nowhere when
+    ``root`` is None); ``fail_verify`` fails the read-back, ``synced=False`` holds the entry."""
+
+    def __init__(
+        self,
+        root: Path | None = None,
+        *,
+        synced: bool = True,
+        fail_verify: bool = False,
+    ) -> None:
+        self._root = root
+        self._synced = synced
+        self._fail_verify = fail_verify
+        self.archived: list[tuple[Path, Path]] = []
+        self.verified: list[tuple[Path, Path]] = []
+
+    def root(self) -> Path | None:
+        return self._root
+
+    def archive(self, source: Path, dest: Path) -> int:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        payload = b"archive of " + source.name.encode()
+        dest.write_bytes(payload)
+        self.archived.append((source, dest))
+        return len(payload)
+
+    def verify(self, source: Path, dest: Path) -> None:
+        if self._fail_verify:
+            raise OSError("archive verify failed")
+        self.verified.append((source, dest))
+
+    def synced(self, dest: Path) -> bool:
+        return self._synced
+
+    def archivable(self, source: Path) -> bool:
+        if source.is_symlink():
+            return False
+        if not source.is_dir():
+            return True
+        return not any(
+            name in {".git", "memory", "MEMORY.md"} or (current / name).is_symlink()
+            for current, dirs, files in ((Path(c), d, f) for c, d, f in os.walk(source))
+            for name in (*dirs, *files)
+        )
 
 
 class FakeMounts:
@@ -185,14 +301,21 @@ class FakePreCommitStore:
 
 
 class FakeDisk:
-    def __init__(self) -> None:
+    """Used 80 on the first read and 50 after, of 100; ``free`` (bytes), when given, is every reading's free space."""
+
+    def __init__(self, free: int | None = None) -> None:
         self.reads = 0
+        self.free = free
 
     def reading(self, path: str) -> ModelDiskReading:
         self.reads += 1
         used = 80.0 if self.reads == 1 else 50.0
         return ModelDiskReading(
-            path=path, used_bytes=int(used), total_bytes=100, used_percent=used
+            path=path,
+            used_bytes=int(used),
+            total_bytes=100,
+            used_percent=used,
+            free_bytes=int(100 - used) if self.free is None else self.free,
         )
 
 
@@ -206,6 +329,10 @@ def make_ports(
     mounts: Any = None,
     units: Any = None,
     pre_commit: Any = None,
+    closure: Any = None,
+    receipts: Any = None,
+    archive: Any = None,
+    disk: Any = None,
 ) -> HostRetentionPorts:
     return HostRetentionPorts(
         runner_state=runner_state or FakeRunnerState(),
@@ -215,8 +342,12 @@ def make_ports(
         lane_liveness=lanes or FakeLanes(set()),
         container_mounts=mounts or FakeMounts(set()),
         unit_files=units or FakeUnits([]),
-        disk=FakeDisk(),
+        disk=disk or FakeDisk(),
         pre_commit_store=pre_commit or FakePreCommitStore(),
+        # An explicit FakeClosure(None) (an unreadable ledger) must pass through.
+        lane_closure=closure if closure is not None else FakeClosure({}),
+        lane_receipts=receipts or FakeReceipts(),
+        archive=archive or FakeArchive(),
     )
 
 
@@ -260,6 +391,56 @@ def precommit_class(root: Path, keep_days: float = 7, **fields: Any) -> dict[str
     }
 
 
+LOADER_MODULE = "omnimarket.nodes.node_ledger_rows_loader_effect"
+
+
+def loader_fields(**fields: Any) -> dict[str, Any]:
+    """The overlay fields of the ledger rows loader a terminal guard runs, with the contract's module."""
+    return {
+        "argv": ["python", "-m", LOADER_MODULE],
+        "reader": "host-retention",
+        "window_hours": 720,
+        "timeout_seconds": 5,
+        **fields,
+    }
+
+
+def results_class(
+    root: Path,
+    keep_days: float = 7,
+    *,
+    terminal_keep_days: float = 7,
+    lane_pattern: str = "(?P<lane>.+)",
+    name: str = "receipts-a",
+    loader: dict[str, Any] | None = None,
+    receipt: dict[str, Any] | None = None,
+    archive: bool = False,
+) -> dict[str, Any]:
+    """A lane_results age class held until its lanes go TERMINAL on the rolling work ledger.
+
+    ``root`` must be a lane_results root leaf; the loader is the contract's ledger rows loader.
+    ``receipt`` is the terminal guard's receipt evidence block; ``archive`` archives before removing.
+    """
+    terminal: dict[str, Any] = {
+        "loader": loader if loader is not None else loader_fields(),
+        "terminal_keep_days": terminal_keep_days,
+        "lane_pattern": lane_pattern,
+        "receipt": receipt
+        if receipt is not None
+        else {"root": str(root), "glob": "{lane}/*.json"},
+    }
+    class_fields: dict[str, Any] = {
+        "name": name,
+        "kind": "lane_results",
+        "root": str(root),
+        "keep_days": keep_days,
+        "terminal": terminal,
+    }
+    if archive:
+        class_fields["archive"] = True
+    return class_fields
+
+
 def overlay_file(tmp_path: Path, **host_fields: Any) -> str:
     path = tmp_path / "overlay.yaml"
     path.write_text(
@@ -278,6 +459,7 @@ def run(
     refs: Any = None,
     dry_run: bool = False,
     classes: tuple[Any, ...] = (),
+    lane_run_roots_only: bool = False,
     uid: int = UID,
 ) -> ModelHostRetentionResult:
     references = ProcessReferences() if refs is None else refs
@@ -293,5 +475,6 @@ def run(
             overlay_file=overlay_file(tmp_path, **host_fields),
             dry_run=dry_run,
             classes=classes,
+            lane_run_roots_only=lane_run_roots_only,
         )
     )

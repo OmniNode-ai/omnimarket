@@ -46,7 +46,9 @@ from omnimarket.nodes.node_overlay_drift_effect.protocols import (
     ProtocolOverlayHome,
     ProtocolPinHistory,
     ProtocolRuntimeValidator,
+    ProtocolStoreDocuments,
     RuntimeValidatorError,
+    StoreDocumentsError,
 )
 from omnimarket.nodes.node_reading_compute.handlers.handler_reading_compute import (
     reason_token,
@@ -94,7 +96,9 @@ class HandlerOverlayDrift:
         clock: Callable[[], datetime],
         pin_history: ProtocolPinHistory | None = None,
         emissions: ProtocolEmissionSink | None = None,
+        store: ProtocolStoreDocuments | None = None,
     ) -> None:
+        self._store = store
         self._emissions = emissions
         self._pin_history = pin_history
         self._overlay = overlay
@@ -175,7 +179,17 @@ class HandlerOverlayDrift:
                 }
             )
         elif result.verdict is EnumReadingVerdict.NOT_WORKING:
-            chain.failure("overlay_not_accepted", self._named(result))
+            named = self._named(result)
+            if result.store_failing:
+                named = ",".join(
+                    part
+                    for part in (
+                        named if result.failing else "",
+                        f"store:{self._named_store(result)}",
+                    )
+                    if part
+                )
+            chain.failure("overlay_not_accepted", named)
         else:
             chain.failure("reading_unknown", ",".join(result.reasons))
 
@@ -237,6 +251,9 @@ class HandlerOverlayDrift:
             return sum(check.verdict is verdict for check in checks)
 
         unpinned = tuple(sorted(held - pinned))
+        store_failing, store_checked, store_unknown = self._store_checks()
+        if store_unknown:
+            return self._unknown(correlation_id, store_unknown)
         unmerged_pins, pin_reason = self._unmerged_pins(pins)
         counts = ModelOverlayDriftCounts(
             checked=len(answer.results),
@@ -247,6 +264,8 @@ class HandlerOverlayDrift:
             overlay_missing=count(EnumOverlayVerdict.OVERLAY_MISSING),
             unpinned=len(unpinned),
             pin_unmerged=len(unmerged_pins),
+            store_checked=store_checked,
+            store_rejected=len(store_failing),
         )
         failing = tuple(
             sorted(
@@ -263,6 +282,7 @@ class HandlerOverlayDrift:
                     "model_missing",
                     "unreadable",
                     "overlay_missing",
+                    "store_rejected",
                 )
                 if getattr(counts, verdict_name)
             )
@@ -299,11 +319,59 @@ class HandlerOverlayDrift:
             reasons=reasons,
             counts=counts,
             failing=failing,
+            store_failing=store_failing,
             unpinned=unpinned,
             unmerged_pins=unmerged_pins,
             runtime=answer.runtime,
             home_revision=self._home.revision(),
         )
+
+    def _store_checks(
+        self,
+    ) -> tuple[tuple[ModelOverlayCheck, ...], int, str]:
+        """Each store document through its document_model: the refused ones, how many were judged, and a reason when unread.
+
+        A model the runtime lacks is the runtime lagging, as for a pinned overlay: it is not judged and not drift.
+        """
+        if self._store is None:
+            return (), 0, ""
+        try:
+            documents = self._store.documents()
+            if not documents:
+                return (), 0, ""
+            answer = self._validator.validate(
+                tuple(
+                    (
+                        ModelOverlayPin(
+                            overlay_id=document.overlay_id,
+                            revision="store",
+                            model=document.model,
+                        ),
+                        document.text,
+                    )
+                    for document in documents
+                )
+            )
+        except StoreDocumentsError as exc:
+            return (), 0, f"store-unreadable-{exc}"
+        except RuntimeValidatorError as exc:
+            return (), 0, f"runtime-unreadable-{exc}"
+        if {c.overlay_id for c in answer.results} != {
+            d.overlay_id for d in documents
+        } or len(answer.results) != len(documents):
+            return (), 0, "runtime-answer-does-not-match-store-request"
+        judged = tuple(
+            c
+            for c in answer.results
+            if c.verdict is not EnumOverlayVerdict.MODEL_MISSING
+        )
+        failing = tuple(
+            sorted(
+                (c for c in judged if c.verdict is not EnumOverlayVerdict.ACCEPTED),
+                key=lambda c: c.overlay_id,
+            )
+        )
+        return failing, len(judged), ""
 
     def _unmerged_pins(
         self, pins: tuple[ModelOverlayPin, ...]
@@ -318,6 +386,21 @@ class HandlerOverlayDrift:
         return tuple(
             sorted(pin.overlay_id for pin in pins if pin.revision in unmerged)
         ), ""
+
+    def _named_store(self, result: ModelOverlayDriftResult) -> str:
+        limit = self._overlay.publish.max_named
+        named = [
+            f"{check.overlay_id}:{check.verdict.value}"
+            + (
+                ":" + "+".join(_cell_token(f) for f in check.fields)
+                if check.fields
+                else ""
+            )
+            for check in result.store_failing[:limit]
+        ]
+        if len(result.store_failing) > limit:
+            named.append(f"and-{len(result.store_failing) - limit}-more")
+        return ",".join(named) or "none"
 
     def _named_pins(self, result: ModelOverlayDriftResult) -> str:
         limit = self._overlay.publish.max_named
@@ -369,6 +452,9 @@ class HandlerOverlayDrift:
             "overlay_missing": str(counts.overlay_missing),
             "unpinned": str(counts.unpinned),
             "pin_unmerged": str(counts.pin_unmerged),
+            "store_checked": str(counts.store_checked),
+            "store_rejected": str(counts.store_rejected),
+            "store_failing": self._named_store(result),
             "failing": self._named(result),
             "unmerged_pins": self._named_pins(result),
         }
@@ -452,6 +538,9 @@ def events_of(
         "reasons": list(result.reasons),
         "counts": result.counts.model_dump(mode="json"),
         "failing": [check.model_dump(mode="json") for check in result.failing],
+        "store_failing": [
+            check.model_dump(mode="json") for check in result.store_failing
+        ],
         "row_key": result.row_key,
         "ledger": result.ledger,
     }

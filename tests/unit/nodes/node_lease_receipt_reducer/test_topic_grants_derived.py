@@ -40,6 +40,7 @@ from omnimarket.nodes.node_broker_acl_reconcile_effect.handlers.handler_broker_a
 )
 from tests.nodes.node_broker_acl_reconcile_effect.test_aggregates_declared_grants import (
     ENV,
+    ENV_FILLS,
     FakeRemote,
 )
 
@@ -112,6 +113,7 @@ def _env(tmp_path: Path, principal: str = LANE_PRINCIPAL) -> dict[str, str]:
         "ticket": "OMN-24484",
         "why": "a test scope",
         "principals": [{"principal": principal, "role": "a login", "nodes": [NODE]}],
+        "placeholder_values": dict(ENV_FILLS),
     }
     (target / "overlay.yaml").write_text(yaml.safe_dump(document), encoding="utf-8")
     return {**ENV, "ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path)}

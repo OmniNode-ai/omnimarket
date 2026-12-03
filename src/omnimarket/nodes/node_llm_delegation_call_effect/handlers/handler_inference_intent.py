@@ -255,6 +255,23 @@ class ModelListUnavailableError(RuntimeError):
     """
 
 
+def _answering_model(
+    data: dict[str, Any], requested: str, served_ids: frozenset[str] | None
+) -> str:
+    """Return the model that answered, or ``""`` when no evidence names it (OMN-18079).
+
+    The requested model is never the fallback: it is what was asked for, not
+    what answered. ``served_ids`` is the guard's ``GET /v1/models`` reading; the
+    guard refuses the call before this point unless ``requested`` is in it.
+    """
+    reported = data.get("model")
+    if isinstance(reported, str) and reported.strip():
+        return reported.strip()
+    if served_ids is not None and requested in served_ids:
+        return requested
+    return ""
+
+
 class ModelAttributionMismatchError(RuntimeError):
     """The configured model is not one the endpoint serves (OMN-17098).
 
@@ -1052,6 +1069,17 @@ class HandlerInferenceIntent:
                 "URL (OMN-13215)."
             )
 
+        headers: dict[str, str] = {}
+        # OMN-18196: the key was resolved once by ``handle`` and passed in, so
+        # the value this header is built from and the credential class stamped
+        # on the response come from the SAME resolution. Resolving again here
+        # would allow the two to disagree, which is exactly the failure the
+        # stamped field exists to make impossible.
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        if intent.extra_headers:
+            headers.update(intent.extra_headers)
+
         # OMN-17098: fail-closed model-attribution guard, the same one OMN-16419
         # put on ``HandlerLlmDelegationCall`` and the one this handler -- the path
         # the orchestrator actually dispatches to -- never had. The served-model
@@ -1059,10 +1087,13 @@ class HandlerInferenceIntent:
         # echoed ``model`` is not evidence (SGLang echoes whatever was requested).
         # ``None`` is "no evidence either way" (most cloud backends expose no
         # ``/v1/models`` at this origin) and leaves behaviour unchanged.
-        served_ids = transport.get_served_model_ids(base_url)
+        served_ids = transport.get_served_model_ids(base_url, extra_headers=headers)
         if served_ids is not None and intent.model not in served_ids:
             served_ids = (
-                transport.get_served_model_ids(base_url, refresh=True) or served_ids
+                transport.get_served_model_ids(
+                    base_url, refresh=True, extra_headers=headers
+                )
+                or served_ids
             )
         if served_ids is not None and intent.model not in served_ids:
             raise ModelAttributionMismatchError(
@@ -1090,16 +1121,6 @@ class HandlerInferenceIntent:
             provider_request_options,
         )
 
-        headers: dict[str, str] = {}
-        # OMN-18196: the key was resolved once by ``handle`` and passed in, so
-        # the value this header is built from and the credential class stamped
-        # on the response come from the SAME resolution. Resolving again here
-        # would allow the two to disagree, which is exactly the failure the
-        # stamped field exists to make impossible.
-        if api_key:
-            headers["Authorization"] = f"Bearer {api_key}"
-        if intent.extra_headers:
-            headers.update(intent.extra_headers)
         params: dict[str, str] | None = None
         if _is_self_hosted_endpoint(intent.base_url):
             correlation_id = str(intent.correlation_id)
@@ -1283,7 +1304,11 @@ class HandlerInferenceIntent:
         return ModelInferenceResponseData(
             correlation_id=intent.correlation_id,
             content=content,
-            model_used=intent.model,
+            # OMN-18079: the receipt names the model that ANSWERED. The provider's
+            # own reported ``model`` wins (an aggregator that fell back to another
+            # model says so there); else the live ``/v1/models`` confirmation of
+            # the requested id; else unknown (""), never the requested model.
+            model_used=_answering_model(data, intent.model, served_ids),
             llm_call_id=response_id,
             latency_ms=latency_ms,
             prompt_tokens=prompt_tokens,

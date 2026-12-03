@@ -25,8 +25,8 @@ from tests.unit.nodes.node_pr_landing_decision_compute.lease_parity import (
 )
 
 REPO_ROOT: Final = GOLDEN_PATH.parents[3]
-GOLDEN_IDS: Final = 586
-GOLDEN_FILES: Final = 24
+GOLDEN_IDS: Final = 606
+GOLDEN_FILES: Final = 27
 
 
 def _sha(seed: str) -> str:
