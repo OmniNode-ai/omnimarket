@@ -65,6 +65,9 @@ runtime_dispatch:
   external_trigger: python -m omnimarket.nodes.node_floor_projection_read_effect, as a step of python -m omnimarket.nodes.node_factory_floor_publish_effect, from the registry module tick that the host installer contract declares.
   terminal_events:
     success: onex.evt.omnimarket.floor-projection-read.v1
+  on_demand:
+    command: python -m omnimarket.nodes.node_floor_projection_read_effect, run by the factory floor publish pass from the registry module tick, or onex run-node node_floor_projection_read_effect with one delivered snapshot publication
+    owner: OmniNode Platform Team
 
 event_bus:
   # The snapshot topics carry no message category in their name, so the runtime cannot dispatch them (OMN-18013); the pass

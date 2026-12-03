@@ -68,6 +68,9 @@ runtime_dispatch:
   command_topic: onex.cmd.omnimarket.integration-reading-publish-requested.v1
   terminal_events:
     success: onex.evt.omnimarket.integration-reading-published.v1
+  on_demand:
+    command: onex run-node node_integration_reading_publish_effect with one ModelIntegrationReadingBatch, or python -m omnimarket.nodes.node_integration_reading_publish_effect --home <registry home> from the hourly integration pass
+    owner: OmniNode Platform Team
 
 event_bus:
   subscribe_topics:
@@ -92,6 +95,8 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.snapshot.projection.floor-integration.v1, operation: WRITE}
       # onex-topic-allow: a projection snapshot topic has the projection's own name form.
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.snapshot.projection.floor-integration.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.floor-integration-pass.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.floor-integration-pass.v1, operation: DESCRIBE}
 
 externally_consumed_topics:
   - onex.evt.omnimarket.integration-reading-published.v1
@@ -100,12 +105,6 @@ externally_consumed_topics:
   - onex.snapshot.projection.floor-integration.v1
 
 # OMN-25103 (OMN-24005 broker permission coverage): the runtime principal writes the pass event topic.
-broker_acl_grants:
-  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
-    grants:
-      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.floor-integration-pass.v1, operation: WRITE}
-      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.floor-integration-pass.v1, operation: DESCRIBE}
-
 runtime:
   home_env: OMNI_HOME
   overlay: {overlay_id: node_integration_reading_publish_effect, file_env: ONEX_FLOOR_INTEGRATION_OVERLAY}
