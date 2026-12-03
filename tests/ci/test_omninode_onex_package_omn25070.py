@@ -53,6 +53,7 @@ PINNED_DISTRIBUTIONS = {
     "omnibase-infra",
     "omnibase-spi",
     "omnimarket",
+    "omninode-claude",
     "omninode-memory",
 }
 FIRST_PARTY_PREFIXES = ("omnibase-", "omninode-")
@@ -99,6 +100,7 @@ def test_launchers_target_the_cli_omnibase_core_declares() -> None:
 def test_every_dependency_is_pinned_exactly() -> None:
     dependencies = _project()["dependencies"]
     assert isinstance(dependencies, list)
+    assert "omninode-claude==0.28.0" in dependencies
     requirements = [Requirement(str(item)) for item in dependencies]
     assert {r.name for r in requirements} == PINNED_DISTRIBUTIONS
     for requirement in requirements:

@@ -1,6 +1,11 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""``onex settings set|get|list|bootstrap-file``: one declared command over the central settings store.
+"""``onex settings``: the account view, and ``set|get|list|bootstrap-file|seed`` over the central settings store.
+
+Run alone, ``onex settings`` is the customer's account view: the signed-in account, the environment and the dashboard
+address, from node_onex_sign_in_effect (OMN-25070). The five subcommands are operator-only; omnibase_core's command surface
+keeps them out of a customer's help and refuses them without the operator switch.
+
 
 A shim over ``node_overlay_setting_set_effect`` (the set), the table (get, list and the seed's agreement check) and
 ``render_bootstrap_file`` (the host's bootstrap file); it holds no store address, kind or setting of its own. The table is
@@ -46,6 +51,7 @@ from omnimarket.handlers.overlay_store.setting_paths import (
     value_digest,
 )
 from omnimarket.handlers.overlay_store.settings_seed import seed_defaults
+from omnimarket.nodes.node_onex_sign_in_effect.cli import settings_command
 from omnimarket.nodes.node_overlay_setting_set_effect.handlers.handler_overlay_setting_set import (
     load_settable_settings,
 )
@@ -127,11 +133,26 @@ bootstrap_option = click.option(
 )
 
 
-@click.group("settings")
+@click.group(
+    "settings",
+    invoke_without_command=True,
+    params=list(settings_command.params),
+    help=settings_command.help,
+)
 @click.pass_context
-def settings_group(ctx: click.Context) -> None:
-    """Set, read and list the settings the central store holds."""
+def settings_group(ctx: click.Context, /, **account_view: Any) -> None:
+    """Alone: the account view. With a subcommand: the operator's settings store."""
     ctx.ensure_object(dict)
+    if ctx.invoked_subcommand is None:
+        ctx.invoke(settings_command, **account_view)
+        return
+    for param in settings_command.params:
+        # They belong to the account view; a subcommand would quietly ignore them.
+        if param.name and account_view.get(param.name):
+            raise click.UsageError(
+                f"{param.opts[0]} cannot be used with "
+                f"`settings {ctx.invoked_subcommand}`"
+            )
 
 
 @settings_group.command("get")
