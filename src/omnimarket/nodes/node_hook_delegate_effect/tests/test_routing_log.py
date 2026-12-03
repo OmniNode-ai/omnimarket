@@ -1,0 +1,183 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""AC53 records each routing decision and reports how many came back to Claude."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from contextlib import closing
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner
+
+from omnimarket.nodes.node_onex_setup_effect.cli_delegation import delegation_group
+from omnimarket.projection import sqlite_database
+
+pytestmark = pytest.mark.unit
+
+_SESSION = "session-private-81837"
+_DECISIONS = (
+    (
+        "Write a haiku about café windows.",
+        "delegated",
+        "self_contained",
+        "write",
+        "answered",
+    ),
+    (
+        "Explain why snow reflects light.",
+        "delegated",
+        "self_contained",
+        "explain",
+        "returned_to_claude",
+    ),
+    (
+        "Read yesterday's notes from /tmp/notes.",
+        "claude",
+        "path",
+        "file_reference",
+        None,
+    ),
+    ("Do the same as last Tuesday.", "claude", "context", "prior_turn", None),
+)
+
+
+@pytest.fixture
+def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    path = tmp_path / "delegation.sqlite"
+    monkeypatch.setattr(sqlite_database, "_DEFAULT_EVIDENCE_DB_PATH", path)
+    return path
+
+
+def _record_four() -> None:
+    from omnimarket.nodes.node_hook_delegate_effect.routing_log import (
+        record_routing_decision,
+    )
+
+    for i, (prompt, route, reason, rule, outcome) in enumerate(_DECISIONS):
+        record_routing_decision(
+            session_id=_SESSION,
+            prompt=prompt,
+            route=route,
+            reason_code=reason,
+            rule=rule,
+            model="test-model" if outcome else None,
+            run_id=f"run-{i}" if outcome else None,
+            outcome=outcome,
+        )
+
+
+def test_one_private_row_per_decision(store: Path) -> None:
+    _record_four()
+    with closing(sqlite3.connect(store)) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT * FROM hook_routing_decisions ORDER BY rowid"
+        ).fetchall()
+    contents = store.read_bytes()
+    assert len(rows) == 4
+    assert _SESSION.encode() not in contents
+    for i, (row, (prompt, route, reason, rule, outcome)) in enumerate(
+        zip(rows, _DECISIONS, strict=True)
+    ):
+        assert (row["route"], row["reason_code"], row["rule"]) == (route, reason, rule)
+        assert datetime.fromisoformat(row["recorded_at"]).utcoffset() == timedelta(0)
+        assert row["session_sha256"] == hashlib.sha256(_SESSION.encode()).hexdigest()
+        digest = hashlib.sha256(prompt.encode()).hexdigest()
+        assert row["prompt_sha256"] == digest
+        assert row["prompt_length"] == len(prompt)
+        assert digest.encode() in contents
+        assert prompt.encode() not in contents
+        assert row["outcome"] == outcome
+        assert row["model"] == ("test-model" if outcome else None)
+        assert row["run_id"] == (f"run-{i}" if outcome else None)
+
+
+def test_log_counts_routes_reasons_outcomes_and_candidates(store: Path) -> None:
+    _record_four()
+    runner = CliRunner()
+    result = runner.invoke(delegation_group, ["log", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == {
+        "by_route": {"delegated": 2, "claude": 2},
+        "by_reason": {"self_contained": 2, "path": 1, "context": 1},
+        "by_outcome": {"answered": 1, "returned_to_claude": 1},
+        "misroute_candidates": 1,
+    }
+    plain = runner.invoke(delegation_group, ["log"])
+    assert plain.exit_code == 0, plain.output
+    for count in (
+        "delegated: 2",
+        "path: 1",
+        "returned_to_claude: 1",
+        "Misroute candidates: 1",
+    ):
+        assert count in plain.output
+
+
+def test_decline_is_counted_separately(store: Path) -> None:
+    from omnimarket.nodes.node_hook_delegate_effect.routing_log import (
+        record_routing_decision,
+    )
+
+    record_routing_decision(
+        session_id=_SESSION,
+        prompt="Explain amber glass.",
+        route="delegated",
+        reason_code="self_contained",
+        rule="explain",
+        model="test-model",
+        run_id="run-d",
+        outcome="declined",
+    )
+    result = CliRunner().invoke(delegation_group, ["log", "--json"])
+    assert result.exit_code == 0, result.output
+    counts = json.loads(result.output)
+    assert counts["by_outcome"] == {"declined": 1}
+    assert counts["misroute_candidates"] == 0
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["no-store", "pre-routing-store"])
+def test_empty_log_can_be_read_before_first_decision(store: Path, legacy: bool) -> None:
+    if legacy:
+        with closing(sqlite3.connect(store)) as conn:
+            conn.execute("CREATE TABLE delegation_events (id INTEGER PRIMARY KEY)")
+    before = store.read_bytes() if legacy else None
+    result = CliRunner().invoke(delegation_group, ["log", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == {
+        "by_route": {},
+        "by_reason": {},
+        "by_outcome": {},
+        "misroute_candidates": 0,
+    }
+    assert (store.read_bytes() if store.exists() else None) == before
+
+
+def test_older_read_only_store_still_serves_existing_projection_rows(
+    store: Path,
+) -> None:
+    adapter = sqlite_database.SqliteDatabaseAdapter(store)
+    adapter.upsert(
+        "delegation_events", "correlation_id", {"correlation_id": "previous-run"}
+    )
+    with closing(sqlite3.connect(store)) as conn:
+        conn.execute("DROP TABLE hook_routing_decisions")
+        conn.execute(
+            "DELETE FROM omnimarket_sqlite_store_steps WHERE step = ?",
+            ("omn23413_hook_routing_decisions",),
+        )
+        conn.commit()
+    store.chmod(0o444)
+    try:
+        assert [r["correlation_id"] for r in adapter.query("delegation_events")] == [
+            "previous-run"
+        ]
+    finally:
+        store.chmod(0o600)
+    _record_four()
+    assert len(adapter.query("hook_routing_decisions")) == 4
