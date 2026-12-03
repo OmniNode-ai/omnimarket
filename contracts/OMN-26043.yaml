@@ -443,6 +443,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_receipt_hops_chain_order.py tests/nodes/node_delegation_check_probe_effect/test_golden_answers_graders.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26043-probe-unit-declares-resolver
+  description: The delegation-check-probe unit of the host installer declares the dev lane's secret resolver config (ONEX_SECRET_RESOLVER_CONFIG_PATH, a file in the repository mapping llm.openrouter.api_key to the lab key store folder and key) and the host's machine identity file as its environment file, so the fall-through leg reads the OpenRouter key through the reference the dev OpenRouter tier reads. The focused tests fail on the base contract (no resolver variable, no environment file) and pass after the change. This binds AC5 -- the probe's C13 fall-through reading depends on the reference resolving on the lab host.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_delegation_check_probe_secret_resolver.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn26043-c29-only-chosen-provider
   description: The C29 own-key check asserts that only the customer's chosen provider was called, from the provider of the receipt and each entry of its attempt list. A receipt whose attempts name a second provider reads FAIL on only_chosen_provider_called; a receipt naming one provider passes. The new tests fail on the base commit, where C29 never read the attempt list, and pass after the change.
   source: manual
