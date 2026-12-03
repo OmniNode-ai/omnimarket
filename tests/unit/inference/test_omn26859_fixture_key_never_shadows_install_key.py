@@ -101,3 +101,23 @@ def test_a_host_holding_only_a_tenant_row_still_resolves_it(tmp_path: Path) -> N
         credentials.resolve_local_byok_credential_ref("openrouter", db_path=db)
         == FIXTURE_REF
     )
+
+
+def test_resolving_changes_no_stored_key(tmp_path: Path) -> None:
+    """AC4: the readers only read; every stored row is the same before and after."""
+    db, _ = _seed(tmp_path)
+
+    def rows() -> list[tuple[object, ...]]:
+        conn = sqlite3.connect(db)
+        try:
+            return conn.execute(
+                f"SELECT * FROM {credentials.LOCAL_CREDENTIAL_TABLE} ORDER BY secret_ref"
+            ).fetchall()
+        finally:
+            conn.close()
+
+    before = rows()
+    credentials.resolve_local_byok_credential_ref("openrouter", db_path=db)
+    credentials.resolve_local_byok_credential_models("openrouter", db_path=db)
+    credentials.resolve_local_byok_credential_plan("openrouter", db_path=db)
+    assert rows() == before

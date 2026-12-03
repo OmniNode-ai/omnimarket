@@ -12,8 +12,14 @@ requirements:
   - id: req-omn26859-fixture-key-never-shadows-install-key
     statement: A model-less key minted for another tenant and registered after the install's own key is not the key the local readers resolve; the newest of the install's own keys still wins.
     acceptance:
+      - id: AC1
+        statement: "AC1: the five-whys chain from the 12:07:02Z failure to its first cause is written in a comment, each why with a reading from the dev runtime log or the settings store -- falsifier: a comment on this ticket with fewer than five readings, or a why with no log line or row cited"
+      - id: AC2
+        statement: "AC2: one signed-in test customer's own-key delegation on dev reaches final status and the terminal names the answering model, not byok-model-unresolved -- falsifier: the delegation terminal event for the test request shows model=byok-model-unresolved or reason=provider_error"
       - id: AC3
         statement: "AC3: a regression test built from the recorded 12:07:02Z request data fails on the broken code and passes on the fix -- falsifier: uv run pytest on the named test file in the repository that owns the routing code"
+      - id: AC4
+        statement: "AC4: the existing test customers' stored keys are unchanged -- falsifier: the key list readback for each existing test customer differs before and after the proof"
 evidence_requirements:
   - kind: tests
     description: The shadowing regression tests, which fail on the base source (the newer cli-run-a row is resolved ahead of the install key) and pass with the change.
@@ -30,6 +36,30 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/inference/test_omn26859_fixture_key_never_shadows_install_key.py -q --no-cov
+        cwd: .
+  - id: dod-omn26859-ac4-resolvers-read-only
+    description: "The local credential readers change no stored key: the rows of the credential table are identical before and after a resolve."
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/inference/test_omn26859_fixture_key_never_shadows_install_key.py -k no_stored_key -q --no-cov
+        cwd: .
+  - id: dod-omn26859-ac1-five-whys-comment-pending
+    description: "AC1 is not met by this change: the five-whys comment is not posted on the ticket. This check fails until it is."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: command
+        check_value: sh -c 'echo AC1 unproven, no five-whys comment posted >&2; exit 1'
+        cwd: .
+  - id: dod-omn26859-ac2-own-key-delegation-pending
+    description: "AC2 is not met by this change: no own-key delegation on dev was run. This check fails until the terminal event is read."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: command
+        check_value: sh -c 'echo AC2 unproven, no own-key delegation on dev run >&2; exit 1'
         cwd: .
   - id: dod-omn26859-integration-proof
     description: "Run the shadowing regression tests and the local BYOK model-list tests on a lab host at the pushed head; the local Done gate runs this unbound check."
