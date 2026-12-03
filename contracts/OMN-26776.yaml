@@ -1,0 +1,46 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-26776"
+title: "A delegated answer reaches the user as normal Claude Code output, not as a yellow UserPromptSubmit operation blocked by hook warning"
+summary: "The prompt handler of node_hook_delegate_effect printed decision block with the delegated answer as the reason, and Claude Code draws every blocked prompt as a yellow warning. It now prints non-blocking additionalContext that orders Claude to reply with exactly the answer, footer (model and run id) included. A prompt starting with @claude is still passed through with no output."
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn26776-no-block-warning"
+    statement: |-
+      A delegated prompt answer is non-blocking hook output that names the model and run.
+    acceptance:
+      - id: "AC1"
+        statement: |-
+          AC1: a delegated prompt's hook output is not a block and carries the answer through additionalContext -- falsifier: tests/test_prompt_delegate.py::test_any_prompt_is_delegated_and_its_answer_reaches_the_user fails at the merge base
+      - id: "AC2"
+        statement: |-
+          AC2: the answer still names the model that answered and the run id -- falsifier: the same test
+      - id: "AC3"
+        statement: |-
+          AC3: a prompt starting with @claude still goes straight to Claude with no delegation and no output -- falsifier: the skip-prefix test of the same file fails
+evidence_requirements:
+  - kind: "tests"
+    description: "The prompt-delegate tests pass at the pushed head."
+    command: "uv run pytest src/omnimarket/nodes/node_hook_delegate_effect/tests/test_prompt_delegate.py -q -n 0 --no-cov"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn26776-prompt-answer-not-blocked"
+    description: "Fails at the merge base, where a delegated prompt prints decision block, and passes with the answer, model and run id in additionalContext; the @claude prompt prints nothing."
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest src/omnimarket/nodes/node_hook_delegate_effect/tests/test_prompt_delegate.py -q -n 0 --no-cov"
+        cwd: "."
+  - id: "dod-omn26776-integration-proof"
+    description: "The prompt-delegate tests run on a lab host at the pushed head; hosted CI cannot reach the lab runner, so only the local Done gate runs this unbound item."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-26776 --kind test -- uv run pytest src/omnimarket/nodes/node_hook_delegate_effect/tests/test_prompt_delegate.py -q -n 0 --no-cov"
+        cwd: "."
