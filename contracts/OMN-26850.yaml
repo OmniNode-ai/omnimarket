@@ -19,14 +19,16 @@ dod_evidence:
     description: "AC1: a rows read with since 2000 hours back is not refused by the window cap, and a window_hours above the cap still is"
     source: "generated"
     checks:
-      - check_type: "command"
-        check_value: "uv run pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_cli_since_until.py -q"
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_cli_since_until.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
   - id: "dod-26850-ac2-cli-flags-present"
     description: "AC2: the reader CLI declares --since and --until"
     source: "generated"
     checks:
       - check_type: "command"
         check_value: "grep -c -e '\"--since\"' -e '\"--until\"' src/omnimarket/nodes/node_work_ledger_reader_effect/runtime_work_ledger_reader.py"
+        cwd: "."
   - id: "dod-26850-integration-proof"
     description: "Run the reader CLI tests on a lab host at the pushed revision."
     source: "manual"
