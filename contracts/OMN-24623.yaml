@@ -72,3 +72,10 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24623 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_github_repo_write_effect/test_handler_org_secret.py tests/unit/handlers/scm/test_scm_write_seam_shapes.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn24623-work-contract-lock-pins
+  description: The pynacl entry changes uv.lock, so every work contract that pins uv.lock carries the new digest; the work contract checks load all of them and verify the pins. It binds no acceptance criterion.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/test_work_contract_checks.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
