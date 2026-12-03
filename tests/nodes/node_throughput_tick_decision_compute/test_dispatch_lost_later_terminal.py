@@ -86,6 +86,7 @@ def test_dispatch_lost_later_terminal_pinwire_spi_1745() -> None:
         "lane-error",
         "lane-timeout",
         "landing-failed",
+        "no-result",
     ],
 )
 def test_dispatch_lost_later_terminal_statuses(status: str) -> None:

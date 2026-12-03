@@ -161,6 +161,7 @@ RAN = (
     "lane-error",
     "lane-timeout",
     "landing-failed",
+    "no-result",
 )
 DISPATCH_FIX = (
     "the lane never ran: report it as {status}, never as running; re-dispatch its brief ({brief}) through "

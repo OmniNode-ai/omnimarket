@@ -45,6 +45,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_throughput_tick_decision_compute/test_dispatch_lost_later_terminal.py -q --no-cov -n 0 -p no:randomly -k dispatch_lost_later_terminal_same_brief
     cwd: .
+- id: dod-omn22408-ac1-no-result
+  description: A later no-result receipt clears the no-host finding when the ticket matches and the lane and brief differ.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_throughput_tick_decision_compute/test_dispatch_lost_later_terminal.py -q --no-cov -n 0 -p no:randomly -k no-result
+    cwd: .
 - id: dod-omn22408-ac2-still-missing
   description: A no-host receipt with no later run of its lineage, a later receipt that never ran, and an earlier terminal receipt all still print the MISSING line; one case runs a cleared lineage and a lost lineage in the same tick, so the selection fails on origin/dev where the cleared lineage still prints.
   source: manual
