@@ -129,6 +129,8 @@ class HandlerSubprocessCommand:
     def __init__(self, environment: Mapping[str, str] | None = None) -> None:
         source = os.environ if environment is None else environment  # ONEX_FLAG_EXEMPT
         self._path = source.get("PATH", "")
+        # The ladder the child loads is read from these roots; with none, its local tier has no rungs (OMN-23172).
+        self._overlay_roots = source.get("ONEX_SKILL_OVERLAY_ROOTS", "")
 
     def run(
         self,
@@ -151,6 +153,11 @@ class HandlerSubprocessCommand:
                     "PATH": self._path,
                     # Receipts of the scenario's own delegations stay in its fresh home.
                     "ONEX_STATE_DIR": str(home / ".onex_state"),
+                    **(
+                        {"ONEX_SKILL_OVERLAY_ROOTS": self._overlay_roots}
+                        if self._overlay_roots
+                        else {}
+                    ),
                 },
             )
         except FileNotFoundError as exc:
