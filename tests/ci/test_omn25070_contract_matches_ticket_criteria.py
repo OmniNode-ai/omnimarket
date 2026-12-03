@@ -75,9 +75,21 @@ def _contract() -> dict[str, object]:
 
 
 def _items(contract: dict[str, object]) -> list[dict[str, object]]:
+    """The items as the verifier reads them: provenance records rejoin their item.
+
+    The repo bans an ``ac_bindings`` key on a contract item, so the records live
+    under ``context.ac_binding_provenance`` and are put back here for the pin reader.
+    """
     items = contract["dod_evidence"]
     assert isinstance(items, list)
-    return items
+    context = contract.get("context")
+    provenance = context.get("ac_binding_provenance", {}) if context else {}
+    return [
+        {**item, "ac_bindings": provenance[item["id"]]}
+        if item["id"] in provenance
+        else item
+        for item in items
+    ]
 
 
 def _drift(contract: dict[str, object]) -> list[str]:
@@ -124,7 +136,7 @@ def test_seeded_control_an_edited_criterion_is_read_as_drift() -> None:
 
 def test_seeded_control_dropping_a_retirement_is_read_as_drift() -> None:
     contract = _contract()
-    for item in _items(contract):
+    for item in contract["dod_evidence"]:
         if item["id"] == NEW_ITEM:
             item["supersedes_ac_binding"] = item["supersedes_ac_binding"][1:]
     assert any("deleted" in line for line in _drift(contract))
