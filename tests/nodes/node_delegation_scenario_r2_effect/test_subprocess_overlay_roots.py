@@ -41,3 +41,28 @@ def test_the_child_inherits_the_overlay_roots(tmp_path: Path) -> None:
 def test_failing_control_no_roots_declared_adds_no_variable(tmp_path: Path) -> None:
     lines = _child_environment(tmp_path, {"PATH": "/usr/bin"})
     assert not any(line.startswith(f"{ROOTS_VARIABLE}=") for line in lines)
+
+
+def _path_entries(tmp_path: Path, source: dict[str, str]) -> list[str]:
+    lines = _child_environment(tmp_path, source)
+    return (
+        next(line for line in lines if line.startswith("PATH="))
+        .removeprefix("PATH=")
+        .split(":")
+    )
+
+
+def test_the_child_path_drops_the_project_environment_bin(tmp_path: Path) -> None:
+    """``uv run`` puts the project's own bin first; its ``onex`` has no ``models`` command (OMN-23172)."""
+    venv = "/srv/project/.venv"
+    entries = _path_entries(
+        tmp_path,
+        {"PATH": f"{venv}/bin:/srv/infra/scripts:/usr/bin", "VIRTUAL_ENV": venv},
+    )
+    assert f"{venv}/bin" not in entries
+    assert entries[0] == "/srv/infra/scripts"
+
+
+def test_failing_control_without_a_virtual_env_the_path_is_kept(tmp_path: Path) -> None:
+    entries = _path_entries(tmp_path, {"PATH": "/srv/a/bin:/usr/bin"})
+    assert entries == ["/srv/a/bin", "/usr/bin"]

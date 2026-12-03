@@ -128,7 +128,14 @@ class HandlerSubprocessCommand:
 
     def __init__(self, environment: Mapping[str, str] | None = None) -> None:
         source = os.environ if environment is None else environment  # ONEX_FLAG_EXEMPT
-        self._path = source.get("PATH", "")
+        # ``uv run`` puts the project environment's bin first; the ``onex`` there lacks the ``models`` command the
+        # scenario drives, so the child resolves the registry launcher instead (OMN-23172).
+        project_bin = source.get("VIRTUAL_ENV", "").rstrip("/") + "/bin"
+        self._path = ":".join(
+            entry
+            for entry in source.get("PATH", "").split(":")
+            if not (source.get("VIRTUAL_ENV") and entry.rstrip("/") == project_bin)
+        )
         # The ladder the child loads is read from these roots; with none, its local tier has no rungs (OMN-23172).
         self._overlay_roots = source.get("ONEX_SKILL_OVERLAY_ROOTS", "")
 
