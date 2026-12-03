@@ -39,6 +39,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit impor
     EnumLabWorkUnitStatus,
     ModelLabWorkUnitReceipt,
     ModelLabWorkUnitRequest,
+    split_env_prefix,
 )
 
 _EXTRA_PATH = ("~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin")
@@ -64,7 +65,9 @@ def _env() -> dict[str, str]:
     ):
         env.pop(name, None)
     extra = [str(Path(p).expanduser()) for p in _EXTRA_PATH]
-    env["PATH"] = os.pathsep.join([*extra, env.get("PATH", "")])
+    # Fallbacks go after the caller's PATH: they help a non-login shell find
+    # user-level tools and must never shadow a tool the caller placed first.
+    env["PATH"] = os.pathsep.join([env.get("PATH", ""), *extra])
     env["GIT_TERMINAL_PROMPT"] = "0"
     return env
 
@@ -108,13 +111,41 @@ class LocalShellLabWorkExecutor:
             env=env,
         )
 
+    def _ensure_origin(self, bare: Path, url: str, env: dict[str, str]) -> str:
+        """Give the bare cache the repository's ``origin`` when it has none (OMN-19998).
+
+        ``git init --bare`` plus a fetch by URL leaves no remote, and a worktree
+        shares its cache's config, so every lane tree had no ``origin`` and its
+        push died with "'origin' does not appear to be a git repository". An
+        origin already set is left alone, so an existing cache is repaired and a
+        good one is not rewritten; the ssh lab-run path applies the same rule.
+        Returns the failure detail, empty on success.
+        """
+        has = self._git("-C", str(bare), "remote", "get-url", "origin", env=env)
+        if has.returncode == 0:
+            return ""
+        added = self._git("-C", str(bare), "remote", "add", "origin", url, env=env)
+        if added.returncode != 0:
+            return f"git remote add origin failed: {added.stderr.strip()[:500]}"
+        return ""
+
     def _staged_diff(
-        self, tree: Path, commit_sha: str, cap: int, env: dict[str, str]
+        self,
+        tree: Path,
+        commit_sha: str,
+        cap: int,
+        env: dict[str, str],
+        seeded: tuple[str, ...] = (),
     ) -> tuple[str, bool]:
-        """The worktree's edits against ``commit_sha``, cut to ``cap`` bytes."""
+        """The worktree's edits against ``commit_sha``, cut to ``cap`` bytes.
+
+        ``seeded`` paths were put there by the runner, not the model: they stay out.
+        """
         if not tree.is_dir():
             return "", False
         self._git("-C", str(tree), "add", "-A", env=env)
+        if seeded:
+            self._git("-C", str(tree), "reset", "-q", "--", *seeded, env=env)
         diff = subprocess.run(
             ["git", "-C", str(tree), "diff", "--cached", "--no-color", commit_sha],
             capture_output=True,
@@ -159,6 +190,7 @@ class LocalShellLabWorkExecutor:
             checks=draft.checks,
             formatter=draft.formatter,
             max_turns=draft.max_turns,
+            wall_budget_seconds=draft.wall_budget_seconds,
             caller_lane=draft.caller_lane,
             ticket=draft.ticket,
             traffic_class=(
@@ -208,7 +240,11 @@ class LocalShellLabWorkExecutor:
                 # Taken now, while the worktree exists: the finally below only
                 # removes it, and a killed loop's edits are still in it.
                 diff, truncated = self._staged_diff(
-                    tree, request.commit_sha, request.code_draft.max_diff_bytes, env
+                    tree,
+                    request.commit_sha,
+                    request.code_draft.max_diff_bytes,
+                    env,
+                    tuple(seed.path for seed in request.code_draft.seed_files),
                 )
                 loop_result = self._loop_result(state_dir, request.work_unit_id)
             return ModelLabWorkUnitReceipt(
@@ -238,6 +274,11 @@ class LocalShellLabWorkExecutor:
                         EnumLabWorkUnitStatus.INFRA_ERROR,
                         detail=f"git init --bare failed: {made.stderr.strip()}",
                     )
+            origin_failure = self._ensure_origin(
+                bare, f"{self._url_base}/{request.repo}.git", env
+            )
+            if origin_failure:
+                return receipt(EnumLabWorkUnitStatus.INFRA_ERROR, detail=origin_failure)
             has = self._git(
                 "-C",
                 str(bare),
@@ -285,19 +326,34 @@ class LocalShellLabWorkExecutor:
                     EnumLabWorkUnitStatus.INFRA_ERROR,
                     detail=f"worktree add failed: {added.stderr.strip()[:500]}",
                 )
-            exe = shutil.which(request.argv[0], path=env["PATH"])
+            unit_env, command = split_env_prefix(request.argv)
+            if not command:
+                return receipt(
+                    EnumLabWorkUnitStatus.INFRA_ERROR,
+                    detail="env names no command to run after its assignments",
+                )
+            exe = shutil.which(command[0], path=env["PATH"])
             if exe is None:
                 return receipt(
                     EnumLabWorkUnitStatus.INFRA_ERROR,
-                    detail=f"{request.argv[0]!r} is not on this host's PATH",
+                    detail=f"{command[0]!r} is not on this host's PATH",
                 )
+            env.update(unit_env)
             env.update(
                 LAB_WORK_UNIT_ID=request.work_unit_id,
                 LAB_WORK_SHA=request.commit_sha,
                 LAB_WORK_REPO=request.repo,
                 LAB_WORK_LANE=request.lane,
             )
-            argv = self._draft_argv(request, tree, state_dir)
+            if request.code_draft is not None:
+                for seed in request.code_draft.seed_files:
+                    target = tree / seed.path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(seed.content, encoding="utf-8")
+            argv = [
+                *command,
+                *self._draft_argv(request, tree, state_dir)[len(request.argv) :],
+            ]
             started = time.monotonic()
             with log.open("wb") as out:
                 process = subprocess.Popen(
