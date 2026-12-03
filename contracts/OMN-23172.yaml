@@ -17,6 +17,8 @@ requirements:
     statement: 'AC3: the overlay drift read judges each overlay''s current store document through the document_model its setting declares; a known good responders document reads WORKING and one naming a tier the model refuses reads NOT_WORKING, named by field and never by value -- falsifier: `uv run pytest tests/nodes/node_overlay_drift_effect/test_overlay_drift_store_documents.py -q`'
   - id: AC5
     statement: 'AC5: the chain-routed checks act through a keyless chain tenant the gateway row names (chain_tenant_slug and chain_secret_name), so the gateway walks the responder chain for them; a known good run served by local passes, the same checks run as the keyed tenant fail serving_tier_is_chain_pick, and the row names the pair whole or not at all -- falsifier: `uv run pytest tests/nodes/node_delegation_check_probe_effect/test_chain_tenant_keyless.py -q`'
+  - id: AC6
+    statement: 'AC6: the R2 hourly unit carries ONEX_SKILL_OVERLAY_ROOTS, so its routing ladder loads with local rungs and placing local-omnipc2-chat does not refuse; a unit rendered with the roots carries the line, and a ladder loaded with no roots has an empty local tier (the recorded refusal) -- falsifier: `uv run pytest tests/nodes/node_delegation_scenario_r2_effect/test_unit_overlay_roots.py -q`'
 evidence_requirements:
 - kind: tests
   description: The pool chain tests and scenario R2's golden and error chain tests pass at the pushed head. At origin/dev the pool chain tests fail (the pool seam does not exist).
@@ -69,4 +71,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect/test_chain_tenant_keyless.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn23172-r2-unit-overlay-roots
+  description: The R2 unit carries the overlay roots; the unit rendered with the roots carries the line and the ladder with no roots has an empty local tier.
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_scenario_r2_effect/test_unit_overlay_roots.py -q --no-cov -n 0 -p no:randomly
     cwd: .
