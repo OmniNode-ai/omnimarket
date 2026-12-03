@@ -156,3 +156,28 @@ def test_empty_log_can_be_read_before_first_decision(store: Path, legacy: bool) 
         "misroute_candidates": 0,
     }
     assert (store.read_bytes() if store.exists() else None) == before
+
+
+def test_older_read_only_store_still_serves_existing_projection_rows(
+    store: Path,
+) -> None:
+    adapter = sqlite_database.SqliteDatabaseAdapter(store)
+    adapter.upsert(
+        "delegation_events", "correlation_id", {"correlation_id": "previous-run"}
+    )
+    with closing(sqlite3.connect(store)) as conn:
+        conn.execute("DROP TABLE hook_routing_decisions")
+        conn.execute(
+            "DELETE FROM omnimarket_sqlite_store_steps WHERE step = ?",
+            ("omn23413_hook_routing_decisions",),
+        )
+        conn.commit()
+    store.chmod(0o444)
+    try:
+        assert [r["correlation_id"] for r in adapter.query("delegation_events")] == [
+            "previous-run"
+        ]
+    finally:
+        store.chmod(0o600)
+    _record_four()
+    assert len(adapter.query("hook_routing_decisions")) == 4
