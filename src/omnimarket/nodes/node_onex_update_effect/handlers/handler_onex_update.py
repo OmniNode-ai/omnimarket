@@ -89,6 +89,7 @@ class HandlerOnexUpdate:
             old, new = Version(installed), Version(target)
         except InvalidVersion as error:
             raise ModelOnexError(f"{target!r} is not a release version.") from error
+        target = str(new)  # v1.0.1 and 1.0.1 are one release, installed as one
         if new == old:
             status = EnumOnexUpdateStatus.CURRENT
         elif new < old:

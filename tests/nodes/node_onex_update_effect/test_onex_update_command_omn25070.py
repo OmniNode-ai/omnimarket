@@ -455,3 +455,11 @@ def test_the_update_installs_where_this_onex_is(
     result = machine.run()
     assert result.exit_code == 0, result.output
     assert machine.log("uv.dirs") == [str(machine.env.parent), str(launchers)]
+
+
+def test_a_version_typed_another_way_is_still_the_version(machine: Machine) -> None:
+    result = machine.run("--to", f"v{NEW}")
+    assert result.exit_code == 0, result.output
+    assert f"onex is now {NEW}" in result.output
+    assert machine.installed() == NEW
+    assert machine.log("uv.log")[-1].endswith(f"omninode-onex=={NEW}")
