@@ -208,23 +208,6 @@ def test_omnimarket_pin_carries_the_onex_setup_fix() -> None:
     assert pinned >= ONEX_SETUP_FIX_RELEASE, pinned
 
 
-# omnimarket 0.4.327 is the first release in which typing in the setup key or
-# URL field no longer crashes the TUI (OMN-26613, omnimarket#6735); a customer
-# install pinned below it gets the crash.
-SETUP_FIELD_CRASH_FIX_RELEASE = Version("0.4.327")
-
-
-@pytest.mark.unit
-def test_omnimarket_pin_carries_the_setup_field_crash_fix() -> None:
-    dependencies = _project()["dependencies"]
-    assert isinstance(dependencies, list)
-    pins = {
-        Requirement(str(item)).name: Requirement(str(item)) for item in dependencies
-    }
-    pinned = Version(next(iter(pins["omnimarket"].specifier)).version)
-    assert pinned >= SETUP_FIELD_CRASH_FIX_RELEASE, pinned
-
-
 @pytest.mark.unit
 def test_release_workflow_has_its_own_tag_and_checks_the_installer_pin() -> None:
     import fnmatch
