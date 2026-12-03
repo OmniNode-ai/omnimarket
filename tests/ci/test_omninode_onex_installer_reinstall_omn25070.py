@@ -470,3 +470,53 @@ def test_the_header_card_reads_like_the_tui_start_screen(
         assert line in screen
     row = design["wordmark"]["rows"][0]
     assert f"\x1b[{code}m{row}\x1b[0m" in screen
+
+
+def _receipt(machine: Machine, *added: str) -> None:
+    """uv's record of the install, with what the person added to the tool."""
+    env = Path(machine.env["FAKE_TOOLS"]) / "omninode-onex"
+    items = ['{ name = "omninode-onex", specifier = "==0.0.0" }', *added]
+    (env / "uv-receipt.toml").write_text(
+        f"[tool]\nrequirements = [{', '.join(items)}]\n"
+    )
+
+
+@pytest.mark.parametrize("installed", [None, "0.0.0"])
+def test_a_reinstall_keeps_the_packages_the_person_added(
+    tmp_path: Path, installed: str | None
+) -> None:
+    machine = Machine(tmp_path)
+    machine.preinstall(installed or machine.version)
+    _receipt(
+        machine,
+        '{ name = "extra-plugin", specifier = "==1.0.0" }',
+        '{ name = "other", extras = ["a", "b"] }',
+    )
+    result = machine.run()
+    assert result.returncode == 0, result.stderr
+    (install,) = machine.log("installs")
+    assert "--with extra-plugin==1.0.0 --with other[a,b] " in install
+
+
+def test_an_added_package_that_cannot_be_carried_stops_the_reinstall(
+    tmp_path: Path,
+) -> None:
+    machine = Machine(tmp_path)
+    machine.preinstall("0.0.0")
+    _receipt(machine, '{ name = "mine", directory = "/srv/mine" }')
+    result = machine.run()
+    assert result.returncode == 1, result.stderr
+    assert "mine" in result.stderr
+    assert "Nothing was changed" in result.stderr
+    assert machine.log("installs") == []
+
+
+def test_a_broken_install_can_still_be_repaired(tmp_path: Path) -> None:
+    """The tool's python cannot read the receipt, so the re-install must still run."""
+    machine = Machine(tmp_path)
+    machine.preinstall(machine.version)
+    _receipt(machine, '{ name = "extra-plugin" }')
+    (Path(machine.env["FAKE_TOOLS"]) / "omninode-onex" / "bin" / "python").unlink()
+    result = machine.run()
+    assert len(machine.log("installs")) == 1, result.stderr
+    assert "add them again" in result.stderr
