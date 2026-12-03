@@ -24,9 +24,13 @@ from omnimarket.nodes.node_apr_packaging_effect.handlers.handler_check_wheels im
 )
 from omnimarket.nodes.node_apr_packaging_effect.handlers.handler_check_wheels import (
     REQUIRED_FORM_FILES,
+    REQUIRED_MCP_FILES,
+    REQUIRED_SKILL_FILES,
+    SELECTED_SHARED_FILES,
     EntryPointConfig,
     release_requirements,
     require_market_pin,
+    selected_source_path,
     verify_wheels,
 )
 from omnimarket.nodes.node_apr_packaging_effect.models.model_apr_packaging import (
@@ -68,11 +72,17 @@ def check_release(
     if console.get("console_scripts", "onex") != "omnibase_core.cli.cli_commands:cli":
         raise ValueError("Upstream onex launcher changed")
     names = set(market.namelist())
-    required = set(REQUIRED_FORM_FILES)
+    required = set(
+        REQUIRED_FORM_FILES
+        | REQUIRED_SKILL_FILES
+        | REQUIRED_MCP_FILES
+        | SELECTED_SHARED_FILES
+    )
+    problems = []
     for node in NODES:
         for filename in ("contract.yaml", "metadata.yaml"):
             required.add(f"omnimarket/nodes/{node}/{filename}")
-    problems = sorted(required - names)
+    problems.extend(sorted(required - names))
     for group, keys in (("onex.nodes", NODES), ("onex.cli", COMMANDS)):
         for key in sorted(keys):
             value = entries.get(group, key, fallback="")
@@ -98,9 +108,7 @@ def stage(market: ZipFile, customer: ZipFile, dest: Path, release_config: Path) 
     meta, entries, dist_info, deps = check_release(market, customer, release_config)
     for path in market.namelist():
         parts = PurePosixPath(path).parts
-        if not parts or parts[0] != "omnimarket" or path.endswith("/"):
-            continue
-        if len(parts) >= 4 and parts[1] == "nodes" and parts[2] not in NODES:
+        if not parts or not selected_source_path(path):
             continue
         if ".." in parts or "\\" in path:
             raise ValueError("Invalid wheel member path")

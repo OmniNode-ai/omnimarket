@@ -8,11 +8,11 @@ filters to nodes with node_role=orchestrator, and generates:
   - adapters/codex/skills/{slug}/SKILL.md
 
 Usage:
-    python scripts/generate_adapters.py
-    python scripts/generate_adapters.py --dry-run
-    python scripts/generate_adapters.py --node node_ticket_pipeline
-    python scripts/generate_adapters.py --output-dir /path/to/output
-    python scripts/generate_adapters.py --canonical-codex-skills --check
+    python -m omnimarket.handlers.skill_adapter_generator
+    python -m omnimarket.handlers.skill_adapter_generator --dry-run
+    python -m omnimarket.handlers.skill_adapter_generator --node node_ticket_pipeline
+    python -m omnimarket.handlers.skill_adapter_generator --output-dir /path/to/output
+    python -m omnimarket.handlers.skill_adapter_generator --canonical-codex-skills --check
 """
 
 from __future__ import annotations
@@ -29,14 +29,19 @@ from omnimarket.adapters.codex.topics import (
     TOPIC_CODEX_PATTERN_B_DISPATCH_COMMAND,
     TOPIC_CODEX_PATTERN_B_DISPATCH_COMPLETED,
 )
+from omnimarket.nodes.node_agent_performance_review_form_effect import skill_generation
 
-NODES_DIR = Path(__file__).resolve().parent.parent / "src" / "omnimarket" / "nodes"
-ADAPTERS_DIR = (
-    Path(__file__).resolve().parent.parent / "src" / "omnimarket" / "adapters"
-)
+APR_NODES = skill_generation.APR_NODES
+APR_SKILL = skill_generation.APR_SKILL
+render_shared_mcp_skill = skill_generation.render_shared_mcp_skill
+_upsert_runtime_truth_block = skill_generation.upsert_runtime_truth_block
 
-RUNTIME_TRUTH_BEGIN = "<!-- BEGIN GENERATED CODEX RUNTIME TRUTH: do not edit -->"
-RUNTIME_TRUTH_END = "<!-- END GENERATED CODEX RUNTIME TRUTH -->"
+MARKET_PACKAGE = Path(__file__).resolve().parents[1]
+NODES_DIR = MARKET_PACKAGE / "nodes"
+ADAPTERS_DIR = MARKET_PACKAGE / "adapters"
+
+RUNTIME_TRUTH_BEGIN = skill_generation.RUNTIME_TRUTH_BEGIN
+RUNTIME_TRUTH_END = skill_generation.RUNTIME_TRUTH_END
 NATIVE_PR_LIFECYCLE_COMMAND = "pr_lifecycle_orchestrator"
 CONTRACTS_MANIFEST_ROOT = Path("src/omnimarket/nodes")
 
@@ -273,28 +278,6 @@ def _validate_codex_skill_specs(
     return resolved
 
 
-def _upsert_runtime_truth_block(content: str, block: str) -> str:
-    """Replace only generator-owned truth, preserving hand-authored skill prose."""
-    if RUNTIME_TRUTH_BEGIN in content or RUNTIME_TRUTH_END in content:
-        if (
-            content.count(RUNTIME_TRUTH_BEGIN) != 1
-            or content.count(RUNTIME_TRUTH_END) != 1
-        ):
-            raise ValueError(
-                "skill has malformed generator-owned runtime-truth markers"
-            )
-        start = content.index(RUNTIME_TRUTH_BEGIN)
-        end = content.index(RUNTIME_TRUTH_END, start) + len(RUNTIME_TRUTH_END)
-        # Keep the existing separator after the end marker.  Adding a new
-        # newline here would make every idempotent run grow the file by one
-        # blank line, especially for complete files rendered by this module.
-        return content[:start] + block.rstrip("\n") + content[end:]
-    insertion = content.find("## Arguments")
-    if insertion < 0:
-        raise ValueError("skill has no ## Arguments insertion point")
-    return content[:insertion] + block + "\n" + content[insertion:]
-
-
 def _render_canonical_codex_skill(
     spec: CodexSkillSpec, contract: dict[str, Any]
 ) -> str:
@@ -323,10 +306,15 @@ def generate_canonical_codex_skills(
     dry_run: bool = False,
     check: bool = False,
     preserve_existing: bool = True,
+    shared_mcp_skills: dict[str, str] | None = None,
 ) -> tuple[Path, ...]:
     """Generate/check exactly the manifest's canonical ``<slug>/SKILL.md`` paths."""
     resolved = _validate_codex_skill_specs(specs, contracts_root)
     expected_paths = {output_dir / spec.slug / "SKILL.md" for spec, _, _ in resolved}
+    shared_outputs = skill_generation.shared_skill_outputs(
+        output_dir, shared_mcp_skills
+    )
+    expected_paths.update(shared_outputs)
     existing_paths = set(output_dir.rglob("SKILL.md")) if output_dir.exists() else set()
     extras = existing_paths - expected_paths
     if extras:
@@ -357,6 +345,11 @@ def generate_canonical_codex_skills(
             if not dry_run and not check:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(desired)
+    drift.extend(
+        skill_generation.reconcile_shared_skills(
+            shared_outputs, dry_run=dry_run, check=check
+        )
+    )
     if check and drift:
         raise RuntimeError(
             "Codex skill runtime-truth drift detected: "
@@ -954,35 +947,22 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.canonical_codex_skills:
-        output_dir = (
-            Path(args.output_dir) / "codex" / "skills"
-            if args.output_dir == str(ADAPTERS_DIR)
-            else Path(args.output_dir)
+        return skill_generation.run_apr_canonical_cli(
+            args,
+            adapters_dir=ADAPTERS_DIR,
+            nodes_dir=NODES_DIR,
+            generate=generate_canonical_codex_skills,
+            logger_name=__name__,
         )
-        try:
-            paths = generate_canonical_codex_skills(
-                output_dir,
-                dry_run=args.dry_run,
-                check=args.check,
-            )
-        except (FileNotFoundError, RuntimeError, ValueError) as exc:
-            print(f"Canonical Codex skill generation failed: {exc}", file=sys.stderr)
-            return 1
-        prefix = "[DRY RUN] " if args.dry_run else ""
-        action = "Checked" if args.check else "Generated"
-        print(
-            f"{prefix}{action} {len(paths)} canonical Codex skill paths in {output_dir}"
-        )
-        return 0
 
     output_dir = Path(args.output_dir)
     nodes = discover_orchestrator_nodes(NODES_DIR, filter_node=args.node)
 
     if not nodes:
-        print(
+        sys.stdout.write(
             "No orchestrator nodes found"
             + (f" matching '{args.node}'" if args.node else "")
-            + ". Add node_role: orchestrator to a node's metadata.yaml to generate adapters."
+            + ". Add node_role: orchestrator to a node's metadata.yaml to generate adapters.\n"
         )
         return 0
 
@@ -996,12 +976,12 @@ def main(argv: list[str] | None = None) -> int:
             output_dir=output_dir,
             dry_run=args.dry_run,
         )
-        print(f"{prefix}Generated adapters for {node_dir.name}:")
+        sys.stdout.write(f"{prefix}Generated adapters for {node_dir.name}:\n")
         for kind, path in paths.items():
-            print(f"  {kind}: {path}")
+            sys.stdout.write(f"  {kind}: {path}\n")
         generated += 1
 
-    print(f"\n{prefix}Total: {generated} node(s) processed.")
+    sys.stdout.write(f"\n{prefix}Total: {generated} node(s) processed.\n")
     return 0
 
 

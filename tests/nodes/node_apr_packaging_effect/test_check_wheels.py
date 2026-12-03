@@ -13,6 +13,7 @@ import pytest
 
 from omnimarket.nodes.node_apr_packaging_effect.handlers.handler_check_wheels import (
     EXPECTED_NODES,
+    SELECTED_SHARED_FILES,
     VerificationError,
     verify_wheels,
 )
@@ -29,7 +30,7 @@ CLI_TARGETS = {
         "omnimarket.nodes.node_agent_performance_review_form_effect.cli:"
         "performance_review_group"
     ),
-    "mcp-stdio": "omnimarket.nodes.node_mcp_stdio_serve_effect.cli:mcp_stdio_group",
+    "mcp-server": "omnimarket.nodes.node_mcp_server_effect.runtime_local_mcp:mcp_server_group",
 }
 
 
@@ -86,9 +87,23 @@ def _feature_files() -> dict[str, bytes]:
     files[form + "cli.py"] = b"def performance_review_group(): pass\n"
     files[form + "page/index.html"] = b"<html>APR form</html>"
     files[form + "page/styles.css"] = b"body { color: #111; }\n"
-    files[form + "overlay.example.yaml"] = b"review: {}\n"
-    mcp = "omnimarket/nodes/node_mcp_stdio_serve_effect/"
-    files[mcp + "cli.py"] = b"def mcp_stdio_group(): pass\n"
+    files["omnimarket/nodes/node_mcp_server_effect/runtime_local_mcp.py"] = (
+        b"def mcp_server_group(): pass\n"
+    )
+    files["omnimarket/nodes/node_mcp_server_effect/local_profiles.yaml"] = (
+        b"profiles: {}\n"
+    )
+    files["omnimarket/models/agent_performance_review/secret_patterns.yaml"] = (
+        b"patterns: []\n"
+    )
+    files["omnimarket/adapters/codex/skills/agent-performance-review/SKILL.md"] = (
+        b"codex"
+    )
+    files["omnimarket/adapters/claude_code/agent-performance-review_SKILL.md"] = (
+        b"claude"
+    )
+    for path in SELECTED_SHARED_FILES:
+        files.setdefault(path, b"# required shared fixture\n")
     return files
 
 
@@ -101,8 +116,8 @@ class VerifyWheelsTests(unittest.TestCase):
         self.slim_path = self.root / "omninode_apr.whl"
         feature = _feature_files()
         shared = {
-            "omnimarket/other/shared_helper.py": b"shared module retained by the light build\n",
-            "omnimarket/other/shared_rules.yaml": b"rules: [shared]\n",
+            "omnimarket/models/agent_performance_review/shared_helper.py": b"shared module retained by the light build\n",
+            "omnimarket/models/agent_performance_review/shared_rules.yaml": b"rules: [shared]\n",
         }
         excluded_node = {
             "omnimarket/nodes/node_full_market_only/__init__.py": b"\n",
@@ -239,8 +254,8 @@ class VerifyWheelsTests(unittest.TestCase):
     def test_rejects_wrong_case_in_slim_entry_point_names(self) -> None:
         for group, entries, required_name in (
             ("console_scripts", {"onex": ONEX_TARGET}, "onex"),
-            ("onex.cli", CLI_TARGETS, "mcp-stdio"),
-            ("onex.nodes", NODE_TARGETS, "node_mcp_stdio_serve_effect"),
+            ("onex.cli", CLI_TARGETS, "performance-review"),
+            ("onex.nodes", NODE_TARGETS, "node_mcp_server_effect"),
         ):
             with self.subTest(group=group):
                 renamed = entries.copy()
@@ -251,7 +266,10 @@ class VerifyWheelsTests(unittest.TestCase):
 
     def test_allows_distinct_case_sensitive_names_in_full_market(self) -> None:
         self._build(
-            cli_targets={**CLI_TARGETS, "MCP-STDIO": CLI_TARGETS["mcp-stdio"]},
+            cli_targets={
+                **CLI_TARGETS,
+                "PERFORMANCE-REVIEW": CLI_TARGETS["performance-review"],
+            },
             slim_groups={"onex.cli": CLI_TARGETS},
         )
         verify_wheels(self.full_path, self.customer_path, self.slim_path)
@@ -272,6 +290,19 @@ class VerifyWheelsTests(unittest.TestCase):
         with pytest.raises(VerificationError, match="must not depend"):
             verify_wheels(self.full_path, self.customer_path, self.slim_path)
 
+    def test_rejects_missing_non_core_dependency(self) -> None:
+        self._build(full_dependencies=(CORE_REQUIREMENT, "httpx>=0.27"))
+        with pytest.raises(VerificationError, match="dependencies differ"):
+            verify_wheels(self.full_path, self.customer_path, self.slim_path)
+
+    def test_rejects_missing_host_skill_even_if_both_wheels_lack_it(self) -> None:
+        skill = "omnimarket/adapters/claude_code/agent-performance-review_SKILL.md"
+        del self.full_files[skill]
+        del self.slim_files[skill]
+        self._build()
+        with pytest.raises(VerificationError, match="required form files"):
+            verify_wheels(self.full_path, self.customer_path, self.slim_path)
+
     def test_rejects_source_drift(self) -> None:
         self.slim_files[
             "omnimarket/nodes/node_agent_performance_review_form_effect/contract.yaml"
@@ -281,7 +312,9 @@ class VerifyWheelsTests(unittest.TestCase):
             verify_wheels(self.full_path, self.customer_path, self.slim_path)
 
     def test_rejects_missing_shared_source_file(self) -> None:
-        del self.slim_files["omnimarket/other/shared_helper.py"]
+        del self.slim_files[
+            "omnimarket/models/agent_performance_review/shared_helper.py"
+        ]
         self._build()
         with pytest.raises(
             VerificationError, match=r"shared source path set differs.*missing"
@@ -357,16 +390,16 @@ class VerifyWheelsTests(unittest.TestCase):
 
     def test_rejects_missing_or_malformed_mcp_cli_callable(self) -> None:
         malformed_targets = (
-            "omnimarket.nodes.node_mcp_stdio_serve_effect.cli",
-            "omnimarket.nodes.node_mcp_stdio_serve_effect.cli:",
-            "omnimarket.nodes.node_mcp_stdio_serve_effect.cli:bad-name",
-            "omnimarket.nodes.node_mcp_stdio_serve_effect.cli:serve:extra",
+            "omnimarket.nodes.node_agent_performance_review_form_effect.cli",
+            "omnimarket.nodes.node_agent_performance_review_form_effect.cli:",
+            "omnimarket.nodes.node_agent_performance_review_form_effect.cli:bad-name",
+            "omnimarket.nodes.node_agent_performance_review_form_effect.cli:serve:extra",
         )
         for target in malformed_targets:
             with self.subTest(target=target):
-                self._build(cli_targets={**CLI_TARGETS, "mcp-stdio": target})
+                self._build(cli_targets={**CLI_TARGETS, "performance-review": target})
                 with pytest.raises(
-                    VerificationError, match="complete module:callable target"
+                    VerificationError, match="target for 'performance-review'"
                 ):
                     verify_wheels(self.full_path, self.customer_path, self.slim_path)
 
