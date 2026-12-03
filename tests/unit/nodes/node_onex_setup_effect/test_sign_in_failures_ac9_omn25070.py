@@ -7,6 +7,8 @@ closed local port; only ``onex`` subprocesses are replaced.
 
 Failure modes:
   F1  a switch whose HTTP client cannot be built closes the app with a traceback.
+  F2  a switch whose server cannot revoke shows the node's raw reason: the
+      exception name and the server's address.
 """
 
 from __future__ import annotations
@@ -122,3 +124,26 @@ async def test_a_switch_that_cannot_build_its_client_keeps_the_app_open(
         text = sup.screen_text(app)
         assert "socks" not in text, text
         assert "ValueError" not in text, text
+
+
+# F2
+@pytest.mark.parametrize("size", sup.SIZES)
+async def test_an_unconfirmed_sign_out_is_said_in_plain_words(
+    size: tuple[int, int], home: Path
+) -> None:
+    app = sup.app(_Runner([]))
+    async with app.run_test(size=size) as pilot:
+        await _switch_to_staging(pilot, app)
+        # The sign-in screen covers Settings until staging is signed in to.
+        _store_session(home, "staging")
+        app.sync_gate()
+        await sup.settle(pilot, 30)
+        assert isinstance(app.screen, cli_tui.SettingsScreen)
+        note = " ".join(_settings_note(app).split())
+        text = sup.screen_text(app)
+        for raw in ("ConnectError", "realms", "cannot reach"):
+            assert raw not in note, note
+            assert raw not in text, text
+        assert f"Signed out of dev ({EMAIL}) first." in note
+        assert "The sign-in server did not confirm the sign-out" in note
+        assert "Check your connection" in note

@@ -1336,6 +1336,13 @@ _SIGN_IN_CODE_LINE = re.compile(
     r" and enter code .+ to complete sign-in\."
 )
 _SIGN_IN_WAIT_LINE = "Waiting for sign-in to complete..."
+# What `settings_view` says during a switch: the first is shown as written, the
+# second ends in the server's raw reason and gets plain words instead.
+_SIGNED_OUT_LINE = re.compile(
+    r"Signed out of [\w.-]+"
+    r" (\([^\s()]+@[^\s()]+\) first|on this machine; it is not available)\."
+)
+_UNCONFIRMED_LINE = "The server-side sign-out could not be confirmed:"
 
 
 class SignInScreen(Screen[None]):
@@ -5352,7 +5359,13 @@ class SettingsScreen(ModalScreen[None]):
         self.query_one("#stheme", Static).update(
             _say("settings_theme", theme=self.app.theme)
         )
-        self.query_one("#snote", Static).update("\n".join(said))
+        notes = []
+        for line in said:
+            if line.isprintable() and _SIGNED_OUT_LINE.fullmatch(line):
+                notes.append(line)
+            elif line.startswith(_UNCONFIRMED_LINE):
+                notes.append(_say("settings_sign_out_unconfirmed"))
+        self.query_one("#snote", Static).update(Text("\n".join(notes)))
         envs = self.query_one("#senvs", Horizontal)
         await envs.remove_children()
         names = view.get("environments")
