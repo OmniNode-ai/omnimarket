@@ -41,7 +41,7 @@ dod_evidence:
     check_value: uv run pytest tests/chain/test_landing_whole_flow.py -q --no-cov --tb=line
     cwd: ${OMNI_HOME}/omnimarket
 - id: dod-omn23195-ac1-accepted-20261128t2145z
-  description: 'AC1 binding (accepted 2026-11-28T2145Z, proposed by lane=dod-closeout-bind-2026-11-28T2145Z-c2, accepted by lane=dod-closeout-accept-2026-11-28T2145Z-c2). Re-run at origin/dev 19b6852f5f: 1 passed, 104 deselected. With the landing_chain.py change of 95f2d416ac reverted, test_bus_start_failure_stops_the_bus fails (assert [0] == [1]).'
+  description: 'AC1 binding (accepted 2026-11-28T2145Z, proposed by lane=dod-closeout-bind-2026-11-28T2145Z-c2, accepted by lane=dod-closeout-accept-2026-11-28T2145Z-c2). Re-run at origin/dev 19b6852f5f: 1 passed, 104 deselected. With the landing_chain.py change of merged fix 95f2d416ac (omnimarket#5480) reverted, test_bus_start_failure_stops_the_bus fails (assert [0] == [1]).'
   source: manual
   binds_ac:
   - AC1
