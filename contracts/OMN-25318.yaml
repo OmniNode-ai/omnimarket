@@ -160,7 +160,7 @@ dod_evidence:
       sh -c '
       set -eu
       host=${RULING_REGISTER_HOST:-h201}
-      on_host() { if [ "$host" = local ]; then "$@"; else ssh "$host" "$@"; fi; }
+      on_host() { if [ "$host" = local ]; then "$@"; return; fi; ssh "$host" "$@"; }
       on_host true || { echo "$host does not answer from $(hostname): set RULING_REGISTER_HOST to the alias of h201 on this gate host (local on h201 itself)"; exit 1; }
       d=$(mktemp -d)
       rc=0; on_host pgrep -f "[r]untime_ruling_register_tick" > /dev/null || rc=$?
@@ -187,7 +187,7 @@ dod_evidence:
       sh -c '
       set -eu
       host=${RULING_REGISTER_HOST:-h201}
-      on_host() { if [ "$host" = local ]; then "$@"; else ssh "$host" "$@"; fi; }
+      on_host() { if [ "$host" = local ]; then "$@"; return; fi; ssh "$host" "$@"; }
       on_host true || { echo "$host does not answer from $(hostname): set RULING_REGISTER_HOST to the alias of h201 on this gate host (local on h201 itself)"; exit 1; }
       rec=$(on_host cat .local/state/omni/ruling-register/last-run.json)
       printf "%s\n" "$rec"

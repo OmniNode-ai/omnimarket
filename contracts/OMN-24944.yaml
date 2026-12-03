@@ -79,7 +79,7 @@ dod_evidence:
       host=${RULING_REGISTER_HOST:-h201}
       installer=${RULING_REGISTER_INSTALLER:?set RULING_REGISTER_INSTALLER to the absolute path of onex-host-install-units on the host, under the installed checkout .venv/bin}
       case "$installer" in /*) ;; *) echo "name the installer by its absolute path on the host, not $installer"; exit 1 ;; esac
-      on_host() { if [ "$host" = local ]; then "$@"; else ssh "$host" "$@"; fi; }
+      on_host() { if [ "$host" = local ]; then "$@"; return; fi; ssh "$host" "$@"; }
       on_host true || { echo "$host does not answer from $(hostname): set RULING_REGISTER_HOST to the alias of h201 on this gate host (local on h201 itself)"; exit 1; }
       out=$(on_host "$installer" ruling-register-systemd --status)
       printf "%s\n" "$out"
