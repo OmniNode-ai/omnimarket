@@ -112,6 +112,16 @@ def _write_synthetic_core(path: Path) -> Path:
     return path
 
 
+def _path_entries_without_launchers() -> list[str]:
+    """PATH without any onex already on it (the test venv's own, a developer's),
+    which the installer rightly refuses to install beside."""
+    return [
+        entry
+        for entry in os.environ.get("PATH", "").split(os.pathsep)
+        if not any((Path(entry) / name).exists() for name in ("onex", "omni-agent"))
+    ]
+
+
 class SlimInstallerIntegrationTests(unittest.TestCase):
     """Use the existing wheel fixtures, official renderer code, and temp-only uv dirs."""
 
@@ -246,6 +256,11 @@ class SlimInstallerIntegrationTests(unittest.TestCase):
     def _install_env(self, case_root: Path) -> dict[str, str]:
         uv = shutil.which("uv")
         assert uv is not None
+        # uv's own folder can hold an onex too (~/.local/bin), so link uv alone.
+        uv_only = case_root / "uv-only"
+        uv_only.mkdir(parents=True, exist_ok=True)
+        if not (uv_only / "uv").exists():
+            (uv_only / "uv").symlink_to(uv)
         env = os.environ.copy()
         env.update(
             {
@@ -253,6 +268,7 @@ class SlimInstallerIntegrationTests(unittest.TestCase):
                 "XDG_DATA_HOME": str(case_root / "xdg-data"),
                 "XDG_CONFIG_HOME": str(case_root / "xdg-config"),
                 "XDG_CACHE_HOME": str(case_root / "xdg-cache"),
+                "XDG_STATE_HOME": str(case_root / "xdg-state"),
                 "UV_TOOL_DIR": str(case_root / "tool-dir"),
                 "UV_TOOL_BIN_DIR": str(case_root / "tool-bin"),
                 "UV_CACHE_DIR": str(case_root / "uv-cache"),
@@ -261,7 +277,9 @@ class SlimInstallerIntegrationTests(unittest.TestCase):
                 "UV_OFFLINE": "1",
                 "UV_PYTHON_DOWNLOADS": "never",
                 "ONEX_INSTALL_FIND_LINKS": str(self.wheelhouse),
-                "PATH": f"{Path(uv).parent}{os.pathsep}{env.get('PATH', '')}",
+                "PATH": os.pathsep.join(
+                    [str(uv_only), *_path_entries_without_launchers()]
+                ),
                 "SHELL": "/bin/bash",
             }
         )
@@ -293,7 +311,7 @@ class SlimInstallerIntegrationTests(unittest.TestCase):
         case_root.mkdir()
         result = self._run_installer(case_root)
         assert result.returncode == 0, result.stderr
-        assert "Installed: onex prototype fixture" in result.stderr
+        assert "onex prototype fixture works" in result.stderr
 
         tool_bin = case_root / "tool-bin"
         assert (tool_bin / "onex").is_file()
