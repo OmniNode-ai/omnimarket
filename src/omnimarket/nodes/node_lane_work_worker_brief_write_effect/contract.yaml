@@ -56,8 +56,7 @@ event_bus:
     major: 1
     minor: 0
     patch: 0
-  subscribe_topics:
-    - onex.cmd.omnimarket.lane-work-worker-brief-write-requested.v1
+  subscribe_topics: []
   publish_topics:
     - onex.evt.omnimarket.lane-work-worker-brief-written.v1
 published_events:
