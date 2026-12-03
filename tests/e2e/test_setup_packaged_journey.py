@@ -64,9 +64,11 @@ def test_dashboard_lifecycle_cli_preserves_profile_and_other_process(
     assert empty.returncode != 0
     assert json.loads(empty.stdout)["status"] == "unavailable"
     assert not list(home.iterdir()), "Status on an empty home created files"
-    missing = invoke("dashboard", "start", "--json")
-    assert missing.returncode != 0
-    assert "onex local init" in missing.stderr
+    # OMN-25070: a new install has no identity until its first delegation; the
+    # dashboard mints it instead of refusing with "Run onex local init".
+    fresh = invoke("dashboard", "start", "--json")
+    assert fresh.returncode == 0, fresh.stdout + fresh.stderr
+    assert invoke("dashboard", "stop", "--json").returncode == 0
     assert invoke("local", "init", "--json").returncode == 0
     unrelated = subprocess.Popen(
         [sys.executable, "-c", "import time; time.sleep(90)"], env=environment
