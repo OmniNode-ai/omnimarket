@@ -1474,6 +1474,10 @@ class SignInScreen(Screen[None]):
         self.say(_say(words))
         self._choices(True)
 
+    def _failed(self) -> None:
+        again = cast(OnexTui, self.app).sign_command_failed("login")
+        self._stopped("gate_failed_again" if again else "gate_failed")
+
     async def sign_in(self, runner: ProtocolTuiRunner, argv: tuple[str, ...]) -> None:
         self._heard = []
         self._raw.clear()
@@ -1487,15 +1491,16 @@ class SignInScreen(Screen[None]):
             raise
         except OSError:
             _LOG.debug("the sign-in could not start", exc_info=True)
-            self._stopped("gate_failed")
+            self._failed()
             return
         finally:
             self._signing = False
         if code or signed_in_account() is None:
             _log_failed_command("login", code, self._raw)
-            self._stopped("gate_failed")
+            self._failed()
             return
         app = cast(OnexTui, self.app)
+        app.sign_command_worked("login")
         app.show_account(signed_in_account())
         app.refresh_status_soon()
         self.again = False
@@ -5650,6 +5655,8 @@ class OnexTui(App[int]):
         self._last_run_short = ""
         self._started = False
         self._welcome_tick = 0
+        #: Failures in a row of `onex login` and `onex logout`.
+        self._sign_failures: Counter[str] = Counter()
         self._active_task: Worker[None] | None = None
         self._task_verb = ""
         self._task_started = 0.0
@@ -6176,6 +6183,15 @@ class OnexTui(App[int]):
         if len(shown) > _NAME_CELLS:
             shown = _say("name_cut", shown=shown[: _NAME_CELLS - 1])
         return Text(shown, style=_style(tone))
+
+    def sign_command_failed(self, command: str) -> bool:
+        """Count a failed `onex login` or `onex logout`; True from the second in a
+        row, when "try again" is no longer a next step."""
+        self._sign_failures[command] += 1
+        return self._sign_failures[command] > 1
+
+    def sign_command_worked(self, command: str) -> None:
+        del self._sign_failures[command]
 
     def run_sign_in(self, screen: SignInScreen, argv: tuple[str, ...]) -> None:
         self._start_task(
@@ -6798,7 +6814,11 @@ class OnexTui(App[int]):
         if failed:
             self._finish_welcome()
             words = "login_failed" if command == "login" else "logout_failed"
+            if self.sign_command_failed(command):
+                words += "_again"
             self._write(Text(_say(words), style=_style("warning")))
+        else:
+            self.sign_command_worked(command)
         self.refresh_status_soon()
         self.sync_gate()
 

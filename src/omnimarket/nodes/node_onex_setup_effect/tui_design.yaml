@@ -708,8 +708,11 @@ words:
   gate_sign_in: Login
   gate_exit: Exit
   gate_failed: The sign-in did not finish. Choose Login to try again.
+  gate_failed_again: The sign-in failed again. Quit onex, then run onex login in your terminal to see why.
   login_failed: The sign-in did not finish. Try /login again.
+  login_failed_again: The sign-in failed again. Type /quit, then run onex login in your terminal to see why.
   logout_failed: The sign-out did not finish. Try /logout again.
+  logout_failed_again: The sign-out failed again. Type /quit, then run onex logout in your terminal to see why.
   signing_in: Signing in
   name_cut: "{shown}…"
   signing_out: Signing out

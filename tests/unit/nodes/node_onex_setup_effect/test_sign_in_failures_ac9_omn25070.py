@@ -11,6 +11,8 @@ Failure modes:
       exception name and the server's address.
   F3  the raw text of a failure is thrown away instead of going to the DEBUG
       log, or the log is given the sign-in code.
+  F4  a cause that stays (a broken config.yaml) is answered with "try again"
+      every time, so the person never learns what is wrong.
 """
 
 from __future__ import annotations
@@ -226,3 +228,89 @@ async def test_the_raw_cause_goes_to_the_debug_log_only(
     assert holding, [formatter.format(r) for r in records]
     assert {r.levelno for r in holding} == {logging.DEBUG}
     assert not [r for r in records if "WDJB-MJHT" in formatter.format(r)]
+
+
+class _Codes(_Runner):
+    """Exits with each of ``codes`` in turn."""
+
+    def __init__(self, *codes: int) -> None:
+        super().__init__([])
+        self.codes = list(codes)
+
+    async def stream(
+        self,
+        argv: tuple[str, ...],
+        emit: Callable[[str], None],
+        stdin: str | None = None,
+    ) -> int:
+        self.calls.append(argv)
+        return self.codes.pop(0)
+
+
+async def _run_command(pilot: Pilot[int], app: cli_tui.OnexTui, command: str) -> str:
+    """Type a command, wait for it, and return the screen on one line."""
+    await _type(pilot, command)
+    await pilot.press("enter")
+    await sup.settle(pilot, 10)
+    await app.workers.wait_for_complete()
+    await sup.settle(pilot, 10)
+    return " ".join(sup.screen_text(app).split())
+
+
+# F4
+@pytest.mark.parametrize("size", sup.SIZES)
+async def test_a_sign_in_that_fails_twice_says_what_to_do_instead(
+    size: tuple[int, int], home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli_tui, "signed_in_account", lambda: None)
+    app = sup.app(_Codes(1, 1))
+    async with app.run_test(size=size) as pilot:
+        await sup.settle(pilot)
+        shown = []
+        for _ in range(2):
+            await pilot.press("enter")
+            await sup.settle(pilot, 10)
+            await app.workers.wait_for_complete()
+            await sup.settle(pilot, 10)
+            said = app.screen.query_one("#gate-said", Static).render()
+            shown.append(" ".join(str(said).split()))
+        assert "Choose Login to try again" in shown[0]
+        assert "run onex login in your terminal to see why" in shown[1]
+        assert "try again" not in shown[1]
+        text = " ".join(sup.screen_text(app).split())
+        assert "run onex login in your terminal" in text, text
+        assert "Exit" in text, text
+
+
+# F4
+@pytest.mark.parametrize("command", ["login", "logout"])
+async def test_a_command_that_fails_twice_says_what_to_do_instead(
+    command: str, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli_tui, "sign_in_required", lambda: False)
+    if command == "login":
+        monkeypatch.setattr(cli_tui, "signed_in_account", lambda: None)
+    app = sup.app(_Codes(1, 1))
+    async with app.run_test(size=sup.SIZES[1]) as pilot:
+        await sup.settle(pilot)
+        again = f"run onex {command} in your terminal to see why"
+        first = await _run_command(pilot, app, f"/{command}")
+        assert f"Try /{command} again" in first, first
+        assert again not in first, first
+        second = await _run_command(pilot, app, f"/{command}")
+        assert again in second, second
+        assert second.count(f"Try /{command} again") == 1, second
+
+
+# F4: only failures in a row count
+async def test_a_success_starts_the_count_again(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli_tui, "sign_in_required", lambda: False)
+    app = sup.app(_Codes(1, 0, 1))
+    async with app.run_test(size=sup.SIZES[1]) as pilot:
+        await sup.settle(pilot)
+        for _ in range(3):
+            text = await _run_command(pilot, app, "/logout")
+        assert text.count("Try /logout again") == 2, text
+        assert "in your terminal" not in text, text
