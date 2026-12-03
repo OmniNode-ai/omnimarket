@@ -38,6 +38,7 @@ from omnimarket.nodes.node_onex_update_effect.models.model_onex_update import (
 # Equal to packages/omninode-onex/installer.json; a test holds them together.
 PACKAGE = "omninode-onex"
 PYTHON = "3.12"
+UV_MIN_VERSION = "0.8.0"
 
 INSTALL_LINE = "curl -fsSL https://omninode.ai/install.sh | bash"
 _CARRIED_KEYS = frozenset({"name", "specifier", "extras"})
@@ -260,15 +261,36 @@ class HandlerOnexUpdate:
 
     def _uv(self) -> str:
         found = shutil.which("uv")
-        if found:
+        if found and self._recent_enough(found):
             return found
         for data in self._data_homes():
             private = data / "omninode" / "uv" / "uv"
             if private.is_file() and os.access(private, os.X_OK):
                 return str(private)
-        raise ModelOnexError(
-            f"uv was not found. Run the installer to update onex: {INSTALL_LINE}"
+        problem = (
+            f"The uv on your PATH is older than {UV_MIN_VERSION}."
+            if found
+            else "uv was not found."
         )
+        raise ModelOnexError(
+            f"{problem} Run the installer to update onex: {INSTALL_LINE}"
+        )
+
+    @staticmethod
+    def _recent_enough(uv: str) -> bool:
+        """Whether this uv is one the installer would use itself."""
+        try:
+            completed = subprocess.run(
+                [uv, "--version"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            return Version(completed.stdout.split()[1]) >= Version(UV_MIN_VERSION)
+        except (OSError, subprocess.TimeoutExpired, IndexError, InvalidVersion):
+            return False
 
     def _data_homes(self) -> list[Path]:
         """Where the installer may have put its private uv.

@@ -31,6 +31,7 @@ import pytest
 from click.testing import CliRunner, Result
 
 from omnimarket.nodes.node_onex_update_effect import cli as update_cli
+from omnimarket.nodes.node_onex_update_effect.handlers import handler_onex_update
 
 pytestmark = pytest.mark.unit
 
@@ -42,6 +43,9 @@ _FAKE_UV = """#!{python}
 import os, pathlib, shutil, sys
 state = pathlib.Path({state!r})
 env = pathlib.Path({env!r})
+if sys.argv[1:] == ["--version"]:
+    print("uv 0.13.8 (stand-in)")
+    sys.exit(0)
 with (state / "uv.dirs").open("a") as dirs:
     dirs.write(os.environ.get("UV_TOOL_DIR", "-") + "\\n")
     dirs.write(os.environ.get("UV_TOOL_BIN_DIR", "-") + "\\n")
@@ -432,6 +436,12 @@ def test_the_installer_and_the_update_load_commands_the_same_way() -> None:
     assert f"COMMAND_LOAD_PROBE='{handler_onex_update.COMMAND_LOAD_PROBE}'" in script
 
 
+def test_the_update_accepts_the_uv_the_installer_accepts() -> None:
+    pins = Path(__file__).resolve().parents[3] / "packages/omninode-onex/installer.json"
+    declared = json.loads(pins.read_text(encoding="utf-8"))["uv_min_version"]
+    assert declared == handler_onex_update.UV_MIN_VERSION
+
+
 def test_the_update_installs_under_the_installers_python() -> None:
     from omnimarket.nodes.node_onex_update_effect.handlers import handler_onex_update
 
@@ -463,3 +473,22 @@ def test_a_version_typed_another_way_is_still_the_version(machine: Machine) -> N
     assert f"onex is now {NEW}" in result.output
     assert machine.installed() == NEW
     assert machine.log("uv.log")[-1].endswith(f"omninode-onex=={NEW}")
+
+
+def test_a_uv_older_than_the_installer_accepts_is_not_used(machine: Machine) -> None:
+    old = '#!/bin/sh\n[ "$1" = --version ] && echo "uv 0.4.0" && exit 0\nexit 2\n'
+    machine._executable(machine.path / "uv", old)
+    machine.add_uv(machine.home / ".local/share/omninode/uv/uv")
+    result = machine.run()
+    assert result.exit_code == 0, result.output
+    assert machine.installed() == NEW
+
+
+def test_an_old_uv_and_no_other_names_the_installer(machine: Machine) -> None:
+    old = '#!/bin/sh\n[ "$1" = --version ] && echo "uv 0.4.0" && exit 0\nexit 2\n'
+    machine._executable(machine.path / "uv", old)
+    result = machine.run()
+    assert result.exit_code == 1, result.output
+    assert "older than 0.8.0" in result.output
+    assert "https://omninode.ai/install.sh" in result.output
+    assert machine.installed() == OLD
