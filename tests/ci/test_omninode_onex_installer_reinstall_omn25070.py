@@ -79,7 +79,11 @@ case "$*" in
     --help) echo help ;;
     "dashboard stop" | "dashboard start")
         echo "$* @V@" >> "$FAKE_STATE/dashboard"
-        if [ -e "$FAKE_STATE/dashboard.broken" ]; then exit 1; fi
+        if [ -e "$FAKE_STATE/dashboard.broken" ]; then
+            echo "Traceback line the person does not need" >&2
+            echo "Error: Could not read the local onex database: database is locked" >&2
+            exit 1
+        fi
         ;;
     "") echo "launched @V@" >> "$FAKE_STATE/launched" ;;
 esac
@@ -181,11 +185,22 @@ class Machine:
         for name in ("onex", "omni-agent"):
             self.stub(name, _FAKE_ONEX.replace("@V@", version), self.bin)
 
-    def dashboard_record(self, pid: int) -> None:
+    def dashboard_record(self, pid: int, stamp: str | None = None) -> None:
+        """The record onex writes: the pid and the stamp of the process it started."""
+        if stamp is None:
+            stamp = subprocess.run(
+                ["/bin/ps", "-p", str(pid), "-o", "lstart=", "-o", "comm="],
+                capture_output=True,
+                text=True,
+                check=False,
+            ).stdout.strip()
         onex = self.home / ".onex"
         onex.mkdir(exist_ok=True)
         (onex / "dashboard.json").write_text(
-            json.dumps({"pid": pid, "url": "http://127.0.0.1:1"}) + "\n"
+            json.dumps(
+                {"pid": pid, "process_stamp": stamp, "url": "http://127.0.0.1:1"}
+            )
+            + "\n"
         )
 
     def log(self, name: str) -> list[str]:
@@ -352,14 +367,22 @@ def test_a_running_dashboard_from_an_older_onex_is_replaced(tmp_path: Path) -> N
     ]
 
 
-@pytest.mark.parametrize("case", ["stopped", "same-version", "none"])
+# OMN-25070 "reused": a record from days ago whose pid now belongs to another
+# process. Only the stamp tells them apart; a live pid alone restarted nothing
+# of ours and warned on 2026-12-03.
+@pytest.mark.parametrize("case", ["stopped", "same-version", "none", "reused"])
 def test_a_dashboard_that_needs_no_replacing_is_left_alone(
     tmp_path: Path, case: str
 ) -> None:
     machine = Machine(tmp_path)
     machine.preinstall(machine.version if case == "same-version" else "0.0.0")
     if case != "none":
-        machine.dashboard_record(_dead_pid() if case == "stopped" else os.getpid())
+        if case == "reused":
+            machine.dashboard_record(
+                os.getpid(), stamp="Mon Nov 30 20:34:30 2026     /old/onex/python"
+            )
+        else:
+            machine.dashboard_record(_dead_pid() if case == "stopped" else os.getpid())
     result = machine.run()
     assert result.returncode == 0, result.stderr
     assert machine.log("dashboard") == []
@@ -374,6 +397,11 @@ def test_a_dashboard_that_will_not_restart_is_a_warning(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert "onex dashboard start" in result.stderr
     assert "warning:" in result.stderr
+    # OMN-25070: the warning names the reason, the last line the dashboard printed.
+    assert (
+        "could not be restarted: Error: Could not read the local onex database"
+        in result.stderr
+    )
 
 
 def test_a_command_that_cannot_load_fails_the_install(tmp_path: Path) -> None:

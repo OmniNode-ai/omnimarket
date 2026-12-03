@@ -223,3 +223,14 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_onex_update_effect
         cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-store-read-recovers-killed-writer
+    description: A writer killed mid-transaction leaves a rollback journal; the credential and tenant identity reads
+      still read the store (they open it mode=rw and query-only, never mode=ro), the shared read never creates a
+      missing store and refuses writes. Fails at the merge base with attempt to write a readonly database, the
+      error onex dashboard start and status gave on a Mac on 2026-12-03.
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/unit/local_deployment/test_store_read_recovers_hot_journal_omn25070.py
+        cwd: ${OMNI_HOME}/omnimarket
