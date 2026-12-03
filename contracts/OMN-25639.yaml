@@ -1,7 +1,7 @@
 schema_version: 1.0.0
 ticket_id: OMN-25639
 title: A pool snapshot host whose accounts read failed is unread, never zero free slots
-summary: The lane host pool snapshot wrote every refusal alike as zero free slots, so a host whose token pool read failed (the command ended 3 on five hosts on 2026-11-18) read as a full host and the snapshot total read 0 while the per-host headroom held about 60 free slots. A host whose accounts read failed now carries no free-slot figure and an accounts_unread marker in its row, adds nothing to free_slots_total, is named in the record's unread_hosts, and the run line names how many hosts are unread. Not in this change - the overlay value that makes the token pool command end 3 (the ssh shell carries no overlay roots) and the shape of the status output the node reads, both of which belong to the overlays repository and a following ticket.
+summary: The lane host pool snapshot wrote every refusal alike as zero free slots, so a host whose token pool read failed (the command ended 3 on five hosts on 2026-11-18) read as a full host and the snapshot total read 0 while the per-host headroom held about 60 free slots. A host whose accounts read failed now carries no free-slot figure and an accounts_unread marker in its row, adds nothing to free_slots_total, is named in the record's unread_hosts, and the run line names how many hosts are unread. Not in this change - the overlay value that makes the token pool command end 3 (the ssh shell does not carry the host's configured roots) and the shape of the status output the node reads, both of which belong to the repository that holds the host configuration and a following ticket.
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
