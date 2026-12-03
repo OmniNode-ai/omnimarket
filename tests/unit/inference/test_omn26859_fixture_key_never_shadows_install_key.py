@@ -103,6 +103,10 @@ def test_a_host_holding_only_a_tenant_row_still_resolves_it(tmp_path: Path) -> N
     )
 
 
+def _seed_real_ref(rows: list[tuple[object, ...]]) -> object:
+    return next(r[0] for r in rows if str(r[0]).startswith("cred_localinstall_"))
+
+
 def test_resolving_changes_no_stored_key(tmp_path: Path) -> None:
     """AC4: the readers only read; every stored row is the same before and after."""
     db, _ = _seed(tmp_path)
@@ -117,6 +121,9 @@ def test_resolving_changes_no_stored_key(tmp_path: Path) -> None:
             conn.close()
 
     before = rows()
+    assert credentials.resolve_local_byok_credential_ref(
+        "openrouter", db_path=db
+    ) == _seed_real_ref(before)
     credentials.resolve_local_byok_credential_ref("openrouter", db_path=db)
     credentials.resolve_local_byok_credential_models("openrouter", db_path=db)
     credentials.resolve_local_byok_credential_plan("openrouter", db_path=db)
