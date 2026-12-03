@@ -6,6 +6,13 @@ is_seam_ticket: true
 interface_change: true
 interfaces_touched:
 - public_api
+context:
+  ac_binding_provenance:
+    dod-omn24281-ac1:
+    - label: AC1
+      criterion_hash: 4c540c57a7c7d269d970b5e2dd570f09d915702e75ca56cc435daa0805d376cd
+      proposed_by: lane=dod-closeout-bind-2026-12-03T2145Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-12-03T2145Z-c1
 requirements:
 - id: req-omn24281-steps
   statement: The publish cycle runs the owner map publisher and the work-state publisher, each as a step that is not required and has its own overlay time limit.
@@ -76,3 +83,4 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24281 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_factory_floor_publish_effect/test_floor_projection_publish_steps.py tests/nodes/node_floor_projection_read_effect/test_publisher_reader_seam.py -q --no-cov -p no:randomly
+    cwd: .
