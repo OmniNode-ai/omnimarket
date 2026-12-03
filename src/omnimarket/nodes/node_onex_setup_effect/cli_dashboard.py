@@ -19,7 +19,6 @@ from omnibase_infra.gateway.client.store_gateway_credential import (
     StoreGatewayCredential,
 )
 
-from omnimarket.local_deployment.tenant_identity import read_local_tenant_identity
 from omnimarket.nodes.node_onex_sign_in_effect.cli import (
     browser_can_open,
     sign_in_required,
@@ -46,10 +45,7 @@ def _dashboard_lifecycle(
     )
     try:
         if action == "start":
-            if read_local_tenant_identity() is None:
-                raise click.ClickException(
-                    "Run onex local init or onex setup before starting the dashboard."
-                )
+            # OMN-25070: the owner mints this install's identity when it has none.
             owner.apply(plan)
         elif action == "stop":
             owner.stop()
