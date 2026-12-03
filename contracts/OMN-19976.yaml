@@ -55,3 +55,27 @@ dod_evidence:
         check_value: "uv run pytest tests/unit/projection/test_sqlite_delegation_events_declared_columns_omn19976.py tests/test_omn18140_delegation_writer_attestation.py tests/integration/test_omn17773_delegation_aggregate_snapshot_seam.py -q"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC1"]
+  - id: "dod-omn19976-probe-start-hands-over-token"
+    description: "A probe that starts onex dashboard hands it a fresh per-start token through the owner-only file named in ONEX_DASHBOARD_TOKEN_FILE and reads /projections with it as the start URL's query. Against a stand-in server that announces a bare address and answers 401 without the token, the start reads ready; at the merge base it never answered ready (last 401). Two starts hand over two different tokens, the file is 0600 and gone afterwards."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_c32_auth_boundary_probe_effect/test_started_dashboard_token.py -q"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC1"]
+  - id: "dod-omn19976-c32-declares-host-unit-trigger"
+    description: "The C32 probe node's contract declares runtime_dispatch.host_unit c32-auth-boundary-probe, so the Node Trigger Declaration Check finds no missing trigger for it; at the merge base the check refused the node (no-trigger-declared) and both tests fail."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/contracts/test_c32_probe_declares_host_unit_trigger_omn19976.py -q"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC1"]
+  - id: "dod-omn19976-integration-proof"
+    description: "Run the probe-start token tests and the C32 probe tests on a lab host at the pushed head; the local Done gate runs this unbound check."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19976 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_c32_auth_boundary_probe_effect -q --no-cov
+        cwd: .

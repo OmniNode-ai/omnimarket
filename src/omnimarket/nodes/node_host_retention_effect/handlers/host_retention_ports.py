@@ -10,6 +10,7 @@ capture output and time out after 120 seconds.
 from __future__ import annotations
 
 import contextlib
+import errno
 import fcntl
 import json
 import os
@@ -19,7 +20,7 @@ import sqlite3
 import stat
 import subprocess
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -113,12 +114,35 @@ class UvArchivePort(Protocol):
     """Scan and remove whole entries of a uv cache bucket."""
 
     def scan(
-        self, bucket_dir: str, depth: int, timeout_s: float
+        self,
+        bucket_dir: str,
+        depth: int,
+        timeout_s: float,
+        marker_suffix: str | None = None,
     ) -> list[ModelUvArchiveEntry]:
-        """List entries; raises OSError on failure or past the deadline."""
+        """List entries; raises OSError on failure or past the deadline.
 
-    def remove(self, bucket_dir: str, name: str) -> None:
-        """Remove one entry; raises OSError on failure."""
+        When ``marker_suffix`` is given, a non-directory named ``<entry><suffix>`` beside the folder
+        ``<entry>`` belongs to that entry and is not listed; every other non-directory is listed special.
+        """
+
+    def walk(
+        self,
+        bucket_dir: str,
+        depth: int,
+        timeout_s: float,
+        marker_suffix: str | None = None,
+    ) -> Iterator[ModelUvArchiveEntry]:
+        """Yield entries one at a time, oldest first; may raise ScanIncompleteError after some were yielded."""
+
+    def remove(
+        self, bucket_dir: str, name: str, marker_suffix: str | None = None
+    ) -> None:
+        """Remove one entry; raises OSError on failure.
+
+        When ``marker_suffix`` is given, the marker beside the entry (``<entry><suffix>``) is unlinked
+        before the folder, so a half-removed entry never keeps a marker that says it is complete.
+        """
 
 
 class LaneLivenessPort(Protocol):
@@ -302,34 +326,102 @@ class ProcessUvCache:
             raise OSError(proc.stderr[:200])
 
 
+class ScanIncompleteError(OSError):
+    """A bucket scan that met an unreadable tree or its time budget; ``entries`` are the entries read whole before it.
+
+    ``errno`` and ``filename`` name the first failure. The caller records it and still works on ``entries``, so one failing
+    tree or a spent budget never discards the rest of the bucket.
+    """
+
+    def __init__(
+        self,
+        code: int,
+        message: str,
+        filename: str,
+        *,
+        entries: list[ModelUvArchiveEntry],
+    ) -> None:
+        super().__init__(code, message, filename)
+        self.entries = entries
+
+
 class FilesystemUvArchive:
     """Scan and remove whole entries of a uv cache bucket on the filesystem.
 
     An entry is a folder ``depth`` levels under the bucket (1: ``archive-v0/<id>``; 2: ``git-v0/checkouts/<repo>/<rev>``),
-    named by its path relative to the bucket. Nothing is followed through a symlink.
+    named by its path relative to the bucket. When ``marker_suffix`` is given (uv 0.13 writes a ``.ok`` marker beside every
+    git checkout), a marker whose stem is a sibling folder belongs to that entry: the scan does not report it and a removal
+    unlinks it before the folder. Any other non-directory is reported special. Nothing is followed through a symlink.
     """
 
     def scan(
-        self, bucket_dir: str, depth: int, timeout_s: float
+        self,
+        bucket_dir: str,
+        depth: int,
+        timeout_s: float,
+        marker_suffix: str | None = None,
     ) -> list[ModelUvArchiveEntry]:
-        """Every entry of the bucket; an unreadable bucket or a scan past the deadline raises OSError, nothing is partial."""
-        deadline = time.monotonic() + timeout_s
+        """Every entry of the bucket. An unreadable entry or a scan past the deadline raises ScanIncompleteError carrying the entries read."""
         entries: list[ModelUvArchiveEntry] = []
+        try:
+            entries.extend(self.walk(bucket_dir, depth, timeout_s, marker_suffix))
+        except ScanIncompleteError as exc:
+            raise ScanIncompleteError(
+                exc.errno or errno.EIO,
+                exc.strerror or "scan incomplete",
+                str(exc.filename),
+                entries=entries,
+            ) from None
+        return entries
+
+    def walk(
+        self,
+        bucket_dir: str,
+        depth: int,
+        timeout_s: float,
+        marker_suffix: str | None = None,
+    ) -> Iterator[ModelUvArchiveEntry]:
+        """Yield each whole entry as soon as it is measured, the entry folder with the oldest own mtime first, so the caller can remove it before the next is read.
+
+        An unreadable tree is recorded and the walk goes on; once the walk is done a ScanIncompleteError names the first one.
+        Past ``timeout_s`` the ScanIncompleteError (ETIMEDOUT) is raised at once, after the entries already yielded.
+        """
+        deadline = time.monotonic() + timeout_s
+        first_failure: list[OSError] = []
 
         def check_time() -> None:
             if time.monotonic() > deadline:
-                raise OSError(f"{bucket_dir}: scan past the deadline")
+                raise ScanIncompleteError(
+                    errno.ETIMEDOUT,
+                    "scan past the deadline",
+                    bucket_dir,
+                    entries=[],
+                )
 
         def special(name: str) -> ModelUvArchiveEntry:
             return ModelUvArchiveEntry(
                 name=name, bytes=0, newest_mtime=0.0, linked=False, special=True
             )
 
+        def paired_marker(path: str, entry_name: str, suffix: str) -> bool:
+            """The marker ``<stem><suffix>`` of a folder ``<stem>`` beside it (never a symlink)."""
+            stem = entry_name[: -len(suffix)]
+            if not stem:
+                return False
+            sibling = os.path.join(path, stem)
+            return not os.path.islink(sibling) and os.path.isdir(sibling)
+
+        def walk_failed(exc: OSError) -> None:
+            raise exc
+
         def measure(path: str, name: str) -> ModelUvArchiveEntry:
+            """The entry's bytes, newest change and links; a file lost or denied under the walk makes the entry special (kept)."""
             total = 0
             newest = os.lstat(path).st_mtime
             linked = False
-            for root, dirs, files in os.walk(path, followlinks=False):
+            for root, dirs, files in os.walk(
+                path, followlinks=False, onerror=walk_failed
+            ):
                 check_time()
                 for child in files:
                     info = os.lstat(os.path.join(root, child))
@@ -343,23 +435,57 @@ class FilesystemUvArchive:
                 name=name, bytes=total, newest_mtime=newest, linked=linked
             )
 
-        def visit(path: str, relative: str, level: int) -> None:
+        def own_mtime(item: os.DirEntry[str]) -> tuple[float, str]:
+            try:
+                return (item.stat(follow_symlinks=False).st_mtime, item.name)
+            except OSError:
+                return (0.0, item.name)
+
+        def visit(
+            path: str, relative: str, level: int
+        ) -> Iterator[ModelUvArchiveEntry]:
             with os.scandir(path) as listing:
-                children = sorted(listing, key=lambda item: item.name)
+                children = sorted(listing, key=own_mtime)
             for child in children:
                 check_time()
                 name = f"{relative}/{child.name}" if relative else child.name
                 if not child.is_dir(follow_symlinks=False):
-                    entries.append(special(name))
+                    if (
+                        level >= depth
+                        and marker_suffix is not None
+                        and child.name.endswith(marker_suffix)
+                        and paired_marker(path, child.name, marker_suffix)
+                    ):
+                        continue  # the marker of the folder beside it: not an entry of its own
+                    yield special(name)
                 elif level >= depth:
-                    entries.append(measure(child.path, name))
+                    try:
+                        entry = measure(child.path, name)
+                    except ScanIncompleteError:
+                        raise
+                    except OSError as exc:
+                        # One unreadable tree: record it, keep the entry out of the walk and go on with the others.
+                        if exc.filename is None:
+                            exc.filename = child.path
+                        first_failure.append(exc)
+                        continue
+                    yield entry
                 else:
-                    visit(child.path, name, level + 1)
+                    yield from visit(child.path, name, level + 1)
 
-        visit(bucket_dir, "", 1)
-        return entries
+        yield from visit(bucket_dir, "", 1)
+        if first_failure:
+            failure = first_failure[0]
+            raise ScanIncompleteError(
+                failure.errno or errno.EIO,
+                failure.strerror or "unreadable entry",
+                str(failure.filename),
+                entries=[],
+            )
 
-    def remove(self, bucket_dir: str, name: str) -> None:
+    def remove(
+        self, bucket_dir: str, name: str, marker_suffix: str | None = None
+    ) -> None:
         parts = name.split("/")
         if len(parts) > 3 or any(part in ("", ".", "..") for part in parts):
             raise OSError(f"{name!r} is not an entry path inside the bucket")
@@ -369,7 +495,29 @@ class FilesystemUvArchive:
                 raise OSError(f"{name!r} is or sits under a symlink")
         if not os.path.isdir(target):
             raise OSError(f"{name!r} is not a directory")
-        shutil.rmtree(target)
+        if marker_suffix is not None:
+            # The marker goes first: a marker beside a half-removed folder makes uv trust the half.
+            marker = target + marker_suffix
+            try:
+                info = os.lstat(marker)
+            except FileNotFoundError:
+                info = None
+            if info is not None:
+                if not stat.S_ISREG(info.st_mode):
+                    raise OSError(f"{marker!r} is not a regular file")
+                os.unlink(marker)
+
+        def make_writable(
+            function: Callable[[str], object], path: str, _: BaseException
+        ) -> None:
+            # uv unpacks wheels and git checkouts read-only: lift the bits on the failing folder and its parent, retry once.
+            for folder in (os.path.dirname(path), path):
+                with contextlib.suppress(OSError):
+                    if os.path.isdir(folder) and not os.path.islink(folder):
+                        os.chmod(folder, 0o700)
+            function(path)
+
+        shutil.rmtree(target, onexc=make_writable)
 
 
 class FilesystemLaneLiveness:
@@ -629,6 +777,7 @@ class ShutilDisk:
             used_bytes=usage.used,
             total_bytes=usage.total,
             used_percent=100.0 * usage.used / usage.total if usage.total else 0.0,
+            free_bytes=usage.free,
         )
 
 
