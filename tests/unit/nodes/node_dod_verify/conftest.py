@@ -103,3 +103,11 @@ def _no_ambient_standard_ticket_cutover(monkeypatch: pytest.MonkeyPatch) -> None
         if root and not (Path(root) / "node_dod_verify" / "overlay.yaml").is_file()
     ]
     monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", os.pathsep.join(roots))
+
+
+@pytest.fixture(autouse=True)
+def _no_inherited_clone_refresh(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``collect()`` setdefaults this for the local gate (OMN-26725), so one test
+    leaves it set in its worker and a later one sees a behind clone
+    fast-forwarded where it expects a refusal."""
+    monkeypatch.delenv("DOD_VERIFY_REFRESH_PRODUCT_CLONE", raising=False)

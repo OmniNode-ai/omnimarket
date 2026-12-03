@@ -63,6 +63,9 @@ from omnimarket.events.dod_verify_retry import (
     ModelDodVerifyRetryState,
     reconcile_abandoned_attempt,
 )
+from omnimarket.handlers.bus_binding.declared_broker_publisher import (
+    DeclaredBrokerPublisher,
+)
 from omnimarket.nodes.node_dod_verify.handlers.handler_dod_verify import (
     HandlerDodVerify,
 )
@@ -234,32 +237,22 @@ def _build_probe_stdout(state: ModelDodVerifyState) -> str:
 
 def _git_info(working_dir: Path) -> tuple[str, str]:
     """Return (sha, branch) for ``working_dir`` or empty strings on any failure."""
-    sha = ""
-    branch = ""
+    found = ["", ""]
     try:
-        sha_proc = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
-            cwd=str(working_dir),
-            timeout=5,
-            check=False,
-        )
-        if sha_proc.returncode == 0:
-            sha = sha_proc.stdout.strip()
-        branch_proc = subprocess.run(
-            ["git", "branch", "--show-current"],
-            capture_output=True,
-            text=True,
-            cwd=str(working_dir),
-            timeout=5,
-            check=False,
-        )
-        if branch_proc.returncode == 0:
-            branch = branch_proc.stdout.strip()
+        for i, args in enumerate((["rev-parse", "HEAD"], ["branch", "--show-current"])):
+            proc = subprocess.run(
+                ["git", *args],
+                capture_output=True,
+                text=True,
+                cwd=str(working_dir),
+                timeout=5,
+                check=False,
+            )
+            if proc.returncode == 0:
+                found[i] = proc.stdout.strip()
     except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
         pass
-    return sha, branch
+    return found[0], found[1]
 
 
 def _build_receipt(
@@ -518,7 +511,9 @@ def main() -> None:
         attempt = _open_attempt(ledger, args.ticket_id)
         ledger.write(attempt)
 
-    handler = HandlerDodVerify()
+    handler = HandlerDodVerify(
+        verdict_publisher=DeclaredBrokerPublisher(node="node_dod_verify")
+    )
     try:
         state, _event = handler.run_verification(command)
     except BaseException as exc:
