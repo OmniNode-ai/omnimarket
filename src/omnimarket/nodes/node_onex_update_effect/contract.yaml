@@ -1,0 +1,67 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - onex Update Effect (OMN-25070)
+#
+# `onex update`: updates the uv-installed customer package omninode-onex in place. It reads the installed version from
+# the tool environment and the latest release from the package index, shows what changes, runs uv tool install with
+# --no-build, checks the new onex starts and restarts a dashboard that was running. It never writes ~/.onex.
+name: node_onex_update_effect
+contract_name: node_onex_update_effect
+node_name: node_onex_update_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: []
+
+description: >
+  Updates the customer's uv-installed omninode-onex in place: plans from the installed version and the package index,
+  installs the target with uv, verifies it, keeps packages the person added, and restarts a running dashboard. An onex
+  installed any other way is refused and left as it is, and a version is never moved backwards.
+
+handler:
+  module: omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update
+  class: HandlerOnexUpdate
+  input_model: omnimarket.nodes.node_onex_update_effect.models.model_onex_update.ModelOnexUpdateRequest
+  output_model: omnimarket.nodes.node_onex_update_effect.models.model_onex_update.ModelOnexUpdateResult
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: onex_update
+      handler:
+        name: HandlerOnexUpdate
+        module: omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update
+      input_model: omnimarket.nodes.node_onex_update_effect.models.model_onex_update.ModelOnexUpdateRequest
+      output_model: omnimarket.nodes.node_onex_update_effect.models.model_onex_update.ModelOnexUpdateResult
+
+# Run on the customer's machine from `onex update`, never over the bus.
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: "onex update, which builds the handler in process and prints its plan and result"
+  on_demand:
+    command: onex update
+    owner: OmniNode Platform Team
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 900000
+
+input_model:
+  name: ModelOnexUpdateRequest
+  module: omnimarket.nodes.node_onex_update_effect.models.model_onex_update
+  description: The index to read, an optional target version and wheel directory, and whether to install.
+output_model:
+  name: ModelOnexUpdateResult
+  module: omnimarket.nodes.node_onex_update_effect.models.model_onex_update
+  description: The plan, whether it was installed and what happened to a running dashboard.
+
+metadata:
+  transport_type: http
+  author: OmniNode Team
+  tags: [effect, onex-update]
