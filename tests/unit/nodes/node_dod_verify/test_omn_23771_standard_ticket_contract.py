@@ -288,6 +288,7 @@ class TestStandardTicketContract:
             "HOME": str(home),
             "OMNI_HOME": os.environ["OMNI_HOME"],
             "ONEX_SKILL_OVERLAY_ROOTS": os.environ["ONEX_SKILL_OVERLAY_ROOTS"],
+            "DOD_VERIFY_START_BUDGET_S": os.environ["DOD_VERIFY_START_BUDGET_S"],
         }
         return subprocess.run(
             [

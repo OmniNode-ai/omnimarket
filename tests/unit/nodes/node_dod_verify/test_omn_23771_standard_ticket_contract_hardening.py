@@ -356,6 +356,7 @@ class TestPlantedHeadFixtureRefusedByTheNodeCli:
             "PATH": os.environ.get("PATH", ""),
             "HOME": str(tmp_path),
             "ONEX_SKILL_OVERLAY_ROOTS": str(PLANTED_HEAD / "overlay"),
+            "DOD_VERIFY_START_BUDGET_S": os.environ["DOD_VERIFY_START_BUDGET_S"],
         }
         return subprocess.run(
             [
