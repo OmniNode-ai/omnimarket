@@ -73,15 +73,20 @@ dod_evidence:
         check_value: uv run --frozen pytest tests/unit/nodes/node_codex_landing_compute/test_landing_changed_files_hooks.py -q -k recorded_2026_11_18 --refuse-skips
         cwd: .
   - id: dod-omn25689-ac5-hook-diff
-    description: Inspect the patch for hook bypasses and test skips, and run the landing tests with skips refused.
+    description: Run the landing tests with skips refused. The patch inspection is the unbound local item dod-omn25689-no-bypass.
     source: manual
     binds_ac: [AC5]
     checks:
-      - check_type: command
-        check_value: "patch=$(git diff --no-ext-diff origin/dev...HEAD) || exit $?; ! printf '%s\\n' \"$patch\" | grep -E '^[-+].*(\x2D-no-verify|pytest.mark.(skip|xfail)|SKIP\x3D)'"
-        cwd: .
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_codex_landing_compute -q --refuse-skips
+        cwd: .
+  - id: dod-omn25689-no-bypass
+    description: The diff against the landing branch adds no hook bypass, skip or xfail; the unbound check is run by the local Done gate only because it reads the pushed head against the landing branch.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: "patch=$(git diff --no-ext-diff origin/dev...HEAD) || exit $?; ! printf '%s\\n' \"$patch\" | grep -E '^[-+].*(\x2D-no-verify|pytest.mark.(skip|xfail)|SKIP\x3D)'"
         cwd: .
   - id: dod-omn25689-ac6-receipt-check
     description: Hosted control for the probe receipt verifier. The installed h051 run is verified by the local check below.
