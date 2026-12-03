@@ -26,12 +26,13 @@ import json
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
 import yaml
 from nacl.public import PrivateKey, SealedBox
+from omnibase_spi.protocols.services import ProtocolSecretStore
 from pydantic import SecretStr, ValidationError
 
 from omnimarket.github_landing.github_landing_transport import (
@@ -668,7 +669,7 @@ class _HoldingStore:
 
 async def test_the_default_reader_hides_a_store_error_and_its_cause() -> None:
     with (
-        injected_secret_store(_RaisingStore()),  # type: ignore[arg-type]
+        injected_secret_store(cast(ProtocolSecretStore, _RaisingStore())),
         pytest.raises(OrgSecretSourceError) as raised,
     ):
         await read_org_secret_value(_REF[_NAME_USER])
@@ -680,7 +681,7 @@ async def test_the_default_reader_hides_a_store_error_and_its_cause() -> None:
 
 
 async def test_the_default_reader_reads_the_declared_reference_by_name() -> None:
-    with injected_secret_store(_HoldingStore()):  # type: ignore[arg-type]
+    with injected_secret_store(cast(ProtocolSecretStore, _HoldingStore())):
         value = await read_org_secret_value(_REF[_NAME_USER])
         missing = await read_org_secret_value(_REF[_NAME_PASSWORD])
     assert value is not None
@@ -706,7 +707,7 @@ async def test_the_default_reader_through_the_handler_refuses_a_failing_store(
         clock=lambda: _NOW,
         overlay=_overlay(),
     )
-    with injected_secret_store(_RaisingStore()):  # type: ignore[arg-type]
+    with injected_secret_store(cast(ProtocolSecretStore, _RaisingStore())):
         result = await handler.handle(_request())
     assert isinstance(result, ModelRepoWriteFailed)
     assert result.reason is EnumRepoWriteRefusal.ORG_SECRET_SOURCE_UNREADABLE

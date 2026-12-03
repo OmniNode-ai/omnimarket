@@ -18,7 +18,6 @@ LOCAL_IMPORT_ROOTS = {"omnimarket"}
 MODULE_TO_DISTRIBUTION = {
     "aiohttp": "aiohttp",
     "aiokafka": "aiokafka",
-    "asyncpg": "asyncpg",
     "confluent_kafka": "confluent-kafka",
     "httpx": "httpx",
     "jwt": "pyjwt",
