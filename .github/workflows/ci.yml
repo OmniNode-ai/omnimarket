@@ -3139,6 +3139,10 @@ jobs:
           uv venv --python 3.12 "$RUNNER_TEMP/customer-venv"
           uv pip install --python "$RUNNER_TEMP/customer-venv/bin/python" \
             omnibase-core omnibase-infra "$RUNNER_TEMP"/dist/omnimarket-*.whl
+          # The customer package declares `onex`; omnibase-core 0.47.85 on does
+          # not. --no-deps keeps this head's wheel, not the package's own pins.
+          uv pip install --python "$RUNNER_TEMP/customer-venv/bin/python" \
+            --no-deps ./packages/omninode-onex
       - name: Run the customer clean-install probe
         run: |
           python3 scripts/ci/customer_clean_install_delegate_probe.py \
