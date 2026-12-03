@@ -32,7 +32,13 @@ descriptor:
   purity: effectful
   idempotent: true
   side_effects:
-  - read-only SQLite reads of delegation_events and tenant_registry_mirror (mode=ro); no writes
+  - read-only SQLite reads of delegation_events and tenant_registry_mirror (query-only, OMN-25070); no writes
+runtime_dispatch:
+  external_trigger: onex metering and the local metering summary call read_tenant_records in process; nothing on the bus starts this node.
+  # A person runs onex metering, or the dashboard reads its metering summary; it never runs on a timer.
+  on_demand:
+    command: onex metering, which reads the tenant records in process and prints the typed result
+    owner: OmniNode Platform Team
 metadata:
   ticket: OMN-26449
   origin_tickets:
