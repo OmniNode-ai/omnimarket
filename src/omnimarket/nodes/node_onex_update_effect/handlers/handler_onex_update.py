@@ -146,7 +146,7 @@ class HandlerOnexUpdate:
         if broken:
             raise ModelOnexError(
                 f"onex {plan.target} was installed but {broken}. Go back with:"
-                f" uv tool install --python {PYTHON} --no-build"
+                f" {command[0]} tool install --python {PYTHON} --no-build"
                 f" {PACKAGE}=={plan.installed}"
             )
         dashboard = EnumOnexDashboardAfterUpdate.NOT_RUNNING

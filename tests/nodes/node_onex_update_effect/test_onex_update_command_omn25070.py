@@ -513,3 +513,10 @@ def test_a_proxy_onex_cannot_use_is_said_plainly(
     assert "Nothing was changed" in result.output
     assert "socksio" not in result.output
     assert machine.log("uv.log") == []
+
+
+def test_the_way_back_names_the_uv_that_was_used(machine: Machine) -> None:
+    (machine.state / "command.broken").write_text("")
+    result = machine.run()
+    assert result.exit_code == 1, result.output
+    assert f"Go back with: {machine.path / 'uv'} tool install" in result.output
