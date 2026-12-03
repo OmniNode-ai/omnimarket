@@ -84,6 +84,17 @@ LOCAL_CREDENTIAL_MODEL_TABLE = "local_byok_credential_models"
 MODEL_CHOSEN_BY_CUSTOMER: Final[str] = "customer"
 MODEL_CHOSEN_BY_CATALOGUE: Final[str] = "catalogue"
 
+#: OMN-26859: the order a reader takes ONE key per provider in. A row minted for
+#: another tenant (``cred_<tenant>_<provider>_<hex>``, folded in by
+#: ``onex secret register-tenant-key`` on a lab host) is that tenant's key, not the
+#: install's own, so it never outranks a ``cred_localinstall_`` row however newly it
+#: was registered. Among the install's own keys the newest registration still wins
+#: (OMN-26730); a store with no install row falls back to the newest row of any ref.
+LOCAL_INSTALL_FIRST_ORDER: Final[str] = (
+    f"(secret_ref LIKE 'cred\\_{LOCAL_INSTALL_TENANT_ID}\\_%' ESCAPE '\\') DESC, "
+    "registered_at DESC"
+)
+
 LOCAL_CREDENTIAL_DDL = f"""
 CREATE TABLE IF NOT EXISTS {LOCAL_CREDENTIAL_TABLE} (
     secret_ref     TEXT PRIMARY KEY,
@@ -366,7 +377,7 @@ def resolve_local_byok_credential_ref(
     try:
         row = conn.execute(
             f"SELECT secret_ref FROM {LOCAL_CREDENTIAL_TABLE} WHERE provider = ? AND {_legacy_scope(conn)} "
-            "ORDER BY registered_at DESC LIMIT 1",
+            f"ORDER BY {LOCAL_INSTALL_FIRST_ORDER} LIMIT 1",
             (normalized,),
         ).fetchone()
     finally:
@@ -392,7 +403,7 @@ def resolve_local_byok_credential_plan(
     try:
         row = conn.execute(
             f"SELECT plan FROM {LOCAL_CREDENTIAL_TABLE} WHERE provider = ? AND {_legacy_scope(conn)} "
-            "ORDER BY registered_at DESC LIMIT 1",
+            f"ORDER BY {LOCAL_INSTALL_FIRST_ORDER} LIMIT 1",
             (normalized,),
         ).fetchone()
     finally:
@@ -421,7 +432,7 @@ def resolve_local_byok_credential_models(
     try:
         row = conn.execute(
             f"SELECT secret_ref, model FROM {LOCAL_CREDENTIAL_TABLE} "
-            f"WHERE provider = ? AND {_legacy_scope(conn)} ORDER BY registered_at DESC LIMIT 1",
+            f"WHERE provider = ? AND {_legacy_scope(conn)} ORDER BY {LOCAL_INSTALL_FIRST_ORDER} LIMIT 1",
             (normalized,),
         ).fetchone()
         if row is None:
