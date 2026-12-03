@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: "1.0.0"
+ticket_id: OMN-26865
+title: "The undeclared-read check accepts a setting the reading node declares in its own contract.yaml"
+summary: The undeclared-read check admits an env read that the reading node's own contract.yaml declares with a name and a default, still admits the declared_settings overlay, and admits nothing wider.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn26865-contract-declaration
+    statement: An env read is declared by the reading node's own contract.yaml (name and default) or by the declared_settings overlay, and by nothing wider.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the undeclared-read check accepts an env read that the reading node declares (name and default) in its own contract.yaml, and still accepts the private declared_settings overlay, and never accepts anything wider -- falsifier: red-first unit test from the real case, OMNIMARKET_APR_SETTINGS with and without the contract declaration (uv run pytest tests/test_undeclared_read_check.py -q in omnimarket)"
+evidence_requirements:
+  - kind: tests
+    description: The undeclared read check tests pass at the pushed head, the real case with and without the contract declaration among them.
+    command: uv run --frozen pytest tests/test_undeclared_read_check.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn26865-ac1-contract-declaration
+    description: "AC1: OMNIMARKET_APR_SETTINGS read in a node is refused with no contract declaration and admitted when that node's contract.yaml declares it with a default; a declaration with no default, another node's contract, a read outside a node and a non-env read stay refused; the overlay register still admits it."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_undeclared_read_check.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
