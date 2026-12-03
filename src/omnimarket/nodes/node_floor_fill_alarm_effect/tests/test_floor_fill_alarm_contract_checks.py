@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -54,6 +53,18 @@ import sys
 
 sys.stdout.write(open(os.environ["FIXTURE_PR_JSON"], encoding="utf-8").read())
 """
+FAKE_LANE_BRIEF = """import os
+import re
+import sys
+
+ledger = os.environ["FIXTURE_LEDGER"]
+if sys.argv[1] != "grep" or not os.path.exists(ledger):
+    sys.exit(2)
+pattern = re.compile(sys.argv[2])
+for number, row in enumerate(open(ledger, encoding="utf-8").read().splitlines(), 1):
+    if pattern.search(row):
+        sys.stdout.write("ledger.md:" + str(number) + ":" + row + "\\n")
+"""
 FAKE_SSH = '#!/bin/sh\nshift\nexec sh -c "$1"\n'
 ALARM_ROW = "2026-11-16T10:00:00Z | STATUS | lane=floor-fill-alarm | actor=script:floor-fill-alarm-check | model=none | ticket=OMN-24873 | alarm=floor-fill-unclaimed | alarm-key=abc | lane x no CLAIM key=floor:a:b 12 minutes"
 
@@ -92,16 +103,14 @@ class _Host:
         self.home = root / "home"
         (self.home / "docs" / "tracking").mkdir(parents=True)
         (self.home / ".onex_state" / "floor-fill-alarm").mkdir(parents=True)
-        # The ledger file the checks read, named by the check itself (its path under $OMNI_HOME).
-        named = re.search(
-            r"\$OMNI_HOME/(docs/tracking/\S+?\.md)",
-            _checks("OMN-24873", "dod-omn24873-ac5-integration-proof")[2],
-        )
-        assert named is not None
-        self.ledger = self.home / named.group(1)
+        # The ledger file the fake ledger reader (lane_brief grep) reads on this host.
+        self.ledger = self.home / "docs" / "tracking" / "ledger.md"
         scripts = root / "plugin" / "skills" / "merge-drain" / "scripts"
         scripts.mkdir(parents=True)
         (scripts / "pr_state_local.py").write_text(FAKE_PR_STATE, encoding="utf-8")
+        brief = root / "plugin" / "skills" / "lane-brief" / "scripts"
+        brief.mkdir(parents=True)
+        (brief / "lane_brief.py").write_text(FAKE_LANE_BRIEF, encoding="utf-8")
         self.pr_file = root / "pr.json"
         self.pr_file.write_text("", encoding="utf-8")
         self.pr_state = ""
@@ -110,10 +119,10 @@ class _Host:
         self.watcher_head = _head()
 
     def ledger_env(self, command: str) -> dict[str, str]:
-        """The variable the check names for its ledger file (read from the check itself), set to this host's file."""
-        named = re.search(r'test -s "\$(\w+)"', command)
-        assert named is not None
-        return {named.group(1): str(self.ledger)}
+        """The checks name no ledger file: they read rows through the ledger reader, which this host's file backs."""
+        assert "ROLLING_WORK_LEDGER" not in command
+        assert "ONEX_LEDGER_PATH" not in command
+        return {}
 
     @property
     def pr_json(self) -> str:
@@ -131,6 +140,7 @@ class _Host:
             "OMNI_HOME": str(self.home),
             "FIXTURE_CHECKS": str(self.checks_file),
             "FIXTURE_PR_JSON": str(self.pr_file),
+            "FIXTURE_LEDGER": str(self.ledger),
             "OMNI_PLUGIN_ROOT": str(self.root / "plugin"),
             "FIXTURE_WATCHER_HEAD": self.watcher_head,
             "TMPDIR": str(self.root),

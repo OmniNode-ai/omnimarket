@@ -52,8 +52,12 @@ def _read_lines(path: Path, what: str) -> list[str]:
         raise ProofMissingError(f"{what} {path} unreadable: {exc}") from exc
 
 
+_GREP_PREFIX = re.compile(r"^[^|\s]+:\d+:(?=\d{4}-)")
+
+
 def _cells(row: str) -> list[str]:
-    return [cell.strip() for cell in row.split(CELL_SEPARATOR)]
+    """The cells of a ledger row; a row printed by the ledger reader's grep carries a ``<file>:<line>:`` prefix, dropped."""
+    return [cell.strip() for cell in _GREP_PREFIX.sub("", row).split(CELL_SEPARATOR)]
 
 
 def install_stamp(ledger: Path, ticket: str, host: str, head: str) -> datetime:
@@ -124,7 +128,10 @@ def checks_since_install(check_log: Path, since: datetime) -> None:
 
 def no_handoff(ledger: Path, pull_request: str) -> None:
     named = re.compile(rf"pr=(?:[\w.-]+/)?{re.escape(pull_request)}(?:\s|$)")
-    for row in _read_lines(ledger, "ledger"):
+    rows = _read_lines(ledger, "ledger")
+    if not any(row.strip() for row in rows):
+        raise ProofMissingError(f"ledger {ledger} holds no rows: nothing was read")
+    for row in rows:
         cells = _cells(row)
         to_controller = (
             len(cells) > 2 and cells[1] == "MSG" and "to=landing-controller" in cells

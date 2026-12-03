@@ -22,7 +22,6 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from urllib.parse import urlsplit
 
-import yaml
 from omnibase_core.validators.no_unguarded_git_subprocess import (
     scrub_git_location_env,
 )
@@ -31,11 +30,22 @@ from omnimarket.models.model_omnidash_host import (
     ModelOmnidashBranchTip,
     ModelOmnidashHostRow,
     ModelOmnidashHostSchedule,
+    contract_digest,
+    contract_local_text,
+    service_unit_of,
 )
 
 from .handler_omnidash_host_effect import OmnidashPollError
 
 BUILD_OK_MARKER = ".omnidash-host-build-ok"
+_DIGEST_CHARS = 12
+
+
+def build_dir_name(host: ModelOmnidashHostRow, sha: str) -> str:
+    """A build folder is keyed by the source sha and the digest of its rendered contract, so a changed contract is a new folder and the served one is never rebuilt under the running unit."""
+    return f"{sha}-{contract_digest(host)[:_DIGEST_CHARS]}"
+
+
 # Vite 6 answers only IP and localhost Host headers unless the serving name is added here.
 ALLOWED_HOSTS_ENV = "__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS"
 _NODE_DIST_OS: Mapping[str, str] = {"Linux": "linux", "Darwin": "darwin"}
@@ -79,6 +89,41 @@ def service_env(host: ModelOmnidashHostRow) -> dict[str, str]:
         ALLOWED_HOSTS_ENV: serve_hostname(host),
         "CI": "1",
     }
+
+
+def read_env_file(path: Path) -> dict[str, str]:
+    """KEY=VALUE lines of an env file (comments, blanks, ``export`` and one layer of quotes handled)."""
+    values: dict[str, str] = {}
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        line = line.removeprefix("export ").lstrip()
+        key, _, value = line.partition("=")
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        values[key.strip()] = value
+    return values
+
+
+def health_path_of(
+    host: ModelOmnidashHostRow, schedule: ModelOmnidashHostSchedule
+) -> str:
+    """The route a health check reads: the probe route in serve mode, the page otherwise."""
+    return schedule.serve_health_path if host.mode == "serve" else schedule.health_path
+
+
+def serve_candidate(
+    host: ModelOmnidashHostRow, schedule: ModelOmnidashHostSchedule, target: Path
+) -> tuple[list[str], dict[str, str]]:
+    """The server-entry command and environment of a serve-mode candidate on the scratch port."""
+    env = {**os.environ, **service_env(host)}
+    for file in host.env_files:
+        env.update(read_env_file(Path(file)))
+    env.update(host.env)
+    env["PORT"] = str(host.scratch_port)
+    return [str(target / schedule.serve_runner), schedule.serve_entry], env
 
 
 def _run(
@@ -240,7 +285,7 @@ class SystemOmnidashHostPorts:
         schedule: ModelOmnidashHostSchedule,
         sha: str,
     ) -> str | None:
-        target = self.builds_dir(host) / sha
+        target = self.builds_dir(host) / build_dir_name(host, sha)
         if (target / BUILD_OK_MARKER).is_file():
             return None
         shutil.rmtree(target, ignore_errors=True)
@@ -265,16 +310,7 @@ class SystemOmnidashHostPorts:
                 shutil.rmtree(target, ignore_errors=True)
                 return f"{name} failed (exit {done.returncode}): {_tail(done)}"
         (target / "contract.local.yaml").write_text(
-            yaml.safe_dump(
-                {
-                    "data_source": {
-                        "url": host.projection_api_url,
-                        "projection_tenant_id": host.projection_tenant_id,
-                    }
-                },
-                sort_keys=True,
-            ),
-            encoding="utf-8",
+            contract_local_text(host), encoding="utf-8"
         )
         for name, argv in (
             ("npm ci", ["npm", "ci", "--no-audit", "--no-fund"]),
@@ -298,22 +334,25 @@ class SystemOmnidashHostPorts:
         schedule: ModelOmnidashHostSchedule,
         sha: str,
     ) -> str | None:
-        target = self.builds_dir(host) / sha
+        target = self.builds_dir(host) / build_dir_name(host, sha)
         env = {**os.environ, **service_env(host)}
         serve = urlsplit(host.serve_url)
         header = f"{serve.hostname}:{host.scratch_port}"
+        argv = [
+            "npm",
+            "run",
+            "dev",
+            "--",
+            "--host",
+            host.bind_address,
+            "--port",
+            str(host.scratch_port),
+            "--strictPort",
+        ]
+        if host.mode == "serve":
+            argv, env = serve_candidate(host, schedule, target)
         process = subprocess.Popen(
-            [
-                "npm",
-                "run",
-                "dev",
-                "--",
-                "--host",
-                host.bind_address,
-                "--port",
-                str(host.scratch_port),
-                "--strictPort",
-            ],
+            argv,
             cwd=target,
             env=env,
             stdout=subprocess.DEVNULL,
@@ -322,7 +361,7 @@ class SystemOmnidashHostPorts:
         )
         try:
             return self._wait_ok(
-                f"http://{host.bind_address}:{host.scratch_port}{schedule.health_path}",
+                f"http://{host.bind_address}:{host.scratch_port}{health_path_of(host, schedule)}",
                 header,
                 schedule.health_timeout_seconds,
                 process,
@@ -364,7 +403,7 @@ class SystemOmnidashHostPorts:
         root = Path(host.build_root)
         link = root / schedule.current_link
         previous = os.readlink(link) if link.is_symlink() else None
-        self._point(link, str(self.builds_dir(host) / sha))
+        self._point(link, str(self.builds_dir(host) / build_dir_name(host, sha)))
         failure = self._restart_and_probe(host, schedule)
         if failure is None:
             return None
@@ -387,7 +426,12 @@ class SystemOmnidashHostPorts:
     ) -> str | None:
         env = dict(os.environ)
         done = _run(
-            ["systemctl", "--user", "restart", f"{schedule.service_unit}.service"],
+            [
+                "systemctl",
+                "--user",
+                "restart",
+                f"{service_unit_of(host, schedule)}.service",
+            ],
             cwd=None,
             env=env,
             timeout=schedule.health_timeout_seconds,
@@ -396,7 +440,7 @@ class SystemOmnidashHostPorts:
             return f"systemctl restart failed (exit {done.returncode}): {_tail(done)}"
         serve = urlsplit(host.serve_url)
         return self._wait_ok(
-            f"http://{host.bind_address}:{host.port}{schedule.health_path}",
+            f"http://{host.bind_address}:{host.port}{health_path_of(host, schedule)}",
             f"{serve.hostname}:{host.port}",
             schedule.health_timeout_seconds,
             None,
@@ -413,7 +457,11 @@ class SystemOmnidashHostPorts:
         if not builds.is_dir():
             return
         others = sorted(
-            (child for child in builds.iterdir() if child.name not in keep),
+            (
+                child
+                for child in builds.iterdir()
+                if child.name.partition("-")[0] not in keep
+            ),
             key=lambda child: child.stat().st_mtime,
             reverse=True,
         )

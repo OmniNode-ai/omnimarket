@@ -15,19 +15,26 @@ Failing control: a snapshot that reads zero free slots starts nothing and is not
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
+from omnimarket.nodes.node_floor_fill_orchestrator.container.container_live import (
+    _snapshot_lane_pool,
+)
+from omnimarket.nodes.node_floor_fill_orchestrator.handlers.adapter_floor_seams_live import (
+    LiveFloorPool,
+)
 from omnimarket.nodes.node_floor_fill_orchestrator.models import (
     EXIT_CODE_BY_STATUS,
     EnumFloorFillStatus,
 )
-from omnimarket.nodes.node_floor_fill_orchestrator.models.model_floor_fill_config import (
-    FloorFillConfigError,
-)
 from omnimarket.nodes.node_floor_fill_orchestrator.models.model_floor_fill_live_settings import (
     load_floor_fill_live_settings,
+)
+from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
+    FloorFillUnreadableError,
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
     InMemoryFloorStateStore,
@@ -137,41 +144,27 @@ def test_measured_cause_sends_a_host_without_the_pool_engine_does_not_fill(
     assert _reserved(store) == 0
 
 
-def test_measured_cause_sends_unbound_live_seams_still_send_nothing(
-    tmp_path: Path,
-) -> None:
-    """The live profile still leaves the tickets, brake and stop seams unbound: the recorded floor with two free slots
-    answers an unbound seam by name and starts nothing (AC3 is the pool seam only)."""
-    out, code, store = _tick(tmp_path, free=2, age_seconds=5, bind_seams=False)
-    assert "unbound:" in out, out
-    assert "pool-unread" not in out
-    assert code == DEGRADED, out
-    assert _reserved(store) == 0
-
-
 def test_measured_cause_sends_an_overlay_without_the_pool_keys_names_them(
     tmp_path: Path,
 ) -> None:
-    """A live overlay written before the pool keys existed refuses naming each of the four, it never half-loads."""
+    """A live overlay written before the pool keys existed still loads, and its pool is unread naming each key: the
+    fill reads that as an unread pool and sends nothing, never as zero free slots."""
     section = _live_section(tmp_path)
-    for name in (
+    names = (
         "pool_snapshot_path",
         "pool_record_suffix",
         "pool_snapshot_max_age_seconds",
         "pool_engine",
-    ):
+    )
+    for name in names:
         del section[name]
-    with pytest.raises(FloorFillConfigError) as refused:
-        load_floor_fill_live_settings(section)
-    assert set(refused.value.keys) == {
-        f"floor_fill_live.{name}"
-        for name in (
-            "pool_snapshot_path",
-            "pool_record_suffix",
-            "pool_snapshot_max_age_seconds",
-            "pool_engine",
-        )
-    }
+    settings = load_floor_fill_live_settings(section)
+    assert all(getattr(settings, name) is None for name in names)
+    pool = _snapshot_lane_pool(settings, lambda: datetime.now(UTC))
+    with pytest.raises(FloorFillUnreadableError) as refused:
+        LiveFloorPool(pool, "claude").free_slots()
+    for name in names:
+        assert f"floor_fill_live.{name}" in refused.value.cause
 
 
 def test_measured_cause_sends_the_settings_bound_governs_not_the_record_bound(

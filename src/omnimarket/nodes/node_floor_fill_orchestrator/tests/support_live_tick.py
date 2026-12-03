@@ -28,6 +28,7 @@ from omnimarket.nodes.node_floor_fill_orchestrator.models.model_floor_fill_live_
     load_floor_fill_live_settings,
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.scripted_ports import (
+    ScriptedClock,
     ScriptedTickets,
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.store import (
@@ -140,6 +141,8 @@ def live_section(tmp_path: Path, engine: str = "claude") -> dict[str, Any]:
         "pool_record_suffix": SUFFIX,
         "pool_snapshot_max_age_seconds": SETTINGS_MAX_AGE_SECONDS,
         "pool_engine": engine,
+        "mint_timeout_seconds": 5.0,
+        "andon_state_dir": str(tmp_path / "andon"),
     }
 
 
@@ -202,7 +205,7 @@ def live_tick(
             dsn="unused",
             store=store,
             fetch_text=lambda _url, _timeout: record,
-            pool_clock=lambda: now,
+            clock=ScriptedClock(now),
             **seams,
         ),
     )

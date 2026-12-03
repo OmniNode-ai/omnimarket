@@ -16,10 +16,12 @@ Failure modes, each caught below:
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 from textual.widgets import DataTable, Static
 
+from omnimarket.handlers.routing.provider_feature_flags import provider_turned_off
 from omnimarket.models.model_local_server_details import ModelLocalServerDetails
 from omnimarket.nodes.node_onex_setup_effect.cli_model_table import entry_key
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
@@ -91,10 +93,16 @@ def _app(runner: _Runner) -> OnexTui:
 
 
 async def _open(pilot, command: str) -> None:
-    await _type(pilot, command)
+    """A tab; "/config" here means adding models, now the Model tab's +
+    (OMN-26688)."""
+    await _type(pilot, "/model" if command == "/config" else command)
     await pilot.press("enter")
     await pilot.pause()
     await pilot.pause()
+    if command == "/config":
+        await pilot.app.open_add_models()
+        for _ in range(6):
+            await pilot.pause()
 
 
 async def test_model_opens_with_one_row_per_server_and_each_its_own_test() -> None:
@@ -118,7 +126,8 @@ async def test_model_opens_with_one_row_per_server_and_each_its_own_test() -> No
 
 
 async def test_config_and_delegation_open_with_two_servers_of_one_model() -> None:
-    """FM1 on the other two screens that show the same table."""
+    """FM1: two servers of one model open /delegation, which lists the agents
+    and no models table since OMN-26688 (the Model tab's FM1 test has them)."""
     runner = _Runner(
         [],
         by_command={
@@ -130,7 +139,8 @@ async def test_config_and_delegation_open_with_two_servers_of_one_model() -> Non
     async with app.run_test(size=(160, 44)) as pilot:
         await _open(pilot, "/delegation")
         assert isinstance(app.screen, DelegationScreen)
-        assert app.screen.query_one("#selected").query_one(DataTable).row_count == 3
+        assert len(app.screen.query(".agent-name")) == 1
+        assert list(app.screen.query("ModelTable")) == []
 
 
 async def test_picking_the_second_server_sends_its_url() -> None:
@@ -190,10 +200,13 @@ async def test_the_status_bar_says_auto_and_how_many_models_when_none_is_first()
 
 
 async def test_the_status_bar_says_reading_until_the_setup_is_read() -> None:
-    """S1: before the first read, nothing about a model is claimed."""
+    """S1: before the first read, only the saved state shows (OMN-26620 AC7)."""
     import asyncio
 
     from omnimarket.nodes.node_onex_setup_effect.cli_tui import ModelTuiStatus
+    from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
+        tui_design,
+    )
 
     gate = asyncio.Event()
 
@@ -201,11 +214,22 @@ async def test_the_status_bar_says_reading_until_the_setup_is_read() -> None:
         await gate.wait()
         return ModelTuiStatus(models=0)
 
+    from omnimarket.nodes.node_onex_setup_effect.cli_tui import StatusStore
+
+    design = tui_design()
+    StatusStore.save(ModelTuiStatus(model="Saved-Model", delegation="off"))
+    saved = {"model": "Saved-Model"}
     app = OnexTui(root=_root, runner=_Runner([]), load_status=slow)
     async with app.run_test() as pilot:
         await pilot.pause()
         status = str(app.query_one("#status").render())
-        assert "reading your setup" in status
+        # AC7: the saved state seeds the bar at once, never "reading your setup…".
+        assert design.words["status_reading"] not in status
+        assert str(saved.get("model")) in status
+        assert (
+            design.words["delegation_off"] in status
+            or design.words["delegation_hook"] in status
+        )
         assert "not set" not in status
         gate.set()
         await pilot.pause()
@@ -239,19 +263,22 @@ async def test_config_shows_what_is_set_up_and_offers_the_users_own_server() -> 
     async with app.run_test(size=(170, 46)) as pilot:
         await _open(pilot, "/config")
         assert isinstance(app.screen, SetupScreen)
+        # OMN-26620: the Selected line holds what is ticked this visit; the
+        # models already set up are the Model tab's.
         basket = str(app.screen.query_one("#basket", Static).render())
-        assert "none yet" not in basket
-        assert f"{_MODEL} on vllm.test:8000" in basket
-        assert f"{_MODEL} on llama.test:8000" in basket
+        assert basket == "Selected  none yet"
         app.screen.query_one("#provider").value = "local"
         await pilot.pause()
-        assert app.screen.query_one("#url", Input).value == _VLLM
+        # Any number of servers: marking Local Model asks for another address;
+        # "Add models" on your own server is what offers the stored one.
+        assert app.screen.query_one("#url", Input).value == ""
         summary = str(app.screen.query_one(".summary", Static).render())
         assert "3 models · 3 servers" in summary
 
 
-async def test_delegation_table_names_each_selected_server() -> None:
-    """S3: hook delegation includes each selected server."""
+async def test_the_model_table_names_each_selected_server() -> None:
+    """S3: each selected server is named, on the Model tab since the
+    Delegation tab lost its models table (OMN-26688)."""
     from textual.widgets import DataTable
 
     runner = _Runner(
@@ -271,8 +298,8 @@ async def test_delegation_table_names_each_selected_server() -> None:
 
     app = OnexTui(root=_root, runner=runner, load_status=_status, read_server=native)
     async with app.run_test(size=(170, 46)) as pilot:
-        await _open(pilot, "/delegation")
-        table = app.screen.query_one("#selected").query_one(DataTable)
+        await _open(pilot, "/model")
+        table = app.screen.query_one("#models").query_one(DataTable)
         rows = [
             " ".join(str(cell) for cell in table.get_row_at(i))
             for i in range(table.row_count)
@@ -333,13 +360,24 @@ async def test_config_lists_providers_in_yaml_order_and_fills_no_url() -> None:
     async with app.run_test(size=(170, 46)) as pilot:
         await _open(pilot, "/config")
         assert isinstance(app.screen, SetupScreen)
-        picker = setup_provider_traits().picker
-        select = app.screen.query_one("#provider")  # radio options (OMN-23413)
-        assert select.value == picker[0].provider
-        assert [b.name for b in select.query(RadioButton)] == [
-            entry.provider for entry in picker
+        # Declared providers, including Local, precede the catalog additions.
+        picker = [  # less a provider its feature flag keeps off
+            e
+            for e in setup_provider_traits().picker_providers()
+            if provider_turned_off(e.provider) is None
         ]
-        assert picker[-1].provider == "local"
+        select = app.screen.query_one("#provider")  # radio options (OMN-23413)
+        assert {b.name for b in select.query(RadioButton)} == {
+            entry.provider for entry in picker
+        }
+        declared = {e.provider for e in setup_provider_traits().picker}
+        local_index = next(
+            i for i, entry in enumerate(picker) if entry.provider == "local"
+        )
+        catalog_indices = [
+            i for i, entry in enumerate(picker) if entry.provider not in declared
+        ]
+        assert local_index < min(catalog_indices)
         select.value = "local"
         await pilot.pause()
         assert app.screen.query_one("#url", Input).value == ""
@@ -481,7 +519,6 @@ async def test_saving_delegation_keeps_delegation_open_and_shows_the_outcome() -
 
 async def test_saving_config_keeps_config_open_and_shows_the_outcome() -> None:
     """W5."""
-    from omnimarket.nodes.node_onex_setup_effect.cli_tui import SetupScreen
 
     found = json.dumps({"status": "ready", "models": ["llama3.2"]})
     report = json.dumps(
@@ -499,21 +536,25 @@ async def test_saving_config_keeps_config_open_and_shows_the_outcome() -> None:
     async with app.run_test(size=(170, 46)) as pilot:
         await _open(pilot, "/config")
         app.screen.query_one("#provider").value = "local"
+        await pilot.pause()
+        app.screen.query_one("#url").value = _VLLM
         await _wait_for_models(pilot)
         table = app.screen.query_one("#found")
         table.set_ticked([entry_key(e) for e in table.entries])
         await pilot.press("ctrl+s")
-        await _settle(pilot)
-        assert isinstance(app.screen, SetupScreen)
+        await _settle(pilot, 20)
+        # OMN-26688: saved and tested, the Model tab shows your models.
+        assert type(app.screen).__name__ == "ModelPickScreen"
         assert [c for c in runner.calls if c[:2] == ("models", "add")]
-        assert "Ready" in str(app.screen.query_one("#note").render())
 
 
 async def test_clicking_another_tab_never_shows_the_main_screen() -> None:
     """T1: the next tab is read while this one stays up, then swapped in."""
     from textual.widgets import Tabs
 
-    from omnimarket.nodes.node_onex_setup_effect.cli_tui import SetupScreen
+    from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
+        ProvidersScreen,
+    )
 
     runner = _Slow([], by_command={("models", "list"): _rows()})
     app = _app(runner)
@@ -522,13 +563,23 @@ async def test_clicking_another_tab_never_shows_the_main_screen() -> None:
         await pilot.press("enter")
         await _settle(pilot, 20)
         assert isinstance(app.screen, ModelPickScreen)
-        app.screen.query_one(Tabs).active = "tab-config"
+        tabs = app.screen.query_one(Tabs)
+        # On a loaded runner the Tab children mount after the screen shows;
+        # setting `active` before they exist raises "No Tab with id".
+        # The bound is wall-clock, not an iteration count: on a saturated shard
+        # one pause outlasts its nominal 0.05 s, so a count gave the mount far
+        # less than the seconds it nominally stood for (OMN-26652, Split 8/20).
+        deadline = time.monotonic() + 60.0
+        while not tabs.query("#tabs-list > #tab-config"):
+            assert time.monotonic() < deadline, "the config tab never mounted"
+            await pilot.pause(0.05)
+        tabs.active = "tab-config"
         for _ in range(40):
             await pilot.pause(0.05)
             assert len(app.screen_stack) >= 2, "the main screen showed"
-            if isinstance(app.screen, SetupScreen):
+            if isinstance(app.screen, ProvidersScreen):
                 break
-        assert isinstance(app.screen, SetupScreen)
+        assert isinstance(app.screen, ProvidersScreen)
         assert len(app.screen_stack) == 2  # swapped, not stacked
 
 
@@ -583,7 +634,7 @@ async def test_a_tab_opens_from_the_last_read_setup_before_reading_again() -> No
         await pilot.press("tab")
         await pilot.pause(0.1)  # well inside the 0.3 s a read takes
         assert isinstance(app.screen, DelegationScreen)
-        assert app.screen.query_one("#selected").query_one(DataTable).row_count == 3
+        assert len(app.screen.query(".agent-name")) == 1
         await pilot.pause(0.5)
         assert runner.calls.count(("models", "list", "--json")) == reads + 1
 
@@ -853,7 +904,6 @@ def _record_toasts(
 
 async def test_saving_a_model_pops_up_done(monkeypatch: pytest.MonkeyPatch) -> None:
     """X1."""
-    from omnimarket.nodes.node_onex_setup_effect.cli_tui import SetupScreen
 
     found = json.dumps({"status": "ready", "models": ["llama3.2"]})
     report = json.dumps(
@@ -872,12 +922,14 @@ async def test_saving_a_model_pops_up_done(monkeypatch: pytest.MonkeyPatch) -> N
     async with app.run_test(size=(170, 46)) as pilot:
         await _open(pilot, "/config")
         app.screen.query_one("#provider").value = "local"
+        await pilot.pause()
+        app.screen.query_one("#url").value = _VLLM
         await _wait_for_models(pilot)
         table = app.screen.query_one("#found")
         table.set_ticked([entry_key(e) for e in table.entries])
         await pilot.press("ctrl+s")
-        await _settle(pilot)
-        assert isinstance(app.screen, SetupScreen)
+        await _settle(pilot, 20)
+        assert type(app.screen).__name__ == "ModelPickScreen"  # OMN-26688
         done = [t for t in toasts if t[0] == "Done"]
         assert done
         assert done[-1][1] == "information"
@@ -902,25 +954,6 @@ async def test_a_failed_remove_pops_up_failed_with_the_reason(
         assert failed
         assert failed[-1][1] == "error"
         assert reason in failed[-1][2]
-
-
-async def test_adding_on_config_pops_up_added(monkeypatch: pytest.MonkeyPatch) -> None:
-    """X3."""
-    found = json.dumps({"status": "ready", "models": ["llama3.2"]})
-    runner = _Runner(
-        [], by_command={("models", "list"): _rows(), ("models", "discover"): found}
-    )
-    app = _app(runner)
-    toasts = _record_toasts(app, monkeypatch)
-    async with app.run_test(size=(170, 46)) as pilot:
-        await _open(pilot, "/config")
-        app.screen.query_one("#provider").value = "local"
-        await _wait_for_models(pilot)
-        table = app.screen.query_one("#found")
-        table.set_ticked([entry_key(e) for e in table.entries])
-        app.screen.query_one("#add").press()
-        await _settle(pilot)
-        assert [t for t in toasts if t[0] == "Added"]
 
 
 async def test_a_failed_save_keeps_the_chosen_models_for_a_retry() -> None:
@@ -948,6 +981,8 @@ async def test_a_failed_save_keeps_the_chosen_models_for_a_retry() -> None:
     async with app.run_test(size=(170, 46)) as pilot:
         await _open(pilot, "/config")
         app.screen.query_one("#provider").value = "local"
+        await pilot.pause()
+        app.screen.query_one("#url").value = _VLLM
         await _wait_for_models(pilot)
         table = app.screen.query_one("#found")
         table.set_ticked([entry_key(e) for e in table.entries])
@@ -1006,6 +1041,8 @@ async def test_a_stored_model_whose_test_failed_is_reported_as_added() -> None:
     async with app.run_test(size=(170, 46)) as pilot:
         await _open(pilot, "/config")
         app.screen.query_one("#provider").value = "local"
+        await pilot.pause()
+        app.screen.query_one("#url").value = _VLLM
         await _wait_for_models(pilot)
         screen = app.screen
         real_note = screen._note

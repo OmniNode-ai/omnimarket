@@ -413,6 +413,10 @@ def _install(tmp_path: Path, overlay: dict[str, object]) -> tuple[int, str, str]
         run_schedule,
     )
     from omnimarket.nodes.node_floor_fill_orchestrator.tests.support import OVERLAY
+    from omnimarket.nodes.node_floor_fill_orchestrator.tests.test_floor_fill_schedule_unit_environment import (
+        DECLARED_ENVIRONMENT,
+        host_row,
+    )
 
     root = tmp_path / "registry"
     python = root / ".onex-dispatch-venv" / "bin" / "python"
@@ -431,6 +435,8 @@ def _install(tmp_path: Path, overlay: dict[str, object]) -> tuple[int, str, str]
         ],
         {"floor_fill": OVERLAY, **overlay},
         hosts=[(OVERLAY["host_id"], True)],
+        host_rows=[host_row()],
+        environment=DECLARED_ENVIRONMENT,
         home=tmp_path,
         run=lambda command: __import__("subprocess").CompletedProcess(
             list(command), 0, "", ""
