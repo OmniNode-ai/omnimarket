@@ -216,6 +216,22 @@ def test_omnimarket_pin_carries_the_onex_setup_fix() -> None:
     assert pinned >= ONEX_SETUP_FIX_RELEASE, pinned
 
 
+# omnimarket 0.4.335 carries the store read that survives a killed writer and
+# the dashboard start on a new install (OMN-25070, 2026-12-03).
+STORE_READ_FIX_RELEASE = Version("0.4.335")
+
+
+@pytest.mark.unit
+def test_omnimarket_pin_carries_the_store_read_fix() -> None:
+    dependencies = _project()["dependencies"]
+    assert isinstance(dependencies, list)
+    pins = {
+        Requirement(str(item)).name: Requirement(str(item)) for item in dependencies
+    }
+    pinned = Version(next(iter(pins["omnimarket"].specifier)).version)
+    assert pinned >= STORE_READ_FIX_RELEASE, pinned
+
+
 @pytest.mark.unit
 def test_release_workflow_has_its_own_tag_and_checks_the_installer_pin() -> None:
     import fnmatch

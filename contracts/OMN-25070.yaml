@@ -234,3 +234,16 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest -q --no-cov tests/unit/local_deployment/test_store_read_recovers_hot_journal_omn25070.py
         cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-onex-002-pins-omnimarket-0-4-335
+    description: omninode-onex 0.0.2 pins omnimarket==0.4.335, the release that carries the store read after a
+      killed writer and the dashboard start on a new install, and the package test still holds every pin with ==.
+      Fails at the merge base, where the pin is omnimarket==0.4.334.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: command
+        check_value: grep -qF '"omnimarket==0.4.335"' packages/omninode-onex/pyproject.toml
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omninode_onex_package_omn25070.py -k carries_the_store_read_fix
+        cwd: ${OMNI_HOME}/omnimarket
