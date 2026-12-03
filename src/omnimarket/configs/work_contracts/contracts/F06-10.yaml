@@ -22,7 +22,7 @@ acceptance:
     - '{answer}'
     environment:
       path: uv.lock
-      sha256: 3b878775b0d9c79041755603ecaab779d3f46fbc31427e42232eecb154184b80
+      sha256: f6428fe7ae019b408702c0bf3c1677266feac45508696d995b66e8875840b1bc
     expected_exit: 0
     target: src/omnibase_core/models/delegation/model_remote_task_state.py
     patch:
