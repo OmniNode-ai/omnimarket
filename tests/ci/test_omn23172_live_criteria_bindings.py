@@ -7,10 +7,10 @@ from pathlib import Path
 import yaml
 
 CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "OMN-23172.yaml"
-LIVE_LABELS = {"AC1", "AC2"}
+LIVE_LABELS = {"AC1", "AC2", "AC6"}
 # The live AC1 and AC2 are proved by a change outside this repository (R2 inputs test and
-# workflow_dispatch runs); no test or run of this repository proves them.
-PROVED_HERE: set[str] = set()
+# workflow_dispatch runs); this repository proves only AC6, the rendered R2 unit's overlay roots.
+PROVED_HERE: set[str] = {"AC6"}
 
 
 def _retirements(contract: dict) -> set[tuple[str, str]]:
@@ -52,6 +52,14 @@ def test_every_gone_or_unproved_binding_of_the_old_contract_is_retired() -> None
         ("dod-omn23172-chain-tenant-keyless", "AC5"),
     }:
         assert (item, label) in retired
+
+
+def test_ac6_is_bound_by_the_overlay_roots_item() -> None:
+    contract = yaml.safe_load(CONTRACT.read_text())
+    bound = {
+        label for item in contract["dod_evidence"] for label in item.get("binds_ac", [])
+    }
+    assert "AC6" in bound
 
 
 def test_contract_declares_no_criterion_it_cannot_bind() -> None:

@@ -8,6 +8,9 @@ interfaces_touched: []
 requirements:
 - id: req-omn23172-local-tier
   statement: Scenario R2 adds the lab's local servers that answer now, least busy first, and a pinned address that no longer answers cannot turn the scenario red while two local servers answer.
+  acceptance:
+  - id: AC6
+    statement: 'AC6: the R2 hourly unit on the dev host renders with ONEX_SKILL_OVERLAY_ROOTS set, and the next scheduled R2 run passes without ONEX_CORE_041 -- falsifier: the rendered unit''s Environment lines and the R2 scenario ledger row after the fix is installed'
 evidence_requirements:
 - kind: tests
   description: The pool chain tests and scenario R2's golden and error chain tests pass at the pushed head. At origin/dev the pool chain tests fail (the pool seam does not exist).
@@ -62,8 +65,10 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect/test_chain_tenant_keyless.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn23172-r2-unit-overlay-roots
-  description: 'The R2 unit carries the overlay roots (this change binds no live criterion: the live ticket lists AC1 and AC2, which a change outside this repository proves, and the bindings of AC1, AC2, AC3 and AC5 that this contract carried are retired by entry); the unit rendered with the roots carries the line and the ladder with no roots has an empty local tier.'
+  description: 'The R2 unit carries the overlay roots (binds the live AC6; the live AC1 and AC2 are proved by a change outside this repository, and the bindings of AC1, AC2, AC3 and AC5 that this contract carried are retired by entry); the unit rendered with the roots carries the line and the ladder with no roots has an empty local tier.'
   source: manual
+  binds_ac:
+  - AC6
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_delegation_scenario_r2_effect/test_unit_overlay_roots.py -q --no-cov -n 0 -p no:randomly
