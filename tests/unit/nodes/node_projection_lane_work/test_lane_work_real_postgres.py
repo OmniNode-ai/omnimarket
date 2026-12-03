@@ -33,6 +33,7 @@ from omnimarket.nodes.node_projection_lane_work.handlers.handler_projection_lane
     LaneWorkProjectionWriter,
 )
 from omnimarket.projection.runner import MessageMeta
+from tests.unit.nodes.node_lane_work_orchestrator.rig_lane_work import Rig
 from tests.unit.nodes.node_projection_lane_work.receipts import (
     blocked_workflow,
     handed_off_workflow,
@@ -173,3 +174,32 @@ async def test_the_terminal_rows_hold_only_ended_workflows() -> None:
             "WHERE terminal_kind IS NOT NULL ORDER BY workflow_id"
         )
         assert [r["workflow_id"] for r in rows] == ["b-2-1", "c-3-1"]
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_the_orchestrators_published_records_write_one_terminal_row() -> None:
+    """OMN-26832: the whole transition record the orchestrator publishes is the input."""
+    rig = Rig()
+    rig.to_handed_off()
+    records = [payload for _, payload in rig.orchestrator.journal.read("transition")]
+    async with _migrated_writer() as (writer, connection, schema):
+        for offset, payload in enumerate(records):
+            meta = MessageMeta(
+                partition=0,
+                offset=offset,
+                fallback_id=f"o{offset}",
+                topic=TOPIC_LANE_WORK_TRANSITION,
+            )
+            written = await writer._project_and_report(
+                TOPIC_LANE_WORK_TRANSITION, payload, meta
+            )
+            assert len(written) == 1
+        rows = await connection.fetch(
+            f"SELECT workflow_id, terminal_kind, transitions_taken "
+            f"FROM {schema}.lane_work_workflow"
+        )
+        assert [(r["workflow_id"], r["terminal_kind"]) for r in rows] == [
+            (rig.workflow_id, "handed_off")
+        ]
+        assert rows[0]["transitions_taken"] == 8

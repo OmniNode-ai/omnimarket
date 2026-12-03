@@ -15,6 +15,8 @@ requirements:
     statement: 'AC2: the pool orders by waiting requests, drops a server that does not answer, names a shared server once, and is empty when no spread group is declared; one live server leaves the order assertion red -- falsifier: `uv run pytest tests/nodes/node_delegation_scenario_r2_effect/test_local_pool_chain.py -q -k "pool or one_live"`'
   - id: AC3
     statement: 'AC3: the overlay drift read judges each overlay''s current store document through the document_model its setting declares; a known good responders document reads WORKING and one naming a tier the model refuses reads NOT_WORKING, named by field and never by value -- falsifier: `uv run pytest tests/nodes/node_overlay_drift_effect/test_overlay_drift_store_documents.py -q`'
+  - id: AC5
+    statement: 'AC5: the chain-routed checks act through a keyless chain tenant the gateway row names (chain_tenant_slug and chain_secret_name), so the gateway walks the responder chain for them; a known good run served by local passes, the same checks run as the keyed tenant fail serving_tier_is_chain_pick, and the row names the pair whole or not at all -- falsifier: `uv run pytest tests/nodes/node_delegation_check_probe_effect/test_chain_tenant_keyless.py -q`'
 evidence_requirements:
 - kind: tests
   description: The pool chain tests and scenario R2's golden and error chain tests pass at the pushed head. At origin/dev the pool chain tests fail (the pool seam does not exist).
@@ -58,4 +60,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_overlay_drift_effect/test_overlay_drift_store_documents.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn23172-chain-tenant-keyless
+  description: The chain-routed checks act through the keyless chain tenant; the known good run passes and the known bad run through the keyed tenant fails the serving clause.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_check_probe_effect/test_chain_tenant_keyless.py -q --no-cov -n 0 -p no:randomly
     cwd: .
