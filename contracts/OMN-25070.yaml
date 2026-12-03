@@ -4,26 +4,26 @@ ticket_id: OMN-25070
 title: The customer package omninode-onex declares the customer launchers and pins its distributions
 summary: >-
   omnimarket now holds the customer package omninode-onex under packages/omninode-onex. It carries
-  no code, declares onex and omni-agent with omnibase_core's CLI as their target, and pins
+  no code, declares only onex with omnibase_core's CLI as its target, and pins
   omnibase-core, omnibase-infra, omnibase-spi, omnimarket and omninode-memory with ==. A customer runs uv tool install
-  omninode-onex, which links only the named package's launchers, so exactly onex and omni-agent
-  land on PATH. During the testing phase omnibase-core keeps declaring the same two launchers.
+  omninode-onex, which links only the named package's launchers, so exactly onex
+  lands on PATH; omni-agent is not a customer command (operator ruling, 2026-11-25).
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
   - id: req-omn25070-customer-package
-    statement: The customer package declares exactly onex and omni-agent, pins each distribution with ==,
+    statement: The customer package declares exactly onex, pins each distribution with ==,
       and its wheel carries no code.
     acceptance:
       - id: AC2
         statement: >-
-          AC2 (testing-phase form, package part): the package declares exactly onex and omni-agent with
+          AC2 (package part): the package declares exactly onex, and not omni-agent, with
           omnibase_core's target, pins omnibase-core, omnibase-infra, omnibase-spi, omnimarket and omninode-memory with ==, pins
           omnimarket no newer than this repository's version, and its built wheel holds only its dist-info --
           falsifier: uv run pytest tests/ci/test_omninode_onex_package_omn25070.py fails on omnimarket
           dev, where packages/omninode-onex does not exist. The install part (uv tool install puts
-          exactly onex and omni-agent on PATH and onex runs) is the opt-in
+          exactly onex on PATH and onex runs) is the opt-in
           tests/e2e/test_setup_packaged_journey.py -k customer_launchers_only, run with
           ONEX_TEST_ONEX_WHEEL set.
   - id: req-omn25070-curl-installer
@@ -38,7 +38,7 @@ requirements:
           anything, every platform not supported yet (Intel macOS, Windows, musl Linux, any other CPU or
           system); never builds from source; never runs a uv archive whose sha256 differs from the value in the script; refuses,
           naming the file and leaving it unchanged, when a launcher it did not install is in uv's bin
-          directory; and installs, reinstalls and upgrades leaving exactly onex and omni-agent on PATH --
+          directory; and installs, reinstalls and upgrades leaving exactly onex on PATH --
           falsifier: uv run pytest tests/ci/test_omninode_onex_install_sh_omn25070.py fails on omnimarket
           dev, where neither the node nor its request exists; the real install cases run with ONEX_TEST_ONEX_WHEEL set,
           on each platform in .github/workflows/onex-installer.yml.
@@ -84,6 +84,16 @@ requirements:
           inventory -- falsifier: uv run --frozen pytest tests/unit/scripts/test_application_relation_inventory.py -q
           --no-cov, which fails on dev e6b5f20c2affd1cf776bdffbb8506c5612a0a6b2 (3 failed, 27 passed), where the
           inventory lacks node_overlay_drift_effect.
+  - id: req-omn25070-sign-in-failure-messages
+    statement: When sign-in, sign-out or settings fail, the TUI says in plain words what happened and what to do next, and stays open.
+    acceptance:
+      - id: AC15
+        statement: >-
+          AC15 (amendment 2026-12-03): a failing settings load, an unconfirmed sign-out, a repeated sign-in
+          failure and a failed environment switch each show a message naming the next step, keep the raw error
+          in the DEBUG log only, and leave the app open -- falsifier: uv run --frozen pytest
+          tests/unit/nodes/node_onex_setup_effect/test_sign_in_failures_ac9_omn25070.py -q --no-cov, which fails
+          on dev a58276b73f5992570883af9d56ab8cc3d622fc21, where the file does not exist.
 evidence_requirements:
   - kind: tests
     description: The package tests; the opt-in install check runs with ONEX_TEST_ONEX_WHEEL set.
@@ -101,6 +111,15 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/ci/test_omninode_onex_package_omn25070.py -q --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-onex-only-launcher
+    description: The customer package declares only onex, and a re-added omni-agent launcher is refused. Both
+      bound tests fail on dev, where the package still declares omni-agent.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omninode_onex_package_omn25070.py -k "declares_exactly_the_customer_launchers or leaked_omni_agent"
         cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-curl-installer
     description: The installer's platform, checksum and conflict cases, run through bash from stdin. The bound
@@ -175,4 +194,32 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/scripts/test_application_relation_inventory.py -q --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-ac15-sign-in-failure-messages
+    description: The TUI sign-in, sign-out and settings failure paths say what to do next and keep the app open. The bound test file does not exist at the merge base.
+    source: manual
+    binds_ac:
+      - AC15
+    execution_scope: hosted_and_local
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_sign_in_failures_ac9_omn25070.py -q --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-installer-reinstall
+    description: The rendered installer refuses a foreign onex on PATH and leaves it, never downgrades, restarts a
+      dashboard served by an older onex and shows the interactive look only in a terminal.
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omninode_onex_installer_reinstall_omn25070.py
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-onex-update
+    description: onex update shows what changes, upgrades the uv-installed customer package in place, keeps settings
+      and refuses an onex installed any other way.
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_onex_update_effect
         cwd: ${OMNI_HOME}/omnimarket

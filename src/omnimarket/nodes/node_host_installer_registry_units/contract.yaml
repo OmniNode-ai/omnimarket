@@ -1014,8 +1014,16 @@ units:
       requires: clean git checkout that carries entry_file
     environment_path_overrides:
       - ONEX_SKILL_OVERLAY_ROOTS
+      - ONEX_SECRET_RESOLVER_CONFIG_PATH
     # OMN-23323: an overlay root is never a worktree; the installer refuses one, in a default or an override.
     environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    # OMN-26043: the fall-through leg of C13 and C14 reads llm.openrouter.api_key through the secret store reference
+    # (the dev OpenRouter tier's own read). The dev runtime resolves that reference through the resolver config it mounts
+    # (/app/data/delegation/secret_resolver.yaml) and the lane's Infisical login; the unit carries the same two by
+    # declaration: the dev lane's resolver config (unit_settings/delegation-check-probe-secret-resolver.dev.yaml, names and
+    # folders only) and the host's own machine identity file, which holds the INFISICAL_* login. Measured on h051
+    # (q-fallthru-133000): with neither, the reference resolved to nothing.
+    environment_file: .omnibase/.env
     # OMN-26043: the settings store reader keeps the probe's two settings rows (delegation_check_responders and
     # delegation_check_gateway) in its snapshot directory, which has the layout of a root of node settings. It is appended
     # as the last root, so every root declared above still answers first. With it absent the probe found neither row (measured on h051).
@@ -1025,6 +1033,7 @@ units:
     environment:
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}:{marketplace_root}/plugins/onex-overlays/overlays"
       ONEX_STATE_DIR: "{registry_root}/.onex_state"
+      ONEX_SECRET_RESOLVER_CONFIG_PATH: "{registry_root}/omnimarket/src/omnimarket/nodes/node_host_installer_registry_units/unit_settings/delegation-check-probe-secret-resolver.dev.yaml"
       # OMN-26043: the probe publishes its event on the lane bus named in its overlay; the lane declaration table
       # (config/lab/ci_bus_lanes.yaml) that names the lane's broker is found under these two roots, as for the other
       # registry units. No KAFKA_* variable names a broker (measured on h051: the unit rendered none and the event was not delivered).

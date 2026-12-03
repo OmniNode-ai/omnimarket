@@ -87,11 +87,8 @@ def _no_live_durable_gate(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _restore_clone_refresh_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``apply_execution_audience_defaults`` setdefaults the clone-refresh flag
-    into ``os.environ`` for the local Done gate, and nothing unsets it. Record
-    the variable as absent now so the teardown removes whatever a test's
-    ``collect`` call left behind, rather than letting it fast-forward the stale
-    clone of a later test in the same process."""
-    monkeypatch.setenv("DOD_VERIFY_REFRESH_PRODUCT_CLONE", "")
-    monkeypatch.delenv("DOD_VERIFY_REFRESH_PRODUCT_CLONE")
+def _no_inherited_clone_refresh(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``collect()`` setdefaults this for the local gate (OMN-26725), so one test
+    leaves it set in its worker and a later one sees a behind clone
+    fast-forwarded where it expects a refusal."""
+    monkeypatch.delenv("DOD_VERIFY_REFRESH_PRODUCT_CLONE", raising=False)
