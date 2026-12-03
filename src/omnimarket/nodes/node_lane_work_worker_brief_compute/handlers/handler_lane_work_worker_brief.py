@@ -21,14 +21,14 @@ from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayNotFoundError,
     load_structured_overlay,
 )
-from omnimarket.nodes.node_lane_work_worker_brief_compute.models.model_worker_brief_overlay import (
-    ModelWorkerBriefOverlay,
-)
-from omnimarket.nodes.node_lane_work_worker_brief_compute.models.model_worker_brief_request import (
+from omnimarket.models.lane_work_worker_brief.model_worker_brief_request import (
     ModelWorkerBriefRequest,
 )
-from omnimarket.nodes.node_lane_work_worker_brief_compute.models.model_worker_brief_result import (
+from omnimarket.models.lane_work_worker_brief.model_worker_brief_result import (
     ModelWorkerBriefResult,
+)
+from omnimarket.nodes.node_lane_work_worker_brief_compute.models.model_worker_brief_overlay import (
+    ModelWorkerBriefOverlay,
 )
 
 OVERLAY_NODE_NAME = "node_lane_work_worker_brief_compute"
@@ -66,8 +66,8 @@ class HandlerLaneWorkWorkerBrief:
             "",
             f"Workflow: {request.workflow_id} (attempt {request.attempt}). Worker lane: {request.worker_lane}.",
             f"Repository: {request.owner}/{request.repo}. Pull request: {request.pr_number}.",
-            f"Ticket: {request.ticket or 'none'}. Head: {request.head_sha}.",
-            f"Failing check: {request.check_name}.",
+            f"Ticket: {request.ticket or 'none'}. Head: {request.head_sha or 'not named'}.",
+            f"Failing check: {request.check_name or 'not named'}.",
             f"Classifier verdict: {request.verdict_event}"
             + (f" ({request.verdict_class})." if request.verdict_class else "."),
             "",
