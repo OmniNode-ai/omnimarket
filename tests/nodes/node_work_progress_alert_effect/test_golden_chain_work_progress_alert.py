@@ -33,16 +33,24 @@ def test_golden_chain_rides_heartbeat_and_reaches_slack() -> None:
     alert = _contract(ALERT)
     carrier = _contract("node_alert_channel_liveness_effect")
     publish = _contract("node_slack_publish_effect")
+    # OMN-19998: the lane stall event is the node's second subscription; the heartbeat chain is unchanged.
     assert set(alert["event_bus"]["subscribe_topics"]) == {
-        "onex.evt.platform.node-heartbeat.v1"
+        "onex.evt.platform.node-heartbeat.v1",
+        "onex.evt.omnimarket.lane-stall-detected.v1",
     }
-    assert set(alert["event_bus"]["subscribe_topics"]) <= set(
-        carrier["event_bus"]["subscribe_topics"]
-    )
+    assert set(alert["event_bus"]["subscribe_topics"]) - {
+        "onex.evt.omnimarket.lane-stall-detected.v1"
+    } <= set(carrier["event_bus"]["subscribe_topics"])
     slack = "onex.cmd.omnimarket.slack-publish.v1"
     stalled = "onex.evt.omnimarket.work-progress-stalled.v1"
     terminal = "onex.evt.omnimarket.work-progress-evaluated.v1"
-    assert set(alert["event_bus"]["publish_topics"]) == {slack, stalled, terminal}
+    append = "onex.cmd.omnimarket.work-ledger-append-requested.v1"  # OMN-19998
+    assert set(alert["event_bus"]["publish_topics"]) == {
+        slack,
+        append,
+        stalled,
+        terminal,
+    }
     assert slack in publish["event_bus"]["subscribe_topics"]
     assert slack == publish["runtime_dispatch"]["command_topic"]
     assert alert["terminal_event"] == terminal

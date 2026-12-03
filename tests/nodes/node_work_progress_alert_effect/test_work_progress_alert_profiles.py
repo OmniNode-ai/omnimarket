@@ -90,7 +90,10 @@ def _topics() -> tuple[str, str, str]:
         ).read_text()
     )
     bus = contract["event_bus"]
-    assert bus["subscribe_topics"] == [HEARTBEAT]
+    assert bus["subscribe_topics"] == [
+        HEARTBEAT,
+        "onex.evt.omnimarket.lane-stall-detected.v1",  # OMN-19998
+    ]
     suffix = uuid4().hex[:12]
 
     def unique(topic: str) -> str:

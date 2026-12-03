@@ -32,6 +32,15 @@ handler_routing:
         name: HandlerWorkProgressAlert
         module: omnimarket.nodes.node_work_progress_alert_effect.handlers.handler_work_progress_alert
       handler_module: omnimarket.nodes.node_work_progress_alert_effect.handlers.handler_work_progress_alert
+    # OMN-19998: the lane-silence pusher's stall event, answered with one ledger MSG to the orchestrator.
+    - operation: lane_stall_notice
+      topic: onex.evt.omnimarket.lane-stall-detected.v1
+      handler:
+        name: HandlerLaneStallNotice
+        module: omnimarket.nodes.node_work_progress_alert_effect.handlers.handler_lane_stall_notice
+      event_model:
+        name: ModelLaneStallDetected
+        module: omnimarket.nodes.node_work_progress_alert_effect.models.model_lane_stall_detected
 
 terminal_event: onex.evt.omnimarket.work-progress-evaluated.v1
 
@@ -68,8 +77,11 @@ secrets:
 event_bus:
   subscribe_topics:
     - onex.evt.platform.node-heartbeat.v1
+    # OMN-19998: lane stall events from the lane-silence pusher; each becomes one ledger MSG.
+    - onex.evt.omnimarket.lane-stall-detected.v1
   publish_topics:
     - onex.cmd.omnimarket.slack-publish.v1
+    - onex.cmd.omnimarket.work-ledger-append-requested.v1
     - onex.evt.omnimarket.work-progress-stalled.v1
     - onex.evt.omnimarket.work-progress-evaluated.v1
   dlq_topics:
@@ -79,7 +91,16 @@ externally_consumed_topics:
   - onex.evt.omnimarket.work-progress-stalled.v1
   - onex.evt.omnimarket.work-progress-evaluated.v1
 
+# OMN-19998: the lane stall event is produced outside the node graph, by the operator Mac's lane-silence
+# pusher (a typed ModelLaneStallDetected: lane, ticket, host, minutes_silent, newest_row_text, newest_row_at).
+externally_produced_topics:
+  - topic: onex.evt.omnimarket.lane-stall-detected.v1
+    producer: "the lane-silence pusher on the operator Mac, under the Mac lane login"
+
 published_events:
+  - event_type: ModelWorkLedgerAppendRequest
+    topic: onex.cmd.omnimarket.work-ledger-append-requested.v1
+    description: One MSG row to orchestrator-31d9-swarm per lane stall event, under one request id.
   - event_type: WorkProgressStalled
     topic: onex.evt.omnimarket.work-progress-stalled.v1
     description: One lane over the budget of its phase, under the finding's idempotency key.
@@ -96,6 +117,8 @@ descriptor:
     - effects
 
 dod_evidence:
+  - test: tests/nodes/node_work_progress_alert_effect/test_lane_stall_notice.py
+    description: "A lane stall event yields one MSG row to orchestrator-31d9-swarm under one request id carrying the lane, ticket, host, minutes silent and the newest row text; a redelivery appends nothing; an event that breaks the typed model is refused"
   - test: tests/nodes/node_work_progress_alert_effect/test_stall_emits_command.py
     description: "A stalled lane yields one stall event and one slack-publish command with one key, repeated by the next evaluation; a new entering row gives a new key"
   - test: tests/nodes/node_work_progress_alert_effect/test_gather_lanes.py

@@ -1315,3 +1315,10 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_dod_verify/test_omn19998_containment_roots_symlinked_worktrees.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn19998-lane-stall-topic-consumer
+    description: A lane stall event on onex.evt.omnimarket.lane-stall-detected.v1 (lane, ticket, host, minutes_silent, newest_row_text, newest_row_at) is declared in the contract of node_work_progress_alert_effect, answered with one MSG row to orchestrator-31d9-swarm under one request id, a redelivery appends nothing, and an event that breaks the typed model is refused.
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_work_progress_alert_effect/test_lane_stall_notice.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
