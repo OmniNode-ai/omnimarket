@@ -28,6 +28,7 @@ from typing import Literal
 import yaml
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
+from omnimarket.handlers.repository_retirement_policy import load_retirement_policy
 from omnimarket.models.model_clone_lock_policy import ModelCloneLockPolicy
 from omnimarket.models.model_host_reconcile import (
     ModelGatePurityFact,
@@ -64,11 +65,9 @@ from .reconcile_failure_alarm import (
     failure_alert_text,
     failure_friction_row,
 )
-from .retired_repositories import (
-    load_retirement_policy,
-    retired_repository_findings,
-)
+from .retired_repositories import retired_repository_findings
 from .venv_build_lock_facts import venv_build_lock_fact
+from .venv_floor_facts import venv_floor_fact
 
 
 def _parse_guard_readback(stdout: str) -> tuple[str, str, int, tuple[str, ...]]:
@@ -825,8 +824,6 @@ class _ReconcilePass:
                     repo,
                     "--state-dir",
                     str(self.root / ".onex_state"),
-                    "--ledger",
-                    self.request.ledger,
                     "--lock-age-s",
                     str(self.request.step_timeout_s),
                 ]
@@ -984,6 +981,9 @@ class _ReconcilePass:
                 )
             else:
                 self.facts.append(lock_fact)
+            floor_fact = venv_floor_fact(sp, market / "pyproject.toml")
+            if floor_fact is not None:
+                self.facts.append(floor_fact)
         gate = self.root / "omnibase_infra/.venv"
         gate_sp = self.site_packages(gate)
         if gate_sp:

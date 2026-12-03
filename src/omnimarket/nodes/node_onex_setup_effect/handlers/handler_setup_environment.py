@@ -10,8 +10,7 @@ model-PR implementation with its legacy state writer explicitly disabled.
 from __future__ import annotations
 
 import asyncio
-import os
-import stat
+import contextlib
 from pathlib import Path
 from typing import Literal
 
@@ -19,7 +18,7 @@ from omnibase_core.cli.cli_user_config import read_user_config, user_config_path
 from pydantic import SecretStr
 
 from omnimarket.handlers import handler_model_keys as model_keys
-from omnimarket.handlers import setup_model_connections
+from omnimarket.handlers import model_catalog, setup_model_connections
 from omnimarket.handlers.delegation_first_choice import read_first_choice
 from omnimarket.handlers.handler_endpoint_connections import (
     HandlerModelConnections,
@@ -55,6 +54,7 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_setup_step_request imp
 from omnimarket.nodes.node_onex_setup_effect.protocols.protocol_setup_step import (
     SetupStepRefusedError,
 )
+from omnimarket.nodes.node_onex_setup_effect.setup_file_read import _read
 
 _Step = Literal["workspace", "user_config", "runtime_config", "identity", "models"]
 
@@ -64,23 +64,6 @@ MODELS_SKIPPED_NOTICE = (
     "no local model server configured; bring your own key or use the cloud route. "
     "Add a local model later with: onex models add local --url <base url> --model <name>"
 )
-
-
-def _read(path: Path) -> str | None:
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except FileNotFoundError:
-        return None
-    except OSError:
-        raise ValueError("Expected a bounded regular setup file") from None
-    with os.fdopen(fd, "rb") as source:
-        info = os.fstat(source.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_size > 1024 * 1024:
-            raise ValueError("Expected a bounded regular setup file")
-        raw = source.read(1024 * 1024 + 1)
-    if len(raw) > 1024 * 1024:
-        raise ValueError("Expected a bounded regular setup file")
-    return raw.decode()
 
 
 def _owned_runtime_config(plan: ModelSetupPlan) -> str | None:
@@ -372,6 +355,11 @@ class HandlerSetupEnvironment:
         elif self.name == "identity":
             mint_local_tenant_identity(db_path=LocalByokCredentialStore().db_path)
         else:
+            # The one place setup reads the model price list, so a session never
+            # does: delegation calls price from the copy kept here. A failed read
+            # leaves the earlier copy, or the list shipped in the install.
+            with contextlib.suppress(Exception):
+                model_catalog.refresh_models_dev(self._home)
             for desired in plan.providers:
                 try:
                     self._apply_provider(plan, desired)

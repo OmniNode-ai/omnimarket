@@ -17,7 +17,6 @@ check.
 
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 import shutil
@@ -32,6 +31,8 @@ import yaml
 from omnibase_core.validators.no_unguarded_git_subprocess import (
     scrub_git_location_env,
 )
+
+from omnimarket.handlers.work_contracts.loader import pin_digest
 
 pytestmark = pytest.mark.unit
 
@@ -59,6 +60,14 @@ lock = Path("uv.lock")
 text = lock.read_text()
 new, n = re.subn(r'(name = "omnimarket"\\nversion = )"[^"]+"', rf'\\1"{{version}}"', text, count=1)
 assert n == 1, "uv.lock has no omnimarket package entry"
+# `uv lock` on the reopened dev also re-resolves the dependency set; model that
+# with one dependency entry moving, because the work-contract pin digest masks
+# the self-entry version and the lock revision (OMN-26769) and so only a change
+# elsewhere in the lock moves it.
+new, n = re.subn(
+    r'(\\[\\[package\\]\\]\\nname = "(?!omnimarket")[^"]+"\\nversion = ")(\\d+)', lambda m: m.group(1) + str(int(m.group(2)) + 1), new, count=1
+)
+assert n == 1, "uv.lock has no dependency entry with a numeric version"
 lock.write_text(new)
 """
 
@@ -252,7 +261,7 @@ def test_reopen_dev_repin_moves_every_uv_lock_pin_in_the_commit(
     before = _uv_lock_pins(copy)
     assert len(before) >= 70, "the corpus pins uv.lock in 70 contracts today"
     reopen_dev(copy, tmp_path)
-    digest = hashlib.sha256((copy / "uv.lock").read_bytes()).hexdigest()
+    digest = pin_digest(copy / "uv.lock")
     after = _uv_lock_pins(copy)
     assert [p for p, _ in after] == [p for p, _ in before]
     assert {sha for _, sha in after} == {digest}, (
@@ -338,3 +347,19 @@ def test_bump_applied_to_copy_fails_when_one_pin_is_left_behind(
     assert pins.returncode != 0, (
         f"one stale pin ({victim.name}) must fail the pins test"
     )
+
+
+def test_repin_digest_is_the_loaders_pin_digest(pristine: Path) -> None:
+    """The stdlib repin and the loader must digest uv.lock the same way."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "runtime_work_contract_repin",
+        REPO_ROOT / "src/omnimarket/nodes/node_release/runtime_work_contract_repin.py",
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    assert module.lock_digest(pristine) == pin_digest(pristine / "uv.lock")

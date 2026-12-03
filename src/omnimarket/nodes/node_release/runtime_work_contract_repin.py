@@ -45,6 +45,14 @@ _ENV_PIN = re.compile(
     r"(?m)^(?P<head>[ \t]*environment:[ \t]*\n[ \t]*path:[ \t]*uv\.lock[ \t]*\n"
     r"[ \t]*sha256:[ \t]*)(?P<digest>[0-9a-f]{64})(?P<tail>[ \t]*)$"
 )
+#: The loader (``omnimarket.handlers.work_contracts.loader.pin_digest``) digests
+#: uv.lock without its lock-format revision and its omnimarket self-entry
+#: version. Mirrored here because this file is stdlib-only and run by path; a
+#: test pins the two digests together.
+_LOCK_REVISION = re.compile(r"^revision = \d+$", re.MULTILINE)
+_LOCK_SELF_VERSION = re.compile(
+    r'(\[\[package\]\]\nname = "omnimarket"\nversion = )"[^"\n]*"'
+)
 _FLOOR = re.compile(r">= \(\d+, \d+, \d+\)")
 _FINAL = re.compile(r"^\d+\.\d+\.\d+$")
 
@@ -61,9 +69,17 @@ def lock_version(root: Path) -> str:
     raise RepinError("uv.lock has no omnimarket package entry")
 
 
+def lock_digest(root: Path) -> str:
+    """The digest a work contract pins for ``uv.lock`` (the loader's own rule)."""
+    text = (root / "uv.lock").read_bytes().decode()
+    text = _LOCK_REVISION.sub("revision = *", text, count=1)
+    text = _LOCK_SELF_VERSION.sub(r'\1"*"', text, count=1)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
 def repin_environment_pins(root: Path) -> list[Path]:
     """Rewrite every stale ``uv.lock`` environment pin; return the changed files."""
-    digest = hashlib.sha256((root / "uv.lock").read_bytes()).hexdigest()
+    digest = lock_digest(root)
     changed: list[Path] = []
     for path in sorted((root / CORPUS_CONTRACTS).glob("*.yaml")):
         text = path.read_text(encoding="utf-8")
