@@ -5,6 +5,13 @@ summary: node_work_ledger_emit_effect dials the broker its contract overlay decl
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn23452-ac1-accepted-20261129t2345z:
+    - label: AC1
+      criterion_hash: e9991eac32dd0dabe60b55d8e84eeddc32ef5ee205bc325f1f2b2b050ed5c610
+      proposed_by: lane=dod-closeout-bind-2026-11-29T2345Z-c2
+      accepted_by: lane=dod-closeout-accept-2026-11-29T2345Z-c2
 requirements:
 - id: req-omn23452-declared-broker
   statement: The work-ledger emit resolves its broker from the declared lane and never from the environment, and its row envelope matches what the projector reads.
@@ -32,7 +39,7 @@ dod_evidence:
   - AC3
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_emit_effect/test_declared_broker_omn23452.py -q --no-cov -p no:randomly
+    check_value: uv run pytest tests/unit/nodes/node_work_ledger_emit_effect/test_declared_broker_omn23452.py -q --no-cov -p no:randomly
     cwd: .
 - id: dod-omn23452-seam
   description: Runs the emit-to-projector seam test over the eleven row types on the in-memory bus; the control renames raw_row in the published message and the projector refuses it.
@@ -41,14 +48,14 @@ dod_evidence:
   - AC2
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_emit_effect/test_emit_projector_seam_omn23452.py -q --no-cov -p no:randomly
+    check_value: uv run pytest tests/unit/nodes/node_work_ledger_emit_effect/test_emit_projector_seam_omn23452.py -q --no-cov -p no:randomly
     cwd: .
 - id: dod-omn23452-existing-emit-tests
   description: Runs the emit node's existing unit tests, which the declared-broker wiring must leave green.
   source: manual
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_emit_effect -q --no-cov -p no:randomly
+    check_value: uv run pytest tests/unit/nodes/node_work_ledger_emit_effect -q --no-cov -p no:randomly
     cwd: .
 - id: dod-omn23452-integration-proof-lab
   description: Runs the declared-broker and seam tests at the pushed head on a lab host through the lab work runner. Hosted CI cannot reach the lab runner, so only the local Done gate runs this unbound item. The real-broker reading of AC3 (one row emitted on h051 and on h053 with no broker variable, read back from work_ledger_rows) is in the pull request body.
@@ -57,4 +64,13 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23452 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_work_ledger_emit_effect/test_declared_broker_omn23452.py tests/unit/nodes/node_work_ledger_emit_effect/test_emit_projector_seam_omn23452.py -q --no-cov -p no:randomly'
+    cwd: .
+- id: dod-omn23452-ac1-accepted-20261129t2345z
+  description: 'AC1: the declared-broker tests. The emit dials the broker its overlay declares with no KAFKA_BOOTSTRAP_SERVERS, refuses with a typed result naming node_work_ledger_emit_effect/overlay.yaml when no lane is declared, and never takes the broker from the ambient variable. With the product change of omnimarket 27b0ef5deb reverted the file fails at collection.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_work_ledger_emit_effect/test_declared_broker_omn23452.py -q --no-cov
     cwd: .
