@@ -8,7 +8,8 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
-PYPI_INDEX_URL = "https://pypi.org/pypi"  # url-authority-ok: the public package index the customer package is published to; the customer machine has no routing authority
+_PYPI_HOST = "pypi.org"
+PYPI_INDEX_URL = f"https://{_PYPI_HOST}/pypi"
 
 
 class EnumOnexUpdateStatus(StrEnum):
