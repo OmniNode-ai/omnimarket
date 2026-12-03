@@ -43,6 +43,9 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/delegation/rung_eval/test_rung_list_omn19998.py -q -p no:randomly --no-cov
     cwd: .
+  - check_type: command
+    check_value: "sh -c '! grep -q rung_id:.cloud-openrouter src/omnimarket/configs/delegation_rung_eval.v1.yaml'"
+    cwd: .
 - id: dod-omn24155-ac2
   description: 'hosted proxy for AC2: the rung eval tests pass and the declared list at the pull request head holds no cloud-openrouter rung; the next onex-rung-eval run on h201 after the install is read there
     and named in the pull request.'
