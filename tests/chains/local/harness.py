@@ -55,7 +55,7 @@ from __future__ import annotations
 import contextlib
 import json
 import threading
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from copy import deepcopy
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -494,6 +494,16 @@ def no_ambient_provider_credentials(
         "OPENROUTER_API_KEY",
         "LLM_OPENROUTER_API_KEY",
         HOUSE_SECRET_REF,
+        # A deployed runtime's selectors reroute the call away from the loopback
+        # stub: the topology overlay binds the quota store to a database, and a
+        # proxy answers the stub's address itself (OMN-26656).
+        "ONEX_DATABASE_TOPOLOGY_PROFILE",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
     ):
         monkeypatch.delenv(name, raising=False)
     yield
@@ -507,6 +517,7 @@ async def run_local_delegation(
     task_type: str = TASK_TYPE,
     backend_id: str | None = HOUSE_BACKEND_ID,
     response_contract: dict[str, object] | None = None,
+    sleep: Callable[[float], Awaitable[None]] | None = None,
 ) -> ModelDelegateSkillResponse:
     """Drive the real chain end to end and return the typed terminal.
 
@@ -527,6 +538,7 @@ async def run_local_delegation(
     port = LocalDelegationDispatchPort(
         evidence_db_path=db_path,
         effect_process_boundary=False,
+        sleep=sleep,
     )
     handler = HandlerDelegateSkill(dispatch_port=port)
     return await handler.handle(

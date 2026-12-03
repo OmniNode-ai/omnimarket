@@ -75,6 +75,8 @@ def test_every_setting_is_in_the_overlay_with_no_default() -> None:
     assert set(ModelBranchDeployCommandOverlay.model_fields) - required == {
         "event_bus",
         "hmac_secret_env",
+        "hmac_secret_folder",
+        "hmac_secret_key",
         "check_agent_key",
         "trigger_argv_prefix",
         "env_file",
