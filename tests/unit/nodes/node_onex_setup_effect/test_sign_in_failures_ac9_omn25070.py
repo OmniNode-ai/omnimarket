@@ -13,10 +13,13 @@ Failure modes:
       log, or the log is given the sign-in code.
   F4  a cause that stays (a broken config.yaml) is answered with "try again"
       every time, so the person never learns what is wrong.
+  F5  /logout says nothing when the server did not confirm the sign-out (AC9 of
+      OMN-25070), or says it when the server did.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from collections.abc import Callable
@@ -25,12 +28,14 @@ from pathlib import Path
 
 import pytest
 import yaml
+from click.testing import CliRunner
 from pydantic import SecretStr
 from rich.text import Text
 from textual.pilot import Pilot
 from textual.widgets import Button, Static
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
+from omnimarket.nodes.node_onex_sign_in_effect import cli as sign_in_cli
 from omnimarket.nodes.node_onex_sign_in_effect.handlers.sign_in_session_store import (
     StoreSignInSession,
 )
@@ -45,6 +50,8 @@ pytestmark = pytest.mark.unit
 #: Nothing listens here, so the sign-in server is unreachable.
 ISSUER = "http://127.0.0.1:9/realms/ac9"
 EMAIL = "person@example.test"
+#: Taken before the folder's conftest stands a signed-in person in for it.
+STORED_ACCOUNT = cli_tui.signed_in_account
 
 
 def _store_session(home: Path, environment: str) -> None:
@@ -95,6 +102,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(cli_tui, "_default_read_server", lambda *_: {})
     monkeypatch.setattr(cli_tui.OnexTui, "_who", lambda _: Text(""))
     monkeypatch.setattr(cli_tui, "sign_in_required", lambda: True)
+    monkeypatch.setattr(cli_tui, "signed_in_account", STORED_ACCOUNT)
     _store_session(folder, "dev")
     return folder
 
@@ -141,6 +149,7 @@ async def test_an_unconfirmed_sign_out_is_said_in_plain_words(
     async with app.run_test(size=size) as pilot:
         await _switch_to_staging(pilot, app)
         # The sign-in screen covers Settings until staging is signed in to.
+        assert isinstance(app.screen, cli_tui.SignInScreen)
         _store_session(home, "staging")
         app.sync_gate()
         await sup.settle(pilot, 30)
@@ -314,3 +323,79 @@ async def test_a_success_starts_the_count_again(
             text = await _run_command(pilot, app, "/logout")
         assert text.count("Try /logout again") == 2, text
         assert "in your terminal" not in text, text
+
+
+class _RealLogout(_Runner):
+    """Runs the sign-in node's own ``onex logout`` in this process."""
+
+    async def stream(
+        self,
+        argv: tuple[str, ...],
+        emit: Callable[[str], None],
+        stdin: str | None = None,
+    ) -> int:
+        self.calls.append(argv)
+        assert argv == ("logout",)
+        result = await asyncio.to_thread(
+            CliRunner().invoke, sign_in_cli.logout_command, []
+        )
+        for line in result.output.splitlines():
+            emit(line)
+        return result.exit_code
+
+
+UNCONFIRMED = "the sign-in server did not confirm it"
+
+
+def _shown(app: cli_tui.OnexTui) -> str:
+    """The sign-in screen's own line when it is up, else the screen; on one line."""
+    if isinstance(app.screen, cli_tui.SignInScreen):
+        said = str(app.screen.query_one("#gate-said", Static).render())
+        assert said.split()[0] in sup.screen_text(app)
+        return " ".join(said.split())
+    return " ".join(sup.screen_text(app).split())
+
+
+# F5
+@pytest.mark.parametrize("gated", [True, False])
+@pytest.mark.parametrize("size", sup.SIZES)
+async def test_a_logout_the_server_did_not_confirm_says_so(
+    size: tuple[int, int],
+    gated: bool,
+    home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG, logger=cli_tui.__name__)
+    monkeypatch.setattr(cli_tui, "sign_in_required", lambda: gated)
+    app = sup.app(_RealLogout([]))
+    async with app.run_test(size=size) as pilot:
+        await sup.settle(pilot)
+        await _run_command(pilot, app, "/logout")
+        await sup.settle(pilot, 30)
+        assert cli_tui.signed_in_account() is None
+        assert isinstance(app.screen, cli_tui.SignInScreen) is gated
+        shown = _shown(app)
+        assert "You are signed out on this machine" in shown, shown
+        assert UNCONFIRMED in shown, shown
+        assert "Check your connection" in shown, shown
+        text = sup.screen_text(app)
+        for raw in ("ConnectError", "realms", "cannot reach"):
+            assert raw not in text, text
+    raw_records = [r for r in caplog.records if "ConnectError" in r.getMessage()]
+    assert {r.levelno for r in raw_records} == {logging.DEBUG}
+
+
+# F5: a confirmed sign-out says nothing about the server
+@pytest.mark.parametrize("gated", [True, False])
+async def test_a_confirmed_logout_does_not_warn(
+    gated: bool, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli_tui, "sign_in_required", lambda: gated)
+    app = sup.app(_Codes(0))
+    async with app.run_test(size=sup.SIZES[1]) as pilot:
+        await sup.settle(pilot)
+        StoreSignInSession(onex_home=home / ".onex").clear("dev")
+        text = await _run_command(pilot, app, "/logout")
+        assert UNCONFIRMED not in text, text
+        assert UNCONFIRMED not in _shown(app)

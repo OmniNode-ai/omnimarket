@@ -1343,6 +1343,11 @@ _SIGNED_OUT_LINE = re.compile(
     r" (\([^\s()]+@[^\s()]+\) first|on this machine; it is not available)\."
 )
 _UNCONFIRMED_LINE = "The server-side sign-out could not be confirmed:"
+# `onex logout` exits 0 with this when only this machine is known to be signed out.
+_UNCONFIRMED_LOGOUT_LINE = (
+    "The sign-out was done on this machine, but the server-side sign-out "
+    "could not be confirmed:"
+)
 #: How much of a failed command's output is kept for the DEBUG log.
 _LOGGED_LINES = 20
 
@@ -1404,7 +1409,9 @@ class SignInScreen(Screen[None]):
             self._choices(False)
             self.call_after_refresh(self._begin)
         else:
-            self.say(_say("gate_please"))
+            app = cast(OnexTui, self.app)
+            self.say(_say(app.gate_notice or "gate_please"))
+            app.gate_notice = ""
             self._choices(True)
 
     def on_resize(self) -> None:
@@ -5657,6 +5664,8 @@ class OnexTui(App[int]):
         self._welcome_tick = 0
         #: Failures in a row of `onex login` and `onex logout`.
         self._sign_failures: Counter[str] = Counter()
+        #: What the next sign-in screen says in place of "please sign in".
+        self.gate_notice = ""
         self._active_task: Worker[None] | None = None
         self._task_verb = ""
         self._task_started = 0.0
@@ -6819,8 +6828,24 @@ class OnexTui(App[int]):
             self._write(Text(_say(words), style=_style("warning")))
         else:
             self.sign_command_worked(command)
+            self._say_unconfirmed_logout(said)
         self.refresh_status_soon()
         self.sync_gate()
+
+    def _say_unconfirmed_logout(self, said: Iterable[str]) -> None:
+        """Say that the server did not confirm a sign-out, where it will be read:
+        the log, and the sign-in screen that covers it (OMN-25070 AC9)."""
+        line = next((x for x in said if x.startswith(_UNCONFIRMED_LOGOUT_LINE)), "")
+        if not line:
+            return
+        _LOG.debug("onex logout: %s", line)
+        self._finish_welcome()
+        self._write(Text(_say("logout_unconfirmed"), style=_style("warning")))
+        gates = [s for s in self._screen_stack if isinstance(s, SignInScreen)]
+        if gates:  # the stored sign-in went before the command ended
+            gates[-1].say(_say("logout_unconfirmed"))
+        else:
+            self.gate_notice = "logout_unconfirmed"
 
     async def _shortcut(self, action: str) -> None:
         if action == "dashboard" and self.must_sign_in():

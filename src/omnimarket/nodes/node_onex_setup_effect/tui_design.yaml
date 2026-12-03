@@ -712,6 +712,7 @@ words:
   login_failed: The sign-in did not finish. Try /login again.
   login_failed_again: The sign-in failed again. Type /quit, then run onex login in your terminal to see why.
   logout_failed: The sign-out did not finish. Try /logout again.
+  logout_unconfirmed: You are signed out on this machine, but the sign-in server did not confirm it. Check your connection before you sign in again.
   logout_failed_again: The sign-out failed again. Type /quit, then run onex logout in your terminal to see why.
   signing_in: Signing in
   name_cut: "{shown}…"
