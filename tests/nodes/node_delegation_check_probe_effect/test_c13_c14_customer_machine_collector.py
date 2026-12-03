@@ -573,7 +573,15 @@ def test_a_machine_with_no_declared_setting_is_a_collector_absent(
 
 def test_a_driver_failure_never_prints_the_key(tmp_path: Path) -> None:
     class _Leaky(_Runner):
-        def run(self, argv: Sequence[str], **kw: Any) -> CommandResult:  # type: ignore[override]
+        def run(
+            self,
+            argv: Sequence[str],
+            *,
+            env: Mapping[str, str],
+            cwd: Path,
+            timeout_s: float,
+            stdin: str | None = None,
+        ) -> CommandResult:
             if argv[0] == "uv":
                 return CommandResult(0, "", "")
             return CommandResult(1, "not json", f"boom {SECRET}")
