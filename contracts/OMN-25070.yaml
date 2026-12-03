@@ -238,7 +238,10 @@ dod_evidence:
   - id: dod-omn25070-live-criteria-pinned
     description: The contract pins the live criteria AC1, AC6 and AC7 by hash and retires its claims of AC8, AC9, AC12
       and AC15, which the ticket no longer carries; no criterion line is edited. The bound test reads no drift between
-      the contract and the live criteria, and fails when a retirement is dropped or a pinned criterion is edited.
+      the contract and the live criteria, and fails when a retirement is dropped or a pinned criterion is edited. The
+      second check runs the C17 install-line test, which fails at the merge base, where the collector does not
+      name an install that links no onex; the contract the first check reads travels with the head, so that
+      check alone cannot fail at the base.
     source: manual
     binds_ac: [AC1, AC6, AC7]
     ac_bindings:
@@ -260,6 +263,9 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omn25070_contract_matches_ticket_criteria.py
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_delegation_check_probe_effect/test_c17_surface_collector.py -k puts_no_onex
         cwd: ${OMNI_HOME}/omnimarket
     supersedes_ac_binding:
       - item: dod-omn25070-ac8-ac9-sign-in
