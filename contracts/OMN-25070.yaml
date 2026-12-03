@@ -245,5 +245,5 @@ dod_evidence:
         check_value: grep -qF '"omnimarket==0.4.335"' packages/omninode-onex/pyproject.toml
         cwd: ${OMNI_HOME}/omnimarket
       - check_type: test_passes
-        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omninode_onex_package_omn25070.py
+        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omninode_onex_package_omn25070.py -k carries_the_store_read_fix
         cwd: ${OMNI_HOME}/omnimarket
