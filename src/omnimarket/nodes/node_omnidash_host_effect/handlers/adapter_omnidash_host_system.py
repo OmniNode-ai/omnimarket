@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import os
 import platform
+import re
 import shutil
 import signal
 import subprocess
@@ -94,14 +95,18 @@ def service_env(host: ModelOmnidashHostRow) -> dict[str, str]:
 def read_env_file(path: Path) -> dict[str, str]:
     """KEY=VALUE lines of an env file (comments, blanks, ``export`` and one layer of quotes handled)."""
     values: dict[str, str] = {}
-    for raw in path.read_text(encoding="utf-8").splitlines():
+    # Newline only: systemd ends an assignment at a newline, so other line breaks stay in the value.
+    for raw in path.read_text(encoding="utf-8").split("\n"):
         line = raw.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
         line = line.removeprefix("export ").lstrip()
         key, _, value = line.partition("=")
         value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        if len(value) >= 2 and value[0] == value[-1] == '"':
+            # systemd unescapes a backslash and the character after it inside double quotes.
+            value = re.sub(r"\\(.)", r"\1", value[1:-1], flags=re.DOTALL)
+        elif len(value) >= 2 and value[0] == value[-1] == "'":
             value = value[1:-1]
         values[key.strip()] = value
     return values
@@ -121,6 +126,9 @@ def serve_candidate(
     env = {**os.environ, **service_env(host)}
     for file in host.env_files:
         env.update(read_env_file(Path(file)))
+    # OMN-25104: the secret env file the install wrote, read after env_files as the unit reads it.
+    if host.secret_env_file:
+        env.update(read_env_file(Path(host.secret_env_file)))
     env.update(host.env)
     env["PORT"] = str(host.scratch_port)
     return [str(target / schedule.serve_runner), schedule.serve_entry], env

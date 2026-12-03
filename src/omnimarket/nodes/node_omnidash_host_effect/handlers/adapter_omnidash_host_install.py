@@ -11,6 +11,7 @@ prints the status file.
 
 from __future__ import annotations
 
+import asyncio
 import getpass
 import hashlib
 import io
@@ -20,6 +21,7 @@ import tarfile
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import yaml
 
@@ -38,6 +40,10 @@ from omnimarket.models.model_omnidash_host import (
     service_unit_of,
 )
 from omnimarket.models.overlay_keys import ModelLabHostsTable
+from omnimarket.models.secret_store.model_secret_env_file import (
+    ModelSecretEnvFileRequest,
+    ModelSecretEnvFileResult,
+)
 
 from .adapter_omnidash_host_system import (
     node_archive,
@@ -52,8 +58,19 @@ OVERLAY_FILE_ENV = "ONEX_OMNIDASH_HOST_OVERLAY_FILE"
 WILDCARD_BINDS = frozenset({"0.0.0.0", "::", "[::]", "*", "localhost"})
 _SAFE = re.compile(r"^[A-Za-z0-9_@+=:,./~-]+$")
 
+if TYPE_CHECKING:
+    from omnimarket.nodes.node_secret_store_effect.handlers.handler_secret_store import (
+        HandlerSecretStore,
+    )
+
 Runner = Callable[[Sequence[str]], "subprocess.CompletedProcess[str]"]
 Fetcher = Callable[[str], bytes]
+SecretEnvWriter = Callable[[ModelOmnidashHostRow], ModelSecretEnvFileResult]
+# The secret store node's binding for one host row of this node's overlay (its contract's secret_env_files).
+SECRET_ENV_BINDING = "omnidash_host.secret_env_file"
+SECRET_STORE_CONTRACT = (
+    CONTRACT_PATH.parents[1] / "node_secret_store_effect/contract.yaml"
+)
 
 
 def run_command(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
@@ -68,6 +85,60 @@ def run_command(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
 def fetch_bytes(url: str) -> bytes:
     with urllib.request.urlopen(url, timeout=300) as response:
         return bytes(response.read())
+
+
+def secret_env_writer(
+    overlay_path: Path, home: Path, store_handler: HandlerSecretStore | None = None
+) -> SecretEnvWriter:
+    """Write a row's secret env file through the secret store node, reading the overlay file this install reads.
+
+    Imported here, not at module load: a host row without a secret env file never touches the secret store.
+    """
+    from omnimarket.nodes.node_secret_store_effect.handlers.handler_secret_env_file import (
+        HandlerSecretEnvFile,
+    )
+
+    folder = yaml.safe_load(SECRET_STORE_CONTRACT.read_text(encoding="utf-8"))[
+        "secret_env_files"
+    ][SECRET_ENV_BINDING]["folder"]
+
+    def write(row: ModelOmnidashHostRow) -> ModelSecretEnvFileResult:
+        handler = HandlerSecretEnvFile(
+            store_handler=store_handler,
+            home=home,
+            overlay_files={NODE_NAME: overlay_path},
+        )
+        return asyncio.run(
+            handler.handle(
+                ModelSecretEnvFileRequest(
+                    overlay_key=SECRET_ENV_BINDING,
+                    folder=folder,
+                    names=(row.secret_env_name,),
+                    row=row.name,
+                )
+            )
+        )
+
+    return write
+
+
+def _file_digest(path: Path) -> str:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
+def _read_applied(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def _write_applied(path: Path, digest: str) -> None:
+    path.write_text(digest + "\n", encoding="utf-8")
+    path.chmod(0o600)
 
 
 def load_schedule(path: Path = CONTRACT_PATH) -> ModelOmnidashHostSchedule:
@@ -163,6 +234,7 @@ def render_units(
                 f"EnvironmentFile={_safe(file, 'env file')}\n"
                 for file in (
                     *row.env_files,
+                    *filter(None, (row.secret_env_file,)),
                     *filter(None, (declared_env_file_of(row),)),
                 )
             )
@@ -259,6 +331,7 @@ class OmnidashHostInstaller:
         run: Runner = run_command,
         fetch: Fetcher = fetch_bytes,
         user: str | None = None,
+        write_secret_env: SecretEnvWriter | None = None,
     ) -> None:
         self.schedule = schedule
         self.overlay = overlay
@@ -268,6 +341,12 @@ class OmnidashHostInstaller:
         self.fetch = fetch
         self.user = user or getpass.getuser()
         self.unit_dir = home / ".config/systemd/user"
+        self.write_secret_env = write_secret_env
+
+    def _applied_path(self, row: ModelOmnidashHostRow) -> Path:
+        """Where the digest of the secret env file the service last (re)started on is kept."""
+        unit = service_unit_of(row, self.schedule)
+        return Path(row.build_root) / f"{unit}.secret-env.applied"
 
     def check(
         self, lab_table: ModelLabHostsTable | None = None
@@ -340,7 +419,39 @@ class OmnidashHostInstaller:
             (f"{self.schedule.updater_unit}.timer", timer),
         )
         wrote = False
+        secret_pending = ""
         declared = declared_env_file_of(row)
+        if row.mode == "serve" and row.secret_env_file:
+            secret_file = Path(row.secret_env_file)
+            before = _file_digest(secret_file)
+            writer = self.write_secret_env or secret_env_writer(
+                self.overlay_path, self.home
+            )
+            written = writer(row)
+            if written.status != "written":
+                readings = (
+                    ", ".join(
+                        f"{r.name} {'present' if r.present else 'absent'}"
+                        for r in written.secrets
+                    )
+                    or row.secret_env_name
+                )
+                return ModelOmnidashHostInstallResult(
+                    exit_code=1,
+                    stdout=output,
+                    stderr=f"secret env file {secret_file}: {written.status} ({readings}); "
+                    "nothing was reloaded or restarted\n",
+                    changed=changed,
+                )
+            now = _file_digest(secret_file)
+            if now == before:
+                output += f"{secret_file.name} unchanged\n"
+            else:
+                output += f"wrote {secret_file}\n"
+                wrote = True
+            # A restart that failed in an earlier run is still owed: the file the service last started on is recorded.
+            if now != _read_applied(self._applied_path(row)):
+                secret_pending = now
         if declared:
             declared_text = "".join(
                 f"{name}={value}\n" for name, value in sorted(row.env.items())
@@ -382,7 +493,8 @@ class OmnidashHostInstaller:
                     stderr=reloaded.stderr,
                     changed=True,
                 )
-        if wrote and declared:
+        if (wrote and declared) or secret_pending:
+            changed = True
             service_name = f"{service_unit_of(row, self.schedule)}.service"
             if (
                 self.run(
@@ -399,6 +511,8 @@ class OmnidashHostInstaller:
                         changed=True,
                     )
                 output += f"restarted {service_name}\n"
+            if secret_pending:
+                _write_applied(self._applied_path(row), secret_pending)
         for unit, command in (
             (f"{service_unit_of(row, self.schedule)}.service", ["enable"]),
             (f"{self.schedule.updater_unit}.timer", ["enable", "--now"]),

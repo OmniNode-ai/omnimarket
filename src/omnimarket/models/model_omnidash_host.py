@@ -112,6 +112,10 @@ class ModelOmnidashHostRow(_Frozen):
     # Serve mode: where the dashboard reads its Keycloak client secret, ``store:NAME`` (the settings store) or
     # ``env:NAME``; the node writes this reference to the build's contract.local.yaml, never a value.
     keycloak_client_secret_ref: str = ""
+    # Serve mode (OMN-25104): an env file the secret store's write_env_file writes at install, holding the one
+    # variable secret_env_name from the store; the unit reads it after env_files. Both are set, or neither.
+    secret_env_file: str = ""
+    secret_env_name: str = ""
 
     @model_validator(mode="after")
     def _serve_fields(self) -> "ModelOmnidashHostRow":
@@ -139,14 +143,33 @@ class ModelOmnidashHostRow(_Frozen):
                 raise ValueError(
                     f"secret ref {self.keycloak_client_secret_ref!r} is not store:NAME or env:NAME"
                 )
+            if bool(self.secret_env_file) != bool(self.secret_env_name):
+                raise ValueError("secret_env_file and secret_env_name are set together")
+            if self.secret_env_file and not self.secret_env_file.startswith("/"):
+                raise ValueError(
+                    f"secret env file {self.secret_env_file!r} is not an absolute path"
+                )
+            if self.secret_env_file and (
+                self.secret_env_file in self.env_files
+                or self.secret_env_file == declared_env_file_of(self)
+            ):
+                raise ValueError(
+                    f"secret env file {self.secret_env_file!r} collides with another env file of the row"
+                )
+            if self.secret_env_name and not _ENV_NAME.match(self.secret_env_name):
+                raise ValueError(
+                    f"secret env name {self.secret_env_name!r} is not a variable name"
+                )
         elif (
             self.serve_ref
             or self.env_files
             or self.env
             or self.keycloak_client_secret_ref
+            or self.secret_env_file
+            or self.secret_env_name
         ):
             raise ValueError(
-                "serve_ref, env_files, env and keycloak_client_secret_ref belong to serve mode only"
+                "serve_ref, env_files, env, keycloak_client_secret_ref and the secret env file belong to serve mode only"
             )
         return self
 

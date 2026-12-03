@@ -9,7 +9,7 @@ import os
 import re
 import secrets
 import stat
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Literal
@@ -18,6 +18,11 @@ import yaml
 from pydantic import BaseModel, ConfigDict, TypeAdapter
 
 from omnimarket.handlers.node_overlay_reader import find_node_overlay
+from omnimarket.models.secret_store.model_secret_env_file import (
+    ModelSecretEnvFileReading,
+    ModelSecretEnvFileRequest,
+    ModelSecretEnvFileResult,
+)
 from omnimarket.models.secret_store.model_secret_store_request import (
     EnumSecretStoreOperation,
     ModelSecretStoreRequest,
@@ -27,11 +32,6 @@ from omnimarket.models.secret_store.model_secret_store_result import (
 )
 from omnimarket.nodes.node_secret_store_effect.handlers.handler_secret_store import (
     HandlerSecretStore,
-)
-from omnimarket.nodes.node_secret_store_effect.models.model_secret_env_file import (
-    ModelSecretEnvFileReading,
-    ModelSecretEnvFileRequest,
-    ModelSecretEnvFileResult,
 )
 
 _CONTRACT = Path(__file__).resolve().parents[1] / "contract.yaml"
@@ -48,6 +48,8 @@ class _Binding(BaseModel):
     overlay: str
     names_from: tuple[str, ...]
     folder: str
+    # Set for an overlay whose rows are a list under this key: the request names the row.
+    rows: str | None = None
 
 
 def _destination(raw: object, home: Path) -> Path:
@@ -61,8 +63,38 @@ def _destination(raw: object, home: Path) -> Path:
     return path
 
 
+def _overlay_section(
+    binding: _Binding, request: ModelSecretEnvFileRequest, document: object
+) -> dict[str, object]:
+    """The mapping a binding reads: a named section, or the one row of the request's name."""
+    section, _key = request.overlay_key.split(".")
+    if not isinstance(document, dict):
+        raise ValueError("overlay is not a mapping")
+    if binding.rows is None:
+        if request.row is not None:
+            raise ValueError("a section binding takes no row")
+        found = document[section]
+    else:
+        if request.row is None:
+            raise ValueError("a row binding needs the row's name")
+        matches = [
+            row
+            for row in document[binding.rows]
+            if isinstance(row, dict) and row.get("name") == request.row
+        ]
+        if len(matches) != 1:
+            raise ValueError("the row must be declared exactly once")
+        found = matches[0]
+    if not isinstance(found, dict):
+        raise ValueError("the bound section is not a mapping")
+    return found
+
+
 def _load_binding(
-    request: ModelSecretEnvFileRequest, contract_path: Path, home: Path
+    request: ModelSecretEnvFileRequest,
+    contract_path: Path,
+    home: Path,
+    overlay_files: Mapping[str, Path] | None = None,
 ) -> tuple[Path, tuple[str, ...]]:
     contract = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
     bindings = TypeAdapter(dict[str, _Binding]).validate_python(
@@ -71,11 +103,15 @@ def _load_binding(
     binding = bindings[request.overlay_key]
     if request.folder != binding.folder:
         raise ValueError("folder differs from the declared binding")
-    overlay_path = find_node_overlay(binding.overlay)
+    overlay_path = (overlay_files or {}).get(binding.overlay) or find_node_overlay(
+        binding.overlay
+    )
     if overlay_path is None:
         raise ValueError("overlay is absent")
-    section, key = request.overlay_key.split(".")
-    overlay = yaml.safe_load(overlay_path.read_text(encoding="utf-8"))[section]
+    _section, key = request.overlay_key.split(".")
+    overlay = _overlay_section(
+        binding, request, yaml.safe_load(overlay_path.read_text(encoding="utf-8"))
+    )
     names = TypeAdapter(tuple[str, ...]).validate_python(
         tuple(overlay[name] for name in binding.names_from), strict=True
     )
@@ -176,10 +212,13 @@ class HandlerSecretEnvFile:
         store_handler: HandlerSecretStore | None = None,
         home: Path | None = None,
         contract_path: Path | None = None,
+        overlay_files: Mapping[str, Path] | None = None,
     ) -> None:
         self._home = home or Path.home()
         self._contract_path = contract_path or _CONTRACT
         self._store_handler = store_handler or HandlerSecretStore()
+        # An in-process caller that already holds its node's overlay file pins it here (the overlay roots are the default).
+        self._overlay_files = dict(overlay_files or {})
 
     async def handle(
         self, request: ModelSecretEnvFileRequest
@@ -196,7 +235,9 @@ class HandlerSecretEnvFile:
             )
 
         try:
-            path, names = _load_binding(request, self._contract_path, self._home)
+            path, names = _load_binding(
+                request, self._contract_path, self._home, self._overlay_files
+            )
         except (OSError, ValueError, TypeError, KeyError, yaml.YAMLError):
             return result("refused")
 

@@ -19,6 +19,8 @@ class ModelSecretEnvFileRequest(BaseModel):
     overlay_key: str = Field(min_length=1)
     folder: str = Field(min_length=1)
     names: tuple[str, ...] | None = Field(default=None, min_length=1)
+    # A row binding (``rows`` in the contract) needs the name of the overlay row to write; a section binding takes none.
+    row: str | None = Field(default=None, min_length=1)
     correlation_id: UUID | None = None
 
 

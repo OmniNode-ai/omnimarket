@@ -17,13 +17,13 @@ import pytest
 import yaml
 from omnibase_spi.protocols.services import ProtocolSecretStore
 
+from omnimarket.models.secret_store.model_secret_env_file import (
+    ModelSecretEnvFileRequest,
+    ModelSecretEnvFileResult,
+)
 from omnimarket.nodes.node_secret_store_effect.__main__ import main
 from omnimarket.nodes.node_secret_store_effect.handlers.handler_secret_env_file import (
     HandlerSecretEnvFile,
-)
-from omnimarket.nodes.node_secret_store_effect.models.model_secret_env_file import (
-    ModelSecretEnvFileRequest,
-    ModelSecretEnvFileResult,
 )
 from tests.unit.nodes.node_secret_store_effect.test_handler_secret_store import (
     _FakeSecretStore,

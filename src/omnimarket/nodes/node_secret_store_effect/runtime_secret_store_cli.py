@@ -18,6 +18,9 @@ from collections.abc import Sequence
 
 from pydantic import ValidationError
 
+from omnimarket.models.secret_store.model_secret_env_file import (
+    ModelSecretEnvFileRequest,
+)
 from omnimarket.models.secret_store.model_secret_store_request import (
     ModelSecretStoreRequest,
 )
@@ -26,9 +29,6 @@ from omnimarket.nodes.node_secret_store_effect.handlers.handler_secret_env_file 
 )
 from omnimarket.nodes.node_secret_store_effect.handlers.handler_secret_store import (
     HandlerSecretStore,
-)
-from omnimarket.nodes.node_secret_store_effect.models.model_secret_env_file import (
-    ModelSecretEnvFileRequest,
 )
 
 _EXIT_NOT_OK = 3

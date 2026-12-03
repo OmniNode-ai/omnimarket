@@ -29,3 +29,7 @@ hosts:
     # serve_ref: dev   # a branch name or a commit
     # env_files:
     #   - /srv/dashboard-host/env/server.env
+    # The secret store writes one store secret into this env file at install, before the unit reloads, and the unit
+    # reads it after env_files. The file must sit in a directory under the unit user's home (here /var/lib/dash).
+    # secret_env_file: /var/lib/dash/.config/omnidash/secret.env
+    # secret_env_name: KEYCLOAK_CLIENT_SECRET

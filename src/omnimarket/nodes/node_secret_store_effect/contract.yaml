@@ -95,8 +95,8 @@ handler_routing:
         module: omnimarket.nodes.node_secret_store_effect.handlers.handler_secret_env_file
       event_model:
         name: ModelSecretEnvFileRequest
-        module: omnimarket.nodes.node_secret_store_effect.models.model_secret_env_file
-      output_model: omnimarket.nodes.node_secret_store_effect.models.model_secret_env_file.ModelSecretEnvFileResult
+        module: omnimarket.models.secret_store.model_secret_env_file
+      output_model: omnimarket.models.secret_store.model_secret_env_file.ModelSecretEnvFileResult
 
 # Bind each allowed destination to its consumer's overlay and store folder.
 # The request chooses a binding. Only the overlay supplies its path and names.
@@ -104,6 +104,13 @@ secret_env_files:
   floor_fill_live.store_dsn_env_file:
     overlay: node_floor_fill_orchestrator
     names_from: [store_dsn_env]
+    folder: /shared/env
+  # (OMN-25104) one dashboard host row of node_omnidash_host_effect's overlay: the request names the row, and the
+  # row supplies the file (secret_env_file) and the variable (secret_env_name) the dashboard's unit reads.
+  omnidash_host.secret_env_file:
+    overlay: node_omnidash_host_effect
+    rows: hosts
+    names_from: [secret_env_name]
     folder: /shared/env
 
 # Keys the node generates itself (OMN-23695): the value is made inside the runtime from the system's random source, stored create-only
