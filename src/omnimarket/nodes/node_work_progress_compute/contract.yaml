@@ -100,6 +100,11 @@ published_events:
   - event_type: WorkProgressComputed
     topic: onex.evt.omnimarket.work-progress-computed.v1
     description: Ordered findings for phase entries strictly over their supplied budgets.
+# The episode operation's command has no node publisher: the caller that carries the open episodes publishes it
+# directly. Declared so the contract topic graph reads the subscription as closed.
+externally_produced_topics:
+  - topic: onex.cmd.omnimarket.work-episodes-judge-requested.v1
+    producer: "the caller that carries the open episodes (the scheduled work-progress round), which publishes this command directly -- not a node contract"
 # The broker grants the episode operation's command topic needs (OMN-24005 coverage gate): the runtime login reads
 # the request; the result leaves on the node's existing terminal event.
 broker_acl_grants:
