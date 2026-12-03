@@ -24,6 +24,8 @@ dependencies = [
     "omnibase-spi==0.23.16",
     "omnimarket==0.4.333",
     "omninode-memory==0.18.16",
+    # The Claude Code plugin and hook files `onex delegation on` installs.
+    "omninode-claude==0.28.0",
 ]
 
 # The customer launchers. `uv tool install omninode-onex` links only these two.
