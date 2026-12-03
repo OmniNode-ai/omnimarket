@@ -139,7 +139,13 @@ class EnumLandingLandSkipReason(StrEnum):
     whose verified head is not this one, a runtime PR inside an open companion,
     or a runtime PR while another holds the token. A PR that carries a lab-bound
     check (J8, OMN-22919) is also held, by name, while that check is missing, from
-    a superseded attempt, failing or still running on the exact head.
+    a superseded attempt, failing or still running on the exact head. A new-work
+    PR with no clean review verdict on its exact head is held by name too:
+    ``review_missing``, ``review_changes_needed``, ``review_superseded`` and
+    ``review_unread``. A PR into a repository other repositories install (omnibase_core, omnibase_spi, OMN-26513)
+    is held by name while its downstream check is a break (``downstream_break``), unread (``downstream_unread``) or
+    of another head (``downstream_other_head``). A PR whose newest Lab line names another head, or none, is held as
+    ``lab_line_needs_proof`` (OMN-26736).
     """
 
     HOLD = "hold"
@@ -157,6 +163,18 @@ class EnumLandingLandSkipReason(StrEnum):
     LAB_CHECK_FAILED = "lab_check_failed"
     LAB_CHECK_PENDING = "lab_check_pending"
     LIVENESS_UNDECLARED = "liveness_undeclared"
+    REVIEW_MISSING = "review_missing"
+    REVIEW_CHANGES_NEEDED = "review_changes_needed"
+    REVIEW_SUPERSEDED = "review_superseded"
+    REVIEW_UNREAD = "review_unread"
+    REVIEW_STATUS_MISSING = "review_status_missing"
+    REVIEW_STATUS_FAILING = "review_status_failing"
+    REVIEW_STATUS_OTHER_HEAD = "review_status_other_head"
+    REVIEW_STATUS_UNREAD = "review_status_unread"
+    DOWNSTREAM_BREAK = "downstream_break"
+    DOWNSTREAM_UNREAD = "downstream_unread"
+    DOWNSTREAM_OTHER_HEAD = "downstream_other_head"
+    LAB_LINE_NEEDS_PROOF = "lab_line_needs_proof"
 
 
 # A person's hold, a draft and do-not-land keep a PR out of every shared cause;
@@ -303,6 +321,7 @@ class EnumLandingBriefClass(StrEnum):
     RUNTIME = "runtime"
     SHARED_CAUSE = "shared_cause"
     CAUSE_DIAGNOSIS = "cause_diagnosis"
+    PROOF = "proof"
 
 
 class EnumLandingActionKind(StrEnum):

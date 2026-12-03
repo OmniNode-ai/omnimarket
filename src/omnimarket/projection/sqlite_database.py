@@ -42,11 +42,24 @@ from omnibase_core.models.projection.model_upsert_plan import (
 from omnimarket.handlers.handler_projection_derived_write import (
     HandlerProjectionDerivedWrite,
 )
+from omnimarket.models.model_local_install_delegation_savings import (
+    DELEGATION_SAVINGS_VIEW_STEPS,
+    create_delegation_savings_view,
+)
 from omnimarket.models.model_local_install_delegation_summary import (
     DELEGATION_SUMMARY_VIEW_STEPS,
+    DELEGATION_VIEW_REPLACE_STEPS,
     create_delegation_summary_view,
 )
-from omnimarket.models.model_local_install_schema import _CURSOR_TABLE_STEPS
+from omnimarket.models.model_local_install_schema import (
+    _CURSOR_TABLE_STEPS,
+    pending_local_run_steps,
+    refresh_local_priced_models,
+    relabel_usage_source,
+)
+from omnimarket.models.model_local_install_schema import (
+    METERING_SUMMARY_COLUMN_STEPS as _METERING_SUMMARY_COLUMN_STEPS,
+)
 from omnimarket.nodes.node_projection_tenant_credentials.stores import (
     _CREDENTIAL_CHOSEN_MODELS_STEP as _CREDENTIAL_CHOSEN_MODELS_STEP,
 )
@@ -534,12 +547,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_llm_call_metrics_input_hash
 # created by the first step that writes, never on a plain connect, so a
 # read-only store that predates it can still be opened.
 _STORE_STEPS_TABLE = "omnimarket_sqlite_store_steps"
-_STORE_STEPS_DDL = f"""
-CREATE TABLE IF NOT EXISTS {_STORE_STEPS_TABLE} (
-    step       TEXT PRIMARY KEY,
-    applied_at TEXT NOT NULL
+_STORE_STEPS_DDL = (
+    f"CREATE TABLE IF NOT EXISTS {_STORE_STEPS_TABLE} "
+    "(step TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
 )
-"""
 _USAGE_SOURCE_VOCABULARY_STEP = "omn19968_usage_source_shared_vocabulary"
 # The SQLite counterpart of usage_by_model_day migration 0002.
 _USAGE_BY_MODEL_DAY_STEP = "omn20006_usage_by_model_day_measured_cost"
@@ -562,87 +573,18 @@ _DELEGATION_SUMMARY_VIEW_SQL = (
 # quality-gate view, the relations the Overview's Run locally, Tier mix and
 # Quality rows read. Same home and pattern as the summary view.
 _DELEGATION_ROUTING_QUALITY_VIEWS_STEP = "omn20754_delegation_routing_quality_views"
-# OMN-20226: metering_summary's three not-yet-measured fields. A store written
-# before them has the table without the columns, and CREATE TABLE IF NOT EXISTS
-# leaves it so; the read node then refuses the whole exposure
-# (projection_column_missing). They are added once, nullable with no default
-# like migration 0003, so a row written before them reads null, never a zero.
-_METERING_SUMMARY_MEASURES_STEP = "omn20226_metering_summary_measure_columns"
-_METERING_SUMMARY_ADDED_COLUMNS: tuple[tuple[str, str], ...] = (
-    ("compression_ratio", "TEXT"),
-    ("cache_hit_rate", "TEXT"),
-    ("runs_cache_answered", "INTEGER"),
-)
-# OMN-20008: metering_summary's savings share of the baseline, the counterpart
-# of migration 0004. Its own step, not a fourth entry above: a store that has
-# already recorded the OMN-20226 step would never run that step again.
-_METERING_SUMMARY_SAVINGS_PCT_STEP = "omn20008_metering_summary_savings_pct_column"
-# OMN-21361: metering_summary's savings per measured run, the counterpart of
-# migration 0002. A store written before it has the table without the column,
-# and read_summary_row refused that row on every delegation. Its own step, for
-# the same reason as the savings share above.
-_METERING_SUMMARY_SAVINGS_PER_RUN_STEP = (
-    "omn21361_metering_summary_savings_per_measured_run_column"
-)
-# Each step adds its columns once per store, nullable with no default, so a row
-# written before them reads null. The columns are read again under the step's
-# write lock, so a fresh store, whose table already has them, and two first
-# opens that race both add nothing twice.
-_METERING_SUMMARY_COLUMN_STEPS: tuple[
-    tuple[str, tuple[tuple[str, str], ...], str], ...
-] = (
-    (
-        _METERING_SUMMARY_MEASURES_STEP,
-        _METERING_SUMMARY_ADDED_COLUMNS,
-        "added the metering-summary compression and cache columns",
-    ),
-    (
-        _METERING_SUMMARY_SAVINGS_PCT_STEP,
-        (("savings_pct_of_counterfactual", "TEXT"),),
-        "added the metering-summary savings share column",
-    ),
-    (
-        _METERING_SUMMARY_SAVINGS_PER_RUN_STEP,
-        (("savings_per_measured_run_usd", "TEXT"),),
-        "added the metering-summary savings per measured run column",
-    ),
-)
 _DELEGATION_ROUTING_QUALITY_VIEWS_SQL: tuple[tuple[str, str], ...] = (
     ("projection_delegation_model_routing", "sqlite/delegation_model_routing_view.sql"),
     ("projection_delegation_quality_gate", "sqlite/delegation_quality_gate_view.sql"),
 )
 # OMN-21015 AC2: the counterpart of node_projection_delegation migration 0060, the
 # model-routing view whose tiers each list their models with run count, share and
-# cost. Its own step, replacing the OMN-20754 definition of that one view: a store
-# that has already recorded the OMN-20754 step would never run it again.
-_DELEGATION_MODEL_ROUTING_TIER_MODELS_STEP = "omn21015_model_routing_tier_models"
+# cost; the default relation of _replace_delegation_view. Its step, with the per-day
+# view's (OMN-21970) and their later revisions, is declared in order in
+# DELEGATION_VIEW_REPLACE_STEPS (model_local_install_delegation_summary).
 _DELEGATION_MODEL_ROUTING_TIER_MODELS_SQL = (
     "projection_delegation_model_routing",
     "sqlite/delegation_model_routing_view_v2.sql",
-)
-# OMN-21970: the counterpart of node_projection_delegation migration 0067, all of
-# a tenant's days in one row (migration 0066's cursor is a cursor-table step).
-_DAILY_VIEW_STEP = "omn21970_delegation_daily_view"
-_DAILY_VIEW_SQL = ("projection_delegation_daily", "sqlite/delegation_daily_view.sql")
-# OMN-20008: the counterpart of node_projection_savings migration 090's savings
-# view, serving the local exposure with each run's stored call provenance.
-_DELEGATION_SAVINGS_VIEW_STEP = "omn20008_delegation_savings_view"
-_DELEGATION_SAVINGS_VIEW_SQL = (
-    "omnimarket.nodes.node_projection_savings",
-    "sqlite/delegation_savings_view.sql",
-)
-# OMN-20717: the counterpart of migration 096, which appends unpriced_call_count
-# to the savings view. Its own step after the OMN-20008 one: a store that has
-# recorded that step would never run it again.
-_DELEGATION_SAVINGS_UNPRICED_VIEW_STEP = "omn20717_delegation_savings_unpriced_view"
-_DELEGATION_SAVINGS_UNPRICED_VIEW_SQL = (
-    "omnimarket.nodes.node_projection_savings",
-    "sqlite/delegation_savings_view_unpriced.sql",
-)
-_DELEGATION_SAVINGS_MEASURED_VIEW_STEP = "omn21206_delegation_savings_measured_view"
-_DELEGATION_SAVINGS_MEASURED_VIEW_SQL = (
-    "omnimarket.nodes.node_projection_savings",
-    "sqlite/delegation_savings_view_measured.sql",
 )
 # OMN-21349: correlation-keyed claims have no delivery_id mapping. Preserve
 # them in a legacy table and create the current shape before its indexes.
@@ -747,6 +689,9 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
             conn.execute(_DELEGATION_EVENTS_DDL)
             self._reconcile_delegation_events(conn)
             self._reconcile_legacy_llm_call_metrics(conn)
+            # No newest table: a fresh store makes its tables in one commit.
+            if not self._existing_columns(conn, "automation_alarm_episodes"):
+                conn.execute("BEGIN IMMEDIATE")
             conn.execute(_LLM_CALL_METRICS_DDL)
             conn.execute(_DELEGATE_SKILL_CLAIMS_DDL)
             conn.execute(_USAGE_BY_MODEL_DAY_CALLS_DDL)
@@ -754,7 +699,6 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
             conn.execute(_RUN_TRACE_DDL)
             conn.execute(_METERING_SUMMARY_DDL)
             conn.execute(_METERING_SUMMARY_INDEX_DDL)
-            conn.execute(_LLM_CALL_METRICS_DDL)
             conn.execute(_LLM_CALL_METRICS_INPUT_HASH_INDEX)
             conn.execute(_TENANT_INFERENCE_CREDENTIALS_DDL)
             conn.execute(_DELEGATION_ROUTING_TENANT_OVERLAY_DDL)
@@ -845,16 +789,18 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
         """Run each one-time store step this store has not recorded, in order.
 
         Every connection goes through here, reads included, and a step's write
-        takes the write lock even when it changes nothing. So each step runs in
-        its own write transaction that commits it together with its row in the
-        store-steps table, and a store that has recorded every step opens with
-        reads only. The decision reads the step record, never table rows: this
-        module is shared by nodes that do not own those tables.
+        takes the write lock even when it changes nothing. So the pending steps
+        run in one write transaction, one commit however many there are, each
+        with its row in the store-steps table, and a store that has recorded
+        every step opens with reads only. The decision reads the step record,
+        never table rows: this module is shared by nodes that do not own them.
 
         A store this process cannot write is read as it is, with one warning
         naming every step it still lacks. Anything else, a busy store included,
         is a real failure and raises.
         """
+        # OMN-24615 AC3: the priced models, before any view reads them.
+        refresh_local_priced_models(conn, db_path)
         pending: list[tuple[str, Callable[[sqlite3.Connection], None], str]] = []
         if not cls._store_step_recorded(
             conn, _USAGE_SOURCE_VOCABULARY_STEP
@@ -862,7 +808,7 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
             pending.append(
                 (
                     _USAGE_SOURCE_VOCABULARY_STEP,
-                    cls._relabel_usage_source,
+                    relabel_usage_source,
                     "moved llm_call_metrics.usage_source onto the shared vocabulary",
                 )
             )
@@ -908,43 +854,19 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
                         lacking,
                     )
                 )
-        if not cls._store_step_recorded(conn, _DELEGATION_SAVINGS_VIEW_STEP):
-            pending.append(
-                (
-                    _DELEGATION_SAVINGS_VIEW_STEP,
-                    cls._create_delegation_savings_view,
-                    "created the delegation savings view",
+        for step, resource, done in DELEGATION_SAVINGS_VIEW_STEPS:
+            if not cls._store_step_recorded(conn, step):
+                pending.append(
+                    (
+                        step,
+                        partial(create_delegation_savings_view, resource=resource),
+                        done,
+                    )
                 )
-            )
-        if not cls._store_step_recorded(conn, _DELEGATION_SAVINGS_UNPRICED_VIEW_STEP):
-            pending.append(
-                (
-                    _DELEGATION_SAVINGS_UNPRICED_VIEW_STEP,
-                    cls._create_delegation_savings_unpriced_view,
-                    "re-created the delegation savings view with its unpriced-call count",
-                )
-            )
-        if not cls._store_step_recorded(conn, _DELEGATION_SAVINGS_MEASURED_VIEW_STEP):
-            pending.append(
-                (
-                    _DELEGATION_SAVINGS_MEASURED_VIEW_STEP,
-                    cls._create_delegation_savings_measured_view,
-                    "restricted savings money to measured runs and counted each basis",
-                )
-            )
-        if not cls._store_step_recorded(
-            conn, _DELEGATION_MODEL_ROUTING_TIER_MODELS_STEP
-        ):
-            pending.append(
-                (
-                    _DELEGATION_MODEL_ROUTING_TIER_MODELS_STEP,
-                    cls._replace_delegation_view,
-                    "listed each tier's models in the delegation model-routing view",
-                )
-            )
-        if not cls._store_step_recorded(conn, _DAILY_VIEW_STEP):
-            daily = partial(cls._replace_delegation_view, relation=_DAILY_VIEW_SQL)
-            pending.append((_DAILY_VIEW_STEP, daily, "created the per-day view"))
+        for step, relation, done in DELEGATION_VIEW_REPLACE_STEPS:
+            if not cls._store_step_recorded(conn, step):
+                replace = partial(cls._replace_delegation_view, relation=relation)
+                pending.append((step, replace, done))
         for step, note, ddl in _CURSOR_TABLE_STEPS:
             if not cls._store_step_recorded(conn, step):
                 create = partial(cls._create_cursor_table, ddl=ddl)
@@ -973,15 +895,17 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
                     "indexed the delegate-skill command claims by correlation",
                 )
             )
+        pending.extend(pending_local_run_steps(conn, cls._store_step_recorded))
         pending.extend(cls._credential_store_steps(conn))
-        for index, (step, apply, _) in enumerate(pending):
-            try:
-                conn.execute("BEGIN IMMEDIATE")
-                conn.execute(_STORE_STEPS_DDL)
+        if not pending:
+            return
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(_STORE_STEPS_DDL)
+            for step, apply, _ in pending:
                 # OMN-21970: another process may have applied it since the list
                 # was read; a step such as ADD COLUMN is not safe to run twice.
                 if cls._store_step_recorded(conn, step):
-                    conn.rollback()
                     continue
                 apply(conn)
                 conn.execute(
@@ -989,34 +913,19 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
                     "VALUES (?, ?)",
                     (step, datetime.now(UTC).isoformat()),
                 )
-                conn.commit()
-            except sqlite3.OperationalError as exc:
-                conn.rollback()
-                if (exc.sqlite_errorcode & 0xFF) != sqlite3.SQLITE_READONLY:
-                    raise
-                logger.warning(
-                    "%s is read-only and has not %s; reading it as it is",
-                    db_path,
-                    ", nor ".join(lacking for _, _, lacking in pending[index:]),
-                )
-                return
-            except BaseException:
-                conn.rollback()
+            conn.commit()
+        except sqlite3.OperationalError as exc:
+            conn.rollback()
+            if (exc.sqlite_errorcode & 0xFF) != sqlite3.SQLITE_READONLY:
                 raise
-
-    @staticmethod
-    def _relabel_usage_source(conn: sqlite3.Connection) -> None:
-        """OMN-19968: move rows written before the shared vocabulary onto it.
-
-        The SQLite counterpart of migration 0003 (EnumUsageSource; omnibase_infra
-        migration 077), run once per store as a store step.
-        """
-        conn.execute(
-            "UPDATE llm_call_metrics SET usage_source = CASE usage_source "
-            "WHEN 'API' THEN 'measured' WHEN 'ESTIMATED' THEN 'estimated' "
-            "WHEN 'MISSING' THEN 'unknown' ELSE usage_source END "
-            "WHERE usage_source IN ('API', 'ESTIMATED', 'MISSING')"
-        )
+            logger.warning(
+                "%s is read-only and has not %s; reading it as it is",
+                db_path,
+                ", nor ".join(lacking for _, _, lacking in pending),
+            )
+        except BaseException:
+            conn.rollback()
+            raise
 
     @classmethod
     def _add_usage_by_model_day_columns(cls, conn: sqlite3.Connection) -> None:
@@ -1179,38 +1088,6 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
         view, resource = relation
         ddl = files(package).joinpath(resource).read_text(encoding="utf-8")
         conn.execute(f"DROP VIEW IF EXISTS {view}")
-        conn.execute(ddl)
-
-    @staticmethod
-    def _create_delegation_savings_view(conn: sqlite3.Connection) -> None:
-        """OMN-20008: give the store the savings relation the exposure reads.
-
-        Dropped first so a store that somehow holds an older definition takes
-        this one; a later revision is a new step, never an edit to this one.
-        """
-        package, resource = _DELEGATION_SAVINGS_VIEW_SQL
-        ddl = files(package).joinpath(resource).read_text(encoding="utf-8")
-        conn.execute("DROP VIEW IF EXISTS projection_delegation_savings")
-        conn.execute(ddl)
-
-    @staticmethod
-    def _create_delegation_savings_unpriced_view(conn: sqlite3.Connection) -> None:
-        """OMN-20717: re-create the savings view with unpriced_call_count appended.
-
-        Same shape as the OMN-20008 step it follows: dropped first, and a later
-        revision is a new step, never an edit to this one.
-        """
-        package, resource = _DELEGATION_SAVINGS_UNPRICED_VIEW_SQL
-        ddl = files(package).joinpath(resource).read_text(encoding="utf-8")
-        conn.execute("DROP VIEW IF EXISTS projection_delegation_savings")
-        conn.execute(ddl)
-
-    @staticmethod
-    def _create_delegation_savings_measured_view(conn: sqlite3.Connection) -> None:
-        """Replace the view once on both new and previously upgraded stores."""
-        package, resource = _DELEGATION_SAVINGS_MEASURED_VIEW_SQL
-        ddl = files(package).joinpath(resource).read_text(encoding="utf-8")
-        conn.execute("DROP VIEW IF EXISTS projection_delegation_savings")
         conn.execute(ddl)
 
     @staticmethod

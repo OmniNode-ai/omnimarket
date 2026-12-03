@@ -10,7 +10,7 @@ import shutil
 import tempfile
 import uuid
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
 
@@ -35,19 +35,40 @@ from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.host_disk_classes 
     HostDiskClassReader,
     volume_for,
 )
+from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.host_disk_growth import (
+    HISTORY_LIMIT,
+    dump_history,
+    load_history,
+    volume_growth,
+)
 from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.host_disk_ports import (
     ProtocolHostDiskPublisher,
 )
+from omnimarket.nodes.node_lab_disk_watermark_effect.handlers.inode_alarm import (
+    InodeUsage,
+    build_appender,
+    inode_usage,
+    load_inode_alarm,
+    raise_alarms,
+    read_inodes,
+)
 from omnimarket.nodes.node_lab_disk_watermark_effect.models.model_lab_disk_watermark import (
     Level,
+    ModelClassScanSkip,
     ModelHostDiskReadingSettings,
+    ModelLabDiskWatermarkGrowthReading,
     ModelLabDiskWatermarkOverlay,
     ModelLabDiskWatermarkReading,
     ModelLabDiskWatermarkRequest,
     ModelLabDiskWatermarkSchedule,
+    ModelVolumeGrowth,
     ModelVolumeReading,
+    ModelWatermarkGrowth,
     ModelWatermarkHost,
     ModelWatermarkVolume,
+)
+from omnimarket.nodes.node_reading_writer_effect.protocols import (
+    ProtocolReadingAppender,
 )
 
 NODE_NAME = "node_lab_disk_watermark_effect"
@@ -187,6 +208,8 @@ class HandlerLabDiskWatermark:
         publisher: ProtocolHostDiskPublisher | None = None,
         new_id: Callable[[], str] = lambda: uuid.uuid4().hex,
         environ: Mapping[str, str] | None = None,
+        inodes: Callable[[str], InodeUsage] | None = None,
+        inode_appender: ProtocolReadingAppender | None = None,
     ) -> None:
         self.usage = usage if usage is not None else (lambda path: disk_usage(path))
         self.now = now
@@ -195,10 +218,12 @@ class HandlerLabDiskWatermark:
         self.publisher = publisher
         self.new_id = new_id
         self.environ = environ if environ is not None else os.environ
+        self.inodes = inodes if inodes is not None else inode_usage
+        self.inode_appender = inode_appender
 
     def handle(
         self, request: ModelLabDiskWatermarkRequest
-    ) -> ModelLabDiskWatermarkReading:
+    ) -> ModelLabDiskWatermarkGrowthReading:
         overlay = load_overlay(request.overlay_file)
         row = host_row(overlay, request.host_name)
         reading_file = expand(row.reading_file, self.home)
@@ -234,7 +259,27 @@ class HandlerLabDiskWatermark:
                 )
             )
         worst = max((v.level for v in volumes), key=LEVEL_ORDER.index)
-        reading = ModelLabDiskWatermarkReading(
+        growth: tuple[ModelVolumeGrowth, ...] = ()
+        growth_paged = False
+        if row.growth is not None:
+            growth, growth_paged = self._growth(
+                row, row.growth, reading_file, usages, not request.dry_run
+            )
+        declaration = load_inode_alarm()
+        inode_readings, inodes_unread = read_inodes(
+            tuple(volume.path for volume in row.volumes), declaration, self.inodes
+        )
+        inode_alarms = raise_alarms(
+            row.name,
+            inode_readings,
+            declaration,
+            now=self.now(),
+            appender=self.inode_appender
+            or build_appender(declaration, row.name, self.environ),
+            state_file=reading_file.with_name(f"{reading_file.name}.inode-alarm.json"),
+            persist=not request.dry_run,
+        )
+        reading = ModelLabDiskWatermarkGrowthReading(
             host_name=row.name,
             read_at=self.now().strftime("%Y-%m-%dT%H:%M:%SZ"),
             level=worst,
@@ -242,6 +287,11 @@ class HandlerLabDiskWatermark:
             volumes=tuple(volumes),
             reading_file=str(reading_file),
             written=not request.dry_run,
+            growth=growth,
+            growth_paged=growth_paged,
+            inodes=inode_readings,
+            inode_alarms=inode_alarms,
+            inodes_unread=inodes_unread,
         )
         if not request.dry_run:
             self._write(reading_file, reading)
@@ -249,11 +299,24 @@ class HandlerLabDiskWatermark:
             return reading
         # The reading file is written first: the class scan walks whole caches and must never delay the level
         # placement reads (the unit's start timeout is the contract's, and is not widened for it).
+        host_disk = self._host_disk(
+            row,
+            settings,
+            usages,
+            correlation_id,
+            request.dry_run,
+            budget_seconds=request.budget_seconds,
+            entry_cache_file=reading_file.with_name(
+                f"{reading_file.name}.uv-entries.json"
+            ),
+        )
         return reading.model_copy(
             update={
-                "host_disk": self._host_disk(
-                    row, settings, usages, correlation_id, request.dry_run
-                )
+                "host_disk": host_disk,
+                "scan_skipped": tuple(
+                    ModelClassScanSkip(class_name=name, skipped_entries=count)
+                    for name, count in self.classes.skipped_by_class()
+                ),
             }
         )
 
@@ -264,8 +327,17 @@ class HandlerLabDiskWatermark:
         usages: list[tuple[str, Usage]],
         correlation_id: str,
         dry_run: bool,
+        *,
+        budget_seconds: float | None = None,
+        entry_cache_file: Path | None = None,
     ) -> ModelHostDiskRead | ModelHostDiskReadFailed:
-        classes = self.classes.read_classes(row, settings)
+        classes = self.classes.read_classes(
+            row,
+            settings,
+            budget_seconds=budget_seconds,
+            entry_cache_file=entry_cache_file,
+            persist_entry_cache=not dry_run,
+        )
         read = ModelHostDiskRead(
             correlation_id=correlation_id,
             host_name=row.name,
@@ -373,15 +445,87 @@ class HandlerLabDiskWatermark:
             )
         return failed
 
+    def _growth(
+        self,
+        row: ModelWatermarkHost,
+        settings: ModelWatermarkGrowth,
+        reading_file: Path,
+        usages: list[tuple[str, Usage]],
+        persist: bool,
+    ) -> tuple[tuple[ModelVolumeGrowth, ...], bool]:
+        """The growth of each volume against the host's admission floor, read from a baseline at least min-span old.
+
+        The reading file is overwritten on every tick, so the previous tick is often younger than the declared minimum
+        span and would never make a rate. The history file beside it keeps the newest reading that is at least that old
+        (and every newer one), so a short unit interval still measures a long fall (OMN-21663). A missing or damaged
+        history means no growth yet. ``growth_paged`` is True when any volume reaches the floor within the horizon.
+        """
+        now = self.now()
+        history_file = reading_file.with_name(
+            f"{reading_file.name}.growth-history.json"
+        )
+        entries = load_history(history_file)
+        current = (now, {path: usage.free for path, usage in usages})
+        old_enough = [
+            entry
+            for entry in entries
+            if now - entry[0] >= timedelta(minutes=settings.min_span_minutes)
+        ]
+        floor_bytes = row.admission_floor_gb * 1024**3
+        growth: list[ModelVolumeGrowth] = []
+        if old_enough:
+            baseline = max(old_enough, key=lambda entry: entry[0])
+            for path, usage in usages:
+                if path not in baseline[1]:
+                    continue
+                result = volume_growth(
+                    baseline[0],
+                    baseline[1][path],
+                    now,
+                    usage.free,
+                    floor_bytes,
+                    settings.min_span_minutes,
+                )
+                if result is not None:
+                    growth.append(result.model_copy(update={"path": path}))
+            kept = [entry for entry in entries if entry[0] >= baseline[0]]
+        else:
+            kept = [entry for entry in entries if entry[0] <= now]
+        if persist:
+            self._write_text(
+                history_file, dump_history([*kept, current][-HISTORY_LIMIT:])
+            )
+        growth_paged = any(
+            item.hours_to_floor is not None
+            and item.hours_to_floor <= settings.page_hours_to_floor
+            for item in growth
+        )
+        return tuple(growth), growth_paged
+
     def _write(self, target: Path, reading: ModelLabDiskWatermarkReading) -> None:
+        # The growth fields are the run's result and never part of the file: the file is the contract's own model.
+        text = json.dumps(
+            reading.model_dump(
+                exclude={
+                    "host_disk",
+                    "growth",
+                    "growth_paged",
+                    "inodes",
+                    "inode_alarms",
+                    "inodes_unread",
+                    "scan_skipped",
+                }
+            ),
+            indent=2,
+        )
+        self._write_text(target, text + "\n")
+
+    def _write_text(self, target: Path, text: str) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         descriptor, name = tempfile.mkstemp(dir=target.parent, prefix=".reading-")
         try:
             with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-                handle.write(
-                    json.dumps(reading.model_dump(exclude={"host_disk"}), indent=2)
-                    + "\n"
-                )
+                handle.write(text)
             os.replace(name, target)
         except BaseException:
             Path(name).unlink(missing_ok=True)

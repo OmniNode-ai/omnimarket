@@ -214,7 +214,18 @@ def test_contract_names_the_shared_models_and_handler() -> None:
     assert (
         raw["input_model"]["module"] == "omnimarket.models.model_lane_container_budget"
     )
-    assert raw["event_bus"]["publish_topics"] == []
+    assert raw["event_bus"]["subscribe_topics"] == [
+        "onex.cmd.omnimarket.lane-container-budget-requested.v1"
+    ]
+    assert raw["event_bus"]["publish_topics"] == [
+        "onex.evt.omnimarket.lane-container-budget-judged.v1"
+    ]
+    assert raw["runtime_dispatch"]["command_topic"] == (
+        "onex.cmd.omnimarket.lane-container-budget-requested.v1"
+    )
+    assert raw["terminal_event"] == (
+        "onex.evt.omnimarket.lane-container-budget-judged.v1"
+    )
 
 
 def test_the_declared_target_rides_with_the_lane_reading_and_the_budget_still_judges() -> (
@@ -255,6 +266,14 @@ def test_closing_check_names_a_lane_whose_budget_sits_above_its_live_count() -> 
     assert wide.lanes[0].slack == 16
     tight = judge(over_budget_fixture(), declaration("alpha", "proj-alpha", 3))
     assert handler.closing_check(tight) == ()
+
+
+def test_closing_check_names_a_lane_running_more_than_its_budget() -> None:
+    handler = HandlerLaneContainerBudget()
+    over = judge(over_budget_fixture(), declaration("alpha", "proj-alpha", 2))
+    assert over.lanes[0].observed == 3
+    assert over.lanes[0].slack == 0
+    assert handler.closing_check(over) == (over.lanes[0],)
 
 
 def test_closing_check_names_a_lane_that_was_not_read() -> None:

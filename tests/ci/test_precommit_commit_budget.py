@@ -35,6 +35,7 @@ import pytest
 import yaml
 
 from scripts.ci import ci_summary_gate
+from tests.ci.lint_jobs import job_with_lint_steps
 
 pytestmark = pytest.mark.unit
 
@@ -111,6 +112,14 @@ MOVED: Mapping[str, Home] = {
         "lint",
         (
             "pytest tests/test_morning_phase_tools_wiring.py tests/nodes/node_morning_ground_state_orchestrator/test_morning_phase_tools_guard.py",
+        ),
+    ),
+    "node-entry-point-registration": Home(
+        "ci.yml",
+        "lint",
+        (
+            "pytest tests/test_market_node_runtime_dogfood.py",
+            '-k "inventory_fails_on_a_missing_or_extra_node and _without_entry_point"',
         ),
     ),
     "no-coding-plan-endpoint": Home(
@@ -295,7 +304,7 @@ def _job(workflow: str, job_id: str) -> dict[str, Any]:
     document = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))
     jobs: dict[str, Any] = document["jobs"]
     assert job_id in jobs, f"{workflow} has no job {job_id}"
-    job: dict[str, Any] = jobs[job_id]
+    job: dict[str, Any] = job_with_lint_steps(document, job_id)
     return job
 
 

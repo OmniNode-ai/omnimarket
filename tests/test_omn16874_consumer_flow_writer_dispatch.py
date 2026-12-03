@@ -419,6 +419,8 @@ def test_no_sibling_projection_runner_claims_in_process_dispatch() -> None:
     # DelegationProjectionWriter (OMN-21288) is node_projection_delegation's
     # only routed handler: it composes DelegationProjectionRunner once per
     # delivery, and the runner itself does not declare the capability.
+    # GoalTraceProjectionWriter (OMN-20034) is node_projection_goal_trace's only DB
+    # writer, dispatched once per consumed message by runtime auto-wiring.
     # AgentActionsProjectionWriter (OMN-21920) is node_projection_agent_actions'
     # only DB writer, dispatched once per consumed event by runtime auto-wiring
     # through the shared RuntimeProjectionWriter base.
@@ -437,6 +439,19 @@ def test_no_sibling_projection_runner_claims_in_process_dispatch() -> None:
     # auto-wiring; its pure fold does NOT declare the capability.
     # HostDiskProjectionWriter is node_projection_host_disk's only DB writer,
     # dispatched once per consumed reading by runtime auto-wiring.
+    # DoneItemsProjectionWriter is node_projection_done_items's only DB writer,
+    # dispatched once per consumed work-ledger TERMINAL event by runtime
+    # auto-wiring; its pure fold, HandlerDoneItems, does NOT declare it.
+    # EvalResultsProjectionWriter is node_projection_eval_results' only routed
+    # handler: it is dispatched once per consumed source event or runtime tick on
+    # its standalone writer operation, and its pure fold,
+    # HandlerProjectionEvalResults, does NOT declare the capability.
+    # FloorIntegrationProjectionWriter is node_projection_floor_integration's only
+    # DB writer, dispatched once per consumed integration pass event by runtime
+    # auto-wiring; it has no separate pure fold handler.
+    # LaneWorkProjectionWriter (OMN-26721) is node_projection_lane_work's only
+    # routed handler: the runtime dispatches it once per consumed lane work
+    # transition receipt, and it calls its pure fold in process.
     assert declared == {
         "AgentActionsProjectionWriter",
         "AlertChannelLivenessProjectionWriter",
@@ -445,6 +460,7 @@ def test_no_sibling_projection_runner_claims_in_process_dispatch() -> None:
         "ClaudeHookEventsProjectionWriter",
         "CompactionReceiptsProjectionWriter",
         "ContextAuditProjectionWriter",
+        "DoneItemsProjectionWriter",
         "MeteringSummaryProjectionWriter",
         "CiAttemptOutcomeProjectionWriter",
         "ConsumerFlowProjectionWriter",
@@ -457,11 +473,14 @@ def test_no_sibling_projection_runner_claims_in_process_dispatch() -> None:
         "ProviderQuotaProjectionWriter",
         "DodVerdictProjectionWriter",
         "FleetLivenessProjectionWriter",
+        "FloorIntegrationProjectionWriter",
+        "GoalTraceProjectionWriter",
         "HostDiskProjectionWriter",
         "InfraRoutingDecisionsProjectionWriter",
         "LabContainerMemoryProjectionWriter",
         "LabLaneHealthProjectionWriter",
         "LabProofReceiptsProjectionWriter",
+        "LaneWorkProjectionWriter",
         "PrLandingProjectionWriter",
         "LabJobProjectionWriter",
         "PrStateProjectionWriter",
@@ -482,6 +501,7 @@ def test_no_sibling_projection_runner_claims_in_process_dispatch() -> None:
         "DelegationBudgetReadingsProjectionWriter",
         "DelegationProjectionWriter",
         "OverlayStoreProjectionWriter",
+        "EvalResultsProjectionWriter",
     }, f"unexpected {attr} declarations: {sorted(declared)}"
 
 

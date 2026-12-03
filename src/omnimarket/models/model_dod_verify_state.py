@@ -21,6 +21,7 @@ from omnimarket.models.model_criteria_drift import (
     ModelCriteriaAmendment,
     ModelCriterionDrift,
 )
+from omnimarket.models.model_local_done_gate_receipt import ModelLocalDoneGateReceipt
 
 
 class EnumEvidenceCheckStatus(StrEnum):
@@ -293,11 +294,10 @@ class ModelProductClonePin(BaseModel):
     and the collector measures HEAD against that recorded commit instead of
     re-fetching.
 
-    ``pinned_sha`` is the upstream TIP observed at materialisation, never the
-    clone's own HEAD. Pinning to HEAD would make the comparison vacuous — HEAD
-    always equals itself — and would silently launder a clone that was already
-    behind when the run picked it up, which is the OMN-16846 AC5 refusal this
-    must not weaken.
+    The sweep pins the upstream tip it materialised against so a clone
+    already behind at materialisation still fails. A read-only runtime
+    deploy instead records the mounted checkout's boot-time revision and
+    requires exact equality throughout that deployment.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -311,8 +311,8 @@ class ModelProductClonePin(BaseModel):
         ...,
         pattern=r"^[0-9a-f]{40}$",
         description=(
-            "The upstream tip commit observed when this run materialised the "
-            "clone. Full 40-char lowercase hex; an abbreviation would be "
+            "The upstream tip at materialisation or the runtime checkout at "
+            "boot. Full 40-char lowercase hex; an abbreviation would be "
             "ambiguous in a shallow clone."
         ),
     )
@@ -329,9 +329,9 @@ class ModelProductClonePin(BaseModel):
 class ModelProductClonePinSet(BaseModel):
     """The whole pin file a run's materialisation step writes.
 
-    ``version`` is checked rather than assumed: a file this collector cannot
-    interpret must fall back to the live comparison, which is the pre-existing
-    fail-closed behaviour, not be read optimistically.
+    An unsupported version provides no pins. A deployment requiring exact
+    pins refuses the checkout, while the sweep and local callers use their
+    live upstream comparison.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -618,6 +618,15 @@ class ModelDodVerifyState(BaseModel):
     failed_count: int = Field(default=0, ge=0)
     skipped_count: int = Field(default=0, ge=0)
     superseded_count: int = Field(default=0, ge=0)
+    # OMN-25856: set only when the dispatch budget stopped the run. How many
+    # executable checks ran, and how many were left unrun (each carried in
+    # ``checks`` as SKIPPED / CHECK_BUDGET_EXCEEDED, never as a pass).
+    budget_checks_run: int | None = Field(
+        default=None, ge=0, exclude_if=lambda value: value is None
+    )
+    budget_checks_not_run: int | None = Field(
+        default=None, ge=0, exclude_if=lambda value: value is None
+    )
     # OMN-15391: checks that executed and exited 0 but whose exit status cannot
     # depend on the product change. Counted separately and NEVER folded into
     # ``verified_count`` — that field is the completion tally an operator reads
@@ -687,6 +696,17 @@ class ModelDodVerifyState(BaseModel):
     )
     criteria_amendment: ModelCriteriaAmendment | None = Field(
         default=None, exclude_if=lambda value: value is None
+    )
+    # OMN-26725: set only on a local_done_gate run that resolved a contract
+    # revision. Published with the state on the terminal topic, it is what a
+    # hosted verifier reads to count a skipped local_done_gate item verified.
+    local_done_gate_receipt: ModelLocalDoneGateReceipt | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    # OMN-26725: a local_done_gate run over a ticket with several governing
+    # contracts has no single revision, so it carries one receipt per contract.
+    local_done_gate_receipts: tuple[ModelLocalDoneGateReceipt, ...] = Field(
+        default=(), exclude_if=lambda value: not value
     )
     # OMN-21676: True when the contract records criteria and this hosted run left
     # their comparison with the live ticket to the trusted pre-merge check

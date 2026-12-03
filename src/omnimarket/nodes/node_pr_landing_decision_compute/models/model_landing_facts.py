@@ -26,6 +26,10 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from omnimarket.models.model_downstream_gate import ModelDownstreamGateFact
+from omnimarket.models.model_landing_review import (
+    ModelLandingReviewFacts,
+)
 from omnimarket.models.review_finding_disposition.model_review_finding_disposition_event import (
     ModelReviewFindingDispositionEntry,
 )
@@ -52,6 +56,9 @@ from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_exha
 )
 from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_lab_check import (
     ModelLandingLabCheckFacts,
+)
+from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_lab_line import (
+    ModelLandingLabLineFact,
 )
 from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_liveness import (
     ModelLandingLivenessFacts,
@@ -183,6 +190,22 @@ class ModelLandingPrFacts(BaseModel):
             "pending, a stale cancelled copy holds the merge: refresh once."
         ),
     )
+    required_contexts: tuple[str, ...] | None = Field(
+        default=None,
+        description=(
+            "The check contexts the PR's base branch requires, read from its branch protection "
+            "and rulesets by the snapshot reader. None is unread: the decision then cannot tell "
+            "a required red from any other and holds every red PR as before, naming why."
+        ),
+    )
+    passed_checks: tuple[str, ...] = Field(
+        default=(),
+        description=(
+            "Names of the check-runs on the head whose newest copy passed (success, skipped or "
+            "neutral). With required_contexts read, a PR whose reds are all non-required merges "
+            "only when every required context is in this set."
+        ),
+    )
     merge_state: EnumLandingMergeState = EnumLandingMergeState.CLEAN
     lacks_base_head: bool = Field(
         default=False,
@@ -278,6 +301,14 @@ class ModelLandingPrFacts(BaseModel):
             "superseded one holds it with its own reason. Absent: decided as before."
         ),
     )
+    lab_line: ModelLandingLabLineFact | None = Field(
+        default=None,
+        description=(
+            "The head this PR's newest Lab line names (OMN-26736). A PR merges only when it names the exact head; "
+            "another head or none holds it as lab_line_needs_proof. Absent: decided as before, unless "
+            "policy.lab_line_read_expected, which holds it as lab_line_needs_proof."
+        ),
+    )
     liveness: ModelLandingLivenessFacts | None = Field(
         default=None,
         description=(
@@ -285,6 +316,24 @@ class ModelLandingPrFacts(BaseModel):
             "an undeclared installer source holds the head with the file named; an "
             "unreadable read holds nothing and is listed as not made. Absent: decided "
             "as before, and listed as not made when the policy expects the read."
+        ),
+    )
+    review: ModelLandingReviewFacts | None = Field(
+        default=None,
+        description=(
+            "The review verdicts recorded for this PR: a PR whose new_work is true "
+            "merges only on a CLEAN verdict for its exact head, and any other reading "
+            "of a new-work PR holds it with its own reason. Absent: decided as before, "
+            "unless policy.review_read_expected, which holds it as review_unread."
+        ),
+    )
+    downstream: ModelDownstreamGateFact | None = Field(
+        default=None,
+        description=(
+            "The downstream check of this head (OMN-26513): a PR into a repository named in "
+            "policy.downstream_gate_repos merges only when the check ran on its exact head and passed in every "
+            "downstream repository. Absent: decided as before, unless policy.downstream_read_expected, which "
+            "holds it as downstream_unread."
         ),
     )
     gate_since: datetime | None = Field(
@@ -552,6 +601,45 @@ class ModelLandingPolicy(BaseModel):
             "with no liveness fact is listed as a read not made (it is never held)."
         ),
     )
+    review_read_expected: bool = Field(
+        default=False,
+        description=(
+            "The controller sends the review fact for every PR, so a PR with none is "
+            "held as review_unread (it is never merged unread)."
+        ),
+    )
+    review_status_read_expected: bool = Field(
+        default=True,
+        description=(
+            "A new-work PR whose review fact carries no statuses (statuses None: none were read) is held as "
+            "review_status_unread: it is never merged unread. True by default, so a tick whose facts source "
+            "does not read the fable-review-gate statuses holds every new-work head instead of merging it; set "
+            "False only for a facts source that is known to read none."
+        ),
+    )
+    downstream_gate_repos: tuple[str, ...] = Field(
+        default=("omnibase_core", "omnibase_spi"),
+        description=(
+            "OMN-26513: the repositories other repositories install. A PR into one merges only on a pass of "
+            "the downstream check on its exact head."
+        ),
+    )
+    downstream_read_expected: bool = Field(
+        default=False,
+        description=(
+            "OMN-26513: the snapshot step runs the downstream check for every PR into a downstream_gate_repos "
+            "repository, so such a PR with no downstream fact is held as downstream_unread. False until the "
+            "snapshot reads the fact, so no core or spi PR is held for a read nobody makes."
+        ),
+    )
+    lab_line_read_expected: bool = Field(
+        default=False,
+        description=(
+            "OMN-26736: the snapshot step reads the newest Lab line of every PR, so a PR with no lab_line fact is "
+            "held as lab_line_needs_proof. False until the snapshot reads the fact, so no PR is held for a read "
+            "nobody makes."
+        ),
+    )
     lab_check_wait_seconds: int = Field(
         default=900,
         ge=1,
@@ -614,8 +702,12 @@ class ModelLandingPolicy(BaseModel):
             "CI Summary",
             "Hostile Reviewer (adversarial gate)",
             "Hostile Review Gate",
+            "Repo Evidence Dependency",
         ),
-        description="Follower checks and the reviewer pool: never clustered.",
+        description=(
+            "Follower checks and the reviewer pool: never clustered. Also holds "
+            "the checks that only mirror another check's verdict."
+        ),
     )
     max_cause_workers: int = Field(default=4, ge=0, description="Fleet-wide.")
     max_cause_workers_per_repo: int = Field(default=2, ge=0)

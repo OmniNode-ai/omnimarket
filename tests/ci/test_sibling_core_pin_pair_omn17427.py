@@ -47,6 +47,12 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # aa87c2dd6abe: omnibase_infra#5901 (OMN-23896) grants the runtime account the two host disk tables; core is unchanged.
 # b0b00a52dd57: omnibase_infra#5906 (OMN-23932) moves infra to core a85cb916d4c1, which carries ModelDevTagLineageFacts.version_derived the moved dev-tag lineage handler fills.
 # 2b0c3eacdf4d: omnibase_infra#5924 (OMN-24048) adds failed_phase to the dev roll incident; core is unchanged.
+# 6cea249fb8cf: omnibase_infra#5925 (OMN-24063) moves infra to core a09066caf945, which carries the task_type field of the inference intent (omnibase_core#2316).
+# b6f27747506c: omnibase_infra#6063 (OMN-25545) moves infra to core e9f061dc9b4c, which carries omnibase_core#2335 (ModelRunNodeHosted.run replaces the removed in-process hosting function of cli_run_node, OMN-26115).
+# 0f7f2b730399: omnibase_infra dev after #6129 (OMN-25103), which grants the runtime account the floor_integration_pass marker; core is unchanged.
+# 0ecba67c8fee: omnibase_infra#6201 (OMN-26495) vendors the overlay store migration 0002_add_operator_paths.sql; core is unchanged.
+# 277c1f2fe0b2: omnibase_infra dev 20261128050503 (OMN-26706 moves omnimarket here) locks core 94ed7507315d, which carries the lane work types (omnibase_core#2381).
+# 5e0a666bc857: omnibase_infra 0.38.88 locks core 6b3bad5d9476 (0.47.82), which carries the onex.cli.help entry-point metadata reader (OMN-26615).
 INFRA_CORE_TAGS: tuple[tuple[str, str], ...] = (
     ("091013fd7adb", "dev-20261030152335-66d35d2283c3"),
     ("4284f5bf5587", "dev-20261031000524-fc6159b98026"),
@@ -65,6 +71,15 @@ INFRA_CORE_TAGS: tuple[tuple[str, str], ...] = (
     ("aa87c2dd6abe", "dev-20261111160725-6cbe67b216fe"),
     ("b0b00a52dd57", "dev-20261111183916-a85cb916d4c1"),
     ("2b0c3eacdf4d", "dev-20261111183916-a85cb916d4c1"),
+    ("6cea249fb8cf", "dev-20261113013358-a09066caf945"),
+    ("a679b44e2cfe", "dev-20261113013358-a09066caf945"),
+    ("b6f27747506c", "dev-20261118065911-e9f061dc9b4c"),
+    ("e1c7b1f075d2", "dev-20261120075721-2a9efbda3548"),
+    ("0f7f2b730399", "dev-20261120075721-2a9efbda3548"),
+    ("0ecba67c8fee", "dev-20261120075721-2a9efbda3548"),
+    ("c2bc2ccf8f10", "dev-20261120075721-2a9efbda3548"),
+    ("277c1f2fe0b2", "dev-20261127051535-94ed7507315d"),
+    ("5e0a666bc857", "dev-20261129034636-6b3bad5d9476"),
 )
 
 _GIT_SOURCE = re.compile(
@@ -134,8 +149,8 @@ def test_the_core_pin_is_the_one_the_infra_pin_names() -> None:
 
 
 def test_omnimarket_pins_the_newest_recorded_infra_and_core_pair() -> None:
-    """The lock moves with the newest recorded row: infra 2b0c3eacdf4d and core a85cb916d4c1."""
+    """The lock moves with the newest recorded row: infra 5e0a666bc857 and core 6b3bad5d9476."""
     infra_tag, infra_sha = _locked_dev_tag("omnibase-infra")
     core_tag, _ = _locked_dev_tag("omnibase-core")
     assert (infra_sha[:12], core_tag) == INFRA_CORE_TAGS[-1]
-    assert infra_tag == "dev-20261113041401-2b0c3eacdf4d"
+    assert infra_tag == "dev-20261129072310-5e0a666bc857"

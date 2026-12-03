@@ -64,6 +64,7 @@ from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_fact
 from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_state import (
     ModelLandingControllerState,
 )
+from tests.ci.lint_jobs import lint_steps
 
 FIXTURE = Path(__file__).parent / "fixtures" / "replay_2026_10_03_omnimarket.json"
 OMNIMARKET = "OmniNode-ai/omnimarket"
@@ -540,6 +541,49 @@ def test_cause_scenario_s21_cluster_of_three_gets_one_lease_and_no_per_pr_dispat
     # two red PRs do not cluster: each gets its own worker, as before
     pair = CauseWorld([Pr(1), Pr(2)])
     assert sorted(dispatched(pair.step())) == [f"{REPO}#1", f"{REPO}#2"]
+
+
+@pytest.mark.unit
+def test_follower_only_reds_never_form_a_cause() -> None:
+    follower_ann = "Repo evidence concluded failure; refusing to start this workflow."
+    prs = [
+        Pr(
+            n,
+            red_checks=("Repo Evidence Dependency",),
+            annotations={"Repo Evidence Dependency": follower_ann},
+        )
+        for n in (1, 2, 3)
+    ]
+    world = CauseWorld(prs)
+    decision = world.step()
+    assert cause_dispatched(decision) == []
+    assert sorted(per_pr_dispatched(decision)) == [
+        f"{REPO}#1",
+        f"{REPO}#2",
+        f"{REPO}#3",
+    ]
+
+
+@pytest.mark.unit
+def test_follower_signature_is_the_live_cause_the_controller_recorded() -> None:
+    """The seam to the controller's state: the cause key the controller held for the
+    three omnimarket PRs red only on this follower (tick of 2026-11-13T21:09:50Z)."""
+    assert (
+        key_for(
+            "Repo Evidence Dependency",
+            "Repo evidence concluded failure; refusing to start this workflow.",
+            OMNIMARKET,
+        )
+        == "cause:OmniNode-ai/omnimarket:d17cc3829668"
+    )
+
+
+@pytest.mark.unit
+def test_dod_verify_reds_with_one_message_still_form_a_cause() -> None:
+    prs = [Pr(n) for n in (1, 2, 3)]
+    world = CauseWorld(prs)
+    decision = world.step()
+    assert cause_dispatched(decision) == [key_for()]
 
 
 @pytest.mark.unit
@@ -1848,7 +1892,7 @@ def test_park_ladder_wiring_required_lint_runs_the_full_causes_file() -> None:
     workflow = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())
     steps = [
         step
-        for step in workflow["jobs"]["lint"]["steps"]
+        for step in lint_steps(workflow)
         if step.get("name", "").startswith("Landing decision park ladder")
     ]
     assert len(steps) == 1

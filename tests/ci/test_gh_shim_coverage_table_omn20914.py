@@ -35,6 +35,7 @@ import yaml
 
 from omnimarket.handlers.scm.handler_scm_dispatch import SCM_VERBS
 from omnimarket.models.scm import EnumScmNode, ModelScmVerb
+from tests.ci.lint_jobs import lint_steps
 
 pytestmark = pytest.mark.unit
 
@@ -53,7 +54,7 @@ _SHIM_CLAUSE = re.compile(r"replaces gh ([a-z]+) ([a-z]+)\.")
 # must still be served exactly once and match a one-line, explicit HTTP request.
 _API_CLAUSE = re.compile(
     r"  - name: ([a-z_]+)\n    description: [^\n]*replaces "
-    r'(gh api (?:--method (?:POST|PATCH|PUT|DELETE) /repos/[^\s".]+|graphql [a-z][A-Za-z]+))\.'
+    r'(gh api (?:--method (?:POST|PATCH|PUT|DELETE|GET) /(?:repos|orgs)/[^\s".]+|graphql [a-z][A-Za-z]+))\.'
 )
 
 
@@ -152,8 +153,14 @@ def shim_coverage_violations(
     return violations
 
 
+#: The verbs declared outside the dispatch module (a baselined file that only shrinks) count as its table.
+_DECLARED_OUTSIDE = _DISPATCH.parent / "scm_status_write_verbs.py"
+
+
 def _real() -> tuple[str, str]:
-    return _CONTRACT.read_text("utf-8"), _DISPATCH.read_text("utf-8")
+    return _CONTRACT.read_text("utf-8"), (
+        _DISPATCH.read_text("utf-8") + "\n" + _DECLARED_OUTSIDE.read_text("utf-8")
+    )
 
 
 def test_the_shim_reads_every_write_operation_the_repo_serves() -> None:
@@ -273,7 +280,7 @@ def test_the_lint_job_and_the_hook_run_this_check(target: str) -> None:
     workflow = yaml.safe_load(
         (_ROOT / ".github" / "workflows" / "ci.yml").read_text("utf-8")
     )
-    runs = [str(step.get("run", "")) for step in workflow["jobs"]["lint"]["steps"]]
+    runs = [str(step.get("run", "")) for step in lint_steps(workflow)]
     assert any(target in run and "pytest" in run for run in runs)
 
 

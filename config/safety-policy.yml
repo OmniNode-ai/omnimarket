@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2025 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# Policy for the Dependency Security Scan (safety check, enforcing step of
+# .github/workflows/security-scan.yml). One dated exception for one advisory.
+# safety ignores the advisory only until the `expires` date; after that date
+# the scan fails on it again.
+version: '3.0'
+security:
+  ignore-vulnerabilities:
+    SFTY-20261018-93041:
+      reason: >-
+        opentelemetry-exporter-otlp-proto-http 1.44.0, affected >=1.5.0,<1.45.0.
+        Temporary one-week exception while the dependency range change that
+        admits the patched release is made (OMN-25587).
+      expires: '2026-11-25'
+    SFTY-20261030-22035:
+      reason: >-
+        websockets 15.0.1, affected <17.4. The patched release cannot be
+        locked: realtime 2.31.0 (supabase, via omninode-memory) requires
+        websockets<16, so no resolution admits 17.4 until that dependency
+        range moves. Temporary one-week exception (OMN-26475).
+      expires: '2026-12-06'

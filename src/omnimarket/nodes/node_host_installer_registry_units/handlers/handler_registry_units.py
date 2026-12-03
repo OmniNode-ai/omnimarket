@@ -22,6 +22,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Callable, Iterator
@@ -36,13 +37,29 @@ import yaml
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.handlers.overlay_keys import resolve_lab_hosts_table
 from omnimarket.handlers.rules_overlay_root_declared import declared_overlay_root
-from omnimarket.handlers.rules_unit_roots import UnitRootRefusedError, under_worktrees
+from omnimarket.handlers.rules_unit_roots import (
+    UnitProjectWorktreeError,
+    UnitRootPinnedError,
+    UnitRootRefusedError,
+    pinned_plugin_cache_version,
+    under_worktrees,
+)
 from omnimarket.models.overlay_keys import ModelLabHostsTable
+from omnimarket.nodes.node_host_installer_registry_units.handlers.dev_host_unit import (
+    Applier,
+    bootstrap_apply,
+    run_dev_host_config,
+)
+from omnimarket.nodes.node_host_installer_registry_units.handlers.node_schedule_unit import (
+    default_overlay,
+    run_node_schedule,
+)
 from omnimarket.nodes.node_host_installer_registry_units.models.model_registry_units import (
     ModelCopiedUnitPayload,
     ModelRegistryUnitsRequest,
     ModelRegistryUnitsResult,
 )
+from omnimarket.nodes.node_lab_alarm.overlay import ModelLabAlarmOverlay
 
 NODE_DIR = Path(__file__).resolve().parents[1]
 
@@ -51,6 +68,32 @@ NODE_DIR = Path(__file__).resolve().parents[1]
 # existed; a rollback copies them back, or removes the unit's files when the install was the first. One level only.
 MANIFEST = "manifest.json"
 KEPT_SUFFIX = ".previous"
+
+
+def fill_placeholders(node: Any, values: dict[str, str], unit: str) -> Any:
+    """``node`` with every ``{name}`` of ``values`` filled, in strings, lists and mappings; a placeholder left over is refused.
+
+    The one filler of a unit's declared configuration (``config_file``) and declared files (``declared_files``): a
+    document is never written with a hole in it.
+    """
+    if isinstance(node, str):
+        for key, value in values.items():
+            node = node.replace("{" + key + "}", value)
+        left = PLACEHOLDER.search(node)
+        if left is not None:
+            raise ValueError(
+                f"the {unit} configuration names {left.group(0)}, which this request does not set "
+                "(name it as a request input, export its environment variable, or reinstall once with it)"
+            )
+        return node
+    if isinstance(node, list):
+        return [fill_placeholders(item, values, unit) for item in node]
+    if isinstance(node, dict):
+        return {
+            str(key): fill_placeholders(item, values, unit)
+            for key, item in node.items()
+        }
+    return node
 
 
 class NoPreviousInstallError(ValueError):
@@ -119,6 +162,8 @@ def restore_previous(kept: Path, manifest: dict[str, dict[str, object]]) -> list
 
 
 STALE_INTERVALS = 3
+# The service types a systemd registry unit may declare: a timer-fired tick (the default) or a long-running service.
+SERVICE_TYPES = ("oneshot", "simple")
 PLACEHOLDER = re.compile(r"\{[a-z_]+\}")
 NAME = re.compile(r"^[A-Z_][A-Z0-9_]*$")
 # The modes that change what the host runs. A dry-run, a status read and a kickstart change nothing, so they never take the lock.
@@ -137,6 +182,32 @@ class InstallInProgressError(RuntimeError):
 
 def interpreter_present(path: str) -> bool:
     return os.path.isfile(path) and os.access(path, os.X_OK)
+
+
+def host_platform() -> str:
+    """The platform this host's scheduler belongs to: ``darwin`` for the Mac's launchd, ``linux`` for a lab host's systemd."""
+    return "darwin" if sys.platform == "darwin" else "linux"
+
+
+def for_host_platform(unit: dict[str, Any]) -> dict[str, Any]:
+    """The unit as this host installs it.
+
+    A unit declared for launchd may carry a ``systemd`` block: the fields a Linux host installs differently (``label``,
+    ``template``, ``timer_template``, ``schedule``, ``interpreter_candidates``). On a Linux host the block replaces those fields and the
+    unit becomes ``platform: systemd``; every other field (module, environment, configuration, state) is the one
+    declaration both platforms share. On the Mac, and for a unit with no block, the unit is returned unchanged.
+    """
+    declared = unit.get("systemd")
+    if not declared or host_platform() != "linux":
+        return unit
+    resolved = {
+        key: value
+        for key, value in unit.items()
+        if key not in ("systemd", "run_timeout_s")
+    }
+    resolved.update(declared)
+    resolved["platform"] = "systemd"
+    return resolved
 
 
 Runner = Callable[[list[str]], "subprocess.CompletedProcess[str]"]
@@ -201,8 +272,14 @@ class HandlerRegistryUnits:
         run: Runner = run_command,
         units: dict[str, dict[str, Any]] | None = None,
         hosts: Callable[[], ModelLabHostsTable] | None = None,
+        schedule_overlay: Callable[[], ModelLabAlarmOverlay] | None = None,
+        apply: Applier = bootstrap_apply,
     ) -> None:
         self.run = run
+        self.apply = apply
+        self.schedule_overlay = (
+            schedule_overlay if schedule_overlay is not None else default_overlay
+        )
         self.units = units if units is not None else load_units()
         self.hosts = hosts if hosts is not None else default_hosts
 
@@ -227,12 +304,46 @@ class HandlerRegistryUnits:
         declared = declared_overlay_root(document, host, Path(request.registry_root))
         return os.path.normpath(str(declared))
 
+    def host_table_ledger_path(self, request: ModelRegistryUnitsRequest) -> str:
+        """The ledger the install reads when the request and the shell name no ledger path.
+
+        An install that names no ledger path, in the request or the shell, reads the ledger
+        the lab host table's row for the host declares (OMN-24406, ported from the frozen
+        internal installer change, OMN-23598). The host is the request's host_name, else
+        its ledger_host_name, else the shell's ONEX_LEDGER_HOST_NAME. A row that declares no
+        ledger path, or a host the table does not list, yields '' and the install refuses as
+        before; a declared path under $OMNI_HOME/ fills against the request's registry root,
+        and any other declared value is the path as declared.
+        """
+        host = (
+            request.host_name
+            or request.ledger_host_name
+            or os.environ.get("ONEX_LEDGER_HOST_NAME", "").strip()
+        )
+        if not host:
+            return ""
+        try:
+            table = self.hosts()
+        except NodeOverlayError as exc:
+            raise ValueError(f"the lab host table cannot be read: {exc}") from exc
+        declared = next(
+            (row.ledger_path for row in table.hosts if row.name == host), None
+        )
+        if not declared:
+            return ""
+        if declared.startswith("$OMNI_HOME/"):
+            return str(
+                Path(request.registry_root) / declared.removeprefix("$OMNI_HOME/")
+            )
+        return declared
+
     def handle(self, request: ModelRegistryUnitsRequest) -> ModelRegistryUnitsResult:
         unit = self.units.get(request.unit)
         if unit is None:
             return self.result(
                 request, 2, error=f"{request.unit} is not a unit of this node\n"
             )
+        unit = for_host_platform(unit)
         if request.plan_verb is not None:
             verb = request.plan_verb
             plan_text = (
@@ -245,6 +356,21 @@ class HandlerRegistryUnits:
             with self.install_lock(request, unit):
                 if unit.get("kind") == "copied_tree":
                     return self.copied_unit(request, unit)
+                if unit.get("kind") == "dev_host_config":
+                    return run_dev_host_config(
+                        request,
+                        unit,
+                        environment=self.environment(request, unit),
+                        apply=self.apply,
+                    )
+                if unit.get("kind") == "node_schedule":
+                    return run_node_schedule(
+                        request,
+                        unit,
+                        run=lambda command: self.run(list(command)),
+                        overlay_root=self.overlays_root,
+                        overlay=self.schedule_overlay,
+                    )
                 if unit.get("platform") == "systemd":
                     return self.dispatch_systemd(request, unit)
                 return self.dispatch(request, unit)
@@ -383,7 +509,37 @@ class HandlerRegistryUnits:
             raise ValueError(
                 f"project_path {request.project_path!r} is not an absolute path"
             )
+        # OMN-26549: a unit that runs a worktree dies when the worktree is removed (uv exits 2 on every fire).
+        if under_worktrees(str(project)):
+            raise UnitRootRefusedError(request.unit, [str(project)])
+        # A lane's tree outside omni_worktrees (a remote lane's run directory) is removed the same way: the
+        # silent-failure alarm unit on a lab host died on 2026-11-16 from one, so git is asked, not the path.
+        if self.is_linked_worktree(project):
+            raise UnitProjectWorktreeError(request.unit, str(project))
         return project, project.resolve() == canonical.resolve()
+
+    def is_linked_worktree(self, project: Path) -> bool:
+        """True when ``project`` is a linked worktree: its git directory is not the common one of its repository.
+
+        A path that is not a git checkout is not one; ``checkout_revision`` refuses it with its own reason.
+        """
+        found = self.run(
+            [
+                "git",
+                "-C",
+                str(project),
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-dir",
+                "--git-common-dir",
+            ]
+        )
+        directories = found.stdout.split()
+        return (
+            found.returncode == 0
+            and len(directories) == 2
+            and Path(directories[0]).resolve() != Path(directories[1]).resolve()
+        )
 
     def checkout_revision(
         self, project: Path, unit: dict[str, Any], expected: str
@@ -445,6 +601,25 @@ class HandlerRegistryUnits:
                     f"{name} names {left.group(0)}, which this request does not set"
                 )
             filled[str(name)] = request.path_overrides.get(str(name), text)
+        for name, tails in (unit.get("environment_append_roots") or {}).items():
+            if str(name) not in filled:
+                raise ValueError(
+                    f"{request.unit} appends roots to {name}, which it does not declare"
+                )
+            if str(name) in request.path_overrides:
+                continue
+            appended: list[str] = []
+            for tail in tails:
+                text = str(tail)
+                for key, value in values.items():
+                    text = text.replace("{" + key + "}", value)
+                left = PLACEHOLDER.search(text)
+                if left is not None:
+                    raise ValueError(
+                        f"{name} appends {left.group(0)}, which this request does not set"
+                    )
+                appended.append(text)
+            filled[str(name)] = os.pathsep.join([filled[str(name)], *appended])
         for name, field in (unit.get("environment_inputs") or {}).items():
             if not NAME.fullmatch(str(name)):
                 raise ValueError(f"invalid unit environment name {name!r}")
@@ -452,6 +627,8 @@ class HandlerRegistryUnits:
                 str(getattr(request, str(field))).strip()
                 or os.environ.get(str(name), "").strip()
             )
+            if not supplied and str(field) == "ledger_path":
+                supplied = self.host_table_ledger_path(request)
             if supplied:
                 filled[str(name)] = supplied
         for name in unit.get("environment_refuse_worktree_paths") or []:
@@ -462,6 +639,15 @@ class HandlerRegistryUnits:
             ]
             if offending:
                 raise UnitRootRefusedError(request.unit, offending)
+            # OMN-22809: the same variables never pin a plugin version either (the plugin is named through
+            # {marketplace_root}); an old copy of a node's overlay in a versioned cache folder would answer.
+            pinned = [
+                entry
+                for entry in filled.get(str(name), "").split(os.pathsep)
+                if pinned_plugin_cache_version(entry) is not None
+            ]
+            if pinned:
+                raise UnitRootPinnedError(request.unit, pinned)
         if request.mode == "install":
             for name in unit.get("required_environment_inputs") or []:
                 if not filled.get(str(name)):
@@ -562,8 +748,7 @@ class HandlerRegistryUnits:
     ) -> str:
         """The unit's declared configuration document with every placeholder filled.
 
-        Built-in placeholders are {home}, {registry_root} and {ledger_path} (the request's, else the registry's own
-        ledger file). The others are the declaration's ``inputs``: each names a request field and an environment
+        Built-in placeholders are {home} and {registry_root}. The others are the declaration's ``inputs``: each names a request field and an environment
         variable of the installing shell, and falls back to the value the unit's last install recorded, so a
         reinstall with no inputs reproduces the file. A placeholder nothing fills is refused, so a configuration is
         never written with a hole in it, except in a top-level key the declaration lists under ``optional_keys``:
@@ -572,31 +757,14 @@ class HandlerRegistryUnits:
         declared = unit.get("config_file")
         if not declared:
             return ""
-        root = Path(request.registry_root)
         values = {
             "home": request.home,
             "registry_root": request.registry_root,
-            "ledger_path": request.ledger_path
-            or str(root / "docs/tracking/ROLLING_WORK_LEDGER.md"),
         }
         values.update(self.config_inputs(request, unit))
 
         def fill(node: Any) -> Any:
-            if isinstance(node, str):
-                for key, value in values.items():
-                    node = node.replace("{" + key + "}", value)
-                left = PLACEHOLDER.search(node)
-                if left is not None:
-                    raise ValueError(
-                        f"the {request.unit} configuration names {left.group(0)}, which this request does not set "
-                        "(name it as a request input, export its environment variable, or reinstall once with it)"
-                    )
-                return node
-            if isinstance(node, list):
-                return [fill(item) for item in node]
-            if isinstance(node, dict):
-                return {str(key): fill(item) for key, item in node.items()}
-            return node
+            return fill_placeholders(node, values, request.unit)
 
         document = dict(declared["document"])
         for key in declared.get("optional_keys") or []:
@@ -633,6 +801,46 @@ class HandlerRegistryUnits:
             if value:
                 found[str(name)] = value
         return found
+
+    def declared_file_writes(
+        self, request: ModelRegistryUnitsRequest, unit: dict[str, Any]
+    ) -> list[tuple[Path, str, int]]:
+        """The files a systemd unit declares under ``declared_files``: (path, text, mode) each, every placeholder filled.
+
+        ``path`` and every string of ``document`` may use {home}, {registry_root} and {marketplace_root} (the request's; the
+        last only when the request names one). A path that is not
+        absolute after filling, or that is not under the request's home, is refused, and a placeholder nothing fills is
+        refused naming it, so a declared file is never written with a hole in it or outside the home.
+        """
+        declared = unit.get("declared_files") or []
+        if declared and unit.get("platform") != "systemd":
+            raise ValueError(
+                f"{unit['label']} declares declared_files; only systemd units may declare them"
+            )
+        values = {"home": request.home, "registry_root": request.registry_root}
+        if request.marketplace_root:
+            values["marketplace_root"] = request.marketplace_root
+        home = Path(os.path.normpath(request.home))
+        writes: list[tuple[Path, str, int]] = []
+        for entry in declared:
+            path = Path(
+                os.path.normpath(
+                    fill_placeholders(str(entry["path"]), values, request.unit)
+                )
+            )
+            if not path.is_absolute() or home not in path.parents:
+                raise ValueError(
+                    f"{request.unit} declares the file {entry['path']!r}, which is not a path under the home {home}"
+                )
+            text = (
+                json.dumps(
+                    fill_placeholders(dict(entry["document"]), values, request.unit),
+                    indent=1,
+                )
+                + "\n"
+            )
+            writes.append((path, text, int(str(entry.get("mode", "0600")), 8)))
+        return writes
 
     @staticmethod
     def write_config(target: Path, text: str, mode: int) -> str:
@@ -690,6 +898,20 @@ class HandlerRegistryUnits:
             raise ValueError(
                 f"{unit['label']} declares environment_file {unit['environment_file']!r}; "
                 "launchd units do not support an environment file, declare the variables instead"
+            )
+        if unit.get("kill_mode"):
+            raise ValueError(
+                f"{unit['label']} declares kill_mode {unit['kill_mode']!r}; "
+                "launchd units do not support a kill mode, keep every process in the job's own care"
+            )
+        if unit.get("service_type"):
+            raise ValueError(
+                f"{unit['label']} declares service_type {unit['service_type']!r}; "
+                "launchd units do not support a service type, launchd keeps a job alive with its own keys"
+            )
+        if unit.get("declared_files"):
+            raise ValueError(
+                f"{unit['label']} declares declared_files; only systemd units may declare them"
             )
         text = (NODE_DIR / str(unit["template"])).read_text(encoding="utf-8")
         process_type = str(unit.get("process_type") or DEFAULT_PROCESS_TYPE)
@@ -949,6 +1171,49 @@ class HandlerRegistryUnits:
             )
         return f"EnvironmentFile=-{self.systemd_value(path)}"
 
+    def kill_mode(self, unit: dict[str, Any]) -> str:
+        """The KillMode line of a systemd unit that declares one, else nothing.
+
+        A oneshot service that starts processes meant to outlive it (the drift owner's dispatch starts lane
+        runners) declares ``process``: with systemd's default ``control-group`` the exit of the main process
+        SIGTERMs every process left in the unit's cgroup. ``mixed`` is the other mode a unit may name; anything
+        else is refused rather than written as a line systemd would reject or misread.
+        """
+        declared = str(unit.get("kill_mode") or "")
+        if not declared:
+            return ""
+        if declared not in ("mixed", "process"):
+            raise ValueError(
+                f"{unit['label']} declares kill_mode {declared!r}; it must be one of: mixed, process"
+            )
+        return f"\nKillMode={declared}"
+
+    @staticmethod
+    def service_type(unit: dict[str, Any]) -> str:
+        """The service type a systemd unit declares: ``oneshot`` (a timer-fired tick, the default) or ``simple``."""
+        declared = str(unit.get("service_type") or "oneshot")
+        if declared not in SERVICE_TYPES:
+            raise ValueError(
+                f"{unit['label']} declares service_type {declared!r}; it must be one of: {', '.join(SERVICE_TYPES)}"
+            )
+        return declared
+
+    def service_type_lines(self, unit: dict[str, Any]) -> str:
+        """The Type line of the service, and for a ``simple`` unit its restart policy.
+
+        A long-running unit (the Temporal server and worker) is Type=simple, so it reads ``active (running)`` once it
+        runs; Restart=on-failure starts it again after RestartSec, the start interval the node's other long-running
+        units use between a timer start and the next. The timer stays: it starts the unit at load and after a clean exit.
+        """
+        declared = self.service_type(unit)
+        if declared == "oneshot":
+            return "Type=oneshot"
+        delay = int(unit["schedule"]["start_interval"])
+        return (
+            "# A long-running service: Type=simple, started again on failure; the timer starts it at load.\n"
+            f"Type=simple\nRestart=on-failure\nRestartSec={delay}"
+        )
+
     def render_systemd(
         self,
         request: ModelRegistryUnitsRequest,
@@ -994,6 +1259,8 @@ class HandlerRegistryUnits:
         service = service.replace(
             "__ENVIRONMENT_FILE__", self.environment_file(request, unit)
         )
+        service = service.replace("__KILL_MODE__", self.kill_mode(unit))
+        service = service.replace("__SERVICE_TYPE__", self.service_type_lines(unit))
         service = service.replace(
             "__TICK_SYNC_ARGS__", '"--no-sync"' if unit.get("tick_no_sync") else ""
         )
@@ -1038,6 +1305,9 @@ class HandlerRegistryUnits:
             service_path.unlink(missing_ok=True)
             timer_path.unlink(missing_ok=True)
             self.run([*systemctl, "daemon-reload"])
+            # A unit that failed before its removal stays on `systemctl --user --failed` until its mark is reset;
+            # a refusal is ignored, the removal has already happened (OMN-23961).
+            self.run([*systemctl, "reset-failed", f"{label}.service", f"{label}.timer"])
             return self.result(
                 request,
                 0,
@@ -1076,15 +1346,25 @@ class HandlerRegistryUnits:
         python = self.interpreter_for(unit)
         service, timer = self.render_systemd(request, unit, project, uv, python)
         text = service + "\n" + timer
+        declared_files = self.declared_file_writes(request, unit)
+        config_path = self.config_target(request, unit)
+        config = self.config_text(request, unit)
         if request.mode == "dry-run":
             return self.result(
                 request,
                 0,
-                out=text,
+                out=text
+                + "".join(
+                    f"\ndeclared file {path}:\n{body}"
+                    for path, body, _mode in declared_files
+                )
+                + (f"\nconfiguration {config_path}:\n{config}" if config else ""),
                 rendered=text,
                 project=project,
                 revision=revision,
                 canonical=canonical,
+                config=config,
+                config_path=str(config_path or ""),
             )
         proof = self.start_check(request, unit, uv, python, project)
         if proof.returncode:
@@ -1093,14 +1373,23 @@ class HandlerRegistryUnits:
             )
         state.mkdir(parents=True, exist_ok=True)
         unit_dir.mkdir(parents=True, exist_ok=True)
+        for path, body, mode in declared_files:
+            self.write_config(path, body, mode)
+        if config_path is not None:
+            self.write_config(
+                config_path,
+                config,
+                int(str(unit["config_file"].get("mode", "0600")), 8),
+            )
         previous = {
             path: (path.read_bytes() if path.exists() else None)
             for path in (service_path, timer_path)
         }
-        if (
+        changed = (
             previous[service_path] != service.encode()
             or previous[timer_path] != timer.encode()
-        ):
+        )
+        if changed:
             keep_previous(
                 state,
                 request.unit,
@@ -1111,11 +1400,18 @@ class HandlerRegistryUnits:
             staged.write_text(body, encoding="utf-8")
             staged.chmod(0o644)
             staged.replace(path)
-        steps = (
+        steps = [
             [*systemctl, "daemon-reload"],
             [*systemctl, "enable", f"{label}.timer"],
             [*systemctl, "restart", f"{label}.timer"],
-        )
+        ]
+        # A changed unit file does not reach a process that already runs, and a timer start does not touch an active
+        # service: a long-running unit is restarted here, when its text changed or it is not active.
+        if self.service_type(unit) == "simple" and (
+            changed
+            or self.run([*systemctl, "is-active", f"{label}.service"]).returncode
+        ):
+            steps.append([*systemctl, "restart", f"{label}.service"])
         for step in steps:
             done = self.run(step)
             if done.returncode:
@@ -1150,6 +1446,7 @@ class HandlerRegistryUnits:
                     "project": str(project),
                     "project_is_canonical": canonical,
                     "revision": revision,
+                    "config_inputs": self.config_inputs(request, unit),
                     "installed_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 },
                 indent=1,
@@ -1168,6 +1465,8 @@ class HandlerRegistryUnits:
             revision=revision,
             canonical=canonical,
             record=str(record),
+            config=config,
+            config_path=str(config_path or ""),
         )
 
     def status_systemd(

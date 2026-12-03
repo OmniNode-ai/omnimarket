@@ -27,6 +27,7 @@ import yaml
 from omnimarket.handlers.emission_sink import ChainEmitter, ProtocolEmissionSink
 from omnimarket.models.landing_decision import (
     EnumLandingActionKind,
+    EnumLivenessRead,
     ModelLandingAction,
     ModelLandingControllerState,
     ModelLandingDecision,
@@ -48,10 +49,13 @@ from omnimarket.nodes.node_pr_landing_rerun_request_compute.handlers.handler_pr_
     HandlerPrLandingRerunRequest,
 )
 from omnimarket.nodes.node_pr_landing_tick_orchestrator.handlers.tick_ports import (
+    InMemoryTickLedgerAppender,
     InMemoryTickPublisher,
     InMemoryTickWriter,
     NodePathDecider,
     ProtocolTickDecider,
+    ProtocolTickLedgerAppender,
+    ProtocolTickLivenessReader,
     ProtocolTickPublisher,
     ProtocolTickWriter,
 )
@@ -59,18 +63,23 @@ from omnimarket.nodes.node_pr_landing_tick_orchestrator.handlers.tick_rerun_ledg
     InMemoryRerunLedger,
     ProtocolRerunLedger,
 )
+from omnimarket.nodes.node_pr_landing_tick_orchestrator.handlers.tick_running_read import (
+    TickRunningRead,
+)
 from omnimarket.nodes.node_pr_landing_tick_orchestrator.models.model_tick_orchestrator import (
     EnumTickFailureReason,
     EnumTickMode,
     EnumTickStatus,
     ModelTickComparedEvent,
     ModelTickFailedEvent,
+    ModelTickLivenessRead,
     ModelTickRequest,
     ModelTickResult,
 )
-from omnimarket.nodes.node_pr_landing_tick_reducer.handlers.handler_pr_landing_tick_reducer import (
-    HandlerPrLandingTickReducer,
+from omnimarket.nodes.node_pr_landing_tick_orchestrator.models.model_tick_running_read import (
+    ModelTickRunningRead,
 )
+from omnimarket.nodes.node_pr_landing_tick_reducer import HandlerPrLandingTickReducer
 
 CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
 
@@ -95,6 +104,14 @@ def rerun_topics() -> tuple[str, str]:
     return section["completed_topic"], section["failed_topic"]
 
 
+class _WriteRaisedError(Exception):
+    """The writer raised after this many writes had gone out; kept so the failure still accounts for them."""
+
+    def __init__(self, performed: int) -> None:
+        super().__init__(performed)
+        self.performed = performed
+
+
 class HandlerPrLandingTickOrchestrator:
     """One tick: decide, reduce per pull request, publish. Writes only in an enabled act mode."""
 
@@ -115,6 +132,9 @@ class HandlerPrLandingTickOrchestrator:
         rerun_limit: int | None = None,
         rerun_ledger: ProtocolRerunLedger | None = None,
         rerun_decider: HandlerPrLandingRerunRequest | None = None,
+        liveness_reader: ProtocolTickLivenessReader | None = None,
+        max_liveness_reads: int = 0,
+        ledger_appender: ProtocolTickLedgerAppender | None = None,
     ) -> None:
         self._decider: ProtocolTickDecider = decider or NodePathDecider()
         self._reducer = reducer or HandlerPrLandingTickReducer()
@@ -134,6 +154,13 @@ class HandlerPrLandingTickOrchestrator:
         self._rerun_ledger: ProtocolRerunLedger = rerun_ledger or InMemoryRerunLedger()
         self._rerun_decider = rerun_decider or HandlerPrLandingRerunRequest()
         self._rerun_completed_topic, self._rerun_failed_topic = rerun_topics()
+        # the liveness read is the trigger of node_pr_landing_liveness_read_effect (OMN-26024): observation only
+        self._liveness_reader = liveness_reader
+        self._max_liveness_reads = max_liveness_reads
+        # the tick is the caller of node_running_read_due_compute (OMN-26549): its requests go to the ledger appender, in act mode only
+        self._running_read = TickRunningRead(
+            appender=ledger_appender or InMemoryTickLedgerAppender()
+        )
 
     def _performed_in(
         self, request: ModelTickRequest, decision: ModelLandingDecision
@@ -141,11 +168,14 @@ class HandlerPrLandingTickOrchestrator:
         """Perform the decision's actions, in an enabled act mode only; otherwise none."""
         if request.mode is not EnumTickMode.ACT:
             return 0
-        return sum(
-            1
-            for action in decision.actions
-            if self._writer.perform(action, request.facts)
-        )
+        performed = 0
+        for action in decision.actions:
+            try:
+                if self._writer.perform(action, request.facts):
+                    performed += 1
+            except Exception as exc:
+                raise _WriteRaisedError(performed) from exc
+        return performed
 
     def _failed(
         self,
@@ -177,11 +207,39 @@ class HandlerPrLandingTickOrchestrator:
         chain = self._chain(request)
         if chain is not None:
             chain.start()
-        result = self._compare(request)
+        try:
+            result = self._compare(request)
+        except Exception as exc:
+            # a stage after the decision raised: the floor chain still ends, with the completed writes counted
+            written = exc.performed if isinstance(exc, _WriteRaisedError) else 0
+            cause = (
+                exc.__cause__
+                if isinstance(exc, _WriteRaisedError) and exc.__cause__
+                else exc
+            )
+            result = ModelTickResult(
+                correlation_id=request.correlation_id,
+                mode=request.mode,
+                status=EnumTickStatus.FAILED,
+                tick=request.facts.tick,
+                equal=False,
+                writes_performed=written,
+                failure_reason=EnumTickFailureReason.TICK_STAGE_RAISED,
+                failure_detail=f"{type(cause).__name__}; writes_performed={written}",
+            )
         if request.rerun_requests:
             result = result.model_copy(
                 update={"rerun_answers": self._answer_reruns(request)}
             )
+        if self._liveness_reader is not None and (
+            result.status is EnumTickStatus.COMPARED
+        ):
+            result = result.model_copy(
+                update={"liveness_reads": self._read_liveness(request, result)}
+            )
+        running_read = self._running_read_step(request)
+        if running_read is not None:
+            result = result.model_copy(update={"running_read": running_read})
         if chain is not None:
             if result.status is EnumTickStatus.COMPARED:
                 chain.success(
@@ -199,6 +257,59 @@ class HandlerPrLandingTickOrchestrator:
                     result.failure_detail,
                 )
         return result
+
+    def _running_read_step(
+        self, request: ModelTickRequest
+    ) -> ModelTickRunningRead | None:
+        """Write the due row of each merge and read the due rows at this tick (OMN-26549).
+
+        Requests go out in an enabled act mode only; observe and replay name what they would send. A step that
+        raises is a refusal on the result, never a failed tick: the comparison is already settled.
+        """
+        try:
+            return self._running_read.run(
+                request, sends=request.mode is EnumTickMode.ACT and self._act_enabled
+            )
+        except Exception as exc:
+            return ModelTickRunningRead(
+                refusals=(f"the running-read step raised {type(exc).__name__}",)
+            )
+
+    def _read_liveness(
+        self, request: ModelTickRequest, result: ModelTickResult
+    ) -> tuple[ModelTickLivenessRead, ...]:
+        """Read the liveness of each compared pull request head, after the comparison is final (OMN-26024).
+
+        Observation only: the comparison in ``result`` is already settled and nothing here is written back into
+        the facts or the decision, so a read, its failure or its published event cannot change a landing decision.
+        The compared scope is the cutover repository's pull requests (every one when none is named), at most
+        ``max_liveness_reads`` of them, in pull request order.
+        """
+        reader = self._liveness_reader
+        if reader is None:
+            return ()
+        scope = self._cutover_repository
+        heads = sorted(
+            (pr.pr, pr.head_sha)
+            for pr in request.facts.prs
+            if scope is None or pr.pr.partition("#")[0] == scope
+        )
+        reads: list[ModelTickLivenessRead] = []
+        for pr, head in heads[: self._max_liveness_reads]:
+            try:
+                reads.append(reader.read(pr, head))
+            except (
+                Exception
+            ) as exc:  # a reader that raises is an unreadable read, never a failed tick
+                reads.append(
+                    ModelTickLivenessRead(
+                        pr=pr,
+                        head_sha=head,
+                        read=EnumLivenessRead.UNREADABLE,
+                        detail=f"the liveness read raised {type(exc).__name__}",
+                    )
+                )
+        return tuple(reads)
 
     def _answer_reruns(
         self, request: ModelTickRequest

@@ -22,18 +22,38 @@ from omnimarket.models.broker_acl.model_broker_acl_overlay import (
 _PLACEHOLDER_NAME = re.compile(r"[A-Z][A-Z0-9_]*")
 
 
+def fill_value_refusal(value: str) -> str | None:
+    """A short reason a placeholder value is refused, or None when it is usable."""
+    if not value.strip():
+        return "an empty or blank value"
+    if any(char in value for char in "${}"):
+        return "an unexpanded placeholder"
+    if any(char.isspace() for char in value):
+        return "whitespace"
+    return None
+
+
 class EnumTopicDirection(StrEnum):
     PUBLISH = "publish"
     SUBSCRIBE = "subscribe"
 
 
 class ModelContractTopicUse(BaseModel):
-    """One topic one node's contract declares, and whether the node publishes or subscribes to it."""
+    """One topic one node's contract declares, and whether the node publishes or subscribes to it.
+
+    `command` marks the node's primary command topic (event_bus.subscribe_topics[0], the topic an `onex run-node`
+    request is sent to) and `terminal` the contract's top-level terminal_event, so a caller's reverse rows are derivable.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
     node: str = Field(min_length=1)
     topic: str = Field(min_length=1)
     direction: EnumTopicDirection
+    command: bool = False
+    terminal: bool = False
+    # False for a topic only the contract's terminal_event names (not in publish_topics): a caller's row follows from it,
+    # a runner's rows and the topic coverage check do not.
+    declared: bool = True
 
 
 class ModelNodePrincipal(BaseModel):
@@ -44,14 +64,25 @@ class ModelNodePrincipal(BaseModel):
 
 
 class ModelNodeRole(BaseModel):
-    """A set of nodes run under several logins at once (a unit on every lab host): each login holds the rows of each node."""
+    """A set of nodes run under several logins at once (a unit on every lab host): each login holds the rows of each node.
+
+    `calls` names the nodes the role's principals only send an `onex run-node` request to: they hold the reverse of a
+    runner's rows on the called node's command and terminal topics, and no consumer group. A role declares at least one.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
     name: str = Field(min_length=1)
     role: str = Field(min_length=1)
-    nodes: tuple[str, ...] = Field(min_length=1)
+    nodes: tuple[str, ...] = ()
+    calls: tuple[str, ...] = ()
     principals: tuple[str, ...] = Field(min_length=1)
     placeholders: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def _names_nodes_or_calls(self) -> ModelNodeRole:
+        if not self.nodes and not self.calls:
+            raise ValueError(f"role {self.name!r} declares no nodes and no calls")
+        return self
 
     @model_validator(mode="after")
     def _placeholder_shape(self) -> ModelNodeRole:
@@ -69,6 +100,10 @@ class ModelNodeRole(BaseModel):
             raise ValueError(
                 f"role {self.name!r} names placeholders but holds {len(self.principals)} principals"
             )
+        if self.placeholders:
+            reason = fill_value_refusal(self.principals[0])
+            if reason:
+                raise ValueError(f"role {self.name!r} principal has {reason}")
         return self
 
 
@@ -81,6 +116,8 @@ class ModelBrokerAclPrincipalsOverlay(BaseModel):
     why: str = Field(min_length=1)
     principals: tuple[ModelNodePrincipal, ...] = ()
     roles: tuple[ModelNodeRole, ...] = ()
+    # Values for ${NAME} cells that no role holds (a consumer group package name, a login of another broker): names no role fills.
+    placeholder_values: dict[str, str] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _names_something(self) -> ModelBrokerAclPrincipalsOverlay:
@@ -94,6 +131,18 @@ class ModelBrokerAclPrincipalsOverlay(BaseModel):
                         f"placeholder {placeholder!r} is named by both {seen[placeholder]!r} and {role.name!r}"
                     )
                 seen[placeholder] = role.name
+        for name, value in self.placeholder_values.items():
+            if not _PLACEHOLDER_NAME.fullmatch(name):
+                raise ValueError(
+                    f"placeholder {name!r} does not match ^[A-Z][A-Z0-9_]*$"
+                )
+            reason = fill_value_refusal(value)
+            if reason:
+                raise ValueError(f"placeholder {name!r} has {reason}")
+            if name in seen:
+                raise ValueError(
+                    f"placeholder {name!r} is named by both {seen[name]!r} and placeholder_values"
+                )
         return self
 
     def placeholder_logins(self) -> dict[str, str]:
@@ -103,6 +152,10 @@ class ModelBrokerAclPrincipalsOverlay(BaseModel):
             for role in self.roles
             for placeholder in role.placeholders
         }
+
+    def placeholder_fills(self) -> dict[str, str]:
+        """placeholder -> the name that fills it without the environment: role logins, then non-login values."""
+        return {**self.placeholder_logins(), **self.placeholder_values}
 
 
 class ModelBrokerAclDeriveRequest(BaseModel):

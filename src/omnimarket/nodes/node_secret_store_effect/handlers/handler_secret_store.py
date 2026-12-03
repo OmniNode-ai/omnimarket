@@ -203,6 +203,9 @@ class HandlerSecretStore:
         contract_path: The node contract, for ``reference_namespaces``.
         unconfigured_overlay: The overlay a machine with no ``secret_store``
             block is read as. With none, such a machine is ``not_configured``.
+        environment: The store environment this handler reads and writes, in
+            place of the overlay's ``environment`` (OMN-26566). With none, the
+            overlay's.
     """
 
     def __init__(
@@ -214,7 +217,9 @@ class HandlerSecretStore:
         bootstrap_store: ProtocolSecretStore | None = None,
         contract_path: Path | None = None,
         unconfigured_overlay: ModelSecretStoreOverlay | None = None,
+        environment: str | None = None,
     ) -> None:
+        self._environment = environment
         self._store = store
         self._overlay = overlay
         self._onex_home = onex_home
@@ -336,6 +341,11 @@ class HandlerSecretStore:
                     detail=f"no secret_store block in {files.config_path}",
                 )
             self._overlay = overlay
+        if self._environment is not None and overlay.environment != self._environment:
+            # OMN-26566: the caller names the store environment of this write
+            # (a stability tenant key lands where stability reads), not the
+            # one the machine's overlay happens to carry.
+            overlay = overlay.model_copy(update={"environment": self._environment})
         try:
             root = _folder(overlay.root_folder)
         except _InvalidRequestError as exc:
@@ -409,7 +419,9 @@ class HandlerSecretStore:
 
     # ------------------------------------------------------------------ handle
 
-    async def handle(self, request: ModelSecretStoreRequest) -> ModelSecretStoreResult:
+    async def handle(
+        self, request: ModelSecretStoreRequest, *, report_detail: bool = True
+    ) -> ModelSecretStoreResult:
         def result(
             outcome: EnumSecretStoreOutcome,
             *,
@@ -419,14 +431,15 @@ class HandlerSecretStore:
             value: SecretStr | None = None,
             detail: str | None = None,
         ) -> ModelSecretStoreResult:
-            logger.info(
-                "secret store %s folder=%s key=%s outcome=%s%s",
-                request.operation.value,
-                folder,
-                key,
-                outcome.value,
-                f" detail={detail}" if detail else "",
-            )
+            if report_detail:
+                logger.info(
+                    "secret store %s folder=%s key=%s outcome=%s%s",
+                    request.operation.value,
+                    folder,
+                    key,
+                    outcome.value,
+                    f" detail={detail}" if detail else "",
+                )
             return ModelSecretStoreResult(
                 operation=request.operation,
                 outcome=outcome,
@@ -434,7 +447,7 @@ class HandlerSecretStore:
                 key=key,
                 keys=keys,
                 value=value,
-                detail=detail,
+                detail=detail if report_detail else None,
                 correlation_id=request.correlation_id,
             )
 
@@ -505,13 +518,13 @@ class HandlerSecretStore:
             )
         except PermissionError as exc:
             outcome = EnumSecretStoreOutcome.REFUSED
-            detail = _safe_detail(exc)
+            detail = _safe_detail(exc) if report_detail else None
         except (ConnectionError, TimeoutError, OSError) as exc:
             outcome = EnumSecretStoreOutcome.UNREACHABLE
-            detail = _safe_detail(exc)
+            detail = _safe_detail(exc) if report_detail else None
         except Exception as exc:
             outcome = EnumSecretStoreOutcome.FAILED
-            detail = _safe_detail(exc)
+            detail = _safe_detail(exc) if report_detail else None
         return result(outcome, folder=folder, key=key, detail=detail)
 
 

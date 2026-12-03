@@ -109,6 +109,27 @@ class ProtocolWorkLedgerFilteredRowReader(Protocol):
 
 
 @runtime_checkable
+class ProtocolWorkLedgerAppendedRowReader(Protocol):
+    """Read only the rows of a window projected at or after a held read's watermark (OMN-26152).
+
+    The same narrowing as ``read_rows_matching`` (an empty ``kinds`` and a ``None`` ``contains``
+    and ``term`` narrow nothing), in the same row order. Rows projected exactly at ``after`` are
+    returned again, so the caller drops the ones it holds by id.
+    """
+
+    def read_rows_projected_since(
+        self,
+        *,
+        after: datetime,
+        since: datetime | None,
+        until: datetime,
+        kinds: tuple[str, ...],
+        contains: str | None,
+        term: str | None = None,
+    ) -> tuple[ModelWorkLedgerRowRecord, ...]: ...
+
+
+@runtime_checkable
 class ProtocolWorkLedgerOldestRowReader(Protocol):
     """Name the oldest row of the whole ledger, so a narrowed read with no start keeps its parity window (OMN-23615)."""
 
@@ -181,7 +202,7 @@ WITH meta AS (
     SELECT max(projected_at) AS watermark,
            count(*) FILTER (WHERE kind = ANY(%s)) AS total,
            count(*) FILTER (WHERE kind = 'hold' AND NOT is_open AND closed_at IS NOT NULL) AS released,
-           count(*) FILTER (WHERE kind = 'hold' AND is_open AND scope_surface IS NOT NULL AND until_at < %s) AS expired,
+           count(*) FILTER (WHERE kind = 'hold' AND is_open AND until_at < %s) AS expired,
            (SELECT max(row_ts) FROM {relation}) AS ledger_newest
     FROM {state}
 ), page AS (
@@ -230,7 +251,9 @@ def _filters(query: ModelWorkLedgerStateQuery) -> tuple[str, list[object]]:
     params: list[object] = []
     point = query.point
     if point is EnumWorkLedgerQueryKind.HOLDS:
-        sql.append(" AND NOT (s.scope_surface IS NOT NULL AND s.until_at < %s)")
+        # A hold past its until_at is out of force whatever its surface; an
+        # open-ended hold (until_at NULL) stays listed (OMN-24555).
+        sql.append(" AND (s.until_at IS NULL OR s.until_at >= %s)")
         params.append(query.now)
         if query.pr:
             sql.append(
@@ -249,6 +272,11 @@ def _filters(query: ModelWorkLedgerStateQuery) -> tuple[str, list[object]]:
             )
             params.append(query.to)
     elif point is EnumWorkLedgerQueryKind.INBOX:
+        # The inbox lists msgs and holds; an expired hold drops out of it
+        # too (OMN-24555). Params stay in the order the statement binds
+        # them: the meta counts, the kinds, then these filters.
+        sql.append(" AND (s.kind <> 'hold' OR s.until_at IS NULL OR s.until_at >= %s)")
+        params.append(query.now)
         sql.append(" AND string_to_array(s.scope_to, ',') && %s::text[]")
         params.append([*query.lanes, "all"])
     elif point is EnumWorkLedgerQueryKind.OPEN_CLAIMS:
@@ -389,8 +417,10 @@ class PostgresWorkLedgerQueryReader:
 
     @staticmethod
     def _records(rows: list[tuple[Any, ...]]) -> tuple[ModelWorkLedgerRowRecord, ...]:
+        # model_construct: the rows were validated when they were written, and a validated model
+        # per row of a whole window held the runtime's GIL (OMN-26152).
         return tuple(
-            ModelWorkLedgerRowRecord(
+            ModelWorkLedgerRowRecord.model_construct(
                 row_id=row_id,
                 row_ts=row_ts,
                 row_type=row_type,
@@ -428,11 +458,53 @@ class PostgresWorkLedgerQueryReader:
         term: str | None = None,
     ) -> tuple[ModelWorkLedgerRowRecord, ...]:
         """The window's rows narrowed by row type and a text match, in the store."""
+        return self._read_narrowed(
+            after=None,
+            since=since,
+            until=until,
+            kinds=kinds,
+            contains=contains,
+            term=term,
+        )
+
+    def read_rows_projected_since(
+        self,
+        *,
+        after: datetime,
+        since: datetime | None,
+        until: datetime,
+        kinds: tuple[str, ...],
+        contains: str | None,
+        term: str | None = None,
+    ) -> tuple[ModelWorkLedgerRowRecord, ...]:
+        """The narrowed window's rows projected at or after ``after``: the rows a held read lacks."""
+        return self._read_narrowed(
+            after=after,
+            since=since,
+            until=until,
+            kinds=kinds,
+            contains=contains,
+            term=term,
+        )
+
+    def _read_narrowed(
+        self,
+        *,
+        after: datetime | None,
+        since: datetime | None,
+        until: datetime,
+        kinds: tuple[str, ...],
+        contains: str | None,
+        term: str | None,
+    ) -> tuple[ModelWorkLedgerRowRecord, ...]:
         clauses = ["row_ts <= %s"]
         params: list[object] = [until]
         if since is not None:
             clauses.insert(0, "row_ts >= %s")
             params.insert(0, since)
+        if after is not None:
+            clauses.append("projected_at >= %s")
+            params.append(after)
         if kinds:
             clauses.append("row_type = ANY(%s)")
             params.append(list(kinds))
@@ -475,8 +547,10 @@ class PostgresWorkLedgerQueryReader:
             "ORDER BY ledger_seq NULLS LAST, row_id",
             (ledger_id, first_seq, last_seq, until),
         )
+        # model_construct: the rows were validated when they were written, and a validated model
+        # per row of a whole window held the runtime's GIL (OMN-26152).
         return tuple(
-            ModelWorkLedgerRowRecord(
+            ModelWorkLedgerRowRecord.model_construct(
                 row_id=row_id,
                 row_ts=row_ts,
                 row_type=row_type,

@@ -8,10 +8,12 @@ records plus a ``git diff -U0`` against the merge base) and the rolling ledger t
 when any of these holds, naming the pull request to take over:
 
 - ``branch``: a pull request is already open from this branch;
-- ``lines``: overlapping existing lines or the same added file, and the same change: changed lines at least
-  ``config.intent.min_same_change_similarity`` alike, or at least ``min_same_ticket_similarity`` alike under a
-  shared ticket (a shared ticket alone, with changed lines that share almost nothing, is one ticket over many pull
-  requests); proximity with different intent supplies only a note;
+- ``lines``: overlapping existing lines or the same added file, and the same change by the share rule: one
+  share over all the changed lines of both diffs, added and removed together, less the removed lines a deployment
+  declares shared catalog lines for that path (a path glob and a line pattern per repository, in its overlay beside
+  ``generated_paths``); at least ``config.intent.min_same_ticket_similarity`` alike under a shared ticket,
+  ``config.intent.min_same_change_similarity`` otherwise (a shared ticket alone, with changed lines that share
+  almost nothing, is one ticket over many pull requests); proximity with different intent supplies only a note;
 - ``files_and_title``: it changes the same file and its title shares four distinctive words with the new
   one (two pull requests in a second repository added one dispatch on 2026-10-30);
 - ``cause_cited``: its title (a fix title) or a ``Fix-Check:`` / ``Fix-Cause:`` body line cites a check or
@@ -221,6 +223,45 @@ def _parse_cause_argument(cause: str, repo: str) -> tuple[str, str] | None:
     return pair if pair[1] else None
 
 
+def _is_model_file(path: str) -> bool:
+    return "/models/" in path and path.endswith(".py")
+
+
+def _is_model_companion(path: str) -> bool:
+    """A file a model change carries with it: its ticket contract, its tests and its test timings."""
+    return (
+        (path.startswith("contracts/") and path.endswith(".yaml"))
+        or path.startswith("config/test_file_durations.d/")
+        or (path.startswith("tests/") and path.endswith(".py"))
+    )
+
+
+def _model_only(touch: ModelPrTouch | None) -> bool:
+    """True when the change adds model files, with at most their contract, tests and timings: a shared type promoted on its own."""
+    return (
+        touch is not None
+        and any(_is_model_file(f.path) for f in touch.files)
+        and all(
+            f.added and (_is_model_file(f.path) or _is_model_companion(f.path))
+            for f in touch.files
+        )
+    )
+
+
+def _byte_identical_added(new: ModelPrTouch, other: ModelPrTouch) -> set[str]:
+    """Paths both diffs add with the same content (equal, non-empty digests of the added lines)."""
+    theirs = {f.path: f for f in other.files}
+    return {
+        f.path
+        for f in new.files
+        if f.added
+        and f.digest
+        and (m := theirs.get(f.path)) is not None
+        and m.added
+        and m.digest == f.digest
+    }
+
+
 def _pr_ref(repo: str, number: int) -> str:
     return f"{repo}#{number}"
 
@@ -308,7 +349,13 @@ def _overlap(
 def _similarity(
     new: ModelPrTouch, other: ModelPrTouch, paths: set[str]
 ) -> float | None:
-    """Share of the changed-line digests two diffs have in common on ``paths``; None when either side has none."""
+    """The one share of the changed lines two diffs have in common on ``paths``; None when either side has none.
+
+    The share rule: one share over all the changed lines of both diffs, added and removed together, less the
+    removed lines a deployment declares shared catalog lines for that path; the snapshot effect folds that into
+    each file's ``digest``, so this function only counts. The bar is ``min_same_ticket_similarity`` under a shared
+    ticket and ``min_same_change_similarity`` otherwise.
+    """
     mine = {d for f in new.files if f.path in paths for d in f.digest}
     theirs = {d for f in other.files if f.path in paths for d in f.digest}
     if not (mine and theirs):
@@ -532,6 +579,19 @@ class HandlerPrDuplicateGuard:
                     request.touch, pr.touch, rules, repo, replaced, ref
                 )
                 set_aside.extend(aside)
+                promoted: list[str] = []
+                if _model_only(request.touch):
+                    same = _byte_identical_added(request.touch, pr.touch)
+                    promoted = sorted(p for p in same if f"{p} (both add it)" in lines)
+                    lines = [
+                        entry
+                        for entry in lines
+                        if entry.removesuffix(" (both add it)") not in promoted
+                    ]
+                    if promoted:
+                        notes.append(
+                            f"{ref} also adds {', '.join(promoted)}, byte-identical: a model-only change lands the shared type ahead of it"
+                        )
                 if aside:
                     notes.append(
                         f"{ref} also changes {_hits([a.place for a in aside])}: set aside, {aside[0].why}"
@@ -569,7 +629,7 @@ class HandlerPrDuplicateGuard:
                             ),
                         )
                     )
-                elif shared and not lines and not aside:
+                elif shared and not lines and not aside and not promoted:
                     notes.append(
                         f"{ref} also changes {', '.join(shared)}, on other lines and under an unrelated title: not the same fix"
                     )

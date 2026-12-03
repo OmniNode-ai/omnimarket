@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: MIT
 """OMN-19451 -- enforce the omnimarket delegation-health reusable caller.
 
-The caller must always produce the CI Summary context and pin the infra owner
-of the verdict sources and implementation. Replay infra's own fixtures in a
+The caller runs on a schedule and on push to dev (OMN-25514, a signal in no
+required list) and pins the infra owner of the verdict sources and
+implementation. Replay infra's own fixtures in a
 subprocess so its ``scripts`` and ``tests`` packages cannot collide with ours.
 Missing callers, invalid pins, and unreadable upstream files fail loudly.
 """
@@ -95,6 +96,7 @@ if "runs" in scenario:
             "run_started_at": (
                 infra_test.NOW - timedelta(hours=row["hours_ago"])
             ).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            **{key: row[key] for key in ("event", "display_title") if key in row},
         }
         for row in scenario["runs"]
     ]
@@ -262,14 +264,15 @@ def test_caller_pins_an_immutable_infra_dev_merge_tag() -> None:
     _infra_pin()
 
 
-def test_caller_runs_for_pr_labels_and_merge_queue_without_filters() -> None:
+def test_caller_runs_on_a_schedule_and_push_to_dev_only() -> None:
+    """OMN-25514 (S1-B): no pull_request or merge_group run, so no head carries the row."""
     triggers = _triggers(_workflow(CALLER_PATH))
-    assert "merge_group" in triggers
-    pull_request = _mapping(triggers["pull_request"])
-    types = pull_request["types"]
-    assert isinstance(types, list), types
-    assert {"labeled", "unlabeled"} <= set(types)
-    assert not {"paths", "paths-ignore", "branches"}.intersection(pull_request)
+    assert set(triggers) == {"schedule", "push"}, triggers
+    assert triggers["push"] == {"branches": ["dev"]}
+    schedule = triggers["schedule"]
+    assert isinstance(schedule, list), schedule
+    assert schedule, schedule
+    assert all("cron" in _mapping(entry) for entry in schedule), schedule
 
 
 def test_caller_passes_both_app_secrets() -> None:
@@ -285,11 +288,13 @@ def test_caller_concurrency_separates_refs() -> None:
     assert "github.ref" in group, group
 
 
-def test_ci_summary_enforces_the_context_without_an_exemption() -> None:
+def test_ci_summary_requires_the_context_nowhere() -> None:
+    """OMN-25514: a dev signal, admitted by a dated exclusion, never required."""
     gate = importlib.import_module("scripts.ci.ci_summary_gate")
-    assert CONTEXT in gate.EXPECTED_EXTERNAL_CONTEXTS
+    assert CONTEXT not in gate.EXPECTED_EXTERNAL_CONTEXTS
+    assert CONTEXT not in gate.EXTERNAL_CONTEXT_PRODUCERS
     gate_tests = importlib.import_module("tests.unit.scripts.ci.test_ci_summary_gate")
-    assert (WORKFLOW_FILE, JOB_ID) not in gate_tests.EXEMPT_CONTEXTS
+    assert (WORKFLOW_FILE, JOB_ID) in gate_tests.EXEMPT_CONTEXTS
 
 
 def test_omnimarket_does_not_fork_infra_sources() -> None:
@@ -304,6 +309,15 @@ def test_pinned_reusable_produces_the_registered_context(infra_tree: Path) -> No
     assert inner["name"] == "Delegation Health Check"
     (caller_job_id,) = _mapping(_workflow(CALLER_PATH)["jobs"])
     assert f"{caller_job_id} / {inner['name']}" == CONTEXT
+
+
+def test_pinned_reusable_reads_every_verdict_on_push_and_schedule(
+    infra_tree: Path,
+) -> None:
+    """OMN-25514: the pin must serve the events the caller now runs on."""
+    text = (infra_tree / REUSABLE_PATH).read_text(encoding="utf-8")
+    assert "push|schedule)" in text
+    assert 'labels="runtime_change"' in text
 
 
 def test_pinned_reusable_has_exactly_the_repo_key_input(infra_tree: Path) -> None:

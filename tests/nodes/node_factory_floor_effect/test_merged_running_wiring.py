@@ -5,6 +5,8 @@
 from __future__ import annotations
 
 import json
+import shlex
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -43,9 +45,7 @@ NOW = datetime(2026, 10, 31, 12, 0, 0, tzinfo=UTC)
 
 
 class _Reader:
-    def read(
-        self, now: datetime, *, hosts_table: Path | None = None
-    ) -> ModelMergedRunningCountResult:
+    def read(self, now: datetime) -> ModelMergedRunningCountResult:
         return HandlerMergedRunningCount().handle(
             ModelMergedRunningCountRequest(
                 now=now, config=load_contract_config(), prs=(), hosts=()
@@ -54,10 +54,33 @@ class _Reader:
 
 
 class _Broken:
-    def read(
-        self, now: datetime, *, hosts_table: Path | None = None
-    ) -> ModelMergedRunningCountResult:
+    def read(self, now: datetime) -> ModelMergedRunningCountResult:
         raise OSError("the PR watcher state is gone")
+
+
+_READER_OVERLAY = {
+    "moved_readers": ["merged-running-count"],
+    "max_watermark_age_seconds": 900,
+    "page_size": 200,
+    "max_pages": 50,
+    "rows_lines_only": False,
+    "route": {
+        "kind": "command",
+        "command_env": "ONEX_LEDGER_BUS_READ_COMMAND",
+        "timeout_seconds": 30,
+    },
+    "parity": {"receipt_lane": "work-ledger-parity", "window_hours": 48},
+    "events": {"journal_env": "ONEX_LEDGER_READER_JOURNAL"},
+}
+
+# The bus read command a host binds: one request on stdin, one fresh ``ok`` rows answer (no rows) on stdout.
+_READ_COMMAND = (
+    "import json, sys; from datetime import UTC, datetime; "
+    "request = json.load(sys.stdin); "
+    "stamp = datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ'); "
+    "print(json.dumps({'correlation_id': request['correlation_id'], 'status': 'ok', "
+    "'lines': [], 'matched': 0, 'freshness': {'newest_projected_at': stamp}, 'watermark': stamp}))"
+)
 
 
 def _record(world: dict[str, Path], reader: Any) -> dict[str, Any]:
@@ -133,10 +156,10 @@ def test_merged_running_cli_binds_the_count_reader(
     assert document["floor"]["merged_running"] is not None
 
 
-def test_merged_running_receives_the_floor_overlay_host_table(
+def test_merged_running_reader_reads_the_host_table_from_env(
     world: dict[str, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The publish tick has an overlay table and no host-table environment variable."""
+    """The merged-running reader resolves the host table from the environment."""
     monkeypatch.delenv("ONEX_LAB_RUN_HOSTS", raising=False)
     overlay = world["home"] / "floor-overlay.yaml"
     overlay.write_text(
@@ -152,18 +175,11 @@ def test_merged_running_receives_the_floor_overlay_host_table(
         )
     )
     monkeypatch.setenv("ONEX_FACTORY_FLOOR_OVERLAY", str(overlay))
-    (world["home"] / "hosts.yaml").write_text("hosts: []\n")
-    received: list[Path | None] = []
-
-    class Reader:
-        def read(
-            self, now: datetime, *, hosts_table: Path | None = None
-        ) -> ModelMergedRunningCountResult:
-            received.append(hosts_table)
-            return _Reader().read(now)
-
-    document = _record(world, Reader())
-    assert received == [world["home"] / "hosts.yaml"]
+    (world["home"] / "hosts.yaml").write_text(
+        "hosts: [{name: h051, target: h051.lan, cap: 2}]\n"
+    )
+    monkeypatch.setenv("ONEX_LAB_RUN_HOSTS", str(world["home"] / "hosts.yaml"))
+    document = _record(world, _Reader())
     assert document["floor"]["merged_running"] is not None
 
 
@@ -176,10 +192,8 @@ def test_merged_running_real_reader_uses_the_resolved_table_without_the_env(
 
     home = world["home"]
     monkeypatch.setenv("OMNI_HOME", str(home))
-    monkeypatch.delenv("ONEX_LAB_RUN_HOSTS", raising=False)
+    monkeypatch.setenv("ONEX_LAB_RUN_HOSTS", str(home / "hosts.yaml"))
     monkeypatch.delenv("ONEX_PR_WATCHER_STATE", raising=False)
-    monkeypatch.delenv("ONEX_LAB_PASS_RECEIPTS_URL", raising=False)
-    monkeypatch.delenv("ONEX_LAB_PASS_LANE", raising=False)
     ledger = home / "ledger.md"
     ledger.write_text("")
     monkeypatch.setenv("ONEX_LEDGER_PATH", str(ledger))
@@ -197,7 +211,20 @@ def test_merged_running_real_reader_uses_the_resolved_table_without_the_env(
         )
     )
     monkeypatch.setenv("ONEX_FACTORY_FLOOR_OVERLAY", str(overlay))
-    (home / "hosts.yaml").write_text("hosts: [{name: h051, cap: 2}]\n")
+    # The count reader reads the ledger window through the moved ledger reader, which needs its own overlay
+    # (found under the overlay root the world names) and the bus read command that overlay's route names.
+    reader_overlay = (
+        world["home"].parent / "overlays/node_work_ledger_reader_effect/overlay.yaml"
+    )
+    reader_overlay.parent.mkdir(parents=True, exist_ok=True)
+    reader_overlay.write_text(yaml.safe_dump(_READER_OVERLAY), encoding="utf-8")
+    monkeypatch.setenv(
+        "ONEX_LEDGER_BUS_READ_COMMAND",
+        shlex.join([sys.executable, "-c", _READ_COMMAND]),
+    )
+    (home / "hosts.yaml").write_text(
+        "hosts: [{name: h051, target: h051.lan, cap: 2}]\n"
+    )
     (home / ".claude_scratch/pr-watcher/state.json").write_text(
         json.dumps(
             {

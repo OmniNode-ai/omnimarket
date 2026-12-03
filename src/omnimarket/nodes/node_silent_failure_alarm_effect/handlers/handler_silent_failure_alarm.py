@@ -32,6 +32,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from omnimarket.handlers.ledger_row_grammar import parse_row
+from omnimarket.handlers.ledger_rows_unreadable_error import LedgerRowsUnreadableError
 from omnimarket.models.silent_failure_alarm import (
     ModelCloserStalenessRequest,
     ModelDrainerRepair,
@@ -52,9 +53,13 @@ from omnimarket.models.silent_failure_alarm import (
 from omnimarket.models.silent_failure_alarm.model_closer_staleness_alarm import (
     ModelCloserStalenessResult,
 )
+from omnimarket.models.silent_failure_alarm.model_install_failure_alarm import (
+    ModelInstallFailureAlarmRequest,
+)
 from omnimarket.nodes.node_silent_failure_alarm_compute import (
     HandlerCloserStalenessAlarm,
     HandlerDrainerAlarm,
+    HandlerInstallFailureAlarm,
     HandlerJobExitAlarm,
     HandlerPlacementShareAlarm,
     HandlerQuietHostAlarm,
@@ -69,8 +74,8 @@ from ..models import (
     ModelSilentFailureAlarmRequest,
     ModelSilentFailureAlarmResult,
 )
-from ..protocols import ProtocolDrainerWatch
-from .alarm_io import CONTROLLER_STALE, append_row, one_line, read_controller
+from ..protocols import ProtocolAlarmLedger, ProtocolDrainerWatch
+from .alarm_io import CONTROLLER_STALE, BusAlarmLedger, one_line, read_controller
 from .closer_record_reader import (
     declared_interval,
     ledger_record_at,
@@ -78,6 +83,7 @@ from .closer_record_reader import (
 )
 from .command_drainer_watch import CommandDrainerWatchProbe
 from .drainer_watch import DrainerWatchProbe
+from .install_failure_io import read_failures, read_state, write_state
 from .lab_fill_lane_reading import LabFillRunRow, parse_lanes, settle_run
 from .quiet_host_repair import QuietHostRepairPlanner
 
@@ -86,6 +92,9 @@ LANE = "silent-failure-alarm"
 STAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 # Runs older than this say nothing about whether lab-fill places lanes now.
 LOOKBACK = timedelta(hours=6)
+# The rows loader answers at most this many hours (30 days); a tick reads a day unless the closer's span is longer.
+DEFAULT_WINDOW_HOURS = 24
+MAX_WINDOW_HOURS = 720
 DEDUPE = timedelta(hours=2)
 CONTROLLER_LIVE = CONTROLLER_STALE
 # An alert the channel has refused for this long is given up on, with a warning: the ledger row that
@@ -101,6 +110,7 @@ RESULTS = "throughput-results"
 HOUR = timedelta(hours=1)
 DRAINER = "drainer-dead"
 JOB_EXIT = "job-exit"
+INSTALL_FAILURE = "install-failure"
 CLOSER = "closer-staleness"
 _EPISODE = re.compile(r"ep-\d{8}T\d{4}Z-[a-z0-9.-]+")
 _JOB_RUNS = re.compile(r"^\s*runs\s*=\s*(\d+)\s*$", re.MULTILINE)
@@ -221,9 +231,11 @@ class HandlerSilentFailureAlarm:
         drainer_watch: ProtocolDrainerWatch | None = None,
         host_watches: Mapping[str, ProtocolDrainerWatch] | None = None,
         unavailable_hosts: Callable[[], tuple[frozenset[str], str]] | None = None,
+        ledger: ProtocolAlarmLedger | None = None,
     ) -> None:
         options = options or ModelSilentFailureAlarmOptions.from_environment()
         self._options = options
+        self._ledger: ProtocolAlarmLedger = ledger or BusAlarmLedger()
         # The hosts the lab host table declares unavailable take no lane, so the quiet-host reading skips
         # them when the options ask (OMN-22778). Injected so a test supplies the table; the default reads
         # the deployment's.
@@ -243,6 +255,7 @@ class HandlerSilentFailureAlarm:
         self._quiet = HandlerQuietHostAlarm()
         self._results = HandlerThroughputResultsAlarm()
         self._job_exit = HandlerJobExitAlarm()
+        self._install_failure = HandlerInstallFailureAlarm()
         watches: dict[str, ProtocolDrainerWatch] = {
             host: CommandDrainerWatchProbe(host, target)
             for host, target in options.host_drainers.items()
@@ -269,13 +282,9 @@ class HandlerSilentFailureAlarm:
             return self._drainer_command(request)
         options = self._options
         now = request.now or datetime.now(UTC)
-        ledger = (
-            options.ledger
-            or options.registry_root / "docs/tracking/ROLLING_WORK_LEDGER.md"
-        )
         try:
-            text = ledger.read_bytes().decode("utf-8", errors="replace")
-        except OSError as exc:
+            text = self._ledger.read_rows(self._window_hours())
+        except LedgerRowsUnreadableError as exc:
             detail = one_line(exc, "read failed")
             return ModelSilentFailureAlarmResult(
                 request_id=request.request_id,
@@ -471,13 +480,7 @@ class HandlerSilentFailureAlarm:
                 )
                 rows.append(row)
                 if request.apply:
-                    appended, detail = append_row(
-                        options.python,
-                        options.ledger_lock,
-                        ledger,
-                        row,
-                        registry_root=options.registry_root,
-                    )
+                    appended, detail = self._ledger.append(row)
                     if appended:
                         del opened[name]
                     else:
@@ -532,13 +535,7 @@ class HandlerSilentFailureAlarm:
             if not request.apply:
                 friction = "dry-run"
                 continue
-            appended, detail = append_row(
-                options.python,
-                options.ledger_lock,
-                ledger,
-                row,
-                registry_root=options.registry_root,
-            )
+            appended, detail = self._ledger.append(row)
             friction = "appended" if appended else "append-failed"
             if not appended:
                 warnings.append(
@@ -608,6 +605,7 @@ class HandlerSilentFailureAlarm:
                 cooldown_minutes=options.job_cooldown_minutes,
                 max_opened=options.job_max_opened,
                 dispatch_configured=options.dispatch_command is not None,
+                reraise_after_minutes=options.job_reraise_after_minutes,
             )
         )
         job_streaks = {item.label: item for item in jobs.streaks}
@@ -619,13 +617,7 @@ class HandlerSilentFailureAlarm:
             if not request.apply:
                 friction = "dry-run"
                 continue
-            appended, detail = append_row(
-                options.python,
-                options.ledger_lock,
-                ledger,
-                row,
-                registry_root=options.registry_root,
-            )
+            appended, detail = self._ledger.append(row)
             friction = "appended" if appended else "append-failed"
             if not appended:
                 warnings.append(
@@ -652,13 +644,7 @@ class HandlerSilentFailureAlarm:
                 )
             )
             rows.append(status)
-            appended, detail = append_row(
-                options.python,
-                options.ledger_lock,
-                ledger,
-                status,
-                registry_root=options.registry_root,
-            )
+            appended, detail = self._ledger.append(status)
             if not appended:
                 warnings.append(
                     f"silent_failure_alarm: job-exit status append failed: {detail}"
@@ -682,6 +668,47 @@ class HandlerSilentFailureAlarm:
                 warnings.append(
                     f"silent_failure_alarm: delivery state could not be written: {delivery_problem}"
                 )
+        install_verdict = "UNCONFIGURED"
+        if options.install_failures_file is not None:
+            failures, readable_failures, failure_warnings = read_failures(
+                options.install_failures_file
+            )
+            warnings.extend(
+                f"silent_failure_alarm: {item}" for item in failure_warnings
+            )
+            installs = self._install_failure.handle(
+                ModelInstallFailureAlarmRequest(
+                    now=now,
+                    readable=readable_failures,
+                    failures=failures,
+                    threshold=options.install_failure_threshold,
+                    window_minutes=options.install_failure_window_minutes,
+                    reraise_after_minutes=options.install_failure_reraise_minutes,
+                    previous=read_state(options.install_failure_state_file),
+                )
+            )
+            install_verdict = installs.verdict
+            if installs.verdict == "RAISE":
+                alarms.append(INSTALL_FAILURE)
+            if request.apply:
+                all_delivered = True
+                for alert in installs.alert_text:
+                    delivered, detail, _ = self._deliver("install_failure_alarm", alert)
+                    if not delivered:
+                        all_delivered = False
+                        warnings.append(
+                            f"silent_failure_alarm: install-failure alert not delivered: {detail}"
+                        )
+                # A raise is remembered only once the channel took it: a raise written after a failed delivery
+                # would hold the alert back for the whole reraise bound, or forever when the bound is 0.
+                if installs.verdict != "UNREADABLE" and all_delivered:
+                    problem = write_state(
+                        options.install_failure_state_file, installs.state
+                    )
+                    if problem:
+                        warnings.append(
+                            f"silent_failure_alarm: install-failure state could not be written: {problem}"
+                        )
         job_state = "UNCONFIGURED" if unconfigured else jobs.state
         summary = (
             f"silent_failure_alarm: {_stamp(now)} placement={verdicts[PLACEMENT]} "
@@ -693,6 +720,7 @@ class HandlerSilentFailureAlarm:
             f"trend_age={_minutes(now, trend_at)} "
             f"job_exit={job_state} failing={','.join(jobs.failing) or 'none'} "
             f"episodes_opened={len(jobs.opened)} pushed={len(jobs.push)} "
+            f"reraised={len(jobs.reraised)} install_failures={install_verdict} "
             f"held={','.join(jobs.suppressed) or 'none'} "
             f"alarms={','.join([*alarms, *open_notes]) or 'none'} "
             f"resolved={','.join(resolved) or 'none'} friction={friction} "
@@ -754,6 +782,15 @@ class HandlerSilentFailureAlarm:
             observation=before,
             repair=repair,
         )
+
+    def _window_hours(self) -> int:
+        """The hours of ledger rows one tick reads: a day, or the closer's staleness span when that is longer."""
+        closer = self._options.closer
+        if closer is None:
+            return DEFAULT_WINDOW_HOURS
+        interval = declared_interval(closer.liveness_overlay, closer.process_id)
+        span = 0 if interval is None else interval * closer.stale_multiple // 3600 + 2
+        return max(DEFAULT_WINDOW_HOURS, min(MAX_WINDOW_HOURS, span))
 
     def _decide_closer(
         self, now: datetime, ledger_text: str, loaded_labels: tuple[str, ...] | None

@@ -77,6 +77,12 @@
           ]
         },
         {
+          "name": "Latest Core Smoke",
+          "note": [
+            "latest-core-smoke — needs occ-preflight, if: always(); no skip path"
+          ]
+        },
+        {
           "name": "Customer Clean-Install Delegate Gate",
           "note": [
             "customer-clean-install (OMN-16200) — needs occ-preflight, if: always()"
@@ -134,6 +140,12 @@
           "name": "Coverage Sweep Gate",
           "note": [
             "coverage-sweep-gate — shard-artifact census since OMN-18556; strict per OMN-14645; OMN-16217 draft-gated on dev only (see block comment above)"
+          ]
+        },
+        {
+          "name": "Undeclared Read Check (OMN-26424)",
+          "note": [
+            "undeclared-read-check — refuses an added read of a setting no overlay declares; its own if: skips it on a pull request from a fork (it needs the ONEXBOT_APP secrets, which a fork does not get); the skip passes only as the declared fork skip (FORK_SKIPPABLE_GATE_JOBS, head is a fork), and on any other head a skipped, absent or cancelled run refuses CI Summary"
           ]
         },
         {
@@ -240,6 +252,13 @@
           "name": "Direct Model Call Gate (OMN-20287)",
           "note": [
             "OMN-20287: direct model calls stay in delegation nodes; baseline only shrinks.",
+            "Unconditional in ci.yml, so skipped/cancelled conclusions fail closed here."
+          ]
+        },
+        {
+          "name": "Effect Bypass Ratchet (OMN-24432)",
+          "note": [
+            "OMN-24432: calls that skip an effect node only fall; baseline only shrinks.",
             "Unconditional in ci.yml, so skipped/cancelled conclusions fail closed here."
           ]
         },
@@ -354,6 +373,36 @@
             "on the same terms as the rows above; unconditional in ci.yml.",
             "byok-customer-chooses-model"
           ]
+        },
+        {
+          "name": "Bus Model Seam Gate (OMN-23995)",
+          "note": [
+            "OMN-23995: seam tests between every bus model and the consumers that read it,",
+            "generated from the node contracts. THIS LINE IS HALF THE MECHANISM, on the terms",
+            "\"Event Chain Gate\" above: a FAILURE already fails CI Summary through the default-deny",
+            "sweep, and this row makes a skipped or absent conclusion fail closed too. Unconditional",
+            "in ci.yml (no needs/if), so a skip is anomalous and never a legitimate opt-out.",
+            "bus-model-seam-gate"
+          ]
+        }
+      ]
+    },
+    "FORK_SKIPPABLE_GATE_JOBS": {
+      "kind": "tuple",
+      "rationale": [
+        "Strict gates with ONE declared skip: a pull request whose head is a fork.",
+        "",
+        "The job reads the settings declarations through a GitHub App token minted from",
+        "the ONEXBOT_APP_ID and ONEXBOT_APP_PRIVATE_KEY secrets. GitHub gives a fork pull",
+        "request no secrets, so no hosted runner can run the job for a fork: the skip is a",
+        "secret, not a runner or a habit. The gate reads it as its own named outcome, a",
+        "declared fork skip, only when the caller says the head is a fork (--head-is-fork);",
+        "a skip on any other head, a failure and a cancellation refuse on both. Every entry",
+        "must also be in STRICT_GATE_JOBS."
+      ],
+      "entries": [
+        {
+          "name": "Undeclared Read Check (OMN-26424)"
         }
       ]
     },
@@ -453,6 +502,26 @@
             "the class built for precisely this shape: present + completed +",
             "success OR skipped, real failure still fails closed.",
             "merge-test-durations"
+          ]
+        },
+        {
+          "name": "Release Proof (OMN-23413)",
+          "note": [
+            "OMN-23413: runs the release_proof-marked tests the Tests splits deselect;",
+            "gated on needs.zone-filter.outputs.docs_only != 'true', so a docs-only PR",
+            "legitimately skips it."
+          ]
+        },
+        {
+          "name": "Collection Gate",
+          "note": [
+            "OMN-26277: one whole-tree `pytest --collect-only` per pull request, run",
+            "only when the detect job's collection_gate output is 'true' (its `if:` is",
+            "`needs.detect-changes.result == 'success' &&",
+            "needs.detect-changes.outputs.collection_gate == 'true'`). A run whose",
+            "selection is not narrowed past the cut edge, a docs-only PR (Detect Changes",
+            "skipped) and a full-suite run legitimately skip it, so it is not STRICT;",
+            "when it does run, a real failure still fails CI Summary closed."
           ]
         }
       ]

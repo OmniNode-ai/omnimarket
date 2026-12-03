@@ -32,7 +32,7 @@ direction is not a thing that happens, whereas a writer that never populated
 the columns is the overwhelmingly common case here. ``cost_usd`` is nullable
 and is passed through honestly: null in, ``None`` out.
 
-The connection is read-only (``mode=ro``) and no statement in this module
+The connection is query-only (``connect_existing_for_read``) and no statement in this module
 writes. A metering readout must never be able to damage the evidence it reads.
 """
 
@@ -43,9 +43,12 @@ from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 
+from omnimarket.handlers.adapter_sqlite_existing_read import connect_existing_for_read
 from omnimarket.nodes.node_metering_summary_compute.models.model_metering_record_row import (
+    METERING_CALLS_PRESENT,
     METERING_CAUSE_COLUMN,
     METERING_COLUMNS,
+    metering_events_select,
     metering_record_from_row,
     normalise_occurred_at,
 )
@@ -63,7 +66,6 @@ __all__ = [
     "read_metering_records",
 ]
 
-_SELECT = f"SELECT {', '.join(METERING_COLUMNS)} FROM delegation_events"
 # OMN-19970: provenance column, present on stores written since migration 0049's
 # local twin. Read only when the store has it; a store written before the label
 # existed holds real rows only.
@@ -102,10 +104,9 @@ def _iter_rows(db_path: Path) -> Iterator[sqlite3.Row]:
         raise MeteringRecordsUnavailableError(
             f"no local delegation evidence database at {db_path}"
         )
-    # Read-only URI: a readout must not be able to damage the evidence.
-    uri = f"file:{db_path}?mode=ro"
+    # Query-only: a readout must not be able to damage the evidence (OMN-25070).
     try:
-        conn = sqlite3.connect(uri, uri=True)  # no-contract-check: projection boundary
+        conn = connect_existing_for_read(db_path)
     except sqlite3.Error as exc:
         raise MeteringRecordsUnavailableError(
             f"cannot open the local delegation evidence database at {db_path}: {exc}"
@@ -122,12 +123,9 @@ def _iter_rows(db_path: Path) -> Iterator[sqlite3.Row]:
                 for column in (_DATA_SOURCE_COLUMN, METERING_CAUSE_COLUMN)
                 if column in columns
             )
-            select = (
-                f"SELECT {', '.join((*METERING_COLUMNS, *optional))} "
-                "FROM delegation_events"
-                if optional
-                else _SELECT
-            )
+            # OMN-24615 AC1: each run's provider usage, where the store has calls.
+            calls = conn.execute(METERING_CALLS_PRESENT).fetchone() is not None
+            select = metering_events_select((*METERING_COLUMNS, *optional), calls)
             cursor = conn.execute(select)
         except sqlite3.Error as exc:
             raise MeteringRecordsUnavailableError(

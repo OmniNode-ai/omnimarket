@@ -399,8 +399,7 @@ class HandlerLabFillTick:
             verdict = f"placement=none reason=no row reached a slot ({result.outcome})"
         try:
             age = _age(
-                self._cloud_facts.newest_cloud_claim(request.ledger_path),
-                self._clock.now_epoch_s(),
+                self._cloud_facts.newest_cloud_claim(), self._clock.now_epoch_s()
             )
         except LabFillPortError:
             age = "unreadable"
@@ -443,6 +442,14 @@ class HandlerLabFillTick:
                 skipped.append(
                     ModelLabFillTickSkip(
                         ticket=ticket, row_id=row_id, reason="invalid-row"
+                    )
+                )
+            elif ticket in request.selection_holds:
+                skipped.append(
+                    ModelLabFillTickSkip(
+                        ticket=ticket,
+                        row_id=row_id,
+                        reason=f"selection:{request.selection_holds[ticket]}",
                     )
                 )
             elif row.get("blocked_until"):
