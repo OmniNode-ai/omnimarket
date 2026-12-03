@@ -27,6 +27,7 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import httpx
 import pytest
 from click.testing import CliRunner, Result
 
@@ -492,3 +493,23 @@ def test_an_old_uv_and_no_other_names_the_installer(machine: Machine) -> None:
     assert "older than 0.8.0" in result.output
     assert "https://omninode.ai/install.sh" in result.output
     assert machine.installed() == OLD
+
+
+@pytest.mark.parametrize("args", [(), ("--to", NEW)])
+def test_a_proxy_onex_cannot_use_is_said_plainly(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch, args: tuple[str, ...]
+) -> None:
+    def refuse(url: str, **_: object) -> None:
+        # What httpx raises for ALL_PROXY=socks5://... without socksio.
+        raise ImportError(
+            "Using SOCKS proxy, but the 'socksio' package is not installed."
+        )
+
+    monkeypatch.setattr(httpx, "get", refuse)
+    result = machine.run(*args)
+    assert result.exit_code == 1, result.output
+    assert isinstance(result.exception, SystemExit), repr(result.exception)
+    assert "SOCKS proxy" in result.output
+    assert "Nothing was changed" in result.output
+    assert "socksio" not in result.output
+    assert machine.log("uv.log") == []

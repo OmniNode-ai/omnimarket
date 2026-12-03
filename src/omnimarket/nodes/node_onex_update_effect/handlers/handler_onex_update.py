@@ -223,7 +223,13 @@ class HandlerOnexUpdate:
         }
 
     def _get(self, url: str) -> dict[str, object]:
-        response = httpx.get(url, timeout=20, follow_redirects=True)
+        try:
+            response = httpx.get(url, timeout=20, follow_redirects=True)
+        except ImportError as error:  # httpx lacks what this proxy needs
+            raise ModelOnexError(
+                "onex update cannot use your SOCKS proxy. Unset ALL_PROXY, or update"
+                f" with the installer: {INSTALL_LINE}. Nothing was changed."
+            ) from error
         response.raise_for_status()
         info = response.json()["info"]
         if not isinstance(info, dict):
