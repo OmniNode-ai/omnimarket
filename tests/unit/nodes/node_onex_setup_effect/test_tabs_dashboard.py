@@ -95,7 +95,7 @@ async def test_a_stopped_dashboard_does_not_print_the_clis_fix(
 async def test_the_only_instruction_is_the_footer_line(size: tuple[int, int]) -> None:
     """E5."""
     running = await _text(size, True)
-    assert "enter open · s stop · esc close" in running
+    assert "enter open local · s stop · esc close" in running
     assert "Press Enter" not in running
     assert "onex dashboard open" not in running
     stopped = await _text(size, False)
@@ -162,3 +162,62 @@ async def test_no_raw_error_on_screen_when_the_state_cannot_be_read(
         text = sup.screen_text(app)
     sup.assert_no_raw(text, tmp_path)
     assert "Could not read the dashboard. Run /doctor." in text, text
+
+
+# C1 the cloud dashboard is not named as coming soon; C2 its address or a way to
+# open it is still there; C3 a key or a click still opens it; C4 a small screen
+# cuts something off; C5 the local dashboard changes (the tests above and below)
+@pytest.mark.parametrize("size", [*sup.SIZES, (80, 24)])
+@pytest.mark.parametrize("running", [True, False])
+async def test_the_cloud_dashboard_is_coming_soon(
+    size: tuple[int, int], running: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """C1, C2, C4. Even for a signed-in person whose environment has an address."""
+    from omnimarket.nodes.node_onex_sign_in_effect import cli as sign_in
+
+    monkeypatch.setattr(
+        sign_in,
+        "signed_in_dashboard",
+        lambda: ("https://cloud.test", "https://cloud.test/auth/login"),
+    )
+    app = sup.app(_Dashboard(running=running))
+    async with app.run_test(size=size) as pilot:
+        await sup.open_tab(pilot, app, "dashboard")
+        text = sup.screen_text(app)
+        assert text.index("Local dashboard") < text.index("Cloud dashboard")
+        assert "Coming soon" in text
+        assert "cloud.test" not in text
+        assert "Open cloud" not in text
+        assert "open cloud" not in text
+        soon = app.screen.query_one("#csoon").region
+        assert soon.height == 1
+        assert soon.bottom <= app.screen.query_one("#bkeys").region.y
+        assert "esc close" in text
+
+
+@pytest.mark.parametrize("running", [True, False])
+async def test_nothing_opens_the_cloud_dashboard(running: bool) -> None:
+    """C3."""
+    run = _Dashboard(running=running)
+    app = sup.app(run)
+    async with app.run_test(size=(140, 40)) as pilot:
+        await sup.open_tab(pilot, app, "dashboard")
+        await pilot.press("c")
+        for place in ("#ctitle", "#csoon"):
+            await pilot.click(place)
+        await sup.settle(pilot, 16)
+        assert [c for c in run.calls if c[:2] == ("dashboard", "open")] == []
+        assert not app.screen.query("#copen")
+
+
+@pytest.mark.parametrize("way", ["key", "click"])
+async def test_the_local_one_opens_the_local_command(way: str) -> None:
+    """C3."""
+    run = _Dashboard(running=True)
+    app = sup.app(run)
+    async with app.run_test(size=(140, 40)) as pilot:
+        await sup.open_tab(pilot, app, "dashboard")
+        await (pilot.press("enter") if way == "key" else pilot.click("#bopen"))
+        await sup.settle(pilot, 16)
+        opened = [c for c in run.calls if c[:2] == ("dashboard", "open")]
+        assert opened == [("dashboard", "open", "--local", "--json")]
