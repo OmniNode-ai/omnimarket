@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""`onex delegation status|on|off`: Claude Code delegation, global (OMN-23413).
+"""`onex delegation`: Claude Code delegation, global (OMN-23413).
 
 The delegation hooks live in Claude Code's user settings and ~/.omninode, so a
 `claude` started in any folder delegates once this is on. Nothing here reads
@@ -225,6 +225,34 @@ def status_command(json_output: bool) -> None:
     )
     on = all(o.status == "success" for o in seen) or older_on
     _report(seen, "on" if on else "off", json_output)
+
+
+@delegation_group.command("log")
+@click.option("--json", "json_output", is_flag=True)
+def log_command(json_output: bool) -> None:
+    """Count local prompt routing decisions and potential misroutes."""
+    import sqlite3
+
+    from omnimarket.nodes.node_hook_delegate_effect.routing_log import routing_counts
+
+    try:
+        counts = routing_counts()
+    except (OSError, sqlite3.Error) as exc:
+        raise click.ClickException(
+            f"Could not read the local routing log: {exc}"
+        ) from exc
+    if json_output:
+        click.echo(json.dumps(counts, sort_keys=True))
+        return
+    for label, group in (
+        ("Route", counts["by_route"]),
+        ("Reason", counts["by_reason"]),
+        ("Outcome", counts["by_outcome"]),
+    ):
+        click.echo(f"{label}:")
+        for value, count in sorted(group.items()):
+            click.echo(f"  {value}: {count}")
+    click.echo(f"Misroute candidates: {counts['misroute_candidates']}")
 
 
 @delegation_group.command("on")
