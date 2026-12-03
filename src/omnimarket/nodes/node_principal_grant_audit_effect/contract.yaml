@@ -30,6 +30,11 @@ descriptor:
   idempotent: true
   side_effects: []
   # Reads broker ACLs through the issuer container read-only; creates or deletes no ACL.
+runtime_dispatch:
+  # Every 15 minutes one host timer tick runs the node's tick module on a lab host (the unit is declared in the host installer's contract).
+  external_trigger: One host timer tick runs the principal grant audit on a lab host.
+  host_unit:
+    unit: principal-grant-audit-systemd
 metadata:
   ticket: OMN-19998
   origin_tickets:
