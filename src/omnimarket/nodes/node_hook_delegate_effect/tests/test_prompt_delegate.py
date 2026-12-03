@@ -22,6 +22,17 @@ Spec: OMN-23413 Amendment 9. Failure modes, each caught below:
       vetoed and retried down the ladder (run a165bc2e: 4 attempts, 48 s) and a
       one-sentence answer took 63 s and about 6000 tokens (run 18cdbca6).
   L2  a prompt waits as long as a subagent task (240 s).
+
+OMN-23413 AC46, recorded 2026-11-27 (runs 9687abf1-9465-4f37-a2ae-f033a6227010
+and ae9da52b-6996-4347-921c-8a49aff0ff7e): the hook answered two messages that
+belong to the working session. Failure modes, each caught below:
+
+  W1  a work request that opens with a filler verb ("do check deeply ... also")
+      does not match the work-request rule, so a model answers it.
+  W2  a follow-up that only makes sense against the session ("What about
+      delegation claude code hook") is delegated and answered from nothing.
+  W3  the fix over-reaches and a general question or an instruction to write
+      prose stops being delegated (positive controls).
 """
 
 from __future__ import annotations
@@ -168,6 +179,51 @@ def test_action_requests_and_local_installation_questions_are_not_intercepted(
     assert result.outcome is EnumPromptDelegateOutcome.CONTROL
     assert result.hook_output == ""
     assert cli.calls == []
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        # Recorded 2026-11-26 23:42Z, run 9687abf1: answered "I cannot verify the URLs".
+        "do check deeply regaridng the urls also",
+        # Recorded 2026-11-27 11:34Z, run ae9da52b: answered with an unrelated
+        # statement about grants and approvals.
+        "What about delegation claude code hook",
+        "do check the links as well",
+        "also check the urls",
+        "go ahead and verify the redirects",
+        "how about the hook",
+        "and what about the dashboard",
+    ],
+)
+def test_work_requests_and_follow_ups_in_a_session_stay_with_claude(
+    prompt: str,
+) -> None:
+    """W1, W2."""
+    cli = _Cli(_doc("This must never replace the working assistant", "r-follow"))
+    result = _ask(cli, prompt)
+    assert result.outcome is EnumPromptDelegateOutcome.CONTROL
+    assert result.hook_output == ""
+    assert cli.calls == []
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Write one short sentence explaining what a hash map is.",
+        "Explain how a mutex differs from a semaphore",
+        "Do mutexes need to be reentrant?",
+        "What happens when a hash map resizes?",
+    ],
+)
+def test_general_questions_still_delegate_after_the_follow_up_rules(
+    prompt: str,
+) -> None:
+    """W3: positive controls, GREEN before and after the change."""
+    cli = _Cli(_doc(_ANSWER, "r-control"))
+    result = _ask(cli, prompt)
+    assert result.outcome is EnumPromptDelegateOutcome.ANSWERED
+    assert len(cli.calls) == 1
 
 
 @pytest.mark.parametrize(

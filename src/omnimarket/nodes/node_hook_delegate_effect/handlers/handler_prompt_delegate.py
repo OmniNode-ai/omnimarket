@@ -59,7 +59,7 @@ _CONTROL = re.compile(
 # These messages direct the working session; an advice-only model must not
 # consume them even when it can produce a plausible answer (2026-11-16).
 _WORK_REQUEST = re.compile(
-    r"(?:(?:please|now|and)\s+)*"
+    r"(?:(?:please|now|and|also|then|just|do|go\s+ahead\s+and|let'?s)\s+)*"
     r"(?:(?:can|could|would|will)\s+(?:you|we)\s+"
     r"|you\s+(?:can|could|should|may)\s+|help\s+me\s+"
     r"|i\s+(?:want|need)\s+you\s+to\s+)?(?:please\s+)?"
@@ -69,6 +69,11 @@ _WORK_REQUEST = re.compile(
     r"|approve|authorize|grant|allow)\b",
     re.IGNORECASE,
 )
+# "What about X" / "how about X" only has a meaning against the conversation
+# that came before it, and the delegated model sees at most a cut of that
+# (OMN-23413 AC46, run ae9da52b: "What about delegation claude code hook" was
+# answered with an unrelated statement about grants).
+_FOLLOW_UP = re.compile(r"(?:(?:and|also)\s+)?(?:what|how)\s+about\b", re.IGNORECASE)
 # Permission requests steer the operator's session. A delegate cannot approve
 # an action for the person; conceptual permission questions remain eligible.
 _PERMISSION_REQUEST = re.compile(
@@ -178,6 +183,7 @@ def skip_reason(prompt: str) -> EnumPromptDelegateOutcome | None:
         or _LOCAL_STATE_QUESTION.match(text)
         or _PERMISSION_REQUEST.match(text)
         or _CLAUDE_TOOLS.search(text)
+        or _FOLLOW_UP.match(text)
     ):
         return EnumPromptDelegateOutcome.CONTROL
     if not _INFORMATION.match(text) and "?" not in text and _CORRECTION.search(text):
