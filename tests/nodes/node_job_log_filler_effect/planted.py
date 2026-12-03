@@ -24,6 +24,7 @@ OTHER_RED_JOB = 128000000002
 SUMMARY_JOB = 128000000003
 GREEN_JOB = 128000000004
 STALE_JOB = 128000000005
+DRAFT_RED_JOB = 128000000006
 RED_LOG = b"setup\n##[error]Process completed with exit code 1.\n"
 
 
@@ -100,15 +101,9 @@ def watcher_state() -> dict[str, object]:
                     ["lint", str(GREEN_JOB), "2026-11-07T22:02:00Z"],
                 ],
             ),
-            # a draft, a merged PR, a class outside the overlay and a stale CI record
-            "omnimarket#2": _record(
-                2, "red", red=["x"], detail=[["x", "9", "t"]], draft=True
-            ),
+            # a merged PR and a stale CI record are never selected
             "omnimarket#3": _record(
                 3, "merged", red=["x"], detail=[["x", "9", "t"]], state="MERGED"
-            ),
-            "omnimarket#4": _record(
-                4, "held-excluded", red=["x"], detail=[["x", "9", "t"]]
             ),
             "omnimarket#5": _record(
                 5,
@@ -116,6 +111,22 @@ def watcher_state() -> dict[str, object]:
                 red=["x"],
                 detail=[["x", str(STALE_JOB), "t"]],
                 ci_sha="b" * 40,
+            ),
+        },
+    }
+
+
+def draft_held_excluded_state() -> dict[str, object]:
+    """One draft pull request of a class outside the overlay, with a red job at its current head."""
+    return {
+        "last_tick": "2026-11-07T22:49:59Z",
+        "prs": {
+            "omnimarket#6": _record(
+                6,
+                "held-excluded",
+                red=["Tests Gate"],
+                detail=[["Tests Gate", str(DRAFT_RED_JOB), "2026-11-07T22:30:00Z"]],
+                draft=True,
             ),
         },
     }
