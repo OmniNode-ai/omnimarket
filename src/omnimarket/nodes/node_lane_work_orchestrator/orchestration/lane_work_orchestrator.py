@@ -840,8 +840,11 @@ class LaneWorkOrchestrator:
             "change_ref": f"{change.repo}#{change.pr_number}",
             "worker_tier": state.worker_tier or "",
             "model": tiers.get(state.worker_tier or "", ""),
-            **settings.host_values(),
         }
+        # A host path may name the workflow ({workflow_id}), so each worker reads its own brief file.
+        fill.update(
+            {key: path.format_map(fill) for key, path in settings.host_values().items()}
+        )
         if settings.commit_sha is None:
             msg = "worker_start.commit_sha is unset in the settings store"
             raise ValueError(msg)
