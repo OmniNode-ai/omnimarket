@@ -9,17 +9,18 @@ directory: exit 0 when the probe ran, 1 when it failed, 124 when it ran past its
 missing or invalid (nothing is probed), and 4 when the run carries no ``--state-dir`` (nothing is probed). 4 is
 not 2, argparse's usage-error exit, so launchd's last exit status tells a refused pass from a malformed command line.
 The probe's own stdout and stderr pass through to the tick's streams, so a failing probe's reason lands in the
-unit's logs, a probe that ran past its bound included (its partial output is written before the tick's notice). The probe command takes the destination of a credit flip from the unit's environment.
+unit's logs, a probe that ran past its bound included (its partial output is written before the tick's notice). A credit flip reaches the ledger over the bus lane of the host's lab host table row, read from the workspace root the unit's environment names.
 ``--probe`` checks the module without a pass, a bus read or a write.
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from omnimarket.handlers.node_overlay_reader import (
@@ -47,9 +48,23 @@ FLIP_COUNT_LINE = re.compile(r"^review-key-probe: \d+ flip\(s\) written$")
 Runner = Callable[[list[str], int], subprocess.CompletedProcess[str]]
 
 
+# The locked core resolves the ``models`` group, which it classes internal, only with this switch on.
+CORE_SURFACE_SWITCH = "ONEX_CLI_SHOW_ALL_COMMANDS"
+
+
+def child_environment(base: Mapping[str, str]) -> dict[str, str]:
+    """The probe child's environment: the unit's own, with the switch that makes ``onex models`` resolve."""
+    return {**base, CORE_SURFACE_SWITCH: "1"}
+
+
 def run_command(argv: list[str], timeout: int) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        argv, capture_output=True, text=True, timeout=timeout, check=False
+        argv,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+        env=child_environment(os.environ),
     )
 
 

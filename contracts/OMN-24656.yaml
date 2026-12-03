@@ -29,6 +29,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_claude_review_gateway_effect/test_review_key_credit_probe_schedule_omn24656.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn24656-ac2-tick-resolves-probe-command
+  description: 'AC2: the tick runs the probe command the node now ships (OMN-24658) with the options it declares and the switch that makes the models group resolve, and the unit carries no ledger path or ledger command the command no longer reads. Control: without the switch the command does not resolve.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_claude_review_gateway_effect/test_review_key_credit_probe_schedule_omn24656.py -q --no-cov -n 0 -p no:randomly -k "real_probe_command or probe_command_does_not_resolve or scheduled_probe_command_exists"
+    cwd: .
 - id: dod-omn24656-integration-proof
   description: 'Integration proof run on a lab host at the pushed head: the schedule test file runs through lab-work.'
   source: manual

@@ -60,21 +60,10 @@ def brew_python(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-# What the scheduled command reads beyond the ledger path: the lab host table that names this machine's host row, and
-# the ledger writer command it appends a credit flip with. Neither has a default in the command, so an unset one
-# refuses every tick (the ledger writer's refusal comes after the keys are read, so each tick spends a token).
+# What the scheduled command reads beyond the overlay: the lab host table that names this machine's host row. It has no
+# default in the command, so an unset one refuses every tick. A credit flip reaches the ledger over the row's bus lane,
+# read from the workspace root the unit carries, so the unit holds no ledger path or ledger command.
 LAB_HOSTS_VARIABLE = "ONEX_LAB_RUN_HOSTS"
-LEDGER_COMMAND_VARIABLE = "ONEX_LEDGER_COMMAND"
-# The host's proven onex-ledger command line, as the installing request passes it (an executable that exists here).
-LEDGER_COMMAND_OVERRIDE = sys.executable
-
-
-def _ledger_variable() -> str:
-    """The environment variable the unit sets from the installing request's ledger path."""
-    unit = load_units()[UNIT]
-    (variable,) = unit["environment_inputs"]
-    assert variable in unit["required_environment_inputs"]
-    return str(variable)
 
 
 def _rendered_environment(tmp_path: Path) -> dict[str, str]:
@@ -87,7 +76,10 @@ def _rendered_environment(tmp_path: Path) -> dict[str, str]:
     branch = tmp_path / "branch"
     revision = make_checkout(branch, entry=unit["entry_file"])
     table = tmp_path / "lab_hosts.yaml"
-    table.write_text(yaml.safe_dump({"hosts": [{"name": "host-1"}]}), encoding="utf-8")
+    table.write_text(
+        yaml.safe_dump({"hosts": [{"name": "host-1", "ledger_bus_lane": "dev"}]}),
+        encoding="utf-8",
+    )
     result = HandlerRegistryUnits(Recorder()).handle(
         request(
             tmp_path,
@@ -98,7 +90,6 @@ def _rendered_environment(tmp_path: Path) -> dict[str, str]:
             path_overrides={
                 "ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "overlays"),
                 LAB_HOSTS_VARIABLE: str(table),
-                LEDGER_COMMAND_VARIABLE: LEDGER_COMMAND_OVERRIDE,
             },
             ledger_path=str(tmp_path / "ledger.md"),
         )
@@ -127,11 +118,9 @@ def test_the_schedule_is_declared_as_a_launchd_tick_with_a_bounded_run() -> None
     assert unit["module"].startswith(f"omnimarket.nodes.{NODE}.")
     assert unit["probe_argv"] == ["--probe"]
     overrides = unit["environment_path_overrides"]
-    assert overrides == [
-        "ONEX_SKILL_OVERLAY_ROOTS",
-        LAB_HOSTS_VARIABLE,
-        LEDGER_COMMAND_VARIABLE,
-    ]
+    assert overrides == ["ONEX_SKILL_OVERLAY_ROOTS", LAB_HOSTS_VARIABLE]
+    assert unit["required_environment_inputs"] == [LAB_HOSTS_VARIABLE]
+    assert "ONEX_LEDGER_COMMAND" not in unit["environment"]
 
 
 def test_the_unit_holds_none_of_the_nodes_settings_and_no_credential() -> None:
@@ -177,19 +166,14 @@ def test_the_rendered_unit_runs_the_tick_module_on_the_declared_interval(
     assert f"<string>{unit['module']}</string>" in result.rendered
     assert f"<integer>{unit['schedule']['start_interval']}</integer>" in result.rendered
     assert "ONEX_SKILL_OVERLAY_ROOTS" in result.rendered
-    assert _ledger_variable() in result.rendered
-    assert str(tmp_path / "ledger.md") in result.rendered
 
 
-def test_the_rendered_unit_carries_the_lab_host_table_and_the_ledger_command(
+def test_the_rendered_unit_carries_the_lab_host_table_and_the_workspace_root(
     tmp_path: Path,
 ) -> None:
     environment = _rendered_environment(tmp_path)
     assert environment[LAB_HOSTS_VARIABLE] == str(tmp_path / "lab_hosts.yaml")
-    # The ledger writer is the host's onex-ledger command line, passed by the installing request: the unit's own default
-    # is empty, so a default install cannot carry a path that is absent on the host.
-    assert environment[LEDGER_COMMAND_VARIABLE] == LEDGER_COMMAND_OVERRIDE
-    assert environment[_ledger_variable()] == str(tmp_path / "ledger.md")
+    assert environment["OMNIBASE_PATH"]
 
 
 def test_an_install_without_the_lab_host_table_is_refused(tmp_path: Path) -> None:
@@ -216,38 +200,11 @@ def test_an_install_without_the_lab_host_table_is_refused(tmp_path: Path) -> Non
             path_overrides={
                 "ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "o"),
                 LAB_HOSTS_VARIABLE: str(tmp_path / "lab_hosts.yaml"),
-                LEDGER_COMMAND_VARIABLE: LEDGER_COMMAND_OVERRIDE,
             },
         ),
         unit,
     )
     assert named[LAB_HOSTS_VARIABLE] == str(tmp_path / "lab_hosts.yaml")
-
-
-def test_a_default_install_cannot_carry_a_ledger_command_the_host_does_not_have(
-    tmp_path: Path,
-) -> None:
-    """The command only checks its variable is non-empty, so a default naming an absent binary would exit 0 until the
-    first credit flip and then fail to write the alarm row on every tick. The unit declares no default and requires
-    the request's override at install, so the install refuses instead of rendering a path nobody checked."""
-    unit = load_units()[UNIT]
-    assert unit["environment"][LEDGER_COMMAND_VARIABLE] == ""
-    assert LEDGER_COMMAND_VARIABLE in unit["required_environment_inputs"]
-    handler = HandlerRegistryUnits(Recorder())
-    with pytest.raises(ValueError, match=f"{LEDGER_COMMAND_VARIABLE} is unset"):
-        handler.environment(
-            request(
-                tmp_path,
-                unit=UNIT,
-                mode="install",
-                ledger_path=str(tmp_path / "ledger.md"),
-                path_overrides={
-                    "ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "o"),
-                    LAB_HOSTS_VARIABLE: str(tmp_path / "lab_hosts.yaml"),
-                },
-            ),
-            unit,
-        )
 
 
 # --- the command the unit schedules -----------------------------------------------------------
@@ -266,10 +223,8 @@ def test_the_scheduled_probe_command_exists_with_the_options_the_tick_passes() -
         for param in command.params
         for option in getattr(param, "opts", [])
     }
-    for flag in ("--tenant", "--model", "--host", "--state-dir", "--ledger"):
+    for flag in ("--tenant", "--model", "--host", "--state-dir"):
         assert flag in options, flag
-    # The ledger option reads the variable the unit's environment names for the installing request's ledger.
-    assert options["--ledger"].envvar == _ledger_variable()
 
 
 def _tick_argv(tmp_path: Path, host: str | None) -> list[str]:
@@ -281,13 +236,16 @@ def _tick_argv(tmp_path: Path, host: str | None) -> list[str]:
 
 
 def _run_real_probe(
-    tmp_path: Path, environment: dict[str, str], host: str | None = "host-1"
+    tmp_path: Path,
+    environment: dict[str, str],
+    host: str | None = "host-1",
+    child_switch: bool = True,
 ) -> subprocess.CompletedProcess[str]:
     """The real command, with the argv a tick builds, under only the given environment and an empty key store."""
     (tmp_path / "home").mkdir(exist_ok=True)
     return subprocess.run(
         _tick_argv(tmp_path, host),
-        env=environment,
+        env=tick.child_environment(environment) if child_switch else environment,
         capture_output=True,
         text=True,
         timeout=120,
@@ -300,7 +258,7 @@ _HOST_ROW_REFUSALS = (
     "no lab host table on this machine",
     "needs this machine's lab host row",
 )
-_LEDGER_REFUSAL = "ONEX_LEDGER_COMMAND"
+_LEDGER_LANE_REFUSAL = "ledger_bus_lane"
 
 
 def test_the_real_probe_command_gets_past_both_refusals_under_the_rendered_unit_environment(
@@ -309,11 +267,11 @@ def test_the_real_probe_command_gets_past_both_refusals_under_the_rendered_unit_
     """The command the unit schedules, run with a tick's argv under the unit's own environment and an empty key store.
 
     An empty store has no key to read, so the run ends on its own "no key gave a reading" refusal, after the host row
-    resolved and the ledger writer was found. Neither variable has a default, so each missing one is its own refusal.
+    resolved and the ledger writer was found. The host table has no default, so a missing one is its own refusal.
     """
     environment = _rendered_environment(tmp_path)
     done = _run_real_probe(tmp_path, environment)
-    for refusal in (*_HOST_ROW_REFUSALS, _LEDGER_REFUSAL):
+    for refusal in (*_HOST_ROW_REFUSALS, _LEDGER_LANE_REFUSAL):
         assert refusal not in done.stderr, done.stderr
     assert "no key gave a reading" in done.stderr, done.stderr
 
@@ -322,13 +280,12 @@ def test_the_real_probe_command_gets_past_both_refusals_under_the_rendered_unit_
     ("missing", "refusal"),
     [
         (LAB_HOSTS_VARIABLE, "no lab host table on this machine"),
-        (LEDGER_COMMAND_VARIABLE, _LEDGER_REFUSAL),
     ],
 )
-def test_the_real_probe_command_refuses_when_the_unit_lacks_either_variable(
+def test_the_real_probe_command_refuses_when_the_unit_lacks_the_lab_host_table(
     tmp_path: Path, missing: str, refusal: str
 ) -> None:
-    """Positive control: take either variable out of the rendered environment and the command refuses, so the test above bites."""
+    """Positive control: take the variable out of the rendered environment and the command refuses, so the test above bites."""
     environment = _rendered_environment(tmp_path)
     del environment[missing]
     done = _run_real_probe(tmp_path, environment)
@@ -645,3 +602,14 @@ def test_the_overlay_example_loads_through_the_model() -> None:
         (NODE_DIR / "review_key_probe.overlay.example.yaml").read_text(encoding="utf-8")
     )
     assert ModelReviewKeyProbeOverlay.model_validate(document).model
+
+
+def test_the_probe_command_does_not_resolve_without_the_tick_s_child_switch(
+    tmp_path: Path,
+) -> None:
+    """Positive control: the unit's own environment alone cannot reach ``onex models``; the tick's child environment can."""
+    done = _run_real_probe(
+        tmp_path, _rendered_environment(tmp_path), child_switch=False
+    )
+    assert "No such command 'models'" in done.stderr, done.stderr
+    assert tick.child_environment({})[tick.CORE_SURFACE_SWITCH] == "1"
