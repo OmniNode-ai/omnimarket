@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 import threading
@@ -515,8 +516,63 @@ def test_a_proxy_onex_cannot_use_is_said_plainly(
     assert machine.log("uv.log") == []
 
 
+def _way_back(output: str) -> list[str]:
+    line = " ".join(output.split()).split("Go back with: ", 1)[1]
+    return shlex.split(line)
+
+
 def test_the_way_back_names_the_uv_that_was_used(machine: Machine) -> None:
     (machine.state / "command.broken").write_text("")
     result = machine.run()
     assert result.exit_code == 1, result.output
-    assert f"Go back with: {machine.path / 'uv'} tool install" in result.output
+    words = _way_back(result.output)
+    uv = words.index(str(machine.path / "uv"))
+    assert words[uv + 1 : uv + 3] == ["tool", "install"]
+
+
+def test_the_way_back_can_be_pasted_as_it_is(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The printed way back reinstalls the old onex in the same place, with
+    the packages the person added, even when the uv path has a space."""
+    monkeypatch.delenv("UV_TOOL_DIR", raising=False)
+    monkeypatch.delenv("UV_TOOL_BIN_DIR", raising=False)
+    uv = machine.root / "my tools" / "uv"
+    machine.add_uv(uv)
+    monkeypatch.setenv("PATH", str(uv.parent))
+    launchers = machine.root / "elsewhere" / "bin"
+    (machine.env / "uv-receipt.toml").write_text(
+        '[tool]\nrequirements = [{ name = "omninode-onex", specifier = "==0.0.1.post2" },'
+        ' { name = "some-plugin", specifier = ">=1.0", extras = ["cli"] }]\n'
+        f'entrypoints = [{{ name = "onex", install-path = "{launchers}/onex" }}]\n'
+    )
+    (machine.state / "command.broken").write_text("")
+    result = machine.run()
+    assert result.exit_code == 1, result.output
+    words = _way_back(result.output)
+    assert words[:3] == [
+        f"UV_TOOL_BIN_DIR={launchers}",
+        f"UV_TOOL_DIR={machine.env.parent}",
+        str(uv),
+    ], words
+    assert words[words.index("--with") : words.index("--with") + 2] == [
+        "--with",
+        "some-plugin[cli]>=1.0",
+    ]
+    assert words[-1] == f"omninode-onex=={OLD}"
+
+
+def test_a_socks_proxy_message_names_every_variable_that_sets_it(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(url: str, **_: object) -> None:
+        raise ImportError(
+            "Using SOCKS proxy, but the 'socksio' package is not installed."
+        )
+
+    monkeypatch.setattr(httpx, "get", refuse)
+    result = machine.run()
+    assert result.exit_code == 1, result.output
+    text = " ".join(result.output.split())
+    for name in ("ALL_PROXY", "all_proxy", "HTTPS_PROXY", "https_proxy"):
+        assert name in text, name

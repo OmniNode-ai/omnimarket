@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -146,8 +147,7 @@ class HandlerOnexUpdate:
         if broken:
             raise ModelOnexError(
                 f"onex {plan.target} was installed but {broken}. Go back with:"
-                f" {command[0]} tool install --python {PYTHON} --no-build"
-                f" {PACKAGE}=={plan.installed}"
+                f" {self._way_back(command, plan)}"
             )
         dashboard = EnumOnexDashboardAfterUpdate.NOT_RUNNING
         if dashboard_was_running:
@@ -160,6 +160,19 @@ class HandlerOnexUpdate:
                 else EnumOnexDashboardAfterUpdate.RESTART_FAILED
             )
         return ModelOnexUpdateResult(plan=plan, applied=True, dashboard=dashboard)
+
+    def _way_back(self, command: list[str], plan: ModelOnexUpdatePlan) -> str:
+        """The install command for the old version, ready to paste.
+
+        It carries the same uv, tool directories and added packages as the
+        update, so going back does not make a second onex or lose a package.
+        """
+        back = [*command[:-1], f"{PACKAGE}=={plan.installed}"]
+        dirs = " ".join(
+            f"{name}={shlex.quote(value)}"
+            for name, value in sorted(self._uv_dirs().items())
+        )
+        return f"{dirs} {shlex.join(back)}"
 
     def _not_ours(self) -> str:
         return (
@@ -227,7 +240,8 @@ class HandlerOnexUpdate:
             response = httpx.get(url, timeout=20, follow_redirects=True)
         except ImportError as error:  # httpx lacks what this proxy needs
             raise ModelOnexError(
-                "onex update cannot use your SOCKS proxy. Unset ALL_PROXY, or update"
+                "onex update cannot use your SOCKS proxy. Unset the variable that sets"
+                " it (ALL_PROXY, all_proxy, HTTPS_PROXY or https_proxy), or update"
                 f" with the installer: {INSTALL_LINE}. Nothing was changed."
             ) from error
         response.raise_for_status()
