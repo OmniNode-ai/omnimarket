@@ -84,6 +84,16 @@ requirements:
           inventory -- falsifier: uv run --frozen pytest tests/unit/scripts/test_application_relation_inventory.py -q
           --no-cov, which fails on dev e6b5f20c2affd1cf776bdffbb8506c5612a0a6b2 (3 failed, 27 passed), where the
           inventory lacks node_overlay_drift_effect.
+  - id: req-omn25070-sign-in-failure-messages
+    statement: When sign-in, sign-out or settings fail, the TUI says in plain words what happened and what to do next, and stays open.
+    acceptance:
+      - id: AC15
+        statement: >-
+          AC15 (amendment 2026-12-03): a failing settings load, an unconfirmed sign-out, a repeated sign-in
+          failure and a failed environment switch each show a message naming the next step, keep the raw error
+          in the DEBUG log only, and leave the app open -- falsifier: uv run --frozen pytest
+          tests/unit/nodes/node_onex_setup_effect/test_sign_in_failures_ac9_omn25070.py -q --no-cov, which fails
+          on dev a58276b73f5992570883af9d56ab8cc3d622fc21, where the file does not exist.
 evidence_requirements:
   - kind: tests
     description: The package tests; the opt-in install check runs with ONEX_TEST_ONEX_WHEEL set.
@@ -184,6 +194,16 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/scripts/test_application_relation_inventory.py -q --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-ac15-sign-in-failure-messages
+    description: The TUI sign-in, sign-out and settings failure paths say what to do next and keep the app open. The bound test file does not exist at the merge base.
+    source: manual
+    binds_ac:
+      - AC15
+    execution_scope: hosted_and_local
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_sign_in_failures_ac9_omn25070.py -q --no-cov
         cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-installer-reinstall
     description: The rendered installer refuses a foreign onex on PATH and leaves it, never downgrades, restarts a
