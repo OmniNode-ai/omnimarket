@@ -220,7 +220,9 @@ class HandlerOnexUpdate:
         url = f"{base}/{target}/json"
         try:
             declared = self._get(url).get("requires_dist") or []
-            requirements = [Requirement(str(item)) for item in declared]  # type: ignore[attr-defined]
+            if not isinstance(declared, list):
+                raise ValueError("requires_dist is not a list")
+            requirements = [Requirement(str(item)) for item in declared]
         except (httpx.HTTPError, ValueError, KeyError, InvalidRequirement) as error:
             raise ModelOnexError(
                 f"Could not read onex {target} from {url}. Nothing was changed."

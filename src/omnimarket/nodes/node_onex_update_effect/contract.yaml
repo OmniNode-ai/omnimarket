@@ -41,6 +41,9 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: "onex update, which builds the handler in process and prints its plan and result"
+  on_demand:
+    command: onex update
+    owner: OmniNode Platform Team
 
 descriptor:
   node_archetype: effect

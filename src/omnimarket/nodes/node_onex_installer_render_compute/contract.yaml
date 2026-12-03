@@ -42,6 +42,9 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: The release workflow pipes packages/omninode-onex/installer.json into runtime_onex_installer_render.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_onex_installer_render_compute.runtime_onex_installer_render < packages/omninode-onex/installer.json
+    owner: OmniNode Platform Team
 
 descriptor:
   node_archetype: compute
