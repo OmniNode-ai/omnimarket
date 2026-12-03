@@ -245,12 +245,18 @@ dod_evidence:
       - label: AC1
         criterion_hash: ebc61c6d64c8a8685fee131645945206b67d20faeddf751ccabe22e21053feb9
         proposed_by: q-p0c17drift-2000c
+        accepted_by: landing-L53489-af3450
+        accepted_at: "2026-12-03T21:45:00Z"
       - label: AC6
         criterion_hash: 27e34a58c6fb8deb69c4fff23eb7fdb36fd2bc82b54d212c03c9eea80a20457f
         proposed_by: q-p0c17drift-2000c
+        accepted_by: landing-L53489-af3450
+        accepted_at: "2026-12-03T21:45:00Z"
       - label: AC7
         criterion_hash: 3b0270ae49d63f0f785c7ed0dd771be9299833c8f90c78930a6cd3cac2dbe5ef
         proposed_by: q-p0c17drift-2000c
+        accepted_by: landing-L53489-af3450
+        accepted_at: "2026-12-03T21:45:00Z"
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omn25070_contract_matches_ticket_criteria.py
