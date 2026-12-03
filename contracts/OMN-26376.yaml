@@ -81,3 +81,17 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/ci/test_post_release_dev_bump_omn18010.py tests/ci/test_post_release_dev_bump_omn26376.py tests/ci/test_repository_prose_removed_omn17427.py tests/nodes/test_work_contract_pins_current.py -q -p no:randomly --no-cov
     cwd: .
+- id: dod-omn26376-read-command-resolves
+  description: 'No registry unit renders a bin/onex console script as its ledger read command: every ONEX_LEDGER_BUS_READ_COMMAND is <venv>/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin, and it resolves in a fresh venv of the pinned omnibase-core and omnibase-infra.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_ledger_read_command_resolves.py -q --no-cov --tb=line
+    cwd: .
+- id: dod-omn26376-read-command-refusal
+  description: 'The installer dry run refuses a request ledger_read_command whose first word is not an executable file.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_publisher_ledger_environment.py -q --no-cov --tb=line
+    cwd: .
