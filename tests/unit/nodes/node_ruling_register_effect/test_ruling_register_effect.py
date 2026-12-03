@@ -1602,7 +1602,7 @@ def test_the_dod_commands_that_compare_the_deployed_register_name_the_deployed_o
 @functools.cache
 def _repo_ledger_hints() -> tuple[str, ...]:
     """The names that reach the work-ledger query service, read from the repository: the node packages whose source
-    resolves the query transport, the query node itself and the console scripts whose name holds ``ledger`` (not a
+    imports the query handler, the query node itself and the console scripts whose name holds ``ledger`` (not a
     guessed list). Read once per session: the callers ask for it per argv token."""
     nodes_dir = ROOT / "src/omnimarket/nodes"
     nodes = sorted(
@@ -1612,7 +1612,7 @@ def _repo_ledger_hints() -> tuple[str, ...]:
         and (
             "work_ledger_query" in p.name
             or any(
-                "resolve_work_ledger_query_transport" in f.read_text("utf-8")
+                "handlers.handler_work_ledger_query" in f.read_text("utf-8")
                 for f in p.rglob("*.py")
             )
         )
