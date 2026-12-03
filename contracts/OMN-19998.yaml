@@ -346,6 +346,11 @@ requirements:
     acceptance:
       - id: AC149
         statement: 'AC149: the host retention example overlay declarations validate inside the contract bounds on a host whose /data/scratch runner roots are symlinks, and the same read without the fixture still refuses them -- falsifier: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_example_overlay_host_independent_omn19998.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-goal-rule-workspace-root
+    statement: The goal ticket rule read locates the lane declaration from the workspace config root the controller carries, without requiring OMNIBASE_PATH.
+    acceptance:
+      - id: AC150
+        statement: 'AC150: the overlay store bus opener returns the root named by ONEX_WORKSPACE_CONFIG_ROOT when OMNIBASE_PATH is unset so the lane declaration is located, OMNIBASE_PATH still wins, and with neither set it returns none and the resolver refuses by name -- falsifier: uv run --frozen pytest tests/test_overlay_store_bus_opener_workspace_root.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -1328,4 +1333,13 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_example_overlay_host_independent_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+
+  - id: dod-omn19998-goal-rule-workspace-root
+    description: The goal ticket rule loader opens its settings store through workspace_root; with only ONEX_WORKSPACE_CONFIG_ROOT set it now names a root that locates config/lab/ci_bus_lanes.yaml, where it returned none and delegate_lane refused with "no workspace root is set". Controls cover OMNIBASE_PATH precedence and the unset refusal. This scoped proof does not assert the controller timer criteria or a live tick.
+    source: manual
+    binds_ac: [AC150]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_overlay_store_bus_opener_workspace_root.py -q --no-cov -n 0 -p no:randomly
         cwd: .
