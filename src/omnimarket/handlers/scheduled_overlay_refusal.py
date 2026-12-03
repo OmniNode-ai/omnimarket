@@ -24,7 +24,9 @@ class ScheduledOverlayRefusalLatch:
         self._log = log if log is not None else logging.getLogger(__name__)
         self._latched: ModelScheduledOverlayRefusal | None = None
 
-    def refuse(self, error: NodeOverlayError) -> ModelScheduledOverlayRefusal | None:
+    def refuse(
+        self, error: NodeOverlayError | RuntimeError
+    ) -> ModelScheduledOverlayRefusal | None:
         """Build the typed refusal; log one ERROR line only when the cause is new."""
         refusal = ModelScheduledOverlayRefusal(
             node_name=self._node_name,

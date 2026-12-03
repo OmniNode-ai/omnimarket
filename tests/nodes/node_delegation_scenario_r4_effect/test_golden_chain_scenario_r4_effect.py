@@ -36,6 +36,9 @@ from omnimarket.models.model_delegation_scenario import (
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports import (
     port_local_delegation_dispatch as port_mod,
 )
+from omnimarket.nodes.node_delegation_routing_reducer.handlers import (
+    handler_delegation_routing as routing,
+)
 from omnimarket.nodes.node_delegation_scenario_r4_effect.handlers.handler_scenario_r4 import (
     CONTRACT_PATH,
     NODE_DIR,
@@ -191,6 +194,30 @@ def test_golden_chain_real_loopback_stubs_classify_stopped_killed_and_slow_rungs
     assert "+every_down_savings_zero" in result.assertions
     assert len(rows.rows) == 1
     assert len(events.events) == 1
+
+
+def test_golden_chain_a_host_routing_config_the_tiers_refuse_leaves_the_run_green(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The legs name their own rungs: a host bifrost overlay the packaged tiers refuse must not end a leg before its first rung.
+
+    The lab host's overlay named a fallback rung its local tier did not declare, the routing config refused to load, and
+    every leg ended ``provider_error`` with no attempt (the R4 red of 2026-11-19 on).
+    """
+
+    def refused() -> object:
+        raise routing.ProtocolConfigurationError(
+            "Bifrost backend 'local-omnipc2-chat' declares an invalid tier placement: fallback rung 'local-coder' is not "
+            "declared in tier 'local' (rungs: []) (OMN-19215)."
+        )
+
+    monkeypatch.setattr(routing, "_get_config", refused)
+    handler, _rows, _events = build(tmp_path, LoopbackStubServers)
+
+    result = handler.run()
+
+    assert failed_assertions(result.assertions) == [], result.detail
+    assert result.conclusion is EnumScenarioConclusion.SUCCESS
 
 
 def test_golden_chain_manual_trigger_is_recorded_as_manual(tmp_path: Path) -> None:
