@@ -30,12 +30,12 @@ from omnimarket.models.model_work_ledger_projection_inbound import (
 from omnimarket.nodes.node_projection_work_ledger.contract_topics import (
     ROLLBACK_ROW_TOPICS,
 )
-from omnimarket.nodes.node_projection_work_ledger.handlers.handler_work_ledger_republish_old_topics import (
+from omnimarket.nodes.node_work_ledger_accepted_row_relay_effect.handlers.handler_work_ledger_republish_old_topics import (
     HandlerWorkLedgerRepublishOldTopics,
     RepublishRefusedError,
     old_topic_of,
 )
-from omnimarket.nodes.node_projection_work_ledger.models.model_work_ledger_accepted_row_relay import (
+from omnimarket.nodes.node_work_ledger_accepted_row_relay_effect.models.model_work_ledger_accepted_row_relay import (
     ModelRepublishRequest,
 )
 from tests.nodes.work_ledger_fixtures import records_for_all_ledger_row_types

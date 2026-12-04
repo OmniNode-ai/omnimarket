@@ -17,7 +17,7 @@ from omnimarket.models.model_work_ledger_accepted_row import (
     EnumAcceptedRowSource,
     ModelAcceptedRowEvent,
 )
-from omnimarket.nodes.node_projection_work_ledger.models.model_work_ledger_accepted_row_relay import (
+from omnimarket.nodes.node_work_ledger_accepted_row_relay_effect.models.model_work_ledger_accepted_row_relay import (
     ModelAcceptedRowRelayRequest,
     ModelAcceptedRowRelayResult,
 )

@@ -51,7 +51,7 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_projection_work_ledger -k 'bootstrap_watermark or bootstrap_restart' -q -n 0 --no-cov"
-        cwd: "${OMNI_HOME}/omnimarket"
+        cwd: "."
   - id: "dod-omn25630-ac2-republish"
     description: "Every row of the accepted-row topic reaches the one old topic of its row type and version, a consumer of any of the 22 sees each of its rows once, and a second run adds none."
     source: "manual"
@@ -59,7 +59,7 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_projection_work_ledger -k republish_old_topics -q -n 0 --no-cov"
-        cwd: "${OMNI_HOME}/omnimarket"
+        cwd: "."
   - id: "dod-omn25630-ac3-subscriptions"
     description: "A scan of every node contract finds no subscription to any of the 22 old row topics; the projection, render node and inbox spool declare the accepted-row topic; a planted old subscription is found by the same scan."
     source: "manual"
@@ -67,7 +67,7 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_projection_work_ledger -k subscriptions_moved -q -n 0 --no-cov"
-        cwd: "${OMNI_HOME}/omnimarket"
+        cwd: "."
   - id: "dod-omn25630-integration-proof"
     description: >-
       Run the three focused falsifiers and the emit, render and inbox spool tests on a lab host at the pushed
@@ -78,6 +78,7 @@ dod_evidence:
       - check_type: "command"
         check_value: >-
           env PYTHONDONTWRITEBYTECODE=1 onex lab-work run
+          --bus-lane dev --omnibase-path "${OMNI_HOME:?}" --timeout 600
           --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)"
           --lane dod-integration-proof-25630 --kind test --
           env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest -p no:randomly
