@@ -46,8 +46,10 @@ def test_ac3_item_runs_send_then_read_over_lab_work_kind_other_not_pytest() -> N
     command = _ac3_lab_item()["checks"][0]["check_value"]
     assert "onex lab-work run" in command
     assert "--kind other" in command
-    assert command.index("agent-message send") < command.index("agent-message read")
+    assert command.index('"send"') < command.index('"read"')
     assert "pytest" not in command
+    # The lab host runs only an allowlisted executable; `sh` is refused.
+    assert command.split(" -- ", 1)[1].startswith("python3 ")
 
 
 def test_ac3_criterion_text_is_unchanged() -> None:
@@ -64,7 +66,7 @@ def test_ac3_criterion_text_is_unchanged() -> None:
 def _run_grader(tmp_path: Path, *, delivers: bool) -> subprocess.CompletedProcess[str]:
     """Run the item's own script with a stub `onex`: one that keeps what is sent, one that does not."""
     command = _ac3_lab_item()["checks"][0]["check_value"]
-    script = command[command.index("-- sh -c ") + len("-- ") :]
+    script = command[command.index("-- python3 -c ") + len("-- ") :]
     store = tmp_path / "sent.txt"
     stub = tmp_path / "onex"
     stub.write_text(
