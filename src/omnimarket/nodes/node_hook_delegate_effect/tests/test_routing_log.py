@@ -171,7 +171,8 @@ def test_empty_log_can_be_read_before_first_decision(store: Path, legacy: bool) 
     if legacy:
         with closing(sqlite3.connect(store)) as conn:
             conn.execute("CREATE TABLE delegation_events (id INTEGER PRIMARY KEY)")
-    before = store.read_bytes() if legacy else None
+    before_bytes = store.read_bytes() if legacy else None
+    before_mtime = store.stat().st_mtime_ns if legacy else None
     result = CliRunner().invoke(delegation_group, ["log", "--json"])
     assert result.exit_code == 0, result.output
     assert json.loads(result.output) == {
@@ -181,7 +182,8 @@ def test_empty_log_can_be_read_before_first_decision(store: Path, legacy: bool) 
         "by_outcome": {},
         "misroute_candidates": 0,
     }
-    assert (store.read_bytes() if store.exists() else None) == before
+    assert (store.read_bytes() if store.exists() else None) == before_bytes
+    assert (store.stat().st_mtime_ns if store.exists() else None) == before_mtime
 
 
 def test_older_read_only_store_still_serves_existing_projection_rows(
@@ -200,9 +202,30 @@ def test_older_read_only_store_still_serves_existing_projection_rows(
         conn.commit()
     store.chmod(0o444)
     try:
+        # Prove this process really cannot write the pre-routing store.
+        with (
+            closing(sqlite3.connect(store)) as conn,
+            pytest.raises(sqlite3.OperationalError, match="readonly"),
+        ):
+            conn.execute("CREATE TABLE write_control (id INTEGER)")
         assert [r["correlation_id"] for r in adapter.query("delegation_events")] == [
             "previous-run"
         ]
+        expected = {
+            "by_route": {},
+            "by_reason": {},
+            "by_rule": {},
+            "by_outcome": {},
+            "misroute_candidates": 0,
+        }
+        assert routing_counts() == expected
+        result = CliRunner().invoke(delegation_group, ["log", "--json"])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output) == expected
+        with closing(sqlite3.connect(store)) as conn:
+            assert not conn.execute(
+                "PRAGMA table_info(hook_routing_decisions)"
+            ).fetchall()
     finally:
         store.chmod(0o600)
     _record_four()
