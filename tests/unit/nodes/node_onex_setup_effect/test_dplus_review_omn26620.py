@@ -5,7 +5,7 @@
 Failure modes, one test group each:
   R3  "not working" is not the danger colour, or "not tested" is not amber.
   (R6 to R8, the page contents, are in test_dplus_review_pages_omn26620.py.)
-  R9  a hint line does not end "? more", or a button sits beside it.
+  R9  a hint line does not end "esc back · ? keys", or a button sits beside it.
   S3  the open tab's state dot loses its colour in a narrow window.
 The sidebar's own findings (R1, R2, R4, R5, S1) went with the sidebar; the tab
 row is in test_tabs_omn26620.py.
@@ -44,7 +44,7 @@ PAGES = ("config", "model", "delegation", "dashboard", "docker", "settings")
 
 @pytest.mark.parametrize("size", [(140, 40), (80, 24)])
 @pytest.mark.parametrize("page", PAGES)
-async def test_hint_ends_with_more_and_has_no_buttons(
+async def test_hint_ends_with_keys_and_has_no_buttons(
     page: str, size: tuple[int, int]
 ) -> None:
     """R9."""
@@ -55,7 +55,8 @@ async def test_hint_ends_with_more_and_has_no_buttons(
         hint = one(the_app, "#hint")
         assert hint.region.height == 1, hint.region
         line = text_in(the_app, hint).strip()
-        assert line.endswith("· ? more"), line
+        # amendment 16 AC63: every hint ends the same way.
+        assert line.endswith("esc back · ? keys"), line
         buttons = [
             str(b.label)
             for b in the_app.screen.query(Button)
@@ -67,7 +68,7 @@ async def test_hint_ends_with_more_and_has_no_buttons(
 
 @pytest.mark.parametrize("page", PAGES)
 async def test_question_mark_lists_every_key_and_escape_closes(page: str) -> None:
-    """R9: what "? more" opens."""
+    """R9: what "? keys" opens."""
     the_app = app()
     async with the_app.run_test(size=(140, 40)) as pilot:
         await start(pilot)

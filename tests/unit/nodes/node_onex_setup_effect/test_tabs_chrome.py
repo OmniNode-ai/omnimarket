@@ -16,19 +16,24 @@ from __future__ import annotations
 
 import pytest
 
+from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
+    tui_design,
+)
 from tests.unit.nodes.node_onex_setup_effect import tabs_redesign_support as sup
 
 pytestmark = pytest.mark.unit
 
 _TABS = ["config", "model", "delegation", "dashboard"]
-#: The hint line of each page, as the approved D+ pictures print it (AC29;
-#: review R9 replaced the tab footers).
+#: The hint line of each page, from the one word list (AC29; amendment 16 AC63:
+#: every hint ends "esc back · ? keys").
 _FOOTER = {
-    # Review 2: the picture's own words on Config.
-    "config": "k change key · t check · x remove · ? more",
-    "model": "enter use first · t test · k key · x remove · ? more",
-    "delegation": "space turn off · ↑↓ move · esc back · ? more",
-    "dashboard": "s start · esc back · ? more",
+    tab: tui_design().words[name]
+    for tab, name in (
+        ("config", "hint_config"),
+        ("model", "hint_model"),
+        ("delegation", "hint_delegation_on"),
+        ("dashboard", "hint_dashboard_stopped"),
+    )
 }
 
 

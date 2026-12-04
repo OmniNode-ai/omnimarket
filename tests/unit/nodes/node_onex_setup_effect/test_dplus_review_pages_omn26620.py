@@ -18,9 +18,6 @@ from textual.widgets import Button
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_history import PastTask
-from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
-    KeyScreen,
-)
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import (
     ModelTuiModelTest,
     ModelTuiUsage,
@@ -112,7 +109,7 @@ async def test_config_is_providers_and_details(theme: str) -> None:
         said = " ".join(text_in(the_app, shown["Details"]).split())
         for word in (
             "Key saved",
-            "Last check",
+            "Last test",  # amendment 16 AC64: never "check"
             "hidden",
             "Models it gives",
             GEMINI,
@@ -162,21 +159,15 @@ async def test_model_t_tests_the_model_under_the_cursor() -> None:
         assert ("models", "test", "openrouter", "--json") in backend.calls
 
 
-async def test_model_k_asks_for_a_new_key_and_not_for_a_server() -> None:
-    """R6: `k`, which the hint names."""
+async def test_model_k_does_nothing() -> None:
+    """amendment 16 AC63: keys are changed on Providers only."""
     the_app = app()
     async with the_app.run_test(size=(140, 40)) as pilot:
         await start(pilot)
         await command(pilot, "model")
         screen = the_app.screen
+        await pilot.press("down")  # a hosted provider's model
         await pilot.press("k")
-        await settle(pilot)
-        assert the_app.screen is screen  # the local model has no key
-        await pilot.press("down")
-        await pilot.press("k")
-        await settle(pilot)
-        assert isinstance(the_app.screen, KeyScreen)
-        await pilot.press("escape")
         await settle(pilot)
         assert the_app.screen is screen
 

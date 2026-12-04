@@ -209,8 +209,9 @@ async def test_config_bolds_the_name_and_the_keys() -> None:
         assert not _bold(the_app, "key saved", table)
         assert not _bold(the_app, "3 models", table)
         details = panels(the_app)["Details"]
-        # The separator keeps "t check" apart from the end of "Last check".
-        for words, key in (("k change", 0), ("x remove", 0), ("\u00b7  t check", 3)):
+        # amendment 16 AC64: "t test"; the separator keeps it apart from the
+        # end of "Last test".
+        for words, key in (("t test  \u00b7", 0), ("k change", 0), ("x remove", 0)):
             drawn = _weights(the_app, words, details)
             assert drawn[key], (words, drawn)  # the key
             assert not any(drawn[key + 2 :]), (words, drawn)  # what it does

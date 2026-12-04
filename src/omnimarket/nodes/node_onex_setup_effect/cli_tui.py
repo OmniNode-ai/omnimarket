@@ -4030,8 +4030,8 @@ class DelegationScreen(_TabbedScreen[None]):
 
 class ModelPickScreen(_TabbedScreen[None]):
     """/model (AC26, D+ page 03): your models, the one tried first, and the
-    Details of the one the cursor is on. Enter tries it first, T tests it, K
-    changes its provider's key, X removes it, A adds one."""
+    Details of the one the cursor is on. Enter tries it first, T tests it, X
+    removes it (AC63)."""
 
     TAB = "model"
     NOTE = "#pnote"
@@ -4057,10 +4057,8 @@ class ModelPickScreen(_TabbedScreen[None]):
     """
     BINDINGS = [
         Binding("escape", "cancel", _say("button_cancel")),
-        Binding("o", "auto", show=False),
         Binding("t", "test", show=False),
-        Binding("k", "change_key", show=False),
-        Binding("x,r,delete", "remove", show=False),
+        Binding("x,delete", "remove", show=False),
         Binding("d", "details", "Details", show=False),
     ]
 
@@ -4256,33 +4254,6 @@ class ModelPickScreen(_TabbedScreen[None]):
         self._note(_say("testing_provider", provider=_label(provider)))
         self._run(lambda app: app.test_provider(provider))
 
-    def action_change_key(self) -> None:
-        """A new key for the provider of the model under the cursor."""
-        entry = self.query_one("#models", ModelTable).current()
-        if self._busy or entry is None:
-            return
-        provider = entry.provider
-        if not _hosted(provider):
-            self._note(_say("model_key_local", provider=_label(provider)))
-            return
-
-        def answered(value: str | None) -> None:
-            if value:
-                choice = _new_key_choice(self._selection, provider, value)
-                self._run(lambda app: app.apply_setup((choice,), progress=self._note))
-            else:
-                self.query_one("#models", ModelTable).focus_rows()
-
-        self.app.push_screen(
-            KeyScreen(
-                provider,
-                change=True,
-                runner=self._runner,
-                list_models=self._list_models,
-            ),
-            answered,
-        )
-
     @on(ModelTable.Chosen)
     def _chosen(self, event: ModelTable.Chosen) -> None:
         entry = event.entry
@@ -4300,9 +4271,6 @@ class ModelPickScreen(_TabbedScreen[None]):
             return
         picked = (entry.provider, entry.model_id, entry.server_url or "")
         self._run(lambda app: app.apply_model(picked))
-
-    def action_auto(self) -> None:
-        self._run(lambda app: app.apply_model(("", "", "")))
 
     def action_details(self) -> None:
         self.query_one("#models", ModelTable).action_details()
@@ -4365,8 +4333,7 @@ class DockerScreen(_TabbedScreen[None]):
     """
     BINDINGS = [
         Binding("escape", "cancel", _say("button_cancel")),
-        Binding("s", "start", _say("button_start"), show=False),
-        Binding("x", "stop", _say("button_stop"), show=False),
+        Binding("s", "start_or_stop", _say("button_start"), show=False),
     ]
 
     def __init__(self, selection: ModelTuiSelection) -> None:
@@ -4420,6 +4387,13 @@ class DockerScreen(_TabbedScreen[None]):
     def _show_selection(self) -> None:
         super()._show_selection()
         self._read_state()
+
+    def action_start_or_stop(self) -> None:
+        """s starts the stack, or stops it when a service runs (AC63)."""
+        if self._up:
+            self.action_stop()
+        else:
+            self.action_start()
 
     def action_start(self) -> None:
         self._run(lambda app: app.docker_start())
@@ -4480,7 +4454,6 @@ class DashboardScreen(_TabbedScreen[None]):
         Binding("escape", "cancel", _say("button_cancel")),
         Binding("s", "start_or_stop", "Start or stop", show=False),
         Binding("enter", "open", _say("button_open"), show=False),
-        Binding("x", "stop", _say("button_stop"), show=False),
     ]
 
     def __init__(self, selection: ModelTuiSelection) -> None:

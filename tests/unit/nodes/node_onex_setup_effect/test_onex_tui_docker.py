@@ -171,13 +171,21 @@ async def test_tab_shows_each_services_state_and_refreshes_after_start_and_stop(
             assert state in shown
         reads = sum(1 for call in runner.calls if call[:2] == status)
         assert reads >= 1
-        await pilot.press("s")
-        for _ in range(8):
-            await pilot.pause()
-        after_start = sum(1 for call in runner.calls if call[:2] == status)
-        assert after_start > reads
+        # amendment 16 AC63: x no longer stops; s stops a running stack and
+        # starts a stopped one.
         await pilot.press("x")
         for _ in range(8):
             await pilot.pause()
+        assert ("stack", "stop") not in runner.calls
+        runner._by_command[status] = '{"stack": []}'
+        await pilot.press("s")
+        for _ in range(8):
+            await pilot.pause()
         assert ("stack", "stop") in runner.calls
-        assert sum(1 for call in runner.calls if call[:2] == status) > after_start
+        after_stop = sum(1 for call in runner.calls if call[:2] == status)
+        assert after_stop > reads
+        await pilot.press("s")
+        for _ in range(8):
+            await pilot.pause()
+        assert any(call[:1] == ("setup",) for call in runner.calls)
+        assert sum(1 for call in runner.calls if call[:2] == status) > after_stop

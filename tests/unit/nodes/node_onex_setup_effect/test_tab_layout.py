@@ -75,7 +75,7 @@ def _row_with(rows: list[str], *words: str) -> int | None:
 async def test_config_footer_is_one_row_at_the_bottom(size: tuple[int, int]) -> None:
     """L1. Review R9: the hint line alone; Save and Cancel are keys."""
     rows, last, _ = await _rows("+", size, "#form")
-    hints = _row_with(rows, "space tick · ctrl+s save · esc back · ? more")
+    hints = _row_with(rows, tui_design().words["hint_add_models"])
     assert hints == last, (hints, last, "\n".join(rows))
 
 
@@ -86,8 +86,8 @@ async def test_config_none_yet_is_not_green() -> None:
 
 
 @pytest.mark.parametrize("size", _SIZES)
-async def test_model_hints_and_auto_share_the_bottom_row(size: tuple[int, int]) -> None:
-    """L3. Use Auto shows only with a model pinned first, so one is pinned."""
+async def test_model_hint_is_the_bottom_row(size: tuple[int, int]) -> None:
+    """L3, with a model pinned first. Auto's key is gone (amendment 16 AC63)."""
     pinned = json.dumps(
         {
             "provider": "local",
@@ -100,7 +100,7 @@ async def test_model_hints_and_auto_share_the_bottom_row(size: tuple[int, int]) 
     rows, last, _ = await _rows(
         "/model", size, "#pick", rows_by_command={("models", "list"): pinned}
     )
-    row = _row_with(rows, "enter use first", "? more")
+    row = _row_with(rows, tui_design().words["hint_model"])
     assert row is not None, "\n".join(rows)
     assert row == last, (row, last)
     # Review R6: the panel is "Models".
@@ -115,7 +115,7 @@ async def test_delegation_is_boxed_with_one_footer_row(size: tuple[int, int]) ->
     # Review R8: the "Claude Code" panel holds the one switch; no count of one.
     assert _row_with(rows, "─ Claude Code") is not None
     assert _row_with(rows, words["order_title"]) is None  # no models table
-    row = _row_with(rows, "space turn", "? more")
+    row = _row_with(rows, "space turn", "? keys")
     assert row is not None, "\n".join(rows)
     assert row == last, (row, last)
 

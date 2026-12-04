@@ -22,6 +22,9 @@ from pathlib import Path
 
 import pytest
 
+from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
+    tui_design,
+)
 from tests.unit.nodes.node_onex_setup_effect import tabs_redesign_support as sup
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import _Runner
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui_dashboard import (
@@ -93,14 +96,14 @@ async def test_a_stopped_dashboard_does_not_print_the_clis_fix(
 async def test_the_only_instruction_is_the_footer_line(size: tuple[int, int]) -> None:
     """E5."""
     running = await _text(size, True)
-    assert "enter open in browser · s stop · ? more" in running
+    assert tui_design().words["hint_dashboard_running"] in running
     assert "Press Enter" not in running
     assert "onex dashboard open" not in running
     stopped = await _text(size, False)
-    assert "s start · esc back · ? more" in stopped
+    assert tui_design().words["hint_dashboard_stopped"] in stopped
 
 
-async def test_s_switches_and_x_still_stops() -> None:
+async def test_s_switches_and_x_does_nothing() -> None:
     """E6."""
     run = _Dashboard(running=False)
     app = sup.app(run)
@@ -116,9 +119,10 @@ async def test_s_switches_and_x_still_stops() -> None:
         assert "○ stopped" in sup.screen_text(app)
         await pilot.press("s")
         await sup.settle(pilot, 16)
-        await pilot.press("x")
+        await pilot.press("x")  # amendment 16 AC63: x no longer stops
         await sup.settle(pilot, 16)
-        assert run.calls.count(("dashboard", "stop", "--json")) == 2
+        assert run.calls.count(("dashboard", "stop", "--json")) == 1
+        assert "● running" in sup.screen_text(app)
 
 
 @pytest.mark.parametrize("size", sup.SIZES)
@@ -190,7 +194,7 @@ async def test_the_cloud_dashboard_is_coming_soon(
         soon = app.screen.query_one("#csoon").region
         assert soon.height == 1
         assert soon.bottom <= app.screen.query_one("#hint").region.y
-        assert "? more" in text
+        assert "? keys" in text
 
 
 @pytest.mark.parametrize("running", [True, False])

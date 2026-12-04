@@ -166,7 +166,7 @@ class PageHead(Static):
 
 
 class HintLine(Static):
-    """The page's one hint line: its keys, the last of them "? more"."""
+    """The page's one hint line: its keys, the last of them "? keys"."""
 
     DEFAULT_CSS = """
     HintLine { dock: bottom; height: 1; padding: 0 1; text-wrap: nowrap; text-overflow: ellipsis; }

@@ -153,7 +153,7 @@ async def test_s_starts_it_keeps_the_tab_and_reads_the_state_again() -> None:
         assert "● running" in _state(app)
 
 
-async def test_enter_opens_it_and_x_stops_it() -> None:
+async def test_enter_opens_it_and_s_stops_it() -> None:
     """D5, D6."""
     runner = _Dashboard(running=True)
     app = _app(runner)
@@ -162,7 +162,10 @@ async def test_enter_opens_it_and_x_stops_it() -> None:
         await pilot.press("enter")
         await _settle(pilot, 16)
         assert ("dashboard", "open", "--local", "--json") in runner.calls
-        await pilot.press("x")
+        await pilot.press("x")  # amendment 16 AC63: x no longer stops
+        await _settle(pilot, 16)
+        assert ("dashboard", "stop", "--json") not in runner.calls
+        await pilot.press("s")
         await _settle(pilot, 16)
         assert ("dashboard", "stop", "--json") in runner.calls
         assert isinstance(app.screen, DashboardScreen)

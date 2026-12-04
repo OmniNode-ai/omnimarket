@@ -968,7 +968,7 @@ async def test_delegation_refuses_to_turn_on_with_no_selected_model() -> None:
 
 
 async def test_model_lists_set_up_models_and_makes_the_choice_first() -> None:
-    """F9: /model shows the same table; Enter makes a model first, A goes back to Auto."""
+    """F9: /model shows the same table; Enter makes a model first."""
     from textual.widgets import DataTable
 
     rows = "\n".join(
@@ -1001,11 +1001,12 @@ async def test_model_lists_set_up_models_and_makes_the_choice_first() -> None:
         assert _actions(runner)[-1] == ("models", "first", "local", "qwen3:8b")
         assert "qwen3:8b is now tried first (Local Model)" in _log_text(app)
 
-        # The tab stays open: A goes back to Auto from the same screen.
-        await pilot.press("o")  # Auto: a adds, as on Config
+        # amendment 16 AC63: o (Auto) is gone; it runs nothing.
+        done = len(_actions(runner))
+        await pilot.press("o")
         for _ in range(6):
             await pilot.pause()
-        assert _actions(runner)[-1] == ("models", "first", "--clear")
+        assert len(_actions(runner)) == done
 
 
 async def test_the_table_says_when_a_provider_list_has_expired(

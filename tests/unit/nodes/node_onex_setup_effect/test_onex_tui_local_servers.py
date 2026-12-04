@@ -341,9 +341,10 @@ async def test_a_delegated_task_does_not_change_the_model_shown_as_first() -> No
 #   P1  the provider list was sorted by label, so Local Model came second, and
 #       /config opened on it; it is the yaml's order, opening on the first.
 #   P2  the URL field was filled with a made-up 127.0.0.1:11434.
-#   R1  the TUI could not remove a model; one R must remove nothing.
-#   R2  R twice removes only the highlighted server's copy of the model.
-#   R3  R, a move away and back, then R must ask again, not remove.
+#   R1  the TUI could not remove a model; one x must remove nothing.
+#   R2  x twice removes only the highlighted server's copy of the model.
+#   R3  x, a move away and back, then x must ask again, not remove.
+# The remove key is x; r no longer removes (amendment 16 AC63).
 
 
 async def test_config_lists_providers_in_yaml_order_and_fills_no_url() -> None:
@@ -392,18 +393,18 @@ async def _remove_ready(pilot, app: OnexTui, server: str) -> None:
     await pilot.pause()
 
 
-async def test_one_r_asks_and_a_second_removes_only_that_servers_copy() -> None:
+async def test_one_x_asks_and_a_second_removes_only_that_servers_copy() -> None:
     """R1, R2."""
     runner = _Runner([], by_command={("models", "list"): _rows()})
     app = _app(runner)
     async with app.run_test(size=(170, 46)) as pilot:
         await _remove_ready(pilot, app, _LLAMA)
-        await pilot.press("r")
+        await pilot.press("x")
         await pilot.pause()
         assert not [c for c in runner.calls if c[:2] == ("models", "remove")]
         note = str(app.screen.query_one("#pnote", Static).render())
         assert f"{_MODEL} on llama.test:8000" in note
-        await pilot.press("r")
+        await pilot.press("x")
         for _ in range(6):
             await pilot.pause()
         removes = [c for c in runner.calls if c[:2] == ("models", "remove")]
@@ -418,20 +419,20 @@ async def test_moving_to_another_row_cancels_a_pending_remove() -> None:
     app = _app(runner)
     async with app.run_test(size=(170, 46)) as pilot:
         await _remove_ready(pilot, app, _LLAMA)
-        await pilot.press("r")
+        await pilot.press("x")
         await pilot.pause()
         await pilot.press("up")  # away: the pending remove is forgotten
         await pilot.pause()
         await pilot.press("down")  # back to the same row
         await pilot.pause()
-        await pilot.press("r")  # asks again; it does not remove
+        await pilot.press("x")  # asks again; it does not remove
         await pilot.pause()
         assert not [c for c in runner.calls if c[:2] == ("models", "remove")]
 
 
 # A tab stays open until Esc (OMN-23413, operator 2026-11-13):
 #   W1  Enter on /model closed the tab; the outcome went to the hidden main log.
-#   W2  A (Auto) closed the tab.
+#   W2  A (Auto) closed the tab. Auto's key is gone (amendment 16 AC63).
 #   W3  a confirmed remove closed the tab.
 #   W4  Save on /delegation closed the tab.
 #   W5  Save on /config closed the tab.
@@ -471,16 +472,16 @@ async def test_choosing_a_first_model_keeps_model_open_and_shows_the_outcome() -
         assert "is now tried first" in str(app.screen.query_one("#pnote").render())
 
 
-async def test_auto_keeps_model_open() -> None:
-    """W2."""
+async def test_o_no_longer_clears_the_first_model() -> None:
+    """W2; amendment 16 AC63: o (Auto) is gone."""
     runner = _Runner([], by_command={("models", "list"): _rows(first_url=_LLAMA)})
     app = _app(runner)
     async with app.run_test(size=(170, 46)) as pilot:
         await _open(pilot, "/model")
-        await pilot.press("o")  # Auto: a adds, as on Config
+        await pilot.press("o")
         await _settle(pilot)
         assert isinstance(app.screen, ModelPickScreen)
-        assert ("models", "first", "--clear") in runner.calls
+        assert not [c for c in runner.calls if c[:2] == ("models", "first")]
 
 
 async def test_a_confirmed_remove_keeps_model_open_and_shows_the_outcome() -> None:
@@ -489,9 +490,9 @@ async def test_a_confirmed_remove_keeps_model_open_and_shows_the_outcome() -> No
     app = _app(runner)
     async with app.run_test(size=(170, 46)) as pilot:
         await _remove_ready(pilot, app, _LLAMA)
-        await pilot.press("r")
+        await pilot.press("x")
         await pilot.pause()
-        await pilot.press("r")
+        await pilot.press("x")
         await _settle(pilot)
         assert isinstance(app.screen, ModelPickScreen)
         assert "removed" in str(app.screen.query_one("#pnote").render())
@@ -757,7 +758,7 @@ async def test_escape_while_an_action_runs_keeps_the_tab_until_it_finishes() -> 
     app = _app(runner)
     async with app.run_test(size=(170, 46)) as pilot:
         await _open(pilot, "/model")
-        await pilot.press("o")  # Auto: a adds, as on Config
+        await pilot.press("enter")  # the slow action (o is gone, AC63 amendment 16)
         await pilot.pause()
         await pilot.press("escape")
         await pilot.pause()
@@ -765,9 +766,9 @@ async def test_escape_while_an_action_runs_keeps_the_tab_until_it_finishes() -> 
         assert "still working" in str(app.screen.query_one("#pnote").render())
         for _ in range(100):  # wait for the outcome, not a fixed time
             await pilot.pause(0.05)
-            if "Auto" in str(app.screen.query_one("#pnote").render()):
+            if "is now tried first" in str(app.screen.query_one("#pnote").render()):
                 break
-        assert "Auto" in str(app.screen.query_one("#pnote").render())
+        assert "is now tried first" in str(app.screen.query_one("#pnote").render())
         await pilot.press("escape")
         await pilot.pause()
         assert len(app.screen_stack) == 1
@@ -779,7 +780,7 @@ async def test_a_tab_switch_while_an_action_runs_waits_for_it() -> None:
     app = _app(runner)
     async with app.run_test(size=(170, 46)) as pilot:
         await _open(pilot, "/model")
-        await pilot.press("o")  # Auto: a adds, as on Config
+        await pilot.press("enter")  # the slow action (o is gone, AC63 amendment 16)
         await pilot.pause()
         await pilot.press("tab")
         await pilot.pause()
@@ -824,9 +825,9 @@ async def test_removing_the_model_tried_first_shows_auto_again() -> None:
     async with app.run_test(size=(170, 46)) as pilot:
         await _remove_ready(pilot, app, _LLAMA)
         assert "llama.test:8000" in str(app.screen.query_one("#pnow").render())
-        await pilot.press("r")
+        await pilot.press("x")
         await pilot.pause()
-        await pilot.press("r")
+        await pilot.press("x")
         await _settle(pilot, 12)
         now = str(app.screen.query_one("#pnow").render())
         assert "Auto" in now
@@ -841,9 +842,9 @@ async def test_a_refused_remove_shows_the_reason_and_keeps_the_tab() -> None:
     app = _app(runner)
     async with app.run_test(size=(170, 46)) as pilot:
         await _remove_ready(pilot, app, _LLAMA)
-        await pilot.press("r")
+        await pilot.press("x")
         await pilot.pause()
-        await pilot.press("r")
+        await pilot.press("x")
         await _settle(pilot, 12)
         assert isinstance(app.screen, ModelPickScreen)
         assert reason in str(app.screen.query_one("#pnote").render())
@@ -940,9 +941,9 @@ async def test_a_failed_remove_pops_up_failed_with_the_reason(
     toasts = _record_toasts(app, monkeypatch)
     async with app.run_test(size=(170, 46)) as pilot:
         await _remove_ready(pilot, app, _LLAMA)
-        await pilot.press("r")
+        await pilot.press("x")
         await pilot.pause()
-        await pilot.press("r")
+        await pilot.press("x")
         await _settle(pilot, 12)
         failed = [t for t in toasts if t[0] == "Failed"]
         assert failed

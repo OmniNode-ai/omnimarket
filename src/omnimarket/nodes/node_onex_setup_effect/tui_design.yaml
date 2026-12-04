@@ -521,9 +521,9 @@ words:
   about_metering: "usage, cost and savings"
   about_themes: "move to preview, enter to keep"
   about_resume: go back to a past task
-  # Each page's one hint line (AC29): five keys at most, each part's first word
-  # its key; "? more" opens every key.
-  hint_config: "k change key · t check · x remove · ? more"
+  # Each page's one hint line (AC29), each part's first word its key; every one
+  # ends "esc back · ? keys" and "? keys" opens every key (AC63).
+  hint_config: "enter models · t test · k change key · x remove · esc back · ? keys"
   config_providers: "Providers"
   config_details: "Details"
   config_added: "{count} added"
@@ -552,7 +552,7 @@ words:
   config_add_it: "enter adds it"
   config_one_refuses: "One model refuses it: {model}."
   config_one_fails: "One model is not working: {model}."
-  config_last_check: "Last check"
+  config_last_check: "Last test"
   config_not_measured: "Not measured"
   config_today: "today {time}"
   config_key: "Key"
@@ -567,7 +567,7 @@ words:
   config_sent_server: "your server at {host}"
   config_address: "Address"
   config_models_given: "Models it gives"
-  config_keys: "k change key  ·  x remove  ·  t check"
+  config_keys: "t test  ·  k change key  ·  x remove"
   model_models: "Models"
   model_models_note: "{state} · {count}"
   model_first: "first"
@@ -629,8 +629,8 @@ words:
   deleg_last_resort: "If no model can do it, Claude Code does the task itself."
   deleg_tasks_handled: "{count} tasks handled"
   deleg_tasks_handled_one: "{count} task handled"
-  hint_delegation_tasks_on: "space turn off · enter open task · ↑↓ move · ? more"
-  hint_delegation_tasks_off: "space turn on · enter open task · ↑↓ move · ? more"
+  hint_delegation_tasks_on: "space turn off · enter open task · esc back · ? keys"
+  hint_delegation_tasks_off: "space turn on · enter open task · esc back · ? keys"
   dash_local: "Local"
   dash_on_this: "on this computer"
   dash_cloud: "Cloud"
@@ -655,18 +655,18 @@ words:
   chart_block: "█"
   keys_title: Keys
   keys_foot: "Type a task and press enter, or / to run a command."
-  hint_add_models: "space tick · ctrl+s save · esc back · ? more"
-  hint_model: "enter use first · t test · k key · x remove · ? more"
-  hint_delegation_on: "space turn off · ↑↓ move · esc back · ? more"
-  hint_delegation_off: "space turn on · ↑↓ move · esc back · ? more"
-  hint_dashboard_running: "enter open in browser · s stop · ? more"
-  hint_dashboard_stopped: "s start · esc back · ? more"
-  hint_docker_stopped: "s start · esc back · ? more"
-  hint_docker_running: "x stop · esc back · ? more"
-  hint_settings: "esc back · ? more"
-  hint_metering: "r refresh · esc back · ? more"
-  hint_themes: "enter keep · ↑↓ preview · esc back · ? more"
-  hint_resume: "enter open · ↑↓ move · esc back · ? more"
+  hint_add_models: "space tick · ctrl+s save · esc back · ? keys"
+  hint_model: "enter make 1st · t test · x remove · esc back · ? keys"
+  hint_delegation_on: "space turn off · esc back · ? keys"
+  hint_delegation_off: "space turn on · esc back · ? keys"
+  hint_dashboard_running: "enter open in browser · s stop · esc back · ? keys"
+  hint_dashboard_stopped: "s start · esc back · ? keys"
+  hint_docker_stopped: "s start · esc back · ? keys"
+  hint_docker_running: "s stop · esc back · ? keys"
+  hint_settings: "esc back · ? keys"
+  hint_metering: "r refresh · esc back · ? keys"
+  hint_themes: "enter keep · ↑↓ preview · esc back · ? keys"
+  hint_resume: "enter open · esc back · ? keys"
   config_title: "Models for delegation: provider, key or URL, then models"
   key_placeholder: "API key"
   url_placeholder: "Server URL, such as http://<host>:<port>"
@@ -1114,20 +1114,17 @@ keys:
     rows:
       - ["↑↓", "move"]
       - ["enter", "open or use the row"]
-  - title: Config
+  - title: Providers
     rows:
-      - ["k", "enter or change the key"]
+      - ["enter", "add the provider, or its models"]
       - ["t", "test the provider"]
+      - ["k", "change the key"]
       - ["x", "remove the provider"]
-      - ["enter", "add the provider under the cursor"]
-  - title: Model
+  - title: Models
     rows:
-      - ["enter", "use this model first"]
-      - ["t", "test the model"]
-      - ["k", "change its provider's key"]
+      - ["enter", "make this model 1st"]
+      - ["t", "test the model's provider"]
       - ["x", "remove the model"]
-      - ["a", "add a model"]
-      - ["o", "let onex pick (Auto)"]
       - ["d", "model details"]
   - title: Delegation and Dashboard
     rows:
@@ -1136,8 +1133,7 @@ keys:
       - ["enter", "open the dashboard in a browser"]
   - title: Docker and Metering
     rows:
-      - ["s", "start the stack"]
-      - ["x", "stop the stack"]
+      - ["s", "start or stop the stack"]
       - ["r", "read the usage again"]
 
 # /theme registry (OMN-26620 AC5).
