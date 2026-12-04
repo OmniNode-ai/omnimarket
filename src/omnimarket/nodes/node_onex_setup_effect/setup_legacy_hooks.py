@@ -95,7 +95,10 @@ def remove_legacy_hook_rows(claude_home: Path) -> bool:
         for group in groups:
             hooks = group.get("hooks") or []
             kept_hooks = [
-                hook for hook in hooks if not _legacy_command(hook.get("command"), root)
+                hook
+                for hook in hooks
+                if hook.get("type") != "command"
+                or not _legacy_command(event, hook.get("command"), root)
             ]
             if len(kept_hooks) == len(hooks):
                 keep.append(group)
@@ -116,26 +119,61 @@ def remove_legacy_hook_rows(claude_home: Path) -> bool:
     return changed
 
 
-def _legacy_command(command: object, root: Path) -> bool:
+# Event and script names from the classic hook manifests, including the flat install.
+_CLASSIC_SCRIPTS = {
+    "UserPromptSubmit": (
+        "scripts/pre_tool_use_delegation.sh",
+        "scripts/user_prompt_delegation_classifier.sh",
+        "lib/delegation_hook_runner.py",
+    ),
+    "PreToolUse": ("scripts/pre_tool_use_delegation.sh",),
+    "PostToolUse": ("scripts/post_tool_use_cost_accounting.sh",),
+    "SessionStart": ("scripts/session-start.sh",),
+    "SessionEnd": ("scripts/session-end.sh",),
+}
+
+
+def _legacy_command(event: str, command: object, root: Path) -> bool:
     if not isinstance(command, str) or str(root) not in command:
         return False
-    # Only command paths in the installer's script trees establish ownership.
-    # A similarly named script in another plugin stays registered.
-    prefixes = (f"{root}/plugin/plugins/onex/hooks/", f"{root}/hook-scripts/")
     try:
-        tokens = iter(shlex.split(command))
+        argv = shlex.split(command)
     except ValueError:
         return False
-    executable = next(tokens, "")
-    if executable == "env":
-        executable = next(tokens, "")
-    while re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*=.*", executable):
-        executable = next(tokens, "")
-    if re.fullmatch(
-        r"bash|sh|python(?:[0-9.]+)?", Path(executable).name
-    ) or executable in ("${ONEX_DELEGATION_PYTHON}", "$ONEX_DELEGATION_PYTHON"):
-        executable = next(tokens, "")
-    return executable.startswith(prefixes)
+    if argv[:1] == ["env"]:
+        argv = argv[1:]
+    if argv and argv[0].startswith("PLUGIN_PYTHON_BIN="):
+        argv = argv[1:]
+    label = {"UserPromptSubmit": "prompts", "PreToolUse": "subagents"}.get(event)
+    labelled = bool(label and argv[:1] == [f"ONEX_DELEGATION_HOOK={label}"])
+    if labelled:
+        argv = argv[1:]
+    if not argv:
+        return False
+    interpreter = Path(argv[0]).name
+    shell = interpreter in {"bash", "sh"}
+    python = (
+        interpreter in {"${ONEX_DELEGATION_PYTHON}", "$ONEX_DELEGATION_PYTHON"}
+        or re.fullmatch(r"python(?:[0-9.]+)?", interpreter) is not None
+    )
+    if python or shell:
+        argv = argv[1:]
+    for script in _CLASSIC_SCRIPTS.get(event, ()):
+        paths = (
+            root / "plugin/plugins/onex/hooks" / script,
+            root / "hook-scripts" / Path(script).name,
+        )
+        if not argv or argv[0] not in {str(path) for path in paths}:
+            continue
+        if labelled and script != "scripts/pre_tool_use_delegation.sh":
+            return False
+        if script == "lib/delegation_hook_runner.py":
+            return not shell and argv[1:] in (
+                ["--history-only"],
+                ["--history-only", "2>/dev/null", "||", "true"],
+            )
+        return not python and len(argv) == 1
+    return False
 
 
 def _files(root: Path) -> dict[Path, Path]:

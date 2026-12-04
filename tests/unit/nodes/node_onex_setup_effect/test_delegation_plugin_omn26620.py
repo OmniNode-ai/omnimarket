@@ -494,6 +494,76 @@ def test_failed_uninstall_restores_legacy_plugin_and_guard(machine, enabled):
     assert machine.mask
 
 
+def test_off_preserves_operator_stop_hook_in_old_directory(machine):
+    machine.configure({CUSTOMER: False})
+    root = machine.root / ".omninode/delegation"
+    hook = {"type": "command", "command": str(root / "hook-scripts/notify-on-stop.sh")}
+    settings = machine.root / "settings.json"
+    original = json.dumps({"theme": "dark", "hooks": {"Stop": [{"hooks": [hook]}]}})
+    settings.write_text(original)
+    assert machine.run("off")[0] == 0
+    assert settings.read_text() == original
+
+
+def test_migration_distinguishes_legacy_command_arguments_and_events(machine):
+    machine.configure({CUSTOMER: False})
+    root = machine.root / ".omninode/delegation"
+    installed = root / "plugin/plugins/onex/hooks"
+    prompt = installed / "scripts/pre_tool_use_delegation.sh"
+    history = installed / "lib/delegation_hook_runner.py"
+
+    def row(cmd):
+        return {"type": "command", "command": cmd}
+
+    original = {
+        "theme": "dark",
+        "hooks": {
+            "UserPromptSubmit": [
+                {
+                    "hooks": [
+                        row(f"{prompt} --personal"),
+                        row(f"{history} --personal"),
+                        row(f"{prompt} && /bin/true"),
+                        row(f"python {prompt}"),
+                    ]
+                }
+            ],
+            "Stop": [{"hooks": [row(str(prompt))]}],
+        },
+    }
+    before = json.loads(json.dumps(original))
+    before["hooks"]["UserPromptSubmit"][0]["hooks"].extend(
+        [
+            row(
+                f"PLUGIN_PYTHON_BIN=/venv/bin/python ONEX_DELEGATION_HOOK=prompts bash '{prompt}'"
+            ),
+            row(
+                f"PLUGIN_PYTHON_BIN=/venv/bin/python /venv/bin/python '{history}' --history-only 2>/dev/null || true"
+            ),
+            row(str(root / "hook-scripts/user_prompt_delegation_classifier.sh")),
+        ]
+    )
+    before["hooks"]["PostToolUse"] = [
+        {"hooks": [row(str(installed / "scripts/post_tool_use_cost_accounting.sh"))]}
+    ]
+    before["hooks"]["SessionStart"] = [
+        {"hooks": [row(str(installed / "scripts/session-start.sh"))]}
+    ]
+    before["hooks"]["SessionEnd"] = [
+        {"hooks": [row(str(installed / "scripts/session-end.sh"))]}
+    ]
+    before["hooks"]["PreToolUse"] = [
+        {
+            "matcher": "Agent|Task",
+            "hooks": [row(f"ONEX_DELEGATION_HOOK=subagents {prompt}")],
+        }
+    ]
+    settings = machine.root / "settings.json"
+    settings.write_text(json.dumps(before))
+    assert machine.run("off")[0] == 0
+    assert json.loads(settings.read_text()) == original
+
+
 def test_enable_failure_leaves_hook_off(machine):
     machine.configure({CUSTOMER: False}, fail="enable")
     code, doc = machine.run("on")
