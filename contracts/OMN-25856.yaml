@@ -56,11 +56,6 @@ requirements:
   acceptance:
   - id: AC12
     statement: 'AC12: an accepted code_generation run with passed executed tests records its failed marker rule as scored -- falsifier: the same run records that rule as blocking beside an accepted verdict, or a run without executed tests loses its blocking rule'
-- id: req-omn25856-tenant-plan-assign
-  statement: A bus command with a tenant id and a plan code makes that plan the tenant's one active plan and answers with the plan's entitlements read back, so a tenant whose quota is spent can be moved to a plan that fits through the node, not by hand.
-  acceptance:
-  - id: AC17
-    statement: 'AC17: a plan-assign command writes one active tenant_plans row, a second assign replaces it, an unknown plan is refused with no write, and the answer carries the plan entitlements -- falsifier: two active rows after a second assign, a row written for an unknown plan, or an assigned answer with no entitlement rows'
 evidence_requirements:
 - kind: tests
   description: The focused regression, failing first with the surviving child process, then passing.
@@ -235,3 +230,23 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_tenant_plan_assign_effect/test_contract_shape.py tests/nodes/node_tenant_plan_assign_effect/test_handler_store_unavailable.py tests/nodes/node_tenant_plan_assign_effect/test_golden_chain_tenant_plan_assign_effect.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn25856-tenant-plan-assign-shared-overlay
+  description: The plan-assign node probes ready with the tenant provision overlay. Its command answers with a typed failure when the overlay or store is unavailable. The contract test checks the operator ACL and the golden-chain test checks that assignment returns entitlements and an unknown plan is refused.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_tenant_plan_assign_effect/test_handler_store_unavailable.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_tenant_plan_assign_effect/test_contract_shape.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_tenant_plan_assign_effect/test_golden_chain_tenant_plan_assign_effect.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  supersedes_ac_binding:
+  - item: dod-omn25856-tenant-plan-assign
+    label: AC17
+    reason_kind: no_longer_applicable
+    reason: The live ticket carries six throughput criteria. None covers tenant plan assignment. This evidence item runs the plan assignment checks.
+    retired_by: q-auto7065-0256
+    retired_at: '2026-12-04T03:35:25Z'

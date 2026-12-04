@@ -1,48 +1,20 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The plan-assign overlay: the identity database's DSN is found by reference, never held.
-
-Found at ``<root>/node_tenant_plan_assign_effect/overlay.yaml`` under a root named in ``ONEX_SKILL_OVERLAY_ROOTS``; the
-package ships ``overlay.example.yaml`` with synthetic values. Nothing has a default.
-"""
+"""Build the plan store from the tenant provision node's identity database overlay."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-
-from pydantic import BaseModel, ConfigDict, Field
-
-from omnimarket.handlers.node_overlay_reader import load_structured_overlay
 from omnimarket.nodes.node_tenant_plan_assign_effect.handlers.tenant_plan_postgres import (
     TenantPlanPostgres,
     TenantPlanStoreUnavailableError,
 )
-
-NODE_NAME = "node_tenant_plan_assign_effect"
-
-
-class ModelPlanAssignDatabaseOverlay(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    dsn_secret: str = Field(min_length=1)
-    secret_resolver_config_path: str = Field(min_length=1)
-    max_pool_size: int = Field(ge=1)
-    query_timeout_seconds: float = Field(gt=0)
+from omnimarket.nodes.node_tenant_provision_effect.overlay import (
+    ModelTenantProvisionOverlay,
+    load_overlay,
+)
 
 
-class ModelPlanAssignOverlay(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    lane: str = Field(min_length=1)
-    realms: tuple[str, ...]
-    database: ModelPlanAssignDatabaseOverlay
-
-
-def load_overlay(environ: Mapping[str, str] | None = None) -> ModelPlanAssignOverlay:
-    return load_structured_overlay(NODE_NAME, ModelPlanAssignOverlay, environ)
-
-
-def build_store(overlay: ModelPlanAssignOverlay) -> TenantPlanPostgres:
+def build_store(overlay: ModelTenantProvisionOverlay) -> TenantPlanPostgres:
     database = overlay.database
 
     async def dsn() -> str:
@@ -63,10 +35,4 @@ def build_store(overlay: ModelPlanAssignOverlay) -> TenantPlanPostgres:
     )
 
 
-__all__ = [
-    "NODE_NAME",
-    "ModelPlanAssignDatabaseOverlay",
-    "ModelPlanAssignOverlay",
-    "build_store",
-    "load_overlay",
-]
+__all__ = ["build_store", "load_overlay"]
