@@ -12,7 +12,7 @@ requirements:
   statement: The host retention node can cap the uv cache of h053 over archive-v0 and git-v1/checkouts, and the pass is scheduled and read on h053.
   acceptance:
   - id: AC1
-    statement: 'AC1: the host retention contract lists git-v1/checkouts as a folder a uv cache cap may evict from, at depth two -- falsifier: pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_cap.py -q -k git_v1
+    statement: 'AC1: the host retention contract lists git-v1/checkouts as a folder a uv cache cap may evict from, at depth two -- falsifier: pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_cap.py -q -k git_checkouts_two_levels_deep
       fails when that line is removed from the contract'
   - id: AC2
     statement: 'AC2: the h053 row of the host retention overlay caps its uv cache over archive-v0 and git-v1/checkouts and the host hygiene overlay schedules uv_cache_retention for h053 -- falsifier: pytest tests/test_host_retention_overlay.py
@@ -37,7 +37,7 @@ dod_evidence:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_cap.py -q --no-cov -n 0 -p no:randomly -k "git_v1 or git_v2"
+    check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_cap.py -q --no-cov -n 0 -p no:randomly -k "git_checkouts_two_levels_deep or a_cap_bucket_not_named_by_contract_is_refused or real_uv_layout_names_its_buckets"
     cwd: .
 - id: dod-omn24613-ac2-overlay-pair
   description: The overlay pull request for h053 (cap and schedule) is the other half; its tests run in that repository and its pin follows this change's merge commit. Hosted CI here runs the contract test only.
@@ -46,7 +46,7 @@ dod_evidence:
   - AC2
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_cap.py -q --no-cov -n 0 -p no:randomly -k "three_buckets"
+    check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_cap.py -q --no-cov -n 0 -p no:randomly -k "real_uv_layout_names_its_buckets"
     cwd: .
 - id: dod-omn24613-fix-round-marker-refs-inodes
   description: The host hygiene schedule starts a cleanup on used file slots as well as used bytes (a cleanup policy's min_used_inode_fraction, read from the volume's statvfs counts); bytes pressure keeps precedence. The tests fail on the revision before this change.
@@ -62,7 +62,7 @@ dod_evidence:
   - AC3
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_cap.py -q --no-cov -n 0 -p no:randomly -k "golden_chain_the_cap_pass_takes_a_git_v1_marker"
+    check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_cap.py -q --no-cov -n 0 -p no:randomly -k "golden_chain_the_cap_pass_removes_aged_unlinked_entries_from_both_buckets_on_disk"
     cwd: .
 - id: dod-omn24613-ac3-h053-journal
   description: The unit on h053 logged a uv_cache pass naming git-v1/checkouts in the last two hours. Hosted CI cannot reach h053, so only the local Done gate runs this check, unbound from AC3 so the hosted control is not asked to run it.
