@@ -65,7 +65,7 @@ externally_consumed_topics:
 # landed; declared here so the topic graph closes on this contract.
 externally_produced_topics:
   - topic: onex.evt.omnimarket.lane-work-transition.v1
-    producer: "the lane work orchestrator's fold handler, which publishes each transition receipt before its outputs"
+    producer: "the lane work orchestrator's fold handler, which publishes each transition record (the receipt nested under its receipt key) before its outputs"
 
 db_io:
   db_tables:
