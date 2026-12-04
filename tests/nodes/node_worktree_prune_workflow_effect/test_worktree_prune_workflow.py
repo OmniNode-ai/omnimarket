@@ -55,6 +55,7 @@ def _facts(name: str, **overrides: object) -> ModelWorktreeFacts:
         "head_on_remote": True,
         "commits_not_on_remote": 0,
         "content_merged": True,
+        "ledger_known": True,
         "last_activity_age_hours": 100.0,
     }
     base.update(overrides)
@@ -74,6 +75,7 @@ def test_eligibility_removes_only_clean_merged_unclaimed_trees() -> None:
                 content_merged=False,
                 head_on_remote=False,
                 commits_not_on_remote=3,
+                owner_finished=True,
             ),
             _facts("claimed", live_claim=True),
             _facts("pushed-unmerged", content_merged=False),
