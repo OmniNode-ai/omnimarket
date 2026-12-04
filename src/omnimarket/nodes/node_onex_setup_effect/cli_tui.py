@@ -1025,8 +1025,8 @@ def _delegation_fix(out: str, err: str, *, on: bool) -> str:
     document = _last_json_object(out)
     if document is None:
         return _stopped_by(out, err)
-    if "skill" in document and isinstance(document.get("fix"), str):
-        fix = str(document["fix"])
+    fix = document.get("fix")
+    if "skill" in document and isinstance(fix, str):
         if fix.endswith("Run onex delegation on."):
             return _say("delegation_repair")
         return fix
@@ -1044,7 +1044,6 @@ def _delegation_fix(out: str, err: str, *, on: bool) -> str:
     )
     if not on and hooks is not None:
         return str(hooks["fix"])
-    fix = document.get("fix")
     return str(fix) if fix else _stopped_by(out, err)
 
 
