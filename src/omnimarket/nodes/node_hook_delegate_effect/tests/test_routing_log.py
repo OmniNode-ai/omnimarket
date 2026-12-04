@@ -120,11 +120,12 @@ def test_log_counts_routes_reasons_outcomes_and_candidates(store: Path) -> None:
         assert count in plain.output
 
 
-def test_decline_is_counted_separately(store: Path) -> None:
+def test_declines_and_returns_are_both_misroute_candidates(store: Path) -> None:
     from omnimarket.nodes.node_hook_delegate_effect.routing_log import (
         record_routing_decision,
     )
 
+    _record_four()
     record_routing_decision(
         session_id=_SESSION,
         prompt="Explain amber glass.",
@@ -138,8 +139,12 @@ def test_decline_is_counted_separately(store: Path) -> None:
     result = CliRunner().invoke(delegation_group, ["log", "--json"])
     assert result.exit_code == 0, result.output
     counts = json.loads(result.output)
-    assert counts["by_outcome"] == {"declined": 1}
-    assert counts["misroute_candidates"] == 0
+    assert counts["by_outcome"] == {
+        "answered": 1,
+        "declined": 1,
+        "returned_to_claude": 1,
+    }
+    assert counts["misroute_candidates"] == 2
 
 
 @pytest.mark.parametrize("legacy", [False, True], ids=["no-store", "pre-routing-store"])
