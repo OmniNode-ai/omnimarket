@@ -91,7 +91,7 @@ def _transcript(tmp_path: Path, rows: list[dict[str, object]]) -> Path:
 
 def _prompt(transcript: Path, session: str = "s") -> ModelPromptDelegateRequest:
     return ModelPromptDelegateRequest(
-        prompt="How do TCP and UDP differ?",
+        prompt="Explain this text: TCP keeps a connection and resends lost packets, while UDP just sends them.",
         session_id=session,
         transcript_path=str(transcript),
     )
@@ -127,7 +127,10 @@ def test_the_conversation_is_never_sent_with_a_delegated_prompt(
     sent = "\n".join(argv)
     for said in ("hunter2", _KEY, "Tell me about TCP."):
         assert said not in sent
-    assert "How do TCP and UDP differ?" in argv[1]
+    assert (
+        "Explain this text: TCP keeps a connection and resends lost packets, while UDP just sends them."
+        in argv[1]
+    )
     assert result.excerpt is None
     assert "excerpt=" not in result.log_line
 
@@ -180,7 +183,8 @@ def test_a_markdown_decline_passes_a_prompt_to_claude() -> None:
     cli = _Cli(f"**{DECLINE_TOKEN}**: needs the user's files")
     result = build_prompt_handler(cli, sensitive=_gate).handle(
         ModelPromptDelegateRequest(
-            prompt="Explain how a mutex differs from a semaphore", session_id="s"
+            prompt="Explain this text: a mutex has a single owner, while a semaphore only counts available permits.",
+            session_id="s",
         )
     )
     assert result.outcome is EnumPromptDelegateOutcome.DECLINED
@@ -254,7 +258,10 @@ def test_a_leftover_gateway_journal_does_not_stop_delegation(
     cli = _Cli()
     assert build_handler(cli).handle(_subagent("explain TCP")).answered
     prompt = build_prompt_handler(cli, sensitive=_gate).handle(
-        ModelPromptDelegateRequest(prompt="How do TCP and UDP differ?", session_id="s")
+        ModelPromptDelegateRequest(
+            prompt="Explain this text: TCP keeps a connection and resends lost packets, while UDP just sends them.",
+            session_id="s",
+        )
     )
     assert prompt.outcome is EnumPromptDelegateOutcome.ANSWERED
     assert len(cli.calls) == 2

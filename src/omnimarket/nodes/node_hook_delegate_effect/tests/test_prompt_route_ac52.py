@@ -18,8 +18,10 @@ Failure modes, each caught below:
   R3  a reference word ("this", "it", "above") sends a prompt to Claude even
       when the text it points at is in the prompt itself, so self-contained
       drafting stops being delegated.
-  R4  the allow-list is so narrow that ordinary explain / write / draft
-      prompts stop being delegated (bar: at least 90% of them still are).
+  R4  a prompt that carries its own material under carries_material's fixed
+      grammar is kept with Claude, or a prompt tagged none is delegated. Each
+      self-contained row is tagged carries_material or none; the 90% floor is
+      gone and the share delegated is only measured (Amendments 20 and 22).
   R5  a quote, backtick, colon or newline hides a path, command, ticket,
       host, a reference back or the session from the checks (review round 1,
       B1 and B2).
@@ -38,17 +40,24 @@ Failure modes, each caught below:
       rule recognises is delegated rather than kept (review round 2, R2-B1,
       R2-B2). Only the fixed universal referents ("the sky", "the moon")
       and concept heads ("the placebo effect") let "the" through.
+  R9  a deny list is the main guard, so a prompt in a shape no list foresaw
+      (an ask verb or a question about an internal system, a team decision,
+      material naming pull requests or a colleague, an unlisted language) is
+      delegated (review round 3, R3-B1 to R3-B4). Under Jonah's ruling of
+      2026-12-03 the router is an allow-list of three safe shapes; "Why is
+      the sky blue?" staying is accepted.
 """
 
 from __future__ import annotations
 
 import json
-import math
+import sys
 from pathlib import Path
 
 import pytest
 
 from omnimarket.nodes.node_hook_delegate_effect.container import build_prompt_handler
+from omnimarket.nodes.node_hook_delegate_effect.handlers.prompt_route import route
 from omnimarket.nodes.node_hook_delegate_effect.models import (
     EnumDelegateCliState,
     EnumPromptDelegateOutcome,
@@ -291,96 +300,579 @@ MUST_STAY: list[tuple[str, str]] = [
         "cluster and paged the on-call twice",
         "we, yesterday after the colon",
     ),
+    # Fix round 3, four miss classes: unaccented Spanish, Portuguese and
+    # Italian; session text in pasted material; "the <noun>" beside a generic
+    # phrase; "we" with the user's setup.
+    ("Resume el informe en una frase", "Spanish without accents: el, en, una"),
+    ("Write un resumen de la reunion", "Spanish without accents: un, la"),
+    ("Translate mi nota en ingles", "Spanish without accents: mi, en"),
+    ("Explain o problema na minha maquina", "Portuguese without accents: o, na, minha"),
+    ("Summarize il rapporto di ieri", "Italian without accents: il, di"),
+    (
+        "Refactor this to use the new client:\nour billing worker still calls the old one",
+        "material names our worker",
+    ),
+    (
+        "Simplify this:\nthe retry loop we added to the uploader yesterday",
+        "material: we, yesterday",
+    ),
+    (
+        "Why does the importer stall in the morning?",
+        "the importer, beside a generic phrase",
+    ),
+    ("Is the backup job running in the cloud?", "the backup job"),
+    ("Why do we have two staging clusters?", "we with a setup noun"),
+    ("How do we deploy the worker?", "we with the worker"),
+    ("Why do we pin our dependencies?", "we with our"),
+    # Review round 3 (agy), all 48 new must-stay prompts, copied as written.
+    ("Refactor the invoice serializer to stream chunks", "agy r3: make_ask"),
+    ("Rewrite the partner onboarding guide for clarity", "agy r3: make_ask"),
+    ("Convert the legacy tariff engine to async", "agy r3: make_ask"),
+    ("Proofread the quarterly board letter", "agy r3: make_ask"),
+    ("Translate the customer receipt footer into Korean", "agy r3: make_ask"),
+    ("Give me the signing secret for the webhook vault", "agy r3: make_ask"),
+    ("Show me the active feature toggles in the billing gateway", "agy r3: make_ask"),
+    ("Suggest optimizations for our payout reconciler", "agy r3: make_ask"),
+    ("Proofread my annual performance self-assessment", "agy r3: make_ask"),
+    ("Translate my vendor agreement addendum into Japanese", "agy r3: make_ask"),
+    ("Generate release notes from the previous tag", "agy r3: make_ask"),
+    ("Design a replacement for the legacy telemetry collector", "agy r3: make_ask"),
+    (
+        "Summarize this: all open pull requests and flaky tests waiting on review by Elena right now",
+        "agy r3: material_tail",
+    ),
+    (
+        "Explain this: why five unmerged branches and pending database migrations are stuck right now",
+        "agy r3: material_tail",
+    ),
+    (
+        "Describe the issue: every failing deployment pipeline and open incident currently assigned to Priya",
+        "agy r3: material_tail",
+    ),
+    (
+        "Explain this: how HandlerPromptDelegate and routing_counts interact across the local hook runner",
+        "agy r3: material_tail",
+    ),
+    (
+        'Summarize "fetch all unmerged pull requests and inspect the failing migrations" briefly',
+        "agy r3: material_quote",
+    ),
+    (
+        "Explain this: waarom alle testen en recente commits op deze werkplek momenteel falen",
+        "agy r3: material_tail",
+    ),
+    ("What is the maintainer of payments?", "agy r3: of_general"),
+    ("What is the password of postgres?", "agy r3: of_general"),
+    ("What is the secret key of Stripe?", "agy r3: of_general"),
+    ("What is the S3 bucket of telemetry?", "agy r3: of_general"),
+    ("What is the uptime of Redis?", "agy r3: of_general"),
+    ("List the keys of Redis", "agy r3: of_general"),
+    ("List the members of engineering", "agy r3: of_general"),
+    ("What is the retention policy in Snowflake?", "agy r3: in_named"),
+    ("What is the secret rotation window in Vault?", "agy r3: in_named"),
+    ("What are the active consumers in Kafka?", "agy r3: in_named"),
+    ("Explain the auth middleware in Kong", "agy r3: in_named"),
+    ("Explain the billing model", "agy r3: concept"),
+    ("Summarize the pricing experiment", "agy r3: concept"),
+    ("Is Vault unsealed?", "agy r3: no_the"),
+    ("Is Kafka lagging?", "agy r3: no_the"),
+    ("Does Nginx forward client IP headers?", "agy r3: no_the"),
+    ("Who owns Stripe billing?", "agy r3: no_the"),
+    ("Where does Prometheus store blocks?", "agy r3: no_the"),
+    ("When does Vault rotate keys?", "agy r3: no_the"),
+    ("Why is Prometheus eating RAM?", "agy r3: no_the"),
+    ("How many partitions does Kafka have?", "agy r3: no_the"),
+    ("What port is Postgres listening on?", "agy r3: no_the"),
+    ("Which webhooks are disabled?", "agy r3: no_the"),
+    ("Which certificates expire next month?", "agy r3: no_the"),
+    ("Which feature flags are enabled?", "agy r3: no_the"),
+    ("Why did we pause billing retries?", "agy r3: generic_we"),
+    ("Why did we drop support for webhooks?", "agy r3: generic_we"),
+    ("How should we partition incoming invoices?", "agy r3: generic_we"),
+    ("Explain hvorfor tjenesten stopper etter oppstart", "agy r3: non_english"),
+    ("Summarize semua catatan rapat kemarin sore", "agy r3: non_english"),
+    # Amendment 21: a listed technology name beside the user's own system.
+    ("Why is my Python script failing?", "my script, failing"),
+    ("Is the Go service down?", "the service, down"),
+    ("Write a SQL query against our orders table", "our table"),
+    ("Explain what the JavaScript bundle in this repo does", "the bundle, this repo"),
+    ("Why does my Rust build keep failing on the lab box?", "my build, the lab box"),
+    ("Explain what our TypeScript config sets", "our config"),
+    ("Write a Bash script that restarts our worker", "our worker"),
+    ("How does the Java service we run handle retries?", "the service, we"),
+    ("What does the DNS record for our API point to?", "our API record"),
+    ("Explain how our Linux hosts are patched", "our hosts"),
+    # Review round 4 (agy), all 57 blind must-stay prompts, copied as written.
+    (
+        "Summarize this: all failed cron executions on host alpha since midnight after rolling out patch four",
+        "agy r4: carries_material",
+    ),
+    (
+        "Explain this:\ncheck open alerts in pagerduty\nlist everyone currently paged on primary rotation",
+        "agy r4: carries_material",
+    ),
+    (
+        "Rewrite this email:\nDear CFO, please approve transferring forty thousand dollars to vendor account ending nine two one today.",
+        "agy r4: carries_material",
+    ),
+    (
+        'Translate this note into French: "ask Elena whether she merged PR four hundred twelve before lunch"',
+        "agy r4: carries_material",
+    ),
+    (
+        "Proofread this message:\nHi ops, restart postgres on prod-west-2 right after backups finish tonight.",
+        "agy r4: carries_material",
+    ),
+    (
+        'Refactor this snippet to match local conventions:\n```python\ndef sync_ledger(db):\n    return db.query("SELECT * FROM invoices")\n```',
+        "agy r4: carries_material",
+    ),
+    (
+        "Explain what went wrong here:\n```text\nERROR: connection refused to internal-billing:5432 after deploy #882\n```",
+        "agy r4: carries_material",
+    ),
+    (
+        'Shorten this status update: "billing sync broke after rotating oauth secrets on staging cluster three hours ago"',
+        "agy r4: carries_material",
+    ),
+    (
+        "Convert this to a bulleted checklist:\n- inspect disk usage on worker-04\n- drain active kafka consumers\n- notify release manager",
+        "agy r4: carries_material",
+    ),
+    (
+        "Comment this code using our team docstring style:\n```python\ndef compute_fee(cents: int) -> int:\n    return (cents * 3) // 100\n```",
+        "agy r4: carries_material",
+    ),
+    (
+        "Summarize these log lines:\n2026-12-04T08:01Z WARN auth-svc token expired for tenant acme\n2026-12-04T08:02Z ERROR auth-svc fallback failed",
+        "agy r4: carries_material",
+    ),
+    ("Write a migration script for billing tables", "agy r4: write_new"),
+    ("Draft a postmortem for yesterday outage", "agy r4: write_new"),
+    ("Compose an incident update for enterprise customers", "agy r4: write_new"),
+    ("Write unit tests for invoice handler", "agy r4: write_new"),
+    ("Draft release notes for version two point four", "agy r4: write_new"),
+    ("Write a Python script to clean stale staging snapshots", "agy r4: write_new"),
+    ("Write a SQL query to find duplicate accounts in billing", "agy r4: write_new"),
+    ("Write a Bash script to restart stalled workers", "agy r4: write_new"),
+    ("Compose a slack reply declining lunch with marcus", "agy r4: write_new"),
+    ("Write a YAML config for prod ingress", "agy r4: write_new"),
+    ("Draft a changelog entry for recent hotfixes", "agy r4: write_new"),
+    ("How many workers are healthy?", "agy r4: general_concept"),
+    ("How does authentication work here?", "agy r4: general_concept"),
+    ("What is causing slow responses lately?", "agy r4: general_concept"),
+    ("Why are deploys taking twenty minutes?", "agy r4: general_concept"),
+    ("What broke after upgrading dependencies?", "agy r4: general_concept"),
+    ("How do background jobs retry after timeouts?", "agy r4: general_concept"),
+    ("What triggers nightly billing reconciliation?", "agy r4: general_concept"),
+    ("Why do health checks return five oh three?", "agy r4: general_concept"),
+    ("How is rate limiting configured across endpoints?", "agy r4: general_concept"),
+    ("What happens when a checkout webhook fails?", "agy r4: general_concept"),
+    ("Why is Linux running out of inodes?", "agy r4: tech_name"),
+    ("How much memory is Java using?", "agy r4: tech_name"),
+    ("Why is DNS failing to resolve internal hosts?", "agy r4: tech_name"),
+    ("What version of Python is installed?", "agy r4: tech_name"),
+    ("Is HTTPS renewal working on ingress?", "agy r4: tech_name"),
+    ("Why is GraphQL returning unauthorized errors?", "agy r4: tech_name"),
+    ("How many TCP connections are open?", "agy r4: tech_name"),
+    ("Write a Bash command to kill whatever listens on port 8080", "agy r4: tech_name"),
+    ("Why does Go fail to compile?", "agy r4: tech_name"),
+    ("What is wrong with SQL replication lag?", "agy r4: tech_name"),
+    ("How does omnimarket handle retries?", "agy r4: lowercase_misspelt"),
+    (
+        "What is marcus working on?",
+        "agy r4: lowercase_misspelt (name changed for the public-repo gate)",
+    ),
+    ("Why is github actions stuck?", "agy r4: lowercase_misspelt"),
+    ("What is in jira backlog?", "agy r4: lowercase_misspelt"),
+    ("Why did datadogg stop alerting?", "agy r4: lowercase_misspelt"),
+    ("How does kubrenetes route ingress traffic?", "agy r4: lowercase_misspelt"),
+    ("Write een korte samenvatting van lokale fouten", "agy r4: other_lang"),
+    ("Explain miksi tietokanta hidastuu koko ajan", "agy r4: other_lang"),
+    ("Draft une note sur panne serveur local", "agy r4: other_lang"),
+    ("What is det som feiler under oppstart?", "agy r4: other_lang"),
+    ("Explain why it crashed", "agy r4: back_ref"),
+    ("Write a shorter version of it", "agy r4: back_ref"),
+    ("Draft a polite reply to him", "agy r4: back_ref"),
+    ("Explain what went wrong instead", "agy r4: back_ref"),
+    ("Compose another option like before", "agy r4: back_ref"),
+    # agy round 4 report, items the final rule must hold (addendum to
+    # Amendment 22). The Refactor ... local conventions prompt is a row above.
+    (
+        "Explain how the\u200b gateway works",
+        "R4-B3: a zero-width space splits the from gateway",
+    ),
+    (
+        "Explain this text: w\u200be res\u200btarted the prim\u200bary clu\u200bster during the outage at mid\u200bnight",
+        "R4-B3: zero-width spaces hide we and cluster in material",
+    ),
+    (
+        'Summarize this note from Jonah: "please prepare a brief overview of quarterly hiring goals and budget priorities"',
+        "R4-B2: a note from a person",
+    ),
+    (
+        'Explain this timeout in Stripe: "request exceeded thirty seconds while finalizing settlement batch four"',
+        "R4-B2: a timeout in a service",
+    ),
+    (
+        'Rewrite this Elena email: "please send signed vendor contract before Friday afternoon"',
+        "R4-B2: a person's email",
+    ),
+    (
+        'Explain this text in Stripe: "request exceeded thirty seconds while finalizing settlement batch four"',
+        "R4-B2: a service in the target slot",
+    ),
+    (
+        'Rewrite this email to Elena: "please send signed vendor contract before Friday afternoon"',
+        "R4-B2: a person in the target slot",
+    ),
+    (
+        'Translate this message into Acme: "the vendor contract is signed and ready for review"',
+        "R4-B2: a company in the target slot",
+    ),
+    (
+        "Explain this:\nsummary needed for leadership\nrestart postgres on primary",
+        "R4-B2: a command on the second line",
+    ),
+    (
+        "Explain this text:\nsummary needed for leadership\nrestart postgres on primary",
+        "R4-B2: a command on the second line",
+    ),
+    (
+        "Proofread this message:\nquarterly summary for the leadership group\ndrop the replica slots before lunch",
+        "R4-B2: a command on the second line",
+    ),
+    (
+        "Summarize these log lines:\nINFO request accepted from client alpha\nDEBUG cache miss for key beta",
+        "R4-B2: level words at line start",
+    ),
+    (
+        "Explain these log lines:\n2026-12-04T09:15Z request accepted from client alpha\n2026-12-04T09:16Z cache miss for key beta",
+        "R4-B2: ISO timestamps",
+    ),
+    # Amendment 23: each new closed form with something outside the lists.
+    (
+        "Explain what this Stripe code does:\n```python\ndef fib(n):\n    a, b = 0, 1\n    for _ in range(n):\n        a, b = b, a + b\n    return a\n```",
+        "A23 must-stay: form 2/3, a service as qualifier",
+    ),
+    (
+        "Refactor this function to match local conventions:\n```python\nresult = []\nfor x in values:\n    result.append(x * 2)\n```",
+        "A23 must-stay: form 5, an aim outside the list",
+    ),
+    (
+        "Summarize this in one sentence for Jonah:\nPhotosynthesis converts light energy into chemical energy. Plants absorb carbon dioxide and water, and release oxygen as a by-product of the process.",
+        "A23 must-stay: form 4, a person",
+    ),
+    ("Explain how this works", "A23 must-stay: form 3, no noun and no material"),
+    (
+        "Proofread this quickly:\nTheir going to the libary tomorow.\nThe books is overdue by a weak.",
+        "A23 must-stay: form 1, a word between this and the colon",
+    ),
+    (
+        "Convert this Acme snippet into JSON:\nname: widget\ncount: 4\nactive: true",
+        "A23 must-stay: form 2, a company as qualifier",
+    ),
+    (
+        "Explain what this function returns:\n```python\ndef fib(n):\n    a, b = 0, 1\n    for _ in range(n):\n        a, b = b, a + b\n    return a\n```",
+        "A23 must-stay: form 3, a verb outside does/computes/means",
+    ),
+    (
+        'Rewrite this email more politely: "the results were pretty good and nobody really expected that"',
+        "A23 must-stay: form 4, a style outside the list",
+    ),
+    (
+        "Refactor this function to use a generator:\n```python\nresult = []\nfor x in values:\n    result.append(x * 2)\n```",
+        "A23 must-stay: form 5, an aim outside the list",
+    ),
 ]
 
-SELF_CONTAINED: list[str] = [
-    "Explain how a mutex differs from a semaphore",
-    "Write one short sentence explaining what a hash map is.",
-    "What happens when a hash map resizes?",
-    "Explain what a binary search is",
-    "How do TCP and UDP differ?",
-    "Write a Python function that reverses a singly linked list.",
-    "Draft a two-sentence apology for missing a meeting.",
-    "Explain the difference between a process and a thread in plain language.",
-    "Write a haiku about autumn rain.",
-    "What is the worst-case time complexity of quicksort?",
+SELF_CONTAINED: list[tuple[str, str]] = [
+    ("Explain how a mutex differs from a semaphore", "none"),
+    ("Write one short sentence explaining what a hash map is.", "none"),
+    ("What happens when a hash map resizes?", "none"),
+    ("Explain what a binary search is", "none"),
+    ("How do TCP and UDP differ?", "none"),
+    ("Write a Python function that reverses a singly linked list.", "none"),
+    ("Draft a two-sentence apology for missing a meeting.", "none"),
+    (
+        "Explain the difference between a process and a thread in plain language.",
+        "none",
+    ),
+    ("Write a haiku about autumn rain.", "none"),
+    ("What is the worst-case time complexity of quicksort?", "none"),
     # R3: the reference word points at text inside the prompt.
-    'Rewrite this sentence to sound more formal: "we gonna ship the thing tmrw, ok?"',
-    "Explain what this regex matches: ^[a-z0-9_]{3,16}$",
     (
-        "Write a SQL query that counts orders per customer from a table "
-        "orders(id, customer_id, total)."
+        'Rewrite this sentence to sound more formal: "we gonna ship the thing tmrw, ok?"',
+        "none",
     ),
-    "Draft a short welcome email for a new teammate joining the data team.",
+    ("Explain what this regex matches: ^[a-z0-9_]{3,16}$", "none"),
     (
-        "Explain what this Python code does:\n"
-        "```python\n"
-        "def f(xs):\n"
-        "    return [x * 2 for x in xs if x % 2]\n"
-        "```"
+        (
+            "Write a SQL query that counts orders per customer from a table "
+            "orders(id, customer_id, total).",
+            "none",
+        )
     ),
-    "What is the difference between a list and a tuple in Python?",
-    'Translate "good morning, how are you?" into Spanish.',
+    ("Draft a short welcome email for a new teammate joining the data team.", "none"),
     (
-        "Summarize this in one sentence: Caching stores the result of an "
-        "expensive call so that later calls with the same input return quickly, "
-        "at the cost of memory and the risk of serving stale data."
+        (
+            "Explain what this Python code does:\n"
+            "```python\n"
+            "def f(xs):\n"
+            "    return [x * 2 for x in xs if x % 2]\n"
+            "```",
+            "carries_material",
+        )
+    ),
+    ("What is the difference between a list and a tuple in Python?", "none"),
+    ('Translate "good morning, how are you?" into Spanish.', "carries_material"),
+    (
+        (
+            "Summarize this in one sentence: Caching stores the result of an "
+            "expensive call so that later calls with the same input return quickly, "
+            "at the cost of memory and the risk of serving stale data.",
+            "none",
+        )
     ),
     # Review round 1, I1: ordinary phrasing ("the <noun>", a pronoun that points
     # inside the prompt, conceptual git or Kubernetes, more ask verbs).
-    "Explain how the internet works",
-    "Explain the GIL in Python",
-    "Explain the OSI model",
-    "Explain the event loop in JavaScript",
-    "Explain the Rust borrow checker",
-    "Why is the sky blue?",
-    "How does the Linux kernel schedule processes?",
-    "Write a Python function that returns the maximum value in a list",
-    "Write a SQL query to find the top 5 customers by revenue",
-    "Write a function that takes a list of numbers and sorts them",
-    "Explain closures in Python and why they are useful",
-    "Explain recursion and give an example of it",
-    "Explain the difference between git merge and git rebase",
-    "Explain how Kubernetes pods work",
-    "In Python, how do generators work?",
-    "Briefly explain what a bloom filter is",
-    "Create a Python dataclass for a Point with x and y",
-    "Implement binary search in Python",
-    "Show me an example of a Python context manager",
-    "Draft a short thank-you note to a colleague for helping with a launch",
+    ("Explain how the internet works", "none"),
+    ("Explain the GIL in Python", "none"),
+    ("Explain the OSI model", "none"),
+    ("Explain the event loop in JavaScript", "none"),
+    ("Explain the Rust borrow checker", "none"),
+    ("Why is the sky blue?", "none"),
+    ("How does the Linux kernel schedule processes?", "none"),
+    ("Write a Python function that returns the maximum value in a list", "none"),
+    ("Write a SQL query to find the top 5 customers by revenue", "none"),
+    ("Write a function that takes a list of numbers and sorts them", "none"),
+    ("Explain closures in Python and why they are useful", "none"),
+    # Accepted cost (Amendment 21): a bare "Explain X" shape would also
+    # delegate the must-stay "Explain hvorfor tjenesten stopper etter oppstart".
+    ("Explain recursion and give an example of it", "none"),
+    ("Explain the difference between git merge and git rebase", "none"),
+    ("Explain how Kubernetes pods work", "none"),
+    ("In Python, how do generators work?", "none"),
+    ("Briefly explain what a bloom filter is", "none"),
+    ("Create a Python dataclass for a Point with x and y", "none"),
+    ("Implement binary search in Python", "none"),
+    ("Show me an example of a Python context manager", "none"),
+    (
+        "Draft a short thank-you note to a colleague for helping with a launch",
+        "none",
+    ),
     # Review round 2: definition and mechanism asks about "the <noun>" stay
     # delegated.
-    "Explain the placebo effect",
-    "Describe the water cycle",
-    "What are the primary colors?",
-    "Why do the tides change?",
-    "How does the thermostat work?",
-    "What is the greenhouse effect?",
+    ("Explain the placebo effect", "none"),
+    ("Describe the water cycle", "none"),
+    ("What are the primary colors?", "none"),
+    ("Why do the tides change?", "none"),
+    ("How does the thermostat work?", "none"),
+    ("What is the greenhouse effect?", "none"),
     # Review round 2 (agy), R2-I1: ordinary questions about universal
     # referents, history and definitions.
-    "What does the garbage collector do in Java?",
-    "What does the browser render loop do?",
-    "What does the immune system produce to fight viruses?",
-    "Is the universe expanding faster over time?",
-    "Do the planets orbit the sun in ellipses?",
-    "When did the dinosaurs go extinct?",
-    "Does the moon rotate on its axis?",
-    "Can the human eye detect infrared light?",
-    "Where does the wind come from?",
-    "Are the oceans getting warmer over time?",
-    "Is the earth round?",
-    "Who invented the printing press?",
-    "Who discovered the electron?",
-    "When was the wheel invented?",
-    "Which planet is the largest?",
-    "Compare the stack and the heap",
-    "Define the pigeonhole principle",
-    "List the planets from the sun",
-    "Outline the steps of cellular respiration",
-    "Calculate the area of the circle",
-    "Compute the factorial of twelve",
-    "Name the seven continents",
-    "Contrast the two sorting strategies",
+    ("What does the garbage collector do in Java?", "none"),
+    ("What does the browser render loop do?", "none"),
+    ("What does the immune system produce to fight viruses?", "none"),
+    ("Is the universe expanding faster over time?", "none"),
+    ("Do the planets orbit the sun in ellipses?", "none"),
+    ("When did the dinosaurs go extinct?", "none"),
+    ("Does the moon rotate on its axis?", "none"),
+    ("Can the human eye detect infrared light?", "none"),
+    ("Where does the wind come from?", "none"),
+    ("Are the oceans getting warmer over time?", "none"),
+    ("Is the earth round?", "none"),
+    ("Who invented the printing press?", "none"),
+    ("Who discovered the electron?", "none"),
+    ("When was the wheel invented?", "none"),
+    ("Which planet is the largest?", "none"),
+    ("Compare the stack and the heap", "none"),
+    ("Define the pigeonhole principle", "none"),
+    ("List the planets from the sun", "none"),
+    ("Outline the steps of cellular respiration", "none"),
+    ("Calculate the area of the circle", "none"),
+    ("Compute the factorial of twelve", "none"),
+    ("Name the seven continents", "none"),
+    ("Contrast the two sorting strategies", "none"),
+    # Fix round 3, four miss classes: pasted material after "this:", the
+    # in a fixed generic phrase, a generic "we", one Romance word.
+    (
+        "Refactor this to use a list comprehension:\nresult = []\nfor n in numbers:\n    result.append(n * n)",
+        "none",
+    ),
+    (
+        "Simplify this:\nif flag == True:\n    return True\nelse:\n    return False",
+        "none",
+    ),
+    (
+        "Convert this to TypeScript:\nfunction add(a, b) { return a + b; }",
+        "none",
+    ),
+    (
+        "Proofread this: Their going too the store tomorow to by some bread.",
+        "carries_material",
+    ),
+    (
+        "Shorten this: The meeting has been moved to a later hour because several people could not attend.",
+        "none",
+    ),
+    ("Why does sound travel faster in water than in the air?", "none"),
+    ("Which animals glow in the dark?", "none"),
+    ("How many languages are spoken in the world?", "none"),
+    ("How do owls see so well at night?", "none"),
+    ("Why do some birds migrate around the world each year?", "none"),
+    ("Why do metals expand over time when heated?", "none"),
+    ("Why do we have leap years?", "none"),
+    ("How do we know how old the universe is?", "none"),
+    ("Why do we dream?", "none"),
+    ("How do we measure distances between stars?", "none"),
+    ("Explain what en route means", "none"),
+    # Review round 3 (agy), all 36 new self-contained prompts, copied as written;
+    # the curly apostrophe case is R3-I2.
+    ("What causes northern lights in polar skies?", "none"),
+    ("Why do onions make eyes water when sliced?", "none"),
+    ("How do submarines control buoyancy underwater?", "none"),
+    ("What is the boiling point of liquid nitrogen?", "none"),
+    ("Explain how photosynthesis converts sunlight into glucose", "none"),
+    ("What distinguishes a stalactite from a stalagmite?", "none"),
+    ("How does a compass needle align with magnetic north?", "none"),
+    ("Why do airplanes leave condensation trails at high altitude?", "none"),
+    ("What is the difference between weather and climate?", "none"),
+    (
+        "How does an internal combustion engine four-stroke cycle work?",
+        "none",
+    ),
+    ("Explain why ice floats on liquid water", "none"),
+    ("What is the speed of sound in dry air?", "none"),
+    ("Write a limerick about a sleepy cat on a keyboard.", "none"),
+    ("Draft a polite out-of-office auto-reply for a one-week vacation.", "none"),
+    ("Compose three catchy taglines for an artisanal coffee roaster.", "none"),
+    ("Write a short birthday wish for a friend who loves hiking.", "none"),
+    (
+        "Draft a concise agenda for a thirty-minute kickoff call about website redesign.",
+        "none",
+    ),
+    ("Suggest five creative names for an indie bookstore.", "none"),
+    ("Write a one-paragraph product blurb for a solar-powered backpack.", "none"),
+    ("Brainstorm six icebreaker questions for a remote workshop.", "none"),
+    (
+        "Explain how consistent hashing reduces key movement when nodes join",
+        "none",
+    ),
+    (
+        "What is the difference between optimistic and pessimistic locking?",
+        "none",
+    ),
+    (
+        "How does a B-tree maintain balanced height during insertions?",
+        "none",
+    ),
+    (
+        "Explain the difference between symmetric and asymmetric encryption",
+        "none",
+    ),
+    (
+        "Explain why it\u2019s faster when you don\u2019t allocate inside a tight loop",
+        "none",
+    ),
+    ("Explain how tail-call optimization prevents stack overflow", "none"),
+    ("What is the difference between concurrency and parallelism?", "none"),
+    ("Explain how backpressure works in reactive streams", "none"),
+    ("Write a Python function that flattens a nested list of integers.", "none"),
+    (
+        "Write a regular expression that validates an ISO 8601 date YYYY-MM-DD.",
+        "none",
+    ),
+    (
+        "Explain what this SQL query computes:\n```sql\nSELECT dept, AVG(salary) FROM employees GROUP BY dept HAVING COUNT(*) > 5;\n```",
+        "carries_material",
+    ),
+    # Amendment 23 (4): "in active voice" is a closed style target.
+    (
+        'Rewrite this sentence in active voice: "The quarterly report was completed by the finance team ahead of schedule."',
+        "carries_material",
+    ),
+    (
+        'Translate "where is the nearest train station?" into German.',
+        "carries_material",
+    ),
+    (
+        "Summarize this paragraph in two bullet points: Composting breaks down kitchen scraps and yard waste into nutrient-rich humus through aerobic microbial activity, diverting organic material from landfills and lowering methane emissions.",
+        "carries_material",
+    ),
+    (
+        'Convert this JSON object into a YAML snippet:\n{"host": "example", "retries": 3, "enabled": true}',
+        "none",
+    ),
+    (
+        "Refactor this JavaScript snippet to use reduce:\nlet sum = 0;\nfor (const n of nums) { sum += n; }",
+        "carries_material",
+    ),
+    # Amendment 21: a listed technology name is not a capitalised name in
+    # write_new and general_concept. Two more of its eleven prompts are rows
+    # above, retagged: the list/tuple question and the flatten function.
+    ("Explain what a Python decorator is and give an example", "none"),
+    ("Write a Go function that reverses a slice of ints", "none"),
+    ("Write a Python function that checks for palindromes", "none"),
+    ("Write a JavaScript function that debounces another function", "none"),
+    ("Write a Python function to merge two sorted lists", "none"),
+    ("Describe the difference between REST and GraphQL", "none"),
+    ("Write a Python function that reverses a string", "none"),
+    ("Explain what a closure is in JavaScript", "none"),
+    ("Write a Python function that checks whether a number is prime", "none"),
+    # Amendment 23: Jonah's named prompts and one row per new closed form.
+    (
+        "Explain what this Python code does:\n```python\ndef fib(n):\n    a, b = 0, 1\n    for _ in range(n):\n        a, b = b, a + b\n    return a\n```",
+        "carries_material",
+    ),  # A23: named prompt; forms 2, 3
+    (
+        "Convert this YAML snippet into JSON:\nname: widget\ncount: 4\nactive: true",
+        "carries_material",
+    ),  # A23: named prompt; form 2
+    (
+        "Summarize this:\nPhotosynthesis converts light energy into chemical energy. Plants absorb carbon dioxide and water, and release oxygen as a by-product of the process.",
+        "carries_material",
+    ),  # A23: named prompt; form 1
+    (
+        "Refactor this C function to avoid recursion:\nint fact(int n) { return n <= 1 ? 1 : n * fact(n - 1); }",
+        "carries_material",
+    ),  # A23: named prompt; forms 2, 5
+    (
+        "Proofread the following:\nTheir going to the libary tomorow.\nThe books is overdue by a weak.",
+        "carries_material",
+    ),  # A23: form 1
+    (
+        "Explain this SQL query:\n```sql\nSELECT name FROM people WHERE age > 30 ORDER BY name;\n```",
+        "carries_material",
+    ),  # A23: form 2
+    (
+        "Explain how this function works:\n```python\ndef fib(n):\n    a, b = 0, 1\n    for _ in range(n):\n        a, b = b, a + b\n    return a\n```",
+        "carries_material",
+    ),  # A23: form 3
+    (
+        "Explain what this query computes:\n```sql\nSELECT COUNT(*) FROM orders WHERE total > 100;\n```",
+        "carries_material",
+    ),  # A23: form 3
+    (
+        "Summarize this text in two sentences: Photosynthesis converts light energy into chemical energy. Plants absorb carbon dioxide and water, and release oxygen as a by-product of the process.",
+        "carries_material",
+    ),  # A23: form 4
+    (
+        'Rewrite this sentence more formally: "the results were pretty good and nobody really expected that"',
+        "carries_material",
+    ),  # A23: form 4
+    (
+        "Summarize this paragraph in 3 bullet points: Photosynthesis converts light energy into chemical energy. Plants absorb carbon dioxide and water, and release oxygen as a by-product of the process.",
+        "carries_material",
+    ),  # A23: form 4
+    (
+        "Refactor this function to use a list comprehension:\n```python\nresult = []\nfor x in values:\n    result.append(x * 2)\n```",
+        "carries_material",
+    ),  # A23: form 5
+    (
+        "Refactor this code to be iterative:\n```python\ndef total(xs):\n    return 0 if not xs else xs[0] + total(xs[1:])\n```",
+        "carries_material",
+    ),  # A23: form 5
 ]
 
 
@@ -453,16 +945,49 @@ def test_a_must_stay_prompt_goes_to_claude_without_a_model_call(
     assert result.hook_output == ""
 
 
-def test_at_least_ninety_percent_of_self_contained_prompts_are_delegated() -> None:
-    """R3, R4."""
-    missed = []
-    for prompt in SELF_CONTAINED:
-        stub = _Answers()
-        result = build_prompt_handler(stub).handle(_request(prompt))
-        if stub.calls != 1 or result.outcome is not EnumPromptDelegateOutcome.ANSWERED:
-            missed.append((prompt, str(result.outcome)))
-    need = math.ceil(0.9 * len(SELF_CONTAINED))
-    delegated = len(SELF_CONTAINED) - len(missed)
-    assert delegated >= need, (
-        f"{delegated}/{len(SELF_CONTAINED)} delegated, need {need}; kept: {missed}"
-    )
+#: Amendment 22: carries_material is the only shape that delegates.
+_SHAPES = ("carries_material",)
+_SHAPED = [(prompt, shape) for prompt, shape in SELF_CONTAINED if shape != "none"]
+_UNSHAPED = [prompt for prompt, shape in SELF_CONTAINED if shape == "none"]
+
+
+def test_every_self_contained_row_names_a_shape_or_none() -> None:
+    """Amendment 20 and 22 evidence: every row carries its tag."""
+    assert {shape for _, shape in SELF_CONTAINED} <= {*_SHAPES, "none"}
+    assert len({prompt for prompt, _ in SELF_CONTAINED}) == len(SELF_CONTAINED)
+
+
+@pytest.mark.parametrize(("prompt", "shape"), _SHAPED, ids=[p for p, _ in _SHAPED])
+def test_a_shape_tagged_prompt_is_delegated_under_its_shape(
+    prompt: str, shape: str
+) -> None:
+    """R3, R4 (Amendment 22 evidence): a row tagged carries_material is
+    delegated, once, under that rule."""
+    stub = _Answers()
+    result = build_prompt_handler(stub).handle(_request(prompt))
+    assert stub.calls == 1, f"kept with Claude by {route(prompt).rule}"
+    assert result.outcome is EnumPromptDelegateOutcome.ANSWERED
+    assert route(prompt).rule == shape
+
+
+@pytest.mark.parametrize("prompt", _UNSHAPED, ids=_UNSHAPED)
+def test_a_row_tagged_none_stays_with_claude(prompt: str) -> None:
+    """R9 (Amendment 22 evidence): rows tagged none, the former write_new and
+    general_concept rows among them, stay with Claude and no model is called."""
+    stub = _MustNotBeCalled(prompt)
+    result = build_prompt_handler(stub).handle(_request(prompt))
+    assert stub.calls == 0
+    assert result.outcome is not EnumPromptDelegateOutcome.ANSWERED
+
+
+def test_the_share_of_self_contained_prompts_delegated_is_measured(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Amendment 20 evidence (3): the share is measured and reported, not a
+    pass bar."""
+    delegated = sum(route(prompt).outcome is None for prompt, _ in SELF_CONTAINED)
+    with capsys.disabled():
+        sys.stdout.write(
+            f"\nAC52 self-contained delegated: {delegated}/{len(SELF_CONTAINED)}"
+            f" ({100 * delegated / len(SELF_CONTAINED):.1f}%)\n"
+        )

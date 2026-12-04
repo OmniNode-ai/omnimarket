@@ -29,6 +29,7 @@ import hashlib
 import json
 import sqlite3
 import sys
+from collections import Counter
 from contextlib import closing
 from pathlib import Path
 
@@ -128,17 +129,17 @@ def _rows(store: Path) -> list[sqlite3.Row]:
 _FOUR = [
     # (prompt, route, reason_code, rule, outcome)
     (
-        "Explain how a mutex differs from a semaphore",
+        "Explain this text: a mutex has a single owner, while a semaphore only counts available permits.",
         "delegated",
         "self_contained",
-        "self_contained_ask",
+        "carries_material",
         "answered",
     ),
     (
-        "What is the difference between a list and a tuple in Python?",
+        'Translate "a tuple is an ordered sequence that cannot change" into French',
         "delegated",
         "self_contained",
-        "self_contained_question",
+        "carries_material",
         "declined",
     ),
     (
@@ -202,7 +203,7 @@ def test_four_prompts_write_four_private_rows(routing_store: Path) -> None:
     # R2-N2: the decline is the one misroute candidate, and each row counts
     # under the rule that decided it.
     assert counts["misroute_candidates"] == 1
-    assert counts["by_rule"] == {rule: 1 for _, _, _, rule, _ in _FOUR}
+    assert counts["by_rule"] == dict(Counter(rule for _, _, _, rule, _ in _FOUR))
 
 
 @pytest.mark.parametrize(
@@ -218,7 +219,10 @@ def test_a_prose_refusal_is_returned_to_claude_not_declined(
     """R2-N2, spec AC53: a run the AC46 / AC46b checks return comes back as
     returned_to_claude. Only the model's decline token logs declined."""
     cli = _Cli(reply)
-    result = _result(cli, "Explain how a mutex differs from a semaphore")
+    result = _result(
+        cli,
+        "Explain this text: a mutex has a single owner, while a semaphore only counts available permits.",
+    )
     assert result.outcome is EnumPromptDelegateOutcome.DECLINED
     (row,) = _rows(routing_store)
     assert (row["route"], row["outcome"], row["model"], row["run_id"]) == (
@@ -253,7 +257,10 @@ def test_a_delegation_that_never_answers_is_a_misroute_candidate(
     routing_store: Path,
 ) -> None:
     """L4: no answer sends the prompt back to Claude."""
-    outcome = _send(_Cli(None), "Explain how a mutex differs from a semaphore")
+    outcome = _send(
+        _Cli(None),
+        "Explain this text: a mutex has a single owner, while a semaphore only counts available permits.",
+    )
     assert outcome is EnumPromptDelegateOutcome.NOT_ANSWERED
     (row,) = _rows(routing_store)
     assert (row["route"], row["outcome"]) == ("delegated", "returned_to_claude")
@@ -266,7 +273,10 @@ def test_a_store_that_cannot_be_written_never_breaks_the_prompt(
     """L5: the store path is a directory, so every write fails, and says so."""
     routing_store.mkdir()
     cli = _Cli("A mutex has an owner; a semaphore counts.")
-    answered = _result(cli, "Explain how a mutex differs from a semaphore")
+    answered = _result(
+        cli,
+        "Explain this text: a mutex has a single owner, while a semaphore only counts available permits.",
+    )
     assert answered.outcome is EnumPromptDelegateOutcome.ANSWERED
     assert "A mutex has an owner; a semaphore counts." in _context(answered)
     assert _send(cli, "continue") is EnumPromptDelegateOutcome.CONTROL
@@ -292,7 +302,10 @@ def test_any_error_from_the_routing_write_never_breaks_the_prompt(
 
     monkeypatch.setattr(handler_prompt_delegate, "record_routing_decision", _raise)
     cli = _Cli("A mutex has an owner; a semaphore counts.")
-    answered = _result(cli, "Explain how a mutex differs from a semaphore")
+    answered = _result(
+        cli,
+        "Explain this text: a mutex has a single owner, while a semaphore only counts available permits.",
+    )
     assert answered.outcome is EnumPromptDelegateOutcome.ANSWERED
     assert "A mutex has an owner; a semaphore counts." in _context(answered)
     captured = capsys.readouterr()
@@ -307,7 +320,10 @@ def test_a_lone_surrogate_in_the_prompt_never_breaks_it(
     Claude, its row is still written (hashed with surrogatepass), and
     nothing is printed."""
     cli = _Cli()
-    result = _result(cli, "Explain how a mutex differs from a semaphore \ud800")
+    result = _result(
+        cli,
+        "Explain this text: a mutex has a single owner, while a semaphore only counts available permits. \ud800",
+    )
     assert result.outcome is EnumPromptDelegateOutcome.NOT_SELF_CONTAINED
     assert cli.calls == 0
     (row,) = _rows(routing_store)
@@ -344,7 +360,7 @@ def test_a_lone_surrogate_in_the_session_id_never_breaks_the_prompt(
     with surrogatepass, so an answered prompt keeps its history and row."""
     cli = _Cli("A mutex has an owner; a semaphore counts.")
     request = ModelPromptDelegateRequest(
-        prompt="Explain how a mutex differs from a semaphore",
+        prompt="Explain this text: a mutex has a single owner, while a semaphore only counts available permits.",
         session_id="session-\udc80",
     )
     result = build_prompt_handler(cli).handle(request)
@@ -377,7 +393,10 @@ def test_a_broken_stderr_never_breaks_the_prompt(
     monkeypatch.setattr(handler_prompt_delegate, "record_routing_decision", refuse)
     monkeypatch.setattr(sys, "stderr", _BrokenStderr())
     cli = _Cli("A mutex has an owner; a semaphore counts.")
-    result = _result(cli, "Explain how a mutex differs from a semaphore")
+    result = _result(
+        cli,
+        "Explain this text: a mutex has a single owner, while a semaphore only counts available permits.",
+    )
     assert result.outcome is EnumPromptDelegateOutcome.ANSWERED
     assert "A mutex has an owner; a semaphore counts." in _context(result)
 
@@ -385,7 +404,7 @@ def test_a_broken_stderr_never_breaks_the_prompt(
 @pytest.mark.parametrize(
     "prompt",
     [
-        "Explain how a mutex differs from a semaphore",
+        "Explain this text: a mutex has a single owner, while a semaphore only counts available permits.",
         "what does src/omnimarket/cli.py do?",
     ],
     ids=["self_contained", "must_stay"],
@@ -409,7 +428,7 @@ def test_a_paused_prompt_is_logged_paused_without_classifying_it(
 @pytest.mark.parametrize(
     "prompt",
     [
-        "Explain how a mutex differs from a semaphore",
+        "Explain this text: a mutex has a single owner, while a semaphore only counts available permits.",
         "what does src/omnimarket/cli.py do?",
     ],
     ids=["self_contained", "must_stay"],
@@ -460,7 +479,10 @@ def test_a_vetoed_delegation_keeps_its_model_and_run_id(
             stdout=json.dumps(_VETOED),
         )
     )
-    result = _result(cli, "Explain how a mutex differs from a semaphore")
+    result = _result(
+        cli,
+        "Explain this text: a mutex has a single owner, while a semaphore only counts available permits.",
+    )
     assert result.outcome is EnumPromptDelegateOutcome.NOT_ANSWERED
     (row,) = _rows(routing_store)
     assert (row["route"], row["outcome"], row["model"], row["run_id"]) == (
@@ -540,7 +562,10 @@ def test_a_returned_run_names_the_last_model_that_answered(
             state=EnumDelegateCliState.EXITED, exit_code=1, stdout=stdout
         )
     )
-    result = _result(cli, "Explain how a mutex differs from a semaphore")
+    result = _result(
+        cli,
+        "Explain this text: a mutex has a single owner, while a semaphore only counts available permits.",
+    )
     assert result.outcome is EnumPromptDelegateOutcome.NOT_ANSWERED
     (row,) = _rows(routing_store)
     assert (row["outcome"], row["model"], row["run_id"]) == (

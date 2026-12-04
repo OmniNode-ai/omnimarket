@@ -60,7 +60,10 @@ def test_the_hook_sends_no_criteria_and_no_token_cap() -> None:
     """The run the contract describes: AC50's limit, no criteria, no cap."""
     cli = _Capture()
     build_prompt_handler(cli).handle(
-        ModelPromptDelegateRequest(prompt="Explain how recursion works", session_id="s")
+        ModelPromptDelegateRequest(
+            prompt="Explain this code:\n```python\ndef fact(n):\n    return 1 if n < 2 else n * fact(n - 1)\n```",
+            session_id="s",
+        )
     )
     assert cli.args[:1] == ["delegate"]
     assert cli.timeout == PROMPT_TIMEOUT_S == 240.0
