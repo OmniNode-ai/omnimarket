@@ -74,7 +74,7 @@ CHAIN = (
     ModelDelegationCheckResponder(tier="local", base_url=ENDPOINT_A),
     ModelDelegationCheckResponder(tier="local", base_url=ENDPOINT_B),
     ModelDelegationCheckResponder(tier="openrouter"),
-    ModelDelegationCheckResponder(tier="claude_api"),
+    ModelDelegationCheckResponder(tier="claude"),
 )
 TASK_AND_SURFACE_CHECKS: tuple[CheckId, ...] = ("C13", "C14", "C17")
 
