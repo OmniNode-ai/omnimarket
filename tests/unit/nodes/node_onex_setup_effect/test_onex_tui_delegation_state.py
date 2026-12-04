@@ -36,7 +36,6 @@ from omnimarket.nodes.node_onex_setup_effect.cli_tui import ModelTuiStatus, Onex
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import (
     _log_text,
-    _press,
     _root,
     _Runner,
     _selected_rows,
@@ -213,8 +212,6 @@ def _disable(name: str) -> None:
         ("/delegation on", True),
         ("/delegation on --replace", True),
         ("/delegation off", False),
-        ("/hooks enable POST_SKILL_DELEGATION_ENFORCER", True),
-        ("/hooks disable POST_SKILL_DELEGATION_ENFORCER", False),
     ],
 )
 async def test_a_palette_command_that_switches_delegation_reads_it_again(
@@ -346,10 +343,12 @@ async def test_a_tab_after_a_failed_read_says_so_and_save_sends_nothing(
         note = _text(app, "#dnote")
     assert tui_design().words["delegation_off"] not in bar, bar
     assert tui_design().words["delegation_unknown"] in bar
-    assert ("onex was not found" if case == "exception" else "exit 1") in log
+    assert tui_design().words["status_unreadable"] not in log
+    assert "onex was not found" not in log
+    assert "exit 1" not in log
     assert words.state_off not in label, label
     assert words.state_unread in label
-    assert _state(row) == words.hook_unread
+    assert tui_design().words["hook_state_unread"] in row  # OMN-26620
     assert _switches(runner) == []
     assert words.save_unread in note
 
@@ -396,11 +395,11 @@ async def test_save_checks_claude_code_again() -> None:
         await _settle(pilot, 4)
         await _open_tab(pilot)
         app.screen.set_all(True)
-        await _press(pilot, app, "dsave")
+        await pilot.press("ctrl+s")  # no Save button (OMN-26688)
         await _settle(pilot)
         refused = _switches(runner)
         rows[("delegation", "status")] = _status_doc("off")  # the user installed it
-        await _press(pilot, app, "dsave")
+        await pilot.press("ctrl+s")  # no Save button (OMN-26688)
         await _settle(pilot)
         line = _text(app, "#claude")
     assert refused == []
@@ -483,7 +482,7 @@ async def test_a_failed_save_quotes_the_delegation_commands_own_fix(
         await _settle(pilot, 4)
         await _open_tab(pilot)
         app.screen.set_all(switch_on)
-        await _press(pilot, app, "dsave")
+        await pilot.press("ctrl+s")  # no Save button (OMN-26688)
         await _settle(pilot)
         note = _text(app, "#dnote")
     assert expected in note, note

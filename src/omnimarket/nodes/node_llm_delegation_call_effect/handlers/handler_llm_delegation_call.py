@@ -53,8 +53,8 @@ from omnimarket.events.provider_quota import (
 from omnimarket.handlers import openai_compatible_endpoint as endpoints
 from omnimarket.handlers.model_catalog import (
     SHIPPED_PRICE_SOURCE,
-    catalog_config,
     models_dev_price_with_read_time,
+    models_dev_provider_id,
     runtime_catalog_entry,
 )
 from omnimarket.handlers.routing.byok_model_discovery import (
@@ -71,6 +71,7 @@ from omnimarket.handlers.routing.byok_provider_backends import (
     resolve_byok_backend_by_endpoint,
     token_limit_field_for_endpoint,
 )
+from omnimarket.handlers.routing.provider_client_headers import client_headers
 from omnimarket.handlers.routing.routing_tiers_path import (
     load_delegation_routing_overlay,
 )
@@ -879,7 +880,6 @@ class HandlerLlmDelegationCall:
                     model_not_chosen_message(byok.provider),
                 )
             return self._execute_call_once(request, endpoint_url, event_publisher)
-        configured = request.model_id
         if request.model_id == BYOK_MODEL_UNRESOLVED:
             resolved = self._resolve_byok_model(request, byok, exclude=())
             if isinstance(resolved, ModelLlmDelegationCallResult):
@@ -902,14 +902,9 @@ class HandlerLlmDelegationCall:
             result, request = self._retry_on_another_model(
                 request, byok, endpoint_url, event_publisher, first=result
             )
-        if (
-            result.success
-            and request.model_id != configured
-            and result.served_model_id is None
-        ):
-            # The model came off the provider's own list for this key and just
-            # answered, so it is the attribution, not the route's stale value.
-            result = result.model_copy(update={"served_model_id": request.model_id})
+        # OMN-18079: a model picked off the provider's own list that "just
+        # answered" is still only the REQUESTED model; it is not served-model
+        # evidence, so ``served_model_id`` stays whatever the call itself read.
         return result
 
     key_failover: provider_key_failover.ProviderKeyFailover | None = None
@@ -1209,7 +1204,7 @@ class HandlerLlmDelegationCall:
             # transport failure), never a silent unauthenticated call.
             outbound_headers, secret_source = self._resolve_outbound_headers(request)
             provider = byok_backend_provider(request.provider)
-            if provider is not None and provider in catalog_config()["provider_ids"]:
+            if provider is not None and models_dev_provider_id(provider) is not None:
                 # What the explorer last read and the price list kept or shipped
                 # on this machine: never a live listing per call, and no read of
                 # models.dev from inside a session.
@@ -1597,6 +1592,18 @@ class HandlerLlmDelegationCall:
             content, request.inline_reasoning_terminator
         )
         output_hash = _sha256(content)
+        # OMN-18079: the provider's own reported ``model`` is serving evidence
+        # (an aggregator that fell back to another model says so there); it wins
+        # over the /v1/models confirmation of the requested id.
+        reported_model = response_json.get("model")
+        if isinstance(reported_model, str) and reported_model.strip():
+            served_model_id = reported_model.strip()
+        generation_id = response_json.get("id")
+        provider_generation_id = (
+            generation_id.strip()
+            if isinstance(generation_id, str) and generation_id.strip()
+            else None
+        )
         tokens_in, tokens_out = _extract_usage(response_json)
         cache_read, cache_write_5m, cache_write_1h = cache_usage_figures(
             response_json.get("usage") or {}
@@ -1656,6 +1663,7 @@ class HandlerLlmDelegationCall:
             quality_gate_passed=True,
             endpoint_healthy=True,
             served_model_id=served_model_id,
+            provider_generation_id=provider_generation_id,
             finish_reason=finish_reason,
             http_status=200,
         )
@@ -1785,8 +1793,11 @@ class HandlerLlmDelegationCall:
         # /v1/models evidence for this backend), attribution falls back to the
         # configured name exactly as OMN-8022 left it. Either way this is
         # never the raw response-echoed string.
-        attributed_model_id = result.served_model_id or request.model_id
+        # OMN-18079: never the requested model when nothing served-side names one.
+        attributed_model_id = result.served_model_id or "unknown"
         return ModelLlmDelegationCompletedEvent(
+            requested_model_id=request.model_id,
+            provider_generation_id=result.provider_generation_id,
             correlation_id=request.correlation_id,
             causation_id=request.causation_id,
             request_id=request.request_id,
@@ -1953,7 +1964,12 @@ class HandlerLlmDelegationCall:
             return anthropic_messages.native_headers(
                 request, None if api_key is None else api_key.get_secret_value()
             ), source
-        headers = {**request.extra_headers, **request.provider_headers}
+        headers = {
+            **request.extra_headers,
+            **request.provider_headers,
+            # OMN-26688: what the provider's docs ask every client to send.
+            **client_headers(request.endpoint_ref, request.correlation_id),
+        }
         if api_key is not None:
             headers["Authorization"] = f"Bearer {api_key.get_secret_value()}"
         return headers, source

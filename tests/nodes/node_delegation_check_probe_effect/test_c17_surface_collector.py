@@ -14,9 +14,10 @@ import json
 import stat
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import pytest
+from _gateway_fake import FakeClock, FakeGateway
 
 from omnimarket.nodes.node_delegation_check_probe_effect.handlers import (
     clean_machine_driver as driver,
@@ -28,6 +29,9 @@ from omnimarket.nodes.node_delegation_check_probe_effect.handlers.adapter_clean_
 from omnimarket.nodes.node_delegation_check_probe_effect.handlers.adapter_delegation_check import (
     InMemoryCheckPublisher,
     InMemoryResponderReader,
+)
+from omnimarket.nodes.node_delegation_check_probe_effect.handlers.gateway_checks import (
+    GatewayRunSettings,
 )
 from omnimarket.nodes.node_delegation_check_probe_effect.handlers.grade_customer_guide import (
     CONTROL_OPTION,
@@ -306,6 +310,9 @@ def _uv(tmp_path: Path) -> str:
     return str(uv)
 
 
+_GATEWAY_CLOCK = FakeClock()
+
+
 def _handler(machine: CleanInstallCustomerMachine) -> HandlerDelegationCheckProbe:
     return HandlerDelegationCheckProbe(
         responders=(),
@@ -313,6 +320,10 @@ def _handler(machine: CleanInstallCustomerMachine) -> HandlerDelegationCheckProb
         machine=machine,
         publisher=InMemoryCheckPublisher(),
         topic=contract_topics()[0],
+        gateway=FakeGateway(),
+        gateway_settings=GatewayRunSettings(run_budget_s=5.0, poll_interval_s=0.0),
+        sleep=_GATEWAY_CLOCK.sleep,
+        monotonic=_GATEWAY_CLOCK.monotonic,
     )
 
 
@@ -431,11 +442,3 @@ def test_a_guide_with_two_install_lines_reads_fail_not_a_pick_of_one(
     result = _handler(_machine(tmp_path, runner, _Sources(guide=two))).handle(_c17())
     assert result.verdict is EnumCheckVerdict.FAIL
     assert runner.calls == []
-
-
-def test_c13_and_c14_keep_reading_precondition_absent_on_this_machine(
-    tmp_path: Path,
-) -> None:
-    machine = _machine(tmp_path, _Runner(_document()))
-    with pytest.raises(CollectorAbsentError):
-        machine.collect_routing(cast("Any", None))

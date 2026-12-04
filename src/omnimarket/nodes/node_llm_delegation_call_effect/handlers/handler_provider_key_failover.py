@@ -91,13 +91,13 @@ class DeclaredBackendKeyPool:
         return load_bifrost_backends()
 
     def refs_for(self, *, provider: str, endpoint_url: str) -> tuple[str, ...]:
+        # The endpoint URL alone names the pool: a provider name is never compared
+        # with a literal here, because that would choose a route in code.
+        del provider
         wanted = endpoint_url.strip()
         refs: list[str] = []
         for backend in self._load():
             if str(backend.get("endpoint_url") or "").strip() != wanted:
-                continue
-            declared = backend.get("provider")
-            if declared and provider not in ("", "unknown") and declared != provider:
                 continue
             ref = _declared_ref(backend)
             if ref and not is_tenant_credential_ref(ref) and ref not in refs:
