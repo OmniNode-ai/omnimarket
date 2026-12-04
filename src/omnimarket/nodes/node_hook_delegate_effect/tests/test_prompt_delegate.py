@@ -551,8 +551,10 @@ def test_some_prompts_go_to_claude_without_delegating(
     [
         "Explain what a binary search is",
         "Why is a beta-critical label useful?",
-        "What happens if I removed a Git label?",
-        "Explain why I changed the name of a variable",
+        # Review round 1 (B3.2) keeps "I" about the user with Claude, so these
+        # ask the same things without it.
+        "What happens when a Git label is removed?",
+        "Explain why renaming a variable can break code",
         "How can you update a Python dictionary?",
     ],
 )
