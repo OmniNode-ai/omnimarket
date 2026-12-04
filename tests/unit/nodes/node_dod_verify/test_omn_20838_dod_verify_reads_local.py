@@ -340,7 +340,7 @@ def test_shallow_clone_does_not_answer_parents_or_ticket_search(
     monkeypatch.setenv("ONEX_PR_WATCHER_STATE", str(tmp_path / "absent.json"))
     assert (
         source.merged_pr_candidates(
-            _REPO, _TICKET, hd_mod._ticket_token_pattern(_TICKET)
+            _REPO, _TICKET, hd_mod.ticket_token_pattern(_TICKET)
         )
         == []
     )
