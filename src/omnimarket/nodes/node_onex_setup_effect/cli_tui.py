@@ -88,6 +88,7 @@ from omnimarket.models.model_local_server_details import ModelLocalServerDetails
 from omnimarket.nodes.node_onex_setup_effect.cli_config_page import (
     GivenModel,
     provider_state,
+    where_words,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_config_page import (
     details as config_details,
@@ -2211,8 +2212,13 @@ class ProvidersScreen(_TabbedScreen[None]):
                 [e.status for e in entries], _hosted(key)
             )
             status = Text(f"{glyph} ", style=_style(role))
+            said = (
+                where_words([e.server_url for e in entries], word, _say)
+                if word == "config_this_computer"
+                else _say(word)
+            )
             status.append(
-                _say(word),
+                said,
                 style=_style(role if role != "success" else "foreground"),
             )
             count = (
@@ -2335,6 +2341,7 @@ class ProvidersScreen(_TabbedScreen[None]):
                 added=added,
                 last_check=self._last_check(provider),
                 address=self._stored_url(provider) if added else None,
+                servers=[e.server_url for e in self._entries_of(provider)],
                 say=_say,
                 style=_style,
                 compact=self.has_class("-stacked"),
@@ -4146,7 +4153,7 @@ class ModelPickScreen(_TabbedScreen[None]):
         test = tests.get(f"{entry.provider}\t{entry.model_id}")
         price_in, price_out = entry.input_usd_per_million, entry.output_usd_per_million
         if entry.deployment == "local":
-            price = _say("model_price_local_long")
+            price = where_words([entry.server_url], "model_price_local_long", _say)
         elif price_in is None or price_out is None:
             price = price_pair(entry)
         else:

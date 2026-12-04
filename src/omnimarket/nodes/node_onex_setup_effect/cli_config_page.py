@@ -4,9 +4,11 @@
 
 from __future__ import annotations
 
+import ipaddress
 import textwrap
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from urllib.parse import urlparse
 
 from rich.text import Text
 
@@ -23,6 +25,38 @@ class GivenModel:
     name: str
     status: str
     reason: str | None = None
+
+
+def places_served(urls: Sequence[str | None]) -> tuple[str, ...]:
+    """The computers the model servers at ``urls`` run on, first seen first.
+
+    "" is this computer, which only no address or a loopback one names; any
+    other is the address's host.
+    """
+    seen: dict[str, None] = {}
+    for url in urls:
+        host = urlparse(url if "//" in url else f"//{url}").hostname if url else None
+        if host == "localhost":
+            host = None
+        elif host:
+            try:
+                if ipaddress.ip_address(host).is_loopback:
+                    host = None
+            except ValueError:
+                pass  # a name, not an address: another computer's
+        seen[host or ""] = None
+    return tuple(seen)
+
+
+def where_words(urls: Sequence[str | None], key: str, say: Say) -> str:
+    """``key``'s sentence for this computer, ``key_host`` for one other and
+    ``key_hosts`` for more than one place."""
+    places = places_served(urls)
+    if len(places) > 1:
+        return say(f"{key}_hosts", count=len(places))
+    if places and places[0]:
+        return say(f"{key}_host", host=places[0])
+    return say(key)
 
 
 def provider_state(statuses: Sequence[str], hosted: bool) -> tuple[str, str, str]:
@@ -60,6 +94,7 @@ def details(
     added: bool,
     last_check: str | None,
     address: str | None,
+    servers: Sequence[str | None] = (),
     say: Say,
     style: Style,
     compact: bool = False,
@@ -89,7 +124,11 @@ def details(
         if word == "config_not_working":
             line((glyph + " ", role), (say(word), role))
         else:
-            said = say("config_saved_line" if hosted else "config_local_line")
+            said = (
+                say("config_saved_line")
+                if hosted
+                else where_words(servers, "config_local_line", say)
+            )
             line((glyph + " ", role), (said, "foreground"))
         for model in models:
             if model.status != "failed":
