@@ -51,5 +51,5 @@ dod_evidence:
   - AC3
   checks:
   - check_type: command
-    check_value: onex run-node node_pr_handoff_install_proof_compute --timeout 30 --input '{"repo":"OmniNode-ai/overlays","head":"0ac3c4ba0d2c9fdf78197280d760c11737ed4585","files":["overlays/node_pr_handoff_install_proof_compute/overlay.yaml"],"exempt_kind":"","sources":[],"ancestry":[]}'
+    check_value: onex run-node node_pr_handoff_install_proof_compute --timeout 30 --input '{"repo":"OmniNode-ai/omnimarket","head":"0ac3c4ba0d2c9fdf78197280d760c11737ed4585","files":["src/omnimarket/nodes/node_pr_handoff_install_proof_compute/overlay.example.yaml"],"exempt_kind":"","sources":[],"ancestry":[]}'
     cwd: .
