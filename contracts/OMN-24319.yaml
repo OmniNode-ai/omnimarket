@@ -54,3 +54,30 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24319 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/clone_dirty_converge -q --no-cov
     cwd: .
+- id: dod-omn24319-unit-render
+  description: The canonical clone sync unit installer is the omnimarket node node_host_installer_clone_sync_units (moved from the private host installer); its rendered launchd and systemd units run from the registry root, carry ONEX_SKILL_OVERLAY_ROOTS, and the systemd unit writes to the journal, so the REFUSED line with its alarm outcome reaches journalctl. The render tests do not run at the merge base, where the node does not exist.
+  source: generated
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_installer_clone_sync_units -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn24319-fix-list-timers-and-overlay-status
+  description: The systemd install fails when the timer listing is empty, even if the listing command succeeds. Status on both platforms reports whether the installed unit declares its alarm overlay roots.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_installer_clone_sync_units -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn24319-bus-backed-unit-render
+  description: Both unit renderers accept requests without a local ledger path. Supplying a legacy path leaves the units identical. Status reads each rendered unit and reports whether it declares the alarm overlay roots used by the bus-backed converge tick.
+  source: generated
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_installer_clone_sync_units/test_host_clone_sync_units.py -q --no-cov -k 'legacy_ledger_path or alarm_overlay_roots'
+    cwd: .
