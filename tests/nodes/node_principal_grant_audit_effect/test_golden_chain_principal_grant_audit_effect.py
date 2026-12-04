@@ -28,7 +28,7 @@ def test_golden_chain_principal_grant_audit_effect(tmp_path: Path) -> None:
     assert contract["name"] == name
     assert contract["node_type"] == "effect"
     assert contract["lifecycle"] == "experimental"
-    assert "event_bus" not in contract
+    assert contract["event_bus"] == {"subscribe_topics": [], "publish_topics": []}
     assert "terminal_event" not in contract
     routing = contract["handler_routing"]
     assert routing["routing_strategy"] == "operation_match"

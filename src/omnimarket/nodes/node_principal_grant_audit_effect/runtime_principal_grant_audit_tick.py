@@ -35,7 +35,7 @@ def run_once(
     """Run one audit pass and return the exit code and the line to print."""
     handler = handler or HandlerPrincipalGrantAudit()
     result = handler.handle(
-        ModelPrincipalGrantAuditRequest(registry_root, dry_run=dry_run)
+        ModelPrincipalGrantAuditRequest(registry_root=registry_root, dry_run=dry_run)
     )
     errors = [str(error) for error in result.errors]
     line: dict[str, object] = {
