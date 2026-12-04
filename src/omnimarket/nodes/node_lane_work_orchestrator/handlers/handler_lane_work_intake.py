@@ -108,6 +108,8 @@ class HandlerLaneWorkIntake:
             "status": data["status"],
             "exit_code": data.get("exit_code"),
             "head_sha": data.get("commit_sha"),
+            "detail": data.get("detail"),
+            "output_tail": data.get("output_tail"),
         }
         return [
             self._ingress(
