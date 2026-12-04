@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The D+ shell of every page but the welcome (OMN-26620 AC22, AC30).
 
-One row of tabs across the top, naming the six sections with a state dot where
+One row of tabs across the top, naming five sections with a state dot where
 one needs a look and the account at its right; under it a one-line page title.
 No sidebar (operator 2026-12-04). The words come from tui_design.yaml; a state
 nobody has read shows no dot.
@@ -28,8 +28,9 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
     tui_design,
 )
 
-#: The tabs, in order.
-SECTIONS = ("config", "model", "delegation", "dashboard", "docker", "settings")
+#: The tabs, in order. Settings has no tab: /settings, the palette and ? name it
+#: (amendment 7).
+SECTIONS = ("config", "model", "delegation", "dashboard", "docker")
 #: Below this width a page is narrow.
 FULL_WIDTH = 100
 
@@ -58,8 +59,8 @@ class TabBar(Horizontal):
 
     DEFAULT_CSS = """
     TabBar { dock: top; height: 1; padding: 0 1; }
-    TabBar #tab-mark { width: auto; margin-right: 1; color: $primary; text-style: bold; }
-    TabBar .dp-tab { width: auto; height: 1; color: $foreground; }
+    /* Spaced, not packed: three cells between one highlight and the next. */
+    TabBar .dp-tab { width: auto; height: 1; margin-right: 3; color: $foreground; }
     TabBar #tab-who { width: 1fr; height: 1; text-align: right; }
     """
 
@@ -77,7 +78,6 @@ class TabBar(Horizontal):
         self._open = open_section
 
     def compose(self) -> ComposeResult:
-        yield Static(say("nav_mark"), id="tab-mark")
         for name in SECTIONS:
             open_one = " -open" if name == self._current else ""
             yield Static(id=f"tab-{name}", classes=f"dp-tab{open_one}")
@@ -117,7 +117,7 @@ class TabBar(Horizontal):
         if not self.query("#tab-who"):
             return
         states = self._states()
-        used = 2 + len(say("nav_mark")) + 1
+        used = 2 + 3 * len(SECTIONS)  # the row's edges and the gaps
         for name in SECTIONS:
             here = name == self._current
             lead = style("foreground", "bold") if here else style("foreground")

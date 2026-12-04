@@ -487,7 +487,6 @@ words:
   resume_no_answer: No answer was recorded.
   problem_resume: "Could not read your past tasks. Run /doctor."
   # The D+ shell (OMN-26620 AC22): the sidebar and the page title line.
-  nav_mark: ONEX
   nav_dot_off: "○"
   nav_dot: "●"
   nav_config: Config
@@ -1109,6 +1108,7 @@ keys:
       - ["esc", "back"]
       - ["tab", "next page"]
       - ["ctrl+c", "stop a task, then quit"]
+      - ["/settings", "account, environment and theme"]
   - title: Lists
     rows:
       - ["↑↓", "move"]

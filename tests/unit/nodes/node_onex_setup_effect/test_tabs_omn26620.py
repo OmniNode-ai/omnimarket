@@ -17,6 +17,8 @@ Failure modes:
 
 from __future__ import annotations
 
+import itertools
+
 import pytest
 
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
@@ -25,6 +27,7 @@ from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     offline,
     one,
     screen_lines,
+    screen_text,
     settle,
     start,
     text_in,
@@ -41,8 +44,9 @@ __all__ = ["offline"]
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 
-TABS = ("Config", "Model", "Delegation", "Dashboard", "Docker", "Settings")
-PAGES = tuple(name.lower() for name in TABS)
+TABS = ("Config", "Model", "Delegation", "Dashboard", "Docker")
+#: Settings is a page with the row, and no tab of its own.
+PAGES = (*(name.lower() for name in TABS), "settings")
 SIZES = [(140, 40), (80, 24)]
 THEMES = ("onex-dark", "onex-light")
 SUBTITLES = {
@@ -69,7 +73,7 @@ async def test_every_page_has_the_tab_row(page: str, size: tuple[int, int]) -> N
         await command(pilot, page)
         assert not list(the_app.screen.query("#sidebar"))
         top = _top(the_app)
-        assert top.lstrip().startswith("ONEX"), top
+        assert top.lstrip().startswith("Config"), top
         at = [top.index(name) for name in TABS]
         assert at == sorted(at), top
         if size[0] >= 100:
@@ -179,3 +183,63 @@ async def test_a_tab_is_opened_by_a_click() -> None:
         await pilot.click("#tab-config")
         await settle(pilot, 20)
         assert type(the_app.screen).__name__ == "ProvidersScreen", the_app.screen
+
+
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("page", PAGES)
+async def test_tab_row_has_no_brand_or_settings(
+    page: str, size: tuple[int, int]
+) -> None:
+    """Amendment 7: the five tabs, no "ONEX" and no Settings tab."""
+    the_app = app()
+    async with the_app.run_test(size=size) as pilot:
+        await start(pilot)
+        await command(pilot, page)
+        top = _top(the_app)
+        assert "ONEX" not in top, top
+        assert "Settings" not in top, top
+        names = [w.id for w in the_app.screen.query(".dp-tab")]
+        assert names == [f"tab-{name.lower()}" for name in TABS], names
+
+
+@pytest.mark.parametrize("size", SIZES)
+async def test_tab_gaps_at_least_three(size: tuple[int, int]) -> None:
+    """Amendment 7: spaced, with a cell either side of a label in its highlight."""
+    the_app = app()
+    async with the_app.run_test(size=size) as pilot:
+        await start(pilot)
+        await command(pilot, "model")
+        tabs = list(the_app.screen.query(".dp-tab"))
+        for left, right in itertools.pairwise(tabs):
+            gap = right.region.x - left.region.right
+            assert gap >= 3, (left.id, right.id, gap)
+        for tab in tabs:
+            line = text_of(lines_of(the_app, tab)[0])
+            assert line.startswith(" "), (tab.id, line)
+            assert line.endswith(" "), (tab.id, line)
+        assert tabs[-1].region.right < size[0], tabs[-1].region
+        assert all(t.region.width > 0 for t in tabs)
+
+
+async def test_settings_opens_from_slash_and_palette() -> None:
+    """Amendment 7: /settings and the palette open it; ? names it."""
+    the_app = app()
+    async with the_app.run_test(size=(140, 40)) as pilot:
+        await start(pilot)
+        await command(pilot, "settings")
+        assert type(the_app.screen).__name__ == "SettingsScreen", the_app.screen
+        await pilot.press("question_mark")
+        await settle(pilot)
+        shown = screen_text(the_app)
+        assert "/settings" in shown, shown
+        for _ in range(3):
+            await pilot.press("escape")
+            await settle(pilot)
+        await pilot.press("ctrl+p")
+        await settle(pilot, 10)
+        for char in "/settings":
+            await pilot.press("slash" if char == "/" else char)
+        await settle(pilot, 15)
+        await pilot.press("enter")
+        await settle(pilot, 20)
+        assert type(the_app.screen).__name__ == "SettingsScreen", the_app.screen
