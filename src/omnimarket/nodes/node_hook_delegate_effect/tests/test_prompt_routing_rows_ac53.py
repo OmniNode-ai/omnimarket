@@ -199,6 +199,37 @@ def test_four_prompts_write_four_private_rows(routing_store: Path) -> None:
     counts = json.loads(exported.output)
     assert counts["by_route"] == {"delegated": 2, "claude": 2}
     assert counts["by_outcome"] == {"answered": 1, "declined": 1}
+    # R2-N2: the decline is the one misroute candidate, and each row counts
+    # under the rule that decided it.
+    assert counts["misroute_candidates"] == 1
+    assert counts["by_rule"] == {rule: 1 for _, _, _, rule, _ in _FOUR}
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "I can't access your machine to run that check.",
+        "Sorry, I'm unable to access your repository from here.",
+    ],
+)
+def test_a_prose_refusal_is_returned_to_claude_not_declined(
+    reply: str, routing_store: Path
+) -> None:
+    """R2-N2, spec AC53: a run the AC46 / AC46b checks return comes back as
+    returned_to_claude. Only the model's decline token logs declined."""
+    cli = _Cli(reply)
+    result = _result(cli, "Explain how a mutex differs from a semaphore")
+    assert result.outcome is EnumPromptDelegateOutcome.DECLINED
+    (row,) = _rows(routing_store)
+    assert (row["route"], row["outcome"], row["model"], row["run_id"]) == (
+        "delegated",
+        "returned_to_claude",
+        "Qwen3.8-27B",
+        "run-1",
+    )
+    counts = routing_counts()
+    assert counts["by_outcome"] == {"returned_to_claude": 1}
+    assert counts["misroute_candidates"] == 1
 
 
 def test_cli_exports_only_public_counts(monkeypatch: pytest.MonkeyPatch) -> None:
