@@ -931,7 +931,9 @@ events:
   # OMN-25630, L12: every row the judge accepted, once, on one partition with unlimited retention (the topic's
   # broker declaration is in node_projection_work_ledger/contract.yaml). It is published beside the old row topics
   # until L15, so a rollback to those topics has live publishers.
+  # node_owned: node_work_ledger_emit_effect emits it, never a Claude Code hook, so the hook-side registry carries none.
   work.ledger.row_accepted:
+    node_owned: true
     fan_out:
       - topic: "onex.evt.omnimarket.work-ledger-row-accepted.v1"
         tier: duty_critical

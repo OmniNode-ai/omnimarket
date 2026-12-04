@@ -28,6 +28,10 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: Direct Python invocation with an injected bus and clock.
+  # A host process runs one spool pass from a request file; nothing on the bus starts this node.
+  on_demand:
+    command: uv run onex node node_agent_inbox_spool --input <request.json> --output receipt
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: effect
   purity: effectful

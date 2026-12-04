@@ -95,9 +95,33 @@ event_bus:
     - onex.evt.omnimarket.work-ledger-emit-completed.v1
     - onex.evt.omnimarket.work-ledger-emit-failed.v1
 
-# The row-type topics are consumed by node_projection_work_ledger, the two
-# terminal events by the observability plane.
+# OMN-25630, L12: no node subscribes to the 22 old row topics any more; they stay published until L15 for the
+# republish rollback path (node_projection_work_ledger rollback block) and for readers outside this repository.
+# The accepted-row topic is subscribed by the projection, render and inbox spool nodes; the two
+# terminal events are consumed by the observability plane.
 externally_consumed_topics:
+  - onex.evt.omnimarket.work-ledger-claim.v1
+  - onex.evt.omnimarket.work-ledger-status.v1
+  - onex.evt.omnimarket.work-ledger-terminal.v1
+  - onex.evt.omnimarket.work-ledger-hold.v1
+  - onex.evt.omnimarket.work-ledger-release.v1
+  - onex.evt.omnimarket.work-ledger-msg.v1
+  - onex.evt.omnimarket.work-ledger-ack.v1
+  - onex.evt.omnimarket.work-ledger-ruling.v1
+  - onex.evt.omnimarket.work-ledger-operator-consent.v1
+  - onex.evt.omnimarket.work-ledger-friction.v1
+  - onex.evt.omnimarket.work-ledger-correction.v1
+  - onex.evt.omnimarket.work-ledger-claim.v2
+  - onex.evt.omnimarket.work-ledger-status.v2
+  - onex.evt.omnimarket.work-ledger-terminal.v2
+  - onex.evt.omnimarket.work-ledger-hold.v2
+  - onex.evt.omnimarket.work-ledger-release.v2
+  - onex.evt.omnimarket.work-ledger-msg.v2
+  - onex.evt.omnimarket.work-ledger-ack.v2
+  - onex.evt.omnimarket.work-ledger-ruling.v2
+  - onex.evt.omnimarket.work-ledger-operator-consent.v2
+  - onex.evt.omnimarket.work-ledger-friction.v2
+  - onex.evt.omnimarket.work-ledger-correction.v2
   - onex.evt.omnimarket.work-ledger-emit-completed.v1
   - onex.evt.omnimarket.work-ledger-emit-failed.v1
 

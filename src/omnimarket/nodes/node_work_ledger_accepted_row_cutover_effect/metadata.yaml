@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: work_ledger_accepted_row_cutover_effect
+version: "1.0.0"
+description: "Publishes the work-ledger history once to the accepted-row topic ahead of live events, and replays the accepted-row topic into the old row topics for rollback."
+omnibase_core_compat: ">=0.39.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_work_ledger_accepted_row_cutover_effect: omnimarket.nodes.node_work_ledger_accepted_row_cutover_effect
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: bus_publish
+dependencies:
+  - "omnibase_core>=0.39.0"
+tags: [effect, work-ledger, cutover]
+pack: "data"
+display_name: "Effect: Work Ledger Accepted-Row Cutover"
+node_role: "effect"
+license: "MIT"

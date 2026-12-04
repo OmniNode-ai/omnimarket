@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+# OMN-25630, L12. Two operations over injected ports (the accepted-row partition and the old row topics), run on
+# demand by the host that owns the cutover; nothing on the bus starts them. The projection node cannot route them:
+# its writer is the one routed handler (rule 7a), so they live here.
+name: work_ledger_accepted_row_cutover_effect
+lifecycle: experimental
+node_type: effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+description: >
+  bootstrap: publishes the history up to the watermark once (source=bootstrap, legacy rows by legacy_ordinal then
+  sequenced rows by ledger_seq) and holds live events until the history is read back from the partition.
+  republish: replays the accepted-row topic into the 22 old row topics, once per row and topic, for rollback.
+input_model: omnimarket.nodes.node_work_ledger_accepted_row_cutover_effect.models.model_work_ledger_accepted_row_relay.ModelAcceptedRowRelayRequest
+output_model: omnimarket.nodes.node_work_ledger_accepted_row_cutover_effect.models.model_work_ledger_accepted_row_relay.ModelAcceptedRowRelayResult
+handler:
+  module: omnimarket.nodes.node_work_ledger_accepted_row_cutover_effect.handlers.handler_work_ledger_accepted_row_relay
+  class: HandlerWorkLedgerAcceptedRowRelay
+  input_model: omnimarket.nodes.node_work_ledger_accepted_row_cutover_effect.models.model_work_ledger_accepted_row_relay.ModelAcceptedRowRelayRequest
+  output_model: omnimarket.nodes.node_work_ledger_accepted_row_cutover_effect.models.model_work_ledger_accepted_row_relay.ModelAcceptedRowRelayResult
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: work_ledger_accepted_row_bootstrap
+      handler:
+        name: HandlerWorkLedgerAcceptedRowRelay
+        module: omnimarket.nodes.node_work_ledger_accepted_row_cutover_effect.handlers.handler_work_ledger_accepted_row_relay
+      handler_module: omnimarket.nodes.node_work_ledger_accepted_row_cutover_effect.handlers.handler_work_ledger_accepted_row_relay
+    - operation: work_ledger_republish_old_topics
+      handler:
+        name: HandlerWorkLedgerRepublishOldTopics
+        module: omnimarket.nodes.node_work_ledger_accepted_row_cutover_effect.handlers.handler_work_ledger_republish_old_topics
+      handler_module: omnimarket.nodes.node_work_ledger_accepted_row_cutover_effect.handlers.handler_work_ledger_republish_old_topics
+descriptor:
+  node_archetype: effect
+  purity: impure
+  idempotent: true
+  timeout_ms: 300000
+  runtime_profiles: [effects]
+runtime_dispatch:
+  external_trigger: true
+  on_demand:
+    command: uv run onex node node_work_ledger_accepted_row_cutover_effect --input <request.json> --output receipt
+    owner: OmniNode Platform Team
