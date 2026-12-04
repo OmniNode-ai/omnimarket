@@ -16,83 +16,15 @@ requirements:
         statement: "AC2: the biggest holder, the goal-trace writer at 41.0 percent of the GIL in a 60 s py-spy sample, is fixed at its cause in handler_goal_trace_writer.py, one pull request for that cause, with tests -- falsifier: `uv run pytest tests/test_golden_chain_projection_goal_trace_writer.py -q --no-cov` passes at the unfixed base or fails at the fixed head"
       - id: AC5
         statement: "AC5: a regression test built from the recorded session shape (fixture tests/fixtures/goal_trace_hot_session/recorded_2026-11-20.json) fails on the unfixed writer and passes on the fix -- falsifier: `uv run pytest tests/test_golden_chain_projection_goal_trace_writer.py -q --no-cov -k goal_free_session` passes at the unfixed base or fails at the fixed head"
-  - id: req-omn26152-work-ledger-lazy-parse
-    statement: A work ledger query splits the cells of only the rows its selection keeps, once each, and compares a since read as text, so a window read costs a regular-expression match per row instead of a full parse per row.
+  - id: req-omn26152-profile-install-gaps
+    statement: The saturated runtime is profiled, each fix is installed from its branch on the dev lane, and log gaps are reported before and after.
     acceptance:
-      - id: AC6
-        statement: "AC6: the next holder after the goal-trace writer, node_work_ledger_query_effect at 50.3 percent of the GIL in a 60 s py-spy sample of the shared dev runtime, is fixed at its cause in work_ledger_query_replay.py (LedgerRow.__init__ split every row's cells and matched every cell at parse time, select_rows parsed a datetime per row and looked a lane up through three one-cell scans), one pull request for that cause, with tests -- falsifier: `uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_replay_lazy_row_parse.py -q --no-cov` passes at the unfixed base or fails at the fixed head"
-      - id: AC7
-        statement: "AC7: a regression test built from the shape of the recorded window (fixture tests/fixtures/work_ledger_query/saturated_window_sample.txt) fails on the eager parse and passes on the lazy one, and its selections equal an independent eager reader's -- falsifier: `uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_replay_lazy_row_parse.py -q --no-cov` passes at the unfixed base or fails at the fixed head"
-  - id: req-omn26152-eval-results-tick-no-pool
-    statement: A runtime tick inside the eval-results publish interval opens no database pool, because a pool belongs to the loop of one delivery and the tick owes no work.
-    acceptance:
-      - id: AC9
-        statement: "AC9: the eval-results writer's tick path (an asyncpg pool opened and closed on every tick, 2,376 pairs of min=2,max=10 in 30 minutes of the shared dev runtime log) opens no pool for a tick inside the publish interval, one pull request for that cause, with tests -- falsifier: `uv run pytest tests/nodes/node_projection_eval_results/test_tick_pool_churn.py -q --no-cov` passes at the unfixed base or fails at the fixed head"
-  - id: req-omn26152-contract-parse-cache
-    statement: A repeated read of an unchanged repository contract is not re-parsed by the durable gate; a changed file is parsed again.
-    acceptance:
-      - id: AC8
-        statement: "AC8: the durable gate's contract read, 37 percent of the shared dev runtime's samples in run_durable_gate to yaml.safe_load, parses an unchanged contract once through a bounded injected cache keyed by path and content hash, one pull request for that cause, with tests -- falsifier: `uv run pytest tests/unit/nodes/node_dod_verify/test_repo_contract_parse_cache_omn_26152.py -q --no-cov` passes at the unfixed base or fails at the fixed head"
-  - id: req-omn26152-work-ledger-held-read
-    statement: An unpaged work ledger window read is parsed once while the store's watermark is unchanged and cut to the asked bounds on each later query; an appended row changes the watermark and is read on the next query.
-    acceptance:
-      - id: AC10
-        statement: "AC10: the work ledger query node's unpaged window reads (rows, holds, inbox, open claims, rulings), which rebuilt and re-parsed every row of the window on each query, are held in a bounded cache validated by the store's newest row and projection timestamps, one pull request for that cause, with tests -- falsifier: `uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_unpaged_window_held.py -q --no-cov` passes at the unfixed base or fails at the fixed head"
-  - id: req-omn26152-merge-override-sweep
-    statement: A merge override alarm sweep reads the verdict keys once, so its cost in database reads does not grow with the number of pending rows.
-    acceptance:
-      - id: AC11
-        statement: "AC11: the merge override alarm sweep, 20.5 percent of the active samples in a 30 s py-spy sample of the shared dev runtime (one verdict query and one database connect per pending row, pending rows never deleted), reads the verdict table once per sweep -- falsifier: `uv run pytest tests/unit/nodes/node_merge_override_alarm_effect/test_pending_sweep_reads_verdicts_once_omn26152.py -q -n 0 --no-cov -p no:cacheprovider` passes at the unfixed base or fails at the fixed head"
-  - id: req-omn26152-loop-free-test-deterministic
-    statement: The gpu power caps loop-free test does not depend on elapsed wall time, so a loaded runner cannot fail it while the handler sends off the loop.
-    acceptance:
-      - id: AC12
-        statement: "AC12: the gpu power caps loop-free test passes with the handler's send off the loop thread and fails with the send on the loop thread, whatever the runner load -- falsifier: `uv run pytest tests/unit/runtime_guard/test_lab_receipt_waiters_leave_loop_free.py -q --no-cov` passes with the send on the loop thread or fails with the send off it"
-  - id: req-omn26152-retention-schedule-cache
-    statement: The retention gate parses its contract schedule once per unchanged file content, and a changed file is parsed again.
-    acceptance:
-      - id: AC13
-        statement: "AC13: the retention gate's contract_schedule parse, about 10.6 percent of the shared dev runtime's CPU samples (a YAML parse on every runtime tick), parses an unchanged contract once through a bounded cache keyed by path and content hash, one pull request for that cause, with tests -- falsifier: `uv run pytest tests/unit/nodes/node_retention_cleanup/test_contract_schedule_cache_omn26152.py -q -n 0 --no-cov -p no:cacheprovider` passes at the unfixed base or fails at the fixed head"
-  - id: req-omn26152-closer-git-once-per-clone
-    statement: The ticket closer reads each repository clone once per run and caps its git processes, instead of running git processes per ticket per clone.
-    acceptance:
-      - id: AC14
-        statement: "AC14: the ticket closer's merge reader, 53 percent of the shared dev runtime's CPU in git children (97 git processes in 40 s), runs one git log per clone for a whole run, answers every id equal to the per-ticket reading, and caps the git processes of a run, one pull request for that cause, with tests -- falsifier: `uv run pytest tests/nodes/node_ticket_closer_scheduled_effect/test_contract_candidate_source.py -q -n 0 --no-cov -p no:cacheprovider` passes at the unfixed base or fails at the fixed head"
-  - id: req-omn26152-dod-outcome-held-read
-    statement: The delegation x DoD join is read in full only when a revision probe of its sources moves; an unchanged source returns the held rows, equal to a fresh read.
-    acceptance:
-      - id: AC15
-        statement: "AC15: routing/dod_overlay read_dod_outcomes, 16 percent of the shared dev runtime's GIL samples (198 of 1215), which fetched every verdict row and re-joined on each delegation, reads the join once while a count-and-newest-timestamp probe of both sources is unchanged and equals a fresh read after either moves, one pull request for that cause, with tests -- falsifier: `uv run pytest tests/unit/routing/test_dod_overlay.py -q -n 0 --no-cov -k omn26152` passes at the unfixed base or fails at the fixed head"
-  - id: req-omn26152-work-ledger-incremental-window
-    statement: A held work ledger window whose store watermark moved is extended with only the rows projected since it was built, and the answer equals a full rebuild; rows are built without a per-row validation pass.
-    acceptance:
-      - id: AC16
-        statement: "AC16: the work ledger query node's window read, which rebuilt and re-parsed every row of the window whenever the store watermark moved (about 30 lanes append continuously), reads only the rows projected since the held read and appends them to the held parse, one pull request for that cause, with tests -- falsifier: `uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_window_appended_rows_omn26152.py -q --no-cov` passes at the unfixed base or fails at the fixed head"
-  - id: req-omn26152-work-ledger-sliding-since
-    statement: A work ledger window read whose since moves with the clock finds its held window, so the lab alarm's poll no longer reads and parses the whole window on every call.
-    acceptance:
-      - id: AC17
-        statement: "AC17: the work ledger query node's held read, keyed on the value of the request's since so a poller whose since moves with the clock (the lab alarm's newest read) never found its hold and rebuilt the window on every call, is keyed on whether a start was asked, one pull request for that cause, with tests -- falsifier: `uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_window_appended_rows_omn26152.py -q --no-cov -k sliding_since` passes at the unfixed base or fails at the fixed head"
-  - id: req-omn26152-work-ledger-paged-poll-shape
-    statement: A paged rows poll whose since and until both move with the clock and whose store watermark moves between polls extends its held window, the shape the dev runtime's query handler was read serving.
-    acceptance:
-      - id: AC18
-        statement: "AC18: a regression test built from the request shape read off the live dev runtime (a paged ROWS request, since and until moving with the clock, no lane, kinds or term, a moving store watermark) parses only the appended row on each poll -- falsifier: `uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_window_appended_rows_omn26152.py -q --no-cov -k paged_rows_poll` passes at the unfixed base 4d4cc81b5a or fails at the fixed head"
-  - id: req-omn26152-work-ledger-window-path-log
-    statement: Each work ledger window read logs which path answered it (rebuilt, held or extended), so the runtime log shows the appended-rows path ran.
-    acceptance:
-      - id: AC19
-        statement: "AC19: the work ledger query node's window read logs one INFO line naming its path (rebuilt, held or extended), because the handler logged nothing and a live read of the appended-rows path left no line on the dev runtime -- falsifier: `uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_window_appended_rows_omn26152.py -q --no-cov -k logs_which` passes at the unfixed base or fails at the fixed head"
-  - id: req-omn26152-work-ledger-term-key
-    statement: A work ledger rows read whose term changes on every call but whose start is given reads the same rows each time, so it finds its held window instead of making a new hold per call and evicting the other caller's.
-    acceptance:
-      - id: AC20
-        statement: "AC20: the work ledger query node's held read, keyed on the term of the request although the store narrows by a term only for a read with no start, so the red main alarm's lookup (kinds STATUS and MSG, a new term req=<uuid> each call, since the 1970 epoch, a page of 3 lines) read and parsed every STATUS and MSG row on each call and evicted the lab alarm's hold from the two held windows, is keyed on the term only when the store narrows by it, one pull request for that cause, with a regression test built from that request shape -- falsifier: `uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_window_appended_rows_omn26152.py -k red_main_alarm -q --no-cov` passes at the unfixed base or fails at the fixed head"
-  - id: req-omn26152-held-reads-capacity
-    statement: The held whole-window reads keep one hold per polling request shape, so a read after an appended row extends its hold and logs path=extended on dev instead of path=rebuilt.
-    acceptance:
-      - id: AC21
-        statement: "AC21: six request shapes polling the ledger each extend their held read after an appended row, because the held reads shared the rows window cache's capacity of 2 -- falsifier: `uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_reads_capacity_omn26152.py -q --no-cov` passes at the unfixed base or fails at the fixed head"
+      - id: AC1
+        statement: "AC1: the running omninode-runtime process is profiled through a declared path (py-spy dump from the host against the container pid, or per-node dispatch counts from the runtime's own metrics, no hand edits to the container) and the ticket comment names the top CPU holders with numbers -- falsifier: the comment names fewer than three holders, or any holder has no count or percentage, or the profile source is not py-spy or the runtime's own metrics"
+      - id: AC3
+        statement: "AC3: each fix is installed from its branch on the dev lane with restart false and recorded as `STATUS needs-dev-window` with `installed=<host>:<revision>` and `observed=<what ran>`, never prod -- falsifier: the ledger shows no such STATUS row for the pull request, or any row names a prod target"
+      - id: AC4
+        statement: "AC4: log gaps of 4 s or more per hour are reported before and after each fix from the same awk reading of the runtime log, in the same comment -- falsifier: the comment has a before count and no after count, or the two counts come from different commands"
 evidence_requirements:
   - kind: tests
     description: Writer golden chain including the narrow-path regression tests.
@@ -275,6 +207,39 @@ dod_evidence:
       - check_type: test_passes
         check_value: >-
           uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_reads_capacity_omn26152.py -q --no-cov
+  - id: dod-omn26152-ac1-pending
+    description: "AC1: the profile of the running runtime naming at least three top CPU holders with numbers is a ticket comment. A disposition is required at the local Done gate; this pull request records the py-spy sample of the holder it fixes in its body only."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: command
+        check_value: >-
+          onex scm pr-view OmniNode-ai/omnimarket#7159 | grep -q "py-spy"
+        cwd: .
+    execution_scope: local_done_gate
+
+  - id: dod-omn26152-ac3-pending
+    description: "AC3: the STATUS needs-dev-window row with installed=<host>:<revision> and observed=<what ran> for this pull request needs a dev-lane branch install. Pending: no install path was available to the lane that readied this head; a disposition is required at the local Done gate."
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: command
+        check_value: >-
+          onex scm pr-view OmniNode-ai/omnimarket#7159 | grep -q "needs-dev-window"
+        cwd: .
+    execution_scope: local_done_gate
+
+  - id: dod-omn26152-ac4-pending
+    description: "AC4: the before and after count of log gaps of 4 s or more from the same awk reading needs the next dev recreate plus one hour. Pending: only the before count of 13 is read. A disposition is required at the local Done gate."
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: command
+        check_value: >-
+          onex scm pr-view OmniNode-ai/omnimarket#7159 | grep -q "gaps of 4 s or more"
+        cwd: .
+    execution_scope: local_done_gate
+
   - id: dod-omn26152-ac2-shared-verdict-read
     description: "Two task types read at one verdict revision issue one full verdict-table read; the test fails at the base where each (task type, tenant) key re-reads the whole table (must-fail control)."
     source: manual
@@ -283,3 +248,106 @@ dod_evidence:
       - check_type: test_passes
         check_value: >-
           uv run pytest tests/unit/routing/test_dod_overlay.py -k one_verdict_read_serves_every_task_type -q --no-cov -n 0
+    supersedes_ac_binding:
+      - item: dod-omn26152-ac13
+        label: AC13
+        reason_kind: no_longer_applicable
+        reason: OMN-26152 no longer carries AC13; the ticket criteria were replaced by AC1 to AC5, so the item proved a criterion the ticket dropped.
+        retired_by: q-auto7159-0556
+        retired_at: '2026-12-04T06:45:00Z'
+      - item: dod-omn26152-ac11
+        label: AC11
+        reason_kind: no_longer_applicable
+        reason: OMN-26152 no longer carries AC11; the ticket criteria were replaced by AC1 to AC5, so the item proved a criterion the ticket dropped.
+        retired_by: q-auto7159-0556
+        retired_at: '2026-12-04T06:45:00Z'
+      - item: dod-omn26152-ac2b
+        label: AC6
+        reason_kind: no_longer_applicable
+        reason: OMN-26152 no longer carries AC6; the ticket criteria were replaced by AC1 to AC5, so the item proved a criterion the ticket dropped.
+        retired_by: q-auto7159-0556
+        retired_at: '2026-12-04T06:45:00Z'
+      - item: dod-omn26152-ac2b
+        label: AC7
+        reason_kind: no_longer_applicable
+        reason: OMN-26152 no longer carries AC7; the ticket criteria were replaced by AC1 to AC5, so the item proved a criterion the ticket dropped.
+        retired_by: q-auto7159-0556
+        retired_at: '2026-12-04T06:45:00Z'
+      - item: dod-omn26152-ac9
+        label: AC9
+        reason_kind: no_longer_applicable
+        reason: OMN-26152 no longer carries AC9; the ticket criteria were replaced by AC1 to AC5, so the item proved a criterion the ticket dropped.
+        retired_by: q-auto7159-0556
+        retired_at: '2026-12-04T06:45:00Z'
+      - item: dod-omn26152-ac8-parse-cache
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: OMN-26152 no longer carries AC8; the ticket criteria were replaced by AC1 to AC5, so the item proved a criterion the ticket dropped.
+        retired_by: q-auto7159-0556
+        retired_at: '2026-12-04T06:45:00Z'
+      - item: dod-omn26152-ac10-held-read
+        label: AC10
+        reason_kind: no_longer_applicable
+        reason: OMN-26152 no longer carries AC10; the ticket criteria were replaced by AC1 to AC5, so the item proved a criterion the ticket dropped.
+        retired_by: q-auto7159-0556
+        retired_at: '2026-12-04T06:45:00Z'
+      - item: dod-omn26152-loop-free-deterministic
+        label: AC12
+        reason_kind: no_longer_applicable
+        reason: OMN-26152 no longer carries AC12; the ticket criteria were replaced by AC1 to AC5, so the item proved a criterion the ticket dropped.
+        retired_by: q-auto7159-0556
+        retired_at: '2026-12-04T06:45:00Z'
+      - item: dod-omn26152-closer-git-once-per-clone
+        label: AC14
+        reason_kind: no_longer_applicable
+        reason: OMN-26152 no longer carries AC14; the ticket criteria were replaced by AC1 to AC5, so the item proved a criterion the ticket dropped.
+        retired_by: q-auto7159-0556
+        retired_at: '2026-12-04T06:45:00Z'
+      - item: dod-omn26152-ac15-dod-outcome-held
+        label: AC15
+        reason_kind: no_longer_applicable
+        reason: OMN-26152 no longer carries AC15; the ticket criteria were replaced by AC1 to AC5, so the item proved a criterion the ticket dropped.
+        retired_by: q-auto7159-0556
+        retired_at: '2026-12-04T06:45:00Z'
+      - item: dod-omn26152-ac16
+        label: AC16
+        reason_kind: no_longer_applicable
+        reason: OMN-26152 no longer carries AC16; the ticket criteria were replaced by AC1 to AC5, so the item proved a criterion the ticket dropped.
+        retired_by: q-auto7159-0556
+        retired_at: '2026-12-04T06:45:00Z'
+      - item: dod-omn26152-ac16-late-rows
+        label: AC16
+        reason_kind: no_longer_applicable
+        reason: OMN-26152 no longer carries AC16; the ticket criteria were replaced by AC1 to AC5, so the item proved a criterion the ticket dropped.
+        retired_by: q-auto7159-0556
+        retired_at: '2026-12-04T06:45:00Z'
+      - item: dod-omn26152-ac17-sliding-since
+        label: AC17
+        reason_kind: no_longer_applicable
+        reason: OMN-26152 no longer carries AC17; the ticket criteria were replaced by AC1 to AC5, so the item proved a criterion the ticket dropped.
+        retired_by: q-auto7159-0556
+        retired_at: '2026-12-04T06:45:00Z'
+      - item: dod-omn26152-ac18-paged-poll
+        label: AC18
+        reason_kind: no_longer_applicable
+        reason: OMN-26152 no longer carries AC18; the ticket criteria were replaced by AC1 to AC5, so the item proved a criterion the ticket dropped.
+        retired_by: q-auto7159-0556
+        retired_at: '2026-12-04T06:45:00Z'
+      - item: dod-omn26152-ac19-window-path-log
+        label: AC19
+        reason_kind: no_longer_applicable
+        reason: OMN-26152 no longer carries AC19; the ticket criteria were replaced by AC1 to AC5, so the item proved a criterion the ticket dropped.
+        retired_by: q-auto7159-0556
+        retired_at: '2026-12-04T06:45:00Z'
+      - item: dod-omn26152-ac20-term-key
+        label: AC20
+        reason_kind: no_longer_applicable
+        reason: OMN-26152 no longer carries AC20; the ticket criteria were replaced by AC1 to AC5, so the item proved a criterion the ticket dropped.
+        retired_by: q-auto7159-0556
+        retired_at: '2026-12-04T06:45:00Z'
+      - item: dod-omn26152-ac21-held-reads-capacity
+        label: AC21
+        reason_kind: no_longer_applicable
+        reason: OMN-26152 no longer carries AC21; the ticket criteria were replaced by AC1 to AC5, so the item proved a criterion the ticket dropped.
+        retired_by: q-auto7159-0556
+        retired_at: '2026-12-04T06:45:00Z'
