@@ -93,7 +93,9 @@ def test_central_revoke_says_the_central_store_is_create_only(
     """The central tenant store is create-only: a retry can never delete, so say so."""
     bus = FakeBus()
     monkeypatch.setattr(cli_secret, "_tenant_key_event_bus", lambda: bus)
-    monkeypatch.setattr(cli_secret, "_central_secret_handler", lambda: object())
+    monkeypatch.setattr(
+        cli_secret, "_central_secret_handler", lambda _environment=None: object()
+    )
     result = _revoke("--store", "central")
     assert result.exit_code == 0, result.output
     assert len(bus.events) == 1

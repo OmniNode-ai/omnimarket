@@ -38,7 +38,7 @@ import os
 import socket
 import sys
 from collections.abc import Awaitable, Callable, Mapping
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from getpass import getpass
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -59,17 +59,16 @@ from omnimarket.handlers.models_list_edit_commands import (
 )
 from omnimarket.handlers.models_list_ladder import ladder_option, model_json
 from omnimarket.handlers.models_only_command import MODEL_COMMANDS, listed, models_text
+from omnimarket.handlers.models_test_output import NOT_ROUTED, show_model_test
 from omnimarket.handlers.routing.byok_model_discovery import (
     describe_discovery_refusal,
     discover_byok_model_sync,
     model_not_chosen_message,
 )
 from omnimarket.handlers.routing.byok_provider_backends import (
-    ByokPlanNotPermittedError,
     resolve_byok_provider_backend,
 )
 from omnimarket.handlers.routing.central_tenant_key_store import (
-    CentralStoreRefusedError,
     CentralTenantKeyStore,
 )
 from omnimarket.handlers.routing.customer_key_revoke import (
@@ -78,7 +77,18 @@ from omnimarket.handlers.routing.customer_key_revoke import (
 from omnimarket.handlers.routing.customer_key_revoke import (
     revoke_tenant_key as revoke_tenant_key_handler,
 )
+from omnimarket.handlers.routing.gateway_tenant_key_client import (
+    parse_expires,
+    refusals_as_click_messages,
+    register_signed_in,
+    signed_in_gateway,
+)
+from omnimarket.handlers.routing.lab_host_rows import lab_host_rows
 from omnimarket.handlers.routing.local_byok_route import house_provider_slug
+from omnimarket.handlers.secret_environment_option import (
+    check_secret_environment,
+    secret_environment_option,
+)
 from omnimarket.inference.local_byok_credential_adapter import (
     LocalByokCredentialStore,
     local_credential_registered_at,
@@ -104,7 +114,6 @@ from omnimarket.nodes.node_model_setup_effect.credential_output import (
     registered_credential_view,
 )
 from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup import (
-    LOCAL_URL_PROVIDER,
     OVERLAY_DEFAULT_PROVIDERS,
     HandlerModelSetup,
     ModelSetupRefusedError,
@@ -112,10 +121,6 @@ from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup impor
 )
 from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_request import (
     ModelModelSetupRequest,
-    ModelProvider,
-)
-from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_result import (
-    ModelModelTestResult,
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
     setup_provider_traits,
@@ -127,8 +132,6 @@ from omnimarket.nodes.node_secret_store_effect.handlers.handler_secret_store imp
     HandlerSecretStore,
 )
 from omnimarket.projection.credential_publisher import (
-    CredentialKeyRefusedError,
-    CredentialPlanUndeterminedError,
     CredentialStoreError,
     ModelInferenceCredentialCreateRequest,
     ProtocolCredentialEventBus,
@@ -230,9 +233,16 @@ def _tenant_key_store() -> LocalByokCredentialStore:
     return LocalByokCredentialStore()
 
 
-def _central_secret_handler() -> HandlerSecretStore:
-    """The secret store node's handler, store and identity from this machine's overlay."""
-    return HandlerSecretStore()
+def _central_secret_handler(environment: str | None = None) -> HandlerSecretStore:
+    """The secret store node's handler, store and identity from this machine's overlay.
+
+    ``environment`` names the store environment of the write (OMN-26566); with
+    none, the overlay's own.
+    """
+    return HandlerSecretStore(environment=environment)
+
+
+_signed_in_gateway = signed_in_gateway
 
 
 def _tenant_key_event_bus() -> ProtocolCredentialEventBus | None:
@@ -257,7 +267,7 @@ def _registering_host() -> str | None:
     if table is None:
         return None
     try:
-        rows = _lab_host_rows(table)
+        rows = lab_host_rows(table)
     except click.ClickException:
         return None
     declared = [os.environ.get(env, "").strip() for env in _LANE_HOST_ENVS]
@@ -333,24 +343,6 @@ def _lab_host_table() -> Path | None:
     return Path(configured) if configured else None
 
 
-def _lab_host_rows(table: Path) -> list[tuple[str, str]]:
-    """Each row's ``(name, target)``, or a refusal naming the table."""
-    try:
-        document = yaml.safe_load(table.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
-        raise click.ClickException(
-            f"the lab host table {table} could not be read ({exc}); nothing was stored."
-        ) from exc
-    rows = document.get("hosts") if isinstance(document, dict) else None
-    if not isinstance(rows, list) or not all(
-        isinstance(row, dict) and row.get("name") for row in rows
-    ):
-        raise click.ClickException(
-            f"the lab host table {table} has no hosts with a name; nothing was stored."
-        )
-    return [(str(row["name"]), str(row.get("target") or "")) for row in rows]
-
-
 def _resolve_bound_host(declared: str | None) -> str | None:
     """The lab host a registered key is bound to (OMN-21012), or ``None``.
 
@@ -368,7 +360,7 @@ def _resolve_bound_host(declared: str | None) -> str | None:
                 f"--host {declared!r} cannot be checked: there is no lab host table "
                 f"on this machine (set {_LAB_HOSTS_ENV}); nothing was stored."
             )
-        names = [name for name, _target in _lab_host_rows(table)]
+        names = [name for name, _target in lab_host_rows(table)]
         if host not in names:
             raise click.ClickException(
                 f"--host {declared!r} is not a host in the lab host table "
@@ -380,7 +372,15 @@ def _resolve_bound_host(declared: str | None) -> str | None:
 
 @secret_group.command("register-tenant-key")
 @click.argument("provider")
-@click.option("--tenant", required=True, help="Tenant that owns this provider key.")
+@click.option(
+    "--tenant",
+    default=None,
+    help=(
+        "Tenant that owns this provider key. Signed in to a gateway the key is "
+        "always the signed-in tenant's; naming another tenant is refused. "
+        "Required for operator registration on the bus."
+    ),
+)
 @click.option("--name", default=None, help="Credential label; defaults to PROVIDER.")
 @click.option("--plan", default=None, help="Provider product; omit to detect the plan.")
 @click.option(
@@ -442,9 +442,10 @@ def _resolve_bound_host(declared: str | None) -> str | None:
         "lab host resolves it; this machine's store is left untouched."
     ),
 )
+@secret_environment_option("written to")
 def register_tenant_key(
     provider: str,
-    tenant: str,
+    tenant: str | None,
     name: str | None,
     plan: str | None,
     model_option: tuple[str, ...],
@@ -453,19 +454,55 @@ def register_tenant_key(
     host: str | None,
     workspace_id: str | None,
     store_choice: str,
+    secret_environment: str | None,
     base_url: str | None,
     connection_id: str | None,
 ) -> None:
-    """Register a tenant's provider key from stdin and publish its reference."""
-    if not tenant.strip():
+    """Register a provider key from stdin: through the gateway when signed in.
+
+    Signed in (``onex cloud login``) the key and chosen models go to the gateway
+    over HTTPS and no message service settings are needed. ``--host`` and
+    ``--store central`` are operator tooling on lab hosts and keep the bus path.
+    """
+    if tenant is not None and not tenant.strip():
         raise click.ClickException("--tenant must not be empty; nothing was stored.")
-    expires_at = _parse_expires(expires)
+    check_secret_environment(secret_environment, store_choice, "stored")
+    expires_at = parse_expires(expires)
+    signed_in = (
+        _signed_in_gateway() if host is None and store_choice == "local" else None
+    )
+    if signed_in is None and tenant is None:
+        raise click.ClickException(
+            "--tenant is required unless this machine is signed in to a gateway "
+            "(run 'onex cloud login'); nothing was stored."
+        )
     bound_host = _resolve_bound_host(host)
     central = store_choice == "central"
     value = _read_value(f"llm.{provider}.api_key")
     if not value:
         raise click.ClickException("no value was read from stdin; nothing was stored.")
-    try:
+    if signed_in is not None:
+        with refusals_as_click_messages():
+            click.echo(
+                register_signed_in(
+                    signed_in,
+                    value,
+                    provider=provider,
+                    name=name,
+                    model_option=model_option,
+                    tenant=tenant,
+                    plan=plan,
+                    expected_version=expected_version,
+                    expires_at=expires_at,
+                    workspace_id=workspace_id,
+                    base_url=base_url,
+                    connection_id=connection_id,
+                )
+            )
+        return
+    if tenant is None:  # unreachable: refused above when not signed in
+        raise click.ClickException("--tenant is required; nothing was stored.")
+    with refusals_as_click_messages():
         request = ModelInferenceCredentialCreateRequest(
             name=name if name is not None else provider,
             provider=provider,
@@ -480,7 +517,7 @@ def register_tenant_key(
             workspace_id=workspace_id,
         )
         secret_store = (
-            CentralTenantKeyStore(_central_secret_handler())
+            CentralTenantKeyStore(_central_secret_handler(secret_environment))
             if central
             else _tenant_key_store()
         )
@@ -496,26 +533,6 @@ def register_tenant_key(
                 lane=_lab_host_bus_lane(bound_host),
             )
         )
-    except ValidationError as exc:
-        # Pydantic input dumps can contain caller data. Surface only the
-        # catalogue/field refusal messages, with no request representation.
-        message = "; ".join(
-            error["msg"] for error in exc.errors(include_input=False, include_url=False)
-        )
-        raise click.ClickException(message) from exc
-    except (
-        CredentialStoreError,
-        CredentialPlanUndeterminedError,
-        # OMN-20991: a key the provider refuses is a typed refusal, not a
-        # traceback. Its message names the provider's own words, never the key.
-        CredentialKeyRefusedError,
-        ByokPlanNotPermittedError,
-    ) as exc:
-        raise click.ClickException(str(exc)) from exc
-    except CentralStoreRefusedError as exc:
-        raise click.ClickException(
-            f"{exc}. Nothing was stored and nothing was published."
-        ) from exc
     shown = registered_credential_view(response, tenant)
     if not central:
         _fold_registered_tenant_key(response, tenant)
@@ -538,15 +555,21 @@ def register_tenant_key(
     show_default=True,
     help="Where the value is held: this machine's store, or the shared tenant folder.",
 )
+@secret_environment_option("deleted from")
 def revoke_tenant_key(
-    api_key_ref: str, tenant: str, host: str | None, store_choice: str
+    api_key_ref: str,
+    tenant: str,
+    host: str | None,
+    store_choice: str,
+    secret_environment: str | None,
 ) -> None:
     """Revoke a tenant's provider key: publish credential-revoked, then delete it."""
     if not tenant.strip():
         raise click.ClickException("--tenant must not be empty; nothing was revoked.")
+    check_secret_environment(secret_environment, store_choice, "revoked")
     lane_host = _resolve_bound_host(host)
     secret_store = (
-        CentralTenantKeyStore(_central_secret_handler())
+        CentralTenantKeyStore(_central_secret_handler(secret_environment))
         if store_choice == "central"
         else _tenant_key_store()
     )
@@ -568,24 +591,6 @@ def revoke_tenant_key(
 
 def _fold_registered_tenant_key(response: Any, tenant: str) -> None:
     fold_registered_tenant_key(response, tenant, _tenant_key_store())
-
-
-def _parse_expires(expires: str | None) -> datetime | None:
-    """``--expires YYYY-MM-DD`` as midnight UTC that day, or a refusal.
-
-    Read before the key, so a typo costs nothing: the value is never read from
-    stdin and nothing is stored.
-    """
-    if expires is None:
-        return None
-    try:
-        day = date.fromisoformat(expires.strip())
-    except ValueError as exc:
-        raise click.ClickException(
-            f"--expires {expires!r} is not a date in the form YYYY-MM-DD; "
-            "nothing was stored."
-        ) from exc
-    return datetime(day.year, day.month, day.day, tzinfo=UTC)
 
 
 def _drain_pending_credential_events(db_path: Path) -> None:
@@ -805,42 +810,12 @@ def check_captured(reference: str, accessor: str) -> None:
 _MODEL_LABELS = provider_labels.MODEL_LABELS
 _LABEL_WIDTH = provider_labels.LABEL_WIDTH
 _LOCAL_HOW = model_keys.LOCAL_HOW
-_NOT_ROUTED = "Delegation does not use this key until its test passes."
+_NOT_ROUTED = NOT_ROUTED
+_show_model_test = show_model_test
 
 
 def _model_handler() -> HandlerModelSetup:
     return model_keys.model_handler()
-
-
-def _show_model_test(result: ModelModelTestResult, as_json: bool) -> None:
-    if as_json:
-        click.echo(result.model_dump_json())
-        return
-    label = f"{_MODEL_LABELS[result.provider]:<{_LABEL_WIDTH}}"
-    if result.status == "passed":
-        click.echo(f"{label} ✓ answered ({result.model or result.backend_id})")
-    elif result.status == "throttled":
-        # OMN-21464: the provider answered 429. The key was not judged.
-        throttled_on = f"{result.model}: " if result.model else ""
-        click.echo(f"{label} ~ {throttled_on}{result.reason}")
-        click.echo(
-            "  The provider is throttling this model; that is not a verdict on "
-            "your key. Delegation still uses it."
-        )
-        click.echo(f"  Try again shortly: onex models test {result.provider}")
-    elif result.status == "failed":
-        failed_on = f"{result.model}: " if result.model else ""
-        click.echo(f"{label} ✗ {failed_on}{result.reason}")
-        if result.provider != LOCAL_URL_PROVIDER:
-            # OMN-21259: a key that failed its test is kept but not routed.
-            click.echo(f"  {_NOT_ROUTED}")
-            click.echo(f"  Fix it, then run: onex models test {result.provider}")
-    elif result.provider == LOCAL_URL_PROVIDER:
-        click.echo(f"{label} not set up. {_LOCAL_HOW}")
-    else:
-        click.echo(
-            f"{label} not set up. Add it with: onex models add {result.provider}"
-        )
 
 
 def _read_model_key(provider: str) -> str:
@@ -907,7 +882,7 @@ models_group = ModelsGroup(
     help=(
         "local only: the server needs a key. It is read from stdin when piped, or "
         "asked for at a hidden prompt, and stored as onex setup stores a Local "
-        "Model's key (OMN-23413)."
+        "Model's key."
     ),
 )
 @model_json
@@ -919,6 +894,10 @@ def add_model(
     as_json: bool,
 ) -> None:
     """Store PROVIDER's key, then test it with one delegation pinned to it.
+
+    PROVIDER is gemini, openai, openrouter, reflection, anthropic, zai, local,
+    openai_compatible or the id of an OpenAI-API provider on the models.dev
+    list, such as deepseek, added with its own key, sent only to onex's base URL for it.
 
     The key is read from stdin when piped, or asked for at a hidden prompt. A key
     already stored for PROVIDER is replaced, with the models named here as its ordered
@@ -1043,7 +1022,7 @@ def default_model(provider: str) -> None:
     """Print the model onboarding registers for PROVIDER. Nothing is stored.
 
     OpenRouter's comes from the deployment overlay, and no key is read. Every
-    other provider's key runs only models its owner chose (OMN-21059), so its
+    other provider's key runs only models its owner chose, so its
     default is read from the provider: the key (stdin when piped, else a hidden
     prompt) asks the provider which models it can use, and the best match among
     the catalogue's preferred families is printed. A model counts as chosen
@@ -1055,9 +1034,7 @@ def default_model(provider: str) -> None:
     if name not in OVERLAY_DEFAULT_PROVIDERS:
         click.echo(_listed_default_model(name))
         return
-    request = ModelModelSetupRequest(
-        operation="default_model", provider=cast(ModelProvider, name)
-    )
+    request = ModelModelSetupRequest(operation="default_model", provider=name)
     try:
         result = _model_handler().handle(request)
     except ModelSetupRefusedError as refusal:
@@ -1115,7 +1092,7 @@ def remove_model(
             handler,
             ModelModelSetupRequest(
                 operation="remove_model",
-                provider=cast(ModelProvider, name),
+                provider=name,
                 models=model_options,
                 url=url,
             ),
@@ -1220,7 +1197,7 @@ def review_gateway(
     repository: str | None,
     dry_run: bool,
 ) -> None:
-    """Serve a Hostile Review voter endpoint on this host's Claude keys (OMN-21014)."""
+    """Serve a Hostile Review voter endpoint on this host's Claude keys."""
     from omnimarket.models.model_claude_review_gateway_request import (
         ModelClaudeReviewGatewayRequest,
     )

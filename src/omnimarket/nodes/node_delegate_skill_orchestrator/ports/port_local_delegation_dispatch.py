@@ -162,6 +162,7 @@ from omnimarket.handlers.routing.byok_provider_backends import (
     resolve_byok_backend_by_id,
 )
 from omnimarket.handlers.routing.customer_key_terminus import (
+    CUSTOMER_PROVIDER_KEY_REJECTED_MESSAGE,
     EnumDelegationSurface,
     enforce_customer_key_terminus,
     is_customer_attributed,
@@ -287,6 +288,9 @@ from omnimarket.models.delegation.wire.model_answer_gate_request import (
 )
 from omnimarket.models.delegation.wire.model_attempt_configuration import (
     ModelAttemptConfiguration,
+)
+from omnimarket.models.delegation.wire.model_attempt_rubric_verdict import (
+    ModelAttemptRubricVerdict,
 )
 from omnimarket.models.delegation.wire.model_named_test_run import ModelNamedTestRun
 from omnimarket.models.delegation.wire.model_named_test_run_request import (
@@ -640,6 +644,7 @@ def derive_attempt_acceptance(
     required_bar: float | None,
     rule_evaluations: tuple[ModelQualityRuleEvaluation, ...],
     no_rung_can_satisfy: bool = False,
+    rubric_verdict: ModelAttemptRubricVerdict | None = None,
 ) -> tuple[EnumDelegationAcceptanceDecision, EnumDelegationAcceptanceReason, str]:
     """Derive the typed accept/climb verdict and a reason that names the decider.
 
@@ -690,10 +695,19 @@ def derive_attempt_acceptance(
             f"score_vs_bar="
             f"{'below_bar' if quality_score < required_bar else 'at_or_above_bar'}"
         )
+    if rubric_verdict is not None and rubric_verdict.outcome == "UNDETERMINED":
+        # OMN-26705: an undetermined rubric is said, never folded into a pass.
+        undetermined = ",".join(rubric_verdict.undetermined_criteria) or "none_named"
+        detail = f"{detail} rubric=UNDETERMINED undetermined_criteria={undetermined}"
     if quality_passed:
+        # OMN-26705: accepted with a score under its declared bar (a code class
+        # decided by executed checks) is not "the bar was met".
+        below_bar = required_bar is not None and quality_score < required_bar
         return (
             EnumDelegationAcceptanceDecision.ACCEPT,
-            EnumDelegationAcceptanceReason.QUALITY_BAR_MET,
+            EnumDelegationAcceptanceReason.EXECUTED_CHECKS_PASSED
+            if below_bar
+            else EnumDelegationAcceptanceReason.QUALITY_BAR_MET,
             detail,
         )
     named_vetoes = _named_blocking_vetoes(rule_evaluations)
@@ -961,6 +975,10 @@ def _routing_tier_name(backend: ModelResolvedDelegationBackend) -> str:
     for a backend not declared in routing_tiers.yaml at all (should not occur
     for a resolved backend).
     """
+    # A probe ladder's rung names its own tier and no routing config declares it, so the
+    # lookup would only load the host's composed config for a backend it cannot hold.
+    if _ACTIVE_PROBE_LADDER.get() is not None:
+        return backend.tier
     return tier_for_backend(backend.backend_id) or backend.tier
 
 
@@ -2533,12 +2551,19 @@ class LocalDelegationDispatchPort:
         # Escalation budget from the task-class contract escalation_policy
         # (OMN-13849). None -> the class declares no budget; fall back to the bus
         # orchestrator's default so both paths escalate the same bounded count.
-        max_escalations = resolve_task_class_max_escalations(task_type)
-        if max_escalations is None:
-            max_escalations = _DEFAULT_MAX_ESCALATIONS
-        # OMN-21212: a probe ladder may climb every rung it names, and no more.
+        # OMN-21212: a probe ladder may climb every rung it names, and no more. It
+        # never reads the budget from the routing config, which a host's own bifrost
+        # overlay shapes: an overlay the packaged tiers refuse would end the run
+        # before its first rung and turn a synthetic probe red on that host alone.
         if probe_walk is not None:
             max_escalations = probe_walk.length - 1
+        else:
+            declared_escalations = resolve_task_class_max_escalations(task_type)
+            max_escalations = (
+                _DEFAULT_MAX_ESCALATIONS
+                if declared_escalations is None
+                else declared_escalations
+            )
 
         # OMN-21214: rung deadlines with a reserve. The chain has the class's
         # execution budget from now. Each rung's attempts (its retries and
@@ -3259,6 +3284,14 @@ class LocalDelegationDispatchPort:
                 # typed refusal about the account or the model terminalises it:
                 # there is no house fallback for a customer (INV-068).
                 customer_route = _is_customer_byok_route(backend)
+                # OMN-25506: a customer's own key the provider refused states
+                # the typed reason, never the provider's sentence.
+                if (
+                    customer_route
+                    and transport_failure_class
+                    is EnumDelegationFailureClass.PROVIDER_AUTH_FAILED
+                ):
+                    transport_failure_message = CUSTOMER_PROVIDER_KEY_REJECTED_MESSAGE
                 typed_refusal = (
                     transport_failure_class in _TYPED_ACCOUNT_OR_MODEL_REFUSALS
                 )
@@ -3812,6 +3845,7 @@ class LocalDelegationDispatchPort:
                 required_bar=_declared_required_bar(task_type),
                 rule_evaluations=gate_result.rule_evaluations,
                 no_rung_can_satisfy=gate_result.no_rung_can_satisfy,
+                rubric_verdict=rubric_verdict,
             )
             # OMN-22212: a refused secret or exfiltration request is terminal.
             # The refusal is the right answer and no other rung improves it, so
@@ -4110,7 +4144,7 @@ class LocalDelegationDispatchPort:
                 # backend.model_id when the endpoint offered no /v1/models
                 # evidence (e.g. a cloud backend), which is unchanged pre-ticket
                 # behavior.
-                attributed_model_id = result.served_model_id or backend.model_id
+                attributed_model_id = result.served_model_id or "unknown"  # OMN-18079
                 # 5. PROJECTION — materialize the local evidence row from the
                 #    terminal, carrying the REAL gate verdict and the CUMULATIVE
                 #    metered cost across every attempt (never a hardcoded PASS,
@@ -4747,6 +4781,10 @@ class LocalDelegationDispatchPort:
         Returns ``{}`` when nothing was withheld, so the key stays absent rather
         than null on every other terminal.
         """
+        # A probe ladder walks rungs of its own, so the production ladder holds no rung
+        # this run failed to reach, and reading it would load the host's composed config.
+        if _ACTIVE_PROBE_LADDER.get() is not None:
+            return {}
         # OMN-20154: a rung the provider's quota state withholds is not a
         # credential problem, so the projection's blocks are honoured here too.
         rung = credential_withheld_rung(task_type, quota_state=self._quota_snapshot(()))
