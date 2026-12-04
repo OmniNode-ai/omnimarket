@@ -9,27 +9,7 @@ summary: >-
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-requirements:
-- id: clean-walk-runtime
-  statement: The existing clean VM effect starts through its declared runtime contract and reports its measured outcome.
-  acceptance:
-  - id: DoD1
-    statement: The canonical runtime invokes the walk handler and retains its receipt and VM cleanup result.
-- id: clean-walk-failed-status
-  statement: A walk whose outcome is failed ends the run as failed.
-  acceptance:
-  - id: DoD2
-    statement: The canonical runtime classifies a failed walk receipt as a failed run and the receipt serializes status failed.
-- id: req-omn19915-c30-c31-overlay-models
-  statement: The C30 and C31 probe nodes' overlay documents have typed models in omnimarket that their overlay files can be pinned to ahead of the nodes.
-  acceptance:
-  - id: AC4
-    statement: 'AC4: ModelC30ProbeOverlay and ModelC31ProbeOverlay validate the overlay documents of the C30 and C31 probe nodes and refuse malformed ones -- falsifier: tests/unit/models/test_c30_c31_probe_overlay_documents_omn19915.py fails collection or any of its tests fails'
-- id: c30-c31-unit-bus
-  statement: The C30 and C31 host units publish their run on the lane bus their node overlay declares, with the lane declaration table found by reference and no broker address or credential written into a unit.
-  acceptance:
-  - id: DoD3
-    statement: The C30 and C31 units declare ONEX_WORKSPACE_CONFIG_ROOT (and not OMNIBASE_PATH, which measurably broke the C30 delegate clause on h202), and each tick publishes through the declared broker publisher.
+requirements: []
 evidence_requirements:
 - kind: tests
   description: Real local runtime and bus adapter, with the existing stub Tart transport and a successful receipt control.
@@ -115,3 +95,35 @@ dod_evidence:
     check_value: |-
       uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane ob-walk-1150 -- uv run --frozen pytest tests/nodes/node_onboarding_clean_vm_walk/test_clean_vm_walk.py -q --no-cov -k test_walk_runs_through_canonical_runtime
     cwd: .
+- id: dod-omn19915-c30-c31-retired-labels
+  description: The contract retires DoD1, DoD2, AC4 and DoD3, which the live OMN-19915 ticket no longer carries, through supersedes_ac_binding; the retired items keep running their checks and this item binds no criterion the ticket carries.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_c30_c31_probe_bus_env.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  supersedes_ac_binding:
+  - item: runtime-entry
+    label: DoD1
+    reason_kind: no_longer_applicable
+    reason: 'DoD1 was deleted from the live OMN-19915 ticket (read 2026-12-04T08:26:18Z), which now carries AC1 to AC3; its check keeps running under its own item'
+    retired_by: q-auto6954-0826
+    retired_at: '2026-12-04T09:10:00Z'
+  - item: failed-walk-status
+    label: DoD2
+    reason_kind: no_longer_applicable
+    reason: 'DoD2 was deleted from the live OMN-19915 ticket (read 2026-12-04T08:26:18Z), which now carries AC1 to AC3; its check keeps running under its own item'
+    retired_by: q-auto6954-0826
+    retired_at: '2026-12-04T09:10:00Z'
+  - item: dod-omn19915-c30-c31-overlay-models-tests
+    label: AC4
+    reason_kind: no_longer_applicable
+    reason: 'AC4 was deleted from the live OMN-19915 ticket (read 2026-12-04T08:26:18Z), which now carries AC1 to AC3; its check keeps running under its own item'
+    retired_by: q-auto6954-0826
+    retired_at: '2026-12-04T09:10:00Z'
+  - item: c30-c31-unit-bus-env
+    label: DoD3
+    reason_kind: no_longer_applicable
+    reason: 'DoD3 was deleted from the live OMN-19915 ticket (read 2026-12-04T08:26:18Z), which now carries AC1 to AC3; its check keeps running under its own item'
+    retired_by: q-auto6954-0826
+    retired_at: '2026-12-04T09:10:00Z'
