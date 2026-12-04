@@ -16,8 +16,8 @@ import pytest
 
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import (
     _app,
-    _Runner,
     _selected_rows,
+    _SetupFailureRunner,
     _type,
 )
 
@@ -32,7 +32,8 @@ _LOCKED = (
 
 
 async def _save_note(errors: str) -> str:
-    runner = _Runner(
+    # AC86 reads both stores successfully before setup can report its own error.
+    runner = _SetupFailureRunner(
         [], code=1, errors=errors, by_command=_selected_rows(connection=False)
     )
     app = _app(runner)

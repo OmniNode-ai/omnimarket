@@ -210,6 +210,8 @@ def price_pair(entry: ModelCatalogEntry) -> str:
 def entry_key(entry: ModelCatalogEntry) -> str:
     """One row per model, and per server for a model two servers run (OMN-23413)."""
     key = f"{entry.provider}\t{entry.model_id}"
+    if entry.connection_id:
+        return f"{key}\tconnection:{entry.connection_id}"
     return f"{key}\t{entry.server_url}" if entry.server_url else key
 
 

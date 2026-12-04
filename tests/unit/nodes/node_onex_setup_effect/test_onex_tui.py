@@ -272,6 +272,17 @@ class _Runner:
         return 0
 
 
+class _SetupFailureRunner(_Runner):
+    # AC86 requires a successful selection read before the failing setup step.
+    async def capture(
+        self, argv: tuple[str, ...], stdin: str | None = None
+    ) -> tuple[int, str, str]:
+        code, output, error = await super().capture(argv, stdin)
+        if argv[:2] in (("models", "list"), ("models", "connections")):
+            return 0, output, ""
+        return code, output, error
+
+
 async def _status() -> ModelTuiStatus:
     return ModelTuiStatus(model="Qwen3.8-27B", delegation="off")
 
@@ -1606,7 +1617,7 @@ async def test_a_failed_switch_prints_one_line_with_the_step_and_its_fix() -> No
         }
     )
     rows = _selected_rows(connection=False)
-    runner = _Runner(
+    runner = _SetupFailureRunner(
         ["Welcome To OmniNode Delegation Onboarding"],
         code=1,
         by_command={**rows, ("delegation", "on"): stopped},  # OMN-23413: global switch

@@ -41,6 +41,8 @@ class ModelTuiTask(BaseModel):
     title: str
     model: str
     ok: bool
+    cost_usd: Decimal | None = None
+    returned_to_claude: bool = False
     saved_usd: Decimal | None = None
 
 

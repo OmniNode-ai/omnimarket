@@ -108,9 +108,31 @@ class HandlerEndpointConnections:
                 status="refused", message="This connection is not configured."
             )
         if request.operation == "remove" and existing is not None:
-            self._routes(existing, remove=True)
-            remove_named_connection(existing.connection_id, db_path=self.db_path)
-            self._clear_selection_and_proofs(existing)
+            if not set(request.models).issubset(existing.models):
+                return ModelEndpointConnectionResult(
+                    status="refused",
+                    message="This model is no longer saved on the connection.",
+                )
+            remaining = tuple(
+                m for m in existing.models if request.models and m not in request.models
+            )
+            if remaining:
+                self._routes(
+                    existing.model_copy(update={"models": remaining}), previous=existing
+                )
+                self._clear_selection_and_proofs(existing, keep=remaining)
+                register_named_connection(
+                    existing.connection_id,
+                    existing.provider,
+                    existing.url,
+                    remaining,
+                    None,
+                    db_path=self.db_path,
+                )
+            else:
+                self._routes(existing, remove=True)
+                self._clear_selection_and_proofs(existing)
+                remove_named_connection(existing.connection_id, db_path=self.db_path)
             return ModelEndpointConnectionResult(
                 status="ready", connections=self._connections()
             )
@@ -358,17 +380,24 @@ class HandlerEndpointConnections:
             yaml.safe_dump({**document, "backends": kept}, sort_keys=False),
         )
 
-    def _clear_selection_and_proofs(self, connection: ModelEndpointConnection) -> None:
+    def _clear_selection_and_proofs(
+        self, connection: ModelEndpointConnection, *, keep: tuple[str, ...] = ()
+    ) -> None:
         import json
 
         choice = first_choice_path(self.db_path)
         if choice.is_file():
             document = json.loads(choice.read_text())
-            if document.get("provider") == "connection:" + connection.connection_id:
+            if (
+                document.get("provider") == "connection:" + connection.connection_id
+                and document.get("model") not in keep
+            ):
                 self._atomic(choice, "{}")
-        self._clear_proofs(connection)
+        self._clear_proofs(connection, keep=keep)
 
-    def _clear_proofs(self, connection: ModelEndpointConnection) -> None:
+    def _clear_proofs(
+        self, connection: ModelEndpointConnection, *, keep: tuple[str, ...] = ()
+    ) -> None:
         import json
 
         from omnimarket.inference.local_byok_credential_adapter import (
@@ -378,7 +407,14 @@ class HandlerEndpointConnections:
         proofs = local_model_tests_path(self.db_path)
         if proofs.is_file():
             document = json.loads(proofs.read_text())
-            if document.pop("connection:" + connection.connection_id, None) is not None:
+            key = "connection:" + connection.connection_id
+            if key in document:
+                if keep:
+                    document[key] = [
+                        row for row in document[key] if row.get("model") in keep
+                    ]
+                else:
+                    del document[key]
                 self._atomic(proofs, json.dumps(document, indent=2, sort_keys=True))
 
     @staticmethod

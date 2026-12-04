@@ -142,6 +142,8 @@ def _recent(db: Path) -> tuple[ModelTuiTask, ...]:
             title=task.title,
             model=task.model,
             ok=task.ok,
+            cost_usd=_money(task.cost_usd),
+            returned_to_claude=task.returned_to_claude,
             saved_usd=_money(task.saved_usd),
         )
         for task in read_history(db)[:RECENT]

@@ -36,6 +36,8 @@ class PastTask:
     ok: bool
     #: ``None`` when no saving was measured.
     saved_usd: float | None
+    cost_usd: float | None = None
+    returned_to_claude: bool = False
 
     @property
     def title(self) -> str:
@@ -65,10 +67,16 @@ def read_history(path: Path | None = None) -> tuple[PastTask, ...]:
         return ()
     try:
         with closing(sqlite3.connect(f"{store.as_uri()}?mode=ro", uri=True)) as db:
+            columns = {
+                row[1] for row in db.execute("PRAGMA table_info(delegation_events)")
+            }
+            # Older ledgers predate the optional cost and caller columns.
+            cost = "cost_usd" if "cost_usd" in columns else "NULL"
+            caller = "delegated_by" if "delegated_by" in columns else "NULL"
             rows = db.execute(
                 "select created_at, prompt_text, response_text, model_name,"
                 " terminal_failure_cause, modelled_savings_usd, savings_measurement"
-                " from delegation_events where coalesce(prompt_text, '') != ''"
+                f", {cost}, {caller} from delegation_events where coalesce(prompt_text, '') != ''"
                 " order by created_at desc limit ?",
                 (LIMIT,),
             ).fetchall()
@@ -81,11 +89,22 @@ def read_history(path: Path | None = None) -> tuple[PastTask, ...]:
             answer=str(answer or ""),
             model=str(model or ""),
             ok=not cause,
+            cost_usd=cost,
+            returned_to_claude=(
+                cause == "returned_to_caller"
+                and str(caller or "").casefold().replace("_", "-")
+                in (
+                    "",
+                    "delegate-skill-orchestrator",
+                    "claude-code",
+                    "claude-code-hook",
+                )
+            ),
             saved_usd=float(saved)
             if saved is not None and measurement == "measured"
             else None,
         )
-        for at, prompt, answer, model, cause, saved, measurement in rows
+        for at, prompt, answer, model, cause, saved, measurement, cost, caller in rows
     )
 
 
