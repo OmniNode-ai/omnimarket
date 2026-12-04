@@ -32,7 +32,13 @@ class _Said:
         self._claude_fix = ""  # as DelegationScreen.__init__ sets it
         self._enabled, self.reading, self._busy = True, reading, False
         self._hooks = {} if hook is None else {"prompt_hook": hook}
-        self._selection = type("S", (), {"entries": entries})()
+        # AC86 reads the saved status for each model.
+        self._selection = cli_tui.ModelTuiSelection(
+            entries=tuple(
+                sup.entry(name, context=None, price_in="0", price_out="0")
+                for name in entries
+            )
+        )
         self.notes: list[str] = []
 
     def any_on(self) -> bool:

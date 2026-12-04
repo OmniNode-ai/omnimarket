@@ -53,7 +53,8 @@ _REFUSAL = (
 def _only_openrouter_ready() -> ModelTuiSelection:
     return ModelTuiSelection(
         entries=(
-            model_entry(QWEN, provider="local", url=LOCAL_URL, status="untested"),
+            # AC86 counts an untested model as runnable.
+            model_entry(QWEN, provider="local", url=LOCAL_URL, status="failed"),
             model_entry(GEMINI, price_in="0.08", price_out="0.30"),
         ),
         first=("openrouter", GEMINI),
@@ -150,7 +151,9 @@ async def test_refusal_turns_into_the_question() -> None:
         assert "onex models add" not in screen_text(the_app)
         assert toasts(the_app, "error") == []
         await _press_x_on(pilot, the_app, "openrouter")
-        assert "only provider tasks can use" in screen_text(the_app)
+        # AC87 keeps another runnable provider available despite a CLI refusal.
+        question = text_in(the_app, the_app.screen.query_one("#rm-question"))
+        assert "Other saved models remain." in " ".join(question.split())
         await pilot.click("#rm-yes")
         await settle(pilot, 16)
     assert _removes(backend)[-1] == ("models", "remove", "openrouter", "--allow-last")

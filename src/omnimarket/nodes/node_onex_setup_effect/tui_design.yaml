@@ -966,7 +966,12 @@ words:
   remove_provider_failed: "{provider} was not removed: {reason}"
   # The last provider tasks can use (OMN-26620 amendment 15): asked, in amber.
   remove_last_question: "{provider} is the only provider tasks can use. If you remove it, onex can't run tasks until you add another."
-  remove_last_retry: "{provider} is the only provider tasks can use. Press x again to remove it anyway."
+  # OMN-26620 AC87 — consent to turn delegation off after removing its last runnable model.
+  remove_last_and_stop: "{provider} is the only provider tasks can use. If you remove it, onex can't run tasks until you add another, and delegation turns off."
+  remove_model_title: "Remove model"
+  remove_last_model_and_stop: "{model} is the only model tasks can use. If you remove it, onex can't run tasks until you add another, and delegation turns off."
+  remove_tested_provider: "Removing {provider} needs confirmation. Other saved models remain. Remove it anyway?"
+  remove_last_retry: "{provider} needs confirmation before removal. Press x again to remove it anyway."
   button_keep_it: Keep it
   button_remove_anyway: Remove anyway
   # The card under the key box: the provider being added, from models.dev

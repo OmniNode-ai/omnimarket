@@ -359,12 +359,16 @@ async def test_a_providers_only_model_is_not_asked_about() -> None:
     """O6: the CLI cannot drop a key's only model; the page says what can."""
 
     def chosen() -> ModelTuiSelection:
-        return ModelTuiSelection(entries=(model_entry(GEMINI),))
+        # Another model can run: removing the last runnable one asks instead
+        # (amendment 18 AC87, test_delegation_guard_omn26620).
+        local = model_entry(QWEN, provider="local", url=LOCAL_URL)
+        return ModelTuiSelection(entries=(local, model_entry(GEMINI)))
 
     backend = Backend()
     the_app = app(backend, chosen=chosen)
     async with the_app.run_test(size=_SIZE) as pilot:
         await _open(pilot)
+        await pilot.press("down")  # the hosted provider's only model
         await pilot.press("x")
         await settle(pilot, 8)
         assert type(the_app.screen).__name__ == "ModelPickScreen"

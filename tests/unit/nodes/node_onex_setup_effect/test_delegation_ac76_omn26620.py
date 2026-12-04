@@ -49,7 +49,8 @@ async def test_delegation_names_first_model(size: tuple[int, int]) -> None:
         )
         the_app.screen.selection_read(none_ready)
         await settle(pilot)
-        warning = text_in(the_app, the_app.screen.query_one("#deleg-first"))
+        # AC86 uses one warning for both a failed selection and an empty setup.
+        warning = text_in(the_app, the_app.screen.query_one("#dnote"))
         assert (
             " ".join(warning.split())
             == "No model can run tasks yet. Add a provider on the Providers tab."
