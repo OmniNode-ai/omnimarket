@@ -1,0 +1,41 @@
+{
+  "schema": "c16_receipt_identity_readback.v1",
+  "ticket_id": "OMN-26122",
+  "probe": "c16-receipt-identity",
+  "workflow": "chain-canary-c16-receipt-identity.yml",
+  "workflow_repo": "omnibase_infra",
+  "source": "rolling work ledger STATUS rows of lanes q-tkt26122-2335 and q-unblk26566-2356; no job log was re-read here, this host has no GitHub read path",
+  "ac1_cause": {
+    "summary": "The healthy run of the probe ended with a receipt of status failed, so R-DELEG-11 skipped. The recorded cause of that failed healthy run is the real quality gate refusing a liveness submission classed test (omnimarket#7044 classed it document with a self-declared one-word answer). The same signature recurred on run 46279175179 and the next run, 46312937106, reads green.",
+    "newest_failure_text": [
+      {
+        "run_id": 46279175179,
+        "job_id": 141397214257,
+        "step": 11,
+        "line": "C16 RED -- R-DELEG-11 SKIP: the healthy run produced no completed receipt (receipt status=failed)"
+      },
+      {
+        "run_id": 46064337534,
+        "step": "healthy liveness run",
+        "line": "receipt status='failed': quality gate refused a well-formed answer (0.85, TASK_MISMATCH missing @pytest.mark.unit)"
+      }
+    ]
+  },
+  "ac2_green_runs": {
+    "newest_run_id": 46312937106,
+    "job_id": 141503241495,
+    "created_at": "2026-11-29T21:34:53Z",
+    "jobs": {"141503241495": "success"},
+    "steps": {"R-DELEG-11": "PASS", "R-DELEG-12": "PASS", "R-DELEG-26": "PASS"},
+    "conclusion": "success"
+  },
+  "ac2_clause_table": {
+    "removed_assertions": [],
+    "retired_facts_not_restored": [],
+    "kept_on_origin_dev": ["R-DELEG-11", "R-DELEG-12", "R-DELEG-26"]
+  },
+  "ac3_status_row": {
+    "ledger_row": "crit=C16 probe=c16-receipt-identity verdict=green read_at=2026-11-29T23:50:00Z",
+    "verdict": "green"
+  }
+}
