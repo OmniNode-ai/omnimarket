@@ -196,11 +196,12 @@ def read_run(
     # The routing ladder files OpenRouter under its own tier name (cheap_frontier); the chain the checks declare names the rung
     # by its provider, so an attempt the openrouter provider answered reads as that rung.
     tiers = [_rung(a) for a in attempts if isinstance(a, dict)]
+    # The attempt record names its backend and model backend_id and model_id; the older flat spellings stay as fallbacks.
     hops = [
         {
             "tier": _rung(a),
-            "backend": a.get("backend_ref") or a.get("backend"),
-            "model": a.get("model_used") or a.get("model"),
+            "backend": a.get("backend_id") or a.get("backend_ref") or a.get("backend"),
+            "model": a.get("model_id") or a.get("model_used") or a.get("model"),
             "outcome": a.get("acceptance_decision"),
         }
         for a in attempts
