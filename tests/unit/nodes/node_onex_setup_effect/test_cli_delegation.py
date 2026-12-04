@@ -79,6 +79,9 @@ class _Claude:
             def skill_state(self, developer: bool) -> str:
                 return outer.skill
 
+            def undo_customer_install(self) -> None:
+                outer.skill = "not_installed"
+
             def disable_customer_plugin(self) -> None:
                 outer.skill = "disabled"
 
@@ -101,6 +104,8 @@ def _obs(
     step: str, status: str, claude_code: str | None = None
 ) -> ModelSetupObservation:
     evidence = {"claude_code": claude_code} if claude_code else {}
+    if step == "claude-plugin" and status == "success":
+        evidence["customer_hook"] = "installed"
     return ModelSetupObservation(
         step=step,
         status=status,
@@ -116,11 +121,15 @@ def _run(
     monkeypatch.setattr(cli_delegation, "_has_runnable_model", lambda: True)
     switched: list[tuple[str, ...]] = []
     monkeypatch.setattr(cli_delegation, "HandlerSetupClaude", claude.make)
-    monkeypatch.setattr(
-        cli_delegation,
-        "_switch",
-        lambda on: switched.append(("on",) if on else ("off",)),
-    )
+    guard = cli_delegation.delegation_switch_enabled()
+
+    def save_guard(on: bool) -> None:
+        nonlocal guard
+        guard = on
+        switched.append(("on",) if on else ("off",))
+
+    monkeypatch.setattr(cli_delegation, "_switch", save_guard)
+    monkeypatch.setattr(cli_delegation, "delegation_switch_enabled", lambda: guard)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     (tmp_path / "home").mkdir(exist_ok=True)
     work = tmp_path / "a work folder"
@@ -211,10 +220,11 @@ def test_migration_refusal_preserves_the_guard_and_plugin(
         hooks=[_obs("claude-hooks", "action_required")],
     )
     claude.remove_error = True
+    monkeypatch.setattr(cli_delegation, "delegation_switch_enabled", lambda: True)
     code, document, switched = _run(monkeypatch, tmp_path, claude, "off")
     assert code == 1
-    # AC102 runs migration before switching the plugin or the guard.
-    assert switched == []
+    # AC102 restores the original guard if retiring the legacy hook fails.
+    assert switched == [("off",), ("on",)]
     assert claude.skill == "enabled"
     assert document["status"] == "action_required"
     assert "old delegation setup" in str(document["fix"])

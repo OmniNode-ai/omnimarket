@@ -59,16 +59,43 @@ elif args == ['plugin', 'list', '--json']:
     print(json.dumps([{'id': key, 'scope':'user', 'enabled': value} for key,value in state['plugins'].items()]))
 elif args[:3] == ['plugin','marketplace','add']:
     print('ok')
+elif args == ['plugin', 'update', customer, '--scope', 'user']:
+    if not state.get('stale_update'):
+        registry = root/'plugins/installed_plugins.json'
+        data = json.loads(registry.read_text())
+        data['plugins'][customer][0].update(installPath=str(root/'package'), version='1')
+        registry.write_text(json.dumps(data))
+    print('ok')
 elif args[:2] == ['plugin','install'] and args[2] == customer:
     state['plugins'][customer] = True
-    (root/'plugins/installed_plugins.json').write_text(json.dumps({'version':2,'plugins':{customer:[{'scope':'user','installPath':str(root/'package'),'version':'1'}]}}))
+    registry = root/'plugins/installed_plugins.json'
+    data = json.loads(registry.read_text())
+    data['plugins'][customer] = [{'scope':'user','installPath':str(root/'package'),'version':'1'}]
+    registry.write_text(json.dumps(data))
     print('ok')
-elif args == ['plugin','uninstall','onex-delegation@onex-delegation-local','--scope','user']:
+elif args == ['plugin','uninstall',customer,'--scope','user','--keep-data']:
+    del state['plugins'][customer]
+    registry = root/'plugins/installed_plugins.json'
+    data = json.loads(registry.read_text())
+    del data['plugins'][customer]
+    registry.write_text(json.dumps(data))
+elif args == ['plugin','install','onex-delegation@onex-delegation-local','--scope','user']:
+    state['plugins'][args[2]] = True
+    registry = root/'plugins/installed_plugins.json'
+    data = json.loads(registry.read_text())
+    data['plugins'][args[2]] = [{'scope':'user','installPath':str(root/'package'),'version':'1'}]
+    registry.write_text(json.dumps(data))
+elif args == ['plugin','disable','onex-delegation@onex-delegation-local','--scope','user']:
+    state['plugins'][args[2]] = False
+elif args == ['plugin','uninstall','onex-delegation@onex-delegation-local','--scope','user','--keep-data']:
     del state['plugins'][args[2]]
     registry = root/'plugins/installed_plugins.json'
     data = json.loads(registry.read_text())
     del data['plugins'][args[2]]
     registry.write_text(json.dumps(data))
+    if state.get('partial_uninstall'):
+        (root/'state').write_text(json.dumps(state))
+        sys.exit(1)
     print('ok')
 elif args[:2] in (['plugin','enable'],['plugin','disable']) and args[2:] == [customer,'--scope','user','--json']:
     if state['plugins'].get(customer) is (args[1] == 'enable'):
@@ -99,6 +126,16 @@ class Environment:
         package.mkdir(parents=True)
         (package / "plugin.json").write_text(
             json.dumps({"name": "onex", "version": "1"})
+        )
+        hooks = root / "package/hooks/hooks.json"
+        hooks.parent.mkdir()
+        prompt = {
+            "type": "command",
+            "command": '"${CLAUDE_PLUGIN_ROOT}/hooks/run-onex" prompt',
+        }
+        (hooks.parent / "run-onex").write_text("#!/bin/sh\nexit 0\n")
+        hooks.write_text(
+            json.dumps({"hooks": {"UserPromptSubmit": [{"hooks": [prompt]}]}})
         )
         binary = root / "claude"
         binary.write_text(_FAKE)
@@ -357,10 +394,104 @@ def test_legacy_plugin_and_rows_are_removed_once(machine, action):
     stamp = settings.stat().st_mtime_ns
     assert machine.run(action)[0] == 0
     assert (
-        machine.calls().count(["plugin", "uninstall", LEGACY, "--scope", "user"]) == 1
+        machine.calls().count(
+            ["plugin", "uninstall", LEGACY, "--scope", "user", "--keep-data"]
+        )
+        == 1
     )
     assert settings.stat().st_mtime_ns == stamp
     assert history.read_bytes() == b"retained run history"
+
+
+def _skill_only_install(machine, **flags):
+    machine.configure({CUSTOMER: True, LEGACY: True}, **flags)
+    old = machine.root / "old-cache/0.3.3"
+    (old / ".claude-plugin").mkdir(parents=True)
+    (old / ".claude-plugin/plugin.json").write_text('{"name":"onex","version":"0.3.3"}')
+    skill = old / "skills/delegate/SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("Delegate a task")
+    registry = machine.root / "plugins/installed_plugins.json"
+    data = json.loads(registry.read_text())
+    data["plugins"][CUSTOMER][0].update(installPath=str(old), version="0.3.3")
+    registry.write_text(json.dumps(data))
+    machine.mask = True
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_skill_only_install_must_gain_hook_before_migration(machine, stale):
+    _skill_only_install(machine, stale_update=stale)
+    code, doc = machine.run("on")
+    update = ["plugin", "update", CUSTOMER, "--scope", "user"]
+    uninstall = ["plugin", "uninstall", LEGACY, "--scope", "user", "--keep-data"]
+    assert update in machine.calls()
+    if stale:
+        assert code == 1
+        assert doc["fix"]
+        assert machine.plugins() == {CUSTOMER: True, LEGACY: True}
+        assert uninstall not in machine.calls()
+    else:
+        assert code == 0
+        assert doc["restart_note"]
+        assert machine.calls().index(update) < machine.calls().index(uninstall)
+        assert machine.plugins() == {CUSTOMER: True}
+        assert machine.run("on")[0] == 0
+        assert machine.calls().count(update) == 1
+    assert machine.mask
+
+
+def test_upgrade_failure_restores_the_working_customer_version(machine, monkeypatch):
+    _skill_only_install(machine)
+    registry = machine.root / "plugins/installed_plugins.json"
+    before = json.loads(registry.read_text())
+
+    def refuse(_on):
+        raise OSError("read-only")
+
+    monkeypatch.setattr(cli, "_switch", refuse)
+    code, doc = machine.run("on")
+    assert code == 1
+    assert doc["fix"]
+    assert json.loads(registry.read_text()) == before
+    assert machine.plugins() == {CUSTOMER: True, LEGACY: True}
+    assert machine.mask
+
+
+@pytest.mark.parametrize("failure", ["disable", "switch", "settings"])
+def test_failed_off_keeps_the_working_legacy_hook(machine, monkeypatch, failure):
+    _skill_only_install(machine, fail=failure)
+    if failure == "switch":
+
+        def refuse(_on):
+            raise OSError("read-only")
+
+        monkeypatch.setattr(cli, "_switch", refuse)
+    if failure == "settings":
+        (machine.root / "settings.json").write_text("invalid")
+    code, doc = machine.run("off")
+    assert code == 1
+    assert doc["fix"]
+    assert machine.plugins() == {CUSTOMER: True, LEGACY: True}
+    assert [
+        "plugin",
+        "uninstall",
+        LEGACY,
+        "--scope",
+        "user",
+        "--keep-data",
+    ] not in machine.calls()
+    assert machine.mask
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_failed_uninstall_restores_legacy_plugin_and_guard(machine, enabled):
+    machine.configure({CUSTOMER: True, LEGACY: enabled}, partial_uninstall=True)
+    machine.mask = True
+    code, doc = machine.run("off")
+    assert code == 1
+    assert doc["fix"]
+    assert machine.plugins() == {CUSTOMER: True, LEGACY: enabled}
+    assert machine.mask
 
 
 def test_enable_failure_leaves_hook_off(machine):
@@ -475,14 +606,18 @@ def test_unavailable_claude_leaves_both_parts_alone(
     assert all(call[:2] == ["auth", "status"] for call in machine.calls())
 
 
-def test_guard_failure_rolls_back_new_install(machine, monkeypatch):
+@pytest.mark.parametrize("plugins", [{}, {LEGACY: True}])
+def test_guard_failure_rolls_back_new_install(machine, monkeypatch, plugins):
+    machine.configure(plugins)
+
     def fail_guard(_on):
         raise RuntimeError("private diagnostic")
 
     monkeypatch.setattr(cli, "_switch", fail_guard)
     code, doc = machine.run("on")
     assert code == 1
-    assert machine.plugins() == {CUSTOMER: False}
+    # AC102 restores the original registration set when the switch fails.
+    assert machine.plugins() == plugins
     assert not machine.mask
     assert not machine.hook
     assert not doc.get("restart_note")

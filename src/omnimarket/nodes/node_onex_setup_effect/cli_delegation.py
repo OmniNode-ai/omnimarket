@@ -370,7 +370,10 @@ def _change_locked(on: bool, json_output: bool, prompts: bool, replace: bool) ->
         raise SystemExit(1)
     step = HandlerSetupClaude(name="claude-plugin")
     previous_mask = delegation_switch_enabled()
+    previous_switches = read_switches()
+    changed_prompts = False
     skill = before
+    previous_registration = None
     changed_plugin = False
     changed_hooks = False
     hook_step = None
@@ -402,8 +405,6 @@ def _change_locked(on: bool, json_output: bool, prompts: bool, replace: bool) ->
             _set_developer_hook(hook_step, plan, on, hook_before)
             changed_hooks = _developer_hook_installed(hook_before) != on
         else:
-            fix = "The old delegation setup could not be removed. Open Claude Code and review its plugins and hook settings."
-            migrated = step.remove_legacy_delegation()
             if on and before == "not_installed":
                 fix = "The onex plugin could not be installed. Open Claude Code and review its plugins."
                 changed_plugin = True
@@ -412,7 +413,21 @@ def _change_locked(on: bool, json_output: bool, prompts: bool, replace: bool) ->
                     raise SetupStepRefusedError(plugin.fix or fix)
             elif on and plugin.status != "success":
                 raise SetupStepRefusedError(plugin.fix or fix)
-            if on and before != "enabled":
+            elif on and plugin.evidence.get("customer_hook") != "installed":
+                fix = "Update onex to a version that includes the Claude Code delegation hook, then turn delegation on."
+                changed_plugin = True
+                previous_registration = step.customer_registration()
+                step.update_customer_plugin()
+                skill = step.skill_state(False)
+                plugin = step.observe(plan, delegation=True)
+            if on and (
+                plugin.status != "success"
+                or plugin.evidence.get("customer_hook") != "installed"
+            ):
+                raise SetupStepRefusedError(
+                    "Update onex to a version that includes the Claude Code delegation hook, then turn delegation on."
+                )
+            if on and skill != "enabled":
                 fix = "The delegate skill could not be enabled. Open Claude Code and check its plugins, then try again."
                 changed_plugin = True
                 step.enable_customer_plugin()
@@ -425,8 +440,12 @@ def _change_locked(on: bool, json_output: bool, prompts: bool, replace: bool) ->
         fix = "The delegation switch could not be saved. Check that your onex settings are writable and try again."
         if on or not plan.developer:
             _switch(on)
-        if on:
-            write_switches(read_switches().model_copy(update={"prompts": prompts}))
+        if on and previous_switches.prompts != prompts:
+            write_switches(previous_switches.model_copy(update={"prompts": prompts}))
+            changed_prompts = True
+        if not plan.developer:
+            fix = "The old delegation setup could not be removed. Open Claude Code and review its plugins and hook settings."
+            migrated = step.remove_legacy_delegation()
     except Exception as error:
         if isinstance(error, SetupStepRefusedError):
             fix = str(error)
@@ -443,11 +462,19 @@ def _change_locked(on: bool, json_output: bool, prompts: bool, replace: bool) ->
                 restore = _developer_hook_installed(hook_before)
                 if _developer_hook_installed(current) != restore:
                     _set_developer_hook(hook_step, plan, restore, current)
+        if changed_prompts:
+            with suppress(OSError):
+                write_switches(previous_switches)
+        if previous_registration is not None:
+            with suppress(OSError, RuntimeError, ValueError):
+                step.restore_customer_registration(previous_registration)
         if changed_plugin:
             with suppress(
                 OSError, RuntimeError, ValueError, subprocess.SubprocessError
             ):
-                if before == "enabled":
+                if before == "not_installed":
+                    step.undo_customer_install()
+                elif before == "enabled":
                     step.enable_customer_plugin()
                 else:
                     step.disable_customer_plugin()

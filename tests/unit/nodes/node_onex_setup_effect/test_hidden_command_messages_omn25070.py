@@ -116,6 +116,9 @@ class _Step:
     def enable_customer_plugin(self) -> None:
         pass
 
+    def undo_customer_install(self) -> None:
+        pass
+
     def disable_customer_plugin(self) -> None:
         pass
 
