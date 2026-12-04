@@ -11,6 +11,11 @@ requirements:
   acceptance:
   - id: AC2
     statement: 'AC2: one hourly host reconcile on h051 after the change exits 0 -- falsifier: the unit''s exit code and log line for that run'
+- id: req-omn26890-lock-floors
+  statement: The lock never resolves boto3 or cryptography below the floors omnimarket declares (delivered by omnibase_infra#6521, bound here by its own test).
+  acceptance:
+  - id: AC1
+    statement: "AC1: omnibase_infra's uv.lock resolves boto3 and cryptography at or above omnimarket's floors -- falsifier: a test that reads both lock files and compares the resolved versions with omnimarket's declared floors"
 evidence_requirements:
 - kind: tests
   description: The reconcile repair creates the absent link, check mode only reports it, and no registry unit names a venv bin/onex.
@@ -46,3 +51,12 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26890 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_host_reconcile_effect.py -k absent_shadow -q --no-cov
     cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn26890-ac1-lock-floors
+  description: 'The omnibase_infra test reads uv.lock and compares boto3 and cryptography with omnimarket''s floors; it merged with omnibase_infra#6521.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/ci/test_lockfile_omnimarket_floors_omn26890.py -q -n 0 -p no:cacheprovider
+    cwd: ${OMNI_HOME}/omnibase_infra
