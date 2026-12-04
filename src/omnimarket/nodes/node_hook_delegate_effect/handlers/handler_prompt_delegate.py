@@ -68,6 +68,9 @@ _DELEGATED: dict[EnumPromptDelegateOutcome, Outcome] = {
     EnumPromptDelegateOutcome.DECLINED: "declined",
     EnumPromptDelegateOutcome.NOT_ANSWERED: "returned_to_claude",
 }
+#: The detail of a DECLINED result whose answer was a prose refusal (_CANNOT),
+#: not the model's decline token: its row is returned_to_claude (R2-N2).
+PROSE_REFUSAL = "prose_refusal"
 #: The reason code of every delegated row: the allow-list let it through.
 SELF_CONTAINED = "self_contained"
 
@@ -188,6 +191,10 @@ class HandlerPromptDelegate:
     ) -> None:
         """One routing row for this decision; a failed write is reported, never raised."""
         outcome = _DELEGATED.get(result.outcome)
+        if result.detail == PROSE_REFUSAL:
+            # Spec AC53: a run the AC46 / AC46b checks return is
+            # returned_to_claude; declined is the model's own token (R2-N2).
+            outcome = "returned_to_claude"
         try:
             if outcome is None:
                 record_routing_decision(
@@ -243,13 +250,15 @@ class HandlerPromptDelegate:
             return self._pass(request.session_id, decided.outcome, rule=decided.rule)
         rule = decided.rule
         result = self._delegate.delegate(self._hook_request(request))
-        if result.outcome is EnumHookDelegateOutcome.DECLINED or (
-            result.answered and _CANNOT.match(result.answer)
-        ):
+        refused = result.outcome is not EnumHookDelegateOutcome.DECLINED and (
+            result.answered and bool(_CANNOT.match(result.answer))
+        )
+        if result.outcome is EnumHookDelegateOutcome.DECLINED or refused:
             return self._pass(
                 request.session_id,
                 EnumPromptDelegateOutcome.DECLINED,
                 rule=rule,
+                detail=PROSE_REFUSAL if refused else "",
                 model=result.model,
                 run_id=result.run_id,
             )
