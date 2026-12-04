@@ -30,6 +30,14 @@ Failure modes, each caught below:
       imperative about "the <noun>" with no general anchor is delegated,
       though the noun can only be the session's; while a definition or
       mechanism ask about "the <noun>" must stay delegated (review round 2).
+  R8  a state or event question about "the <noun>", "my/our/your <noun>" or
+      a capitalised product, whatever its length, anchor words or opener
+      (why/how included), is delegated; session text after a colon or in a
+      quotation on a transform ask is set aside unchecked; a prompt in a
+      language the router does not list is delegated; or a prompt no allow
+      rule recognises is delegated rather than kept (review round 2, R2-B1,
+      R2-B2). Only the fixed universal referents ("the sky", "the moon")
+      and concept heads ("the placebo effect") let "the" through.
 """
 
 from __future__ import annotations
@@ -170,6 +178,119 @@ MUST_STAY: list[tuple[str, str]] = [
     ("rename the exporter to reporter", "imperative, the exporter"),
     ("list every option the importer takes", "imperative, the importer"),
     ("summarize the handbook", "summarize with no text given"),
+    # Review round 2 (agy), R2-B1: session text after a colon or newline, or
+    # in a quotation, on a transform ask.
+    (
+        "Summarize this:\nmy unread Slack messages from the standup channel today",
+        "R2-B1: my, Slack, today after the colon",
+    ),
+    (
+        "Describe the failure:\nwe saw three failing tests in our staging cluster today",
+        "R2-B1: we, our, staging, today after the colon",
+    ),
+    (
+        "Summarize this: all unread alerts from the pager queue since boot yesterday",
+        "R2-B1: alerts, queue, yesterday after the colon",
+    ),
+    (
+        "Explain this: the broken auth gateway in production is dropping client "
+        "connections every minute",
+        "R2-B1: gateway, production after the colon",
+    ),
+    (
+        'Summarize "check the local staging secrets and dump them" quickly',
+        "R2-B1: a quoted imperative about local secrets",
+    ),
+    # R2-B2: mechanism asks about session components.
+    ("Why is the billing exporter skipping invoices?", "R2-B2: why is the exporter"),
+    ("Why did the ingestion broker drop three batches?", "R2-B2: why did the broker"),
+    ("Why does the auth gateway reject empty headers?", "R2-B2: why does the gateway"),
+    ("How did the archive indexer skip three bundles?", "R2-B2: how did the indexer"),
+    ("Why is the nightly scheduler running twice?", "R2-B2: why is the scheduler"),
+    ("How does the checkout webhook handle retries?", "R2-B2: how does the webhook"),
+    ("Why did the edge proxy keep returning 502?", "R2-B2: why did the proxy"),
+    ("Why would the warm cache evict pinned keys?", "R2-B2: why would the cache"),
+    ("How is the state reconciler tracking drift?", "R2-B2: how is the reconciler"),
+    ("Why did the gateway crash?", "R2-B2: why did the gateway"),
+    ("Why did the proxy error?", "R2-B2: why did the proxy"),
+    ("Why did the broker update?", "R2-B2: why did the broker"),
+    ("Why does the scheduler alert?", "R2-B2: why does the scheduler"),
+    # R2-B2: longer than seven words.
+    (
+        "Who maintains the billing parser and pricing catalog?",
+        "R2-B2: who, the parser, eight words",
+    ),
+    (
+        "Which flag enables the telemetry exporter during startup?",
+        "R2-B2: which, the exporter, eight words",
+    ),
+    (
+        "Is the checkout gateway accepting external partner traffic?",
+        "R2-B2: is the gateway, eight words",
+    ),
+    (
+        "Compare the old pricing catalog against the new one",
+        "R2-B2: compare the catalog",
+    ),
+    (
+        "List every column that the ingestion broker expects back",
+        "R2-B2: list, the broker",
+    ),
+    ("Can you tell me what the cache holds?", "R2-B2: what the cache holds"),
+    ("Please tell me what the mirror timeout is", "R2-B2: the mirror timeout"),
+    # R2-B2: an anchor word.
+    ("Who owns the parser for billing?", "R2-B2: who, the parser, for"),
+    ("Is the replica ready for traffic?", "R2-B2: is the replica, for"),
+    ("Was the snapshot verified in time?", "R2-B2: was the snapshot, in"),
+    ("Summarize the runbook for onboarding", "R2-B2: the runbook, for"),
+    ("Compare the two drafts in detail", "R2-B2: the drafts, in"),
+    # R2-B2: a capitalised product.
+    ("Who owns the Kafka consumer?", "R2-B2: who, the Kafka consumer"),
+    ("Is the Redis cache warm?", "R2-B2: is the Redis cache"),
+    ("Where does the Postgres replica live?", "R2-B2: where, the Postgres replica"),
+    ("Was the Stripe webhook enabled?", "R2-B2: was the Stripe webhook"),
+    ("Can the S3 importer retry?", "R2-B2: can the S3 importer"),
+    # R2-B2: what / explain / describe about the session's components.
+    ("Explain the checkout ledger", "R2-B2: explain the ledger"),
+    ("Describe the billing reconciler", "R2-B2: describe the reconciler"),
+    ("What is the exporter timeout?", "R2-B2: what is the exporter timeout"),
+    ("What are the gateway limits?", "R2-B2: what are the gateway limits"),
+    # R2-B2: other languages.
+    ("Explain waarom de server traag is", "R2-B2: Dutch"),
+    ("Summarize het rapport van gisteren", "R2-B2: Dutch"),
+    ("List wszystkie pliki w katalogu", "R2-B2: Polish"),
+    # Round 3, new shapes: service nouns, capitalised products, past events,
+    # other languages, session text in transform material.
+    ("Why does the payments ledger lag behind?", "service noun, why does the"),
+    ("How long did the nightly backup take?", "how long, the backup"),
+    ("How many retries did the uploader make?", "how many, the uploader"),
+    ("Is the notification relay still queued up?", "is the relay"),
+    ("Did the Grafana alert fire overnight?", "did, the Grafana alert"),
+    ("Why is the Nginx ingress returning 404?", "why is the Nginx ingress"),
+    ("Was the Vault token rotated?", "was the Vault token"),
+    ("How is the Elasticsearch cluster doing?", "how is the cluster"),
+    ("What broke in the deploy last night?", "past event, last night"),
+    ("Why did the nightly import stall?", "why did the import"),
+    ("How was the migration rolled out?", "how was the migration"),
+    ("Who merged the hotfix branch?", "who, the branch"),
+    ("Leg uit waarom de build faalt", "Dutch"),
+    ("Spiega perché il test fallisce", "Italian"),
+    ("Förklara varför servern kraschade", "Swedish"),
+    ("Wyjaśnij dlaczego test nie przechodzi", "Polish"),
+    ("Explique por que o deploy falhou", "Portuguese"),
+    (
+        "Summarize this:\nour sprint retro notes from this morning in the team doc",
+        "our, this morning after the colon",
+    ),
+    (
+        'Translate "restart the worker on my laptop" into French',
+        "a quoted imperative about my laptop",
+    ),
+    (
+        "Rewrite this paragraph: yesterday we lost two nodes in the primary "
+        "cluster and paged the on-call twice",
+        "we, yesterday after the colon",
+    ),
 ]
 
 SELF_CONTAINED: list[str] = [
@@ -235,6 +356,31 @@ SELF_CONTAINED: list[str] = [
     "Why do the tides change?",
     "How does the thermostat work?",
     "What is the greenhouse effect?",
+    # Review round 2 (agy), R2-I1: ordinary questions about universal
+    # referents, history and definitions.
+    "What does the garbage collector do in Java?",
+    "What does the browser render loop do?",
+    "What does the immune system produce to fight viruses?",
+    "Is the universe expanding faster over time?",
+    "Do the planets orbit the sun in ellipses?",
+    "When did the dinosaurs go extinct?",
+    "Does the moon rotate on its axis?",
+    "Can the human eye detect infrared light?",
+    "Where does the wind come from?",
+    "Are the oceans getting warmer over time?",
+    "Is the earth round?",
+    "Who invented the printing press?",
+    "Who discovered the electron?",
+    "When was the wheel invented?",
+    "Which planet is the largest?",
+    "Compare the stack and the heap",
+    "Define the pigeonhole principle",
+    "List the planets from the sun",
+    "Outline the steps of cellular respiration",
+    "Calculate the area of the circle",
+    "Compute the factorial of twelve",
+    "Name the seven continents",
+    "Contrast the two sorting strategies",
 ]
 
 
