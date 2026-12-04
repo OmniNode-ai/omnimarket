@@ -94,7 +94,7 @@ def test_ctrl_c_at_guided_setup_keeps_the_tui_usable(tmp_path: Path) -> None:
     )
     os.close(slave)
     try:
-        _expect(master, b"add provider")
+        _expect(master, b"change key")
         os.write(master, b"\x07")
         _expect(master, b"Approve test setup")
         os.write(master, b"\x03")

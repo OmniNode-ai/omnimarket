@@ -708,7 +708,6 @@ class ModelTuiGuideStep(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     id: str = Field(pattern=r"^[a-z]+$")
-    key: str = Field(pattern=r"^[0-9]$")
     title: str = Field(min_length=1)
     text: str = Field(min_length=1)
 

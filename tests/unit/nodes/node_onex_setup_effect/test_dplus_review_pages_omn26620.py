@@ -14,13 +14,12 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 import pytest
-from textual.widgets import Button, DataTable
+from textual.widgets import Button
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_history import PastTask
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     KeyScreen,
-    ProvidersScreen,
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import (
     ModelTuiModelTest,
@@ -101,7 +100,7 @@ async def test_config_is_providers_and_details(theme: str) -> None:
         assert "2 added" in listed.splitlines()[0], listed.splitlines()[0]
         order = [
             next(i for i, line in enumerate(lines) if line.startswith(word))
-            for word in ("OpenRouter", "Local", "AVAILABLE TO ADD", "+ Add a provider")
+            for word in ("OpenRouter", "Local", "AVAILABLE TO ADD")
         ]
         assert order == sorted(order), lines
         assert "not added" in listed, listed
@@ -146,26 +145,8 @@ async def test_delegation_switch_sits_outside_any_tint(theme: str) -> None:
         assert "Delegation is on" in screen_text(the_app)
 
 
-@pytest.mark.parametrize("key", ["a", "enter"])
-async def test_add_a_provider_opens_guided_setup(
-    key: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """R7: `a`, which the hint names, and Enter on the add row."""
-    ran: list[bool] = []
-    monkeypatch.setattr(
-        ProvidersScreen, "action_guided_setup", lambda _self: ran.append(True)
-    )
-    the_app = app()
-    async with the_app.run_test(size=(140, 40)) as pilot:
-        await start(pilot)
-        await command(pilot, "config")
-        if key == "enter":
-            table = the_app.screen.query_one("#providers", DataTable)
-            table.move_cursor(row=table.row_count - 1)
-            await settle(pilot)
-        await pilot.press(key)
-        await settle(pilot)
-        assert ran == [True]
+# R7's add-row test went with the row (amendment 13); see
+# test_config_add_and_prompt_digits_omn26620.
 
 
 async def test_model_t_tests_the_model_under_the_cursor() -> None:

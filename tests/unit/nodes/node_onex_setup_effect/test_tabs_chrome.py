@@ -25,7 +25,7 @@ _TABS = ["config", "model", "delegation", "dashboard"]
 #: review R9 replaced the tab footers).
 _FOOTER = {
     # Review 2: the picture's own words on Config.
-    "config": "k change key · t check · x remove · a add provider · ? more",
+    "config": "k change key · t check · x remove · ? more",
     "model": "enter use first · t test · k key · x remove · ? more",
     "delegation": "space turn off · ↑↓ move · esc back · ? more",
     "dashboard": "s start · esc back · ? more",

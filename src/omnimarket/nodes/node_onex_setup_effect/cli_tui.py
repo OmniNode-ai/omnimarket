@@ -2004,11 +2004,10 @@ def _new_key_choice(
 
 #: Rows of the providers table that are not a provider: gaps and the heading
 #: the cursor steps over, and the row that adds a provider.
-_ADD_ROW = "_add"
 _ANOTHER = "add:"
 #: The hollow dot of a provider not added yet.
 _NONE_ROW, _HEAD_ROW = "_none", "_head"
-_GAP_ABOVE, _GAP_BELOW, _GAP_END = "_gap1", "_gap2", "_gap3"
+_GAP_ABOVE, _GAP_BELOW = "_gap1", "_gap2"
 _STEPPED_OVER = ("_gap", _HEAD_ROW, _NONE_ROW)
 #: Below this width the Config panels are stacked, the details under the list.
 _STACK_WIDTH = 120
@@ -2093,7 +2092,6 @@ class ProvidersScreen(_TabbedScreen[None]):
     BINDINGS = [
         Binding("escape", "cancel", "Back"),
         Binding("ctrl+g", "guided_setup", _say("button_guided_setup"), priority=True),
-        Binding("a", "guided_setup", show=False),
         Binding("k", "change_key", show=False),
         Binding("t", "test", show=False),
         Binding("x,delete", "remove", show=False),
@@ -2209,12 +2207,6 @@ class ProvidersScreen(_TabbedScreen[None]):
         status: Text = Text("")
         count = ""
         muted = _style("muted")
-        if key == _ADD_ROW:
-            return [
-                Text(INDENT + name, style=_style("accent", "bold")),
-                Text(""),
-                Text(""),
-            ]
         if key.startswith(_HEAD_ROW):
             return [Text(INDENT + name, style=f"bold {muted}"), Text(""), Text("")]
         if key.startswith("_"):
@@ -2279,8 +2271,6 @@ class ProvidersScreen(_TabbedScreen[None]):
             rows.extend(rest)
         if wanted and not yours and not rest:
             rows.append((_NONE_ROW, _say("config_none_found")))
-        if not wanted:
-            rows.extend(((_GAP_END, ""), (_ADD_ROW, _say("config_add"))))
         return rows
 
     def _fill(self) -> None:
@@ -2341,8 +2331,7 @@ class ProvidersScreen(_TabbedScreen[None]):
         key = self._row_key()
         provider = self.current()
         if provider is None:
-            words = _say("config_add_text") if key == _ADD_ROW else ""
-            shown.update(Text(words, style=_style("muted")))
+            shown.update(Text(""))
             return
         added = key in self._set_up()
         entries = self._entries_of(provider) if added else []
@@ -2398,7 +2387,7 @@ class ProvidersScreen(_TabbedScreen[None]):
             return
         if self.focused is not self.query_one("#providers", _ProviderRows):
             return
-        if char in ("a", "k", "t", "x", "?"):
+        if char in ("k", "t", "x", "?"):
             return
         search.focus()
         search.value += char
@@ -2417,10 +2406,6 @@ class ProvidersScreen(_TabbedScreen[None]):
         saved key or its server (T6); any other asks for its key or URL in a
         window first (T3), then opens them (T5)."""
         event.stop()
-        key = str(event.row_key.value)
-        if key == _ADD_ROW:
-            self.action_guided_setup()
-            return
         provider = self.current()
         if provider is None:
             return
@@ -5319,22 +5304,14 @@ class ThemePickScreen(ModalScreen[None]):
 
 
 class PromptInput(Input):
-    """The task prompt: ? on an empty prompt is the help key, in a task it is text."""
+    """The task prompt: ? on an empty prompt is the help key, in a task it is
+    text. A digit is always text, so a task may start with a number (amendment 13)."""
 
     async def _on_key(self, event: events.Key) -> None:
         if event.key == "question_mark" and not self.value:
             event.stop()
             event.prevent_default()
             await cast("OnexTui", self.app).action_show_help()
-            return
-        if (
-            not self.value
-            and event.character
-            and event.character in "0123456789"
-            and await cast("OnexTui", self.app).guide_key(event.character)
-        ):
-            event.stop()
-            event.prevent_default()
             return
         await super()._on_key(event)
 
@@ -7202,19 +7179,6 @@ class OnexTui(App[int]):
             main.query_one(f"#guide-{spec.id}", GuideStep).update(guide_step_text(spec))
         for arrow in main.query(".guide-arrow").results(Static):
             arrow.update(guide_arrow_text())
-
-    async def guide_key(self, key: str) -> bool:
-        """A number on an empty prompt opens that step while the guide is showing."""
-        if (
-            self.screen is not self._main()
-            or not self._main().query_one("#guide-wrap").display
-        ):
-            return False
-        for step in tui_design().welcome.guide.steps:
-            if step.key == key:
-                await self.open_tab(step.id)
-                return True
-        return False
 
     async def capture_command(self, argv: tuple[str, ...]) -> tuple[int, str, str]:
         """Run an onex command and return its exit code, output and error text."""
