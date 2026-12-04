@@ -79,7 +79,7 @@ def test_overlay_from_roots_reads_the_nodes_own_overlay(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     section = {**overlay(), "host_id": "host-a"}
-    root = tmp_path / "overlays" / "node_floor_fill_orchestrator"
+    root = tmp_path / "skill_roots" / "node_floor_fill_orchestrator"
     root.mkdir(parents=True)
     (root / "overlay.yaml").write_text(
         yaml.safe_dump(
@@ -90,7 +90,7 @@ def test_overlay_from_roots_reads_the_nodes_own_overlay(
         ),
         encoding="utf-8",
     )
-    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path / "overlays"))
+    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path / "skill_roots"))
     code = main(["--overlay-from-roots", "--answer-json", "inspect"])
     out = capsys.readouterr().out.strip().splitlines()
     step = json.loads(out[-1])

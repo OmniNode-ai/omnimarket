@@ -55,6 +55,9 @@ runtime_dispatch:
     python -m omnimarket.nodes.node_floor_fill_temporal_workflow worker --target-host <host:port> runs the worker; python -m omnimarket.nodes.node_floor_fill_temporal_workflow schedule create --target-host
     <host:port> creates the Schedule (describe and delete read and remove it). The server is the Temporal server a
     host install brings up; this node never starts it.
+  on_demand:
+    command: python -m omnimarket.nodes.node_floor_fill_temporal_workflow worker --target-host <host:port>
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: orchestrator
   purity: effectful

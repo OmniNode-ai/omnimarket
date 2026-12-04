@@ -688,7 +688,7 @@ def _run_step(
 
 
 def _fill_overlay_root(tmp_path: Path) -> Path:
-    root = tmp_path / "overlays"
+    root = tmp_path / "skill_roots"
     (root / "node_floor_fill_orchestrator").mkdir(parents=True)
     section = {
         "scope": "test-floor-fill",
@@ -744,13 +744,13 @@ def _fill_overlay_root(tmp_path: Path) -> Path:
     return root
 
 
-def _clean_env(overlays: Path) -> dict[str, str]:
+def _clean_env(skill_roots: Path) -> dict[str, str]:
     env = {
         k: v
         for k, v in os.environ.items()
         if not k.startswith(("ONEX_FLOOR_FILL_", "ONEX_TEST_UNSET_DSN"))
     }
-    env["ONEX_SKILL_OVERLAY_ROOTS"] = str(overlays)
+    env["ONEX_SKILL_OVERLAY_ROOTS"] = str(skill_roots)
     return env
 
 
