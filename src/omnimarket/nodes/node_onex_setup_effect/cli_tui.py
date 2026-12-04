@@ -7775,6 +7775,7 @@ class OnexTui(App[int]):
         self._last_run = ""
         #: The last run without its run id, for a narrow window.
         self._last_run_short = ""
+        self._last_run_cost = ""
         self._started = False
         self._welcome_tick = 0
         #: Failures in a row of `onex login` and `onex logout`.
@@ -8124,6 +8125,16 @@ class OnexTui(App[int]):
             status.delegation or "",
             (_say("delegation_reading"), _style("muted", "italic")),
         )
+        # Keep the most detailed receipt that fits between the bar's margins.
+        room = self.size.width - 2 - cell_len(f"{pill} {routing[0]}{delegation[0]}")
+        last = ""
+        for receipt in (self._last_run, self._last_run_short, self._last_run_cost):
+            gap_room = room - cell_len(receipt)
+            if receipt and gap_room >= 4:  # two gaps of at least two cells
+                if gap_room < 2 * cell_len(sep[0]):
+                    sep = ("  ", sep[1])
+                last = receipt
+                break
         parts: list[tuple[str, str]] = [
             (f"{pill} ", _style("success" if on else "muted")),
             routing,
@@ -8131,22 +8142,11 @@ class OnexTui(App[int]):
             delegation,
         ]
         line = Text.assemble(*parts)
-        # The last run whole, or without its run id, or not at all: never cut
-        # mid-part. Its card above says it in full.
-        room = self.size.width - 2 - len(line.plain) - len(sep[0])
-        last = next(
-            (
-                said
-                for said in (self._last_run, self._last_run_short)
-                if said and len(said) <= room
-            ),
-            "",
-        )
         if last:
             line.append(sep[0], style=sep[1])
             line.append(last, style=_style("accent"))
         if self._active_task is None:  # while one runs, the live line says so
-            room = self.size.width - 2 - len(line.plain) - len(sep[0])
+            room = self.size.width - 2 - line.cell_len - len(sep[0])
             hint = KeyFooter().render("main", room)
             if hint.plain:
                 line.append(sep[0], style=sep[1])
@@ -9813,11 +9813,13 @@ class OnexTui(App[int]):
             plain="\n".join(line.plain for line in lines),
         )
         # The model that answered is the last run's, not the one tried first.
-        self._last_run_short = (
-            _say("last_run", model=model, cost=f"{cost:.4f}")
-            if cost is not None
-            else _say("last_run_unmeasured", model=model)
-        )
+        if cost is None:
+            self._last_run_short = _say("last_run_unmeasured", model=model)
+            self._last_run_cost = ""
+        else:
+            amount = f"{cost:.4f}"
+            self._last_run_short = _say("last_run", model=model, cost=amount)
+            self._last_run_cost = _say("last_run_cost", cost=amount)
         self._last_run = self._last_run_short + (
             _say("hint_separator") + _say("run_id", run=run_id[:8]) if run_id else ""
         )
