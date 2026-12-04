@@ -7,22 +7,11 @@ from pathlib import Path
 import yaml
 
 CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "OMN-26856.yaml"
-LIVE_HASHES = {
-    "AC1": "96ee58c348775e85d73b6f9725bcdaa4375c42a2d9f1500adafdd2840ebd3e0d",
-    "AC2": "fae186e0929e4e9fb86a2c9c1e2c5f5aeea555113cb264f643714c693a6cfdf1",
-}
+LIVE_LABELS = {"AC1", "AC2"}
 
 
 def _items(contract: dict) -> list[dict]:
     return list(contract["dod_evidence"])
-
-
-def _pins(contract: dict) -> dict[str, str]:
-    return {
-        rec["label"]: rec["criterion_hash"]
-        for item in _items(contract)
-        for rec in item.get("ac_bindings", [])
-    }
 
 
 def _unretired_gone_bindings(contract: dict) -> list[tuple[str, str]]:
@@ -34,22 +23,34 @@ def _unretired_gone_bindings(contract: dict) -> list[tuple[str, str]]:
     return [
         (item["id"], label)
         for item in _items(contract)
-        for label in sorted(set(item.get("binds_ac", [])) - set(LIVE_HASHES))
+        for label in sorted(set(item.get("binds_ac", [])) - LIVE_LABELS)
         if (item["id"], label) not in retired
     ]
 
 
-def test_each_live_criterion_has_a_binding_at_its_live_hash() -> None:
-    assert _pins(yaml.safe_load(CONTRACT.read_text())) == LIVE_HASHES
+def _bound_by_hosted_test(contract: dict) -> set[str]:
+    return {
+        label
+        for item in _items(contract)
+        if item.get("execution_scope") != "local_done_gate"
+        and all(c["check_type"] == "test_passes" for c in item["checks"])
+        for label in item.get("binds_ac", [])
+    }
 
 
-def test_each_binding_record_names_who_proposed_and_accepted() -> None:
+def test_each_live_criterion_is_bound_by_a_hosted_shape_test() -> None:
     contract = yaml.safe_load(CONTRACT.read_text())
-    records = [r for i in _items(contract) for r in i.get("ac_bindings", [])]
-    assert records
-    for rec in records:
-        assert rec["proposed_by"], rec
-        assert rec["accepted_by"], rec
+    assert _bound_by_hosted_test(contract) >= LIVE_LABELS
+
+
+def test_local_done_gate_items_bind_no_criterion_and_carry_no_self_accepted_pin() -> (
+    None
+):
+    contract = yaml.safe_load(CONTRACT.read_text())
+    for item in _items(contract):
+        if item.get("execution_scope") == "local_done_gate":
+            assert not item.get("binds_ac"), item["id"]
+            assert not item.get("ac_bindings"), item["id"]
 
 
 def test_the_gone_criterion_binding_is_retired() -> None:
