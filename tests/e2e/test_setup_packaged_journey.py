@@ -64,9 +64,11 @@ def test_dashboard_lifecycle_cli_preserves_profile_and_other_process(
     assert empty.returncode != 0
     assert json.loads(empty.stdout)["status"] == "unavailable"
     assert not list(home.iterdir()), "Status on an empty home created files"
-    missing = invoke("dashboard", "start", "--json")
-    assert missing.returncode != 0
-    assert "onex local init" in missing.stderr
+    # OMN-25070: a new install has no identity until its first delegation; the
+    # dashboard mints it instead of refusing with "Run onex local init".
+    fresh = invoke("dashboard", "start", "--json")
+    assert fresh.returncode == 0, fresh.stdout + fresh.stderr
+    assert invoke("dashboard", "stop", "--json").returncode == 0
     assert invoke("local", "init", "--json").returncode == 0
     unrelated = subprocess.Popen(
         [sys.executable, "-c", "import time; time.sleep(90)"], env=environment
@@ -607,7 +609,7 @@ def test_dashboard_observation_rejects_changed_current_tenant(
 
 @pytest.mark.release_proof
 def test_customer_launchers_only(tmp_path: Path) -> None:
-    """AC2: `uv tool install omninode-onex` puts exactly onex and omni-agent on PATH.
+    """AC2: `uv tool install omninode-onex` puts exactly onex on PATH.
 
     Opt in with ONEX_TEST_ONEX_WHEEL (the built omninode-onex wheel); the
     distributions it pins resolve from PyPI. The control installs omnibase-core
@@ -655,7 +657,7 @@ def test_customer_launchers_only(tmp_path: Path) -> None:
 
     version = wheel.name.split("-")[1]
     launchers, bin_dir = install(f"omninode-onex=={version}", "customer")
-    assert launchers == {"onex", "omni-agent"}, launchers
+    assert launchers == {"onex"}, launchers
     ran = _run(
         [str(bin_dir / "onex"), "--version"],
         {
@@ -680,4 +682,4 @@ def test_customer_launchers_only(tmp_path: Path) -> None:
     assert listed.returncode == 0, listed.stdout + listed.stderr
 
     control, _ = install("omnibase-core", "control")
-    assert control > {"onex", "omni-agent"}, control
+    assert control > {"onex"}, control
