@@ -622,10 +622,14 @@ words:
   # Test, remove, the Details and the empty page (AC75).
   model_testing: "Testing {provider}: this tests every model of {provider}, which can take a minute…"
   model_tested_every: "Tested every model of {provider}."
+  model_tested_some: "{count} did not pass: press t to try again."
+  model_first_refused: "{model} was not made 1st. Run /doctor to find why."
   model_not_tested_now: "{provider} could not be tested. Press t to try again."
   model_remove_title: "Remove model"
   model_remove_question: "Remove {model} ({provider})? onex stops using it. The provider stays."
-  model_only_one: "{model} is the only model of {provider}. To remove it, remove {provider} on the Providers tab."
+  model_remove_whole: "{model} is the only model of {provider}, so removing it also removes {provider} and its key."
+  model_remove_last: "It is the only provider tasks can use, so onex can't run tasks until you add another."
+  model_tested_key: "Key refused: change the key on the Providers tab."
   model_remove_refused: "{model} was not removed. Remove its provider on the Providers tab."
   model_none: "No models yet. Add a provider on the Providers tab, and its models show here."
   model_your_pick: "your pick"
@@ -1167,12 +1171,13 @@ keys:
       - ["t", "test the provider"]
       - ["x", "remove the provider"]
       - ["enter", "add the provider under the cursor"]
-  - title: Model
+  - title: Models
     rows:
-      - ["enter", "make the model 1st"]
-      - ["t", "test its provider"]
+      - ["enter", "make this model 1st"]
+      - ["t", "test the model's provider"]
       - ["x", "remove the model"]
       - ["d", "model details"]
+      - ["pgdn pgup", "details below, list above"]
   - title: Delegation and Dashboard
     rows:
       - ["space", "turn delegation on or off"]

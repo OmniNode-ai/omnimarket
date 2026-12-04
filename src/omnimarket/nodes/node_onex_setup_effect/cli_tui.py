@@ -65,7 +65,6 @@ from textual.containers import (
 from textual.content import Content
 from textual.coordinate import Coordinate
 from textual.css.query import NoMatches
-from textual.geometry import Region
 from textual.screen import ModalScreen, Screen
 from textual.strip import Strip
 from textual.theme import Theme
@@ -123,6 +122,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_model_page import (
     ShownModel,
     week_so_far,
     where_a_task_goes,
+    why,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_model_page import (
     details as model_details,
@@ -4035,6 +4035,18 @@ class DelegationScreen(_TabbedScreen[None]):
         self._close()
 
 
+def _is_route(entry: ModelCatalogEntry, route: tuple[str, str, str]) -> bool:
+    """Whether ``route`` (key provider, model id, endpoint) is this model's."""
+    provider, model, endpoint = route
+    if entry.model_id != model:
+        return False
+    if provider:
+        return entry.provider == provider and not entry.server_url
+    if not endpoint or not entry.server_url:
+        return True
+    return endpoint.startswith(entry.server_url.rstrip("/") + "/")
+
+
 class RemoveModelScreen(ModalScreen[bool]):
     """The one question before a model is removed (OMN-26620 AC75); Cancel
     holds the keyboard, so Enter on a slip keeps the model."""
@@ -4094,6 +4106,7 @@ class ModelPickScreen(_TabbedScreen[None]):
     ModelPickScreen #models { height: 1fr; }
     ModelPickScreen #models DataTable { height: 1fr; background: transparent; scrollbar-size-horizontal: 0; scrollbar-size-vertical: 1; }
     ModelPickScreen.-stacked #models, ModelPickScreen.-stacked #models DataTable { height: auto; }
+    ModelPickScreen.-stacked.-short.-noted #models DataTable { max-height: 8; }
     #pnote { color: $muted; height: auto; padding: 0 1; margin-top: 1; }
     ModelPickScreen.-empty #pnote { margin-top: 0; }
     ModelPickScreen.-empty #models, ModelPickScreen.-empty #model-details { display: none; }
@@ -4105,6 +4118,8 @@ class ModelPickScreen(_TabbedScreen[None]):
         Binding("escape", "cancel", _say("button_cancel")),
         Binding("t", "test", show=False),
         Binding("x,delete", "remove", show=False),
+        Binding("pagedown", "see_details", show=False, priority=True),
+        Binding("pageup", "see_list", show=False, priority=True),
         Binding("d", "details", "Details", show=False),
     ]
 
@@ -4170,25 +4185,39 @@ class ModelPickScreen(_TabbedScreen[None]):
 
         The numbers are the pick, then delegation's own order
         (``selected_model_routes``). Nothing delegation does not name is
-        numbered, so an unread order numbers only the pick (AC73).
+        numbered, so an unread order numbers only the pick (AC73). A failed
+        model delegation still names is numbered, as it is still tried;
+        Skipped holds only the failed ones it leaves out.
         """
-        entries = self._selection.entries
-        failed = [e for e in entries if e.status in ("failed", "unavailable")]
-        rest = [e for e in entries if e not in failed]
-        order = list(self._order())
+        entries = list(self._selection.entries)
+        order = list(self._routes())
         numbered: list[ModelCatalogEntry] = []
+
+        def take(entry: ModelCatalogEntry) -> None:
+            numbered.append(entry)
+            entries.remove(entry)
+
         pick = self._pick()
-        if pick in rest and (not order or pick.model_id in order):
-            numbered.append(pick)
-            rest.remove(pick)
-            if order:
-                order.remove(pick.model_id)
-        for model_id in order:
-            found = next((e for e in rest if e.model_id == model_id), None)
+        if pick is not None:
+            at = next((r for r in order if _is_route(pick, r)), None)
+            if at is not None:
+                order.remove(at)
+                take(pick)
+            elif not order and pick.status not in ("failed", "unavailable"):
+                take(pick)
+        for route in order:
+            found = next((e for e in entries if _is_route(e, route)), None)
             if found is not None:
-                numbered.append(found)
-                rest.remove(found)
-        return numbered, rest, failed
+                take(found)
+        failed = [e for e in entries if e.status in ("failed", "unavailable")]
+        return numbered, [e for e in entries if e not in failed], failed
+
+    def _routes(self) -> tuple[tuple[str, str, str], ...]:
+        """Delegation's routes; a reading that gives only ids matches by id."""
+        app = self.app
+        if isinstance(app, OnexTui) and app.usage.routes:
+            return app.usage.routes
+        return tuple(("", model, "") for model in self._order())
 
     def _order_line(self, numbered: Sequence[ModelCatalogEntry]) -> str:
         """Whose order the numbers are, in one line (AC73)."""
@@ -4316,8 +4345,16 @@ class ModelPickScreen(_TabbedScreen[None]):
             shown.update("")
             return
         model = self._shown_model(entry)
-        self.query_one("#model-details", Panel).border_title = model.name
-        shown.update(model_details(model, then=self._then(), say=_say, style=_style))
+        # The cells the border has for a title: the panel less its corners.
+        width = self.app.size.width - 2 if self.has_class("-stacked") else 39
+        titled = cell_len(model.name) <= width - 6
+        panel = self.query_one("#model-details", Panel)
+        panel.border_title = model.name if titled else _say("config_details")
+        shown.update(
+            model_details(
+                model, then=self._then(), say=_say, style=_style, named=not titled
+            )
+        )
 
     def action_test(self) -> None:
         """One real task to each model of the provider under the cursor."""
@@ -4326,19 +4363,7 @@ class ModelPickScreen(_TabbedScreen[None]):
             return
         provider, label = entry.provider, _label(entry.provider)
 
-        async def tested(app: OnexTui) -> Text:
-            outcome = await app.test_provider(provider)
-            not_run = _say("test_failed", provider=label, reason="").strip()
-            if not_run in outcome.plain:  # nothing was tested: say so
-                return Text(
-                    _say("model_not_tested_now", provider=label),
-                    style=_style("warning"),
-                )
-            return Text(
-                _say("model_tested_every", provider=label), style=_style("muted")
-            )
-
-        self._run(tested)
+        self._run(lambda app: app.test_models_of(provider))
         self._note(_say("model_testing", provider=label))
 
     @on(ModelTable.Chosen)
@@ -4364,24 +4389,31 @@ class ModelPickScreen(_TabbedScreen[None]):
     def _moved(self) -> None:
         self._show_details()
         if self.has_class("-stacked"):
-            self.call_after_refresh(self._keep_row_in_view)
+            # The table scrolls its own rows; the page goes back to the list.
+            self.query_one("#pick", ScrollableContainer).scroll_home(animate=False)
 
-    def _keep_row_in_view(self) -> None:
-        """On a short window the page scrolls, so it follows the cursor."""
-        found = list(self.query("#mt-rows").results(DataTable))
-        if not found:
-            return
-        rows, page = found[0], self.query_one("#pick", ScrollableContainer)
-        if rows.cursor_row <= 0:
-            page.scroll_home(animate=False)
-            return
-        row = rows.ordered_rows[rows.cursor_row]
-        above = sum(r.height for r in rows.ordered_rows[: rows.cursor_row])
-        top = rows.virtual_region.y + rows.header_height + above
-        page.scroll_to_region(
-            Region(0, top - page.region.y + int(page.scroll_y), 1, row.height),
-            animate=False,
-        )
+    def action_see_details(self) -> None:
+        self.query_one("#pick", ScrollableContainer).scroll_end(animate=False)
+
+    def action_see_list(self) -> None:
+        self.query_one("#pick", ScrollableContainer).scroll_home(animate=False)
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        if action in ("see_details", "see_list"):
+            return self.has_class("-stacked")  # side by side, the table pages
+        return super().check_action(action, parameters)
+
+    def _put_note(self, widget: Static, line: Text | str) -> None:
+        super()._put_note(widget, line)
+        # On a short window the list gives the note its rows, so what the page
+        # says is never below the fold; the list scrolls to its cursor.
+        self.set_class(bool(str(line)), "-noted")
+        self.call_after_refresh(self._show_cursor)
+
+    def _show_cursor(self) -> None:
+        for rows in self.query("#mt-rows").results(DataTable):
+            rows.move_cursor(row=rows.cursor_row, scroll=True)
+            rows.scroll_to(y=max(rows.cursor_row - 3, 0), animate=False)
 
     def past_last_row(self) -> None:
         """Down on the last model of a short window shows the Details below."""
@@ -4396,7 +4428,9 @@ class ModelPickScreen(_TabbedScreen[None]):
     _kept_outcome: Text | str | None = None
 
     def action_remove(self) -> None:
-        """X asks once, Cancel or Remove (AC75)."""
+        """X asks once, Cancel or Remove (AC75). The CLI keeps no key without
+        a model, so a key's only model goes with its provider, and the one
+        question says so."""
         table = self.query_one("#models", ModelTable)
         entry = table.current()
         if self._busy or entry is None:
@@ -4408,23 +4442,28 @@ class ModelPickScreen(_TabbedScreen[None]):
             for e in self._selection.entries
             if e.provider == entry.provider and not e.server_url
         ]
-        if not entry.server_url and _hosted(entry.provider) and len(kept) == 1:
-            # The CLI keeps no key without a model: say what can be done.
-            self._note(_say("model_only_one", model=name, provider=label), "warning")
-            return
+        whole = not entry.server_url and _hosted(entry.provider) and len(kept) == 1
+        app = self.app
+        ready = {e.provider for e in self._selection.entries if e.status == "ready"}
+        last = whole and (
+            ready == {entry.provider}
+            or (isinstance(app, OnexTui) and app.last_refused == entry.provider)
+        )
+        question = _say(
+            "model_remove_whole" if whole else "model_remove_question",
+            model=name,
+            provider=label,
+        )
+        if last:
+            question += " " + _say("model_remove_last")
 
         def answered(yes: bool | None) -> None:
             if yes:
-                self._run(lambda app: app.remove_model(entry))
+                self._run(lambda app: app.remove_model(entry, whole=whole, last=last))
             else:
                 table.focus_rows()
 
-        self.app.push_screen(
-            RemoveModelScreen(
-                _say("model_remove_question", model=name, provider=label)
-            ),
-            answered,
-        )
+        self.app.push_screen(RemoveModelScreen(question), answered)
 
     def action_cancel(self) -> None:
         self._close()
@@ -8144,6 +8183,29 @@ class OnexTui(App[int]):
         self._toast(outcome, ok=ok)
         return outcome
 
+    async def test_models_of(self, provider: str) -> Text:
+        """The Models page's test (OMN-26620 AC75): `onex models test`, said in
+        the page's words. The provider's own text goes to the log only."""
+        label = _label(provider)
+        _, out, err = await self._runner.capture(("models", "test", provider, "--json"))
+        results = [r for r in _json_rows(out) if r.get("model") and r.get("status")]
+        failed = [r for r in results if r.get("status") != "passed"]
+        if failed or not results:
+            _LOG.warning("model test: %s", failed or _last_line(out, err))
+        await self._refresh_status()
+        if not results:
+            return Text(
+                _say("model_not_tested_now", provider=label), style=_style("warning")
+            )
+        done = _say("model_tested_every", provider=label)
+        if any(why(str(r.get("reason"))) == "model_why_key" for r in failed):
+            return Text(f"{done} {_say('model_tested_key')}", style=_style("warning"))
+        if failed:  # amber on the page, never a red pop-up
+            said = _say("model_tested_some", count=len(failed))
+            return Text(f"{done} {said}", style=_style("warning"))
+        self._toast(done, ok=True)
+        return Text(done, style=_style("muted"))
+
     async def remove_provider(
         self, provider: str, url: str | None, *, allow_last: bool = False
     ) -> Text:
@@ -8414,22 +8476,29 @@ class OnexTui(App[int]):
         self._toast(line, ok=ok)
         return line
 
-    async def remove_model(self, entry: ModelCatalogEntry) -> Text | str:
-        """Remove one model through the CLI; the outcome goes to the log and is returned."""
-        argv = (
-            "models",
-            "remove",
-            entry.provider,
-            "--model",
-            entry.model_id,
-            *(("--url", entry.server_url) if entry.server_url else ()),
-        )
+    async def remove_model(
+        self, entry: ModelCatalogEntry, *, whole: bool = False, last: bool = False
+    ) -> Text | str:
+        """Remove one model through the CLI; the outcome goes to the log and is
+        returned. ``whole`` removes its provider, whose only model it is."""
+        argv: tuple[str, ...] = ("models", "remove", entry.provider)
+        if whole:
+            argv += ("--allow-last",) if last else ()
+        else:
+            argv += ("--model", entry.model_id)
+            argv += ("--url", entry.server_url) if entry.server_url else ()
         code, out, err = await self._runner.capture(argv)
         glyphs = tui_design().glyphs
         named = _on_server(entry.model_id, entry.server_url)
         if code:
             # AC75: amber and one fix; the CLI's words go to the log.
             _LOG.warning("model not removed: %s", _last_line(out, err))
+            if whole and not last and _LAST_REFUSAL in (err or out or ""):
+                self.last_refused = entry.provider
+                return Text(
+                    _say("remove_last_retry", provider=_label(entry.provider)),
+                    style=_style("warning"),
+                )
             return Text(
                 _say("model_remove_refused", model=named), style=_style("warning")
             )
@@ -8460,16 +8529,16 @@ class OnexTui(App[int]):
                 "now_first", model=_on_server(model, url), provider=_label(provider)
             )
         )
-        outcome = (
-            Text(f"{glyphs.done} {chosen}", style=_style("success"))
-            if not code
-            else Text(
-                f"{glyphs.failed} " + _say("first_failed", reason=_last_line(out, err)),
-                style=_style("error"),
+        if code:
+            # AC66: amber and one fix; the CLI's words go to the log.
+            _LOG.warning("first model not changed: %s", _last_line(out, err))
+            return Text(
+                _say("model_first_refused", model=model.rsplit("/", 1)[-1]),
+                style=_style("warning"),
             )
-        )
+        outcome = Text(f"{glyphs.done} {chosen}", style=_style("success"))
         await self._refresh_status()
-        self._toast(outcome, ok=not code)
+        self._toast(outcome, ok=True)
         return outcome
 
     async def _delegate(self, task: str) -> None:

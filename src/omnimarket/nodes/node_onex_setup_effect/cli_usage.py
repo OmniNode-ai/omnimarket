@@ -22,11 +22,16 @@ from typing import Any
 
 from omnimarket.cli.cli_metering import check_row_current, read_served_row, row_payload
 from omnimarket.handlers import delegation_first_choice
-from omnimarket.handlers.routing.byok_provider_backends import BYOK_MODEL_UNRESOLVED
+from omnimarket.handlers.routing.byok_provider_backends import (
+    BYOK_MODEL_UNRESOLVED,
+    resolve_byok_provider_backend,
+)
 from omnimarket.inference.local_byok_credential_adapter import (
     LOCAL_CREDENTIAL_MODEL_TABLE,
     LOCAL_CREDENTIAL_TABLE,
     local_model_tests_path,
+    registered_local_byok_providers,
+    resolve_local_byok_credential_plan,
 )
 from omnimarket.local_deployment.tenant_identity import require_local_tenant_identity
 from omnimarket.nodes.node_metering_tenant_records_effect import read_tenant_records
@@ -209,16 +214,24 @@ def _key_table_ready(db: Path) -> bool:
     return {"plan", "model", "model_chosen_by"} <= columns and bool(listed)
 
 
-def _delegation_order(db: Path) -> tuple[str, ...]:
+def _delegation_routes(db: Path) -> tuple[tuple[str, str, str], ...]:
     """The selected models in the order delegation tries them, from the router's
-    own list, so the pages never rebuild its rules."""
+    own list, so the pages never rebuild its rules: (key provider, model id,
+    endpoint). The provider is "" for a server or a named connection."""
     if not _key_table_ready(db):
         return ()
     routes = delegation_first_choice.selected_model_routes(
         "code_generation", db_path=db
     )
+    keys: dict[str, str] = {}
+    if routes and db.is_file():
+        for provider in registered_local_byok_providers(db_path=db):
+            plan = resolve_local_byok_credential_plan(provider, db_path=db)
+            byok = resolve_byok_provider_backend(provider, plan=plan)
+            if byok is not None:
+                keys[byok.backend_id] = provider
     return tuple(
-        route.model_id
+        (keys.get(route.backend_id, ""), route.model_id, route.endpoint_ref)
         for route in routes
         if route.model_id and route.model_id != BYOK_MODEL_UNRESOLVED
     )
@@ -260,7 +273,9 @@ def read_usage(
             found["dashboard_since"] = _dashboard_since(dashboard_record)
 
     def order() -> None:
-        found["order"] = _delegation_order(db)
+        routes = _delegation_routes(db)
+        found["routes"] = routes
+        found["order"] = tuple(model for _, model, _ in routes)
 
     part("order", order)
     if db.is_file():

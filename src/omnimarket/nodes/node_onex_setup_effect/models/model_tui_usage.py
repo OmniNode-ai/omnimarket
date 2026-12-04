@@ -56,6 +56,9 @@ class ModelTuiUsage(BaseModel):
 
     #: Model ids in the order delegation tries them; empty when not read.
     order: tuple[str, ...] = ()
+    #: The same routes as (key provider or "", model id, endpoint), so two
+    #: servers or providers with one model id stay apart (OMN-26620 AC73).
+    routes: tuple[tuple[str, str, str], ...] = ()
     days: tuple[ModelTuiDay, ...] = ()
     recent: tuple[ModelTuiTask, ...] = ()
     handled_today: int | None = None
