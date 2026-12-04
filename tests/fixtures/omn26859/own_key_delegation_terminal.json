@@ -1,0 +1,14 @@
+{
+  "run_id": "bb29c9ee-ae4b-4954-9aef-596a6e79f772",
+  "correlation_id": "96c9d6b1-d706-4e7a-8bcd-ddcf42687a7c",
+  "host": "h201",
+  "head": "75296d177a3bf54f9ee30173d8c30d95db41c7a1",
+  "command": "onex delegate --task-type summarization --backend-id byok-openrouter --bus inmemory --locus in-process (PYTHONPATH=branch src)",
+  "tenant_id": "820272f9-4aaf-5add-a2df-0af942852ab2",
+  "status": "completed",
+  "model_name": "nvidia/nemotron-3-ultra-550b-a55b:free",
+  "secret_source": "lane_secret_store",
+  "quality_gate_passed": true,
+  "terminal_failure_reason": null,
+  "response": "pong"
+}
