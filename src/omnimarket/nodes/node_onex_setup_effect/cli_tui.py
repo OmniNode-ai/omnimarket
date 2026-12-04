@@ -595,6 +595,7 @@ def _delegation_read(
     for part, allowed in (
         ("skill", ("enabled", "disabled", "not_installed", "unknown")),
         ("profile", ("developer", "customer")),
+        ("repair", ("on", "off")),
         ("automatic_hook", ("on", "off", "paused", "unknown")),
     ):
         value = document.get(part)
@@ -4296,7 +4297,9 @@ class DelegationScreen(_TabbedScreen[None]):
     def _empty_note(self) -> None:
         note = self.query_one("#dnote", Static)
         warning = tui_design().delegation.no_models
-        if not models_that_can_run(self._selection.entries):
+        if not self._repair_to_off() and not models_that_can_run(
+            self._selection.entries
+        ):
             self._put_note(note, Text(warning, style=_style("warning")))
         elif str(note.render()) == warning:
             self._put_note(note, "")
@@ -4343,6 +4346,16 @@ class DelegationScreen(_TabbedScreen[None]):
         widget.display = absent or state not in ("ready", "installed")
         self._show_ready()
 
+    def _repair_to_off(self) -> bool:
+        return self._saved == "needs_attention" and (
+            self._hooks.get("repair") == "off"
+            or (
+                not self.reading
+                and self._selection.complete
+                and not models_that_can_run(self._selection.entries)
+            )
+        )
+
     def _ready_words(self) -> tuple[str, str] | None:
         """Under Claude Code: ready, connected, or what is missing, and its colour.
 
@@ -4354,7 +4367,12 @@ class DelegationScreen(_TabbedScreen[None]):
         if self._saved is None:
             return None
         if self._saved == "needs_attention":
-            return "delegation_repair", "warning"
+            return (
+                "delegation_repair_off"
+                if self._repair_to_off()
+                else "delegation_repair",
+                "warning",
+            )
         if self._saved == "unknown":
             return "claude_state_unread", "warning"
         if not models_that_can_run(self._selection.entries):
@@ -4407,7 +4425,7 @@ class DelegationScreen(_TabbedScreen[None]):
         off (OMN-26688: no Save)."""
         if self._busy:
             return
-        on = not all(self._boxes().values())
+        on = not self._repair_to_off() and not all(self._boxes().values())
         if on and not models_that_can_run(self._selection.entries):
             self._show_ready()
             words = tui_design().delegation
@@ -4662,7 +4680,7 @@ class DelegationScreen(_TabbedScreen[None]):
             )
 
     def hint_key(self) -> str:
-        state = "on" if self._enabled else "off"
+        state = "on" if self._enabled or self._repair_to_off() else "off"
         app = self.app
         if self.focused is not None and self.focused.id == "deleg-models":
             return "hint_delegation_models"

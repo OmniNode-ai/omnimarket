@@ -441,6 +441,7 @@ _REFERENCE_RECOVERY = {
     "omnimarket/nodes/node_onex_setup_effect/cli_dashboard.py": {_DASHBOARD_START_HINT},
     "omnimarket/nodes/node_onex_setup_effect/cli_delegation.py": {
         "Run onex delegation on.",  # AC94 explicitly names the terminal repair.
+        "Run onex delegation off.",  # Off repairs a mixed state without models.
         "then run onex delegation on again.",
         "onex hooks ",
         "; run it yourself to see why, then run onex delegation ",

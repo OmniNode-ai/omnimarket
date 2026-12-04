@@ -54,6 +54,8 @@ customer = 'onex@omninode-tools'
 if args == ['auth', 'status', '--json']:
     print(json.dumps({'loggedIn': state.get('signed_in',True)}))
 elif args == ['plugin', 'list', '--json']:
+    if (root/'list-unreadable').exists():
+        sys.exit(1)
     print(json.dumps([{'id': key, 'scope':'user', 'enabled': value} for key,value in state['plugins'].items()]))
 elif args[:3] == ['plugin','marketplace','add']:
     print('ok')
@@ -66,6 +68,8 @@ elif args[:2] in (['plugin','enable'],['plugin','disable']) and args[2:] == [cus
         print('private vendor diagnostic',file=sys.stderr)
         sys.exit(1)
     state['plugins'][customer] = args[1] == 'enable'
+    if state.get('lose_list_after_write'):
+        (root/'list-unreadable').touch()
     print(json.dumps({'command':args[1],'outcome':state.get('receipt','ok'),'pluginId':customer,'scope':'user'}))
 else:
     sys.exit(2)
@@ -283,6 +287,61 @@ def test_unsuccessful_receipt_after_partial_write_restores_the_skill(machine):
     assert not machine.mask
 
 
+@pytest.mark.parametrize(
+    ("action", "already_on", "compensate"),
+    [("on", False, "disable"), ("off", True, "enable")],
+)
+def test_lost_plugin_list_after_write_restores_both_parts(
+    machine, action, already_on, compensate
+):
+    machine.configure({CUSTOMER: already_on}, lose_list_after_write=True)
+    machine.hook = machine.mask = already_on
+    code, doc = machine.run(action)
+    assert code == 1
+    assert doc["fix"]
+    (machine.root / "list-unreadable").unlink()
+    _, status = machine.run("status")
+    assert status["status"] == ("on" if already_on else "off")
+    assert status["automatic_hook"] == ("on" if already_on else "off")
+    assert status["skill"] == ("enabled" if already_on else "disabled")
+    assert [
+        "plugin",
+        compensate,
+        CUSTOMER,
+        "--scope",
+        "user",
+        "--json",
+    ] in machine.calls()
+
+
+@pytest.mark.parametrize("list_available", [True, False])
+def test_signed_out_status_reads_components_independently(machine, list_available):
+    machine.configure({CUSTOMER: True}, signed_in=False)
+    machine.hook = machine.mask = True
+    if not list_available:
+        (machine.root / "list-unreadable").touch()
+    code, doc = machine.run("status")
+    assert code == 0
+    assert doc["claude_code"] == "signed_out"
+    assert doc["automatic_hook"] == "on"
+    assert doc["skill"] == ("enabled" if list_available else "unknown")
+    assert doc["status"] == ("on" if list_available else "needs_attention")
+    assert "sign in" in doc["fix"].lower()
+    assert ["plugin", "list", "--json"] in machine.calls()
+
+
+def test_mixed_state_without_models_recommends_working_off_command(
+    tmp_path, monkeypatch
+):
+    env = Environment(tmp_path / "empty", monkeypatch)
+    env.configure({CUSTOMER: True})
+    _, doc = env.run("status")
+    assert doc["status"] == "needs_attention"
+    assert doc["fix"] == "Run onex delegation off."
+    assert env.run("off")[0] == 0
+    assert env.run("status")[1]["status"] == "off"
+
+
 @pytest.mark.parametrize("action", ["on", "off"])
 @pytest.mark.parametrize("problem", ["not_installed", "signed_out"])
 def test_unavailable_claude_leaves_both_parts_alone(
@@ -374,7 +433,9 @@ def test_hook_installer_returns_only_a_recognized_refusal(
 
 
 @pytest.mark.parametrize("size", [(120, 34), (80, 24)])
-@pytest.mark.parametrize("scenario", ["customer", "half", "developer", "refusal"])
+@pytest.mark.parametrize(
+    "scenario", ["customer", "half", "developer", "refusal", "no_models"]
+)
 async def test_plugin_states_on_delegation(machine, size, scenario, monkeypatch):
     class Runner(Backend):
         async def capture(self, argv, stdin=None):
@@ -398,8 +459,17 @@ async def test_plugin_states_on_delegation(machine, size, scenario, monkeypatch)
 
         monkeypatch.setattr(machine, "apply", refused)
     machine.hook = machine.mask = half
-    made = app(Runner(), delegation="off")
-    from omnimarket.nodes.node_onex_setup_effect.cli_tui import _delegation_read
+    from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
+        ModelTuiSelection,
+        _delegation_read,
+    )
+
+    if scenario == "no_models":
+        machine.configure({CUSTOMER: True})
+        monkeypatch.setattr(cli, "_has_runnable_model", lambda: False)
+        made = app(Runner(), delegation="off", chosen=ModelTuiSelection)
+    else:
+        made = app(Runner(), delegation="off")
 
     fixture_status = made._load_status
 
@@ -432,6 +502,16 @@ async def test_plugin_states_on_delegation(machine, size, scenario, monkeypatch)
         off = "onex plugin off · /onex:delegate not available"
         on = "onex plugin on · /onex:delegate ready"
         developer = "onex plugin developer plugin, always on"
+        if scenario == "no_models":
+            assert "Needs attention" in panel_words()
+            assert "Turn delegation off to repair it." in panel_words()
+            assert "space turn off" in words()
+            await pilot.press("space")
+            await settle(pilot, 18)
+            assert off in component_words()
+            assert "Automatic hook off" in component_words()
+            assert machine.plugins() == {CUSTOMER: False}
+            return
         assert (developer if dev else off) in component_words()
         if half:
             assert "Automatic hook on" in component_words()

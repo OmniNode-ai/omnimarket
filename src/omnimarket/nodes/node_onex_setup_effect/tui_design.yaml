@@ -1031,6 +1031,7 @@ words:
   delegation_mixed: "Mixed"
   delegation_attention: "Needs attention"
   delegation_repair: "Turn delegation on to repair it."
+  delegation_repair_off: "Turn delegation off to repair it."
   delegation_restart: "Restart Claude Code, or run /reload-plugins, to apply this."
   delegation_off_tip: "Turn it on to save on small tasks."
   delegation_first: "Tasks try {model} first."

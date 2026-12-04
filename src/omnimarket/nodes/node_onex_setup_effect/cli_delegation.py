@@ -141,12 +141,16 @@ def _has_runnable_model() -> bool:
     return bool(models_that_can_run(selection.entries))
 
 
-def _observe_skill(plan: ModelSetupPlan) -> ModelSetupObservation:
+def _observe_skill(
+    plan: ModelSetupPlan, *, read_signed_out: bool = False
+) -> ModelSetupObservation:
     step = HandlerSetupClaude(name="claude-plugin")
     plugin = step.observe(plan, delegation=True)
-    if plugin.status not in ("success", "unavailable") or plugin.evidence.get(
-        "claude_code"
-    ):
+    auth = plugin.evidence.get("claude_code")
+    if auth == "signed_out":
+        if not read_signed_out:
+            return plugin
+    elif auth or plugin.status not in ("success", "unavailable"):
         return plugin
     try:
         skill = step.skill_state(plan.developer)
@@ -200,7 +204,7 @@ def _status(
         return "on"
     if skill == "enabled" and developer and hook == "off":
         return "off"
-    if hook == "unknown":
+    if hook == "unknown" or (skill is None and hook in ("on", "paused")):
         return "needs_attention"
     if (
         (skill == "enabled" and hook == "off")
@@ -241,19 +245,27 @@ def _report(
     fix: str | None
     skill = observations[0].evidence.get("skill", "unknown")
     hook = _hook_state(hooks_obs) if hooks_obs else "unknown"
-    if (
+    repair = None
+    if cause is None and claude_code in _USER_STEP:
+        fix = _USER_STEP[claude_code]
+    elif (
         status == "needs_attention"
         and cause is None
         and skill != "unknown"
         and hook != "unknown"
     ):
-        fix = "Run onex delegation on."
+        # Off can repair both parts even if the model selection cannot be read.
+        try:
+            repair = "on" if _has_runnable_model() else "off"
+        except Exception:
+            repair = "off"
+        fix = (
+            "Run onex delegation on." if repair == "on" else "Run onex delegation off."
+        )
     elif healthy_off:
         fix = "Run onex delegation on, or switch it on in onex under /delegation."
     else:
-        fix = (cause.fix if cause is not None else None) or (
-            _USER_STEP.get(claude_code) or _advice(observations)
-        )
+        fix = (cause.fix if cause is not None else None) or _advice(observations)
     switches = _switch_words()
     if json_output:
         click.echo(
@@ -266,7 +278,8 @@ def _report(
                     "skill": skill,
                     "automatic_hook": hook,
                     **({"restart_note": _RESTART} if restart else {}),
-                    "fix": fix if status != "on" else _advice(observations),
+                    **({"repair": repair} if repair else {}),
+                    "fix": fix,
                     "observations": [o.model_dump(mode="json") for o in observations],
                 }
             )
@@ -280,9 +293,8 @@ def _report(
         click.echo(_RESTART)
     if status == "on":
         click.echo(f"Prompts: {switches['prompts']}")
-    note = fix if status != "on" else _advice(observations)
-    if note:
-        click.echo(note)
+    if fix:
+        click.echo(fix)
 
 
 def _ensure(
@@ -332,7 +344,7 @@ def delegation_group(ctx: click.Context) -> None:
 def status_command(json_output: bool) -> None:
     """Whether Claude Code is there and delegation is on; changes nothing."""
     plan = _plan()
-    plugin = _observe_skill(plan)
+    plugin = _observe_skill(plan, read_signed_out=True)
     hooks = HandlerSetupClaude(name="claude-hooks").observe(plan)
     _report([plugin, hooks], _status(plugin, hooks, plan.developer), json_output)
 
@@ -466,10 +478,15 @@ def _restore(
     finally:
         if plugin_attempted and not plan.developer:
             step = HandlerSetupClaude(name="claude-plugin")
-            skill = step.skill_state(False)
-            if previous_skill == "enabled" and skill == "disabled":
+            try:
+                skill = step.skill_state(False)
+            except (OSError, RuntimeError, ValueError):
+                # Claude can accept the write before its list becomes unreadable.
+                # Restore the known target even when verification is unavailable.
+                skill = "unknown"
+            if previous_skill == "enabled" and skill in ("disabled", "unknown"):
                 step.enable_customer_plugin()
-            elif previous_skill != "enabled" and skill == "enabled":
+            elif previous_skill != "enabled" and skill in ("enabled", "unknown"):
                 step.disable_customer_plugin()
 
 

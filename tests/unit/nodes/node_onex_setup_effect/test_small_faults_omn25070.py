@@ -47,6 +47,9 @@ class _Said:
     def _boxes(self) -> dict[str, bool]:
         return {"prompt_hook": False}
 
+    # AC94 uses the same repair decision when Space is pressed without a terminal.
+    _repair_to_off = cli_tui.DelegationScreen._repair_to_off
+
     def _hook_problem(self, key: str) -> bool:
         return cli_tui.DelegationScreen._hook_problem(self, key)  # same rule
 
