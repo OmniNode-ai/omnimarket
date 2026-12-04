@@ -10,10 +10,16 @@ requirements:
 - id: req-omn26661-limit-stop-not-finished
   statement: A try ended by a harness limit is reported not finished, never counted as a failed answer, and the trial runs with its endpoint, tools, limits and repository supplied.
   acceptance:
+  - id: AC1
+    statement: 'AC1: from the kept transcripts of the 32 stopped runs, a table says what each run was doing when it stopped (reading, editing, repeating, waiting for tokens, tool error), with tokens per second and tokens per turn per model -- falsifier: a stopped run with no row or a cause not shown by its transcript'
   - id: AC2
     statement: 'AC2: the harness is committed as the existing code eval trial nodes, not a script, with the model endpoint, tools, limits and repository injected -- falsifier: a run needs a file outside the repository'
   - id: AC3
     statement: 'AC3: limits come from settings, are derived from AC1, and a run ended by a limit is reported as "not finished" and never as a failed answer -- falsifier: a limit stop counted as wrong'
+  - id: AC4
+    statement: 'AC4: the harness is proven first: a strong control model solves at least five of the six tasks through the same harness and tools, and a replay of each known good fix scores as passed -- falsifier: a local model is scored before both readings are recorded'
+  - id: AC5
+    statement: 'AC5: the six tasks run again, three runs per model, at each model''s published settings, with Qwen''s thinking mode measured too -- falsifier: more than two of 36 runs end on a harness limit'
 evidence_requirements:
 - kind: tests
   description: The reducer reads a limit stop as not_finished, the budget count keeps it out of n, the projection keeps it out of the pass rate, and the trial runs with endpoint, tools, limits and repository supplied by the test.
@@ -67,4 +73,34 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26661 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_code_eval_trial_orchestrator tests/nodes/node_delegated_code_edit_orchestrator -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26661-ac1-stopped-run-table
+  description: 'The table of what each of the 32 stopped runs was doing when it stopped, with tokens per second and tokens per turn per model. Not produced by this change: this item stays unmet until the lane that owns AC1 commits its reading test.'
+  source: manual
+  execution_scope: local_done_gate
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: env -u PYTHONPATH uv run --frozen pytest tests/nodes/node_code_eval_trial_orchestrator/test_stopped_run_table.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26661-ac4-control-and-replay
+  description: 'The strong control model reading on the six tasks and the replay of each known good fix, both recorded before any local model is scored. Not produced by this change: this item stays unmet until the lane that owns AC4 commits its reading test.'
+  source: manual
+  execution_scope: local_done_gate
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: env -u PYTHONPATH uv run --frozen pytest tests/nodes/node_code_eval_trial_orchestrator/test_control_and_replay_reading.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26661-ac5-rerun-limit-stops
+  description: 'The rerun of the six tasks, three runs per model, with no more than two of 36 runs ending on a harness limit. Not produced by this change: this item stays unmet until the lane that owns AC5 commits its reading test.'
+  source: manual
+  execution_scope: local_done_gate
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: env -u PYTHONPATH uv run --frozen pytest tests/nodes/node_code_eval_trial_orchestrator/test_rerun_limit_stop_count.py -q --no-cov -n 0 -p no:randomly
     cwd: .
