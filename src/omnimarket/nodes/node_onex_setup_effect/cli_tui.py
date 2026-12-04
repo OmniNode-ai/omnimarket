@@ -201,6 +201,7 @@ if TYPE_CHECKING:
         ModelByokListedModel,
         ModelByokModelListing,
     )
+    from omnimarket.handlers.routing.local_byok_route import LocalModelRecheck
 
 #: Loaded on first use, not at start: importing them pulls in the inference stack,
 #: about 1.6 s of the TUI's 2.1 s start (measured 2026-11-25), and the first screen
@@ -4738,6 +4739,31 @@ class RemoveModelScreen(ModalScreen[bool]):
         self.dismiss(event.button.id == "rm-yes")
 
 
+def _recheck_local() -> Sequence[LocalModelRecheck]:
+    """Routing's own re-check, imported only when a local test has failed: it
+    needs the inference stack, which the app starts without."""
+    from omnimarket.inference.local_byok_credential_adapter import (
+        local_model_tests_path,
+    )
+
+    try:
+        recorded = json.loads(local_model_tests_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ()
+    if not isinstance(recorded, dict) or not any(
+        key.startswith("local:")
+        and isinstance(record, dict)
+        and record.get("status") == "failed"
+        for key, record in recorded.items()
+    ):
+        return ()
+    from omnimarket.handlers.routing.local_byok_route import (
+        recheck_failed_local_models,
+    )
+
+    return recheck_failed_local_models()
+
+
 class ModelPickScreen(_TabbedScreen[None]):
     """/model (OMN-26620 AC73-AC75): your models in the order delegation tries
     them, the failing ones skipped, and the Details of the one under the cursor.
@@ -4896,6 +4922,26 @@ class ModelPickScreen(_TabbedScreen[None]):
         table.query_one("DataTable").focus()
         if not self.reading:
             self._empty_note()
+        self.run_worker(self._recheck(), exclusive=True, group="recheck")
+
+    async def _recheck(self) -> None:
+        """Opening the page asks about failed local models again, by routing's
+        own check (AC97 point 7), and shows what changed."""
+        app = self.app
+        if not isinstance(app, OnexTui):
+            return
+        try:
+            checked = await asyncio.to_thread(app.recheck_local)
+            if not checked:
+                return
+            self._selection = await app.load_selection()
+            self._show_selection()
+            back = [c.model_id.rsplit("/", 1)[-1] for c in checked if c.back]
+            if back and not self._busy:
+                said = " ".join(_say("model_back_online", model=name) for name in back)
+                self._note(said)
+        except Exception as error:  # the page stands as it was read
+            _LOG.warning("local models could not be checked again: %r", error)
 
     def on_resize(self) -> None:
         super().on_resize()
@@ -7567,6 +7613,8 @@ class OnexTui(App[int]):
         restore_truecolour(os.environ)  # before the console reads it
         super().__init__(ansi_color=tui_design().theme.paint().ansi)
         self._load_usage = load_usage or _load_usage
+        #: Asks failed local models again when Models opens (OMN-26620 AC97).
+        self.recheck_local = _recheck_local
         #: The measured numbers the pages show, as last read.
         self.usage = ModelTuiUsage()
         #: The past task the next /resume opens on: when it ran, and its title.

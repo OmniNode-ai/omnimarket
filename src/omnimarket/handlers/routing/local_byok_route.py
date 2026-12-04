@@ -51,13 +51,16 @@ from __future__ import annotations
 import json
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import NamedTuple
 
 from omnibase_infra.errors import ProtocolConfigurationError
 
 from omnimarket.handlers.model_catalog import catalog_config, runtime_catalog_entry
 from omnimarket.handlers.openai_compatible_endpoint import registered_endpoint_url
+from omnimarket.handlers.routing.byok_model_discovery import get_models_json
 from omnimarket.handlers.routing.byok_provider_backends import (
     BYOK_MODEL_UNRESOLVED,
     ByokPlanNotPermittedError,
@@ -519,6 +522,120 @@ def local_model_test_failed(
     )
 
 
+#: How old a failure must be before its server is asked again, and how long the
+#: question may take (OMN-26620 AC97 point 7).
+_RECHECK_AFTER = timedelta(minutes=5)
+_RECHECK_TIMEOUT_S = 3
+
+
+class LocalModelRecheck(NamedTuple):
+    """One failed local model asked about again, and whether it is back."""
+
+    model_id: str
+    base_url: str
+    back: bool
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _test_records(path: Path) -> dict[str, object]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_record(path: Path, key: str, record: dict[str, object]) -> None:
+    """Replace one local model's record, and the provider's when it is the same."""
+    data = _test_records(path)
+    data[key] = record
+    provider = data.get("local")
+    if isinstance(provider, dict) and provider.get("backend_id") == record.get(
+        "backend_id"
+    ):
+        data["local"] = record
+    temporary = path.with_suffix(".recheck.tmp")
+    temporary.write_text(json.dumps(data, indent=2, sort_keys=True), encoding="utf-8")
+    temporary.replace(path)
+
+
+def _due(record: Mapping[str, object], now: datetime) -> bool:
+    """More than five minutes since the failure, or its time cannot be read."""
+    try:
+        return now - datetime.fromisoformat(str(record["tested_at"])) > _RECHECK_AFTER
+    except (KeyError, ValueError, TypeError):
+        return True
+
+
+def _lists(base: str, model_id: str) -> bool:
+    """Whether the server at ``base`` names ``model_id`` in its model list."""
+    try:
+        listed = get_models_json(
+            url=f"{base}/v1/models", timeout_seconds=_RECHECK_TIMEOUT_S
+        )
+    except Exception:  # any failure is the answer: it is not answering
+        return False
+    data = listed.get("data") if isinstance(listed, dict) else None
+    return isinstance(data, list) and any(
+        isinstance(item, dict) and item.get("id") == model_id for item in data
+    )
+
+
+def recheck_failed_local_models(
+    *, db_path: Path | None = None, now: Callable[[], datetime] | None = None
+) -> tuple[LocalModelRecheck, ...]:
+    """Ask again about each local model that failed over five minutes ago
+    (OMN-26620 AC97 point 7), so a server that came back is used by itself.
+
+    A listed model is recorded as passed; otherwise the new failure time is
+    recorded, so a dead server is asked at most once every five minutes. The
+    time is written before the question, so a run starting meanwhile does not
+    ask too, and a test recorded meanwhile is never overwritten.
+    """
+    clock = now or _utc_now
+    path = local_model_tests_path(db_path)
+    try:
+        backends = load_bifrost_backends()
+    except (OSError, ValueError, ProtocolConfigurationError):
+        return ()
+    checked: list[LocalModelRecheck] = []
+    for backend in backends:
+        backend_id = backend.get("backend_id")
+        endpoint = str(backend.get("endpoint_url") or "")
+        model_id = str(backend.get("model_name") or "")
+        if not is_local_url_backend(backend_id) or not endpoint:
+            continue
+        key = f"local:{backend_id}"
+        record = _test_records(path).get(key)
+        if not isinstance(record, dict) or not local_model_test_failed(
+            endpoint, model_id, last_test=record
+        ):
+            continue
+        asked_at = clock()
+        if not _due(record, asked_at):
+            continue
+        claim = {**record, "tested_at": asked_at.isoformat(timespec="seconds")}
+        base = _server_base(endpoint)
+        try:
+            _write_record(path, key, claim)
+            back = _lists(base, model_id)
+            if back and _test_records(path).get(key) == claim:
+                passed = {
+                    **claim,
+                    "status": "passed",
+                    "reason": None,
+                    "duration_ms": None,
+                }
+                _write_record(path, key, passed)
+        except OSError:  # an unwritable record leaves the model as it was
+            continue
+        checked.append(LocalModelRecheck(model_id, base, back))
+    return tuple(checked)
+
+
 def skipped_local_model_routes(
     task_type: str,
 ) -> tuple[ModelResolvedDelegationBackend, ...]:
@@ -733,6 +850,7 @@ __all__: list[str] = [
     "LOCAL_URL_BACKEND",
     "ByokKeyNotRegisteredError",
     "ByokPinNotPermittedError",
+    "LocalModelRecheck",
     "house_provider_slug",
     "is_local_url_backend",
     "local_model_test_failed",
@@ -741,6 +859,7 @@ __all__: list[str] = [
     "model_output_budget",
     "next_chosen_model_byok_route",
     "next_registered_byok_route",
+    "recheck_failed_local_models",
     "registered_local_model_routes",
     "resolve_pinned_byok_route",
     "skipped_local_model_routes",

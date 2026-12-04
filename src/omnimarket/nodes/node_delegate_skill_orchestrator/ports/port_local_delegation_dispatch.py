@@ -182,11 +182,13 @@ from omnimarket.handlers.routing.delegation_backend_resolution import (
 )
 from omnimarket.handlers.routing.input_token_bound import clamp_max_tokens
 from omnimarket.handlers.routing.local_byok_route import (
+    LocalModelRecheck,
     is_registered_named_connection_route,
     model_budget_backend,
     model_output_budget,
     next_chosen_model_byok_route,
     next_registered_byok_route,
+    recheck_failed_local_models,
     registered_byok_routes,
     registered_byok_tier_name,
     registered_local_model_routes,
@@ -1741,6 +1743,10 @@ def _injected_probe_fault_result(
 # OMN-21310: the rungs the dispatch running in this context skipped because
 # they were reached with less than their floor left. They are named on the
 # result as ``skipped_rungs``, never listed as attempts of their models.
+#: OMN-26620 AC97: what the run found about local models that failed a test.
+_LOCAL_NOTES: ContextVar[list[str] | None] = ContextVar(
+    "delegation_local_model_notes", default=None
+)
 _RUNG_SKIPS: ContextVar[list[dict[str, object]] | None] = ContextVar(
     "rung_skips", default=None
 )
@@ -2168,14 +2174,19 @@ class LocalDelegationDispatchPort:
         prompt_token = _ACTIVE_PROMPT.set(prompt)
         try:
             token = _RUNG_SKIPS.set(skipped_rungs)
+            local_notes: list[str] = []
+            notes_token = _LOCAL_NOTES.set(local_notes)
             try:
                 result = await self._dispatch_rungs(**kwargs)
             finally:
                 _RUNG_SKIPS.reset(token)
+                _LOCAL_NOTES.reset(notes_token)
         finally:
             _ACTIVE_PROMPT.reset(prompt_token)
         if skipped_rungs and "skipped_rungs" not in result:
             result = {**result, "skipped_rungs": skipped_rungs}
+        if local_notes:
+            result = {**result, "local_model_notes": local_notes}
         return result
 
     async def _dispatch_rungs(
@@ -2341,6 +2352,12 @@ class LocalDelegationDispatchPort:
         probe_walk = _ACTIVE_PROBE_LADDER.get()
         chosen_first: ModelResolvedDelegationBackend | None = None
         ladder_fallback: ModelResolvedDelegationBackend | None = None
+        # OMN-26620 AC97 point 7: before any local model is read as failed, ask
+        # again about those that failed over five minutes ago. Off the event
+        # loop: a server that does not answer holds the question for 3 seconds.
+        rechecked: tuple[LocalModelRecheck, ...] = ()
+        if backend_id is None and model is None and probe_walk is None:
+            rechecked = await asyncio.to_thread(recheck_failed_local_models)
         if backend_id is None and probe_walk is None:
             # OMN-19442: a customer's one declared local model answers a class
             # whose own local rung they did not declare, where the terminus
@@ -2710,13 +2727,26 @@ class LocalDelegationDispatchPort:
                 "model_id": route.model_id,
                 "rule": "last_test_failed",
                 "reason": (
-                    f"local model {route.model_id} skipped: it failed its last "
-                    "test; it is used again when a test passes"
+                    f"local model {route.model_id} skipped: still not answering"
+                    if any(
+                        not check.back
+                        and check.model_id == route.model_id
+                        and route.endpoint_ref.startswith(check.base_url + "/")
+                        for check in rechecked
+                    )
+                    else f"local model {route.model_id} skipped: it failed its "
+                    "last test; it is used again when a test passes"
                 ),
             }
             for route in local_skips
         ]
         skipped_rungs.extend(local_skip_rows)
+        local_notes = _LOCAL_NOTES.get()
+        if local_notes is not None:
+            local_notes.extend(
+                f"{check.model_id} is back online" for check in rechecked if check.back
+            )
+            local_notes.extend(str(row["reason"]) for row in local_skip_rows)
         # OMN-23180: the contract's smallest size band that may reach a paid
         # rung. A pin and a probe ladder decide the rung themselves, as above.
         band_rule_applies = pinned_backend_id is None and probe_walk is None
