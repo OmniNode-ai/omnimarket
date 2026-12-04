@@ -70,7 +70,6 @@ from textual.css.query import NoMatches
 from textual.geometry import Region
 from textual.message import Message
 from textual.screen import ModalScreen, Screen
-from textual.strip import Strip
 from textual.theme import Theme
 from textual.timer import Timer
 from textual.visual import VisualType
@@ -110,11 +109,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_dashboard_page import (
     week_figures,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_delegation_page import (
-    recent_row,
     switch_box,
-)
-from omnimarket.nodes.node_onex_setup_effect.cli_delegation_page import (
-    today as today_text,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_history import (
     HistoryUnreadableError,
@@ -124,8 +119,6 @@ from omnimarket.nodes.node_onex_setup_effect.cli_history import (
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_model_page import (
     ShownModel,
-    week_so_far,
-    where_a_task_goes,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_model_page import (
     details as model_details,
@@ -3651,15 +3644,6 @@ class _RecentTasks(OptionList):
             return
         super().action_cursor_up()
 
-    def render_line(self, y: int) -> Strip:
-        """A separator is the blank row between tasks. With nothing painted
-        behind, no colour hides its rule, so the rule is not drawn."""
-        strip = super().render_line(y)
-        marks = set(strip.text.strip())
-        if len(marks) == 1 and not next(iter(marks)).isalnum():
-            return Strip.blank(strip.cell_length, self.rich_style)
-        return strip
-
 
 def _fallback_chain(selection: ModelTuiSelection, order: Sequence[str]) -> list[str]:
     """The model tried first and the next one delegation tries; none under Auto,
@@ -3690,27 +3674,24 @@ class DelegationScreen(_TabbedScreen[None]):
     integration is in progress switches and is remembered, and sends nothing."""
 
     CSS = """
-    DelegationScreen.-shelled #deleg { layout: horizontal; padding: 1 0 1 1; }
-    DelegationScreen #dleft { width: 4fr; height: 1fr; }
-    DelegationScreen #where-panel { width: 3fr; margin-left: 1; }
-    DelegationScreen #claude-panel { height: auto; max-height: 100%; padding: 1 2; }
-    DelegationScreen #today-panel { height: 1fr; margin-top: 1; padding: 1 0 0 0; }
-    DelegationScreen.-stacked #deleg { padding: 0 0 0 1; }
-    DelegationScreen.-stacked #dleft { width: 100%; }
-    DelegationScreen.-stacked #where-panel { display: none; }
-    DelegationScreen.-stacked #claude-panel { padding: 0 2 1 2; }
-    DelegationScreen.-stacked #today-panel { margin-top: 0; padding: 0; }
-    #dsingle { height: auto; }
-    #dsays { width: 1fr; height: auto; margin-left: 3; }
-    #today-sum { height: auto; padding: 0 2; }
-    #recent-head { height: 1; margin-top: 1; padding: 0 2; color: $muted; text-style: bold; }
-    DelegationScreen.-shelled #recent { margin-top: 1; }
-    DelegationScreen.-stacked #recent { margin-top: 0; }
-    #where-path { height: 1fr; }
-    #where-week { height: auto; padding: 0 2 1 2; }
-    #recent { height: 1fr; border: none; padding: 0; margin: 0 1; background: $background; scrollbar-size-vertical: 1; }
-        DelegationScreen.-shelled:focus-within #where-panel { border: round $border; }
-    #where-text { height: auto; padding: 1 2 0 2; }
+    DelegationScreen.-shelled #deleg {
+        layout: grid; grid-size: 2 2; grid-columns: 3fr 2fr;
+        grid-rows: auto 1fr; grid-gutter: 1 1; padding: 1 0 1 1;
+        overflow-y: auto; scrollbar-size-vertical: 1;
+    }
+    DelegationScreen #claude-panel, DelegationScreen #today-panel,
+    DelegationScreen #recent-panel { padding: 1 2; }
+    DelegationScreen #recent-panel { column-span: 2; min-height: 5; }
+    #dsingle, #deleg-route { height: auto; }
+    #dsays { width: 1fr; height: auto; margin-left: 2; }
+    #deleg-route { margin-top: 1; }
+    #deleg-first { width: 1fr; height: auto; }
+    #deleg-models { width: auto; margin-left: 1; color: $accent; }
+    #recent { height: 1fr; border: none; padding: 0; background: $background; scrollbar-size-vertical: 1; }
+    #recent > .option-list--option { padding: 0; }
+    DelegationScreen.-stacked #deleg-route { margin-top: 0; }
+    DelegationScreen.-stacked #deleg { grid-columns: 8fr 3fr; padding: 1 0; }
+    DelegationScreen.-stacked #dsays { margin-left: 1; }
     #dhead { height: 1; }
     #dtitle { width: 1fr; text-style: bold; color: $foreground; }
     #dcount { width: auto; color: $muted; }
@@ -3724,7 +3705,7 @@ class DelegationScreen(_TabbedScreen[None]):
     .agent-name { width: 1fr; height: 1; color: $foreground; text-wrap: nowrap; text-overflow: ellipsis; }
     #dlegend { height: 1; color: $muted; }
     .agent-note { height: auto; }
-    .hook { height: 1; text-wrap: nowrap; text-overflow: ellipsis; }
+    .hook { height: auto; }
     #claude { height: auto; }
     DelegationScreen.-short .agent-row { margin: 0 2 0 0; }
     #dnote { color: $muted; height: auto; }
@@ -3780,60 +3761,61 @@ class DelegationScreen(_TabbedScreen[None]):
     def compose(self) -> ComposeResult:
         words = tui_design().delegation
         single = self._single()
-        with Horizontal(id="deleg"):
-            with Vertical(id="dleft"):
-                with Panel(_say("deleg_claude_code"), id="claude-panel"):
-                    with Horizontal(id="dhead"):
-                        yield Static(Text(words.title), id="dtitle")
-                        yield Static(self._count_text(), id="dcount")
-                        yield Static(self._state_text(), id="on-state")
-                    # The switches hold Claude Code's pending state; its toggle
-                    # and Space move them.
-                    with Horizontal(id="dswitches"):
-                        saved = self._saved_boxes()
-                        for hook in words.hooks:
-                            with Horizontal(classes="hook-switch"):
-                                yield Switch(
-                                    value=saved[hook.key], id=f"use-{hook.key}"
-                                )
-                    if single:
-                        agent = self._listed()[0]
-                        with Horizontal(id="dsingle"):
-                            yield _BoxSwitch(id="dturn", name=agent.key)
-                            with Vertical(id="dsays"):
-                                yield Static("", id="dsays-head")
-                                yield from self._claude_lines()
-                                yield Static(
-                                    Text(_say("delegation_about"), _style("muted")),
-                                    id="hooks-title",
-                                )
-                                yield Static("", id="dsays-keys")
-                    else:
-                        with _AgentList(id="agents"):
-                            yield from self._agent_rows()
-                    # What the mark on an agent means, said once (operator
-                    # 2026-11-26).
-                    legend = Static(
-                        Text.assemble(
-                            (_say("agent_in_progress_mark"), _style("info")),
-                            " = ",
-                            _say("agent_in_progress"),
-                        ),
-                        id="dlegend",
+        with Container(id="deleg"):
+            with Panel(_say("deleg_claude_code"), id="claude-panel"):
+                with Horizontal(id="dhead"):
+                    yield Static(Text(words.title), id="dtitle")
+                    yield Static(self._count_text(), id="dcount")
+                    yield Static(self._state_text(), id="on-state")
+                # The switches hold Claude Code's pending state; its toggle
+                # and Space move them.
+                with Horizontal(id="dswitches"):
+                    saved = self._saved_boxes()
+                    for hook in words.hooks:
+                        with Horizontal(classes="hook-switch"):
+                            yield Switch(value=saved[hook.key], id=f"use-{hook.key}")
+                if single:
+                    agent = self._listed()[0]
+                    with Horizontal(id="dsingle"):
+                        yield _BoxSwitch(id="dturn", name=agent.key)
+                        with Vertical(id="dsays"):
+                            yield Static("", id="dsays-head")
+                            yield from self._claude_lines()
+                            yield Static("", id="hooks-title")
+                else:
+                    with _AgentList(id="agents"):
+                        yield from self._agent_rows()
+                # What the mark on an agent means, said once (operator
+                # 2026-11-26).
+                legend = Static(
+                    Text.assemble(
+                        (_say("agent_in_progress_mark"), _style("info")),
+                        " = ",
+                        _say("agent_in_progress"),
+                    ),
+                    id="dlegend",
+                )
+                legend.display = any(not a.live for a in self._listed())
+                yield legend
+                note = Static("", id="dnote")
+                note.display = False
+                yield note
+                with Horizontal(id="deleg-route"):
+                    yield Static("", id="deleg-first")
+                    yield Static(
+                        Text(_say("delegation_models_link")), id="deleg-models"
                     )
-                    legend.display = any(not a.live for a in self._listed())
-                    yield legend
-                    note = Static("", id="dnote")
-                    note.display = False
-                    yield note
-                with Panel(_say("deleg_today"), id="today-panel"):
-                    yield Static("", id="today-sum")
-                    yield Static("", id="recent-head")
-                    yield _RecentTasks(id="recent", classes=SELECT)
-            with Panel(_say("deleg_where"), id="where-panel"):
-                with Vertical(id="where-path"):
-                    yield Static("", id="where-text")
-                yield Static("", id="where-week")
+            with Panel(_say("deleg_today"), id="today-panel"):
+                yield Static("", id="today-sum")
+            with Panel(_say("delegation_recent_tasks"), id="recent-panel"):
+                yield Static(
+                    Text(_say("deleg_no_recent"), _style("muted")), id="recent-empty"
+                )
+                yield _RecentTasks(id="recent", classes=SELECT)
+
+    @on(events.Click, "#deleg-models")
+    def _open_models(self) -> None:
+        self._leave("model")
 
     def _agent_rows(self) -> ComposeResult:
         for agent in self._listed():
@@ -3900,77 +3882,102 @@ class DelegationScreen(_TabbedScreen[None]):
         self.show_hint()
 
     def _show_tasks(self) -> None:
-        """Today, the recent tasks, and where a task goes: as measured."""
+        """Draw the routed model and the figures the usage reader measured."""
         app = self.app
-        if not isinstance(app, OnexTui) or not self.query("#where-text"):
+        if not isinstance(app, OnexTui) or not self.query("#recent"):
             return
-        usage = app.usage
-        days = usage.days
-        stacked = self.has_class("-stacked")
-        today_panel = self.query_one("#today-panel", Panel)
-        today_panel.set_note(f"{days[-1].day:%A}" if days else "")
+        self._show_first()
+        self._show_today(app.usage)
+        self._show_recent(app.usage)
+
+    def _show_today(self, usage: ModelTuiUsage) -> None:
+        day = usage.days[-1] if usage.days else None
+        self.query_one("#today-panel", Panel).set_note(f"{day.day:%A}" if day else "")
         summary = self.query_one("#today-sum", Static)
-        width = summary.content_size.width or self.app.size.width - 30
-        summary.update(
-            today_text(
-                usage.handled_today,
-                usage.kept_today,
-                days[-1].saved_usd if days else None,
-                say=_say,
-                style=_style,
-                width=width,
-                bar=not stacked,
+        handled, kept = usage.handled_today, usage.kept_today
+        width = summary.content_size.width
+        text = Text()
+        if handled is not None and kept is not None:
+            counts = [
+                _say("delegation_by_models", count=handled),
+                _say("delegation_by_claude", count=kept),
+            ]
+            self._append_pair(text, counts, width)
+            if handled + kept and width and not self.has_class("-stacked"):
+                filled = round(width * handled / (handled + kept))
+                text.append("\n")
+                text.append(_say("deleg_bar_filled") * filled, _style("accent"))
+                text.append(
+                    _say("deleg_bar_empty") * (width - filled), _style("border")
+                )
+        if day is not None:
+            saved = (
+                _say("deleg_saved_unknown")
+                if day.saved_usd is None
+                else _say("model_saved", amount=f"${day.saved_usd:.2f}")
             )
-        )
-        self.query_one("#recent-head", Static).update(
-            Text(_say("deleg_recent_short" if stacked else "deleg_recent"))
-            if usage.recent
-            else Text(_say("deleg_no_recent"), style=_style("muted"))
+            spent = (
+                _say("delegation_spent_unknown")
+                if day.spent_usd is None
+                else _say("delegation_spent", amount=f"${day.spent_usd:.2f}")
+            )
+            if text:
+                text.append("\n" if self.has_class("-stacked") else "\n\n")
+            self._append_pair(text, [saved, spent], width)
+        summary.update(text or Text(_say("config_not_measured"), _style("muted")))
+
+    def _show_recent(self, usage: ModelTuiUsage) -> None:
+        self.query_one("#recent-panel", Panel).set_note(
+            _say("delegation_cost") if usage.recent else ""
         )
         rows = self.query_one("#recent", _RecentTasks)
         at = rows.highlighted or 0
-        # Inside the list: less its indent each side and the scrollbar.
-        room = (rows.size.width or width + 2) - len(INDENT) - 1
         rows.clear_options()
-        # Full width: a blank line between the tasks, as page 04.
-        spaced = not stacked
-        for at_row, task in enumerate(usage.recent):
-            if spaced and at_row:
-                rows.add_option(None)
-            row = Text(INDENT, no_wrap=True)
-            row.append_text(
-                recent_row(
-                    f"{task.at.astimezone():%H:%M}" if task.at else "",
-                    task.title,
-                    task.model.rsplit("/", 1)[-1],
-                    task.ok,
-                    task.saved_usd,
-                    width=room,
-                    say=_say,
-                    style=_style,
-                )
+        self.query_one("#recent-empty").display = not usage.recent
+        rows.display = bool(usage.recent)
+        for task in usage.recent:
+            row = Table.grid(expand=True, padding=(0, 1))
+            row.add_column(width=5, style=_style("muted"))
+            row.add_column(ratio=1, overflow="fold")
+            row.add_column(width=14, overflow="fold", style=_style("muted"))
+            row.add_column(width=6)
+            row.add_column(width=4, justify="right")
+            row.add_row(
+                Text(f"{task.at.astimezone():%H:%M}" if task.at else ""),
+                Text(task.title),
+                Text(task.model.rsplit("/", 1)[-1]),
+                Text(
+                    _say("delegation_done" if task.ok else "delegation_failed_task"),
+                    _style("success" if task.ok else "warning"),
+                ),
+                # Recent usage records savings only. An unmeasured cost stays blank.
+                "",
             )
             rows.add_option(Option(row))
         if usage.recent:
             rows.highlighted = min(at, len(usage.recent) - 1)
-        saved = [d.saved_usd for d in days]
-        self.query_one("#where-text", Static).update(
-            where_a_task_goes(
-                chain=_fallback_chain(self._selection, self._order()),
-                say=_say,
-                style=_style,
+
+    @staticmethod
+    def _append_pair(text: Text, pair: list[str], width: int) -> None:
+        line = _say("hint_separator").join(pair)
+        text.append(line if cell_len(line) <= width else "\n".join(pair))
+
+    def _has_ready_model(self) -> bool:
+        return any(entry.status == "ready" for entry in self._selection.entries)
+
+    def _show_first(self) -> None:
+        order = self._order()
+        first = self.query_one("#deleg-first", Static)
+        if self._selection.entries and not self._has_ready_model():
+            first.update(Text(tui_design().delegation.no_models, _style("warning")))
+        elif order and self._selection.entries:
+            first.update(
+                Text(_say("delegation_first", model=order[0].rsplit("/", 1)[-1]))
             )
-        )
-        self.query_one("#where-week", Static).update(
-            week_so_far(
-                tasks=sum(d.tasks for d in days) if days else None,
-                saved=[v for v in saved if v is not None]
-                if days and None not in saved
-                else None,
-                say=_say,
-                style=_style,
-            )
-        )
+        elif self._selection.entries:
+            first.update(Text(_say("delegation_order_unknown"), _style("muted")))
+        else:
+            first.update("")
 
     def _show_selection(self) -> None:
         # No summary line here: the switch and the panels say it.
@@ -4003,14 +4010,16 @@ class DelegationScreen(_TabbedScreen[None]):
         super().selection_read(selection)
         with contextlib.suppress(NoMatches):
             self._empty_note()
+            self._show_first()
             self._show_ready()
 
     def _empty_note(self) -> None:
+        note = self.query_one("#dnote", Static)
+        warning = tui_design().delegation.no_models
         if not self._selection.entries:
-            self._put_note(
-                self.query_one("#dnote", Static),
-                Text(tui_design().delegation.no_models, style=_style("warning")),
-            )
+            self._put_note(note, Text(warning, style=_style("warning")))
+        elif str(note.render()) == warning:
+            self._put_note(note, "")
 
     @staticmethod
     def _name_text(agent: ModelTuiDelegationAgent, *, selected: bool = False) -> Text:
@@ -4031,8 +4040,8 @@ class DelegationScreen(_TabbedScreen[None]):
             "ready": (_say("claude_ready"), "success"),
             "installed": (_say("claude_installed"), "info"),
             "signed_out": (_say("claude_signed_out"), "warning"),
-            "not_installed": (_say("claude_missing"), "error"),
-        }.get(state, (_say("claude_unknown"), "muted"))
+            "not_installed": (_say("claude_missing"), "warning"),
+        }.get(state, (_say("claude_unknown"), "warning"))
         # While Claude Code is only installed, Save adds the plugin (the line says so);
         # the CLI's repair sentence is a developer command, so it goes to the log.
         # Signed out: the line says to sign in, so the CLI's sentence would
@@ -4085,7 +4094,15 @@ class DelegationScreen(_TabbedScreen[None]):
     def _show_ready(self) -> None:
         line = self.query_one("#claude-off", Static)
         found = self._ready_words()
-        line.display = found is not None
+        ready = found is not None and found[0] in (
+            "claude_connected",
+            "claude_ready_off",
+        )
+        line.display = (
+            found is not None
+            and found[0] != "claude_no_model"
+            and (not ready or self._has_ready_model())
+        )
         if found is not None:
             # Beside the one switch, being ready is plain text, as page 04.
             role = found[1]
@@ -4331,11 +4348,15 @@ class DelegationScreen(_TabbedScreen[None]):
         self.query_one("#dsays-head", Static).update(
             Text(head, _style("foreground", "bold"))
         )
-        keys = self.query_one("#dsays-keys", Static)
-        keys.display = on is not None and not self.has_class("-stacked")
+        about = self.query_one("#hooks-title", Static)
+        about.display = on is not None
         if on is not None:
-            said = _say("deleg_space_off" if on else "deleg_space_on")
-            keys.update(Text("\n" + said, _style("muted")))
+            about.update(
+                Text(
+                    _say("delegation_about" if on else "delegation_off_tip"),
+                    _style("muted"),
+                )
+            )
 
     def hint_key(self) -> str:
         state = "on" if self._enabled else "off"

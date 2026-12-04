@@ -60,23 +60,43 @@ _HAS, _LACKS = {"prompt_hook": "installed"}, {"prompt_hook": "missing"}
 @pytest.mark.parametrize(
     ("delegation", "hooks", "claude", "models", "said"),
     [
-        (_OFF, {}, "ready", True, "Ready to connect. Press space to turn it on."),
+        # AC76 explains what Claude does while delegation is off.
+        (_OFF, {}, "ready", True, "Claude Code does every task itself."),
         (_OFF, {}, "installed", True, "Ready to connect. Turning it on adds"),
         (_ON, _HAS, "ready", True, "Small, clear tasks go to your models."),
-        (_OFF, {}, "ready", False, "Not ready. Add a model in the Config tab first."),
+        (
+            _OFF,
+            {},
+            "ready",
+            False,
+            "No model can run tasks yet. Add a provider on the Providers tab.",
+        ),
         (
             _OFF,
             {},
             "installed",
             False,
-            "Not ready. Add a model in the Config tab first.",
+            "No model can run tasks yet. Add a provider on the Providers tab.",
         ),
-        (_ON, _HAS, "ready", False, "Not ready. Add a model in the Config tab first."),
+        (
+            _ON,
+            _HAS,
+            "ready",
+            False,
+            "No model can run tasks yet. Add a provider on the Providers tab.",
+        ),
         (_ON, _HAS, "installed", True, "Not ready. The ONEX plugin is missing from"),
         ("unknown", {}, "ready", True, "Not ready. Delegation's state could not be"),
-        (_OFF, {}, "signed_out", True, "Not ready. Claude Code is not signed in"),
+        # AC66 gives a plain sign-in step without a terminal command.
+        (
+            _OFF,
+            {},
+            "signed_out",
+            True,
+            "Claude Code is not signed in. Open Claude Code and sign in, then turn this on.",
+        ),
         (_OFF, {}, "not_installed", True, "Not ready. Claude Code is not installed."),
-        (_OFF, {}, "unknown", True, "Not ready. onex could not check Claude Code"),
+        (_OFF, {}, "unknown", True, "Not ready. Claude Code could not be reached."),
     ],
 )
 @pytest.mark.parametrize("size", [(140, 40), (80, 24)])
@@ -100,7 +120,14 @@ async def test_every_state_says_ready_or_what_is_missing(
     assert said in shown, shown
     states = [
         w
-        for w in ("Ready to connect", "Small, clear tasks", "Not ready.")
+        for w in (
+            "Ready to connect",
+            "Claude Code does every task",
+            "Small, clear tasks",
+            "Not ready.",
+            "No model can run",
+            "Claude Code is not signed in",
+        )
         if w in shown
     ]
     assert len(states) == 1, states
@@ -146,7 +173,7 @@ async def test_the_message_follows_the_switch() -> None:
         assert "Small, clear tasks" in sup.screen_text(app)
         screen.show_state("off", {})
         await sup.settle(pilot)
-        assert "Ready to connect" in sup.screen_text(app)
+        assert "Claude Code does every task itself." in sup.screen_text(app)
 
 
 def _panel_words(app: cli_tui.OnexTui) -> str:
@@ -181,5 +208,5 @@ async def test_the_message_agrees_with_the_note_when_there_is_no_model() -> None
         shown = _panel_words(app)
     assert tui_design().delegation.no_models in shown
     assert "Ready to connect" not in shown
-    assert "Not ready." in shown
-    assert "Not ready. Add a model in the Config tab first." in shown
+    # AC76 names the fix once in the no-model warning.
+    assert shown.count("No model can run tasks yet.") == 1

@@ -90,11 +90,12 @@ async def test_delegation_says_only_small_tasks_go_to_models(
         await start(pilot)
         await command(pilot, "delegation")
         panel = panels(the_app)["Claude Code"]
-        said = text_in(the_app, panel)
+        # AC76 allows the explanation to wrap beside Today.
+        said = " ".join(text_in(the_app, one(the_app, "#dsays")).split())
         assert "Small, clear tasks go to your models." in said, said
-        assert "Planning and review stay in Claude Code." in said, said
+        assert "Planning and review stay in Claude." in said, said
         assert "your models first" not in said, said
-        assert panel.region.height == (9 if size == WIDE else 6), panel.region
+        assert panel.region.bottom == panels(the_app)["Today"].region.bottom
 
 
 async def _chain(size: tuple[int, int], order: tuple[str, ...]) -> str:
@@ -103,13 +104,15 @@ async def _chain(size: tuple[int, int], order: tuple[str, ...]) -> str:
     async with the_app.run_test(size=size) as pilot:
         await start(pilot)
         await command(pilot, "delegation")
-        return text_in(the_app, panels(the_app)["Where a task goes"])
+        return text_in(the_app, panels(the_app)["Claude Code"])
 
 
-async def test_the_fallback_is_delegations_next_model() -> None:
+async def test_only_the_first_routed_model_is_named() -> None:
     """T2: the order delegation reports, not the table's."""
     said = await _chain(WIDE, (QWEN, GEMINI))
-    assert "gemini-3-flash" in said, said
+    # AC76 puts the remaining order on Models.
+    assert f"Tasks try {QWEN} first." in said, said
+    assert "gemini-3-flash" not in said, said
     assert "aion-3.0" not in said, said
 
 
@@ -144,10 +147,10 @@ def test_the_usage_reader_takes_delegations_own_order(
     [
         ("config", WIDE, ("OpenRouter",)),  # AC68: titled by the provider
         ("model", WIDE, (QWEN,)),  # AC73: named for its model
-        ("delegation", WIDE, ("Where a task goes",)),
+        ("delegation", WIDE, ("Today", "Recent tasks")),
         ("dashboard", WIDE, ("Cloud", "Last 7 days")),
         ("model", NARROW, ("Order", QWEN)),
-        ("delegation", NARROW, ("Claude Code", "Today")),
+        ("delegation", NARROW, ("Today", "Recent tasks")),
     ],
 )
 async def test_panels_reach_the_right_edge(
@@ -230,7 +233,7 @@ async def test_config_lists_a_keys_models_as_the_model_page_does() -> None:
             await pilot.pause(0.05)
             shown = panels(the_app).get("Order")
             model = text_in(the_app, shown) if shown is not None else ""
-            if "gemini-3-flash" in model:
+            if all(n.rsplit("/", 1)[-1] in model for n in (AION2, AION3, GEMINI)):
                 break
     # AC68: the Providers Details leave out the maker's prefix, and name a
     # failing model once more above the list.
@@ -248,12 +251,11 @@ async def test_delegation_weights_and_places_as_the_picture() -> None:
     async with the_app.run_test(size=WIDE) as pilot:
         await start(pilot)
         await command(pilot, "delegation")
-        where = panels(the_app)["Where a task goes"]
-        assert _bold(the_app, "ONEX", where)
-        assert _bold(the_app, "$4.12 saved", where)
-        rows = _rows(the_app, where)
-        week = next(i for i, row in enumerate(rows) if "Last 7 days" in row)
-        assert week >= len(rows) - 8, (week, len(rows))
+        # AC76 moves the week to Dashboard and keeps the switch state prominent.
+        assert _bold(the_app, "Delegation is on", panels(the_app)["Claude Code"])
+        today = text_in(the_app, panels(the_app)["Today"])
+        assert "$0.79 saved" in today
+        assert "$4.12 saved" not in today
 
 
 @pytest.mark.parametrize("size", [WIDE, NARROW])
@@ -263,11 +265,10 @@ async def test_recent_tasks_line_up_under_their_heading(size: tuple[int, int]) -
     async with the_app.run_test(size=size) as pilot:
         await start(pilot)
         await command(pilot, "delegation")
-        rows = _rows(the_app, panels(the_app)["Today"])
-        head = next(i for i, row in enumerate(rows) if "RECENT" in row)
-        first = next(i for i, row in enumerate(rows) if "16:38" in row)
-        assert first - head == (2 if size == WIDE else 1), rows
-        assert rows[first].index("16:38") == rows[head].index("RECENT"), rows
+        # AC76 gives the tasks their own border and AC79 fixes its inset.
+        rows = _rows(the_app, panels(the_app)["Recent tasks"])
+        assert "Recent tasks" in rows[0]
+        assert rows[2].index("16:38") == 3, rows
 
 
 @pytest.mark.parametrize("theme", ["onex-dark", "onex-light"])
