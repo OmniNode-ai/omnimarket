@@ -88,6 +88,15 @@ class ModelCheckPrecondition(_Frozen):
     detail: str
 
 
+class ModelDelegationHop(_Frozen):
+    """One hop the responder chain tried for a delegation, as the run's receipt records it (OMN-26043)."""
+
+    tier: str
+    backend: str | None = None
+    model: str | None = None
+    outcome: str | None = None
+
+
 class ModelDelegateObservation(_Frozen):
     """What one real ``onex delegate`` run on the customer machine showed, read from outside the process (C13 and C14)."""
 
@@ -101,6 +110,8 @@ class ModelDelegateObservation(_Frozen):
     receipt_endpoint: str | None = None
     # The tier of each attempt on the receipt's ladder, in order; the last is the accepted rung when ``accepted_last``.
     attempt_tiers: tuple[str, ...] = ()
+    # Every hop the chain tried (tier, backend, model, outcome), in order, read from the receipt's attempts.
+    attempt_hops: tuple[ModelDelegationHop, ...] = ()
     accepted_last: bool = False
     escalated: bool = False
     cost_usd: float = 0.0
@@ -167,6 +178,8 @@ class ModelDashboardObservation(_Frozen):
     start_rc: int | None = None
     # The local credential store holds the dashboard's session token: a bare dashboard's one-time token is never stored.
     token_in_store: bool = False
+    # Why the read found no token (a missing module, an absent database); never a value.
+    token_unread_cause: str | None = None
     # The store file is readable by its owner alone.
     store_owner_only: bool = False
     delegation_rc: int | None = None
@@ -191,6 +204,8 @@ class ModelDelegationCheckReading(_Frozen):
     clauses: tuple[ModelCheckClause, ...] = ()
     preconditions: tuple[ModelCheckPrecondition, ...] = ()
     chain: tuple[ModelResponderAttempt, ...] = ()
+    # The attempt list of the fall-through leg of C13 and C14: the local rungs made unusable, then the cloud tiers (OMN-26043).
+    fall_through_attempts: tuple[ModelResponderAttempt, ...] = ()
     chosen_tier: str | None = None
     chosen_responder: str | None = None
     served_model: str | None = None
@@ -234,6 +249,8 @@ class ModelDelegationCheckResult(_Frozen):
     clauses: tuple[ModelCheckClause, ...] = ()
     preconditions: tuple[ModelCheckPrecondition, ...] = ()
     chain: tuple[ModelResponderAttempt, ...] = ()
+    # The attempt list of the fall-through leg of C13 and C14: the local rungs made unusable, then the cloud tiers (OMN-26043).
+    fall_through_attempts: tuple[ModelResponderAttempt, ...] = ()
     chosen_tier: str | None = None
     chosen_responder: str | None = None
     served_model: str | None = None

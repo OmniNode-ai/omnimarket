@@ -19,6 +19,7 @@ contract's unit ignored the request's command (the failing control).
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -74,7 +75,7 @@ def test_golden_the_rendered_unit_holds_the_three_ledger_variables(
         f"--bus-lane dev --omnibase-path {root}"
     )
     assert env["ONEX_LEDGER_BUS_READ_COMMAND"] == (
-        f"{root}/omnibase_infra/.venv/bin/onex ledger query --stdin"
+        f"{root}/omnibase_infra/.venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
     )
 
 
@@ -114,7 +115,7 @@ def test_error_a_host_name_with_a_space_is_refused_by_the_request_model() -> Non
         request(Path("/tmp/x"), ledger_host_name="two words")
 
 
-READ_COMMAND = "/opt/venv/bin/python -m ledger_reader.source --stdin"
+READ_COMMAND = f"{sys.executable} -m ledger_reader.source --stdin"
 
 
 def test_golden_the_request_names_the_ledger_read_command(tmp_path: Path) -> None:
@@ -149,3 +150,15 @@ def test_error_a_read_command_with_a_shell_metacharacter_or_relative_path_is_ref
 ) -> None:
     with pytest.raises(ValueError, match="ledger_read_command"):
         request(Path("/tmp/x"), ledger_read_command=command)
+
+
+def test_error_a_read_command_whose_first_word_is_not_an_executable_file_is_refused_by_the_dry_run(
+    tmp_path: Path,
+) -> None:
+    missing = f"{tmp_path}/venv/bin/onex ledger query --stdin"
+    make_checkout(tmp_path / "omni" / "omnimarket")
+    result = HandlerRegistryUnits(real_run).handle(
+        request(tmp_path, ledger_read_command=missing)
+    )
+    assert result.status == "failure"
+    assert "not an executable file" in result.stderr
