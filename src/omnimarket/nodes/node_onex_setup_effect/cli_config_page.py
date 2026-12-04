@@ -1,10 +1,11 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The words of the Config page's rows and Details panel (OMN-26620 AC26, D+ page 02)."""
+"""The words of the Providers page's rows and Details panel (OMN-26620 AC26, AC68)."""
 
 from __future__ import annotations
 
 import ipaddress
+import re
 import textwrap
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -60,29 +61,67 @@ def where_words(urls: Sequence[str | None], key: str, say: Say) -> str:
     return say(key)
 
 
-def provider_state(statuses: Sequence[str], hosted: bool) -> tuple[str, str, str]:
-    if statuses:
-        if all(s == "failed" for s in statuses):
-            return ("\u25cf", "config_not_working", "error")
-        if all(s == "untested" for s in statuses):
-            return ("\u25cb", "config_not_tested", "warning")
-    word = "config_key_saved" if hosted else "config_this_computer"
-    return ("\u25cf", word, "success")
+#: What a failed test's recorded cause is, first match first: the cause is the
+#: CLI's raw text, which never reaches the screen (OMN-26620 AC66, AC68).
+_CAUSES = (
+    (
+        "key",
+        r"key\b.*refus|refus\w*\b.*\bkey\b|\b401\b|unauthori[sz]ed|credential_refus",
+    ),
+    ("credit", r"quota|credit|\b402\b|payment"),
+    ("busy", r"\b429\b|rate.?limit|throttl"),
+    ("slow", r"timed? ?out"),
+    ("unreached", r"connection (refused|error|reset)|could not connect|unreachable"),
+    ("missing", r"\b404\b|not found|no such model"),
+    ("refused", r"refus|\bhttp [45]\d\d\b"),
+)
+
+
+def _cause(reason: str | None) -> str:
+    said = (reason or "").lower()
+    return next((name for name, found in _CAUSES if re.search(found, said)), "unknown")
 
 
 def model_state(model: GivenModel) -> tuple[str, str, str]:
+    """A model's dot, the words key of its status and its colour."""
     if model.status == "ready":
         return ("\u25cf", "config_ready", "success")
     if model.status == "failed":
-        reason = (model.reason or "").lower()
-        if "key" in reason and "refus" in reason:
+        if _cause(model.reason) == "key":
             return ("\u25cf", "config_key_refused", "error")
         return ("\u25cf", "config_not_working", "error")
-    return ("\u25cb", "config_not_tested", "warning")
+    return ("\u25cf", "config_not_tested", "warning")
 
 
-#: The widest a fault sentence runs before it wraps in the Details.
-_FAULT_WIDTH = 40
+def provider_state(models: Sequence[GivenModel], say: Say) -> tuple[str, str]:
+    """A provider's one status, worked out from its models, and its colour: a
+    failure outranks an untested model, and a key every model's test was
+    refused for is said as that."""
+    states = [model_state(model) for model in models]
+    failed = [word for _, word, role in states if role == "error"]
+    untested = sum(role == "warning" for _, _, role in states)
+    if failed:
+        if len(failed) == len(states) and set(failed) == {"config_key_refused"}:
+            return say("config_key_refused"), "error"
+        said = say("config_n_not_working", count=len(failed), total=len(states))
+        return said, "error"
+    if untested:
+        said = say("config_n_not_tested", count=untested, total=len(states))
+        return said, "warning"
+    return say("config_ready"), "success"
+
+
+def short_names(models: Sequence[GivenModel]) -> list[str]:
+    """Each model without its maker's prefix, unless two would then read alike."""
+    short = [model.name.rsplit("/", 1)[-1] for model in models]
+    return [
+        model.name if short.count(name) > 1 else name
+        for model, name in zip(models, short, strict=True)
+    ]
+
+
+#: The width the Details are wrapped to before the panel has been laid out.
+_WIDTH = 50
 #: The cells a Details label takes, its value after them.
 _LABEL = 12
 
@@ -140,84 +179,77 @@ def details(
     servers: Sequence[str | None] = (),
     say: Say,
     style: Style,
-    compact: bool = False,
+    width: int = _WIDTH,
     stored_here: bool = True,
     shown_key: str | None = None,
 ) -> Text:
-    """The Details panel of one provider; ``compact`` leaves out the spacing."""
+    """The Details panel of one provider, wrapped to ``width`` so a long line
+    keeps its indent and nothing is cut; its name is the panel's title."""
     text = Text()
 
     def line(*parts: tuple[str, str]) -> None:
-        if compact and not parts:
-            return
         for words, role in parts:
             text.append(words, style=style(role))
         text.append("\n")
 
+    def wrapped(words: str, indent: int, role: str) -> None:
+        for part in textwrap.wrap(words, width=max(width - indent, 8)):
+            line((" " * indent + part, role))
+
     def fact(name: str, value: str) -> None:
-        line((say(name).ljust(_LABEL), "muted"), (value, "foreground"))
+        parts = textwrap.wrap(value, width=max(width - _LABEL, 8)) or [""]
+        line((say(name).ljust(_LABEL), "muted"), (parts[0], "foreground"))
+        for part in parts[1:]:
+            line((" " * _LABEL + part, "foreground"))
 
-    def more(value: str) -> None:
-        """A fact's second line, under its value."""
-        line((" " * _LABEL + value, "muted"))
-
-    line((label, "foreground"))
-    text.stylize("bold")
-    line()
     if not added:
-        line(("\u25cb " + say("config_not_added_line"), "muted"))
-        line()
-        line((say("config_add_it"), "foreground"))
+        wrapped(say("config_add_it"), 0, "foreground")
+        text.rstrip()
+        return text
+    word, role = provider_state(models, say)
+    line(("\u25cf ", role), (word, role))
+    names = short_names(models)
+    failing = [
+        (name, model)
+        for name, model in zip(names, models, strict=True)
+        if model.status == "failed"
+    ]
+    for name, model in failing:
+        cause = _cause(model.reason)
+        if cause == "refused" and not hosted:
+            cause = "server_refused"
+        said = say("config_fault", model=name, reason=say(f"config_why_{cause}"))
+        wrapped(said, 2, "warning")
+    if failing:
+        text.append("  ")
+        text.append_text(keys_line(say("config_test_again"), say=say, style=style))
+        text.append("\n")
+    line()
+    fact("model_last_test", last_check or say("config_not_measured"))
+    if hosted:
+        stored = "config_stored_here" if stored_here else "config_stored_team"
+        fact("config_stored", say(stored))
+        fact("config_sent_to", say("config_sent_hosted", provider=label))
+        fact("config_key", shown_key or say("config_hidden"))
     else:
-        glyph, word, role = provider_state([m.status for m in models], hosted)
-        if word == "config_not_working":
-            line((glyph + " ", role), (say(word), role))
-        else:
-            said = (
-                say("config_saved_line")
-                if hosted
-                else where_words(servers, "config_local_line", say)
-            )
-            line((glyph + " ", role), (said, "foreground"))
-        for model in models:
-            if model.status != "failed":
-                continue
-            refused = model_state(model)[1] == "config_key_refused"
-            name = "config_one_refuses" if refused else "config_one_fails"
-            short = model.name.rsplit("/", 1)[-1]
-            # Wrapped here, so a long line keeps its indent.
-            for part in textwrap.wrap(say(name, model=short), width=_FAULT_WIDTH):
-                line(("  " + part, "foreground"))
-            if model.reason:
-                line(("  " + model.reason, "muted"))
-        line()
-        fact("config_last_check", last_check or say("config_not_measured"))
-        if hosted:
-            if stored_here:
-                fact("config_stored", say("config_stored_here"))
-                more(say("config_stored_here_note"))
-            else:
-                fact("config_stored", say("config_stored_team"))
-            fact("config_sent_to", label)
-            more(say("config_sent_when"))
-            fact("config_key", shown_key or say("config_hidden"))
-        elif address:
-            fact("config_address", address)
-            host = urlparse(address).hostname or address
-            fact("config_sent_to", say("config_sent_server", host=host))
-        line()
-        line((say("config_models_given"), "muted"))
-        line()
-        width = max((len(m.name) for m in models), default=0) + 4
-        for model in models:
-            glyph, word, role = model_state(model)
+        urls = [u for u in servers if u] or [u for u in (address,) if u]
+        fact("config_sent_to", where_words(urls, "config_to_server", say))
+        for url in dict.fromkeys(urls):
+            fact("config_address", url)
+    line()
+    line((say("config_models_title"), "muted"))
+    column = max((len(name) for name in names), default=0) + 3
+    for name, model in zip(names, models, strict=True):
+        glyph, key, role = model_state(model)
+        status = say(key)
+        if 2 + column + len(status) <= width:
             line(
                 (glyph + " ", role),
-                (model.name.ljust(width), "foreground"),
-                (say(word), "muted"),
+                (name.ljust(column), "foreground"),
+                (status, "muted"),
             )
-        line()
-        text.append_text(keys_line(say("config_keys"), say=say, style=style))
-        text.append("\n")
+        else:  # a row that does not fit puts its status on a line of its own
+            line((glyph + " ", role), (name, "foreground"))
+            line(("  " + status, "muted"))
     text.rstrip()
     return text

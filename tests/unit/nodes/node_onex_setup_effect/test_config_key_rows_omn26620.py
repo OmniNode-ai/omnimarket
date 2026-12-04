@@ -81,10 +81,9 @@ def test_details_key_rows_local_store() -> None:
     """K1, K4: the machine's own store, the provider it goes to, the key's ends."""
     said = _panel(stored_here=True, shown_key=key_hint(KEY))
     for words in (
-        "Stored on this computer only",
-        "(~/.omninode, readable only by you)",
-        "Sent to OpenRouter",
-        "only when a model is checked or a task runs",
+        # Amendment 16's Providers picture: shorter words, no folder note.
+        "Stored this computer only",
+        "Sent to OpenRouter, only for tests and tasks",
         "Key sk-or-v1-\u2026cdef",
     ):
         assert words in said, (words, said)
@@ -103,7 +102,8 @@ def test_local_model_has_no_key_rows() -> None:
     """K3: a model server has an address and where requests go, no key."""
     said = _panel(hosted=False, address="http://192.0.2.10:8000")
     assert "Address http://192.0.2.10:8000" in said, said
-    assert "Sent to your server at 192.0.2.10" in said, said
+    # AC68: the Details say where the server is, as the list once did.
+    assert "Sent to your server on 192.0.2.10" in said, said
     assert "Stored" not in said, said
     assert "Key " not in said, said
 
@@ -138,6 +138,6 @@ async def test_config_page_shows_the_key_ends(monkeypatch: pytest.MonkeyPatch) -
         await command(pilot, "config")
         for _ in range(10):
             await pilot.pause(0.05)
-        said = " ".join(text_in(the_app, panels(the_app)["Details"]).split())
+        said = " ".join(text_in(the_app, panels(the_app)["OpenRouter"]).split())
         assert "Key sk-or-v1-\u2026cdef" in said, said
-        assert "Stored on this computer only" in said, said
+        assert "Stored this computer only" in said, said

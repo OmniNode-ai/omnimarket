@@ -23,6 +23,7 @@ import os
 import re
 import shlex
 import signal
+import textwrap
 import time
 import unicodedata
 from collections import Counter, deque
@@ -41,6 +42,7 @@ from rich.cells import cell_len, set_cell_size
 from rich.console import Console, ConsoleOptions, Group, RenderableType
 from rich.console import RenderResult as ConsoleResult
 from rich.markdown import CodeBlock, Markdown, MarkdownElement
+from rich.markup import escape
 from rich.rule import Rule
 from rich.style import Style
 from rich.syntax import Syntax
@@ -2041,14 +2043,20 @@ def _new_key_choice(
 
 
 #: Rows of the providers table that are not a provider: gaps and the heading
-#: the cursor steps over, and the row that adds a provider.
-_ANOTHER = "add:"
-#: The hollow dot of a provider not added yet.
+#: the cursor steps over.
 _NONE_ROW, _HEAD_ROW = "_none", "_head"
 _GAP_ABOVE, _GAP_BELOW = "_gap1", "_gap2"
 _STEPPED_OVER = ("_gap", _HEAD_ROW, _NONE_ROW)
-#: Below this width the Config panels are stacked, the details under the list.
+#: Below this width the Providers panels are stacked, the details under the list.
 _STACK_WIDTH = 120
+#: The rows around the stacked panels (page head, hint, form padding, the gap)
+#: and around the list's own rows (borders, search row, note row).
+_STACKED_OUTSIDE, _LIST_FRAME = 9, 4
+#: The fewest provider rows the stacked list shows.
+_LIST_LEAST = 3
+#: The provider list's name column at its narrowest (the heading fits it), its
+#: model count column, and the room a status keeps.
+_NAME_LEAST, _COUNT_WIDTH, _STATUS_ROOM = 19, 11, 24
 
 
 class _ProviderRows(SelectTable):
@@ -2115,23 +2123,25 @@ class ProvidersScreen(_TabbedScreen[None]):
 
     CSS = """
     ProvidersScreen.-shelled #form { layout: horizontal; padding: 1 0 1 1; }
-    ProvidersScreen #providers-panel { width: 4fr; }
-    ProvidersScreen #details-panel { width: 3fr; margin-left: 1; }
-    ProvidersScreen.-stacked #form { layout: vertical; padding: 0 0 0 1; }
-    ProvidersScreen.-stacked #providers-panel { width: 100%; height: 1fr; }
-    ProvidersScreen.-stacked #details-panel { width: 100%; height: 11; margin-left: 0; }
+    ProvidersScreen #providers-panel { width: 1fr; }
+    ProvidersScreen #details-panel { width: 1fr; margin-left: 1; }
+    ProvidersScreen.-stacked #form { layout: vertical; padding: 1 0 1 1; }
+    ProvidersScreen.-stacked #providers-panel { width: 100%; }
+    ProvidersScreen.-stacked #details-panel { width: 100%; height: 1fr; margin: 1 0 0 0; }
     #provider-search { height: 1; border: none; padding: 0 2; background: $background; }
     #providers { height: 1fr; background: transparent; scrollbar-size-vertical: 1; scrollbar-color: $border; scrollbar-background: $background; }
-    #note { color: $muted; height: auto; padding: 0 2; }
-    #details-scroll { height: 1fr; scrollbar-size-vertical: 1; scrollbar-color: $border; scrollbar-background: $background; }
-    #details { height: auto; padding: 1 2 0 2; }
-    ProvidersScreen.-stacked #details { padding: 0 2; }
+    #note { color: $muted; height: auto; min-height: 1; padding: 0 2; }
+    #details-scroll { height: 1fr; margin: 1 0; scrollbar-size-vertical: 1; scrollbar-color: $border; scrollbar-background: $background; }
+    #details { height: auto; padding: 0 2; }
     """
     BINDINGS = [
         Binding("escape", "cancel", "Back"),
         Binding("k", "change_key", show=False),
         Binding("t", "test", show=False),
         Binding("x,delete", "remove", show=False),
+        # The Details scroll from the list, where the keyboard stays.
+        Binding("pagedown", "details_page(1)", show=False, priority=True),
+        Binding("pageup", "details_page(-1)", show=False, priority=True),
     ]
 
     def __init__(
@@ -2152,7 +2162,7 @@ class ProvidersScreen(_TabbedScreen[None]):
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="form"):
-            with Panel(_say("config_providers"), id="providers-panel"):
+            with Panel(_say("config_yours"), id="providers-panel"):
                 # No prompt in it: the picture's blank row, until typed in.
                 yield Input(
                     id="provider-search",
@@ -2190,18 +2200,37 @@ class ProvidersScreen(_TabbedScreen[None]):
     def on_resize(self) -> None:
         super().on_resize()
         self._stack()
+        self.call_after_refresh(self._show_details)
 
     def _stack(self) -> None:
-        stacked = self.app.size.width < _STACK_WIDTH
-        if stacked != self.has_class("-stacked"):
-            self.set_class(stacked, "-stacked")
-            self._show_details()
+        self.set_class(self.app.size.width < _STACK_WIDTH, "-stacked")
+        self._size_list()
+
+    def _size_list(self) -> None:
+        """Stacked, the list takes up to half the room and the Details the rest."""
+        panel = self.query_one("#providers-panel", Panel)
+        if not self.has_class("-stacked"):
+            panel.styles.height = "1fr"
+            return
+        half = (self.app.size.height - _STACKED_OUTSIDE) // 2
+        rows = self.query_one("#providers", _ProviderRows).row_count
+        shown = max(_LIST_LEAST, min(rows, half - _LIST_FRAME))
+        panel.styles.height = shown + _LIST_FRAME
+
+    def action_details_page(self, step: int) -> None:
+        scroll = self.query_one("#details-scroll", VerticalScroll)
+        if step > 0:
+            scroll.scroll_page_down(animate=False)
+        else:
+            scroll.scroll_page_up(animate=False)
 
     def _widths(self) -> tuple[int, int, int]:
-        """The name, status and count columns."""
+        """The name, model count and status columns."""
         room = self.query_one("#providers", _ProviderRows).size.width - 1
-        name, count = (21, 11) if room >= 52 else (16, 10)
-        return name, max(room - name - count, 14), count
+        longest = max((len(e.label) for e in self._ordered()), default=0)
+        most = max(room - _COUNT_WIDTH - _STATUS_ROOM, _NAME_LEAST)
+        name = min(max(longest + len(INDENT) + 3, _NAME_LEAST), most)
+        return name, _COUNT_WIDTH, max(room - name - _COUNT_WIDTH, 14)
 
     def fit_columns(self) -> None:
         table = self.query_one("#providers", _ProviderRows)
@@ -2238,49 +2267,45 @@ class ProvidersScreen(_TabbedScreen[None]):
     #: The names of the rows shown, by row key.
     _names: dict[str, str]
 
+    def _given(self, provider: str) -> list[GivenModel]:
+        return [
+            GivenModel(e.model_id, e.status, e.status_reason)
+            for e in self._entries_of(provider)
+        ]
+
     def _row_cells(self, key: str, selected: bool) -> list[object]:
-        name_width, status_width, count_width = self._widths()
+        """Name, models, status. A name too long for its column wraps."""
+        name_width = self._widths()[0]
         name = self._names.get(key, "")
-        status: Text = Text("")
-        count = ""
         muted = _style("muted")
-        if key.startswith(_HEAD_ROW):
-            return [Text(INDENT + name, style=f"bold {muted}"), Text(""), Text("")]
         if key.startswith("_"):
-            return [Text(INDENT + name, style=muted), Text(""), Text("")]
+            weight = f"bold {muted}" if key == _HEAD_ROW else muted
+            return [Text(INDENT + name, style=weight), Text(""), Text("")]
         mine = key in self._set_up()
+        status = Text("")
+        count = ""
         if mine:
-            entries = self._entries_of(key)
-            glyph, word, role = provider_state(
-                [e.status for e in entries], _hosted(key)
-            )
-            status = Text(f"{glyph} ", style=_style(role))
-            said = (
-                where_words([e.server_url for e in entries], word, _say)
-                if word == "config_this_computer"
-                else _say(word)
-            )
-            status.append(
-                said,
-                style=_style(role if role != "success" else "foreground"),
-            )
+            given = self._given(key)
+            word, role = provider_state(given, _say)
+            status = Text(_say("config_status", status=word), style=_style(role))
             count = (
                 _say("config_one_model")
-                if len(entries) == 1
-                else _say("config_models", count=len(entries))
+                if len(given) == 1
+                else _say("config_models", count=len(given))
             )
-        else:
-            word = "config_another" if key.startswith(_ANOTHER) else "config_not_added"
-            status = Text(f"{_say('config_hollow')} {_say(word)}", style=muted)
         # The tint marks the row (AC25); only the provider's name is bold.
-        label = Text(INDENT + name, style="bold" if selected else "" if mine else muted)
-        label.truncate(name_width - 1, overflow="ellipsis")
-        status.truncate(status_width - 1, overflow="ellipsis")
-        return [label, status, Text(f"{count:>{count_width - 1}} ", style=muted)]
+        label = Text(
+            "\n".join(INDENT + part for part in self._name_lines(name, name_width)),
+            style="bold" if selected else "" if mine else muted,
+        )
+        return [label, Text(count, style=muted), status]
+
+    def _name_lines(self, name: str, width: int) -> list[str]:
+        return textwrap.wrap(name, width=width - len(INDENT) - 1) or [""]
 
     def _rows(self, wanted: str) -> list[tuple[str, str]]:
-        """(row key, name): yours, then what can be added, then the add row; a
-        search narrows both lists."""
+        """(row key, name): yours, then what can be added, each provider listed
+        once; a search narrows both lists."""
         mine = self._set_up()
 
         def matches(entry: ModelSetupPickerProvider) -> bool:
@@ -2288,14 +2313,7 @@ class ProvidersScreen(_TabbedScreen[None]):
 
         shown = [e for e in self._ordered() if matches(e)]
         yours = [(e.provider, e.label) for e in shown if e.provider in mine]
-        # A model server stays: a user may run any number of them.
-        rest = [
-            (f"{_ANOTHER}{e.provider}" if e.provider in mine else e.provider, e.label)
-            for e in shown
-            if e.provider not in mine or not _hosted(e.provider)
-        ]
-        # Not added first, then another server of a kind you already have.
-        rest.sort(key=lambda row: row[0].startswith(_ANOTHER))
+        rest = [(e.provider, e.label) for e in shown if e.provider not in mine]
         rows = list(yours)
         if not wanted and not yours:
             rows.append((_NONE_ROW, _say("config_none_added")))
@@ -2318,12 +2336,12 @@ class ProvidersScreen(_TabbedScreen[None]):
         rows = self._rows(wanted)
         self._names = dict(rows)
         table.clear(columns=True)
-        for column, width in zip(
-            ("name", "status", "count"), self._widths(), strict=True
-        ):
+        widths = self._widths()
+        for column, width in zip(("name", "count", "status"), widths, strict=True):
             table.add_column(column, key=column, width=width)
-        for key, _ in rows:
-            table.add_row(*self._row_cells(key, False), key=key)
+        for key, name in rows:
+            tall = 1 if key.startswith("_") else len(self._name_lines(name, widths[0]))
+            table.add_row(*self._row_cells(key, False), key=key, height=tall)
         keys = [key for key, _ in rows]
         row = keys.index(was) if was in keys else table.first_row()
         if row is not None:
@@ -2336,8 +2354,9 @@ class ProvidersScreen(_TabbedScreen[None]):
         panel.set_note(
             _say("provider_count_shown", shown=shown, total=total)
             if wanted
-            else _say("config_added", count=len(self._set_up()))
+            else str(len(self._set_up()))
         )
+        self._size_list()
         self._show_details()
 
     def _row_key(self) -> str | None:
@@ -2354,7 +2373,7 @@ class ProvidersScreen(_TabbedScreen[None]):
         key = self._row_key()
         if key is None or key.startswith("_"):
             return None
-        return key.removeprefix(_ANOTHER)
+        return key
 
     def _last_check(self, provider: str) -> str | None:
         app = self.app
@@ -2365,28 +2384,31 @@ class ProvidersScreen(_TabbedScreen[None]):
         if not self.query("#details"):
             return
         shown = self.query_one("#details", Static)
-        key = self._row_key()
+        panel = self.query_one("#details-panel", Panel)
         provider = self.current()
         if provider is None:
+            panel.border_title = _say("config_details")
             shown.update(Text(""))
             return
-        added = key in self._set_up()
-        entries = self._entries_of(provider) if added else []
-        hosted = _hosted(provider)
+        panel.border_title = escape(_label(provider))
+        added = provider in self._set_up()
+        # The panel less its borders, the padding and the scrollbar.
+        width = panel.size.width - 5
+        extra: dict[str, int] = {"width": width} if width > 0 else {}
         shown.update(
             config_details(
                 _label(provider),
-                [GivenModel(e.model_id, e.status, e.status_reason) for e in entries],
-                hosted=hosted,
+                self._given(provider) if added else [],
+                hosted=_hosted(provider),
                 added=added,
                 last_check=self._last_check(provider),
                 address=self._stored_url(provider) if added else None,
                 servers=[e.server_url for e in self._entries_of(provider)],
                 say=_say,
                 style=_style,
-                compact=self.has_class("-stacked"),
                 stored_here=self._stored_here,
                 shown_key=self._shown_keys.get(provider),
+                **extra,
             )
         )
 
@@ -2395,6 +2417,7 @@ class ProvidersScreen(_TabbedScreen[None]):
 
     @on(DataTable.RowHighlighted, "#providers")
     def _highlighted(self) -> None:
+        self.query_one("#details-scroll", VerticalScroll).scroll_home(animate=False)
         self._show_details()
 
     def on_input_changed(self, event: Input.Changed) -> None:
@@ -2504,8 +2527,7 @@ class ProvidersScreen(_TabbedScreen[None]):
             self._note(_say("key_not_yours", provider=_label(provider)))
 
     def _is_yours(self, provider: str | None) -> bool:
-        """The row is one of yours, not the row for adding another server."""
-        return provider is not None and self._row_key() in self._set_up()
+        return provider in self._set_up()
 
     def action_test(self) -> None:
         provider = self.current()
@@ -2564,6 +2586,10 @@ class ProvidersScreen(_TabbedScreen[None]):
     def _show_selection(self) -> None:
         # No summary line here: the rows and the Details say it.
         self._fill()
+        # A test just run moves Last test (AC72): read what was measured again.
+        app = self.app
+        if isinstance(app, OnexTui):
+            app.read_usage_again()
 
     def action_cancel(self) -> None:
         self._close()

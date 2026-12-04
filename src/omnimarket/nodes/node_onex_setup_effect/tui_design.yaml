@@ -464,7 +464,7 @@ docker:
 # /config, /model and /delegation are three tabs of one place: Tab and
 # Shift+Tab move between them, and a click on a tab opens it.
 tabs:
-  - {id: config, label: Config}
+  - {id: config, label: Providers}
   - {id: model, label: Model}
   - {id: delegation, label: Delegation}
   - {id: dashboard, label: Dashboard}
@@ -489,7 +489,7 @@ words:
   problem_resume: "Could not read your past tasks. Run /doctor."
   # The D+ shell (OMN-26620 AC22): the sidebar and the page title line.
   nav_dot_off: "○"
-  nav_config: Config
+  nav_config: Providers
   nav_model: Models
   nav_delegation: Delegation
   nav_dashboard: Dashboard
@@ -511,8 +511,10 @@ words:
   page_head_account: "● {who}"
   page_head_signed_in: "signed in"
   page_head_signed_out: "○ not signed in"
+  # AC67: "Providers" leaves no room for the sentence above at 80 columns.
+  page_head_signed_out_short: "○ signed out"
   # What each page is for, said once beside its title.
-  about_config: providers and keys
+  about_config: "keys, and the models they give"
   about_model: which model every task tries first
   about_delegation: let Claude Code hand tasks to your models
   about_dashboard: "usage, cost and savings"
@@ -523,51 +525,55 @@ words:
   about_resume: go back to a past task
   # Each page's one hint line (AC29): five keys at most, each part's first word
   # its key; "? more" opens every key.
-  hint_config: "k change key · t check · x remove · ? more"
-  config_providers: "Providers"
+  hint_config: "enter models · t test · k change key · x remove · esc back · ? keys"
   config_details: "Details"
-  config_added: "{count} added"
   config_available: "AVAILABLE TO ADD"
-  config_another: "add another server"
   config_none_added: "No providers added yet."
   config_none_found: "No provider matches."
   config_one_model: "1 model"
   config_models: "{count} models"
   config_models_one: "{count} model"
-  config_key_saved: "key saved"
   config_this_computer: "on this computer"
   config_this_computer_host: "on {host}"
   config_this_computer_hosts: "on {count} computers"
-  config_not_working: "not working"
-  config_not_tested: "not tested"
-  config_not_added: "not added"
+  config_not_working: "Not working"
+  config_not_tested: "Not tested"
   config_hollow: "○"
-  config_ready: "ready"
-  config_key_refused: "key refused"
-  config_saved_line: "Key saved."
-  config_local_line: "On this computer."
-  config_local_line_host: "On {host}."
-  config_local_line_hosts: "On {count} computers."
-  config_not_added_line: "Not added."
+  config_ready: "Ready"
+  config_key_refused: "Key refused"
   config_add_it: "enter adds it"
-  config_one_refuses: "One model refuses it: {model}."
-  config_one_fails: "One model is not working: {model}."
-  config_last_check: "Last check"
   config_not_measured: "Not measured"
   config_today: "today {time}"
   config_key: "Key"
   config_hidden: "•••••••• hidden"
   # Where a key is kept and where it goes (OMN-26620 AC62).
   config_stored: "Stored"
-  config_stored_here: "on this computer only"
-  config_stored_here_note: "(~/.omninode, readable only by you)"
+  config_stored_here: "this computer only"
   config_stored_team: "in your team's secret store"
   config_sent_to: "Sent to"
-  config_sent_when: "only when a model is checked or a task runs"
-  config_sent_server: "your server at {host}"
   config_address: "Address"
-  config_models_given: "Models it gives"
-  config_keys: "k change key  ·  x remove  ·  t check"
+  # Providers (OMN-26620 AC68): one status from the models, each failing model
+  # with a plain reason and one fix.
+  config_yours: "Your providers"
+  config_status: "● {status}"
+  config_models_title: "Models"
+  config_n_not_tested: "{count} of {total} not tested"
+  config_n_not_working: "{count} of {total} not working"
+  config_fault: "{model}: {reason}"
+  config_test_again: "t test again"
+  config_why_key: "the key was refused."
+  config_why_credit: "it has no credit left."
+  config_why_busy: "the provider was busy."
+  config_why_slow: "it did not answer in time."
+  config_why_unreached: "the server did not answer."
+  config_why_missing: "no such model there."
+  config_why_refused: "the provider refused it."
+  config_why_server_refused: "the server refused it."
+  config_why_unknown: "its last test failed."
+  config_sent_hosted: "{provider}, only for tests and tasks"
+  config_to_server: "your server on this computer"
+  config_to_server_host: "your server on {host}"
+  config_to_server_hosts: "your servers on {count} computers"
   model_models: "Models"
   model_models_note: "{state} · {count}"
   model_first: "first"
