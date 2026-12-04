@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import signal
 import sys
 import time
@@ -49,20 +50,27 @@ def _say(line: str) -> None:
     sys.stdout.flush()
 
 
+def _expanded(value: str) -> str:
+    """A path flag with its environment references filled from this host's environment; a name the
+    host does not set stays as written, so the file read that follows names it in its refusal."""
+    return os.path.expandvars(value)
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="node_remote_lane_start_orchestrator")
-    p.add_argument("--overlay", required=True)
+    p.add_argument("--overlay", required=True, type=_expanded)
     p.add_argument(
         "--ledger",
         required=True,
+        type=_expanded,
         help="the rolling ledger the CLAIM and TERMINAL go to (no default)",
     )
-    p.add_argument("--pool-snapshot", required=True)
+    p.add_argument("--pool-snapshot", required=True, type=_expanded)
     p.add_argument("--lane", required=True)
     p.add_argument("--key", help="the fill's key; no key writes no key= cell")
     p.add_argument("--ticket", required=True)
     p.add_argument("--model", required=True)
-    p.add_argument("--brief", required=True)
+    p.add_argument("--brief", required=True, type=_expanded)
     p.add_argument("--run-id", required=True)
     p.add_argument("--attempt", type=int, default=1)
     p.add_argument("--engine", default="claude")
