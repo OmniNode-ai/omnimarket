@@ -297,6 +297,8 @@ class ModelTuiModelTable(BaseModel):
     listing_expired: str = Field(min_length=1)
     #: The line above the table: how many shown, the filter and the sort.
     bar: str
+    #: The same line where there is one model in all.
+    bar_one: str
     #: Added to the bar where rows can be ticked.
     bar_ticked: str
     auto_label: str
@@ -641,6 +643,7 @@ class ModelTuiDoctorPage(BaseModel):
     title: str = Field(min_length=1)
     summary_all_good: str = Field(min_length=1)
     summary_attention: str = Field(min_length=1)
+    summary_attention_one: str = Field(min_length=1)
     status_ok: str = Field(min_length=1)
     status_attention: str = Field(min_length=1)
     status_skipped: str = Field(min_length=1)

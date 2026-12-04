@@ -183,7 +183,8 @@ def render_doctor_page(
     except (TypeError, ValueError):
         failed = 0
 
-    template = _g("summary_all_good" if failed == 0 and total else "summary_attention")
+    attention = "summary_attention_one" if failed == 1 else "summary_attention"
+    template = _g("summary_all_good" if failed == 0 and total else attention)
     summary = template.format(passed=passed, total=total, problems=failed)
 
     # Pad title and summary apart like the mockup.

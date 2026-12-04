@@ -476,7 +476,7 @@ def _row_label(provider: str, server: str | None = None) -> str:
 
 def _say(name: str, **parts: object) -> str:
     """A model screen's sentence from tui_design.yaml, its parts filled in."""
-    return tui_design().words[name].format(**parts)
+    return shell_say(name, **parts)
 
 
 def _on_server(model: str, url: str | None) -> str:

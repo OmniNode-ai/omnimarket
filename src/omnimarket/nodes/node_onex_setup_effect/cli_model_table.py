@@ -240,6 +240,13 @@ def _sort_key(entry: ModelCatalogEntry, sort: str) -> tuple[object, ...]:
     return (entry.display_name.lower(), entry.model_id)
 
 
+def bar_line(*, shown: int, total: int, filter: str, sort: str) -> str:
+    """The line above the table: how many are shown, the filter and the sort."""
+    words = _table()
+    line = words.bar_one if total == 1 else words.bar
+    return line.format(shown=shown, total=total, filter=filter, sort=sort)
+
+
 class _Rows(SelectTable):
     """A row is chosen by one click, not by clicking it a second time."""
 
@@ -685,7 +692,7 @@ class ModelTable(Widget):
         )
         self.query_one("#mt-bar", Static).update(
             Text(
-                words.bar.format(
+                bar_line(
                     shown=len(visible),
                     total=len(self._entries),
                     filter=words.filter_labels.get(self._filter, self._filter),

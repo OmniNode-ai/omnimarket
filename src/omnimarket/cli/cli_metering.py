@@ -75,6 +75,11 @@ def _usd(value: Decimal | None, places: str = "0.0001") -> str:
     return f"${value.quantize(Decimal(places)):,}"
 
 
+def _runs(count: int) -> str:
+    """``1 run``, ``2 runs``."""
+    return f"{count:,} run{'' if count == 1 else 's'}"
+
+
 def render_text(summary: ModelMeteringSummary, db_path: Path) -> str:
     """Render the summary as the block a customer reads."""
     lines: list[str] = []
@@ -120,14 +125,14 @@ def render_text(summary: ModelMeteringSummary, db_path: Path) -> str:
             "in the pricing manifest, so no savings figure is computed"
         )
     lines.append(
-        f"  measured over      {summary.runs_measured:,} of {summary.runs_total:,} runs"
+        f"  measured over      {summary.runs_measured:,} of {_runs(summary.runs_total)}"
     )
     lines.append("")
 
     recon = summary.reconciliation
     lines.append(
         f"Recorded savings column  {_usd(recon.recorded_savings_usd)} "
-        f"over {recon.recorded_savings_runs:,} runs"
+        f"over {_runs(recon.recorded_savings_runs)}"
     )
     lines.append(
         "  The writer's own cost_savings_usd column. Its counterfactual baseline is not"

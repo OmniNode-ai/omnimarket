@@ -50,7 +50,11 @@ NARROW_CSS = """
 
 
 def say(name: str, **parts: object) -> str:
-    return tui_design().words[name].format(**parts)
+    """A sentence from the words table; a count of one takes ``<name>_one``."""
+    words = tui_design().words
+    if parts.get("count") == 1:
+        name = f"{name}_one" if f"{name}_one" in words else name
+    return words[name].format(**parts)
 
 
 class Sidebar(Vertical):
