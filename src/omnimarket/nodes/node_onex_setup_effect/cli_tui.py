@@ -14,6 +14,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import contextlib
+import functools
 import importlib
 import importlib.metadata
 import json
@@ -31,7 +32,16 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from datetime import datetime
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, TypeVar, cast
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    ClassVar,
+    Concatenate,
+    Literal,
+    Protocol,
+    TypeVar,
+    cast,
+)
 from urllib.parse import urlparse
 
 import click
@@ -1337,6 +1347,25 @@ class KeysScreen(ModalScreen[None]):
         self.dismiss(None)
 
 
+def _when_built[S: "_TabbedScreen[Any]", **P](
+    read: Callable[Concatenate[S, P], None],
+) -> Callable[Concatenate[S, P], None]:
+    """A read can land while a tab is still being mounted, as when tabs are
+    switched quickly. It waits, and is applied once the tab is built; of one
+    kind of read, the latest is the one applied (OMN-26620)."""
+
+    @functools.wraps(read)
+    def landed(self: S, /, *args: P.args, **kwargs: P.kwargs) -> None:
+        if self._built:
+            read(self, *args, **kwargs)
+        else:
+            self._waiting[read.__qualname__] = functools.partial(
+                read, self, *args, **kwargs
+            )
+
+    return landed
+
+
 class _TabbedScreen(ModalScreen[_ResultT]):
     """A screen that is one tab of three: Tab and Shift+Tab move between them."""
 
@@ -1353,6 +1382,14 @@ class _TabbedScreen(ModalScreen[_ResultT]):
 
     #: The words key of this page's hint line; "" means ``hint_<TAB>``.
     HINT: ClassVar[str] = ""
+
+    #: True once every part of the tab is mounted.
+    _built: bool = False
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        #: Reads that landed before the tab was built, by kind.
+        self._waiting: dict[str, Callable[[], None]] = {}
 
     def hint_key(self) -> str:
         return self.HINT or f"hint_{self.TAB}"
@@ -1398,6 +1435,10 @@ class _TabbedScreen(ModalScreen[_ResultT]):
             self.query_one(self.BODY).loading = True
         self.mount(Static("", id="too-small"))
         self._fit_window()
+        self._built = True
+        waiting, self._waiting = self._waiting, {}
+        for apply in waiting.values():
+            apply()
 
     def _fit_window(self) -> None:
         width, height = self.app.size
@@ -1419,6 +1460,7 @@ class _TabbedScreen(ModalScreen[_ResultT]):
                 )
             )
 
+    @_when_built
     def selection_read(self, selection: ModelTuiSelection) -> None:
         """The first setup read landed after this tab opened: show it."""
         self.reading = False
@@ -1553,11 +1595,19 @@ class _TabbedScreen(ModalScreen[_ResultT]):
         async def go() -> None:
             try:
                 self._selection = await app.load_selection()
-                self._show_selection()
+                self._refreshed()
             except Exception as error:
-                self._problem(error)
+                self._refresh_failed(error)
 
         self.run_worker(go(), exclusive=True, group="tab-refresh")
+
+    @_when_built
+    def _refreshed(self) -> None:
+        self._show_selection()
+
+    @_when_built
+    def _refresh_failed(self, error: BaseException) -> None:
+        self._problem(error)
 
     def _show_selection(self) -> None:
         """Show ``self._selection`` again after an action changed it."""
@@ -2279,8 +2329,9 @@ class ProvidersScreen(_TabbedScreen[None]):
 
     def on_resize(self) -> None:
         super().on_resize()
-        self._stack()
-        self.call_after_refresh(self._show_details)
+        if self._built:  # before that, on_mount does it
+            self._stack()
+        self.call_after_refresh(self._resized)
 
     def _stack(self) -> None:
         self.set_class(self.app.size.width < _STACK_WIDTH, "-stacked")
@@ -2312,6 +2363,11 @@ class ProvidersScreen(_TabbedScreen[None]):
         name = min(max(longest + len(INDENT) + 3, _NAME_LEAST), most)
         return name, _COUNT_WIDTH, max(room - name - _COUNT_WIDTH, 14)
 
+    @_when_built
+    def _resized(self) -> None:
+        self._show_details()
+
+    @_when_built
     def fit_columns(self) -> None:
         table = self.query_one("#providers", _ProviderRows)
         if table.size.width < 30:
@@ -2513,6 +2569,7 @@ class ProvidersScreen(_TabbedScreen[None]):
         self.refresh_selection()
         self.run_worker(self._read_keys(), exclusive=True, group="keys")
 
+    @_when_built
     def usage_read(self) -> None:
         self._show_details()
 
@@ -4168,12 +4225,16 @@ class DelegationScreen(_TabbedScreen[None]):
     def on_resize(self) -> None:
         super().on_resize()
         self._stack()
-        if self.query("#recent"):
-            self.call_after_refresh(self._show_tasks)
+        self.call_after_refresh(self._resized)
+
+    @_when_built
+    def _resized(self) -> None:
+        self._show_tasks()
 
     def _stack(self) -> None:
         self.set_class(self.app.size.width < _STACK_WIDTH, "-stacked")
 
+    @_when_built
     def usage_read(self) -> None:
         self._show_tasks()
         self.show_hint()
@@ -4351,6 +4412,7 @@ class DelegationScreen(_TabbedScreen[None]):
                 name = row.query_one(".agent-name", Static)
                 name.update(self._name_text(agent, selected=current))
 
+    @_when_built
     def selection_read(self, selection: ModelTuiSelection) -> None:
         super().selection_read(selection)
         with contextlib.suppress(NoMatches):
@@ -4589,6 +4651,7 @@ class DelegationScreen(_TabbedScreen[None]):
         on and Claude Code lacks the hook or has it paused (OMN-26688)."""
         return self._enabled and self._hooks.get(key) in ("missing", "paused")
 
+    @_when_built
     def show_state(
         self, delegation: DelegationState | None, hooks: dict[str, str]
     ) -> None:
@@ -4981,7 +5044,8 @@ class ModelPickScreen(_TabbedScreen[None]):
 
     def on_resize(self) -> None:
         super().on_resize()
-        self._stack()
+        if self._built:  # before that, on_mount does it
+            self._stack()
 
     def _stack(self) -> None:
         stacked = self.app.size.width < _STACK_WIDTH
@@ -5023,10 +5087,9 @@ class ModelPickScreen(_TabbedScreen[None]):
         )
         self._show_details()
 
+    @_when_built
     def usage_read(self) -> None:
-        # The read can end before the page is drawn (a save opens this page
-        # while it runs); on_mount then draws it with what was read.
-        if self.query("#models"):
+        if self.query("#models"):  # not once the tab is taken down
             self._show_page()  # the order is read with the usage
 
     def _shown_model(self, entry: ModelCatalogEntry) -> ShownModel:
@@ -5595,12 +5658,16 @@ class DashboardScreen(_TabbedScreen[None]):
     def on_resize(self) -> None:
         super().on_resize()
         self._stack()
-        if self.query("#week-chart"):
-            self.call_after_refresh(self._show_week)
+        self.call_after_refresh(self._resized)
+
+    @_when_built
+    def _resized(self) -> None:
+        self._show_week()
 
     def _redraw(self) -> None:
         self.usage_read()
 
+    @_when_built
     def usage_read(self) -> None:
         if self._state is not None:
             self._show_state(self._state)
