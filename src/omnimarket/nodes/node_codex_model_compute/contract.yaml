@@ -37,6 +37,9 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: Direct invocation through onex node with the asked model id and the node's overlay.
+  on_demand:
+    command: uv run onex node node_codex_model_compute --input <request.json> --output receipt
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: compute
   purity: pure
