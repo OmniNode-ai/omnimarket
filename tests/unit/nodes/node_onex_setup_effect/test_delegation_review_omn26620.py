@@ -9,6 +9,7 @@ The two target sizes must also preserve model names and shared panel spacing.
 
 import json
 import sqlite3
+from datetime import date
 
 import pytest
 
@@ -16,7 +17,7 @@ from omnimarket.nodes.node_model_setup_effect.models.model_endpoint_connection i
     ModelEndpointConnection,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import OnexTui
-from omnimarket.nodes.node_onex_setup_effect.cli_usage import _recent
+from omnimarket.nodes.node_onex_setup_effect.cli_usage import _recent, _today
 from omnimarket.nodes.node_onex_setup_effect.model_readiness import models_that_can_run
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
@@ -224,20 +225,27 @@ async def test_cost_is_measured_and_zero_is_distinct(tmp_path):
         assert any("missing" in line and "$" not in line for line in words.splitlines())
 
 
-async def test_claude_handoff_uses_recorded_caller(tmp_path):
+@pytest.mark.parametrize("size", [(80, 24), (120, 34)])
+async def test_claude_handoff_uses_recorded_caller(tmp_path, size):
     shown = _history(tmp_path)
     made = app(reading=lambda: shown)
-    async with made.run_test(size=(120, 34)) as pilot:
+    async with made.run_test(size=size) as pilot:
         await start(pilot)
         await command(pilot, "delegation")
         words = await _task_words(pilot, made, 3)
         assert any(
-            "handoff" in line and "Failed then Claude" in line
+            "handoff" in line and "Failed → Claude" in line
             for line in words.splitlines()
         )
         assert all(
             "Claude" not in line for line in words.splitlines() if "other" in line
         )
+
+
+def test_today_counts_only_returns_to_claude(tmp_path):
+    _history(tmp_path)
+    # One handoff to Claude and one return to a different, identified client.
+    assert _today(tmp_path / "events.db", date(2026, 12, 4)) == (3, 1)
 
 
 async def test_namespaced_first_model_can_be_distinguished():
@@ -354,6 +362,7 @@ def test_legacy_handoff_with_no_caller_matches_today(tmp_path):
             "insert into delegation_events values ('2026-12-04','legacy task','','m','returned_to_caller',0,'measured')"
         )
     assert _recent(path)[0].returned_to_claude
+    assert _today(path, date(2026, 12, 4)) == (0, 1)
 
 
 def test_named_model_removal_preserves_failed_sibling(tmp_path, monkeypatch):

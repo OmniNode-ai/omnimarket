@@ -60,6 +60,25 @@ def _when(value: object) -> datetime | None:
         return None
 
 
+def optional_event_columns(db: sqlite3.Connection) -> tuple[str, str]:
+    """SQL projections for cost and caller, including ledgers that predate them."""
+    columns = {row[1] for row in db.execute("PRAGMA table_info(delegation_events)")}
+    cost = "cost_usd" if "cost_usd" in columns else "NULL"
+    caller = "delegated_by" if "delegated_by" in columns else "NULL"
+    return cost, caller
+
+
+def returned_to_claude(cause: str | None, caller: str | None) -> bool:
+    """Recognize a Claude return, including the legacy unattributed hook records."""
+    source = str(caller or "").casefold().replace("_", "-")
+    return cause == "returned_to_caller" and source in (
+        "",
+        "delegate-skill-orchestrator",
+        "claude-code",
+        "claude-code-hook",
+    )
+
+
 def read_history(path: Path | None = None) -> tuple[PastTask, ...]:
     """The past tasks, newest first; none when there is no history yet."""
     store = path or history_path()
@@ -67,12 +86,7 @@ def read_history(path: Path | None = None) -> tuple[PastTask, ...]:
         return ()
     try:
         with closing(sqlite3.connect(f"{store.as_uri()}?mode=ro", uri=True)) as db:
-            columns = {
-                row[1] for row in db.execute("PRAGMA table_info(delegation_events)")
-            }
-            # Older ledgers predate the optional cost and caller columns.
-            cost = "cost_usd" if "cost_usd" in columns else "NULL"
-            caller = "delegated_by" if "delegated_by" in columns else "NULL"
+            cost, caller = optional_event_columns(db)
             rows = db.execute(
                 "select created_at, prompt_text, response_text, model_name,"
                 " terminal_failure_cause, modelled_savings_usd, savings_measurement"
@@ -90,16 +104,7 @@ def read_history(path: Path | None = None) -> tuple[PastTask, ...]:
             model=str(model or ""),
             ok=not cause,
             cost_usd=cost,
-            returned_to_claude=(
-                cause == "returned_to_caller"
-                and str(caller or "").casefold().replace("_", "-")
-                in (
-                    "",
-                    "delegate-skill-orchestrator",
-                    "claude-code",
-                    "claude-code-hook",
-                )
-            ),
+            returned_to_claude=returned_to_claude(cause, caller),
             saved_usd=float(saved)
             if saved is not None and measurement == "measured"
             else None,
