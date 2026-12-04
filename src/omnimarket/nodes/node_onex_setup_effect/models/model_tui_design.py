@@ -589,14 +589,12 @@ class ModelTuiIcon(BaseModel):
 
 
 class ModelTuiSelectionStyle(BaseModel):
-    """How the selected row of every list is drawn (OMN-26620 AC20)."""
+    """How the selected row of every list is drawn (OMN-26620 AC25)."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    #: In front of the selected row.
-    marker: ModelTuiIcon
-    #: The theme colour of the marker and the selected name.
-    colour: Literal["primary", "secondary", "accent"]
+    #: The share of the accent in the row's tint over the surface.
+    tint: float = Field(ge=0.20, le=0.30)
 
 
 class ModelTuiIcons(BaseModel):

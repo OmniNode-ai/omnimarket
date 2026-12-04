@@ -39,10 +39,13 @@ from tests.unit.nodes.node_onex_setup_effect.selection_screen_support import (
     Cell,
     all_in,
     lines_of,
+    same_colour,
     screen_cells,
     settle,
     span_of,
     text_of,
+    tint,
+    tinted,
     token,
 )
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import (
@@ -172,8 +175,7 @@ async def _agents(pilot, app) -> _Selected:
     label = row.query_one(".agent-name")
     cells = lines_of(app, row)[label.region.y - row.region.y]
     name = text_of(cells[: label.region.width]).strip().lstrip(f"{MARKER} ")
-    other = app.screen.query(".agent-row").last().query_one(".agent-name")
-    blank = screen_cells(app)[other.region.y][other.region.x].bg
+    blank = screen_cells(app)[0][0].bg
     return _Selected(cells[: label.region.width], name.split("  ")[0], blank)
 
 
@@ -220,7 +222,8 @@ _LISTS: dict[str, Callable[..., Awaitable[_Selected]]] = {
 async def test_every_list_uses_one_selection_style(
     which: str, theme: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """SS1: the marker, the accent on the name, and no fill. The / menu is AC18's."""
+    """SS1. Replaced by AC25 (D+): the tint and no marker. The / menu is in
+    test_slash_menu_style_omn26620.py."""
     if which == "gate":
         monkeypatch.setattr(cli_tui, "signed_in_account", lambda: None)
     app = _app()
@@ -230,11 +233,9 @@ async def test_every_list_uses_one_selection_style(
         await settle(pilot)
         selected = await _LISTS[which](pilot, app)
         line = text_of(selected.row)
-        assert line.strip().startswith(f"{MARKER} "), line
-        name = span_of(selected.row, selected.name)
-        assert all_in(name, token(theme, "accent")), (line, {c.fg for c in name})
-        fills = {c.bg for c in selected.row}
-        assert fills == {selected.background}, (fills, selected.background, line)
+        assert MARKER not in line, line
+        assert tinted(selected.row, theme), (line, {c.bg for c in selected.row})
+        assert not same_colour(selected.background, tint(theme)), selected.background
 
 
 def test_the_selection_style_is_declared_once() -> None:
@@ -261,7 +262,7 @@ def test_the_selection_style_is_declared_once() -> None:
 async def test_selected_row_keeps_status_colour(
     which: str, status: str, theme: str
 ) -> None:
-    """SS2: the error colour stays, as text on the list's own background."""
+    """SS2: the error colour stays. Replaced by AC25 (D+): as text on the tint."""
     app = _app()
     async with app.run_test(size=(140, 40)) as pilot:
         await settle(pilot)
@@ -270,13 +271,13 @@ async def test_selected_row_keeps_status_colour(
         selected = await _LISTS[which](pilot, app)
         said = span_of(selected.row, status)
         assert all_in(said, token(theme, "error")), said
-        assert {c.bg for c in said} == {selected.background}, said
-        assert MARKER in text_of(selected.row), text_of(selected.row)
+        assert tinted(said, theme), said
+        assert MARKER not in text_of(selected.row), text_of(selected.row)
 
 
 @pytest.mark.parametrize("theme", THEMES)
 async def test_the_marker_moves_with_the_selection(theme: str) -> None:
-    """SS1: one marked row, and it is the one the cursor is on."""
+    """SS1. Replaced by AC25 (D+): one tinted row, the one the cursor is on."""
     app = _app()
     async with app.run_test(size=(140, 40)) as pilot:
         await settle(pilot)
@@ -285,7 +286,7 @@ async def test_the_marker_moves_with_the_selection(theme: str) -> None:
         await _providers(pilot, app)
         table = app.screen.query_one("#providers", DataTable)
         for expected in ("OpenRouter", "Ollama"):
-            marked = [text_of(r) for r in lines_of(app, table) if MARKER in text_of(r)]
+            marked = [text_of(r) for r in lines_of(app, table) if tinted(r[:-1], theme)]
             assert len(marked) == 1, marked
             assert expected.lower() in marked[0].lower(), marked
             await pilot.press("down")

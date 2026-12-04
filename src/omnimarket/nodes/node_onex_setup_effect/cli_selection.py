@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The one selection style every list of the onex TUI uses (OMN-26620 AC20).
+"""The one selection style every list of the onex TUI uses (OMN-26620 AC25).
 
-The selected row starts with the marker, its name takes the theme colour the
-design names, and it has no fill. A status in the row keeps its own colour.
-The marker and the colour role are ``selection`` in tui_design.yaml.
+The selected row is tinted across its width and bold. It has no marker and no
+solid fill, and a status in the row keeps its own colour. The share of the
+accent in the tint is ``selection.tint`` in tui_design.yaml.
 """
 
 from __future__ import annotations
@@ -12,8 +12,8 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from rich.cells import cell_len
 from rich.text import Text
+from textual.color import Color
 from textual.coordinate import Coordinate
 from textual.widgets import DataTable, OptionList
 from textual.widgets.option_list import Option
@@ -24,28 +24,32 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
 
 #: The CSS class of a list drawn in this style.
 SELECT = "onex-select"
+#: The theme variable that holds the tint.
+TINT = "select-tint"
+#: The cells every row is set in from the list's edge.
+INDENT = "  "
 
 
-def marker() -> str:
-    """The marker's glyph in the icon mode on screen."""
-    design = tui_design()
-    return design.selection.marker.shown(design.icons.mode)
+def tint(accent: str, surface: str) -> str:
+    """The selected row's colour: the accent at the design's share over the surface."""
+    share = tui_design().selection.tint
+    blended = Color.parse(surface).blend(Color.parse(accent), share, alpha=1.0)
+    return blended.hex6
 
 
 def prefix(selected: bool) -> str:
-    """What a row starts with: the marker, or as many cells of space."""
-    glyph = marker()
-    return f"{glyph if selected else ' ' * cell_len(glyph)} "
+    """What a row starts with: the same space selected or not, as AC25 marks a row
+    by its tint alone."""
+    del selected
+    return INDENT
 
 
 def selection_css() -> str:
     """The style, once, for the app's stylesheet.
 
-    A theme variable, not a colour, so a new theme restyles every list. A
-    transparent background leaves the row on the list's own.
+    A theme variable, not a colour, so a new theme restyles every list.
     """
-    role = tui_design().selection.colour
-    chosen = f"{{ color: ${role}; background: transparent; text-style: none; }}"
+    chosen = f"{{ background: ${TINT}; color: $foreground; text-style: bold; }}"
     lists = (
         "> .option-list--option-highlighted",
         "> .datatable--cursor",
@@ -57,7 +61,8 @@ def selection_css() -> str:
     {selectors} {chosen}
     .{SELECT} > .option-list--option-hover, .{SELECT} > .datatable--hover {{ background: transparent; }}
     .{SELECT}:focus {{ background-tint: transparent; }}
-    .agent-row.-current .agent-name {chosen}
+    .agent-row.-current {chosen}
+    CommandList > .option-list--option-highlighted, CommandList:focus > .option-list--option-highlighted {chosen}
     """
 
 

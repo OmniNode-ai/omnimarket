@@ -34,14 +34,15 @@ from tests.unit.nodes.node_onex_setup_effect.selection_screen_support import (
     SIZES,
     THEMES,
     Cell,
-    all_in,
     contrast,
     inked,
+    same_colour,
     screen_cells,
     settle,
     span_of,
     text_of,
-    token,
+    tint,
+    tinted,
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(60)]
@@ -78,8 +79,10 @@ def _menu(app) -> tuple[int, int]:
 
 
 def _rows(app) -> list[list[Cell]]:
+    """The menu's rows, inside its side edges (AC26 replaced AC18's no-box rule:
+    D+ page 08 draws the menu as a rounded panel)."""
     top, bottom = _menu(app)
-    return screen_cells(app)[top:bottom]
+    return [row[1:-1] for row in screen_cells(app)[top:bottom]]
 
 
 def _command_rows(app) -> dict[str, int]:
@@ -118,21 +121,25 @@ def _long_hints(monkeypatch: pytest.MonkeyPatch) -> None:
 async def test_palette_selected_row_has_no_background(
     size: tuple[int, int], theme: str
 ) -> None:
-    """SM1."""
+    """SM1. Replaced by AC25 (D+): the selected row has the tint and no other
+    row has any fill of its own."""
     app = OnexTui(load_status=_ready)
     async with app.run_test(size=size) as pilot:
         await _open(pilot, app, theme)
         for move in range(3):
-            background = _screen_background(app)
             rows = _rows(app)
             shown = _command_rows(app)
-            assert _selected(app) in shown, (move, shown)
-            for name, at in shown.items():
-                fills = {c.bg for c in rows[at]}
-                assert fills == {background}, (name, fills, background)
-                assert not _BOX & set(text_of(rows[at])), text_of(rows[at])
-            for rule in (rows[0], rows[-1]):
-                assert set(text_of(rule)) == {"─"}, text_of(rule)
+            selected = _selected(app)
+            assert selected in shown, (move, shown)
+            others = {
+                c.bg
+                for name, at in shown.items()
+                if name != selected
+                for c in inked(rows[at])
+            }
+            assert len(others) == 1, others
+            assert not any(same_colour(bg, tint(theme)) for bg in others), others
+            assert tinted(rows[shown[selected]], theme), rows[shown[selected]]
             await pilot.press("down")
             await settle(pilot)
 
@@ -141,8 +148,8 @@ async def test_palette_selected_row_has_no_background(
 async def test_palette_marker_and_accent_on_selected_only(
     size: tuple[int, int], theme: str
 ) -> None:
-    """SM2."""
-    accent, muted = token(theme, "accent"), token(theme, "muted")
+    """SM2. Replaced by AC25 (D+): no marker anywhere; the tint, not the accent
+    text, says which row is selected."""
     app = OnexTui(load_status=_ready)
     async with app.run_test(size=size) as pilot:
         await _open(pilot, app, theme)
@@ -153,15 +160,11 @@ async def test_palette_marker_and_accent_on_selected_only(
         assert selected == "/model"
         for name, at in _command_rows(app).items():
             line = text_of(rows[at])
-            colours = {c.fg for c in inked(rows[at])}
+            assert MARKER not in line, line
+            assert tinted(rows[at], theme) is (name == selected), (name, line)
             if name == selected:
-                assert line.startswith(f"{MARKER} "), line
-                assert all_in(rows[at], accent), (name, colours, accent)
                 hint = tui_design().palette.hints["model"]
                 assert hint in line, line
-            else:
-                assert MARKER not in line, line
-                assert all_in(rows[at], muted), (name, colours, muted)
 
 
 @pytest.mark.parametrize(("size", "theme"), _CASES)
@@ -222,31 +225,32 @@ async def test_palette_more_line_no_scrollbar(
 
 @pytest.mark.parametrize("theme", THEMES)
 async def test_palette_selected_contrast(theme: str) -> None:
-    """SM5: 4.5:1 against the theme's background."""
+    """SM5: 4.5:1. Replaced by AC25 (D+): measured against the row's tint."""
     app = OnexTui(load_status=_ready)
     async with app.run_test(size=(140, 40)) as pilot:
         await _open(pilot, app, theme)
         rows = _rows(app)
         row = rows[_command_rows(app)["/config"]]
-        assert MARKER in text_of(row), text_of(row)
+        assert tinted(row, theme), text_of(row)
         for cell in inked(row):
             assert cell.fg is not None
-            assert contrast(cell.fg, token(theme, "background")) >= 4.5, cell
+            assert contrast(cell.fg, cell.bg) >= 4.5, cell
 
 
 async def test_palette_accent_follows_theme() -> None:
-    """SM6: the same open app, one theme after the other."""
+    """SM6: the same open app, one theme after the other. Replaced by AC25 (D+):
+    the tint is the part drawn from the accent."""
     app = OnexTui(load_status=_ready)
     async with app.run_test(size=(140, 40)) as pilot:
         await _open(pilot, app, "onex-dark")
-        seen: dict[str, set[str | None]] = {}
+        seen: dict[str, set[str]] = {}
         for theme in ("onex-dark", "onex-light", "onex-dark"):
             await apply_theme(app, theme)
             await settle(pilot)
             row = _rows(app)[_command_rows(app)["/config"]]
             said = span_of(row, "/config")
-            seen[theme] = {c.fg for c in said}
-            assert all_in(said, token(theme, "accent")), (theme, seen)
+            seen[theme] = {c.bg for c in said}
+            assert tinted(said, theme), (theme, seen)
         assert seen["onex-dark"] != seen["onex-light"]
 
 

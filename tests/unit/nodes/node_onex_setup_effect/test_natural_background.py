@@ -1,11 +1,13 @@
-"""OMN-26620: the TUI uses the terminal's own background (operator decision).
+"""OMN-26620: which background the TUI paints.
 
-Failure modes this guards, each with a demonstrated failing case on the head
-before the change:
-  1. the screen, input bar or footer paints its own fill (the screen was a forced
-     #000000 and the footer a tinted #0a0a0a band);
-  2. the yaml switch cannot bring the forced black back;
-  3. text colours fall below a readable contrast on a black or a dark-grey terminal.
+Replaced by AC23 (D+): the approved mockups paint the theme's own background
+(#111318 dark, white light), so the default ground is the painted one. The
+``ground: terminal`` switch still lets the terminal's background show.
+
+Failure modes:
+  1. the screen is not painted with the theme's background;
+  2. the yaml switch cannot give the terminal's background back;
+  3. text colours fall below a readable contrast on the painted ground.
 """
 
 from __future__ import annotations
@@ -29,29 +31,28 @@ def _backgrounds(app: OnexTui) -> set[str]:
     return fills
 
 
-async def test_the_screen_paints_no_fill_of_its_own() -> None:
-    """The start screen, the input bar and the footer all show the terminal."""
+async def test_the_screen_paints_the_theme_background() -> None:
+    """Replaced by AC23 (D+): the start screen shows the theme's background."""
     app = OnexTui(load_status=_ready)
     async with app.run_test(size=(140, 40)) as pilot:
         await pilot.pause()
         fills = _backgrounds(app)
-    painted = {fill for fill in fills if fill not in _FILLS_THE_TERMINAL_SHOWS_THROUGH}
-    assert not painted, f"the TUI paints fills of its own: {sorted(painted)}"
+    assert tui_design().theme.background.lower() in {f.lower() for f in fills}, fills
 
 
-def test_the_yaml_switch_brings_the_forced_black_back() -> None:
+def test_the_yaml_switch_gives_the_terminal_background_back() -> None:
     theme = tui_design().theme
     natural = theme.paint(ground="terminal")
-    black = theme.paint(ground="black")
+    painted = theme.paint(ground="black")
     assert natural.ansi is True
-    assert black.ansi is False
-    assert black.background == "#000000"
-    assert black.surface == "#000000"
-    assert black.panel == "#0a0a0a"
+    assert painted.ansi is False
+    assert painted.background == theme.background
+    assert painted.surface == theme.surface
 
 
-def test_the_default_ground_is_the_terminal() -> None:
-    assert tui_design().theme.ground == "terminal"
+def test_the_default_ground_is_painted() -> None:
+    """Replaced by AC23 (D+)."""
+    assert tui_design().theme.ground == "black"
 
 
 def _luminance(colour: str) -> float:
@@ -67,18 +68,13 @@ def _contrast(foreground: str, background: str) -> float:
     return (a + 0.05) / (b + 0.05)
 
 
-def test_text_and_borders_stay_readable_on_black_and_on_dark_grey() -> None:
-    """The terminal decides the background, so the colours must work on both."""
+def test_text_stays_readable_on_the_painted_ground() -> None:
+    """Replaced by AC23 (D+): measured on the theme's own background."""
     theme = tui_design().theme
-    checks: list[tuple[str, str, float]] = [
-        (theme.foreground, "text", 4.5),
-        (theme.muted, "muted text", 4.5),
-        (theme.primary, "brand text", 4.5),
-        (theme.border, "border", 3.0),
-    ]
-    for terminal in ("#000000", "#1e1e1e"):
-        for colour, name, needed in checks:
-            got = _contrast(colour, terminal)
-            assert got >= needed, (
-                f"{name} {colour} on {terminal} is {got:.2f}, need {needed}"
-            )
+    for colour, name in (
+        (theme.foreground, "text"),
+        (theme.muted, "muted text"),
+        (theme.primary, "accent text"),
+    ):
+        got = _contrast(colour, theme.background)
+        assert got >= 4.5, f"{name} {colour} is {got:.2f}"

@@ -34,7 +34,6 @@ from __future__ import annotations
 import json
 
 import pytest
-from textual.color import Color
 from textual.widgets import Static
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
@@ -221,7 +220,6 @@ async def test_the_row_with_the_keyboard_is_marked() -> None:
     async with app.run_test(size=(140, 40)) as pilot:
         await sup.open_tab(pilot, app, "delegation")
         # The one selection style's colour is the theme accent (OMN-26620 AC20).
-        accent = Color.parse(app.get_css_variables()["accent"]).hex.lower()
 
         def marked() -> list[str]:
             return [
@@ -230,21 +228,21 @@ async def test_the_row_with_the_keyboard_is_marked() -> None:
                 if row.has_class("-current")
             ]
 
-        def name_colour(row: str) -> str:
-            name = app.screen.query_one(f"#{row} .agent-name", Static)
-            return name.styles.color.hex.lower()
+        def fill(row: str) -> str:
+            return app.screen.query_one(f"#{row}").styles.background.hex.lower()
 
         first = marked()
-        first_colour = name_colour("row-claude_code")
+        first_fill = fill("row-claude_code")
         await pilot.press("down", "down")
         await sup.settle(pilot)
         moved = marked()
-        moved_colour = name_colour("row-opencode")
-        left_colour = name_colour("row-claude_code")
+        moved_fill = fill("row-opencode")
+        left_fill = fill("row-claude_code")
     assert first == ["row-claude_code"], first
     assert moved == ["row-opencode"], moved
-    assert first_colour == moved_colour == accent, (first_colour, accent)
-    assert left_colour != accent, left_colour
+    # AC25 (D+) replaced the AC20 accent name: the row is tinted instead.
+    assert first_fill == moved_fill, (first_fill, moved_fill)
+    assert left_fill != moved_fill, left_fill
 
 
 @pytest.mark.parametrize("size", [*sup.SIZES, (173, 42)])

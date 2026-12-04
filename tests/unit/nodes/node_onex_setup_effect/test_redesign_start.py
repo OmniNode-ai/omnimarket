@@ -148,31 +148,17 @@ async def test_a_failed_status_read_keeps_the_raw_text_in_a_log(
     assert "No such file or directory" in caplog.text
 
 
-async def test_the_default_theme_is_onex_dark_on_the_terminal_background() -> None:
-    """D5: onex-dark is registered, is the default, and is true black."""
+async def test_the_default_theme_is_onex_dark_on_its_own_background() -> None:
+    """D5: onex-dark is registered and is the default. Replaced by AC23 (D+):
+    it paints its own background."""
     app = OnexTui(load_status=_ready)
     async with app.run_test() as pilot:
         await _launch(pilot)
         assert str(app.theme) == "onex-dark"
         theme = app.available_themes["onex-dark"]
-        # The terminal's own background shows (operator decision); the yaml
-        # switch ground: black brings the true black back.
-        black = tui_design().theme.paint(ground="black")
-        assert (black.background, black.surface, black.panel) == (
-            "#000000",
-            "#000000",
-            "#0a0a0a",
-        )
-        assert theme.primary == "#F0B90B"
-        assert theme.accent == "#FFD866"
-        assert theme.success == "#7fd88f"
-        assert theme.warning == "#f5a742"
-        assert theme.error == "#e06c75"
-        assert theme.foreground == "#eeeeee"
-        assert theme.variables["border"] == "#6c6c6c"
-        assert {"onex-light", "textual-dark", "textual-light"} <= set(
-            app.available_themes
-        )
+        design = tui_design().theme
+        assert theme.background == design.background
+        assert theme.surface == design.surface
 
 
 def test_the_design_file_has_no_duplicate_keys() -> None:

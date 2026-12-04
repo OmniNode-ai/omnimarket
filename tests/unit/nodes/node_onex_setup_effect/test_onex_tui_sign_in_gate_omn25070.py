@@ -401,10 +401,12 @@ async def test_g15_the_pointer_is_on_the_choice_enter_takes(disk: _Disk) -> None
     app = _app(_Onex(disk))
     async with app.run_test() as pilot:
         await pilot.pause(0.3)
-        assert _rows(app, "#gate-choices") == ["\u276f Login", "  Exit"]
+        # AC25 (D+) replaced the AC20 marker: the tinted row is the highlight.
+        assert _rows(app, "#gate-choices") == ["  Login", "  Exit"]
+        assert app.screen.query_one("#gate-choices", OptionList).highlighted == 0
         await pilot.press("down")
         await pilot.pause(0.2)
-        assert _rows(app, "#gate-choices") == ["  Login", "\u276f Exit"]
+        assert app.screen.query_one("#gate-choices", OptionList).highlighted == 1
 
 
 async def test_g15_the_signed_in_box_points_the_same_way(disk: _Disk) -> None:
@@ -414,7 +416,9 @@ async def test_g15_the_signed_in_box_points_the_same_way(disk: _Disk) -> None:
         await pilot.pause(0.4)
         await app._shortcut("login")
         await pilot.pause(0.3)
-        assert _rows(app, "#si-choices") == ["\u276f Sign in again", "  Close"]
+        # AC25 (D+) replaced the AC20 marker.
+        assert _rows(app, "#si-choices") == ["  Sign in again", "  Close"]
+        assert app.screen.query_one("#si-choices", OptionList).highlighted == 0
 
 
 # G18 a failure hides its reason; G19 a sign-out elsewhere is not noticed;

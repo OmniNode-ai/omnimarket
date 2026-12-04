@@ -87,10 +87,14 @@ from omnimarket.nodes.node_onex_setup_effect.cli_model_table import (
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_selection import (
     SELECT,
+    TINT,
     SelectList,
     SelectTable,
     prefix,
     selection_css,
+)
+from omnimarket.nodes.node_onex_setup_effect.cli_selection import (
+    tint as selection_tint,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import (
     active_colours,
@@ -203,7 +207,7 @@ def _menu_row(
 ) -> Text:
     """One row of the / menu, fitted to ``width``: the hint is cut with an
     ellipsis, or, on the selected row, wrapped under its own column. No colour
-    here: the menu's stylesheet gives the row the theme's (OMN-26620 AC18)."""
+    here: the menu's stylesheet gives the row the theme's (OMN-26620 AC25)."""
     glyph, name, hint = _command_columns(entry)
     head = f"{prefix(selected)}{glyph}{name}"
     indent = cell_len(head)
@@ -227,14 +231,15 @@ def _menu_row(
 
 
 class _CommandMenu(OptionList):
-    """The / menu (OMN-26620 AC18): a row a command, the selected one marked and
-    alone wrapping, and under them how many more there are, never a scrollbar."""
+    """The / menu (OMN-26620 AC18, AC25): a row a command, the selected one tinted
+    and alone wrapping, and under them how many more there are, never a scrollbar."""
 
     def __init__(self) -> None:
         super().__init__(id="palette", classes=SELECT)
         self._entries: list[ModelTuiCommand] = []
-        #: The line under the rows, with the menu's lower rule.
+        #: The line under the rows, with the menu's lower edge.
         self.more = Static(id="palette-more")
+        self.border_title = _say("menu_title")
 
     def fill(self, entries: list[ModelTuiCommand]) -> None:
         # Emptied first: clearing moves the highlight, which redraws by entry.
@@ -288,7 +293,7 @@ class _CommandMenu(OptionList):
         """When the commands do not fit, one of the rows goes to the count."""
         rows = tui_design().palette.max_rows
         overflow = sum(self._row_heights()) > rows
-        # The upper rule is part of this widget's height.
+        # The upper edge is part of this widget's height.
         self.styles.max_height = rows + (0 if overflow else 1)
         self.more.styles.height = 2 if overflow else 1
         self.call_after_refresh(self._follow)
@@ -5701,11 +5706,11 @@ class OnexTui(App[int]):
     OutputBlock.-answer { border: round $primary; padding: 0 1; margin-top: 1; }
     OutputBlock.-facts { border: round $success; padding: 0 1; margin: 1 0; }
     OutputBlock.-answer.-cursor, OutputBlock.-facts.-cursor { border: heavy $accent; padding: 0 1; }
-    /* The / menu (AC18): no box and no fill, a rule above and one below, which
-       the count line carries. No scrollbar: the count says there is more. */
-    #palette { height: auto; border: none; border-top: solid $border; padding: 0; background: transparent; overflow-y: hidden; display: none; }
+    /* The / menu (AC26, D+ page 08): a rounded panel titled Commands; its lower
+       edge carries the count line. No scrollbar: the count says there is more. */
+    #palette { height: auto; border: round $accent; border-bottom: none; border-title-color: $accent; border-title-style: bold; padding: 0; background: $surface; overflow-y: hidden; display: none; }
     #palette > .option-list--option { padding: 0; color: $muted; }
-    #palette-more { display: none; height: 1; border-bottom: solid $border; color: $muted; }
+    #palette-more { display: none; height: 1; border-left: round $accent; border-right: round $accent; border-bottom: round $accent; background: $surface; color: $muted; }
     #promptrow { height: 1; margin-top: 1; }
     #promptmark { width: 2; color: $primary; text-style: bold; }
     #prompt { border: none; height: 1; padding: 0; background: $background; }
@@ -6290,6 +6295,8 @@ class OnexTui(App[int]):
         variables.setdefault("chip", tui_design().theme.chip)
         variables.setdefault("muted", colours_for(self).muted)
         variables.setdefault("route-cheap", tui_design().theme.route_cheap)
+        colours = colours_for(self)
+        variables[TINT] = selection_tint(colours.accent, colours.surface)
         return variables
 
     def _pulse_welcome(self) -> None:
@@ -7217,6 +7224,7 @@ class OnexTui(App[int]):
             "muted": theme.muted,
             "toggle-on": theme.toggle_on,
             "toggle-off": theme.toggle_off,
+            TINT: selection_tint(theme.accent, theme.surface),
         }
 
     async def apply_delegation(

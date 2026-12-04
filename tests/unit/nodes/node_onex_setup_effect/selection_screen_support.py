@@ -121,6 +121,28 @@ def contrast(one: str, other: str) -> float:
     return (high + 0.05) / (low + 0.05)
 
 
+def tint(theme: str) -> str:
+    """AC25's selected row: the accent at the design's share over the surface."""
+    share = tui_design().selection.tint
+    accent, surface = token(theme, "accent"), token(theme, "surface")
+    mixed = (
+        round(
+            int(accent[i : i + 2], 16) * share
+            + int(surface[i : i + 2], 16) * (1 - share)
+        )
+        for i in (1, 3, 5)
+    )
+    return "#" + "".join(f"{value:02x}" for value in mixed)
+
+
+def tinted(cells: list[Cell], theme: str) -> bool:
+    """Whether every inked cell sits on the tint."""
+    shown = inked(cells)
+    return bool(shown) and all(
+        c.bg != TERMINAL and same_colour(c.bg, tint(theme)) for c in shown
+    )
+
+
 async def settle(pilot: Pilot[int], times: int = 6) -> None:
     for _ in range(times):
         await pilot.pause()

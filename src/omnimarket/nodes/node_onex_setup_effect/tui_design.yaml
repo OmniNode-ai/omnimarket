@@ -2,33 +2,34 @@
 # and timings. The TUI reads this file when it starts; none of these values is
 # written in code. Loaded and checked by models/model_tui_design.py.
 
-# Colour tokens. Every widget and every line of output uses these by name.
-# Yellow-led warm (operator choice, 2026-11-13): warm yellow for borders, tabs,
-# the row cursor and buttons; teal for the summary and keys; violet highlights;
-# green for success; cyan for information; on warm charcoal.
+# Colour roles (OMN-26620 AC23). Every widget and every line of output uses these
+# by name. Violet is the accent, used sparingly; cyan is the secondary, for charts
+# and links only. Every text role reads at 4.5:1 or better on background and surface.
 theme:
   name: onex-dark
   dark: true
   # terminal: the screen shows the terminal's own background (nothing painted);
   # black: the screen is painted with the background, surface and panel below.
-  ground: terminal
-  primary: "#F0B90B"
-  secondary: "#E5C07B"
-  accent: "#FFD866"
-  success: "#7fd88f"
-  info: "#79b8ff"
-  warning: "#f5a742"
-  error: "#e06c75"
-  foreground: "#eeeeee"
-  muted: "#9a9a9a"
-  background: "#000000"
-  surface: "#000000"
-  panel: "#0a0a0a"
+  ground: black
+  primary: "#A78BFA"
+  secondary: "#22D3EE"
+  accent: "#A78BFA"
+  success: "#4ADE80"
+  info: "#22D3EE"
+  warning: "#FBBF24"
+  error: "#F87171"
+  foreground: "#E8EAF0"
+  muted: "#9AA1B1"
+  background: "#111318"
+  surface: "#1A1D24"
+  panel: "#1A1D24"
   boost: "#FFFFFF08"
-  border: "#6c6c6c"
-  chip: "#2c313c"
-  route_cheap: "#79b8ff"
-  route_fallback: "#ffea7f"
+  border: "#3A404D"
+  chip: "#252A35"
+  toggle_on: "#1F3A2B"
+  toggle_off: "#353A44"
+  route_cheap: "#22D3EE"
+  route_fallback: "#F472B6"
 
 # The two-row ONEX wordmark on the start screen (OMN-26620 AC2).
 wordmark:
@@ -469,6 +470,7 @@ tabs:
 # Every word the /config, /model and /delegation screens show; {name} parts
 # are filled in. The screens hold no sentence of their own (OMN-23413 AC27).
 words:
+  menu_title: Commands
   config_title: "Models for delegation: provider, key or URL, then models"
   key_placeholder: "API key"
   url_placeholder: "Server URL, such as http://<host>:<port>"
@@ -915,25 +917,26 @@ themes:
   onex-light:
     name: onex-light
     dark: false
-    primary: "#7a5c00"
-    secondary: "#1b7a70"
-    accent: "#6b4c8a"
-    success: "#3a7d12"
-    info: "#1b6f8a"
-    warning: "#8a5a1b"
-    error: "#8a3a2a"
-    foreground: "#1c1915"
-    muted: "#5a5246"
-    background: "#f4efe6"
-    surface: "#ece6dc"
-    panel: "#e3ddd2"
+    ground: black
+    primary: "#6D28D9"
+    secondary: "#0E7490"
+    accent: "#6D28D9"
+    success: "#166534"
+    info: "#0E7490"
+    warning: "#92400E"
+    error: "#B91C1C"
+    foreground: "#171A21"
+    muted: "#4F5666"
+    background: "#FFFFFF"
+    surface: "#F4F5F8"
+    panel: "#F4F5F8"
     boost: "#00000008"
-    border: "#b8b0a2"
-    chip: "#e3ddd2"
-    toggle_on: "#c4e3b6"
-    toggle_off: "#cfc5b2"
-    route_cheap: "#1b6f8a"
-    route_fallback: "#8a6a00"
+    border: "#C6CAD4"
+    chip: "#F4F5F8"
+    toggle_on: "#C7E8D1"
+    toggle_off: "#D5D8E0"
+    route_cheap: "#0E7490"
+    route_fallback: "#BE185D"
 
 # Icons (OMN-26620 AC6): Unicode symbols by default, Nerd Font glyphs only when
 # mode is nerd, plain ASCII when mode is ascii. Each icon carries all three.
@@ -1017,13 +1020,14 @@ icons:
 # the selected row, and the theme colour of the marker and the selected name. The
 # row has no fill, and a status in it keeps its own colour.
 selection:
-  marker: {nerd: "❯", fallback: "❯", ascii: ">"}
-  colour: accent
+  # The selected row of every list (OMN-26620 AC25): the accent blended this far
+  # over the surface across the whole row, bold, no marker and no solid fill.
+  tint: 0.25
 
 # The / menu and ctrl+p (OMN-26620 AC18, AC19): a short hint and an icon per
-# customer command, the width of the name column, and Themes. The menu has no box:
-# it sits under the input between two rules, and takes max_rows rows at most, the
-# last one saying how many commands are below. Only the selected command's hint
+# customer command, the width of the name column, and Themes. The menu is a rounded
+# panel at the prompt (D+ page 08) and takes max_rows rows at most, the last one
+# saying how many commands are below. Only the selected command's hint
 # wraps, to selected_lines lines.
 palette:
   name_width: 14
