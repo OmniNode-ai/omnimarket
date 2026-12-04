@@ -52,12 +52,11 @@ def say(name: str, **parts: object) -> str:
 
 
 class TabBar(Horizontal):
-    """The sections across the top, the account at the right (amendment 10).
+    """The sections across the top, the account at the right (amendments 11, 12).
 
-    The open tab is a box with rounded top corners in the primary colour; its
-    bottom is left open where it meets the line under the row, so the page hangs
-    from it like a tab. The others are plain muted words. No tab carries a dot:
-    a page's state is shown inside the page.
+    Every tab is its own rounded box. The open one is drawn in the primary
+    colour on a faint fill of its own; the others are grey boxes with muted
+    names. No tab carries a dot: a page's state is shown inside the page.
     """
 
     DEFAULT_CSS = """
@@ -66,8 +65,8 @@ class TabBar(Horizontal):
     TabBar #tab-who { width: 1fr; height: 3; }
     """
 
-    #: Cells between one tab and the next.
-    GAP = 3
+    #: Cells between one box and the next, and before the first.
+    GAP = 1
 
     def __init__(
         self,
@@ -100,34 +99,30 @@ class TabBar(Horizontal):
         self.show()
 
     def show(self) -> None:
-        """Draw the three lines: the box's top, the names, the line under them."""
+        """Draw each tab's box: its top, its name, its bottom."""
         if not self.query("#tab-who"):
             return
-        edge, line = style("primary"), style("border")
         used = 0
         for at, name in enumerate(SECTIONS):
             word = say(f"nav_{name}")
-            top, middle, under = (Text(no_wrap=True) for _ in range(3))
-            if at == 0:  # the line starts one cell before the first tab
-                top.append(" ")
-                middle.append(" ")
-                under.append("\u2500", style=line)
-            if name == self._current:
-                inside = len(word) + 2
-                top.append("\u256d" + "\u2500" * inside + "\u256e", style=edge)
-                middle.append("\u2502 ", style=edge)
-                middle.append(word, style=style("primary", "bold"))
-                middle.append(" \u2502", style=edge)
-                under.append("\u256f", style=edge)
-                under.append(" " * inside)
-                under.append("\u2570", style=edge)
-            else:
-                top.append(" " * len(word))
-                middle.append(word, style=style("muted"))
-                under.append("\u2500" * len(word), style=line)
-            top.append(" " * self.GAP)
-            middle.append(" " * self.GAP)
-            under.append("\u2500" * self.GAP, style=line)
+            here = name == self._current
+            edge = style("primary" if here else "border")
+            inside = " " * (len(word) + 2)
+            fill = f" on {style('tab_open_fill')}" if here else ""
+            lead = " " * self.GAP if at == 0 else ""
+            top, middle, under = (Text(lead, no_wrap=True) for _ in range(3))
+            top.append("\u256d" + "\u2500" * len(inside) + "\u256e", style=edge)
+            middle.append("\u2502", style=edge)
+            middle.append(" ", style=fill.strip())
+            middle.append(
+                word,
+                style=(style("primary", "bold") + fill) if here else style("muted"),
+            )
+            middle.append(" ", style=fill.strip())
+            middle.append("\u2502", style=edge)
+            under.append("\u2570" + "\u2500" * len(inside) + "\u256f", style=edge)
+            for row in (top, middle, under):
+                row.append(" " * self.GAP)
             used += middle.cell_len
             self.query_one(f"#tab-{name}", Static).update(
                 Text("\n", no_wrap=True).join((top, middle, under))
@@ -137,13 +132,11 @@ class TabBar(Horizontal):
         # The account gives way before a tab name does: its dot alone is left.
         if words and len(words) + 1 > rest:
             words = words.split()[0]
-        top, middle, under = (Text(no_wrap=True) for _ in range(3))
-        middle.append(" " * max(rest - len(words) - 1, 0))
+        middle = Text(" " * max(rest - len(words) - 1, 0), no_wrap=True)
         middle.append(words, style=style(role))
         middle.append(" ")
-        under.append("\u2500" * rest, style=line)
         self.query_one("#tab-who", Static).update(
-            Text("\n", no_wrap=True).join((top, middle, under))
+            Text("\n", no_wrap=True).join((Text(""), middle, Text("")))
         )
 
 

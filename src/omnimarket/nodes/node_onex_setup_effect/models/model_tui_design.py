@@ -84,8 +84,9 @@ class ModelTuiTheme(BaseModel):
     #: solid, as the terminal's own ground cannot be blended over.
     toggle_on: str = "#2a4a34"
     toggle_off: str = "#353a44"
-    #: The open tab: a solid block in the strong accent with white text
-    #: (OMN-26620 amendment 8), the same in both onex themes.
+    #: The open tab's fill, fainter than the list highlight so the primary
+    #: name on it reads at least 4.5:1 (OMN-26620 amendment 12).
+    tab_open_fill: str = "#253346"
     #: A task card's bar for a cheap model, and for the Claude fallback.
     route_cheap: str
     route_fallback: str
@@ -107,6 +108,7 @@ class ModelTuiTheme(BaseModel):
         "chip",
         "toggle_on",
         "toggle_off",
+        "tab_open_fill",
         "route_cheap",
         "route_fallback",
     )

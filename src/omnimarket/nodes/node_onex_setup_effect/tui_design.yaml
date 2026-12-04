@@ -25,6 +25,7 @@ theme:
   panel: "#1A1D24"
   boost: "#FFFFFF08"
   border: "#4B5364"
+  tab_open_fill: "#253346"
   chip: "#252A35"
   toggle_on: "#1F3A2B"
   toggle_off: "#353A44"
@@ -489,7 +490,7 @@ words:
   # The D+ shell (OMN-26620 AC22): the sidebar and the page title line.
   nav_dot_off: "○"
   nav_config: Config
-  nav_model: Model
+  nav_model: Models
   nav_delegation: Delegation
   nav_dashboard: Dashboard
   nav_docker: Docker
@@ -1164,6 +1165,7 @@ themes:
     panel: "#F4F5F8"
     boost: "#00000008"
     border: "#C6CAD4"
+    tab_open_fill: "#EEF3FD"
     chip: "#F4F5F8"
     toggle_on: "#C7E8D1"
     toggle_off: "#D5D8E0"

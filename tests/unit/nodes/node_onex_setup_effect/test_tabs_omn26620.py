@@ -4,7 +4,8 @@
 
 Operator 2026-12-04, three times: tabs on top, not at the side. Then, on the
 filled blue block: "very bad design and tab doesn't look like tab", and "remove
-dot from model tab it's bad" (amendment 10).
+dot from model tab it's bad" (amendment 10). Then, with a picture of five
+boxed tabs: "i want this" (amendments 11 and 12).
 
 Failure modes:
   TB1  a page still has a sidebar, or no tab row.
@@ -15,16 +16,14 @@ Failure modes:
   TB6  a two-panel page leaves one column stopping short of the other.
   TB7  signed out is not said.
   TB8  a click on a tab does not open it.
-  TB9  the open tab reads as a button: it is not a box in the primary colour
-       whose bottom opens into the line under the row (amendment 10).
-  TB10 the line under the row is missing, short, or broken anywhere but under
-       the open tab; or another tab is boxed or not muted.
+  TB9  a tab is not its own rounded box, or the boxes touch (amendment 11).
+  TB10 the open tab is not blue on its fill, or its name reads under 4.5:1
+       (amendment 12); another tab is not a grey box with a muted name.
+  TB11 the Model tab does not say "Models".
 """
 
 from __future__ import annotations
 
-import itertools
-import re
 from collections.abc import Callable
 
 import pytest
@@ -50,7 +49,9 @@ from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
 )
 from tests.unit.nodes.node_onex_setup_effect.selection_screen_support import (
     all_in,
+    contrast,
     lines_of,
+    same_colour,
     span_of,
     text_of,
     token,
@@ -60,9 +61,9 @@ __all__ = ["offline"]
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 
-TABS = ("Config", "Model", "Delegation", "Dashboard", "Docker")
+TABS = ("Config", "Models", "Delegation", "Dashboard", "Docker")
 #: Settings is a page with the row, and no tab of its own.
-PAGES = (*(name.lower() for name in TABS), "settings")
+PAGES = ("config", "model", "delegation", "dashboard", "docker", "settings")
 SIZES = [(140, 40), (80, 24)]
 THEMES = ("onex-dark", "onex-light")
 SUBTITLES = {
@@ -73,7 +74,7 @@ SUBTITLES = {
     "docker": "optional: the full self-hosted stack",
     "settings": "account, look and notifications",
 }
-#: The tab row's three lines: the open box's top, the names, the line under them.
+#: The tab row's three lines: the boxes' tops, the names, the boxes' bottoms.
 BOX_TOP, NAMES, UNDER = 0, 1, 2
 
 
@@ -175,8 +176,8 @@ async def test_no_tab_has_a_dot(
     async with the_app.run_test(size=(140, 40)) as pilot:
         await start(pilot)
         await command(pilot, "config")
-        for name in TABS:
-            for row in lines_of(the_app, one(the_app, f"#tab-{name.lower()}")):
+        for name in PAGES[:-1]:
+            for row in lines_of(the_app, one(the_app, f"#tab-{name}")):
                 shown = text_of(row)
                 assert "●" not in shown, (name, shown)
                 assert "○" not in shown, (name, shown)
@@ -219,92 +220,97 @@ async def test_tab_row_has_no_brand_or_settings(
         assert "ONEX" not in top, top
         assert "Settings" not in top, top
         names = [w.id for w in the_app.screen.query(".dp-tab")]
-        assert names == [f"tab-{name.lower()}" for name in TABS], names
+        assert names == [f"tab-{page}" for page in PAGES[:-1]], names
+
+
+def _box(rows: list, word: str) -> tuple[str, str, str]:
+    """A tab's three lines, without the gap after the box."""
+    width = len(word) + 4
+    texts = [text_of(row) for row in rows]
+    start = len(texts[1]) - len(texts[1].lstrip())
+    return tuple(t[start : start + width] for t in texts)
 
 
 @pytest.mark.parametrize("size", SIZES)
 @pytest.mark.parametrize("page", ["config", "model", "docker"])
-async def test_tab_gaps_at_least_three(page: str, size: tuple[int, int]) -> None:
-    """Amendment 7: spaced; three cells at least between one tab and the next,
-    counting the open tab's box as part of it."""
+async def test_every_tab_is_a_rounded_box(page: str, size: tuple[int, int]) -> None:
+    """TB9: each tab is ╭─╮ │ name │ ╰─╯, with a gap before the next box."""
     the_app = app()
     async with the_app.run_test(size=size) as pilot:
         await start(pilot)
         await command(pilot, page)
+        for key, word in zip(PAGES[:-1], TABS, strict=True):
+            rows = lines_of(the_app, one(the_app, f"#tab-{key}"))
+            top, middle, under = _box(rows, word)
+            dash = "\u2500" * (len(word) + 2)
+            assert top == f"\u256d{dash}\u256e", (key, top)
+            assert middle == f"\u2502 {word} \u2502", (key, middle)
+            assert under == f"\u2570{dash}\u256f", (key, under)
         line = _names(the_app)
-        spans = []
-        for name in TABS:
-            start_at = line.index(name)
-            end = start_at + len(name)
-            if line[start_at - 2 : start_at] == "\u2502 ":
-                start_at -= 2
-            if line[end : end + 2] == " \u2502":
-                end += 2
-            spans.append((start_at, end))
-        for (_, end), (begin, _) in itertools.pairwise(spans):
-            assert begin - end >= 3, (line, end, begin)
+        assert "\u2502\u2502" not in line, line
+        assert line.count("\u2502 \u2502") == len(TABS) - 1, line
 
 
 @pytest.mark.parametrize("theme", THEMES)
 @pytest.mark.parametrize("size", SIZES)
-async def test_open_tab_is_a_box_open_at_the_bottom(
-    theme: str, size: tuple[int, int]
-) -> None:
-    """TB9: the open tab's corners sit above and below its name, nothing closes
-    the box at the bottom, and box and name are in the primary colour."""
+async def test_open_tab_is_blue_on_its_fill(theme: str, size: tuple[int, int]) -> None:
+    """TB10: the open box and its name in primary, the name on the tab's own
+    fill, and that reads at least 4.5:1."""
     the_app = app()
     async with the_app.run_test(size=size) as pilot:
         await start(pilot, theme)
         await command(pilot, "model")
         rows = lines_of(the_app, one(the_app, "#tab-model"))
-        top, middle, under = (text_of(row) for row in rows)
-        assert top.rstrip() == "\u256d" + "\u2500" * 7 + "\u256e", top
-        assert middle.startswith("\u2502 Model \u2502"), middle
-        assert under.startswith("\u256f" + " " * 7 + "\u2570"), under
-        primary = token(theme, "primary")
-        for row, glyphs in (
-            (rows[0], "\u256d\u256e\u2500"),
-            (rows[1], "\u2502"),
-            (rows[2], "\u256f\u2570"),
-        ):
-            edge = [cell for cell in row[:9] if cell.char in glyphs]
+        primary, fill = token(theme, "primary"), token(theme, "tab_open_fill")
+        for row in rows:
+            edge = [
+                cell for cell in row if cell.char in "\u256d\u256e\u2570\u256f\u2502"
+            ]
             assert edge, row
             assert all_in(edge, primary), (theme, edge)
-        assert all_in(span_of(rows[1], "Model"), primary), rows[1]
-
-
-@pytest.mark.parametrize("size", SIZES)
-@pytest.mark.parametrize(("page", "box"), [("config", 8), ("settings", None)])
-async def test_line_under_the_tabs_spans_the_width(
-    page: str, box: int | None, size: tuple[int, int]
-) -> None:
-    """TB10: one line the full width, open only under the open tab; Settings has
-    no tab, so its line is whole."""
-    the_app = app()
-    async with the_app.run_test(size=size) as pilot:
-        await start(pilot)
-        await command(pilot, page)
-        under = screen_lines(the_app)[UNDER].rstrip()
-        assert len(under) == size[0], (len(under), under)
-        shape = "\u2500+" if box is None else f"\u2500\u256f {{{box}}}\u2570\u2500+"
-        assert re.fullmatch(shape, under), under
-        if box is None:
-            assert not screen_lines(the_app)[BOX_TOP].strip()
+        name = span_of(rows[1], "Models")
+        assert all_in(name, primary), name
+        assert all(same_colour(cell.bg, fill) for cell in name), name
+        assert contrast(primary, fill) >= 4.5, (theme, contrast(primary, fill))
 
 
 @pytest.mark.parametrize("theme", THEMES)
-async def test_other_tabs_are_plain_muted_words(theme: str) -> None:
-    """TB10: a tab you are not on has no box and is drawn muted."""
+async def test_other_tabs_are_grey_boxes(theme: str) -> None:
+    """TB10: a tab you are not on is a box in the border colour, its name
+    muted, with no fill."""
     the_app = app()
     async with the_app.run_test(size=(140, 40)) as pilot:
         await start(pilot, theme)
         await command(pilot, "model")
-        for name in ("Config", "Delegation", "Dashboard", "Docker"):
-            rows = lines_of(the_app, one(the_app, f"#tab-{name.lower()}"))
-            assert not text_of(rows[0]).strip(), (name, text_of(rows[0]))
-            assert "\u2502" not in text_of(rows[1]), (name, text_of(rows[1]))
-            assert not text_of(rows[2]).strip("\u2500"), (name, text_of(rows[2]))
-            assert all_in(span_of(rows[1], name), token(theme, "muted")), name
+        fill = token(theme, "tab_open_fill")
+        for key, word in (
+            ("config", "Config"),
+            ("delegation", "Delegation"),
+            ("docker", "Docker"),
+        ):
+            rows = lines_of(the_app, one(the_app, f"#tab-{key}"))
+            edge = [
+                cell
+                for row in rows
+                for cell in row
+                if cell.char in "\u256d\u256e\u2570\u256f\u2502\u2500"
+            ]
+            assert all_in(edge, token(theme, "border")), (key, edge)
+            name = span_of(rows[1], word)
+            assert all_in(name, token(theme, "muted")), key
+            assert not any(same_colour(cell.bg, fill) for cell in name), key
+
+
+async def test_tab_says_models() -> None:
+    """TB11: the tab and the page title say "Models"."""
+    the_app = app()
+    async with the_app.run_test(size=(140, 40)) as pilot:
+        await start(pilot)
+        await command(pilot, "model")
+        assert "\u2502 Models \u2502" in _names(the_app), _names(the_app)
+        assert screen_lines(the_app)[4].strip().startswith("Models"), screen_lines(
+            the_app
+        )[4]
 
 
 @pytest.mark.parametrize("page", PAGES)
