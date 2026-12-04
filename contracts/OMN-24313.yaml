@@ -8,6 +8,20 @@ summary: 'The runtime hands a projection writer the payload beside the keys it i
 is_seam_ticket: true
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn24313-ac1:
+    - label: AC1
+      criterion_hash: 4a7c784872537e9fa212f104e1d10de4baab6b4a6863cb7a7035d9ce04a1bcb6
+      proposed_by: lane=dod-closeout-bind-2026-12-04T0145Z-c2
+      accepted_by: lane=dod-closeout-accept-2026-12-04T0145Z-c2
+      accepted_at: '2026-12-04T02:09:23Z'
+    dod-omn24313-ac2:
+    - label: AC2
+      criterion_hash: c81971a55534f343fbe638232c113839432e1cc1c3c8c58681a8295f8669ed2f
+      proposed_by: lane=dod-closeout-bind-2026-12-04T0145Z-c2
+      accepted_by: lane=dod-closeout-accept-2026-12-04T0145Z-c2
+      accepted_at: '2026-12-04T02:09:23Z'
 requirements:
 - id: req-omn24313-notice-with-injected-keys-declined
   statement: DodVerdictProjectionWriter declines a runtime failure notice delivered with the runtime's injected keys and still dead-letters a payload that is neither a verdict nor a notice.
