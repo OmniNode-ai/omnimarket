@@ -6,6 +6,20 @@ is_seam_ticket: true
 interface_change: true
 interfaces_touched:
   - public_api
+context:
+  ac_binding_provenance:
+    dod-omn24404-ac1:
+      - label: "AC1"
+        criterion_hash: "108214ec7c34d7d3af40ee080927ffb784f770f2dfb4ddd0e7116d2de7a2495d"
+        proposed_by: "lane=dod-closeout-bind-2026-12-04T1945Z-c3"
+        accepted_by: "lane=dod-closeout-accept-2026-12-04T1945Z-c3"
+        accepted_at: "2026-12-04T20:14:24Z"
+    dod-omn24404-ac2:
+      - label: "AC2"
+        criterion_hash: "2f39513d3036d54a9d25a6375411534fc14e0170f7ba8e9250274060429967fb"
+        proposed_by: "lane=dod-closeout-bind-2026-12-04T1945Z-c3"
+        accepted_by: "lane=dod-closeout-accept-2026-12-04T1945Z-c3"
+        accepted_at: "2026-12-04T20:14:24Z"
 requirements:
   - id: req-omn24404-version-bump-update
     statement: A plugin whose merged version differs from its installed version is repaired by the plugin's own update, and a same-version plugin that is only behind keeps the tree install.
