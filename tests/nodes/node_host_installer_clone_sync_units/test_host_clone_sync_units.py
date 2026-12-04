@@ -11,7 +11,6 @@ from pathlib import Path
 
 import pytest
 
-from omnimarket.handlers.wip_admission_brief_gate import LEDGER_ENV
 from omnimarket.nodes.node_host_installer_clone_sync_units.handlers.handler_clone_sync_units import (
     HandlerCloneSyncUnits,
     load_units,
@@ -19,6 +18,8 @@ from omnimarket.nodes.node_host_installer_clone_sync_units.handlers.handler_clon
 from omnimarket.nodes.node_host_installer_clone_sync_units.models.model_clone_sync_units import (
     ModelCloneSyncUnitsRequest,
 )
+
+LEDGER_ENV = "EXAMPLE_LEDGER_FILE"
 
 pytestmark = pytest.mark.unit
 
@@ -54,6 +55,7 @@ def _request(
             "home": str(tmp_path / "home"),
             "registry_root": str(root),
             "ledger_path": str(tmp_path / "ledger.md"),
+            "ledger_env": LEDGER_ENV,
         }
     )
 
