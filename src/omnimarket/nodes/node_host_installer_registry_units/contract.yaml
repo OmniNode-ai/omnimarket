@@ -195,7 +195,7 @@ units:
       # friction rollup read the ledger back with. The J5 overlay names both variables as its ledger command_env and
       # projection read command_env; the commands are the ones the other ledger-writing units run.
       ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
-      ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/omnibase_infra/.venv/bin/onex ledger query --stdin"
+      ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/omnibase_infra/.venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
       # The onex in that venv hides its internal command groups, `ledger` among them, unless this is on (OMN-26578).
       ONEX_CLI_SHOW_ALL_COMMANDS: "1"
       ONEX_STATE_DIR: "{registry_root}/.onex_state"
@@ -573,7 +573,7 @@ units:
       request_field: project_path
       requires: clean git checkout that carries entry_file
     environment:
-      ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/omnibase_infra/.venv/bin/onex ledger query --stdin"
+      ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/omnibase_infra/.venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
       # The onex in that venv hides its internal command groups, `ledger` among them, unless this is on (OMN-26578).
       ONEX_CLI_SHOW_ALL_COMMANDS: "1"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
@@ -608,7 +608,7 @@ units:
       request_field: project_path
       requires: clean git checkout that carries entry_file
     environment:
-      ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/omnibase_infra/.venv/bin/onex ledger query --stdin"
+      ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/omnibase_infra/.venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
       # The onex in that venv hides its internal command groups, `ledger` among them, unless this is on (OMN-26578).
       ONEX_CLI_SHOW_ALL_COMMANDS: "1"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
@@ -1263,7 +1263,13 @@ units:
       request_field: project_path
       requires: clean git checkout that carries entry_file
     environment_file: .config/onex/scenario-r2.env
+    # R2 drives the delegation skill handler, whose local tier has no packaged input limit: the code budget overlay is found
+    # under this root (OMN-23172). An overlay root is never a worktree; the installer refuses one, in a default or an override.
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
     environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
       # The scenario runs the onex command line by name: the registry's own launcher directory leads the search path.
       PATH: "{registry_root}/omnibase_infra/scripts:{home}/.local/bin:/usr/local/bin:/usr/bin:/bin"
       ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
@@ -1692,7 +1698,7 @@ units:
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
       ONEX_PR_WATCHER_STATE: "{registry_root}/.claude_scratch/pr-watcher/state.json"
       OMNIBASE_PATH: "{registry_root}"
-      ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/onex ledger query --stdin"
+      ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
       # The onex in that venv hides its internal command groups, `ledger` among them, unless this is on (OMN-26578).
       ONEX_CLI_SHOW_ALL_COMMANDS: "1"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
@@ -1853,7 +1859,7 @@ units:
       # The advertisement command runs the onex command line by name: the registry's own launcher directory leads the search path.
       PATH: "{registry_root}/omnibase_infra/scripts:{home}/.local/bin:/usr/local/bin:/usr/bin:/bin"
       # The open lane claims are read over the bus, never from the ledger file: the overlay's ledger_read names this variable.
-      ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/onex ledger query --stdin"
+      ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
       # The onex in that venv hides its internal command groups, `ledger` among them, unless this is on (OMN-26578).
       ONEX_CLI_SHOW_ALL_COMMANDS: "1"
       ONEX_STATE_DIR: "{registry_root}/.onex_state"
@@ -1897,7 +1903,7 @@ units:
       # The advertisement command runs the onex command line by name: the registry's own launcher directory leads the search path.
       PATH: "{registry_root}/omnibase_infra/scripts:{home}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
       # The open lane claims are read over the bus, never from the ledger file: the overlay's ledger_read names this variable.
-      ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/onex ledger query --stdin"
+      ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
       # The onex in that venv hides its internal command groups, `ledger` among them, unless this is on (OMN-26578).
       ONEX_CLI_SHOW_ALL_COMMANDS: "1"
       ONEX_STATE_DIR: "{registry_root}/.onex_state"
@@ -2849,7 +2855,7 @@ units:
       # The tick launches lanes through the remote-lane runner and the onex command line by name: the registry's launcher directory leads the search path.
       PATH: "{registry_root}/omnibase_infra/scripts:{home}/.local/bin:/usr/local/bin:/usr/bin:/bin"
       # The select step reads the rolling ledger's rows over the bus, never from the ledger file: the reader overlay's read names this variable.
-      ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/onex ledger query --stdin"
+      ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
       # The onex in that venv hides its internal command groups, `ledger` among them, unless this is on (OMN-26578).
       ONEX_CLI_SHOW_ALL_COMMANDS: "1"
       ONEX_STATE_DIR: "{registry_root}/.onex_state"
@@ -2893,7 +2899,7 @@ units:
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}:{marketplace_root}/plugins/onex-overlays/overlays"
       # The ledger over the bus (OMN-26329): the tick reads its window with the paged read command and appends its STATUS row with
       # the append command, as the other ledger-writing units do; the unit names no ledger file.
-      ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/omnibase_infra/.venv/bin/onex ledger query --stdin"
+      ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/omnibase_infra/.venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
       # The onex in that venv hides its internal command groups, `ledger` among them, unless this is on (OMN-26578).
       ONEX_CLI_SHOW_ALL_COMMANDS: "1"
       ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
