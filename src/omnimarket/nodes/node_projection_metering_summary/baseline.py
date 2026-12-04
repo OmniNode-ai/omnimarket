@@ -17,11 +17,6 @@ _pass_cache: contextvars.ContextVar[dict[object, object] | None] = (
 )
 
 
-def pass_cache() -> dict[object, object] | None:
-    """The held resolutions of the running baseline_resolution_cache block; None outside one."""
-    return _pass_cache.get()
-
-
 @contextlib.contextmanager
 def baseline_resolution_cache() -> Iterator[None]:
     """OMN-26739: within this block each baseline selection and price is resolved once.
