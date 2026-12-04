@@ -27,8 +27,9 @@ _EXITED = {"exited", "dead", "removing"}
 def _state(row: dict[str, object]) -> str:
     """One word per service: running, starting, exited, or compose's own word."""
     state = str(row.get("State", "")).lower()
-    if state == "running" and str(row.get("Health", "")).lower() == "starting":
-        return "starting"
+    health = str(row.get("Health", "")).lower()
+    if state == "running" and health in {"starting", "unhealthy"}:
+        return health
     if state in _STARTING:
         return "starting"
     if state in _EXITED:
@@ -62,7 +63,7 @@ def stack_group(ctx: click.Context) -> None:
 @click.option("--json", "json_output", is_flag=True, help="Print JSON.")
 def status_command(json_output: bool) -> None:
     """Each service's state in the self-hosted stack."""
-    code, _, out = asyncio.run(
+    code, err, out = asyncio.run(
         run_compose(
             [
                 *compose_base_command(COMPOSE_FILE, None),
@@ -73,16 +74,42 @@ def status_command(json_output: bool) -> None:
             ]
         )
     )
-    services = (
-        [
-            {"name": str(row.get("Service") or row.get("Name")), "state": _state(row)}
-            for row in _rows(out)
-        ]
-        if code == 0
-        else []
-    )
+    rows = _rows(out) if code == 0 else []
+    services = [
+        {"name": str(row.get("Service") or row.get("Name")), "state": _state(row)}
+        for row in rows
+    ]
     if json_output:
-        click.echo(json.dumps({"stack": services}))
+        report: dict[str, object] = {"stack": services}
+        if code:
+            unavailable = code == 127 or any(
+                phrase in err.lower()
+                for phrase in (
+                    "cannot connect to the docker daemon",
+                    "is the docker daemon running",
+                    "daemon is not running",
+                    "docker.sock",
+                    "dockerdesktop",
+                    "docker_engine",
+                )
+            )
+            report["problem"] = "unavailable" if unavailable else "unreadable"
+        else:
+            # Compose ps has a humanised uptime but no exact start time.
+            ids = [
+                str(row["ID"])
+                for row in rows
+                if row.get("ID") and row.get("State") == "running"
+            ]
+            if ids:
+                rc, _, times = asyncio.run(
+                    run_compose(
+                        ["docker", "inspect", "--format", "{{.State.StartedAt}}", *ids]
+                    )
+                )
+                if rc == 0 and times.strip():
+                    report["started_at"] = min(times.split())
+        click.echo(json.dumps(report))
         return
     for service in services:
         click.echo(f"{service['name']}  {service['state']}")

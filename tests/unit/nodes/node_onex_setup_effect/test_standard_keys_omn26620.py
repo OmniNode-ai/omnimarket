@@ -20,7 +20,6 @@ import pytest
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
-from tests.unit.nodes.node_onex_setup_effect.dplus_support import selection
 
 pytestmark = [pytest.mark.unit]
 
@@ -39,6 +38,8 @@ _MEANING = {
     "start": "start/stop",
     "stop": "start/stop",
     "start_or_stop": "start/stop",
+    "toggle_stack": "start/stop",  # AC78
+    "show_log": "open",  # AC78: Enter opens the log
     "flip": "on/off",
     "change_key": "change key",
     "remove": "remove",
@@ -103,16 +104,8 @@ def test_models_has_no_key_or_auto() -> None:
 
 
 def test_docker_s_starts_and_stops() -> None:
-    """K5: s stops a running stack and starts a stopped one; x does nothing."""
+    """K5: s is the one start and stop key on Docker, and x is not bound. What
+    each press does is proved in test_docker_omn26620 (AC78)."""
     keys = _keys("DockerScreen")
     assert keys["s"] == "start/stop"
     assert "x" not in keys
-    page = cli_tui.DockerScreen(selection())
-    done: list[str] = []
-    page.action_start = lambda: done.append("start")  # type: ignore[method-assign]
-    page.action_stop = lambda: done.append("stop")  # type: ignore[method-assign]
-    page._up = True
-    page.action_start_or_stop()
-    page._up = False
-    page.action_start_or_stop()
-    assert done == ["stop", "start"]

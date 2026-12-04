@@ -285,7 +285,7 @@ model_table:
     model: "Tab next screen · Enter selects · A auto · R remove · I details · / search · F filter · S sort · Esc back"
     delegation: "Tab next screen · Space switches · I details · Ctrl+S saves · Esc back"
     dashboard: "Tab next screen · S start · Enter opens · X stop · Esc back"
-    docker: "Tab next screen · S start · X stop · Esc back"
+    docker: "s start or stop · enter show log · esc back · ? keys"
   # The tables on the Config tab (found models, tick boxes) and the Model tab
   # (the set-up models, the one tried first marked), mockups pages 4 and 5.
   tab_table:
@@ -445,22 +445,19 @@ dashboard:
 # features. Start runs the onex setup command below; a failure is read against
 # `causes` and one plain sentence is shown, never the raw output.
 docker:
-  title: Full self-hosted stack
+  title: Self-hosted stack
   # {compose_file} and {topology_file} are the files shipped in this package.
   start: [setup, --path, docker, --no-interactive, --compose-file, "{compose_file}", --topology-file, "{topology_file}"]
   status: [stack, status, --json]
   stop: [stack, stop]
-  service: "{name}  {state}"
-  none_listed: "No services are running."
-  stopped: "The full stack is stopped."
-  idle: "Docker is optional. Press S to start the full stack on this machine."
-  started: "The full stack is starting."
-  failed: "The stack did not start. Run onex setup --path docker in a terminal to see why."
+  # AC78
+  names: {postgres: Database, redpanda: Event bus}
+  started: "The stack is starting."
+  stopped: "The stack is stopped."
+  failed: "The stack did not start. Open Docker Desktop, then press s to retry."
   causes:
-    - match: ["command not found", "no such file or directory", "docker was not found", "not installed"]
-      say: "Docker is not installed; install Docker Desktop or Docker Engine, then press S again."
-    - match: ["cannot connect to the docker daemon", "daemon running", "docker daemon", "is the docker", "daemon is not running"]
-      say: "Docker is not running; start Docker Desktop or the docker service, then press S again."
+    - match: ["command not found", "no such file or directory", "was not found", "not installed", "docker not found", "docker daemon", "daemon is not running", "docker.sock", "dockerdesktop", "docker_engine"]
+      say: &docker_unavailable "Docker isn't running. Open Docker Desktop, or get it at docker.com, then press s."
 
 # /config, /model and /delegation are three tabs of one place: Tab and
 # Shift+Tab move between them, and a click on a tab opens it.
@@ -519,7 +516,32 @@ words:
   about_model: the order tasks try
   about_delegation: let Claude Code hand tasks to your models
   about_dashboard: "usage, cost and savings"
-  about_docker: "optional: the full self-hosted stack"
+  about_docker: "optional: run the whole stack on this computer"
+  # AC78 — unconfirmed, amendment 16
+  docker_about_title: "What it is"
+  docker_about: |-
+    You don't need this to delegate.
+
+    Start it to keep task history and events on this computer instead of OmniNode's cloud.
+
+    Needs Docker running.
+  # AC78
+  docker_problem: "● {reason}"
+  docker_unavailable: *docker_unavailable
+  docker_unreadable: "Couldn't read the stack. Open Docker Desktop, then press s to retry."
+  docker_stop_failed: "The stack did not stop. Open Docker Desktop, then press s to retry."
+  docker_running: "● Running"
+  docker_running_since: "● Running since {time}"
+  docker_stopped: "○ Stopped"
+  docker_ready: "● Ready"
+  docker_not_tested: "○ Not tested"
+  docker_unhealthy: "● Not working: service unhealthy"
+  docker_paused: "● Not working: service paused"
+  docker_start_key: "s start"
+  docker_stop_key: "s stop"
+  docker_log_title: "Last start log"
+  docker_log_empty: "No start output yet."
+  docker_log_hint: "esc back · ? keys"
   about_settings: "account, look and notifications"
   about_metering: "usage, cost and savings"
   about_themes: "move to preview, enter to keep"
@@ -714,8 +736,8 @@ words:
   hint_delegation_off: "space turn on · esc back · ? keys"
   hint_dashboard_running: "enter open in browser · s stop · esc back · ? keys"
   hint_dashboard_stopped: "s start · esc back · ? keys"
-  hint_docker_stopped: "s start · esc back · ? keys"
-  hint_docker_running: "s stop · esc back · ? keys"
+  hint_docker_stopped: "s start · enter show log · esc back · ? keys"
+  hint_docker_running: "s stop · enter show log · esc back · ? keys"
   hint_settings: "esc back · ? keys"
   hint_metering: "r refresh · esc back · ? keys"
   hint_themes: "enter keep · ↑↓ preview · esc back · ? keys"
@@ -1211,6 +1233,7 @@ keys:
   - title: Docker and Metering
     rows:
       - ["s", "start or stop the stack"]
+      - ["enter", "show the last start log"]
       - ["r", "read the usage again"]
 
 # /theme registry (OMN-26620 AC5).

@@ -51,18 +51,27 @@ async def test_docker_is_in_the_palette_and_the_tab_bar_from_the_design(
 @pytest.mark.parametrize(
     ("stderr", "cause"),
     [
-        ("docker: command not found", "not installed"),
+        ("docker: command not found", "Docker isn't running."),
         (
             "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
-            "not running",
+            "Docker isn't running.",
         ),
     ],
 )
 async def test_start_names_the_cause_without_raw_error_text(
     stderr: str, cause: str
 ) -> None:
-    """AC2."""
-    runner = _Runner([], code=1, errors=stderr)
+    """AC2. AC78 gives both unavailable states the same plain fix."""
+
+    # AC78 reads the stack before start; Docker can disappear between the two.
+    class FailsDuringStart(_Runner):
+        async def capture(self, argv, stdin=None):
+            if argv[:2] == ("stack", "status"):
+                self.calls.append(argv)
+                return 0, '{"stack":[]}', ""
+            return await super().capture(argv, stdin)
+
+    runner = FailsDuringStart([], code=1, errors=stderr)
     app = _app(runner)
     async with app.run_test(size=(120, 40)) as pilot:
         await _type(pilot, "/docker")
@@ -87,7 +96,8 @@ _STACK = (
 
 async def test_start_runs_setup_with_the_shipped_files_and_none_typed() -> None:
     """AC3: the exact argv the runner received."""
-    runner = _Runner([], code=0)
+    # AC78 starts only after reading a stopped stack.
+    runner = _Runner([], code=0, by_command={("stack", "status"): '{"stack": []}'})
     app = _app(runner)
     async with app.run_test(size=(120, 40)) as pilot:
         await _type(pilot, "/docker")
@@ -161,14 +171,15 @@ async def test_tab_shows_each_services_state_and_refreshes_after_start_and_stop(
     app = _app(runner)
     async with app.run_test(size=(120, 40)) as pilot:
         await _open_docker(app, pilot)
-        shown = str(app.screen.query_one("#xstate").render())
-        for name, state in (
-            ("postgres", "running"),
-            ("redpanda", "starting"),
-            ("worker", "exited"),
+        # AC78 uses plain service names and s stops an already running stack.
+        shown = str(app.screen.query_one("#docker-services").render())
+        for row in (
+            "Database  ● Ready",
+            "Event bus  ○ Not tested",
+            "Worker  ○ Stopped",
         ):
-            assert name in shown
-            assert state in shown
+            name, state = row.split("  ", 1)
+            assert any(name in line and state in line for line in shown.splitlines())
         reads = sum(1 for call in runner.calls if call[:2] == status)
         assert reads >= 1
         # amendment 16 AC63: x no longer stops; s stops a running stack and
@@ -177,13 +188,14 @@ async def test_tab_shows_each_services_state_and_refreshes_after_start_and_stop(
         for _ in range(8):
             await pilot.pause()
         assert ("stack", "stop") not in runner.calls
-        runner._by_command[status] = '{"stack": []}'
         await pilot.press("s")
         for _ in range(8):
             await pilot.pause()
         assert ("stack", "stop") in runner.calls
         after_stop = sum(1 for call in runner.calls if call[:2] == status)
         assert after_stop > reads
+        # s reads the stack again first (AC78), so a stopped one is started.
+        runner._by_command[status] = '{"stack": []}'
         await pilot.press("s")
         for _ in range(8):
             await pilot.pause()

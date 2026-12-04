@@ -373,9 +373,10 @@ _DASHBOARD_START_HINT = (
 )
 
 
-def test_h5_the_stack_failure_matches_onex_latest() -> None:
+def test_h5_the_stack_failure_names_an_in_app_retry() -> None:
+    # AC78 keeps the retry in the app.
     assert tui_design().docker.failed == (
-        "The stack did not start. Run onex setup --path docker in a terminal to see why."
+        "The stack did not start. Open Docker Desktop, then press s to retry."
     )
 
 
