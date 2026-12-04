@@ -6,6 +6,9 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 from uuid import uuid4
 
@@ -16,6 +19,9 @@ import yaml
 from omnimarket.inference.task_class_authority import (
     EnumTaskTypeResolution,
     load_task_class_authority,
+)
+from omnimarket.nodes.node_overlay_roots_resolve_effect.handlers.handler_overlay_roots_resolve import (
+    contract_config,
 )
 from omnimarket.nodes.node_typed_decision_effect.handlers.handler_typed_decision import (
     HandlerTypedDecisionWorkflow,
@@ -38,6 +44,21 @@ from tests.unit.nodes.node_typed_decision_effect.test_handler_typed_decision imp
 )
 
 pytestmark = pytest.mark.unit
+
+
+@pytest.fixture(autouse=True)
+def _no_host_engine_overlay(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """These tests decide with the engine the contract pins, never the host's overlay.
+
+    A host whose node_typed_decision_effect overlay says ``engine: local`` would send
+    every decision to the local model server; the overlay roots the resolver reads are
+    removed and HOME points at an empty folder (OMN-24293).
+    """
+    for name in ("ONEX_SKILL_OVERLAY_ROOTS", "OMNIBASE_PATH", "OMNI_HOME"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("overlay-free-home")))
 
 
 def test_existing_shape_gate_and_all_fifteen_captured_prompts() -> None:
@@ -479,3 +500,58 @@ async def test_bus_seam_discovers_the_existing_node_and_returns_a_shadow_receipt
         )
     finally:
         await bus.close()
+
+
+def test_a_host_overlay_saying_engine_local_cannot_change_the_golden_chain(
+    tmp_path: Path,
+) -> None:
+    """OMNI_HOME beside a clone whose typed-decision overlay says engine local (OMN-24293).
+
+    Control: the nested run reads the overlay when the fixture is not in play, so the
+    folder really holds a document the resolver finds.
+    """
+    host = tmp_path / "host"
+    registry = host / "registry"
+    registry.mkdir(parents=True)
+    doc_dir = (
+        host
+        / contract_config()["canonical_clone_relpaths"][0]
+        / "node_typed_decision_effect"
+    )
+    doc_dir.mkdir(parents=True)
+    (doc_dir / "overlay.yaml").write_text("engine: local\n", encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k != "ONEX_SKILL_OVERLAY_ROOTS"}
+    env["OMNI_HOME"] = str(registry)
+    probe = (
+        "from omnimarket.handlers.node_overlay_reader import find_node_overlay;"
+        "import sys;"
+        "sys.exit(0 if find_node_overlay('node_typed_decision_effect') else 3)"
+    )
+    control = subprocess.run(
+        [sys.executable, "-c", probe],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    assert control.returncode == 0, control.stdout + control.stderr
+    nested = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            f"{Path(__file__)}::test_direct_effect_wire_shape_is_preserved",
+            "-q",
+            "--no-cov",
+            "-p",
+            "no:cacheprovider",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=300,
+    )
+    assert nested.returncode == 0, nested.stdout + nested.stderr
+    assert "1 passed" in nested.stdout
