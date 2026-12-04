@@ -100,11 +100,11 @@ async def test_model_hints_and_auto_share_the_bottom_row(size: tuple[int, int]) 
     rows, last, _ = await _rows(
         "/model", size, "#pick", rows_by_command={("models", "list"): pinned}
     )
-    row = _row_with(rows, "enter use first", "? more")
+    row = _row_with(rows, "enter make 1st", "? keys")  # AC74
     assert row is not None, "\n".join(rows)
     assert row == last, (row, last)
-    # Review R6: the panel is "Models".
-    assert _row_with(rows, "─ Models") is not None
+    # AC73: the panel is "Order".
+    assert _row_with(rows, "─ Order") is not None
 
 
 @pytest.mark.parametrize("size", _SIZES)

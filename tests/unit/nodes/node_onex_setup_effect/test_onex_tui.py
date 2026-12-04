@@ -981,6 +981,12 @@ async def test_model_lists_set_up_models_and_makes_the_choice_first() -> None:
                 "models": ["llama3.2", "qwen3:8b"],
                 "tried_first": True,
                 "first_model": "llama3.2",
+                "local_models": [
+                    {"model": name, "base_url": f"http://192.0.2.10:{port}"}
+                    | {"backend_id": f"local-{port}"}
+                    | {"last_test": {"model": name, "status": "passed"}}
+                    for name, port in (("llama3.2", 8000), ("qwen3:8b", 8001))
+                ],
             },
         )
     )
@@ -993,19 +999,18 @@ async def test_model_lists_set_up_models_and_makes_the_choice_first() -> None:
         await pilot.pause()
         table = app.screen.query_one("#models")
         assert [e.model_id for e in table.entries] == ["llama3.2", "qwen3:8b"]
-        assert "Tried first: ◈ llama3.2" in str(app.screen.query_one("#pnow").render())
+        # AC73: the pick is row 1.
+        first = [str(c) for c in table.query_one(DataTable).get_row_at(0)]
+        assert first[:2] == ["1", "llama3.2 on 192.0.2.10:8000"], first
         assert table.query_one(DataTable).has_focus
         await pilot.press("down", "enter")
         for _ in range(6):
             await pilot.pause()
-        assert _actions(runner)[-1] == ("models", "first", "local", "qwen3:8b")
-        assert "qwen3:8b is now tried first (Local Model)" in _log_text(app)
-
-        # The tab stays open: A goes back to Auto from the same screen.
-        await pilot.press("o")  # Auto: a adds, as on Config
-        for _ in range(6):
-            await pilot.pause()
-        assert _actions(runner)[-1] == ("models", "first", "--clear")
+        url = ("--url", "http://192.0.2.10:8001")
+        assert _actions(runner)[-1] == ("models", "first", "local", "qwen3:8b", *url)
+        said = "qwen3:8b on 192.0.2.10:8001 is now tried first (Local Model)"
+        assert said in " ".join(_log_text(app).split())
+        # AC75: no Auto key on this page.
 
 
 async def test_the_table_says_when_a_provider_list_has_expired(
@@ -1044,7 +1049,7 @@ async def test_the_table_says_when_a_provider_list_has_expired(
             await pilot.pause()
             await pilot.pause()
             grid = app.screen.query_one("#models").query_one(DataTable)
-            assert grid.row_count == 1
+            assert len(app.screen.query_one("#models").entries) == 1
             # Review R6: the context is in Details, not in the row.
             details = app.screen.query_one("#model-text").render()
             row = "  ".join(str(cell) for cell in grid.get_row_at(0))
@@ -1100,8 +1105,9 @@ async def test_model_with_nothing_set_up_points_to_setup() -> None:
         for _ in range(6):  # the tab opens at once; the setup read fills it
             await pilot.pause()
         note = str(app.screen.query_one("#pnote").render())
-        assert cli_tui._say("nothing_set_up") in note, note
-        assert "Config tab" in note, note
+        # AC75: the new sentence for no models.
+        assert cli_tui._say("model_none") in note, note
+        assert "Providers tab" in note, note
 
 
 async def test_clear_empties_the_output() -> None:
@@ -1431,25 +1437,28 @@ async def test_model_names_each_local_model_by_the_server_that_runs_it() -> None
         grid = app.screen.query_one("#models").query_one(DataTable)
         # OMN-26620: the Model tab names the server in the model cell.
         cells = {
-            str(grid.get_row_at(i)[0]): [str(c) for c in grid.get_row_at(i)]
+            str(grid.get_row_at(i)[1]): [str(c) for c in grid.get_row_at(i)]
             for i in range(grid.row_count)
+            if str(grid.get_row_at(i)[1])
         }
         ollama = next(v for k, v in cells.items() if "saluki:latest" in k)
         vllm = next(v for k, v in cells.items() if "Qwen3.8-27B" in k)
-        assert "saluki:latest on ollama.test:11434" in ollama[0]
-        assert "Ollama" in ollama[1], ollama
-        assert "Qwen3.8-27B on vllm.test:8000" in vllm[0]
+        assert "saluki:latest on ollama.test:11434" in ollama[1].replace("\n", " ")
+        assert "Ollama" in ollama[2], ollama
+        assert "Qwen3.8-27B on vllm.test:8000" in vllm[1].replace("\n", " ")
         # Review R6: the context is in Details, for the row under the cursor.
         said = {}
         for at in range(grid.row_count):
+            if not str(grid.get_row_at(at)[1]):
+                continue
             grid.move_cursor(row=at)
             await pilot.pause()
             shown = str(app.screen.query_one("#model-text").render())
-            said[str(grid.get_row_at(at)[0]).split()[0]] = " ".join(shown.split())
+            said[str(grid.get_row_at(at)[1]).split()[0]] = " ".join(shown.split())
         assert "Context 41k tokens" in said["saluki:latest"], said
         assert "Context Not measured" in said["Qwen3.8-27B"], said
         assert not any("?" in c for row in cells.values() for c in row)
-        assert isinstance(grid.get_row_at(0)[0], Text)
+        assert isinstance(grid.get_row_at(0)[1], Text)
 
 
 # The regressions the tabs and one-click ticks guard against:

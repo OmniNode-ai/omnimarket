@@ -28,8 +28,9 @@ pytestmark = pytest.mark.unit
 
 
 def _line(text: str, needle: str) -> str:
+    """The list's row for ``needle``; the Details are named for a model too."""
     for line in text.splitlines():
-        if needle in line:
+        if needle in line and "$" in line:
             return line
     raise AssertionError(f"no line holds {needle!r}:\n{text}")
 
@@ -43,9 +44,9 @@ async def _text(size: tuple[int, int]) -> str:
 
 @pytest.mark.parametrize("size", sup.SIZES)
 async def test_the_row_tried_first_says_so(size: tuple[int, int]) -> None:
-    """C1. Review R6 (D+) replaced the "Tried first" line with the row's word."""
+    """C1. AC73: the row tried first is number 1."""
     text = await _text(size)
-    assert "first" in _line(text, "qwen3-27b"), text
+    assert _line(text, "qwen3-27b").split()[1:3] == ["1", "qwen3-27b"], text
     assert "Choose the model" not in text
     assert "Now:" not in text
 
@@ -63,7 +64,9 @@ async def test_tried_first_line_says_auto_when_no_model_is_chosen(
         await app.push_screen(app._build_tab("model", none))
         await sup.settle(pilot)
         text = sup.screen_text(app)
-    assert "Tried first: ◈ Auto picks per task" in text, text
+    # AC73: no pick is claimed, and no row is numbered 1 for one.
+    assert "your pick" not in text, text
+    assert _line(text, "qwen3-27b").split()[1] == "qwen3-27b", text
 
 
 @pytest.mark.parametrize("size", sup.SIZES)
@@ -74,7 +77,7 @@ async def test_rows_hold_name_provider_dot_and_price(size: tuple[int, int]) -> N
     for old in ("In $/1M", "Out $/1M", "Search models", "sorted by", "Ctx"):
         assert old not in text, (old, text)
     row = _line(text, "glm-5")
-    for part in ("OpenRouter", "$0.20/$0.60"):
+    for part in ("OpenRouter", "$0.20 / $0.60"):
         assert part in row, (part, row)
 
 
@@ -87,9 +90,10 @@ async def test_rows_follow_the_delegation_order_with_the_first_marked(
     rows = [_line(text, name) for name in ("qwen3-27b", "gemini-flash", "glm-5")]
     positions = [text.index(r) for r in rows]
     assert positions == sorted(positions), rows  # the order they are tried in
-    assert [" first " in row for row in rows] == [True, False, False], rows
+    # AC73: only the pick is numbered while delegation's order is unread.
+    assert [row.split()[1] == "1" for row in rows] == [True, False, False], rows
     for row, price in zip(
-        rows, ("$0.10/$0.30", "$0.08/$0.30", "$0.20/$0.60"), strict=True
+        rows, ("$0.10 / $0.30", "$0.08 / $0.30", "$0.20 / $0.60"), strict=True
     ):
         assert price in row, row
     for old in ("READY", "UNAVAILABLE", "▍"):
@@ -104,7 +108,7 @@ async def test_details_say_a_model_needs_a_key_in_words() -> None:
         await pilot.press("down", "down")
         await sup.settle(pilot)
         text = sup.screen_text(app)
-    assert "Needs a key." in text, text
+    assert "Not working: no key" in text, text  # AC64's words
     assert "128k tokens" in text, text
 
 

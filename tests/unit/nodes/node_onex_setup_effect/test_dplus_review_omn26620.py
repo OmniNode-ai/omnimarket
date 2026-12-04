@@ -55,7 +55,9 @@ async def test_hint_ends_with_more_and_has_no_buttons(
         hint = one(the_app, "#hint")
         assert hint.region.height == 1, hint.region
         line = text_in(the_app, hint).strip()
-        assert line.endswith("· ? more"), line
+        # AC63: Models ends "esc back · ? keys" (the other pages on their branches).
+        end = "· esc back · ? keys" if page == "model" else "· ? more"
+        assert line.endswith(end), line
         buttons = [
             str(b.label)
             for b in the_app.screen.query(Button)

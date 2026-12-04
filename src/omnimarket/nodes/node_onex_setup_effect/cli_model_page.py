@@ -34,11 +34,33 @@ class ShownModel:
     server: str | None
     status: str
     reason: str | None
-    #: "answered in 1.2 s", or "" when the test's time was not measured.
-    answered: str
+    #: The status as the list says it, with its dot and colour role.
+    dot: str
+    state: str
+    role: str
+    your_pick: bool
     last_test: str | None
     context: str | None
     price: str
+
+
+#: A failed test's words, and the plain reason said instead of them.
+_WHY = (
+    ("model_why_key", ("key refused", "refused the key", "unauthorized", "401")),
+    ("model_why_credit", ("credit", "quota", "402", "billing")),
+    ("model_why_busy", ("busy", "rate limit", "429", "throttl")),
+    ("model_why_missing", ("not found", "404", "no such model")),
+    ("model_why_silent", ("timed out", "timeout", "no answer", "connect")),
+)
+
+
+def why(reason: str | None) -> str:
+    """The word for why a test failed; the provider's own text is never shown."""
+    said = (reason or "").lower()
+    for word, signs in _WHY:
+        if any(sign in said for sign in signs):
+            return word
+    return "model_why_other"
 
 
 def sparkline(values: Sequence[Decimal], levels: str) -> str:
@@ -91,116 +113,36 @@ def box(
     panel.line((indent + bottom_left + flat * width + bottom_right, "muted"))
 
 
-def _chain(panel: Lines, chain: Sequence[str], say: Say, *, compact: bool) -> None:
-    arrow = f" {say('model_arrow')} "
-    if not chain:
-        panel.line((say("model_auto_order"), "muted"))
-    elif compact:
-        parts = [
-            (say("model_your_task") + arrow, "muted"),
-            (chain[0], "foreground"),
-        ]
-        if len(chain) > 1:
-            parts.append((arrow + say("model_if_fails") + arrow, "muted"))
-            parts.append((chain[1], "foreground"))
-        panel.line(*parts)
-    else:
-        task = say("model_your_task")
-        shown = (task, *chain[:2])
-        width = max(_BOX, max(cell_len(words) for words in shown) + 4)
-        under = " " * (3 + width // 2)
-        panel.line((say("model_fallback_order"), "muted"))
-        box(panel, task, width, say, "model_box")
-        panel.line((under + say("model_down"), "muted"))
-        box(panel, chain[0], width, say, "model_box_first")
-        if len(chain) > 1:
-            panel.line(
-                (under + say("model_pipe") + " " + say("model_if_fails"), "muted")
-            )
-            panel.line((under + say("model_down"), "muted"))
-            box(panel, chain[1], width, say, "model_box")
-
-
-def details(
-    model: ShownModel,
-    *,
-    chain: Sequence[str],
-    saved: Sequence[Decimal] | None,
-    say: Say,
-    style: Style,
-    compact: bool = False,
-) -> Text:
-    """The Details panel; ``compact`` is the short form under the list."""
+def details(model: ShownModel, *, then: str, say: Say, style: Style) -> Text:
+    """The Details panel (OMN-26620 AC73, AC75); ``then`` is the sentence on
+    what is tried after the first, "" while delegation's order is not read."""
     panel = Lines(style)
-
-    def gap() -> None:
-        panel.line()
-
-    if not compact:
-        panel.line((model.name, "foreground"))
-        panel.text.stylize("bold")
-        server = f"  {model.server}" if model.server else ""
-        panel.line((model.provider + server, "muted"))
-        gap()
-    dot, words, role = _status(model, say)
-    panel.line((dot + " ", role), (words, "foreground"))
-    if model.reason:
-        panel.line(("  " + model.reason, "muted"))
-    gap()
-
-    def fact(name: str, value: str) -> tuple[tuple[str, str], tuple[str, str]]:
-        return (say(name).ljust(_LABEL), "muted"), (value, "foreground")
-
-    unknown = say("config_not_measured")
-    last = fact("model_last_test", model.last_test or unknown)
-    context = fact("model_context", model.context or unknown)
-    if compact:
-        panel.line(*last, ("   ", "muted"), *context)
-    else:
-        panel.line(*last)
-        panel.line(*context)
-    panel.line(*fact("model_price", model.price))
-    gap()
-    _chain(panel, chain, say, compact=compact)
-    gap()
-    heading = (say("model_seven_days_short").ljust(_LABEL), "muted")
-    if saved is None:
-        if compact:
-            panel.line(heading, (unknown, "muted"))
-        else:
-            panel.line((say("model_seven_days"), "muted"))
-            panel.line((unknown, "muted"))
-    else:
-        amount = say("model_saved", amount=f"${sum(saved, Decimal(0)):.2f}")
-        graph = (
-            (sparkline(saved, say("spark_levels")), "secondary"),
-            ("  " + amount, "foreground"),
+    state = model.state
+    if model.status in ("failed", "unavailable"):
+        reason = (
+            "model_why_no_key" if model.status == "unavailable" else why(model.reason)
         )
-        if compact:
-            panel.line(heading, *graph)
-        else:
-            panel.line((say("model_seven_days"), "muted"))
-            panel.line(*graph)
+        state = say("model_not_working_why", reason=say(reason))
+    pick = f" · {say('model_your_pick')}" if model.your_pick else ""
+    panel.line((model.dot + " ", model.role), (state + pick, "foreground"))
+    if model.status in ("failed", "unavailable"):
+        panel.line((say("model_press_test"), "warning"))
+    panel.line()
+
+    def fact(name: str, value: str) -> None:
+        panel.line((say(name).ljust(_LABEL), "muted"), (value, "foreground"))
+
+    fact("model_last_test", model.last_test or say("model_never_tested"))
+    fact("model_provider", model.provider)
+    if model.server:
+        fact("model_address", model.server)
+    fact("model_context", model.context or say("config_not_measured"))
+    fact("model_price", model.price)
+    if then:
+        panel.line()
+        panel.line((then, "muted"))
     panel.text.rstrip()
     return panel.text
-
-
-def _status(model: ShownModel, say: Say) -> tuple[str, str, str]:
-    """The dot, the sentence and the dot's colour."""
-    if model.status == "ready":
-        words = (
-            say("model_status_answered", answered=model.answered)
-            if model.answered
-            else say("model_status_ready")
-        )
-        return say("model_dot"), words, "success"
-    if model.status == "failed":
-        return say("model_dot"), say("model_not_working"), "error"
-    if model.status == "untested":
-        return say("config_hollow"), say("model_not_tested"), "warning"
-    if model.status == "unavailable":
-        return say("model_dot"), say("model_status_unavailable"), "error"
-    return say("config_hollow"), say("model_status_listed"), "muted"
 
 
 def where_a_task_goes(*, chain: Sequence[str], say: Say, style: Style) -> Text:

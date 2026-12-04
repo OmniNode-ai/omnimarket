@@ -26,7 +26,8 @@ _TABS = ["config", "model", "delegation", "dashboard"]
 _FOOTER = {
     # Review 2: the picture's own words on Config.
     "config": "k change key · t check · x remove · ? more",
-    "model": "enter use first · t test · k key · x remove · ? more",
+    # AC74, AC75
+    "model": "enter make 1st · t test · x remove · esc back · ? keys",
     "delegation": "space turn off · ↑↓ move · esc back · ? more",
     "dashboard": "s start · esc back · ? more",
 }
