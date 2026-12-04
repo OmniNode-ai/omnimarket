@@ -12,6 +12,7 @@ Failure modes for OMN-26620 AC86 and AC87:
 from __future__ import annotations
 
 import pytest
+from pydantic import SecretStr
 
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     ModelTuiSelection,
@@ -30,9 +31,15 @@ from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     start,
     text_in,
 )
+from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import (
+    _hosted_listing,
+    _wait_for_models,
+)
 
 __all__ = ["offline"]
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
+#: A model the stub provider listing holds.
+_PICKED = "qwen/qwen3.8-27b"
 _WARNING = "No model can run tasks yet. Add a provider on the Providers tab."
 
 
@@ -251,3 +258,70 @@ async def test_failed_hook_removal_reports_the_partial_result():
         note = str(the_app.screen.query_one("#note").render())
         assert "removed" in note
         assert "not switched off" in note
+
+
+async def _untick_in_picker(pilot, the_app):
+    await start(pilot)
+    await command(pilot, "config")
+    table = the_app.screen.query_one("#providers")
+    table.move_cursor(
+        row=next(i for i, k in enumerate(table.rows) if str(k.value) == "openrouter")
+    )
+    table.focus()
+    await pilot.press("enter")
+    await _wait_for_models(pilot)
+    await pilot.press("space", "ctrl+s")
+    await settle(pilot)
+
+
+def _picker_app(store):
+    the_app = store.make_app()
+    the_app._stored_key = lambda _: SecretStr("sk-or-v1-" + "x" * 20 + "da63")
+    the_app._list_models, _ = _hosted_listing(outcome="listed", message="")
+    return the_app
+
+
+@pytest.mark.parametrize("status", ["ready", "untested"])
+async def test_picker_removal_of_the_last_usable_turns_delegation_off(status):
+    """G3 by the add window's Ctrl+S, not only by x."""
+    store = _Store((model_entry(_PICKED, status=status),), enabled=True)
+    the_app = _picker_app(store)
+    async with the_app.run_test(size=(120, 34)) as pilot:
+        await _untick_in_picker(pilot, the_app)
+        question = the_app.screen.query_one("#rm-question")
+        assert "delegation turns off" in " ".join(text_in(the_app, question).split())
+        assert store.writes() == []
+        await pilot.click("#rm-yes")
+        await settle(pilot, 15)
+        assert store.writes() == [("models", "remove"), ("delegation", "off")]
+        assert ("models", "remove", "openrouter", "--allow-last") in store.calls
+        assert not store.enabled
+
+
+async def test_picker_keep_it_changes_nothing():
+    store = _Store((model_entry(_PICKED),), enabled=True)
+    the_app = _picker_app(store)
+    async with the_app.run_test(size=(120, 34)) as pilot:
+        await _untick_in_picker(pilot, the_app)
+        await pilot.press("enter")
+        await settle(pilot)
+        assert store.writes() == []
+        assert store.enabled
+
+
+async def test_refused_model_removal_reads_the_hook_state_again():
+    """The hook may change while the removal runs; a refusal still reads it."""
+    store = _Store(
+        (model_entry(GEMINI), model_entry(QWEN)),
+        enabled=True,
+        fail=(("models", "remove"),),
+    )
+    the_app = store.make_app()
+    async with the_app.run_test(size=(120, 34)) as pilot:
+        await _ask(pilot, the_app, "model")
+        assert the_app.delegation_on
+        store.enabled = False  # switched off elsewhere meanwhile
+        await pilot.click("#rm-yes")
+        await settle(pilot)
+        assert store.writes() == [("models", "remove")]
+        assert not the_app.delegation_on

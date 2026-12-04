@@ -22,9 +22,6 @@ from pathlib import Path
 
 import pytest
 
-from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
-    tui_design,
-)
 from tests.unit.nodes.node_onex_setup_effect import tabs_redesign_support as sup
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import text_in
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import _Runner
@@ -98,11 +95,11 @@ async def test_a_stopped_dashboard_does_not_print_the_clis_fix(
 async def test_the_only_instruction_is_the_footer_line(size: tuple[int, int]) -> None:
     """E5."""
     running = await _text(size, True)
-    assert tui_design().words["hint_dashboard_running"] in running
+    assert "enter open in browser · s stop · r refresh · esc back · ? keys" in running
     assert "Press Enter" not in running
     assert "onex dashboard open" not in running
     stopped = await _text(size, False)
-    assert tui_design().words["hint_dashboard_stopped"] in stopped
+    assert "s start · r refresh · esc back · ? keys" in stopped
 
 
 async def test_s_switches_and_x_does_nothing() -> None:

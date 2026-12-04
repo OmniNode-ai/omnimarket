@@ -3388,18 +3388,35 @@ class ProviderModelsScreen(SetupScreen):
             return
         ready = {entry_key(e) for e in self._selection.entries if e.status == "ready"}
         last = bool(ready) and ready.issubset({entry_key(original[m]) for m in removed})
+        # AC87: unticking what can still run, with nothing new ticked, also
+        # turns delegation off; its question comes before the AC71 one.
+        stops = (
+            not added
+            and cast("OnexTui", self.app).delegation_on
+            and _removes_last_runnable(
+                self._selection.entries, tuple(original[m] for m in removed)
+            )
+        )
 
         def save(confirmed: bool | None) -> None:
             if confirmed:
                 self._busy = True
-                self.run_worker(self._save_changes(chosen, added, removed, last))
+                self.run_worker(
+                    self._save_changes(chosen, added, removed, last or stops)
+                )
 
-        if last:
-            self.app.push_screen(
-                RemoveProviderScreen(_say("add_last_ready"), last=True), save
+        if stops:
+            question = (
+                _say("remove_last_model_and_stop", model=", ".join(removed))
+                if chosen
+                else _say("remove_last_and_stop", provider=_label(self._provider()))
             )
+        elif last:
+            question = _say("add_last_ready")
         else:
             save(True)
+            return
+        self.app.push_screen(RemoveProviderScreen(question, last=True), save)
 
     async def _save_changes(
         self,
@@ -3460,7 +3477,17 @@ class ProviderModelsScreen(SetupScreen):
                     self._note(_say("add_save_retry"), "warning")
                     self._accepted = False
                     return
-            await app.load_selection()
+            selection = await app.load_selection()
+            if (
+                removed
+                and app.delegation_on
+                and not models_that_can_run(selection.entries)
+            ):
+                await app.apply_delegation(
+                    ModelTuiDelegationChoice(
+                        on=False, commands=tui_design().delegation.disable
+                    )
+                )
             app.refresh_status_soon()
             app.read_usage_again()
             if failures:
@@ -9194,6 +9221,8 @@ class OnexTui(App[int]):
         if code:
             # AC75: amber and one fix; the CLI's words go to the log.
             _LOG.warning("model not removed: %s", _last_line(out, err))
+            # The hook may have changed while the removal ran.
+            await self._refresh_status()
             if whole and not last and _LAST_REFUSAL in (err or out or ""):
                 self.last_refused = entry.provider
                 return Text(

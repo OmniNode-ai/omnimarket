@@ -16,24 +16,18 @@ from __future__ import annotations
 
 import pytest
 
-from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
-    tui_design,
-)
 from tests.unit.nodes.node_onex_setup_effect import tabs_redesign_support as sup
 
 pytestmark = pytest.mark.unit
 
 _TABS = ["config", "model", "delegation", "dashboard"]
-#: The hint line of each page, from the one word list (AC29; amendment 16 AC63:
-#: every hint ends "esc back · ? keys").
+#: The hint line of each page, written out (amendment 16 AC63), so a wrong word
+#: in tui_design.yaml fails here.
 _FOOTER = {
-    tab: tui_design().words[name]
-    for tab, name in (
-        ("config", "hint_config"),
-        ("model", "hint_model"),
-        ("delegation", "hint_delegation_on"),
-        ("dashboard", "hint_dashboard_unknown"),
-    )
+    "config": "enter models · t test · k change key · x remove · esc back · ? keys",
+    "model": "enter make 1st · t test · x remove · esc back · ? keys",
+    "delegation": "space turn off · esc back · ? keys",
+    "dashboard": "r refresh · esc back · ? keys",
 }
 
 
