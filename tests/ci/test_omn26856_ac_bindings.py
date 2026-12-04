@@ -52,6 +52,12 @@ def test_each_binding_record_names_who_proposed_and_accepted() -> None:
         assert rec["accepted_by"], rec
 
 
+def test_no_binding_is_accepted_by_the_lane_that_proposed_it() -> None:
+    contract = yaml.safe_load(CONTRACT.read_text())
+    records = [r for i in _items(contract) for r in i.get("ac_bindings", [])]
+    assert [r for r in records if r["accepted_by"] == r["proposed_by"]] == []
+
+
 def test_the_gone_criterion_binding_is_retired() -> None:
     assert _unretired_gone_bindings(yaml.safe_load(CONTRACT.read_text())) == []
 
