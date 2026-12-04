@@ -7,7 +7,7 @@ from __future__ import annotations
 import os
 import shutil
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import TextIO
@@ -105,7 +105,7 @@ def performance_review_group(ctx: click.Context, settings_path: Path | None) -> 
     )
 
 
-def _run(action):
+def _run[T](action: Callable[[], T]) -> T:
     try:
         return action()
     except (AgentPerformanceReviewError, OSError, ValueError) as exc:
@@ -234,8 +234,10 @@ def serve_guarded_command(ctx: click.Context) -> None:
     import threading
 
     import uvicorn
+    from fastapi import Request
     from fastapi.responses import Response
     from omnibase_infra.models.dispatch.model_system_clock import SYSTEM_CLOCK
+    from starlette.middleware.base import RequestResponseEndpoint
 
     from omnimarket.nodes.node_agent_performance_review_form_effect.form_host.control import (
         prepare_control,
@@ -263,7 +265,9 @@ def serve_guarded_command(ctx: click.Context) -> None:
     ready = threading.Event()
 
     @app.middleware("http")
-    async def reject_before_guard_check(request, call_next):
+    async def reject_before_guard_check(
+        request: Request, call_next: RequestResponseEndpoint
+    ) -> Response:
         if not ready.is_set():
             return Response(status_code=503)
         return await call_next(request)

@@ -9,13 +9,17 @@ __all__ = [
 ]
 
 
-def __getattr__(name: str):
+def __getattr__(name: str) -> type:
     if name == "ProtocolCodeEntityRepository":
         from .protocol_code_entity_repository import ProtocolCodeEntityRepository
 
         return ProtocolCodeEntityRepository
-    if name in {"FilesystemDodVerifyRetryLedger", "ProtocolDodVerifyRetryLedger"}:
-        from . import protocol_dod_verify_retry_ledger
+    if name == "FilesystemDodVerifyRetryLedger":
+        from .protocol_dod_verify_retry_ledger import FilesystemDodVerifyRetryLedger
 
-        return getattr(protocol_dod_verify_retry_ledger, name)
+        return FilesystemDodVerifyRetryLedger
+    if name == "ProtocolDodVerifyRetryLedger":
+        from .protocol_dod_verify_retry_ledger import ProtocolDodVerifyRetryLedger
+
+        return ProtocolDodVerifyRetryLedger
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

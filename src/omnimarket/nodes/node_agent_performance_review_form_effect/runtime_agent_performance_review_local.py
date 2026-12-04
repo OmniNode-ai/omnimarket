@@ -12,9 +12,10 @@ import stat
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from omnibase_infra.models.dispatch.model_system_clock import SYSTEM_CLOCK
 from pydantic import BaseModel, ConfigDict
@@ -53,6 +54,14 @@ from omnimarket.nodes.node_overlay_roots_resolve_effect.handlers.handler_overlay
     HandlerOverlayRootsResolve,
 )
 from omnimarket.protocols.protocol_call_deadline import ProtocolCallDeadline
+
+if TYPE_CHECKING:
+    from omnimarket.nodes.node_agent_performance_review_finish_orchestrator.handlers.handler_finish_task import (
+        HandlerAgentPerformanceReviewFinishTask,
+    )
+    from omnimarket.nodes.node_agent_performance_review_start_orchestrator.handlers.handler_start_task import (
+        HandlerAgentPerformanceReviewStartTask,
+    )
 
 
 class Settings(BaseModel):
@@ -383,19 +392,24 @@ def stop(settings: Settings, deadline: float | None = None) -> bool:
         raise _error(EnumAgentPerformanceReviewErrorCode.TIMEOUT)
 
 
-def _node_contract(node: str) -> dict:
+def _node_contract(node: str) -> dict[str, Any]:
     from importlib.resources import files
 
     import yaml
 
-    return yaml.safe_load(
+    contract: object = yaml.safe_load(
         files(f"omnimarket.nodes.{node}")
         .joinpath("contract.yaml")
         .read_text(encoding="utf-8")
     )
+    if not isinstance(contract, dict):
+        raise ValueError(f"Expected a mapping in {node} contract")
+    return contract
 
 
-def _resolve(contract: dict, providers: dict[type, object]) -> dict[str, object | None]:
+def _resolve(
+    contract: dict[str, Any], providers: dict[type, object]
+) -> dict[str, object | None]:
     """Register explicitly scoped providers and resolve the contract's bindings."""
     from omnibase_core.models.container.model_onex_container import ModelONEXContainer
     from omnibase_core.models.contracts.subcontracts.model_protocol_dependency import (
@@ -421,11 +435,14 @@ def _resolve(contract: dict, providers: dict[type, object]) -> dict[str, object 
         container.close()
 
 
-def _builder(contract: dict):
+def _builder(contract: dict[str, Any]) -> Callable[..., object]:
     from importlib import import_module
 
     module, name = contract["runtime"]["build"].split(":", 1)
-    return getattr(import_module(module), name)
+    builder: object = getattr(import_module(module), name)
+    if not callable(builder):
+        raise TypeError(f"Contract builder {module}:{name} is not callable")
+    return builder
 
 
 def _providers(
@@ -475,32 +492,48 @@ def _parts(
     operation: str,
     *,
     inherit_guard: bool = False,
-):
+) -> tuple[dict[str, Any], dict[str, object | None]]:
     providers = _providers(settings_path, deadline, inherit_guard=inherit_guard)
     contract = _node_contract(f"node_agent_performance_review_{operation}_orchestrator")
     return contract, _resolve(contract, providers)
 
 
-def _build_orchestrator(
+def _build_orchestrator[T](
     operation: str,
+    handler_type: type[T],
     settings_path: Path | None,
     deadline: ProtocolCallDeadline | None,
     *,
     inherit_guard: bool = False,
-):
+) -> T:
     contract, dependencies = _parts(
         settings_path, deadline, operation, inherit_guard=inherit_guard
     )
-    return _builder(contract)(**dependencies)
+    handler = _builder(contract)(**dependencies)
+    if not isinstance(handler, handler_type):
+        raise TypeError(f"Unexpected handler for the {operation} orchestrator")
+    return handler
 
 
 def build_start(
     *, settings_path: Path | None = None, deadline: ProtocolCallDeadline | None = None
-):
-    return _build_orchestrator("start", settings_path, deadline)
+) -> HandlerAgentPerformanceReviewStartTask:
+    from omnimarket.nodes.node_agent_performance_review_start_orchestrator.handlers.handler_start_task import (
+        HandlerAgentPerformanceReviewStartTask,
+    )
+
+    return _build_orchestrator(
+        "start", HandlerAgentPerformanceReviewStartTask, settings_path, deadline
+    )
 
 
 def build_finish(
     *, settings_path: Path | None = None, deadline: ProtocolCallDeadline | None = None
-):
-    return _build_orchestrator("finish", settings_path, deadline)
+) -> HandlerAgentPerformanceReviewFinishTask:
+    from omnimarket.nodes.node_agent_performance_review_finish_orchestrator.handlers.handler_finish_task import (
+        HandlerAgentPerformanceReviewFinishTask,
+    )
+
+    return _build_orchestrator(
+        "finish", HandlerAgentPerformanceReviewFinishTask, settings_path, deadline
+    )

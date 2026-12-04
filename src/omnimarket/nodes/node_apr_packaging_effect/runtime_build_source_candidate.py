@@ -85,8 +85,8 @@ def main(source: Path, out: Path, version: str) -> None:
     )
     entries = project["entry-points"]
     for group, names in (("onex.nodes", EXPECTED_NODES), ("onex.cli", EXPECTED_CLI)):
-        if missing := names - set(entries[group]):
-            raise SystemExit(f"missing {group} entries: {missing}")
+        if missing_entries := names - set(entries[group]):
+            raise SystemExit(f"missing {group} entries: {missing_entries}")
     shutil.copyfile(root / "LICENSE", stage / "LICENSE")
     version = version
     q = json.dumps

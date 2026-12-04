@@ -19,7 +19,7 @@ from importlib.metadata import entry_points
 from importlib.resources import files
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Self
 from uuid import uuid4
 
 import click
@@ -69,7 +69,9 @@ class Route:
     handler: Any
 
 
-def _activate_installed(providers: dict[type, object], allowed_tools: set[str]):
+def _activate_installed(
+    providers: dict[type, object], allowed_tools: set[str]
+) -> tuple[HandlerMcpRegistryProjectionRows, dict[str, Any]]:
     """Activate installed, exposed contracts that the local profile can bind.
 
     A local activation exists only after the installed entry point's package
@@ -95,14 +97,16 @@ def _activate_installed(providers: dict[type, object], allowed_tools: set[str]):
             if entry.dist is None:
                 continue
             relative = module.replace(".", "/") + "/contract.yaml"
-            if entry.dist.files is None or relative not in {
-                str(f) for f in entry.dist.files
-            }:
+            contract_file = next(
+                (f for f in entry.dist.files or () if str(f) == relative), None
+            )
+            if contract_file is None:
                 continue
-            contract_path = entry.dist.locate_file(relative)
-            if not contract_path.is_file():
+            try:
+                contract_text = contract_file.read_text(encoding="utf-8")
+            except (FileNotFoundError, IsADirectoryError):
                 continue
-            contract = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
+            contract = yaml.safe_load(contract_text)
             if not isinstance(contract, dict):
                 continue
             mcp = contract.get("mcp") or {}
@@ -195,7 +199,9 @@ class LocalToolRegistry:
             )
 
     @classmethod
-    def from_installed(cls, providers: dict[type, object], allowed_tools: set[str]):
+    def from_installed(
+        cls, providers: dict[type, object], allowed_tools: set[str]
+    ) -> Self:
         reader, handlers = _activate_installed(providers, allowed_tools)
         return cls(reader, handlers, allowed_tools)
 
@@ -316,14 +322,14 @@ def create_server(
         try:
             result = await dispatcher.call(params.name, params.arguments or {})
             return types.CallToolResult(
-                isError=not result["ok"],
+                is_error=not result["ok"],
                 content=[
                     types.TextContent(type="text", text=json.dumps(result["payload"]))
                 ],
             )
         except (ValueError, TimeoutError, McpServerRefusalError) as exc:
             return types.CallToolResult(
-                isError=True,
+                is_error=True,
                 content=[
                     types.TextContent(
                         type="text",
@@ -353,7 +359,10 @@ def _profile(name: str) -> dict[str, Any]:
     )["profiles"]
     if name not in profiles:
         raise ValueError(f"unknown local profile: {name}")
-    return profiles[name]
+    profile: object = profiles[name]
+    if not isinstance(profile, dict):
+        raise ValueError(f"invalid local profile: {name}")
+    return profile
 
 
 @click.command(name="mcp-server")

@@ -5,7 +5,7 @@
 __all__ = ["HandlerLaneIntakeCreate", "HandlerLocalAccessMode"]
 
 
-def __getattr__(name: str):
+def __getattr__(name: str) -> type:
     """Load public handlers only when requested by a caller."""
     if name == "HandlerLaneIntakeCreate":
         from .handler_lane_intake_create import HandlerLaneIntakeCreate

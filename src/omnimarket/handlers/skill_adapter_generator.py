@@ -282,14 +282,14 @@ def _render_canonical_codex_skill(
     spec: CodexSkillSpec, contract: dict[str, Any]
 ) -> str:
     """Render a complete canonical skill when the destination does not exist."""
-    inputs = contract.get("inputs") if isinstance(contract.get("inputs"), dict) else {}
+    inputs = contract.get("inputs")
     return _render_instructions_md(
         node_name=spec.node_name,
         node_alias=spec.command_name,
         slug=spec.slug,
         display_name=spec.slug.replace("-", " ").title(),
         description=str(contract.get("description", f"OmniMarket {spec.command_name}")),
-        entry_flags=_derive_entry_flags(inputs),
+        entry_flags=_derive_entry_flags(inputs if isinstance(inputs, dict) else {}),
         command_topic=_get_command_topic(contract),
         completion_topic=_get_completion_topic(contract),
         timeout_ms=_get_timeout_ms(contract),
@@ -360,7 +360,8 @@ def generate_canonical_codex_skills(
 
 def _get_command_topic(contract: dict[str, Any]) -> str:
     try:
-        return contract["event_bus"]["subscribe_topics"][0]
+        topic = contract["event_bus"]["subscribe_topics"][0]
+        return topic if isinstance(topic, str) else "UNKNOWN_COMMAND_TOPIC"
     except (KeyError, IndexError, TypeError):
         return "UNKNOWN_COMMAND_TOPIC"
 
@@ -369,10 +370,11 @@ def _get_completion_topic(contract: dict[str, Any]) -> str:
     try:
         # Prefer the terminal_event topic if declared, otherwise last publish topic
         terminal = contract.get("terminal_event")
-        if terminal:
+        if isinstance(terminal, str) and terminal:
             return terminal
         topics = contract["event_bus"]["publish_topics"]
-        return topics[-1]
+        topic = topics[-1]
+        return topic if isinstance(topic, str) else "UNKNOWN_COMPLETION_TOPIC"
     except (KeyError, IndexError, TypeError):
         return "UNKNOWN_COMPLETION_TOPIC"
 
@@ -853,11 +855,9 @@ def generate_adapters_for_node(
     display_name = metadata.get("display_name") or slug.replace("-", " ").title()
     description = metadata.get("description", f"OmniMarket {display_name} node")
     pack = metadata.get("pack", "omnimarket")
-    contract_inputs = (
-        contract.get("inputs") if isinstance(contract.get("inputs"), dict) else {}
-    )
+    contract_inputs = contract.get("inputs")
     entry_flags: dict[str, str] = metadata.get("entry_flags") or _derive_entry_flags(
-        contract_inputs
+        contract_inputs if isinstance(contract_inputs, dict) else {}
     )
     tags: list[str] = metadata.get("tags") or []
     node_alias = str(contract.get("name", "")).strip() or node_name
