@@ -118,8 +118,8 @@ async def test_config_is_providers_and_details(theme: str) -> None:
             "Models it gives",
             GEMINI,
             "not tested",
-            "Where the key goes",
-            "not sent to other providers",
+            "Stored",
+            "Sent to",
         ):
             assert word in said, (word, said)
         assert shown["Details"].region.x >= shown["Providers"].region.right

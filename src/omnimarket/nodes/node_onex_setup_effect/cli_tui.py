@@ -86,6 +86,7 @@ from omnimarket.enums.enum_dashboard_start_fault import (
 from omnimarket.handlers.routing.provider_feature_flags import provider_turned_off
 from omnimarket.models.model_catalog_entry import Deployment, ModelCatalogEntry
 from omnimarket.models.model_local_server_details import ModelLocalServerDetails
+from omnimarket.nodes.node_onex_setup_effect import cli_config_page
 from omnimarket.nodes.node_onex_setup_effect.cli_config_page import (
     GivenModel,
     provider_state,
@@ -2110,6 +2111,9 @@ class ProvidersScreen(_TabbedScreen[None]):
         self._selection = selection or ModelTuiSelection()
         self._list_models: ListModels = list_models or _list_and_remember_models
         self._read_server: ReadServer = read_server or _default_read_server
+        # Where keys are kept and how each one shows (AC62), read when the page opens.
+        self._stored_here = True
+        self._shown_keys: dict[str, str] = {}
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="form"):
@@ -2138,6 +2142,15 @@ class ProvidersScreen(_TabbedScreen[None]):
         self._stack()
         self.call_after_refresh(self.fit_columns)
         self._fill()
+        self.run_worker(self._read_keys(), exclusive=True, group="keys")
+
+    async def _read_keys(self) -> None:
+        """Where the keys are kept, and each one's start and last four (AC62)."""
+        hosted = [p for p in self._set_up() if _hosted(p)]
+        self._stored_here, self._shown_keys = await cli_config_page.read_keys(
+            hosted, Path.home() / ".onex"
+        )
+        self._show_details()
 
     def on_resize(self) -> None:
         super().on_resize()
@@ -2346,6 +2359,8 @@ class ProvidersScreen(_TabbedScreen[None]):
                 say=_say,
                 style=_style,
                 compact=self.has_class("-stacked"),
+                stored_here=self._stored_here,
+                shown_key=self._shown_keys.get(provider),
             )
         )
 

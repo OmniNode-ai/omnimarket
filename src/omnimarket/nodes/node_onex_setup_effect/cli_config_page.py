@@ -8,6 +8,7 @@ import ipaddress
 import textwrap
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import urlparse
 
 from rich.text import Text
@@ -86,6 +87,48 @@ _FAULT_WIDTH = 40
 _LABEL = 12
 
 
+#: The ellipsis between a key's start and its last four characters.
+_GAP = "\u2026"
+
+
+def key_hint(value: str) -> str:
+    """A key as the Details panel may show it: its start up to the last dash
+    in its first ten characters, and its last four (``sk-or-v1-\u2026a1b2``);
+    never more. A key too short to hide shows only the ellipsis."""
+    if len(value) < 12:
+        return _GAP
+    cut = value[:10].rfind("-")
+    start = value[: cut + 1] if cut >= 0 else ""
+    return f"{start}{_GAP}{value[-4:]}"
+
+
+async def read_keys(
+    providers: Sequence[str], onex_home: Path
+) -> tuple[bool, dict[str, str]]:
+    """Whether this machine keeps the keys itself, and each provider's key as
+    :func:`key_hint` shows it. A key that cannot be read is left out; the
+    panel then says it is hidden."""
+    # Imported here: the store is needed only when Config opens (OMN-26615).
+    from omnimarket.enums.enum_secret_source import EnumSecretSource
+    from omnimarket.models.secret_store.model_secret_resolution_error import (
+        SecretStoreRefusedError,
+    )
+    from omnimarket.nodes.node_secret_store_effect.handlers.delegation_key_store import (
+        NodeSecretStore,
+    )
+
+    store = NodeSecretStore(onex_home=onex_home)
+    hints: dict[str, str] = {}
+    for provider in providers:
+        try:
+            value = await store.get_secret(f"llm.{provider}.api_key")
+        except (SecretStoreRefusedError, OSError):
+            continue
+        if value:
+            hints[provider] = key_hint(value)
+    return store.source is EnumSecretSource.LOCAL_STORE, hints
+
+
 def details(
     label: str,
     models: Sequence[GivenModel],
@@ -98,6 +141,8 @@ def details(
     say: Say,
     style: Style,
     compact: bool = False,
+    stored_here: bool = True,
+    shown_key: str | None = None,
 ) -> Text:
     """The Details panel of one provider; ``compact`` leaves out the spacing."""
     text = Text()
@@ -111,6 +156,10 @@ def details(
 
     def fact(name: str, value: str) -> None:
         line((say(name).ljust(_LABEL), "muted"), (value, "foreground"))
+
+    def more(value: str) -> None:
+        """A fact's second line, under its value."""
+        line((" " * _LABEL + value, "muted"))
 
     line((label, "foreground"))
     text.stylize("bold")
@@ -144,9 +193,18 @@ def details(
         line()
         fact("config_last_check", last_check or say("config_not_measured"))
         if hosted:
-            fact("config_key", say("config_hidden"))
+            if stored_here:
+                fact("config_stored", say("config_stored_here"))
+                more(say("config_stored_here_note"))
+            else:
+                fact("config_stored", say("config_stored_team"))
+            fact("config_sent_to", label)
+            more(say("config_sent_when"))
+            fact("config_key", shown_key or say("config_hidden"))
         elif address:
             fact("config_address", address)
+            host = urlparse(address).hostname or address
+            fact("config_sent_to", say("config_sent_server", host=host))
         line()
         line((say("config_models_given"), "muted"))
         line()
@@ -161,15 +219,5 @@ def details(
         line()
         text.append_text(keys_line(say("config_keys"), say=say, style=style))
         text.append("\n")
-    target = label if hosted else address
-    if target:
-        line()
-        line()
-        line((say("config_key_goes" if hosted else "config_requests_go"), "muted"))
-        line()
-        line(("onex  \u2500\u2500\u25b6  " + target, "foreground"))
-        if hosted:
-            line()
-            line((say("config_not_sent"), "muted"))
     text.rstrip()
     return text
