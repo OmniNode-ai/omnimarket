@@ -43,6 +43,9 @@ event_bus:
 terminal_event: onex.evt.omnimarket.ci-checkout-completed.v1
 runtime_dispatch:
   external_trigger: true
+  on_demand:
+    command: onex ci checkout --host <host> --lane <lane> --bus-lane <lane>
+    owner: OmniNode Platform Team
   command_topic: onex.cmd.omnimarket.ci-checkout-requested.v1
   terminal_events:
     success: onex.evt.omnimarket.ci-checkout-completed.v1
