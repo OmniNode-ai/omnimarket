@@ -778,10 +778,12 @@ def refuse_last_usable(provider: str) -> None:
     )
 
 
-def remove_key(provider: str, echo: Echo = _quiet) -> None:
+def remove_key(provider: str, echo: Echo = _quiet, *, allow_last: bool = False) -> None:
     """Delete ``provider``'s stored key, unless it is the last usable model.
 
     Keys only; a Local Model is removed in the terminal, and the guard excludes it.
+    ``allow_last`` skips that refusal; only the terminal app passes it, after
+    the person confirmed the removal in its own window (OMN-26620 amendment 15).
     """
     handler = model_handler()
     if not catalog.is_keyed(provider, KEYED_PROVIDERS):
@@ -791,7 +793,8 @@ def remove_key(provider: str, echo: Echo = _quiet) -> None:
     if not handler.is_set_up(provider):
         raise ModelKeyRefusedError(f"no {MODEL_LABELS[provider]} key is stored.")
     with _removal_lock(LocalByokCredentialStore().db_path):
-        refuse_last_usable(provider)
+        if not allow_last:
+            refuse_last_usable(provider)
         _delete_key(f"llm.{provider}.api_key", echo)
         handler.handle(ModelModelSetupRequest(operation="forget", provider=provider))
 

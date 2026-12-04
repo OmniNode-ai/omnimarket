@@ -170,7 +170,8 @@ async def test_narrow_models_panel_has_no_spare_row() -> None:
         await start(pilot)
         await command(pilot, "model")
         models, details = panels(the_app)["Models"], panels(the_app)["Details"]
-        assert models.region.height == 7, _rows(the_app, models)
+        # Four models and the border: the add row went with amendment 14.
+        assert models.region.height == 6, _rows(the_app, models)
         assert details.region.y == models.region.bottom, details.region
 
 

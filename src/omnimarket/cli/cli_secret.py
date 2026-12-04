@@ -1077,8 +1077,18 @@ def _listed_default_model(provider: str) -> str:
     help="Local only: the server to remove from (with --model, only that "
     "server's copy); needed when two servers run the model.",
 )
+@click.option(
+    "--allow-last",
+    is_flag=True,
+    hidden=True,
+    help="The terminal app's remove, after its own confirmation: skips the "
+    "last-usable refusal (OMN-26620 amendment 15).",
+)
 def remove_model(
-    provider: str, model_options: tuple[str, ...], url: str | None
+    provider: str,
+    model_options: tuple[str, ...],
+    url: str | None,
+    allow_last: bool,
 ) -> None:
     """Delete PROVIDER's stored key, or with --model just those models from its list."""
     name = provider.lower()
@@ -1109,7 +1119,7 @@ def remove_model(
     # OMN-20816: the shared remove, which refuses the last usable provider here
     # as it does on the local dashboard.
     try:
-        model_keys.remove_key(name, click.echo)
+        model_keys.remove_key(name, click.echo, allow_last=allow_last)
     except model_keys.ModelKeyRefusedError as refusal:
         raise _refused(refusal) from None
 

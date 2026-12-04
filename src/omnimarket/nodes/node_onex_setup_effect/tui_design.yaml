@@ -571,8 +571,6 @@ words:
   model_models: "Models"
   model_models_note: "{state} · {count}"
   model_first: "first"
-  model_add: "+ Add a model"
-  model_keys_in_config: "keys live in Config ▸"
   model_dot: "●"
   model_price_local: "$0 local"
   model_price_local_long: "$0, runs on this computer"
@@ -822,6 +820,11 @@ words:
   remove_question: "Remove {provider}? onex stops using its {models} and deletes its key or server from this machine. You can add it again any time."
   provider_removed: "{provider} removed"
   remove_provider_failed: "{provider} was not removed: {reason}"
+  # The last provider tasks can use (OMN-26620 amendment 15): asked, in amber.
+  remove_last_question: "{provider} is the only provider tasks can use. If you remove it, onex can't run tasks until you add another."
+  remove_last_retry: "{provider} is the only provider tasks can use. Press x again to remove it anyway."
+  button_keep_it: Keep it
+  button_remove_anyway: Remove anyway
   # The card under the key box: the provider being added, from models.dev
   # (operator 2026-11-26: "improve more").
   card_count: "{count} models"

@@ -424,7 +424,9 @@ async def test_test_and_remove_act_on_your_provider_and_remove_asks() -> None:
         await _settle(pilot)
         app.screen.query_one("#rm-yes", Button).press()
         await _settle(pilot, 12)
-    assert ("models", "remove", "openrouter") in runner.calls
+    # OpenRouter gives the only ready model here, so the app asked the
+    # last-provider question and removes with --allow-last (amendment 15).
+    assert ("models", "remove", "openrouter", "--allow-last") in runner.calls
 
 
 async def test_a_refused_provider_remove_says_why_and_keeps_the_screen() -> None:
@@ -451,19 +453,13 @@ async def test_a_refused_provider_remove_says_why_and_keeps_the_screen() -> None
         assert reason in note, note
         assert "Error:" not in note
         assert app.screen is screen
-    assert ("models", "remove", "openrouter") in runner.calls
+    # Asked as the last provider, removed with --allow-last, and still refused
+    # (amendment 15): the reason is said and the screen stays.
+    assert ("models", "remove", "openrouter", "--allow-last") in runner.calls
 
 
-async def test_plus_on_the_model_tab_opens_the_providers() -> None:
-    """T9: providers are chosen on Config; + takes the Model tab there."""
-    app, _ = _make(_runner())
-    async with app.run_test(size=(160, 40)) as pilot:
-        await _type(pilot, "/model")
-        await pilot.press("enter")
-        await _settle(pilot)
-        await pilot.press("plus")
-        await _settle(pilot)
-        assert isinstance(app.screen, ProvidersScreen)
+# T9 (+ on the Model tab opens Config) went with amendment 14; see
+# test_no_add_model_row_omn26620.
 
 
 async def test_the_models_screen_is_one_providers_models_only() -> None:

@@ -1779,22 +1779,35 @@ class RemoveProviderScreen(ModalScreen[bool]):
     #rm-buttons { height: 1; margin-top: 1; align-horizontal: right; }
     #rm-buttons Button { height: 1; min-width: 10; border: none; margin: 0 0 0 2; }
     #rm-yes { color: $error; }
+    RemoveProviderScreen.-last #rm-box { border: round $warning; border-title-color: $warning; }
+    RemoveProviderScreen.-last #rm-question { color: $warning; }
     """
     BINDINGS = [Binding("escape", "keep", show=False)]
 
-    def __init__(self, question: str) -> None:
+    def __init__(self, question: str, *, last: bool = False) -> None:
         super().__init__()
         self._question = question
+        #: The last provider tasks can use: said in amber, Keep it / Remove
+        #: anyway (OMN-26620 amendment 15).
+        self._last = last
 
     def compose(self) -> ComposeResult:
         with Vertical(id="rm-box"):
             yield Static(self._question, id="rm-question")
             with Horizontal(id="rm-buttons"):
-                yield Button(_say("button_cancel"), id="rm-cancel")
-                yield Button(_say("button_remove"), id="rm-yes")
+                yield Button(
+                    _say("button_keep_it" if self._last else "button_cancel"),
+                    id="rm-cancel",
+                )
+                yield Button(
+                    _say("button_remove_anyway" if self._last else "button_remove"),
+                    id="rm-yes",
+                )
 
     def on_mount(self) -> None:
         self.query_one("#rm-box").border_title = _say("remove_title")
+        if self._last:
+            self.add_class("-last")
         self.query_one("#rm-cancel", Button).focus()
 
     def action_keep(self) -> None:
@@ -1943,6 +1956,7 @@ class KeyScreen(ModalScreen[str | None]):
             return
         self._passed = value if ok else None
         if ok and self._save_when_passed:
+            self._save_when_passed = False  # one close, however many checks end
             self.dismiss(value)
             return
         self._save_when_passed = False
@@ -1993,6 +2007,11 @@ class KeyScreen(ModalScreen[str | None]):
             self._save()
         else:
             self.dismiss(None)
+
+
+#: The CLI's own words when it refuses to remove the last usable provider
+#: (handler_model_keys.refuse_last_usable).
+_LAST_REFUSAL = "is the last model delegation can use"
 
 
 def _when_words(when: datetime | None) -> str | None:
@@ -2503,23 +2522,36 @@ class ProvidersScreen(_TabbedScreen[None]):
         servers = [e.server_url for e in entries if e.server_url]
         url = servers[0] if len(set(servers)) == 1 else None
 
+        last = self._last_ready(provider)
+
         def answered(remove: bool | None) -> None:
             if remove:
-                self._run(lambda app: app.remove_provider(provider, url))
+                self._run(
+                    lambda app: app.remove_provider(provider, url, allow_last=last)
+                )
             else:
                 self.query_one("#providers").focus()
 
         count = len(entries)
-        self.app.push_screen(
-            RemoveProviderScreen(
-                _say(
-                    "remove_question",
-                    provider=_label(provider),
-                    models=f"{count} model{'' if count == 1 else 's'}",
-                )
-            ),
-            answered,
+        question = (
+            _say("remove_last_question", provider=_label(provider))
+            if last
+            else _say(
+                "remove_question",
+                provider=_label(provider),
+                models=f"{count} model{'' if count == 1 else 's'}",
+            )
         )
+        self.app.push_screen(RemoveProviderScreen(question, last=last), answered)
+
+    def _last_ready(self, provider: str) -> bool:
+        """True when ``provider`` gives the only ready models, or the CLI said
+        it is the last one tasks can use (OMN-26620 amendment 15)."""
+        app = self.app
+        if isinstance(app, OnexTui) and app.last_refused == provider:
+            return True
+        ready = {e.provider for e in self._selection.entries if e.status == "ready"}
+        return ready == {provider}
 
     def _first_read_shown(self) -> None:
         self._fill()
@@ -4018,10 +4050,6 @@ class ModelPickScreen(_TabbedScreen[None]):
     ModelPickScreen #models DataTable { height: auto; max-height: 16; background: transparent; scrollbar-size-horizontal: 0; scrollbar-size-vertical: 1; }
     ModelPickScreen.-stacked #models DataTable { max-height: 7; }
     #pnow { height: auto; padding: 0 1; color: $muted; }
-    #add-row { height: 1; margin-top: 1; padding: 0 1; }
-    ModelPickScreen.-stacked #add-row { margin-top: 0; }
-    #add-model { width: 1fr; color: $muted; }
-    #keys-in-config { width: auto; color: $muted; }
     #pnote { color: $muted; height: auto; padding: 0 1; }
     #model-scroll { height: 1fr; scrollbar-size-vertical: 1; }
     #model-text { height: auto; padding: 1 2 0 2; }
@@ -4034,7 +4062,6 @@ class ModelPickScreen(_TabbedScreen[None]):
         Binding("k", "change_key", show=False),
         Binding("x,r,delete", "remove", show=False),
         Binding("d", "details", "Details", show=False),
-        Binding("a,plus", "add_models", show=False),
     ]
 
     def __init__(
@@ -4065,9 +4092,6 @@ class ModelPickScreen(_TabbedScreen[None]):
                     layout="page",
                 )
                 yield Static(self._now(), id="pnow")
-                with Horizontal(id="add-row"):
-                    yield Static(_say("model_add"), id="add-model")
-                    yield Static(_say("model_keys_in_config"), id="keys-in-config")
                 note = Static("", id="pnote")
                 note.display = False
                 yield note
@@ -4223,10 +4247,6 @@ class ModelPickScreen(_TabbedScreen[None]):
             )
         )
 
-    def on_click(self, event: events.Click) -> None:
-        if event.widget is not None and event.widget.id == "add-model":
-            self.action_add_models()
-
     def action_test(self) -> None:
         """One real task to the provider of the model under the cursor."""
         entry = self.query_one("#models", ModelTable).current()
@@ -4302,10 +4322,6 @@ class ModelPickScreen(_TabbedScreen[None]):
         self._note(line)
 
     _kept_outcome: Text | str | None = None
-
-    def action_add_models(self) -> None:
-        """+ adds models: providers are chosen on Config, models here after."""
-        self._leave("config")
 
     def action_remove(self) -> None:
         """R asks; R again on the same row removes that model (from that server)."""
@@ -6627,6 +6643,9 @@ class OnexTui(App[int]):
         #: Whether the last /config save set up every choice.
         self.setup_ok = False
         self.setup_passed = False
+        #: The provider the CLI refused to remove as the last one tasks can
+        #: use; x on it again asks the last-provider question (amendment 15).
+        self.last_refused: str | None = None
         #: The setup as last read, so a tab opens at once and refreshes after.
         self._selection: ModelTuiSelection | None = None
         #: The setup read started with the app, so the first tab need not wait
@@ -8044,14 +8063,31 @@ class OnexTui(App[int]):
         self._toast(outcome, ok=ok)
         return outcome
 
-    async def remove_provider(self, provider: str, url: str | None) -> Text:
-        """`onex models remove`, the CLI's own remove: it refuses the last
-        working provider, and that refusal is said in plain words (Y7, Y8)."""
+    async def remove_provider(
+        self, provider: str, url: str | None, *, allow_last: bool = False
+    ) -> Text:
+        """`onex models remove`, the CLI's own remove. It refuses the last
+        working provider unless the person confirmed that in the app's own
+        window (``allow_last``); a refusal the app did not foresee is said in
+        amber, and x again asks the last-provider question (amendment 15)."""
         glyphs = tui_design().glyphs
         label = _label(provider)
-        argv = ("models", "remove", provider, *(("--url", url) if url else ()))
+        argv = (
+            "models",
+            "remove",
+            provider,
+            *(("--url", url) if url else ()),
+            *(("--allow-last",) if allow_last else ()),
+        )
         code, out, err = await self._runner.capture(argv)
+        if code and not allow_last and _LAST_REFUSAL in (err or out or ""):
+            self.last_refused = provider
+            outcome = Text(
+                _say("remove_last_retry", provider=label), style=_style("warning")
+            )
+            return outcome  # said on the page in amber; no red pop-up
         if code == 0:
+            self.last_refused = None
             outcome = Text(
                 f"{glyphs.done} " + _say("provider_removed", provider=label),
                 style=_style("success"),
