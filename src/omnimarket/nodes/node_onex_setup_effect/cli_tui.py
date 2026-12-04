@@ -2627,7 +2627,9 @@ class ProvidersScreen(_TabbedScreen[None]):
         if not provider or not self._is_yours(provider):
             return
         entries = self._entries_of(provider)
-        servers = [e.server_url for e in entries if e.server_url]
+        servers = [
+            e.server_url for e in entries if e.server_url and not e.connection_id
+        ]
         url = servers[0] if len(set(servers)) == 1 else None
 
         last = _removes_last_runnable(self._selection.entries, entries)
@@ -2635,13 +2637,22 @@ class ProvidersScreen(_TabbedScreen[None]):
         guarded = last or self._last_ready(provider)
         turn_off = last and cast("OnexTui", self.app).delegation_on
 
+        async def remove_confirmed(app: OnexTui) -> Text | str | None:
+            if app.delegation_on and not turn_off:
+                current = await app.load_selection()
+                if not current.complete:
+                    return _say("delegation_models_unread")
+                if _removes_last_runnable(current.entries, entries):
+                    self._selection = current
+                    self.action_remove()
+                    return None
+            return await app.remove_provider(
+                provider, url, allow_last=guarded, entries=entries
+            )
+
         def answered(remove: bool | None) -> None:
             if remove:
-                self._run(
-                    lambda app: app.remove_provider(
-                        provider, url, allow_last=guarded, turn_off_if_empty=turn_off
-                    )
-                )
+                self._run(remove_confirmed)
             else:
                 self.query_one("#providers").focus()
 
@@ -3613,6 +3624,7 @@ class ModelTuiSelection(BaseModel):
     connections: tuple[tuple[str, str, str], ...] = ()
     #: Providers whose every model comes from a named connection.
     only_connected: tuple[str, ...] = ()
+    complete: bool = True
 
 
 def server_models(rows: list[dict[str, object]]) -> dict[str, list[tuple[str, str]]]:
@@ -3659,8 +3671,29 @@ def selected_models(
     seen = {entry_key(e) for e in entries}
     listed = {e.provider for e in entries}
     named: list[tuple[str, str, str]] = []
-    # A connection's proofs, by (the endpoint it was sent to, model).
-    proofs = {(str(t.get("endpoint")), str(t.get("model"))): t for t in tests}
+    # A result belongs to its own backend. A row without one is matched by the
+    # endpoint it was sent to; the oldest rows, with neither, by a provider and
+    # model that only one connection has.
+    by_backend = {
+        (t.get("backend_id"), t.get("model")): t for t in tests if t.get("backend_id")
+    }
+    by_endpoint = {
+        (str(t.get("endpoint")), str(t.get("model"))): t
+        for t in tests
+        if not t.get("backend_id") and t.get("endpoint")
+    }
+    owners = Counter(
+        (str(connection.get("provider")), model)
+        for connection in connections
+        if isinstance(models := connection.get("models"), list)
+        for model in models
+        if isinstance(model, str)
+    )
+    legacy = {
+        (t.get("provider"), t.get("model")): t
+        for t in tests
+        if not t.get("backend_id") and not t.get("endpoint")
+    }
     for connection in connections:
         provider = str(connection.get("provider") or "")
         models = connection.get("models")
@@ -3668,18 +3701,31 @@ def selected_models(
         if connection.get("connection_id"):
             named.append((provider, str(connection["connection_id"]), url))
         for model in models if isinstance(models, list) else ():
-            proof = proofs.get((f"{url}/v1/chat/completions", str(model)), {})
+            owner = str(connection.get("connection_id") or "")
+            proof: Mapping[str, object] = {}
+            if owner and url:
+                backend = _lazy(_ROWS).connection_backend_id(connection, str(model))
+                proof = by_backend.get((backend, model)) or by_endpoint.get(
+                    (f"{url}/v1/chat/completions", str(model)), {}
+                )
+            if not proof and owners[provider, model] == 1:
+                proof = legacy.get((provider, model), {})
             status = {"passed": "ready", "failed": "failed"}.get(
                 str(proof.get("status")), "untested"
             )
-            entry = _lazy(_CATALOG).catalog_entry(
-                provider,
-                str(model),
-                deployment=_deployment(provider),
-                index=index,
-                provider_label=_label(provider),
-                status=status,
-                status_reason=str(proof.get("reason") or "") or None,
+            entry = (
+                _lazy(_CATALOG)
+                .catalog_entry(
+                    provider,
+                    str(model),
+                    deployment=_deployment(provider),
+                    index=index,
+                    provider_label=_label(provider),
+                    status=status,
+                    status_reason=str(proof.get("reason") or "") or None,
+                    server_url=url or None,
+                )
+                .model_copy(update={"connection_id": owner or None})
             )
             key = entry_key(entry)
             if key not in seen:
@@ -3775,9 +3821,19 @@ class _AgentList(VerticalScroll, can_focus=False):
     ]
 
 
-class _BoxSwitch(ToggleSwitch):
-    """Claude Code's switch as page 04 draws it: an outline, no tint behind."""
+class _ClaudeSwitch(ToggleSwitch):
+    """Space toggles Claude Code. Enter opens the task advertised in the hint."""
 
+    BINDINGS = [
+        Binding("enter", "screen.open_highlighted_task", show=False),
+        Binding("right", "screen.focus_models", show=False),
+    ]
+
+
+class _BoxSwitch(_ClaudeSwitch):
+    """Claude Code's outlined switch on the single-agent page."""
+
+    BINDINGS = [Binding("down", "screen.focus_recent", show=False)]
     DEFAULT_CSS = "_BoxSwitch { width: 14; height: 3; }"
 
     def draw(self, on: bool | None, word: str, paint: Mapping[str, str]) -> None:
@@ -3785,6 +3841,10 @@ class _BoxSwitch(ToggleSwitch):
         self.on = on
         self.drawn = switch_box(on, word, _say, _style)
         self.update(self.drawn)
+
+
+class _ModelsLink(Static, can_focus=True):
+    BINDINGS = [Binding("enter", "screen.open_models", show=False)]
 
 
 class _RecentTasks(OptionList):
@@ -3828,11 +3888,10 @@ class DelegationScreen(_TabbedScreen[None]):
     CSS = """
     DelegationScreen.-shelled #deleg {
         layout: grid; grid-size: 2 2; grid-columns: 3fr 2fr;
-        grid-rows: auto 1fr; grid-gutter: 1 1; padding: 1 0 1 1;
+        grid-rows: auto 1fr; padding: 1 0 1 1;
         overflow-y: auto; scrollbar-size-vertical: 1;
     }
-    DelegationScreen #claude-panel, DelegationScreen #today-panel,
-    DelegationScreen #recent-panel { padding: 1 2; }
+    #deleg-models:focus { text-style: underline bold; }
     DelegationScreen #recent-panel { column-span: 2; min-height: 5; }
     #dsingle, #deleg-route { height: auto; }
     #dsays { width: 1fr; height: auto; margin-left: 2; }
@@ -3954,7 +4013,7 @@ class DelegationScreen(_TabbedScreen[None]):
                 yield note
                 with Horizontal(id="deleg-route"):
                     yield Static("", id="deleg-first")
-                    yield Static(
+                    yield _ModelsLink(
                         Text(_say("delegation_models_link")), id="deleg-models"
                     )
             with Panel(_say("deleg_today"), id="today-panel"):
@@ -3966,14 +4025,32 @@ class DelegationScreen(_TabbedScreen[None]):
                 yield _RecentTasks(id="recent", classes=SELECT)
 
     @on(events.Click, "#deleg-models")
-    def _open_models(self) -> None:
+    def action_open_models(self) -> None:
         self._leave("model")
+
+    def action_focus_models(self) -> None:
+        self.query_one("#deleg-models").focus()
+
+    def action_focus_recent(self) -> None:
+        rows = self.query_one("#recent", _RecentTasks)
+        if rows.option_count:
+            rows.focus()
+        else:
+            self.action_focus_models()
+
+    def action_open_highlighted_task(self) -> None:
+        rows = self.query_one("#recent", _RecentTasks)
+        if rows.option_count:
+            self._open_recent_at(rows.highlighted or 0)
+        else:
+            self.query_one("#dturn", ToggleSwitch).action_press()
 
     def _agent_rows(self) -> ComposeResult:
         for agent in self._listed():
             with Horizontal(classes="agent-row", id=f"row-{agent.key}"):
                 yield Static(self._name_text(agent), classes="agent-name")
-                yield ToggleSwitch(
+                switch = _ClaudeSwitch if agent.live else ToggleSwitch
+                yield switch(
                     id="dturn" if agent.live else f"agent-{agent.key}",
                     name=agent.key,
                 )
@@ -4005,6 +4082,13 @@ class DelegationScreen(_TabbedScreen[None]):
         yield ready
 
     def on_mount(self) -> None:
+        spacing = tui_design().spacing
+        grid = self.query_one("#deleg")
+        # Textual names the gutter after the divider between the tracks.
+        grid.styles.grid_gutter_vertical = spacing.column_gap
+        grid.styles.grid_gutter_horizontal = spacing.row_gap
+        for panel in grid.query(Panel):
+            panel.styles.padding = (spacing.panel_vertical, spacing.panel_horizontal)
         self.query_one("#dhead").display = not self._single()
         self._stack()
         self._show_turn()
@@ -4087,23 +4171,66 @@ class DelegationScreen(_TabbedScreen[None]):
         rows.clear_options()
         self.query_one("#recent-empty").display = not usage.recent
         rows.display = bool(usage.recent)
-        for task in usage.recent:
+        names = [task.model.rsplit("/", 1)[-1] for task in usage.recent]
+        outcomes = [
+            _say(
+                "delegation_returned_task"
+                if task.returned_to_claude
+                else "delegation_done"
+                if task.ok
+                else "delegation_failed_task"
+            )
+            for task in usage.recent
+        ]
+        costs = [
+            f"${task.cost_usd:.2f}" if task.cost_usd is not None else ""
+            for task in usage.recent
+        ]
+        status_width = max((cell_len(value) for value in outcomes), default=0)
+        cost_width = max((cell_len(value) for value in costs), default=0)
+        available = rows.scrollable_content_region.width or self.app.size.width - 8
+        model_width = min(
+            max(map(cell_len, names), default=0),
+            max(14, available - 5 - status_width - cost_width - 4 - 12),
+        )
+        for task, name, outcome, cost in zip(
+            usage.recent, names, outcomes, costs, strict=True
+        ):
+            own_line = cell_len(name) > model_width
+            clock = Text(
+                f"{task.at.astimezone():%H:%M}" if task.at else "",
+                style=_style("muted"),
+            )
+            status = Text(outcome, _style("success" if task.ok else "warning"))
+            if own_line:
+                last_line = Table.grid(expand=True)
+                last_line.add_column(ratio=1)
+                last_line.add_column(justify="right")
+                last_line.add_row(status, Text(cost))
+                rows.add_option(
+                    Option(
+                        Group(
+                            Text.assemble(clock, " ", task.title),
+                            Text(name, style=_style("muted")),
+                            last_line,
+                        )
+                    )
+                )
+                continue
             row = Table.grid(expand=True, padding=(0, 1))
             row.add_column(width=5, style=_style("muted"))
             row.add_column(ratio=1, overflow="fold")
-            row.add_column(width=14, overflow="fold", style=_style("muted"))
-            row.add_column(width=6)
-            row.add_column(width=4, justify="right")
+            row.add_column(
+                width=max(1, model_width), overflow="fold", style=_style("muted")
+            )
+            row.add_column(width=status_width)
+            row.add_column(width=max(1, cost_width), justify="right")
             row.add_row(
-                Text(f"{task.at.astimezone():%H:%M}" if task.at else ""),
+                clock,
                 Text(task.title),
-                Text(task.model.rsplit("/", 1)[-1]),
-                Text(
-                    _say("delegation_done" if task.ok else "delegation_failed_task"),
-                    _style("success" if task.ok else "warning"),
-                ),
-                # Recent usage records savings only. An unmeasured cost stays blank.
-                "",
+                Text(name),
+                status,
+                Text(cost),
             )
             rows.add_option(Option(row))
         if usage.recent:
@@ -4120,9 +4247,11 @@ class DelegationScreen(_TabbedScreen[None]):
         if not models_that_can_run(self._selection.entries):
             first.update("")
         elif order:
-            first.update(
-                Text(_say("delegation_first", model=order[0].rsplit("/", 1)[-1]))
-            )
+            name = order[0].rsplit("/", 1)[-1]
+            ids = set(order) | {e.model_id for e in self._selection.entries}
+            if sum(other.rsplit("/", 1)[-1] == name for other in ids) > 1:
+                name = order[0]
+            first.update(Text(_say("delegation_first", model=name)))
         else:
             first.update(Text(_say("delegation_order_unknown"), _style("muted")))
 
@@ -4134,14 +4263,18 @@ class DelegationScreen(_TabbedScreen[None]):
     @on(OptionList.OptionSelected, "#recent")
     def _open_task(self, event: OptionList.OptionSelected) -> None:
         event.stop()
+        self._open_recent_at(event.option_index)
+
+    def _open_recent_at(self, index: int) -> None:
         app = self.app
-        if isinstance(app, OnexTui) and event.option_index < len(app.usage.recent):
-            task = app.usage.recent[event.option_index]
+        if isinstance(app, OnexTui) and index < len(app.usage.recent):
+            task = app.usage.recent[index]
             app.resume_open = (task.at, task.title)
             self._leave("resume")
 
     def on_descendant_focus(self, _event: events.DescendantFocus) -> None:
         self._mark_current()
+        self.show_hint()
 
     def _mark_current(self) -> None:
         """Mark the row whose switch has the keyboard, and no other."""
@@ -4501,6 +4634,8 @@ class DelegationScreen(_TabbedScreen[None]):
     def hint_key(self) -> str:
         state = "on" if self._enabled else "off"
         app = self.app
+        if self.focused is not None and self.focused.id == "deleg-models":
+            return "hint_delegation_models"
         tasks = isinstance(app, OnexTui) and bool(app.usage.recent)
         return f"hint_delegation_{'tasks_' if tasks else ''}{state}"
 
@@ -4544,9 +4679,18 @@ class DelegationScreen(_TabbedScreen[None]):
                 words.save_unread if self._saved == "unknown" else words.save_just_read
             )
             return Text(said, style=_style("warning"))
-        if on and not models_that_can_run(self._selection.entries):
-            self._sync_switches()
-            return Text(words.no_models, style=_style("warning"))
+        if on:
+            self._selection = await app.load_selection()
+            if not self._selection.complete or not models_that_can_run(
+                self._selection.entries
+            ):
+                self._sync_switches()
+                reason = (
+                    words.no_models
+                    if self._selection.complete
+                    else _say("delegation_models_unread")
+                )
+                return Text(reason, style=_style("warning"))
         if on and self._claude_state == "not_installed":  # the user installs it
             line = str(self.query_one("#claude", Static).render())
             return Text(line, style=_style("warning"))
@@ -4993,9 +5137,21 @@ class ModelPickScreen(_TabbedScreen[None]):
         if last:
             question += " " + _say("model_remove_last")
 
+        async def remove(app: OnexTui) -> Text | str | None:
+            if app.delegation_on:
+                # Read again: another session may have changed what can run.
+                selection = await app.load_selection()
+                if not selection.complete:
+                    return _say("delegation_models_unread")
+                if _removes_last_runnable(selection.entries, (entry,)):
+                    self._selection = selection
+                    self._confirm_last_model(entry)
+                    return None
+            return await app.remove_model(entry, whole=whole, last=last)
+
         def answered(yes: bool | None) -> None:
             if yes:
-                self._run(lambda app: app.remove_model(entry, whole=whole, last=last))
+                self._run(remove)
             else:
                 table.focus_rows()
 
@@ -5008,8 +5164,10 @@ class ModelPickScreen(_TabbedScreen[None]):
         ]
         # Removing the final model of a key requires removing the provider.
         # A single local model likewise removes only its own server.
-        remove_provider = len(provider_entries) == 1
-        if remove_provider:
+        remove_provider = len(provider_entries) == 1 and not entry.connection_id
+        if entry.connection_id:
+            question = _say("remove_last_model_and_stop", model=entry.model_id)
+        elif remove_provider:
             question = _say("remove_last_and_stop", provider=_label(provider))
         else:
             question = _say(
@@ -5025,13 +5183,10 @@ class ModelPickScreen(_TabbedScreen[None]):
                             provider,
                             entry.server_url,
                             allow_last=True,
-                            turn_off_if_empty=True,
                         )
                     )
                 else:
-                    self._run(
-                        lambda app: app.remove_model(entry, turn_off_if_empty=True)
-                    )
+                    self._run(lambda app: app.remove_model(entry))
 
         self.app.push_screen(
             RemoveProviderScreen(
@@ -8970,12 +9125,13 @@ class OnexTui(App[int]):
     def delegation_on(self) -> bool:
         return self._status.delegation == "hook"
 
-    async def _finish_removal(
-        self, outcome: Text, *, removed: bool, turn_off_if_empty: bool
-    ) -> Text:
-        if removed and turn_off_if_empty and self.delegation_on:
-            # Another model may have been added while the question was open.
+    async def _finish_removal(self, outcome: Text, *, removed: bool, ok: bool) -> Text:
+        if removed and self.delegation_on:
+            # Check the actual remainder even if another session changed the selection.
             remaining = await self.load_selection()
+            if not remaining.complete:
+                await self._refresh_status()
+                return Text.assemble(outcome, "\n", _say("delegation_models_unread"))
             if not models_that_can_run(remaining.entries):
                 switched = await self.apply_delegation(
                     ModelTuiDelegationChoice(
@@ -8984,7 +9140,7 @@ class OnexTui(App[int]):
                 )
                 return Text.assemble(outcome, "\n", switched) if switched else outcome
         await self._refresh_status()
-        self._toast(outcome, ok=removed)
+        self._toast(outcome, ok=ok)
         return outcome
 
     async def test_models_of(self, provider: str) -> Text:
@@ -9016,7 +9172,7 @@ class OnexTui(App[int]):
         url: str | None,
         *,
         allow_last: bool = False,
-        turn_off_if_empty: bool = False,
+        entries: Sequence[ModelCatalogEntry] = (),
     ) -> Text:
         """`onex models remove`, the CLI's own remove. It refuses the last
         working provider unless the person confirmed that in the app's own
@@ -9031,7 +9187,23 @@ class OnexTui(App[int]):
             *(("--url", url) if url else ()),
             *(("--allow-last",) if allow_last else ()),
         )
-        code, out, err = await self._runner.capture(argv)
+        # The Providers row can group entries from both backing stores.
+        # Only remove the named connections included in the confirmed group.
+        commands = (
+            [argv] if not entries or any(not e.connection_id for e in entries) else []
+        )
+        owners = dict.fromkeys(e.connection_id for e in entries if e.connection_id)
+        commands.extend(
+            ("models", "remove-connection", owner, "--yes", "--json")
+            for owner in owners
+        )
+        any_removed = False
+        code, out, err = 0, "", ""
+        for command in commands:
+            code, out, err = await self._runner.capture(command)
+            if code:
+                break
+            any_removed = True
         if code and not allow_last and _LAST_REFUSAL in (err or out or ""):
             self.last_refused = provider
             outcome = Text(
@@ -9055,20 +9227,40 @@ class OnexTui(App[int]):
                 ),
                 style=_style("error"),
             )
-        return await self._finish_removal(
-            outcome, removed=code == 0, turn_off_if_empty=turn_off_if_empty
-        )
+        return await self._finish_removal(outcome, removed=any_removed, ok=code == 0)
 
     async def load_selection(self) -> ModelTuiSelection:
         """The selected models, read through the CLI's own JSON (no second engine)."""
-        (_, listed, _), (_, connected, _) = await asyncio.gather(
+        (list_code, listed, _), (connection_code, connected, _) = await asyncio.gather(
             self._runner.capture(("models", "list", "--json")),
             self._runner.capture(("models", "connections", "--json")),
         )
         documents = _json_rows(connected)
         connections = documents[-1].get("connections") if documents else None
-        proofs = documents[-1].get("tests") if documents else None
+        raw_proofs = documents[-1].get("tests", []) if documents else []
+        proofs = (
+            [proof for proof in raw_proofs if isinstance(proof, dict)]
+            if isinstance(raw_proofs, list)
+            else []
+        )
         rows = _json_rows(listed)
+        # A partial read can still populate a page, but cannot authorize a switch.
+        complete = (
+            list_code == connection_code == 0
+            and len(rows) == len([line for line in listed.splitlines() if line.strip()])
+            and all("provider" in row and "set_up" in row for row in rows)
+            and isinstance(raw_proofs, list)
+            and len(raw_proofs) == len(proofs)
+            and len(documents) == 1
+            and isinstance(connections, list)
+            and all(
+                isinstance(c, dict)
+                and isinstance(c.get("models"), list)
+                and c.get("provider")
+                for c in connections
+            )
+            and documents[-1].get("status", "ready") == "ready"
+        )
         by_server = server_models(rows)
         index, *answers = await asyncio.gather(
             asyncio.to_thread(_safe_index, self._load_index),
@@ -9090,10 +9282,8 @@ class OnexTui(App[int]):
             else [],
             index,
             servers,
-            [t for t in proofs if isinstance(t, dict)]
-            if isinstance(proofs, list)
-            else [],
-        )
+            tests=proofs,
+        ).model_copy(update={"complete": complete})
         self._read_at = time.monotonic()
         return self._selection
 
@@ -9300,7 +9490,6 @@ class OnexTui(App[int]):
         self,
         entry: ModelCatalogEntry,
         *,
-        turn_off_if_empty: bool = False,
         whole: bool = False,
         last: bool = False,
     ) -> Text | str:
@@ -9312,6 +9501,16 @@ class OnexTui(App[int]):
         else:
             argv += ("--model", entry.model_id)
             argv += ("--url", entry.server_url) if entry.server_url else ()
+        if entry.connection_id:
+            argv = (
+                "models",
+                "remove-connection",
+                entry.connection_id,
+                "--model",
+                entry.model_id,
+                "--yes",
+                "--json",
+            )
         code, out, err = await self._runner.capture(argv)
         glyphs = tui_design().glyphs
         named = _on_server(entry.model_id, entry.server_url)
@@ -9334,9 +9533,7 @@ class OnexTui(App[int]):
             + _say("removed", model=named, provider=_label(entry.provider)),
             style=_style("success"),
         )
-        return await self._finish_removal(
-            outcome, removed=code == 0, turn_off_if_empty=turn_off_if_empty
-        )
+        return await self._finish_removal(outcome, removed=code == 0, ok=code == 0)
 
     async def apply_model(self, picked: tuple[str, str, str]) -> Text | str:
         """Make a model first, or Auto; the outcome goes to the log and is returned."""

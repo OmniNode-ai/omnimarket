@@ -13,6 +13,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from omnimarket.nodes.node_model_setup_effect.models.model_endpoint_connection import (
+    ModelEndpointConnection,
     ModelEndpointConnectionResult,
 )
 from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_result import (
@@ -35,4 +36,9 @@ def connection_rows(text: str) -> tuple[str, list[dict[str, Any]]]:
     return result.status, [row.model_dump(mode="json") for row in result.connections]
 
 
-__all__: list[str] = ["connection_rows", "model_status_rows"]
+def connection_backend_id(connection: dict[str, Any], model: str) -> str:
+    """Use the connection's canonical route identity to match its own proof."""
+    return ModelEndpointConnection.model_validate(connection).backend_id(model)
+
+
+__all__: list[str] = ["connection_backend_id", "connection_rows", "model_status_rows"]

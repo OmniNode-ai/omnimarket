@@ -165,9 +165,12 @@ def select_connection_command(name: str, model: str | None, as_json: bool) -> No
 
 @click.command("remove-connection")
 @click.argument("name")
+@click.option("--model", help="Remove only this saved model from the connection.")
 @click.option("--yes", is_flag=True)
 @click.option("--json", "as_json", is_flag=True)
-def remove_connection_command(name: str, yes: bool, as_json: bool) -> None:
+def remove_connection_command(
+    name: str, yes: bool, as_json: bool, model: str | None = None
+) -> None:
     """Remove only this connection's owned routes and credential."""
     if not yes:
         raise click.ClickException(
@@ -175,7 +178,9 @@ def remove_connection_command(name: str, yes: bool, as_json: bool) -> None:
         )
     _emit(
         HandlerEndpointConnections().handle(
-            _request(operation="remove", connection_id=name)
+            _request(
+                operation="remove", connection_id=name, models=(model,) if model else ()
+            )
         ),
         as_json,
     )

@@ -5,6 +5,7 @@
 # Colour roles (OMN-26620 AC23). Every widget and every line of output uses these
 # by name. The website blue is the accent, used sparingly; cyan is the secondary, for charts
 # and links only. Every text role reads at 4.5:1 or better on background and surface.
+spacing: {panel_vertical: 1, panel_horizontal: 2, row_gap: 1, column_gap: 1}
 theme:
   name: onex-dark
   dark: true
@@ -360,7 +361,7 @@ delegation:
   state_pending: "press Save to apply"
   # Review 2026-11-15: a state nobody has read is never drawn as OFF.
   glyph_unknown: "◌"
-  state_reading: "checking…"
+  state_reading: "Reading status"
   state_unread: "status could not be read"
   hooks_title: "Delegation runs through one hook in Claude Code; switching it off removes the hook."
   # OMN-26688 (operator 2026-11-26): the agents onex delegates from, in the
@@ -1021,6 +1022,9 @@ words:
   delegation_off_tip: "Turn it on to save on small tasks."
   delegation_first: "Tasks try {model} first."
   delegation_order_unknown: "First model not available."
+  hint_delegation_models: "enter open Models · esc back · ? keys"
+  delegation_models_unread: "Could not read saved models. Reopen Providers and try again."
+  delegation_returned_task: "Failed then Claude"
   delegation_models_link: "Models ▸"
   delegation_recent_tasks: "Recent tasks"
   delegation_done: "Done"
@@ -1110,7 +1114,7 @@ words:
   delegation_off: "delegation off"
   delegation_hook: "delegation on"
   delegation_hook_paused: "delegation on · paused"
-  delegation_reading: "delegation: checking…"
+  delegation_reading: "Reading delegation status"
   delegation_unknown: "delegation status unknown"
   # The start screen's status block and first-launch tip (OMN-26620 AC2).
   tips_first_launch: "Type a task and press Enter, or try /config or /doctor"
@@ -1152,7 +1156,7 @@ words:
   # A Save while another onex setup holds the setup lock (OMN-23413): the first
   # Save may still be installing Claude Code, a download of about 200 MB.
   setup_busy: "another setup is still running (it may be installing Claude Code); wait for it to finish, then save again"
-  claude_checking: "Claude Code: checking…"
+  claude_checking: "Reading Claude Code status"
   claude_ready: "Claude Code: ready"
   claude_ready_off: "Claude Code does every task itself."
   claude_connected: "Small, clear tasks go to your models."

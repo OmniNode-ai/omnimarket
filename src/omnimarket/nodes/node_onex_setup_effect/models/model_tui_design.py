@@ -751,9 +751,21 @@ class ModelTuiKeyGroup(BaseModel):
     rows: tuple[tuple[str, str], ...] = Field(min_length=1)
 
 
+class ModelTuiSpacing(BaseModel):
+    """Shared panel insets and gaps, in terminal cells."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    panel_vertical: int = Field(ge=0)
+    panel_horizontal: int = Field(ge=0)
+    row_gap: int = Field(ge=0)
+    column_gap: int = Field(ge=0)
+
+
 class ModelTuiDesign(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
+    spacing: ModelTuiSpacing
     theme: ModelTuiTheme
     #: Optional additional themes selectable via /theme (OMN-26620 AC5).
     themes: dict[str, ModelTuiTheme] = Field(default_factory=dict)

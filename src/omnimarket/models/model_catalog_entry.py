@@ -37,6 +37,8 @@ class ModelCatalogEntry(BaseModel):
     #: The base URL of the user's server that runs it, for a model added by URL.
     #: Two servers can run a model of the same name; this tells them apart.
     server_url: str | None = None
+    #: The named connection that owns this route, if configured through models connect.
+    connection_id: str | None = None
     display_name: str
     deployment: Deployment
     context_tokens: int | None = None
