@@ -178,6 +178,8 @@ class ModelDashboardObservation(_Frozen):
     start_rc: int | None = None
     # The local credential store holds the dashboard's session token: a bare dashboard's one-time token is never stored.
     token_in_store: bool = False
+    # Why the read found no token (a missing module, an absent database); never a value.
+    token_unread_cause: str | None = None
     # The store file is readable by its owner alone.
     store_owner_only: bool = False
     delegation_rc: int | None = None
