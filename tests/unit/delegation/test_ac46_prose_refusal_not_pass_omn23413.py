@@ -169,8 +169,13 @@ def test_the_recorded_refusal_does_not_pass(task_type: str) -> None:
     ],
 )
 def test_other_soft_refusals_do_not_pass(task_type: str, content: str) -> None:
-    """R2."""
-    assert _gate(task_type, content).passed is False
+    """R2. Failing for another reason is not enough: each class must name the
+    refusal itself (R2-N1), or a class that lost no_refusal would still pass."""
+    result = _gate(task_type, content)
+    assert result.passed is False
+    assert any("REFUSAL" in reason for reason in result.failure_reasons), (
+        result.failure_reasons
+    )
 
 
 @pytest.mark.parametrize(
