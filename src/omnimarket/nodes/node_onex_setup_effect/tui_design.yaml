@@ -1198,6 +1198,7 @@ words:
   run_saved_unmeasured: "savings not measured"
   run_id: "run {run}"
   last_run: "last run {model} ${cost}"
+  last_run_cost: "last run ${cost}"
   last_run_unmeasured: "last run {model} · cost not measured"
 
 # Compact header on the start screen (OMN-26620 AC2): two rows, one per
