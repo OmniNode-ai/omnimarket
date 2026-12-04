@@ -4404,7 +4404,7 @@ class DashboardScreen(_TabbedScreen[None]):
     #dash-top { height: auto; }
     /* Its keys act on this page, so it carries the accent. Not focused: a
        focused widget holds back keys typed right after Esc. */
-    DashboardScreen #local-panel { width: 4fr; height: auto; padding: 1 2; border: round $accent; border-title-color: $accent; border-title-style: bold; }
+    DashboardScreen #local-panel { width: 4fr; height: auto; padding: 1 2 0 2; border: round $accent; border-title-color: $accent; border-title-style: bold; }
     DashboardScreen #cloud-panel { width: 3fr; height: 10; margin-left: 1; padding: 1 2; }
     DashboardScreen #week-panel { height: 1fr; margin-top: 1; padding: 1 2; }
     DashboardScreen.-stacked #board { padding: 0 0 0 1; }
@@ -4416,12 +4416,16 @@ class DashboardScreen(_TabbedScreen[None]):
     #bstate { height: 1; }
     #baddr { height: 1; margin-top: 1; }
     DashboardScreen.-stacked #baddr { margin-top: 0; }
-    #bkeys { height: 1; margin-top: 1; }
+    #bkeys { height: 1; margin-top: 2; }
+    DashboardScreen.-stacked #bkeys { margin-top: 1; }
     #bnote { height: auto; min-height: 1; }
     #csoon { height: 1; color: $muted; }
     #cabout { height: auto; margin-top: 1; color: $muted; }
+    /* Padding, not margin: a margin here also shortens the chart. */
     #week-figures { width: 28; height: 1fr; }
-    DashboardScreen.-stacked #week-figures { width: 20; }
+    /* Picture 05: one column further in, a row under the chart's caption. */
+    DashboardScreen #week-figures { padding: 1 0 0 1; }
+    DashboardScreen.-stacked #week-figures { width: 20; padding: 1 0 0 0; }
     #week-chart { width: 1fr; height: 1fr; }
     """
     BINDINGS = [
@@ -6445,7 +6449,7 @@ class OnexTui(App[int]):
     #activity { height: 1; padding: 0 2; margin-top: 1; display: none; }
     /* A page beside the sidebar has no frame of its own and takes the space
        the sidebar leaves (AC22, AC30). */
-    .-shelled #form, .-shelled #deleg, .-shelled #board, .-shelled #pick, .-shelled #dockerbox, .-shelled #mboard, .-shelled #tboard, .-shelled #sboard { width: 100%; max-width: 100%; height: 1fr; border: none; padding: 0 1; background: $background; }
+    .-shelled #form, .-shelled #deleg, .-shelled #board, .-shelled #pick, .-shelled #dockerbox, .-shelled #mboard, .-shelled #tboard, .-shelled #sboard { width: 100%; max-width: 100%; height: 1fr; border: none; padding: 0 0 0 1; background: $background; }
     """
         + selection_css()
         + NARROW_CSS

@@ -45,6 +45,15 @@ def _total(values: Sequence[Decimal | None]) -> Decimal | None:
     return sum(known, Decimal(0))
 
 
+def _number_first(
+    text: Text, words: str, number: str, *, strong: str, muted: str
+) -> None:
+    """``words`` muted, the ``number`` in them standing out."""
+    start = len(text) + words.index(number)
+    text.append(words, muted)
+    text.stylize(strong, start, start + len(number))
+
+
 def week_figures(
     days: Sequence[ModelTuiDay], *, say: Say, style: Style, compact: bool
 ) -> Text:
@@ -62,9 +71,17 @@ def week_figures(
         text.append(say("dash_saved", amount=f"${saved:.2f}"), strong)
     text.append("\n" + say("dash_this_week") + "\n\n", muted)
     count = sum(d.tasks for d in days)
-    text.append(say("dash_tasks_short" if compact else "dash_tasks", count=count))
+    words = say("dash_tasks_short" if compact else "dash_tasks", count=count)
+    _number_first(text, words, str(count), strong=strong, muted=muted)
     amount = unmeasured if spent is None else f"${spent:.2f}"
-    text.append("\n" + say("dash_spent", amount=amount))
+    text.append("\n")
+    _number_first(
+        text,
+        say("dash_spent", amount=amount),
+        amount,
+        strong=muted if spent is None else strong,
+        muted=muted,
+    )
     if compact:
         return text
     if saved:
