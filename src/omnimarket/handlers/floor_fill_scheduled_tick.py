@@ -19,11 +19,15 @@ from omnimarket.handlers.node_overlay_reader import (
     resolve_setting,
 )
 from omnimarket.handlers.overlay_store.reader_store import StoreOverlayReader
+from omnimarket.nodes.node_floor_fill_alarm_effect.container.container_live import (
+    store_payload_loader,
+)
 from omnimarket.nodes.node_floor_fill_orchestrator.container.container_inmemory import (
     build_inmemory_handler,
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.container.container_live import (
     build_live_handler_factory,
+    build_live_store,
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.models import (
     EnumFloorFillCommand,
@@ -34,6 +38,9 @@ from omnimarket.nodes.node_floor_fill_orchestrator.models.model_floor_fill_overl
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.ports import (
     ProtocolFloorStateStore,
+)
+from omnimarket.nodes.node_floor_fill_orchestrator.runtime_floor_fill_orchestrator import (
+    run_configured_alarm_after_tick,
 )
 
 
@@ -79,6 +86,7 @@ def run_floor_fill_tick(
             fill_overlay_id, ModelFloorFillOverlayDocument, environ
         )
     config = document.floor_fill
+    alarm = document.floor_fill_alarm
     build = build_handler
     if build is None:
         if profile == "inmemory":
@@ -95,6 +103,8 @@ def run_floor_fill_tick(
                 )
             except NodeOverlayError:
                 raise FloorFillStoreDsnUnsetError(live.store_dsn_env) from None
+            if alarm is not None and store is None:
+                store = build_live_store(live, dsn=dsn)
             build = build_live_handler_factory(live, dsn=dsn, store=store)
         else:
             raise FloorFillProfileUnboundError(profile)
@@ -104,6 +114,18 @@ def run_floor_fill_tick(
         )
     )
     first_line = result.stdout.splitlines()[0] if result.stdout else ""
+    if (
+        profile == "live"
+        and alarm is not None
+        and store is not None
+        and not result.timed_out
+    ):
+        checked = run_configured_alarm_after_tick(
+            result, alarm, load_payload=store_payload_loader(store)
+        )
+        if result.exit_code == 0 and checked.exit_code != 0:
+            first_line = checked.stdout.splitlines()[-1]
+        result = checked
     return ModelFloorFillTickOutcome(result.exit_code, first_line)
 
 

@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 import typing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,6 +16,9 @@ import yaml
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.handlers.floor_fill_scheduled_tick import run_floor_fill_tick
+from omnimarket.nodes.node_floor_fill_alarm_effect.tests.support_alarm_section import (
+    alarm_section,
+)
 from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.core import (
     ANSWER_ROW_SUFFIX,
 )
@@ -96,13 +100,40 @@ def test_live_golden_a_due_live_tick_writes_the_answer_row(tmp_path: Path) -> No
     row = store.load(_scope() + ANSWER_ROW_SUFFIX)
     assert row.payload is not None
     assert row.version >= 1
-    # The seams that have no live source are unbound, so the stored answer is the honest degraded one, naming each.
+    # The live binding records the missing snapshot and leaves the unread free-slot count null.
     assert '"status":"DEGRADED"' in row.payload
-    assert "UNKNOWN pool-unread:unbound:pool" in row.payload
+    assert "UNKNOWN pool-unread:pool-snapshot:snapshot record missing" in row.payload
+    assert json.loads(row.payload)["free_slots"] is None
     assert "SENTINEL-PW" not in event.detail
     assert "SENTINEL-PW" not in event.model_dump_json()
     assert event.outcome == "failed"
     assert event.detail.startswith("UNKNOWN floor-unread")
+
+
+def test_live_tick_runs_the_configured_floor_fill_alarm(tmp_path: Path) -> None:
+    env = environ(tmp_path)
+    overlay_path = tmp_path / "node_floor_fill_orchestrator" / "overlay.yaml"
+    document = yaml.safe_load(overlay_path.read_text(encoding="utf-8"))
+    section = alarm_section(tmp_path)
+    document["floor_fill"]["scope"] = section["scope"]
+    document["floor_fill"]["url"] = (tmp_path / "unreadable-floor.md").as_uri()
+    document["floor_fill_alarm"] = section
+    overlay_path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    store = InMemoryFloorStateStore()
+    handler = HandlerFloorFillScheduled(environ=env, store=store)
+
+    event = handler.handle(tick(datetime.now(UTC)))
+
+    assert event is not None
+    assert event.outcome == "failed"
+    assert event.detail.startswith("UNKNOWN floor-unread")
+    assert store.load(section["scope"] + ANSWER_ROW_SUFFIX).payload is not None
+    check = json.loads(Path(section["check_log_path"]).read_text(encoding="utf-8"))
+    assert check["outcome"] == "checked"
+    assert check["runs_read"] == 1
+    assert "alarm=floor-fill-pool-unread" in Path(section["ledger_path"]).read_text(
+        encoding="utf-8"
+    )
 
 
 def test_error_dsn_unset_names_the_variable_not_a_value(tmp_path: Path) -> None:

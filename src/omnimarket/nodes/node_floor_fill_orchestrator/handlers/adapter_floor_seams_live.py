@@ -86,34 +86,11 @@ def _cause(error: BaseException) -> str:
     return type(error).__name__
 
 
-class LiveFloorPool:
-    """``ProtocolFloorPool`` over a lane host pool: the further lanes the hosts admit, never an unread pool as zero."""
-
-    def __init__(self, pool: ProtocolLaneHostPool, engine: str) -> None:
-        self._pool = pool
-        self._engine = engine
-
-    def free_slots(self) -> int:
-        try:
-            snapshot = self._pool.read_pool(
-                ModelLaneHostPoolRequest(engine=self._engine)
-            )
-        except Exception as error:
-            raise FloorFillUnreadableError(f"pool-snapshot:{error}") from error
-        if not snapshot.readings:
-            raise FloorFillUnreadableError("pool-snapshot:no-host-readings")
-        return sum(
-            reading.lane_slots
-            for reading in snapshot.readings
-            if reading.lane_admission_refusal is None
-        )
-
-
 class LiveFloorCapacityBrake:
     """The brake over the capacity the hosts advertise: engaged when fewer than ``min_admitting_hosts`` admit a further lane.
 
     Each reading's ``lane_admission_refusal`` is that host's capacity verdict (``node_host_capacity_compute``). It reads the
-    pool the fill's own ``LiveFloorPool`` reads and refuses the same way: a snapshot that cannot be read, or holds no host
+    pool the fill's ``SnapshotFloorPool`` reads and refuses the same way: a snapshot that cannot be read, or holds no host
     reading, raises ``FloorFillUnreadableError`` so the pass answers ``UNKNOWN brake-unread:<cause>``.
     """
 
@@ -413,7 +390,6 @@ def unconfigured_stop_facts(key: str) -> Callable[[], LiveStopFacts]:
 __all__: list[str] = [
     "BRAKE_STOP_CLASS",
     "LiveFloorCapacityBrake",
-    "LiveFloorPool",
     "LiveFloorStopSignals",
     "LiveFloorTickets",
     "LiveSeamSources",

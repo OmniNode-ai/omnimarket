@@ -42,7 +42,6 @@ from omnimarket.nodes.node_floor_fill_orchestrator.handlers.adapter_floor_facts_
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.handlers.adapter_floor_seams_live import (
     LiveFloorCapacityBrake,
-    LiveFloorPool,
     LiveFloorStopSignals,
     LiveFloorTickets,
     LiveSeamSources,
@@ -83,6 +82,7 @@ from omnimarket.nodes.node_floor_fill_orchestrator.orchestration.system_clock im
 )
 from omnimarket.nodes.node_floor_fill_reducer.handlers import HandlerFloorFillReducer
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.adapter_snapshot_file import (
+    SnapshotFloorPool,
     StampedSnapshotFileLaneHostPool,
 )
 from omnimarket.nodes.node_lane_process_effect.handlers.handler_posix_process import (
@@ -149,6 +149,24 @@ def _linear_ticket_store(
     return build_store
 
 
+def build_live_store(
+    settings: ModelFloorFillLiveSettings, *, dsn: str
+) -> ProtocolFloorStateStore:
+    """The table-backed state store of the live profile; the fill and the alarm check read the same rows through it."""
+    from omnimarket.handlers.floor_fill_state_store_postgres import (
+        PostgresFloorStateStore,
+    )
+
+    return PostgresFloorStateStore(
+        ModelFloorFillStoreSettings(
+            dsn=SecretStr(dsn),
+            schema_name=settings.store_schema_name,
+            table_name=settings.store_table_name,
+            connect_timeout_seconds=settings.store_connect_timeout_seconds,
+        )
+    )
+
+
 def build_live_handler_factory(
     settings: ModelFloorFillLiveSettings,
     *,
@@ -180,18 +198,7 @@ def build_live_handler_factory(
     def build(config: ModelFloorFillConfig) -> HandlerFloorFillCommand:
         bound_store = store
         if bound_store is None:
-            from omnimarket.handlers.floor_fill_state_store_postgres import (
-                PostgresFloorStateStore,
-            )
-
-            bound_store = PostgresFloorStateStore(
-                ModelFloorFillStoreSettings(
-                    dsn=SecretStr(dsn),
-                    schema_name=settings.store_schema_name,
-                    table_name=settings.store_table_name,
-                    connect_timeout_seconds=settings.store_connect_timeout_seconds,
-                )
-            )
+            bound_store = build_live_store(settings, dsn=dsn)
         process = (
             runner
             if runner is not None
@@ -232,7 +239,7 @@ def build_live_handler_factory(
                 else engaged_by_any(capacity_brake, signals.brake),
                 stop=stop if stop is not None else signals.stop,
             ),
-            pool=pool if pool is not None else LiveFloorPool(lane_pool, engine),
+            pool=pool if pool is not None else SnapshotFloorPool(lane_pool, engine),
             ledger=LedgerRowsFloorLedger(FileWorkLedgerStore(settings.ledger_path)),
             tickets=tickets
             if tickets is not None
@@ -252,4 +259,7 @@ def build_live_handler_factory(
     return build
 
 
-__all__: list[str] = ["build_live_handler_factory"]
+__all__: list[str] = [
+    "build_live_handler_factory",
+    "build_live_store",
+]
