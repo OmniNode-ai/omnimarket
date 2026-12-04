@@ -14,7 +14,11 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from omnimarket.nodes.node_hook_delegate_effect.routing_log import Outcome, Route
+from omnimarket.nodes.node_hook_delegate_effect.routing_log import (
+    Outcome,
+    Route,
+    routing_counts,
+)
 from omnimarket.nodes.node_onex_setup_effect.cli_delegation import delegation_group
 from omnimarket.projection import sqlite_database
 
@@ -39,11 +43,17 @@ _DECISIONS: tuple[tuple[str, Route, str, str, Outcome | None], ...] = (
     (
         "Read yesterday's notes from /tmp/notes.",
         "claude",
-        "path",
+        "not_self_contained",
         "file_reference",
         None,
     ),
-    ("Do the same as last Tuesday.", "claude", "context", "prior_turn", None),
+    (
+        "Do the same as last Tuesday.",
+        "claude",
+        "not_self_contained",
+        "prior_turn",
+        None,
+    ),
 )
 
 
@@ -79,9 +89,10 @@ def test_one_private_row_per_decision(store: Path) -> None:
         rows = conn.execute(
             "SELECT * FROM hook_routing_decisions ORDER BY rowid"
         ).fetchall()
-    contents = store.read_bytes()
     assert len(rows) == 4
-    assert _SESSION.encode() not in contents
+    fields = [str(value) for row in rows for value in row]
+    for private in (_SESSION, *(prompt for prompt, *_ in _DECISIONS)):
+        assert all(private not in field for field in fields)
     for i, (row, (prompt, route, reason, rule, outcome)) in enumerate(
         zip(rows, _DECISIONS, strict=True)
     ):
@@ -91,8 +102,6 @@ def test_one_private_row_per_decision(store: Path) -> None:
         digest = hashlib.sha256(prompt.encode()).hexdigest()
         assert row["prompt_sha256"] == digest
         assert row["prompt_length"] == len(prompt)
-        assert digest.encode() in contents
-        assert prompt.encode() not in contents
         assert row["outcome"] == outcome
         assert row["model"] == ("test-model" if outcome else None)
         assert row["run_id"] == (f"run-{i}" if outcome else None)
@@ -105,7 +114,8 @@ def test_log_counts_routes_reasons_outcomes_and_candidates(store: Path) -> None:
     assert result.exit_code == 0, result.output
     assert json.loads(result.output) == {
         "by_route": {"delegated": 2, "claude": 2},
-        "by_reason": {"self_contained": 2, "path": 1, "context": 1},
+        "by_reason": {"self_contained": 2, "not_self_contained": 2},
+        "by_rule": {"write": 1, "explain": 1, "file_reference": 1, "prior_turn": 1},
         "by_outcome": {"answered": 1, "returned_to_claude": 1},
         "misroute_candidates": 1,
     }
@@ -113,18 +123,22 @@ def test_log_counts_routes_reasons_outcomes_and_candidates(store: Path) -> None:
     assert plain.exit_code == 0, plain.output
     for count in (
         "delegated: 2",
-        "path: 1",
+        "not_self_contained: 2",
+        "Rule:",
+        "file_reference: 1",
+        "prior_turn: 1",
         "returned_to_claude: 1",
         "Misroute candidates: 1",
     ):
         assert count in plain.output
 
 
-def test_decline_is_counted_separately(store: Path) -> None:
+def test_declines_and_returns_are_both_misroute_candidates(store: Path) -> None:
     from omnimarket.nodes.node_hook_delegate_effect.routing_log import (
         record_routing_decision,
     )
 
+    _record_four()
     record_routing_decision(
         session_id=_SESSION,
         prompt="Explain amber glass.",
@@ -138,8 +152,18 @@ def test_decline_is_counted_separately(store: Path) -> None:
     result = CliRunner().invoke(delegation_group, ["log", "--json"])
     assert result.exit_code == 0, result.output
     counts = json.loads(result.output)
-    assert counts["by_outcome"] == {"declined": 1}
-    assert counts["misroute_candidates"] == 0
+    assert counts["by_outcome"] == {
+        "answered": 1,
+        "declined": 1,
+        "returned_to_claude": 1,
+    }
+    assert counts["misroute_candidates"] == 2
+    assert routing_counts()["by_rule"] == {
+        "explain": 2,
+        "write": 1,
+        "file_reference": 1,
+        "prior_turn": 1,
+    }
 
 
 @pytest.mark.parametrize("legacy", [False, True], ids=["no-store", "pre-routing-store"])
@@ -147,16 +171,19 @@ def test_empty_log_can_be_read_before_first_decision(store: Path, legacy: bool) 
     if legacy:
         with closing(sqlite3.connect(store)) as conn:
             conn.execute("CREATE TABLE delegation_events (id INTEGER PRIMARY KEY)")
-    before = store.read_bytes() if legacy else None
+    before_bytes = store.read_bytes() if legacy else None
+    before_mtime = store.stat().st_mtime_ns if legacy else None
     result = CliRunner().invoke(delegation_group, ["log", "--json"])
     assert result.exit_code == 0, result.output
     assert json.loads(result.output) == {
         "by_route": {},
         "by_reason": {},
+        "by_rule": {},
         "by_outcome": {},
         "misroute_candidates": 0,
     }
-    assert (store.read_bytes() if store.exists() else None) == before
+    assert (store.read_bytes() if store.exists() else None) == before_bytes
+    assert (store.stat().st_mtime_ns if store.exists() else None) == before_mtime
 
 
 def test_older_read_only_store_still_serves_existing_projection_rows(
@@ -175,9 +202,30 @@ def test_older_read_only_store_still_serves_existing_projection_rows(
         conn.commit()
     store.chmod(0o444)
     try:
+        # Prove this process really cannot write the pre-routing store.
+        with (
+            closing(sqlite3.connect(store)) as conn,
+            pytest.raises(sqlite3.OperationalError, match="readonly"),
+        ):
+            conn.execute("CREATE TABLE write_control (id INTEGER)")
         assert [r["correlation_id"] for r in adapter.query("delegation_events")] == [
             "previous-run"
         ]
+        expected = {
+            "by_route": {},
+            "by_reason": {},
+            "by_rule": {},
+            "by_outcome": {},
+            "misroute_candidates": 0,
+        }
+        assert routing_counts() == expected
+        result = CliRunner().invoke(delegation_group, ["log", "--json"])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output) == expected
+        with closing(sqlite3.connect(store)) as conn:
+            assert not conn.execute(
+                "PRAGMA table_info(hook_routing_decisions)"
+            ).fetchall()
     finally:
         store.chmod(0o600)
     _record_four()

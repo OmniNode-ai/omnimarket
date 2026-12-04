@@ -241,15 +241,23 @@ def log_command(json_output: bool) -> None:
         raise click.ClickException(
             f"Could not read the local routing log: {exc}"
         ) from exc
+    # The CLI exposes only these aggregates, even if the reader gains diagnostics.
+    groups = {
+        "by_route": counts["by_route"],
+        "by_reason": counts["by_reason"],
+        "by_rule": counts["by_rule"],
+        "by_outcome": counts["by_outcome"],
+    }
     if json_output:
-        click.echo(json.dumps(counts, sort_keys=True))
+        click.echo(
+            json.dumps(
+                {**groups, "misroute_candidates": counts["misroute_candidates"]},
+                sort_keys=True,
+            )
+        )
         return
-    for label, group in (
-        ("Route", counts["by_route"]),
-        ("Reason", counts["by_reason"]),
-        ("Outcome", counts["by_outcome"]),
-    ):
-        click.echo(f"{label}:")
+    for name, group in groups.items():
+        click.echo(f"{name.removeprefix('by_').capitalize()}:")
         for value, count in sorted(group.items()):
             click.echo(f"  {value}: {count}")
     click.echo(f"Misroute candidates: {counts['misroute_candidates']}")
