@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
@@ -65,6 +66,8 @@ class ModelClaudeHookEventRow(BaseModel):
     assistant_message_count: int | None = Field(default=None, ge=0)
     #: Per-session lineage sequence; absent on legacy unstamped events.
     producer_seq: int | None = Field(default=None, ge=1, strict=True)
+    #: Wire identity of the emitting tool; legacy rows have no attributed tool.
+    actor: Literal["claude", "codex", "unknown"] | None = None
 
 
 class ModelClaudeAgentSpanUpdate(BaseModel):
