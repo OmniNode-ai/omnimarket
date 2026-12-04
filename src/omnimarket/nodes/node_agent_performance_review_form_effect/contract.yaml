@@ -34,6 +34,9 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: The local start and finish orchestrator handlers invoke the form host handler in process.
+  on_demand:
+    command: onex performance-review, which builds the handler in process for the local start and finish flows
+    owner: OmniNode Platform Team
 metadata:
   transport_type: local
 descriptor:

@@ -157,17 +157,18 @@ def _render_runtime_truth_block(
     route = transport_route or (
         "native_contract" if node_alias == NATIVE_PR_LIFECYCLE_COMMAND else "pattern_b"
     )
-    if route not in {"pattern_b", "native_contract"}:
-        raise ValueError(f"Unsupported Codex adapter transport route: {route!r}")
-    if route == "native_contract":
-        transport = f"""- **Route:** native target-node contract route (the adapter selects
+    transports = {
+        "native_contract": f"""- **Route:** native target-node contract route (the adapter selects
   the node contract command and terminal topics for this command).
 - **Adapter transport command topic:** `{contract_command_topic}`
-- **Adapter transport response topic:** `{contract_terminal_topic}`"""
-    else:
-        transport = f"""- **Route:** generic Pattern-B adapter transport.
+- **Adapter transport response topic:** `{contract_terminal_topic}`""",
+        "pattern_b": f"""- **Route:** generic Pattern-B adapter transport.
 - **Adapter transport command topic:** `{TOPIC_CODEX_PATTERN_B_DISPATCH_COMMAND}`
-- **Adapter transport response topic:** `{TOPIC_CODEX_PATTERN_B_DISPATCH_COMPLETED}`"""
+- **Adapter transport response topic:** `{TOPIC_CODEX_PATTERN_B_DISPATCH_COMPLETED}`""",
+    }
+    transport = transports.get(route)
+    if transport is None:
+        raise ValueError(f"Unsupported Codex adapter transport route: {route!r}")
 
     return f"""{RUNTIME_TRUTH_BEGIN}
 ## Runtime truth (generator-owned)
