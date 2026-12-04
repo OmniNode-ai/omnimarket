@@ -4185,32 +4185,33 @@ class ModelPickScreen(_TabbedScreen[None]):
 
         The numbers are the pick, then delegation's own order
         (``selected_model_routes``). Nothing delegation does not name is
-        numbered, so an unread order numbers only the pick (AC73). A failed
-        model delegation still names is numbered, as it is still tried;
-        Skipped holds only the failed ones it leaves out.
+        numbered, so an unread order numbers only the pick. A failed model is
+        never numbered: it is listed under Skipped (AC73, AC74), though
+        delegation's order may still name a failed local endpoint.
         """
-        entries = list(self._selection.entries)
+        entries = self._selection.entries
+        failed = [e for e in entries if e.status in ("failed", "unavailable")]
+        rest = [e for e in entries if e not in failed]
         order = list(self._routes())
         numbered: list[ModelCatalogEntry] = []
 
         def take(entry: ModelCatalogEntry) -> None:
             numbered.append(entry)
-            entries.remove(entry)
+            rest.remove(entry)
 
         pick = self._pick()
-        if pick is not None:
+        if pick is not None and pick in rest:
             at = next((r for r in order if _is_route(pick, r)), None)
             if at is not None:
                 order.remove(at)
                 take(pick)
-            elif not order and pick.status not in ("failed", "unavailable"):
+            elif not order:
                 take(pick)
         for route in order:
-            found = next((e for e in entries if _is_route(e, route)), None)
+            found = next((e for e in rest if _is_route(e, route)), None)
             if found is not None:
                 take(found)
-        failed = [e for e in entries if e.status in ("failed", "unavailable")]
-        return numbered, [e for e in entries if e not in failed], failed
+        return numbered, rest, failed
 
     def _routes(self) -> tuple[tuple[str, str, str], ...]:
         """Delegation's routes; a reading that gives only ids matches by id."""
@@ -4265,12 +4266,16 @@ class ModelPickScreen(_TabbedScreen[None]):
 
     def _show_selection(self) -> None:
         # No summary line here: the rows and the Details say it.
+        if not self.query("#models"):
+            return  # a read landing as the tab is taken down
         if isinstance(self.app, OnexTui):
             self.app.read_usage_again()  # the order may have changed with it
         self._show_page()
         self._empty_note()
 
     def _show_page(self) -> None:
+        if not self.query("#models"):
+            return  # not composed yet, or taken down: nothing to show it in
         numbered, rest, failed = self._ordered()
         self._numbered = len(numbered)
         self.query_one("#models", ModelTable).set_page(

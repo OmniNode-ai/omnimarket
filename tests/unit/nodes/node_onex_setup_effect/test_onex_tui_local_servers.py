@@ -739,15 +739,20 @@ def _page_words(table) -> list[str]:
 
 
 class _SlowFirst(_Runner):
-    """`models first` takes a while, as a real CLI call does."""
+    """`models first` takes a while, as a real CLI call does: until the test
+    lets it finish, so a loaded machine cannot end it early."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        import asyncio
+
+        super().__init__(*args, **kwargs)
+        self.finish = asyncio.Event()
 
     async def capture(
         self, argv: tuple[str, ...], stdin: str | None = None
     ) -> tuple[int, str, str]:
-        import asyncio
-
         if argv[:2] == ("models", "first"):
-            await asyncio.sleep(0.4)
+            await self.finish.wait()
         return await super().capture(argv, stdin)
 
 
@@ -757,12 +762,18 @@ async def test_escape_while_an_action_runs_keeps_the_tab_until_it_finishes() -> 
     app = _app(runner)
     async with app.run_test(size=(170, 46)) as pilot:
         await _open(pilot, "/model")
-        await pilot.press("enter")  # make it 1st: `o` went (AC75)
+        # Enter (`o` went, AC75) acts on a row, so wait for the rows.
+        for _ in range(200):
+            if app.screen.query_one("#mt-rows", DataTable).row_count:
+                break
+            await pilot.pause(0.05)
+        await pilot.press("enter")  # make it 1st
         await pilot.pause()
         await pilot.press("escape")
         await pilot.pause()
         assert isinstance(app.screen, ModelPickScreen)
         assert "still working" in str(app.screen.query_one("#pnote").render())
+        runner.finish.set()
         for _ in range(100):  # wait for the outcome, not a fixed time
             await pilot.pause(0.05)
             if "tried first" in str(app.screen.query_one("#pnote").render()):
@@ -779,12 +790,18 @@ async def test_a_tab_switch_while_an_action_runs_waits_for_it() -> None:
     app = _app(runner)
     async with app.run_test(size=(170, 46)) as pilot:
         await _open(pilot, "/model")
-        await pilot.press("enter")  # make it 1st: `o` went (AC75)
+        # Enter (`o` went, AC75) acts on a row, so wait for the rows.
+        for _ in range(200):
+            if app.screen.query_one("#mt-rows", DataTable).row_count:
+                break
+            await pilot.pause(0.05)
+        await pilot.press("enter")  # make it 1st
         await pilot.pause()
         await pilot.press("tab")
         await pilot.pause()
         assert isinstance(app.screen, ModelPickScreen)
         assert "still working" in str(app.screen.query_one("#pnote").render())
+        runner.finish.set()
 
 
 class _Removes(_Runner):
