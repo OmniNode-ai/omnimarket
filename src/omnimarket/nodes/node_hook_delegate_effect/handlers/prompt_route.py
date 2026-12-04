@@ -147,7 +147,7 @@ _QUOTED_COMMAND = re.compile(
     re.IGNORECASE,
 )
 #: A backticked span that holds more than one word, a path or a flag.
-_BACKTICKED = re.compile(r"`[^`\n]*(?:\s|/|^-|\.\w)[^`\n]*`|`-[^`\n]*`")
+_BACKTICKED = re.compile(r"`[^`\n]*(?:\s|/|\.\w)[^`\n]*`|`-[^`\n]*`")
 #: A ticket key in any case (OMN-123, omn-123); not a standard or a version.
 _TICKET = re.compile(
     r"\b(?!(?:sha|utf|iso|rfc|aes|pep|md|http|https|tls|ssl|ipv|covid|gpt|llama"
@@ -351,9 +351,10 @@ _PERSON_DID = re.compile(
 #: Words that point back at the conversation whatever else the prompt holds.
 _REFERS_BACK = re.compile(
     r"\b(?:above|earlier|previous(?:ly)?|again|same\s+as|as\s+i\s+said"
-    r"|as\s+before|before\s*[?.!]?$"
+    r"|as\s+before"
     r"|last\s+time|the\s+other\s+(?:one|file|repo|branch|way)|do\s+(?:it|that|this)"
     r"|try\s+again|from\s+before|like\s+(?:before|last\s+time))\b"
+    r"|\bbefore\s*[?.!]?\s*$"  # CodeQL on #7354: outside the \b group
     r"|^(?:and|also|so|then|but|or|plus|same|again|continue|ditto|now)\b"
     r"|^(?:(?:and|also)\s+)?(?:what|how)\s+about\b",  # run ae9da52b (AC46)
     re.IGNORECASE,
@@ -734,11 +735,6 @@ _MATERIAL_VERB = (
     r"|review)"
 )
 _MATERIAL_ASK = re.compile(_MATERIAL_VERB + r"\b", re.IGNORECASE)
-#: agy round 5 (R5-I1): "log lines" is gone; pasted logs are session material.
-_PLAIN_NOUN = (
-    r"(?:code|text|sentences?|paragraphs?|emails?|messages?|snippets?|functions?"
-    r"|query|queries|lists?|tables?)"
-)
 #: The nouns a programming-language or format qualifier may precede (R5-B3):
 #: "this Ruby email" is a person's email, not code.
 _CODE_NOUN = r"(?:code|snippets?|functions?|query|queries)"
@@ -1137,8 +1133,11 @@ def _marked(span: str) -> bool:
     )
 
 
-#: A code comment, the prose inside pasted code (agy round 5, R5-B5).
-_COMMENT = re.compile(r"(?:#|//|--|/\*|<!--)[ \t]*(.*)$", re.MULTILINE)
+#: A code comment, the prose inside pasted code (agy round 5, R5-B5). A block or
+#: HTML comment is read to its end, across lines (CodeQL on omnimarket#7354).
+_COMMENT = re.compile(
+    r"(?:#|//|--)[ \t]*([^\n]*)|/\*(.*?)(?:\*/|\Z)|<!--(.*?)(?:-->|\Z)", re.DOTALL
+)
 #: A letter or sign from outside the Latin scripts, arrows, maths and emoji.
 _NON_LATIN = re.compile(
     r"[^\x00-\u024f\u2000-\u206f\u20a0-\u20cf\u2190-\u22ff\u2500-\u257f"
@@ -1160,14 +1159,15 @@ def _fence_marked(text: str) -> bool:
             or _NON_LATIN.search(code)
         ):
             return True
-        for comment in _COMMENT.findall(code):
-            if (
-                _REFERS_BACK.search(comment)
-                or _PERSON_DID.search(comment)
-                or _commands(comment)
-                or _names_people(comment)
-            ):
-                return True
+        for groups in _COMMENT.findall(code):
+            for comment in "".join(groups).splitlines():
+                if (
+                    _REFERS_BACK.search(comment)
+                    or _PERSON_DID.search(comment)
+                    or _commands(comment)
+                    or _names_people(comment)
+                ):
+                    return True
     return False
 
 
