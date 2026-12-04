@@ -5919,7 +5919,7 @@ class DashboardScreen(_TabbedScreen[None]):
             except Exception as error:
                 self._read_failed(error)
 
-        self.run_worker(go, exclusive=True, group="dashboard-state")
+        _: Worker[None] = self.run_worker(go, exclusive=True, group="dashboard-state")
 
     def _read_failed(self, error: BaseException) -> None:
         _LOG.warning("dashboard state could not be read: %r", error)
@@ -8053,7 +8053,9 @@ class OnexTui(App[int]):
 
     def read_usage_again(self) -> None:
         """Read the measured numbers; the pages that show them draw them."""
-        self.run_worker(self._read_usage, exclusive=True, group="usage")
+        _: Worker[None] = self.run_worker(
+            self._read_usage, exclusive=True, group="usage"
+        )
 
     async def _read_usage(self) -> None:
         try:
