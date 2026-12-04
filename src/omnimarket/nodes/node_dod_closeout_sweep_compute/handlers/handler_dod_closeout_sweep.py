@@ -845,6 +845,7 @@ def refuse_binding(
         kind=EnumCloseoutDecisionKind.REFUSE_BINDING,
         refused=refusal is not None,
         refusal_class=refusal,
+        refused_branch=None if refusal is None else merged_branch(check, overlay),
         reason=None
         if refusal is None
         else refusal_reason(refusal, merged_branch(check, overlay)),
