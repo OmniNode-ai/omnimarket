@@ -24,15 +24,29 @@ INSTALL_HINT: str = getattr(
 )
 
 
+@pytest.fixture(autouse=True)
+def _runnable(monkeypatch: pytest.MonkeyPatch) -> None:
+    # AC95 checks saved models before reaching these scripted Claude states.
+    monkeypatch.setattr(cli_delegation, "_has_runnable_model", lambda: True)
+
+
 class _Step:
     def __init__(self, observation: ModelSetupObservation) -> None:
         self._observation = observation
 
-    def observe(self, plan: object) -> ModelSetupObservation:
+    def observe(
+        self, plan: object, *, delegation: bool = False
+    ) -> ModelSetupObservation:
         return self._observation
 
     def apply(self, plan: object) -> ModelSetupObservation | None:
         return None
+
+    def skill_state(self, developer: bool) -> str:
+        return "disabled"
+
+    def enable_customer_plugin(self) -> None:
+        pass
 
     def developer_registered(self) -> bool:
         return False

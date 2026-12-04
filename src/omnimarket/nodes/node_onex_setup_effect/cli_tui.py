@@ -523,7 +523,7 @@ class ModelTuiCommand(BaseModel):
 
 #: Claude Code delegation as `onex delegation status` read it; "unknown" when
 #: the read failed (review 2026-11-15).
-DelegationState = Literal["off", "hook", "unknown"]
+DelegationState = Literal["off", "hook", "needs_attention", "unknown"]
 
 #: The command groups whose palette commands change what the status bar shows,
 #: so it is read again after them (review 2026-11-15: `/delegation on` left
@@ -573,6 +573,8 @@ def _delegation_state(hook: str | None) -> DelegationState:
     nor off (review 2026-11-15: drawn as OFF, an untouched Save switched off)."""
     if hook == "on":
         return "hook"
+    if hook == "needs_attention":
+        return "needs_attention"
     return "off" if hook == "off" else "unknown"
 
 
@@ -589,7 +591,16 @@ def _delegation_read(
     if code or document is None or state == "unknown":
         why = _say("exit_code", code=code) if code else _say("status_no_line")
         return ("unknown", {}, f"{why}: {_last_line(text, '')}")
-    return (state, _with_switches(_hook_presence(document), document), None)
+    hooks = _with_switches(_hook_presence(document), document)
+    for part, allowed in (
+        ("skill", ("enabled", "disabled", "not_installed", "unknown")),
+        ("profile", ("developer", "customer")),
+        ("automatic_hook", ("on", "off", "paused", "unknown")),
+    ):
+        value = document.get(part)
+        if isinstance(value, str) and value in allowed:
+            hooks[part] = value
+    return state, hooks, None
 
 
 def _with_switches(
@@ -1016,6 +1027,11 @@ def _delegation_fix(out: str, err: str, *, on: bool) -> str:
     document = _last_json_object(out)
     if document is None:
         return _stopped_by(out, err)
+    if "skill" in document and isinstance(document.get("fix"), str):
+        fix = str(document["fix"])
+        if fix.endswith("Run onex delegation on."):
+            return _say("delegation_repair")
+        return fix
     steps = document.get("observations")
     hooks = next(
         (
@@ -3872,7 +3888,7 @@ class DelegationScreen(_TabbedScreen[None]):
     }
     #deleg-models:focus { text-style: underline bold; }
     DelegationScreen #recent-panel { column-span: 2; min-height: 5; }
-    #dsingle, #deleg-route { height: auto; }
+    #dsingle, #deleg-route, #deleg-components { height: auto; }
     #dsays { width: 1fr; height: auto; margin-left: 2; }
     #deleg-route { margin-top: 1; }
     #deleg-first { width: 1fr; height: auto; }
@@ -4039,6 +4055,7 @@ class DelegationScreen(_TabbedScreen[None]):
     def _claude_lines(self) -> ComposeResult:
         """Under Claude Code, only when something is wrong: its hook, and
         whether Claude Code is there (OMN-23413)."""
+        yield Static("", id="deleg-components")
         for hook in tui_design().delegation.hooks:
             line = Static(
                 self._hook_text(hook.key),
@@ -4336,6 +4353,8 @@ class DelegationScreen(_TabbedScreen[None]):
             return None  # the Claude Code line says it is not in this version
         if self._saved is None:
             return None
+        if self._saved == "needs_attention":
+            return "delegation_repair", "warning"
         if self._saved == "unknown":
             return "claude_state_unread", "warning"
         if not models_that_can_run(self._selection.entries):
@@ -4540,6 +4559,8 @@ class DelegationScreen(_TabbedScreen[None]):
             return None, _say("toggle_switching")
         if self._saved is None:
             return None, _say("toggle_reading")
+        if self._saved == "needs_attention":
+            return None, _say("delegation_mixed")
         if self._saved == "unknown":
             return None, _say("toggle_unread")
         on = self.any_on()
@@ -4585,6 +4606,22 @@ class DelegationScreen(_TabbedScreen[None]):
         switch.set_class(on is None, "-busy")
         switch.set_class(on is True, "-on")
         switch.set_class(on is False, "-off")
+        components = self.query_one("#deleg-components", Static)
+        skill = self._hooks.get("skill")
+        hook = self._hooks.get("automatic_hook")
+        components.display = bool(skill and hook)
+        if skill and hook:
+            if self._hooks.get("profile") == "developer" and skill == "enabled":
+                plugin = _say("delegation_plugin_developer")
+            elif skill == "enabled":
+                plugin = _say("delegation_plugin_on")
+            elif skill in ("disabled", "not_installed"):
+                plugin = _say("delegation_plugin_off")
+            else:
+                plugin = _say("delegation_plugin_unknown")
+            components.update(
+                Text(_say("delegation_components", plugin=plugin, hook=hook))
+            )
         self._show_says(on, word)
         self._show_ready()
         self._show_agents()
@@ -4599,12 +4636,22 @@ class DelegationScreen(_TabbedScreen[None]):
             if on is None
             else _say("deleg_is_on" if on else "deleg_is_off")
         )
+        if self._saved == "needs_attention" and not self._switching:
+            head = _say("delegation_attention")
         self.query_one("#dsays-head", Static).update(
-            Text(head, _style("foreground", "bold"))
+            Text(
+                head,
+                _style(
+                    "warning" if self._saved == "needs_attention" else "foreground",
+                    "bold",
+                ),
+            )
         )
         about = self.query_one("#hooks-title", Static)
-        about.display = on is not None and bool(
-            models_that_can_run(self._selection.entries)
+        about.display = (
+            on is not None
+            and (on or "skill" not in self._hooks)
+            and bool(models_that_can_run(self._selection.entries))
         )
         if on is not None:
             about.update(
@@ -4652,7 +4699,7 @@ class DelegationScreen(_TabbedScreen[None]):
         boxes = self._boxes()
         on = any(boxes.values())  # both off is delegation off: the hooks go
         touched = boxes != self._saved_boxes()
-        unread = self._saved not in ("off", "hook")
+        unread = self._saved not in ("off", "hook", "needs_attention")
         if on or unread:  # the tab may be minutes old: ask again, not the cache
             await self._check_claude()
         if self._saved is None:
@@ -9340,25 +9387,44 @@ class OnexTui(App[int]):
         words = tui_design().delegation
         state = "on" if choice.on else "off"
         failed = False
+        restart = False
+        document: dict[str, object] = {}
         for argv in choice.commands:
             code, out, err = await self._runner.capture(argv)
+            document = _last_json_object(out) or {}
+            restart |= bool(document.get("restart_note"))
             if code:
                 failed = True
                 reason = _delegation_fix(out, err, on=choice.on)
                 outcome = Text(
                     f"{glyphs.failed} "
                     + words.not_switched.format(state=state, reason=reason),
-                    style=_style("error"),
+                    style=_style("warning"),
                 )
                 break
         else:
             done = choice.done or (
                 words.switched_on if choice.on else words.switched_off
             )
+            if "skill" in document and choice.done is None:
+                profile = (
+                    "developer"
+                    if document.get("profile") == "developer"
+                    else "customer"
+                )
+                done = _say(f"delegation_toast_{profile}_{state}")
             outcome = Text(f"{glyphs.done} {done}", style=_style("success"))
         await self._refresh_status()  # the open tab shows the state just read
         if outcome is not None:
             self._toast(outcome, ok=not failed)
+        if (
+            not failed
+            and "skill" in document
+            and isinstance(self.screen, DelegationScreen)
+        ):
+            return _say("delegation_restart") if restart else ""
+        if restart and not failed and isinstance(outcome, Text):
+            outcome.append("\n" + _say("delegation_restart"))
         return outcome
 
     async def claude_code(self) -> tuple[str, str]:
