@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -31,6 +31,9 @@ from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup impor
 )
 from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_request import (
     ModelModelSetupRequest,
+)
+from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_result import (
+    ModelModelSetupResult,
 )
 
 pytestmark = pytest.mark.unit
@@ -64,7 +67,9 @@ def stub_server() -> Iterator[str]:
     server.server_close()
 
 
-def _delegate_like_onex(tmp_path: Path, called: list[str]):  # type: ignore[no-untyped-def]
+def _delegate_like_onex(
+    tmp_path: Path, called: list[str]
+) -> Callable[..., tuple[int, str, str]]:
     """Resolve the pinned backend as ``onex delegate`` does, then call it."""
 
     def run(backend_id: str, model: str | None = None) -> tuple[int, str, str]:
@@ -116,7 +121,7 @@ def home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     return state
 
 
-def _add(handler: HandlerModelSetup, url: str):  # type: ignore[no-untyped-def]
+def _add(handler: HandlerModelSetup, url: str) -> ModelModelSetupResult:
     return handler.handle(
         ModelModelSetupRequest(operation="add_local", url=url, models=(_MODEL,))
     )
