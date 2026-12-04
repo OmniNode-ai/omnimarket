@@ -11,14 +11,6 @@ is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
-  - id: req-omn26220-producer
-    statement: A harness pin reaches the harness handler on its own topic and a non-harness pin stays on the generic topic.
-    acceptance:
-      - id: DoD1
-        statement: >-
-          DoD1: a delegation whose backend_id the overlay declares as a harness backend is published to the
-          harness-execute topic and its answer and per-attempt cost come back as the terminal -- falsifier: uv run
-          pytest tests/unit/delegation/test_harness_execute_producer_omn26220.py -q fails
   - id: req-omn26220-review-rung
     statement: The review harness rung casts its vote through one onex delegate pinned to its harness backend, which the harness handler serves, with the vote contract unchanged.
     acceptance:
@@ -84,3 +76,19 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_delegation_routing_reducer/test_omn26220_is_house_tenant.py -q --no-cov
         cwd: .
+  - id: dod-omn26220-retire-deleted-dod1
+    description: >-
+      DoD1 is no longer a criterion of OMN-26220; the ticket now carries AC1 to AC5 only. This item retires the claim
+      the producer item made on DoD1 and binds no criterion. Its check keeps the producer tests running.
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/delegation/test_harness_execute_producer_omn26220.py -q --no-cov
+        cwd: .
+    supersedes_ac_binding:
+      - item: dod-omn26220-producer
+        label: DoD1
+        reason_kind: no_longer_applicable
+        reason: DoD1 was deleted from the ticket, so the item that bound it no longer proves a criterion the ticket carries.
+        retired_by: q-auto7010-0256
+        retired_at: "2026-12-04T03:24:30Z"
