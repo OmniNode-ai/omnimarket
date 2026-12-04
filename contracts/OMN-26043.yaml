@@ -522,3 +522,12 @@ dod_evidence:
   - check_type: command
     check_value: uv run python -m omnimarket.nodes.node_trigger_declaration_check_effect --root . --contract src/omnimarket/nodes/node_remote_lane_start_effect/contract.yaml
     cwd: .
+- id: dod-omn26043-probe-settings-settable-in-store
+  description: The overlay setting set node declares the delegation check probe's settings (the whole probe document, then the fall_through leg), so the dev settings store accepts the fall-through model for C13 and C14, refuses it until the document exists, and refuses a malformed fall-through writing nothing.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_delegation_check_probe.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
