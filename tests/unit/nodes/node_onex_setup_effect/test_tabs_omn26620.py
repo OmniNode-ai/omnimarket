@@ -71,7 +71,7 @@ SUBTITLES = {
     "config": "keys, and the models they give",
     "model": "the order tasks try",  # AC73
     "delegation": "let Claude Code hand tasks to your models",
-    "dashboard": "usage, cost and savings",
+    "dashboard": "what delegation saved you",  # AC77 page head.
     # AC78 describes the optional stack in the page heading.
     "docker": "optional: run the whole stack on this computer",
     "settings": "account, look and notifications",
@@ -134,7 +134,13 @@ async def test_every_page_uses_the_whole_width(
         ]
         if edges:
             assert min(r.x for r in edges) <= 1, edges
-            assert max(r.right for r in edges) == size[0], edges
+            # AC77 preserves every model row with a scrollable Dashboard body.
+            scrollbar = (
+                one(the_app, "#board").scrollbar_size_vertical
+                if page == "dashboard"
+                else 0
+            )
+            assert max(r.right for r in edges) + scrollbar == size[0], edges
 
 
 @pytest.mark.parametrize(

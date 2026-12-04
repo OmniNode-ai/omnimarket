@@ -284,7 +284,7 @@ model_table:
     config: "Tab next screen · Space ticks · Enter moves on · I details · / search · F filter · S sort · Ctrl+S saves · Ctrl+G guided setup · Esc back"
     model: "Tab next screen · Enter selects · A auto · R remove · I details · / search · F filter · S sort · Esc back"
     delegation: "Tab next screen · Space switches · I details · Ctrl+S saves · Esc back"
-    dashboard: "Tab next screen · S start · Enter opens · X stop · Esc back"
+    dashboard: "enter open in browser · s start or stop · r refresh · esc back · ? keys"
     docker: "s start or stop · enter show log · esc back · ? keys"
   # The tables on the Config tab (found models, tick boxes) and the Model tab
   # (the set-up models, the one tried first marked), mockups pages 4 and 5.
@@ -415,7 +415,7 @@ dashboard:
   start: [dashboard, start, --json]
   open: [dashboard, open, --local, --json]
   cloud_title: Cloud dashboard
-  cloud_soon: "○ coming soon"
+  cloud_soon: "○ Coming soon"
   stop: [dashboard, stop, --json]
   running: "Running (process {pid}). Press Enter, use the Open button, or run onex dashboard open --local to open it."
   not_running: "Not running. {fix}"
@@ -425,10 +425,10 @@ dashboard:
   failed: "Dashboard {action} did not work: {reason}"
   # The Dashboard tab (OMN-26620 mockup page 7): state beside the title, the
   # address under it, one footer line; a failure is one plain sentence.
-  state_running: "{dot} running"
-  state_running_nopid: "{dot} running"
-  state_stopped: "{dot_off} stopped"
-  state_reading: "{dot_reading} checking…"
+  state_running: "{dot} Running"
+  state_running_nopid: "{dot} Running"
+  state_stopped: "{dot_off} Stopped"
+  state_reading: "{dot_reading} Reading status"
   state_unread: "{dot_reading} status unknown"
   dot_on: "●"
   dot_off: "○"
@@ -515,7 +515,7 @@ words:
   about_config: "keys, and the models they give"
   about_model: the order tasks try
   about_delegation: let Claude Code hand tasks to your models
-  about_dashboard: "usage, cost and savings"
+  about_dashboard: "what delegation saved you"
   about_docker: "optional: run the whole stack on this computer"
   # AC78 — unconfirmed, amendment 16
   docker_about_title: "What it is"
@@ -706,12 +706,24 @@ words:
   deleg_tasks_handled_one: "{count} task handled"
   hint_delegation_tasks_on: "space turn off · enter open task · esc back · ? keys"
   hint_delegation_tasks_off: "space turn on · enter open task · esc back · ? keys"
-  dash_local: "Local"
+  # AC77: measured dashboard figures and recovery actions.
+  dash_models: "By model"
+  dash_best_summary: "Best day {day} {amount}"
+  dash_no_breakdown: "The usage record has no complete model breakdown. Press r to refresh."
+  dash_incomplete: "Some costs haven't been measured. Press r to refresh."
+  dash_usage_stopped: "● Your usage couldn't be read: the local dashboard is stopped. Press s to start it."
+  dash_usage_missing: "● Your usage couldn't be read: no daily figures are available. Press r to refresh."
+  dash_status_missing: "The local dashboard status is unavailable. Press r to refresh."
+  dash_reason_retry: "{reason}. Press r to refresh."
+  dash_browser_closed: "The browser couldn't open here. Open the dashboard on the computer where it runs."
+  dash_retry: "Could not {action} the dashboard. Press r to refresh."
+  hint_dashboard_unknown: "r refresh · esc back · ? keys"
+  dash_local: "Local dashboard"
   dash_on_this: "on this computer"
   dash_cloud: "Cloud"
   dash_cloud_about: "The same figures for all your computers, from any browser."
   dash_week: "Last 7 days"
-  dash_since_today: "since {time} today"
+  dash_since_today: "since {time}"
   dash_since: "since {when}"
   dash_address: "Address"
   dash_keys_running: "enter open in browser · s stop"
@@ -725,7 +737,7 @@ words:
   dash_spent: "{amount} spent"
   dash_best: "Best day"
   dash_best_day: "{day}  ·  {amount}"
-  dash_modelled: "Savings are modelled,\nnot billed."
+  dash_modelled: "Saved = what Claude would have cost, minus what your models cost."
   dash_per_day: "Saved per day ($)"
   chart_block: "█"
   keys_title: Keys
@@ -734,8 +746,8 @@ words:
   hint_model: "enter make 1st · t test · x remove · esc back · ? keys"
   hint_delegation_on: "space turn off · esc back · ? keys"
   hint_delegation_off: "space turn on · esc back · ? keys"
-  hint_dashboard_running: "enter open in browser · s stop · esc back · ? keys"
-  hint_dashboard_stopped: "s start · esc back · ? keys"
+  hint_dashboard_running: "enter open in browser · s stop · r refresh · esc back · ? keys"
+  hint_dashboard_stopped: "s start · r refresh · esc back · ? keys"
   hint_docker_stopped: "s start · enter show log · esc back · ? keys"
   hint_docker_running: "s stop · enter show log · esc back · ? keys"
   hint_settings: "esc back · ? keys"
@@ -809,7 +821,7 @@ words:
   problem_config: "Could not add the models. Run /doctor."
   problem_model: "Could not change the model. Run /doctor."
   problem_delegation: "Could not change delegation. Run /doctor."
-  problem_dashboard: "Could not start the dashboard. Run /doctor."
+  problem_dashboard: "The dashboard couldn't finish that action. Press r to refresh."
   problem_metering: "Could not read your usage. Run /doctor."
   problem_themes: "Could not change the theme."
   metering_title: "Usage and cost"
@@ -1229,6 +1241,7 @@ keys:
     rows:
       - ["space", "turn delegation on or off"]
       - ["s", "start or stop the dashboard"]
+      - ["r", "refresh the dashboard figures"]
       - ["enter", "open the dashboard in a browser"]
   - title: Docker and Metering
     rows:

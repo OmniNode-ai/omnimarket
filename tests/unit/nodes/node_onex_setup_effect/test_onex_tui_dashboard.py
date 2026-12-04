@@ -11,7 +11,7 @@ Failure modes (drafted by onex delegate run cca1ea97, checked here):
   D3  a stopped dashboard's fix (from the CLI) is not shown.
   D4  S does not start it, or the tab closes, or the state is not re-read.
   D5  Enter does not open it.
-  D6  X does not stop it.
+  D6  S does not stop it, or X still stops it.
   D7  a failed action shows no reason and no Failed pop-up.
 """
 
@@ -127,7 +127,7 @@ async def test_a_running_dashboard_shows_its_url_and_process() -> None:
     async with app.run_test(size=(160, 44)) as pilot:
         await _open_dashboard(pilot)
         assert isinstance(app.screen, DashboardScreen)
-        assert "● running" in _state(app)
+        assert "● Running" in _state(app)
 
 
 async def test_a_stopped_dashboard_shows_the_clis_fix() -> None:
@@ -135,7 +135,7 @@ async def test_a_stopped_dashboard_shows_the_clis_fix() -> None:
     app = _app(_Dashboard(running=False))
     async with app.run_test(size=(160, 44)) as pilot:
         await _open_dashboard(pilot)
-        assert "○ stopped" in _state(app)
+        assert "○ Stopped" in _state(app)
         # OMN-26620: the CLI's fix (a command with flags) is not printed.
         assert "onex setup --action repair" not in _state(app)
 
@@ -150,7 +150,7 @@ async def test_s_starts_it_keeps_the_tab_and_reads_the_state_again() -> None:
         await _settle(pilot, 16)
         assert ("dashboard", "start", "--json") in runner.calls
         assert isinstance(app.screen, DashboardScreen)
-        assert "● running" in _state(app)
+        assert "● Running" in _state(app)
 
 
 async def test_enter_opens_it_and_s_stops_it() -> None:
@@ -169,7 +169,7 @@ async def test_enter_opens_it_and_s_stops_it() -> None:
         await _settle(pilot, 16)
         assert ("dashboard", "stop", "--json") in runner.calls
         assert isinstance(app.screen, DashboardScreen)
-        assert "○ stopped" in _state(app)
+        assert "○ Stopped" in _state(app)
 
 
 async def test_a_failed_start_shows_the_fix_and_pops_up_failed(
@@ -190,6 +190,6 @@ async def test_a_failed_start_shows_the_fix_and_pops_up_failed(
         await pilot.press("s")
         await _settle(pilot, 16)
         note = str(app.screen.query_one("#bnote").render())
-        assert "Could not start the dashboard. Run /doctor." in note
+        assert "Could not start the dashboard. Press r to refresh." in note
         assert "onex setup --action repair" not in note
-        assert ("Failed", "error") in shown
+        assert ("Failed", "warning") in shown  # AC77 uses amber for a failed start.

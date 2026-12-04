@@ -40,6 +40,11 @@ _MEANING = {
     "start_or_stop": "start/stop",
     "toggle_stack": "start/stop",  # AC78
     "show_log": "open",  # AC78: Enter opens the log
+    # PageUp and PageDown scroll on Providers (AC68) and Dashboard (AC77).
+    "details_page(-1)": "page up",
+    "scroll_body('page_up')": "page up",
+    "details_page(1)": "page down",
+    "scroll_body('page_down')": "page down",
     "flip": "on/off",
     "change_key": "change key",
     "remove": "remove",
@@ -59,6 +64,7 @@ _HINTS = (
     "hint_delegation_tasks_off",
     "hint_dashboard_running",
     "hint_dashboard_stopped",
+    "hint_dashboard_unknown",  # AC77
     "hint_docker_stopped",
     "hint_docker_running",
 )

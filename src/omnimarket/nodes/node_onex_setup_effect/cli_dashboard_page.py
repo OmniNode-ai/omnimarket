@@ -12,10 +12,12 @@ from collections.abc import Callable, Sequence
 from decimal import Decimal
 
 from rich.cells import cell_len
+from rich.table import Table
 from rich.text import Text
 
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import (
     ModelTuiDay,
+    ModelTuiModelUse,
 )
 
 Say = Callable[..., str]
@@ -54,45 +56,71 @@ def _number_first(
     text.stylize(strong, start, start + len(number))
 
 
+def _amount(values: Sequence[Decimal | None], say: Say) -> str:
+    total = _total(values)
+    return say("config_not_measured") if total is None else f"${total:.2f}"
+
+
 def week_figures(
     days: Sequence[ModelTuiDay], *, say: Say, style: Style, compact: bool
 ) -> Text:
-    """The week's saving, tasks, spend and best day."""
-    muted, strong = style("muted"), f"bold {style('foreground')}"
+    """The four figures summarize the same days plotted in the chart."""
     if not days:
-        return Text(say("config_not_measured"), muted)
-    unmeasured = say("config_not_measured")
-    saved = _total([d.saved_usd for d in days])
-    spent = _total([d.spent_usd for d in days])
+        return Text(say("config_not_measured"), style("muted"))
+    muted, strong = style("muted"), f"bold {style('foreground')}"
     text = Text()
-    if saved is None:
-        text.append(say("dash_saved", amount=unmeasured), muted)
-    else:
-        text.append(say("dash_saved", amount=f"${saved:.2f}"), strong)
-    text.append("\n" + say("dash_this_week") + "\n\n", muted)
-    count = sum(d.tasks for d in days)
-    words = say("dash_tasks_short" if compact else "dash_tasks", count=count)
-    _number_first(text, words, str(count), strong=strong, muted=muted)
-    amount = unmeasured if spent is None else f"${spent:.2f}"
-    text.append("\n")
-    _number_first(
-        text,
-        say("dash_spent", amount=amount),
-        amount,
-        strong=muted if spent is None else strong,
-        muted=muted,
-    )
-    if compact:
-        return text
-    if saved:
-        best = max(days, key=lambda d: d.saved_usd or Decimal(0))
-        text.append("\n\n" + say("dash_best") + "\n", muted)
+    count = sum(day.tasks for day in days)
+    saved = _amount([day.saved_usd for day in days], say)
+    spent = _amount([day.spent_usd for day in days], say)
+    separator = "\n" if compact else say("hint_separator")
+    for words, number in (
+        (say("dash_saved", amount=saved), saved),
+        (say("dash_tasks_short", count=count), str(count)),
+        (say("dash_spent", amount=spent), spent),
+    ):
+        if text:
+            text.append(separator, muted)
+        _number_first(text, words, number, strong=strong, muted=muted)
+    if all(day.saved_usd is not None for day in days):
+        best = max(days, key=lambda day: day.saved_usd or Decimal(0))
         text.append(
-            say("dash_best_day", day=f"{best.day:%a}", amount=f"${best.saved_usd:.2f}"),
-            strong,
+            separator
+            + say(
+                "dash_best_summary",
+                day=f"{best.day:%a}",
+                amount=f"${best.saved_usd:.2f}",
+            ),
+            muted,
         )
-    text.append("\n\n" + say("dash_modelled"), muted)
     return text
+
+
+def model_figures(
+    days: Sequence[ModelTuiDay], *, say: Say, style: Style
+) -> Table | Text:
+    """Group the daily breakdown by model, preserving unknown amounts."""
+    measured: dict[str, list[ModelTuiModelUse]] = {}
+    for day in days:
+        if day.tasks != sum(row.tasks for row in day.by_model):
+            return Text(say("dash_no_breakdown"), style("warning"))
+        for row in day.by_model:
+            if not row.model:
+                return Text(say("dash_no_breakdown"), style("warning"))
+            measured.setdefault(row.model, []).append(row)
+    if not measured:
+        return Text(say("dash_no_breakdown"), style("warning"))
+    table = Table.grid(padding=(0, 2))
+    for _ in range(4):
+        table.add_column(overflow="fold")
+    for model, rows in measured.items():
+        count = sum(row.tasks for row in rows)
+        table.add_row(
+            Text(model),
+            say("dash_tasks_short", count=count),
+            say("dash_spent", amount=_amount([row.spent_usd for row in rows], say)),
+            say("dash_saved", amount=_amount([row.saved_usd for row in rows], say)),
+        )
+    return table
 
 
 def _value(value: Decimal) -> str:

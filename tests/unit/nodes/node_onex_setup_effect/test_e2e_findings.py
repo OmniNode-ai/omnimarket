@@ -125,6 +125,6 @@ async def test_start_shows_running_and_says_so_at_once(
             await pilot.pause(0.05)
         state = str(app.screen.query_one("#bstate").render())
         note = str(app.screen.query_one("#bnote").render())
-        # Page 05: the state word alone; no process id.
-        assert "● running" in state, state
+        # AC77 puts the address alongside the running status.
+        assert "● Running" in state, state
         assert "running" in note.lower(), note

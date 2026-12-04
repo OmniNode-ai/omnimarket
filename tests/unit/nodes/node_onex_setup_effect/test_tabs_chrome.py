@@ -32,7 +32,7 @@ _FOOTER = {
         ("config", "hint_config"),
         ("model", "hint_model"),
         ("delegation", "hint_delegation_on"),
-        ("dashboard", "hint_dashboard_stopped"),
+        ("dashboard", "hint_dashboard_unknown"),
     )
 }
 
