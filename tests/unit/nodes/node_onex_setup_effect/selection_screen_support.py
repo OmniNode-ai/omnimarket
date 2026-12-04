@@ -93,8 +93,8 @@ def token(theme: str, name: str) -> str:
 
 def same_colour(drawn: str | None, wanted: str) -> bool:
     """Textual rounds a theme colour on its way to the screen: one step a channel."""
-    if drawn is None:
-        return False
+    if drawn is None or not drawn.startswith("#"):
+        return False  # nothing painted: the terminal's own colour shows
     return all(
         abs(int(drawn[i : i + 2], 16) - int(wanted[i : i + 2], 16)) <= 1
         for i in (1, 3, 5)

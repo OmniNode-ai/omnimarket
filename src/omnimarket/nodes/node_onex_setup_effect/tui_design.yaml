@@ -3,17 +3,17 @@
 # written in code. Loaded and checked by models/model_tui_design.py.
 
 # Colour roles (OMN-26620 AC23). Every widget and every line of output uses these
-# by name. Violet is the accent, used sparingly; cyan is the secondary, for charts
+# by name. The website blue is the accent, used sparingly; cyan is the secondary, for charts
 # and links only. Every text role reads at 4.5:1 or better on background and surface.
 theme:
   name: onex-dark
   dark: true
   # terminal: the screen shows the terminal's own background (nothing painted);
   # black: the screen is painted with the background, surface and panel below.
-  ground: black
-  primary: "#A78BFA"
+  ground: terminal
+  primary: "#60A5FA"
   secondary: "#22D3EE"
-  accent: "#A78BFA"
+  accent: "#60A5FA"
   success: "#4ADE80"
   info: "#22D3EE"
   warning: "#FBBF24"
@@ -24,7 +24,7 @@ theme:
   surface: "#1A1D24"
   panel: "#1A1D24"
   boost: "#FFFFFF08"
-  border: "#3A404D"
+  border: "#4B5364"
   chip: "#252A35"
   toggle_on: "#1F3A2B"
   toggle_off: "#353A44"
@@ -1139,10 +1139,10 @@ themes:
   onex-light:
     name: onex-light
     dark: false
-    ground: black
-    primary: "#6D28D9"
+    ground: terminal
+    primary: "#2563EB"
     secondary: "#0E7490"
-    accent: "#6D28D9"
+    accent: "#2563EB"
     success: "#166534"
     info: "#0E7490"
     warning: "#92400E"

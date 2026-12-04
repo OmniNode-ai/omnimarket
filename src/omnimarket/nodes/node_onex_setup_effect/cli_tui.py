@@ -152,6 +152,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_shell import (
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import (
     active_colours,
     colours_for,
+    restore_truecolour,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import (
     style as _style,
@@ -6514,6 +6515,7 @@ class OnexTui(App[int]):
         stored_key: StoredKey | None = None,
         load_usage: Callable[[], Awaitable[ModelTuiUsage]] | None = None,
     ) -> None:
+        restore_truecolour(os.environ)  # before the console reads it
         super().__init__(ansi_color=tui_design().theme.paint().ansi)
         self._load_usage = load_usage or _load_usage
         #: The measured numbers the pages show, as last read.
@@ -6525,9 +6527,8 @@ class OnexTui(App[int]):
         self._read_server: ReadServer = read_server or _default_read_server
         design = tui_design()
         themes_to_register = [design.theme, *design.themes.values()]
-        paint = design.theme.paint()
         for tokens in themes_to_register:
-            own = tokens is design.theme
+            paint = tokens.paint()  # none of its own where the terminal's shows
             self.register_theme(
                 Theme(
                     name=tokens.name,
@@ -6539,9 +6540,9 @@ class OnexTui(App[int]):
                     warning=tokens.warning,
                     error=tokens.error,
                     foreground=tokens.foreground,
-                    background=paint.background if own else tokens.background,
-                    surface=paint.surface if own else tokens.surface,
-                    panel=paint.panel if own else tokens.panel,
+                    background=paint.background,
+                    surface=paint.surface,
+                    panel=paint.panel,
                     boost=tokens.boost,
                     variables={
                         "border": tokens.border,
@@ -6717,6 +6718,7 @@ class OnexTui(App[int]):
             _draw_diagram(tui_design(), self._welcome_tick)
         )
         self._render_status()
+        self._render_guide()
         for screen in self.screen_stack:
             if isinstance(screen, ThemeScreen):
                 screen.restyle()

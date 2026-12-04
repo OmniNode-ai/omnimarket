@@ -9,6 +9,7 @@ same names. Text built with no TUI running uses the default theme.
 
 from __future__ import annotations
 
+from collections.abc import MutableMapping
 from typing import Any
 
 from textual._context import active_app
@@ -43,6 +44,18 @@ _BUILT_IN: dict[str, str] = {
 _MUTED: float = 0.6
 
 _BUILT: dict[tuple[int, str], ModelTuiTheme] = {}
+
+#: Terminals that draw truecolour but are not named so by TERM.
+_TRUECOLOUR_TERMS = frozenset(
+    {"xterm-ghostty", "ghostty", "xterm-kitty", "wezterm", "alacritty"}
+)
+
+
+def restore_truecolour(env: MutableMapping[str, str]) -> None:
+    """Say COLORTERM again where ssh dropped it: without it these terminals are
+    taken for 16-colour ones and the whole screen turns grey."""
+    if not env.get("COLORTERM") and env.get("TERM", "") in _TRUECOLOUR_TERMS:
+        env["COLORTERM"] = "truecolor"
 
 
 def _plain(value: str | None) -> Color | None:

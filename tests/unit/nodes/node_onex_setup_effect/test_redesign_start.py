@@ -149,16 +149,15 @@ async def test_a_failed_status_read_keeps_the_raw_text_in_a_log(
 
 
 async def test_the_default_theme_is_onex_dark_on_its_own_background() -> None:
-    """D5: onex-dark is registered and is the default. Replaced by AC23 (D+):
-    it paints its own background."""
+    """D5: onex-dark is registered and is the default, on the terminal's own
+    background."""
     app = OnexTui(load_status=_ready)
     async with app.run_test() as pilot:
         await _launch(pilot)
         assert str(app.theme) == "onex-dark"
         theme = app.available_themes["onex-dark"]
-        design = tui_design().theme
-        assert theme.background == design.background
-        assert theme.surface == design.surface
+        assert theme.background == "ansi_default"
+        assert theme.surface == "ansi_default"
 
 
 def test_the_design_file_has_no_duplicate_keys() -> None:
