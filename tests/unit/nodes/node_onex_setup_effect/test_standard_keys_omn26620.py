@@ -41,6 +41,9 @@ _MEANING = {
     "toggle_stack": "start/stop",  # AC78
     "show_log": "open",  # AC78: Enter opens the log
     "refresh_stack": "refresh",  # AC78
+    # Models at 80x24: PageDown shows the Details below, PageUp the list.
+    "see_details": "page down",
+    "see_list": "page up",
     # PageUp and PageDown scroll on Providers (AC68) and Dashboard (AC77).
     "details_page(-1)": "page up",
     "scroll_body('page_up')": "page up",

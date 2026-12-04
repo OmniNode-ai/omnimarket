@@ -113,12 +113,17 @@ def box(
     panel.line((indent + bottom_left + flat * width + bottom_right, "muted"))
 
 
-def details(model: ShownModel, *, then: str, say: Say, style: Style) -> Text:
+def details(
+    model: ShownModel, *, then: str, say: Say, style: Style, named: bool = False
+) -> Text:
     """The Details panel (OMN-26620 AC73, AC75); ``then`` is the sentence on
     what is tried after the first, "" while delegation's order is not read."""
     panel = Lines(style)
+    if named:  # too long for the border: said here, folded, never cut
+        panel.line((model.name, "strong"))
+        panel.line()
     state = model.state
-    if model.status in ("failed", "unavailable"):
+    if model.status in ("failed", "unavailable") and state != say("model_row_refused"):
         reason = (
             "model_why_no_key" if model.status == "unavailable" else why(model.reason)
         )

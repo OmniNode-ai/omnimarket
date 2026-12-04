@@ -131,7 +131,11 @@ def test_the_usage_reader_takes_delegations_own_order(
     from omnimarket.handlers import delegation_first_choice
     from omnimarket.nodes.node_onex_setup_effect.cli_usage import read_usage
 
-    routes = tuple(SimpleNamespace(model_id=m) for m in (QWEN, AION3, GEMINI))
+    # OMN-26620 AC73: the reading keeps each route's backend and endpoint too.
+    routes = tuple(
+        SimpleNamespace(model_id=m, backend_id="b", endpoint_ref="")
+        for m in (QWEN, AION3, GEMINI)
+    )
 
     def ordered(task_type: str, db_path: Path | None = None) -> tuple[Any, ...]:
         del task_type, db_path

@@ -13,8 +13,7 @@ Failure modes:
   O3  the page claims an order that is not read, or a pick that is not made.
   O4  Enter makes a model first that is not tested or not working.
   O5  a key changes, adds or switches to Auto from Models.
-  O6  x removes without asking once, Cancel or Esc removes, or a refused
-      removal shows a terminal command.
+  O6  (a provider's only model: now R3 in test_models_review_omn26620.py)
   O7  t does not test the model's provider, or does not say it tests all of it.
   O8  the Details still draw the fallback diagram, or a raw provider error.
   O9  with no models the page is blank or shows empty boxes.
@@ -353,28 +352,6 @@ async def test_a_refused_removal_is_plain() -> None:
         await settle(pilot, 16)
         assert "onex models" not in screen_text(the_app)
         assert "Providers tab" in _note(the_app), _note(the_app)
-
-
-async def test_a_providers_only_model_is_not_asked_about() -> None:
-    """O6: the CLI cannot drop a key's only model; the page says what can."""
-
-    def chosen() -> ModelTuiSelection:
-        # Another model can run: removing the last runnable one asks instead
-        # (amendment 18 AC87, test_delegation_guard_omn26620).
-        local = model_entry(QWEN, provider="local", url=LOCAL_URL)
-        return ModelTuiSelection(entries=(local, model_entry(GEMINI)))
-
-    backend = Backend()
-    the_app = app(backend, chosen=chosen)
-    async with the_app.run_test(size=_SIZE) as pilot:
-        await _open(pilot)
-        await pilot.press("down")  # the hosted provider's only model
-        await pilot.press("x")
-        await settle(pilot, 8)
-        assert type(the_app.screen).__name__ == "ModelPickScreen"
-        assert "only model" in _note(the_app), _note(the_app)
-        assert "Providers tab" in _note(the_app)
-    assert _calls(backend, "models", "remove") == []
 
 
 @pytest.mark.parametrize("size", [(120, 34), (80, 24)])

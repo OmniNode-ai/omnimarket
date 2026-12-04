@@ -34,6 +34,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_config_page import (
     GivenModel,
     model_state,
 )
+from omnimarket.nodes.node_onex_setup_effect.cli_model_page import why
 from omnimarket.nodes.node_onex_setup_effect.cli_selection import (
     SelectTable,
     prefix,
@@ -203,6 +204,13 @@ def row_status(entry: ModelCatalogEntry) -> tuple[str, str, str]:
     else:
         word, role = "model_row_untested", "warning"
     return words["model_dot"], words[word], role
+
+
+def why_word(entry: ModelCatalogEntry) -> str:
+    """The word for why a model is not working; never the provider's own text."""
+    if entry.status == "unavailable":
+        return "model_why_no_key"
+    return why(entry.status_reason)
 
 
 def short_name(entry: ModelCatalogEntry, entries: Sequence[ModelCatalogEntry]) -> str:
@@ -883,7 +891,10 @@ class ModelTable(Widget):
     def action_details(self) -> None:
         entry = self.current()
         if entry is not None:
-            self.app.push_screen(ModelDetailsScreen(entry, self._label(entry)))
+            page = self._layout == "page"
+            self.app.push_screen(
+                ModelDetailsScreen(entry, self._label(entry), page=page)
+            )
 
     @on(DataTable.RowSelected, "#mt-rows")
     def _row_selected(self, event: DataTable.RowSelected) -> None:
@@ -1196,7 +1207,7 @@ def _picker_status(entry: ModelCatalogEntry) -> str:
 
 
 def _detail_rows(
-    entry: ModelCatalogEntry, provider_label: str
+    entry: ModelCatalogEntry, provider_label: str, *, page: bool = False
 ) -> list[tuple[str, str]]:
     """Each row's name and words come from tui_design.yaml (model_table.details)."""
     source = entry.sources
@@ -1244,9 +1255,14 @@ def _detail_rows(
         rows.append((say["pricing"], sourced(say["tiered"], "pricing")))
     for label, state in entry.capabilities.items():
         rows.append((label, sourced(say.get(state, unknown), f"capability.{label}")))
-    rows.append((say["status"], _table().status[entry.status].text))
-    if entry.status_reason:
-        rows.append((say["why"], entry.status_reason))
+    if page:  # the Models page's words; a provider's own text is not shown
+        rows.append((say["status"], row_status(entry)[1]))
+        if entry.status in ("failed", "unavailable"):
+            rows.append((say["why"], tui_design().words[why_word(entry)]))
+    else:
+        rows.append((say["status"], _table().status[entry.status].text))
+        if entry.status_reason:
+            rows.append((say["why"], entry.status_reason))
     if entry.metadata_fetched_at:
         stale = f"  {say['stale']}" if entry.metadata_stale else ""
         rows.append(
@@ -1266,24 +1282,32 @@ class ModelDetailsScreen(ModalScreen[None]):
     #md { width: 80; height: auto; max-height: 90%; border: round $accent; padding: 1 2; background: $panel; }
     #md Horizontal { height: auto; }
     #md .mdk { width: 14; color: $text-muted; }
+    ModelDetailsScreen.-page #md-title { margin-bottom: 1; }
     """
     BINDINGS = [Binding("escape,i,q", "close", tui_design().words["button_close"])]
 
     def __init__(
-        self, entry: ModelCatalogEntry, provider_label: str, *, picker: bool = False
+        self,
+        entry: ModelCatalogEntry,
+        provider_label: str,
+        *,
+        picker: bool = False,
+        page: bool = False,
     ) -> None:
-        super().__init__()
+        super().__init__(classes="-page" if page else "")
         self._entry = entry
         self._label = provider_label
         self._picker = picker
+        self._page = page
 
     def compose(self) -> ComposeResult:
         # Scrolls: on a small terminal the rows are taller than the screen.
         with VerticalScroll(id="md"):
             yield Label(
-                Text(_table().details["title"], style=f"bold {_colour('primary')}")
+                Text(_table().details["title"], style=f"bold {_colour('primary')}"),
+                id="md-title",
             )
-            details = _detail_rows(self._entry, self._label)
+            details = _detail_rows(self._entry, self._label, page=self._page)
             if self._picker:
                 words = tui_design().words
                 details = [
