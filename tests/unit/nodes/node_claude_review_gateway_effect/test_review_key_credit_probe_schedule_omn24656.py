@@ -88,7 +88,7 @@ def _rendered_environment(tmp_path: Path) -> dict[str, str]:
             project_path=str(branch),
             expected_revision=revision,
             path_overrides={
-                "ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "overlays"),
+                "ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "overlay_store"),
                 LAB_HOSTS_VARIABLE: str(table),
             },
             ledger_path=str(tmp_path / "ledger.md"),
@@ -157,7 +157,9 @@ def test_the_rendered_unit_runs_the_tick_module_on_the_declared_interval(
             mode="dry-run",
             project_path=str(branch),
             expected_revision=revision,
-            path_overrides={"ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "overlays")},
+            path_overrides={
+                "ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "overlay_store")
+            },
             ledger_path=str(tmp_path / "ledger.md"),
         )
     )
@@ -299,10 +301,10 @@ def test_the_real_probe_command_refuses_when_the_unit_lacks_the_lab_host_table(
 def _overlay_root(
     tmp_path: Path, document: dict[str, str], overlay_id: str = PROBE_OVERLAY_ID
 ) -> Path:
-    home = tmp_path / "overlays" / overlay_id
+    home = tmp_path / "overlay_store" / overlay_id
     home.mkdir(parents=True)
     (home / "overlay.yaml").write_text(yaml.safe_dump(document), encoding="utf-8")
-    return tmp_path / "overlays"
+    return tmp_path / "overlay_store"
 
 
 class _Runner:
@@ -533,7 +535,7 @@ def test_the_probe_has_its_own_overlay_id_so_the_gateways_sections_do_not_break_
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     state = _configured(tmp_path, monkeypatch)
-    gateway_overlay = tmp_path / "overlays" / NODE
+    gateway_overlay = tmp_path / "overlay_store" / NODE
     gateway_overlay.mkdir(parents=True)
     (gateway_overlay / "overlay.yaml").write_text(
         yaml.safe_dump(
