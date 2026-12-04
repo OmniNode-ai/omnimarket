@@ -26,6 +26,10 @@ Failure modes, each caught below:
   R6  a workspace noun, a pronoun about the user or the assistant, a code
       identifier, a short "What's X?" or a non-English word is not seen as
       tying the prompt to the session (review round 1, B3).
+  R7  a short where/who/which/when question, a yes/no state question or an
+      imperative about "the <noun>" with no general anchor is delegated,
+      though the noun can only be the session's; while a definition or
+      mechanism ask about "the <noun>" must stay delegated (review round 2).
 """
 
 from __future__ import annotations
@@ -151,6 +155,21 @@ MUST_STAY: list[tuple[str, str]] = [
     ("Explain por qué falló mi servidor", "Spanish"),
     ("List los archivos en mi carpeta", "Spanish"),
     ("Explique ce que fait ce fichier", "French"),
+    # Review round 2: short questions and imperatives about "the <noun>" with no
+    # general anchor; the noun is something of the session's, whatever it is.
+    ("who maintains the parser?", "who, the parser"),
+    ("whose job is the cleanup?", "whose, the cleanup"),
+    ("which flag enables the tracer?", "which, the tracer"),
+    ("when does the snapshot expire?", "when, the snapshot"),
+    ("where does the cache live?", "where, the cache"),
+    ("is the importer healthy?", "yes/no state, the importer"),
+    ("was the mirror refreshed?", "yes/no state, the mirror"),
+    ("has the mirror caught up?", "yes/no state, the mirror"),
+    ("can the indexer skip archives?", "yes/no state, the indexer"),
+    ("compare the two drafts", "imperative, the drafts"),
+    ("rename the exporter to reporter", "imperative, the exporter"),
+    ("list every option the importer takes", "imperative, the importer"),
+    ("summarize the handbook", "summarize with no text given"),
 ]
 
 SELF_CONTAINED: list[str] = [
@@ -208,6 +227,14 @@ SELF_CONTAINED: list[str] = [
     "Implement binary search in Python",
     "Show me an example of a Python context manager",
     "Draft a short thank-you note to a colleague for helping with a launch",
+    # Review round 2: definition and mechanism asks about "the <noun>" stay
+    # delegated.
+    "Explain the placebo effect",
+    "Describe the water cycle",
+    "What are the primary colors?",
+    "Why do the tides change?",
+    "How does the thermostat work?",
+    "What is the greenhouse effect?",
 ]
 
 
