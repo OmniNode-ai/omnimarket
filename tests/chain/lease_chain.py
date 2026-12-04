@@ -429,8 +429,9 @@ MUTATIONS: Final[dict[str, Any]] = {
 
 
 # -------------------------------------------------- the profiles, conftest-free
-# tests/chain/conftest.py names the landing overlays, so the lease suites take
-# their profile and mutation fixtures from here: import them into the test
+# tests/chain/conftest.py names profiles the lease suites do not use, so
+# the lease suites take their profile and mutation fixtures from here: import
+# them into the test
 # module and pytest collects them there.
 LEASE_PROFILES: Final[list[Any]] = [
     pytest.param("inmemory", id="inmemory"),
