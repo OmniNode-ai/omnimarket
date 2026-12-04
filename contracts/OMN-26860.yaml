@@ -8,6 +8,26 @@ summary: NodeLogPersistenceEffect declares one failure terminal and a dead-lette
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn26860-ac2-contract-test:
+      - label: AC2
+        criterion_hash: "117395322874a1505e163b5b4a71c831e63b8599a5cc9532bc88b612a706e684"
+        proposed_by: lane=q-p0gwdispatch-1540c
+        accepted_by: lane=q-p0gwaccept-1740c
+        accepted_at: "2026-12-03T17:55:00Z"
+    dod-omn26860-ac1-five-whys:
+      - label: AC1
+        criterion_hash: "0bf31f58138a4439d54bcee14f949e6780ad21e99bacad4ce2fef2041f88870d"
+        proposed_by: lane=q-p0gwdispatch-1540c
+        accepted_by: lane=q-p0gwaccept-1740c
+        accepted_at: "2026-12-03T17:55:00Z"
+    dod-omn26860-ac3-dev-log-clean:
+      - label: AC3
+        criterion_hash: "8c31b1100ef2c655dbcbd220b4ab69586365b7eb0363f42444982646a7e015bb"
+        proposed_by: lane=q-p0gwdispatch-1540c
+        accepted_by: lane=q-p0gwaccept-1740c
+        accepted_at: "2026-12-03T17:55:00Z"
 requirements:
   - id: req-omn26860-declared-address
     statement: The log persistence contract declares one failure terminal and a dead-letter topic, and the delegate skill contract resolves one answer address for every subscribed topic.
@@ -31,12 +51,6 @@ dod_evidence:
     description: "The log persistence contract declares one failure terminal and a dead-letter topic; fails on the base with the terminal and dlq_topics missing."
     source: manual
     binds_ac: [AC2]
-    ac_bindings:
-      - label: AC2
-        criterion_hash: "117395322874a1505e163b5b4a71c831e63b8599a5cc9532bc88b612a706e684"
-        proposed_by: lane=q-p0gwdispatch-1540c
-        accepted_by: lane=q-p0gwaccept-1740c
-        accepted_at: "2026-12-03T17:55:00Z"
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/delegation/test_omn26860_dispatch_address_and_dlq_declared.py -q --no-cov
@@ -45,12 +59,6 @@ dod_evidence:
     description: "AC1: the five-whys comment is written on the ticket and is not readable from hosted CI; the hosted check pins the first cause the chain ends in, the log persistence contract declaring its failure terminal and dead-letter topic, which fails on the base and passes at the head."
     source: manual
     binds_ac: [AC1]
-    ac_bindings:
-      - label: AC1
-        criterion_hash: "0bf31f58138a4439d54bcee14f949e6780ad21e99bacad4ce2fef2041f88870d"
-        proposed_by: lane=q-p0gwdispatch-1540c
-        accepted_by: lane=q-p0gwaccept-1740c
-        accepted_at: "2026-12-03T17:55:00Z"
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/delegation/test_omn26860_dispatch_address_and_dlq_declared.py -q --no-cov
@@ -59,12 +67,6 @@ dod_evidence:
     description: "AC3: the 30 minute dev runtime log count after the fix runs on dev is read on the dev host and is not readable from hosted CI; the hosted check pins the declaration whose absence raised the logged errors, which fails on the base and passes at the head."
     source: manual
     binds_ac: [AC3]
-    ac_bindings:
-      - label: AC3
-        criterion_hash: "8c31b1100ef2c655dbcbd220b4ab69586365b7eb0363f42444982646a7e015bb"
-        proposed_by: lane=q-p0gwdispatch-1540c
-        accepted_by: lane=q-p0gwaccept-1740c
-        accepted_at: "2026-12-03T17:55:00Z"
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/delegation/test_omn26860_dispatch_address_and_dlq_declared.py -q --no-cov
