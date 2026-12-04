@@ -68,7 +68,6 @@ from textual.content import Content
 from textual.coordinate import Coordinate
 from textual.css.query import NoMatches
 from textual.geometry import Region
-from textual.message import Message
 from textual.screen import ModalScreen, Screen
 from textual.theme import Theme
 from textual.timer import Timer
@@ -125,6 +124,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_model_page import (
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_model_table import (
     ModelTable,
+    ProviderModelTable,
     context_words,
     entry_key,
     price_pair,
@@ -3016,7 +3016,7 @@ class SetupScreen(_TabbedScreen[None]):
         else:
             say = _say("models_found", count=len(entries))
         if isinstance(self, ProviderModelsScreen):
-            say = self.header_text(len(entries))
+            say = self.header_text()
         note.update(say)
         self._show_step()
 
@@ -3152,43 +3152,29 @@ class SetupScreen(_TabbedScreen[None]):
         self._leave("config")
 
 
-class ProviderModelTable(ModelTable):
-    """One provider's rows, with a final action for a local server."""
-
-    class AnotherServer(Message):
-        pass
-
-    def __init__(self, *, local: bool) -> None:
-        super().__init__(selectable=True, id="found", layout="found")
-        self.local = local
-
-    def _redraw(self) -> None:
-        super()._redraw()
-        if self.local:
-            self.query_one("#mt-rows", DataTable).add_row(
-                "", Text(_say("add_another_server")), key="another-server"
-            )
-
-    @on(DataTable.RowSelected, "#mt-rows")
-    def _another(self, event: DataTable.RowSelected) -> None:
-        if event.row_key.value == "another-server":
-            event.stop()
-            self.post_message(self.AnotherServer())
-
-
 class ProviderModelsScreen(SetupScreen):
     """The models step over Providers. All edits are staged until Save."""
 
     TAB = ""
-    HINT = "add_tick_hint"
+    HINT = "picker_hint"
     CSS = (
         SetupScreen.CSS
         + """
     ProviderModelsScreen { align: center middle; background: $background 60%; }
-    ProviderModelsScreen #form { width: 78; max-width: 94%; height: 80%; max-height: 28; padding: 1 2; }
-    ProviderModelsScreen #cfg-title { height: 1; margin-bottom: 1; }
+    ProviderModelsScreen #form { width: 96%; max-width: 122; height: 92%; max-height: 34; padding: 1 2; }
+    ProviderModelsScreen #picker-head { height: auto; margin-bottom: 1; }
+    ProviderModelsScreen #cfg-title { height: 1; width: auto; margin-right: 2; }
+    ProviderModelsScreen #picker-head #note { width: 1fr; }
+    ProviderModelsScreen.-compact #picker-head { layout: vertical; margin-bottom: 0; }
+    ProviderModelsScreen.-compact #picker-head #note { width: 100%; }
     ProviderModelsScreen #note { padding: 0; height: auto; }
-    ProviderModelsScreen #basket { height: auto; }
+    ProviderModelsScreen #note:focus { text-style: underline; }
+    ProviderModelsScreen #basket-view { height: auto; max-height: 3; }
+    ProviderModelsScreen #basket { height: auto; color: $text; }
+    ProviderModelsScreen #basket.-empty { color: $text-muted; }
+    ProviderModelsScreen #found { margin-top: 1; }
+    ProviderModelsScreen.-short #found { margin-top: 0; }
+    ProviderModelsScreen.-short #cfg-title { margin-bottom: 0; }
     #picker-buttons { align-horizontal: right; height: 1; margin-top: 1; }
     #picker-buttons Button { height: 1; min-width: 10; border: none; margin-left: 1; }
     """
@@ -3203,30 +3189,54 @@ class ProviderModelsScreen(SetupScreen):
         assert provider is not None
         yield HintLine(_tab_hint(self.HINT))
         with Vertical(id="form") as box:
-            box.border_title = _say("key_add_title", provider=_label(provider))
-            yield Static(_say("add_rail"), id="cfg-title")
+            box.border_title = (
+                _label(provider)
+                if provider in self._set_up()
+                else _say("key_add_title", provider=_label(provider))
+            )
+            with Horizontal(id="picker-head"):
+                yield Static(_say("add_rail"), id="cfg-title")
+                key_line = Static("", id="note")
+                key_line.can_focus = self._has_saved_key(provider)
+                yield key_line
             yield from self._state(
                 [ModelSetupPickerProvider(provider=provider, label=_label(provider))]
             )
-            yield Static("", id="note")
             yield ProviderModelTable(local=not _hosted(provider))
-            yield Static("", id="basket")
+            with VerticalScroll(id="basket-view"):
+                yield Static("", id="basket")
             with Horizontal(id="picker-buttons"):
                 yield Button(_say("button_cancel"), id="picker-cancel")
                 yield Button(_say("button_save"), id="picker-save", variant="primary")
 
     def action_tab(self, step: int) -> None:
-        self.focus_next() if step > 0 else self.focus_previous()
+        if step > 0:
+            self.focus_next()
+        else:
+            self.focus_previous()
+
+    @on(events.Click, "#note")
+    def _click_key_line(self, event: events.Click) -> None:
+        key_line = self.query_one("#note", Static)
+        if key_line.can_focus:
+            event.stop()
+            key_line.focus()
+            self.action_change_key()
 
     def action_cancel(self) -> None:
-        self._close()
+        search = self.query_one("#mt-search", Input)
+        if search.value:
+            search.value = ""
+            self.query_one("#found", ModelTable).focus_rows()
+        else:
+            self._close()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()
         if event.button.id == "picker-save":
             self.action_save()
         else:
-            self.action_cancel()
+            self._close()
 
     def _original(self) -> dict[str, ModelCatalogEntry]:
         provider = self._provider()
@@ -3243,13 +3253,19 @@ class ProviderModelsScreen(SetupScreen):
         self._shown_key = cli_config_page.key_hint(value) if value else ""
         return value
 
-    def header_text(self, count: int) -> str:
-        if self._has_saved_key(self._provider()) and self._shown_key:
-            return _say("add_saved_key", key=self._shown_key)
-        return _say(
-            "add_key_works" if _hosted(self._provider()) else "add_server_works",
-            count=count,
+    def header_text(self) -> str:
+        words = _say(
+            "picker_total",
+            count=len(self.query_one("#found", ModelTable).entries),
+            yours=len(self._original()),
         )
+        if self._has_saved_key(self._provider()) and self._shown_key:
+            key = _say("add_saved_key", key=self._shown_key)
+            return _say("picker_header", key=key, total=words)
+        key = _say(
+            "picker_key_works" if _hosted(self._provider()) else "picker_address_works"
+        )
+        return _say("picker_header", key=key, total=words)
 
     def _show_title(self) -> None:
         self.query_one("#cfg-title", Static).update(
@@ -3257,23 +3273,40 @@ class ProviderModelsScreen(SetupScreen):
         )
 
     def _paint_basket(self) -> None:
-        count = len(self.query_one("#found", ModelTable).ticked)
-        self.query_one("#basket", Static).update(_say("add_ticks", count=count))
+        original = self._original()
+        chosen = self.query_one("#found", ModelTable).ticked
+        new = [e.model_id for e in chosen if e.model_id not in original]
+        retained = len(chosen) - len(new)
+        basket = self.query_one("#basket", Static)
+        basket.set_class(not chosen, "-empty")
+        if new:
+            count = _say(
+                "picker_changes", yours=retained, count=len(new), names=", ".join(new)
+            )
+        elif chosen:
+            count = _say("picker_yours", count=retained)
+        else:
+            count = _say("picker_nothing")
+        basket.update(Text(count))
 
     def _show_step(self) -> None:
         self._paint_basket()
 
     def _show_rows(self, entries: list[ModelCatalogEntry]) -> None:
-        table = self.query_one("#found", ModelTable)
+        table = self.query_one("#found", ProviderModelTable)
         original = self._original()
         by_id = {entry.model_id: entry for entry in entries}
         for model, entry in original.items():
             by_id.setdefault(model, entry)
+        table.saved = {entry_key(by_id[model]) for model in original}
         table.set_entries(list(by_id.values()))
         table.set_ticked([entry_key(by_id[model]) for model in original])
         table.display = bool(by_id) or not _hosted(self._provider())
         self._paint_basket()
         self._show_title()
+
+    def on_resize(self) -> None:
+        self.set_class(self.app.size.width < 100, "-compact")
 
     def on_mount(self) -> None:
         self._show_rows([])
@@ -3330,7 +3363,7 @@ class ProviderModelsScreen(SetupScreen):
         added = tuple(model for model in chosen if model not in original)
         removed = tuple(model for model in original if model not in chosen)
         if not added and not removed and not (chosen and self._value("key")):
-            self.action_cancel()
+            self._close()
             return
         ready = {entry_key(e) for e in self._selection.entries if e.status == "ready"}
         last = bool(ready) and ready.issubset({entry_key(original[m]) for m in removed})
@@ -4636,7 +4669,10 @@ class ModelPickScreen(_TabbedScreen[None]):
         self._show_details()
 
     def usage_read(self) -> None:
-        self._show_page()  # the order is read with the usage
+        # The read can end before the page is drawn (a save opens this page
+        # while it runs); on_mount then draws it with what was read.
+        if self.query("#models"):
+            self._show_page()  # the order is read with the usage
 
     def _shown_model(self, entry: ModelCatalogEntry) -> ShownModel:
         app = self.app

@@ -87,6 +87,9 @@ async def test_add_window_key_test_tick_save(size):
         assert "Add Anthropic" in shown
         assert "1 Key ✓ \u203a 2 Test ✓ \u203a 3 Models" in shown
         assert "esc back · ? keys" in shown
+        # Amendment 17 orders available models by name. Select the intended model by id.
+        rows = made.screen.query_one("#mt-rows")
+        rows.move_cursor(row=rows.get_row_index("anthropic\t" + _FIRST))
         await pilot.press("space")
         assert _changes(backend) == []
         await pilot.press("ctrl+s")

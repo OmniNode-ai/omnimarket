@@ -21,13 +21,13 @@ from rich.text import Text
 from textual import events, on
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal, VerticalScroll
+from textual.containers import Container, Horizontal, VerticalScroll
 from textual.coordinate import Coordinate
 from textual.message import Message
 from textual.screen import ModalScreen
 from textual.strip import Strip
 from textual.widget import Widget
-from textual.widgets import DataTable, Input, Label, Static
+from textual.widgets import DataTable, Input, Label, Select, Static
 
 from omnimarket.models.model_catalog_entry import ModelCatalogEntry
 from omnimarket.nodes.node_onex_setup_effect.cli_config_page import (
@@ -896,6 +896,305 @@ class ModelTable(Widget):
             self.post_message(self.Chosen(entry))
 
 
+class _PickerRows(_Rows):
+    """Type from a model row and skip the two group labels with the arrows."""
+
+    def on_key(self, event: events.Key) -> None:
+        char = event.character
+        if not char or not char.isalnum():
+            return
+        search = self.screen.query_one("#mt-search", Input)
+        search.focus()
+        search.insert_text_at_cursor(char)
+        event.stop()
+        event.prevent_default()
+
+    async def _on_click(self, event: events.Click) -> None:
+        row = event.style.meta.get("row", -1)
+        if event.style.meta.get("column") == 0 and isinstance(row, int) and row >= 0:
+            self.move_cursor(row=row)
+            self.screen.query_one("#found", ModelTable).action_tick()
+            event.stop()
+            event.prevent_default()
+
+    def _move(self, step: int) -> None:
+        index = self.cursor_row + step
+        while 0 <= index < self.row_count:
+            key = self.coordinate_to_cell_key(Coordinate(index, 0)).row_key.value
+            if not str(key).startswith("group:"):
+                self.move_cursor(row=index)
+                return
+            index += step
+        if step < 0:
+            self.screen.query_one("#mt-search", Input).focus()
+
+    def action_cursor_up(self) -> None:
+        self._move(-1)
+
+    def action_cursor_down(self) -> None:
+        self._move(1)
+
+
+class ProviderModelTable(ModelTable, inherit_bindings=False):
+    """The provider window's searchable list. Other tables keep routing order."""
+
+    BINDINGS = [
+        Binding("space", "tick", show=False),
+        Binding("slash", "search", show=False),
+    ]
+
+    class AnotherServer(Message):
+        pass
+
+    DEFAULT_CSS = """
+    ProviderModelTable #picker-tools { layout: horizontal; height: 1; margin-bottom: 1; }
+    ProviderModelTable #mt-search { width: 1fr; height: 1; border: none; margin: 0 1 0 0; padding: 0 1; }
+    ProviderModelTable #picker-filters { width: auto; height: 1; }
+    ProviderModelTable #picker-filters Label { width: auto; padding-right: 1; }
+    ProviderModelTable Select { width: 15; height: 1; margin-right: 1; }
+    ProviderModelTable #picker-count { width: auto; color: $text-muted; }
+    ProviderModelTable.-compact #picker-tools { layout: vertical; height: 2; margin-bottom: 0; }
+    ProviderModelTable.-compact #mt-search { width: 100%; }
+    ProviderModelTable #picker-empty { height: auto; color: $text-muted; }
+    """
+
+    _SORT_COLUMNS = {
+        "model": "name",
+        "context": "context",
+        "price_in": "input",
+        "price_out": "output",
+    }
+
+    def __init__(self, *, local: bool) -> None:
+        super().__init__(selectable=True, id="found", layout="found")
+        self.local = local
+        self.saved: set[str] = set()
+        self._show = "all"
+        self._column_widths: dict[str, int] = {}
+
+    def compose(self) -> ComposeResult:
+        words = tui_design().words
+        with Container(id="picker-tools"):
+            yield Input(
+                placeholder=words["picker_search"],
+                id="mt-search",
+                select_on_focus=False,
+            )
+            with Horizontal(id="picker-filters"):
+                yield Label(words["picker_sort"])
+                yield Select(
+                    [(label, key) for key, label in _table().sort_labels.items()],
+                    value="name",
+                    allow_blank=False,
+                    compact=True,
+                    id="picker-sort",
+                )
+                yield Label(words["picker_show"])
+                yield Select(
+                    [
+                        (words["picker_filter_" + key], key)
+                        for key in ("all", "free", "tools", "vision", "reason")
+                    ],
+                    value="all",
+                    allow_blank=False,
+                    compact=True,
+                    id="picker-show",
+                )
+                yield Static("", id="picker-count")
+        yield Static("", id="picker-empty", markup=False)
+        # ModelTable's layout mount also installs its row painter.
+        yield Static("", id="mt-bar")
+        yield Horizontal(id="mt-head")
+        yield _PickerRows(id="mt-rows", cursor_type="row", cell_padding=0)
+
+    def _visible(self) -> list[ModelCatalogEntry]:
+        terms = self.query_one("#mt-search", Input).value.casefold().split()
+
+        def matches(entry: ModelCatalogEntry) -> bool:
+            if self._show == "free":
+                if (
+                    entry.input_usd_per_million != 0
+                    or entry.output_usd_per_million != 0
+                ):
+                    return False
+            elif self._show != "all" and not any(
+                key.casefold() == self._show and value == "yes"
+                for key, value in entry.capabilities.items()
+            ):
+                return False
+            blob = _search_blob(entry, self._label(entry))
+            return all(term in blob for term in terms)
+
+        return sorted(
+            (e for e in self.entries if matches(e)),
+            key=lambda e: (
+                entry_key(e) not in self.saved,
+                e.model_id.casefold()
+                if self._sort == "name"
+                else _sort_key(e, self._sort),
+            ),
+        )
+
+    @on(Select.Changed)
+    def _choice_changed(self, event: Select.Changed) -> None:
+        value = event.value
+        if not isinstance(value, str):
+            return
+        if event.select.id == "picker-sort":
+            self._sort = value
+        else:
+            self._show = value
+        self._redraw()
+
+    @on(DataTable.HeaderSelected, "#mt-rows")
+    def _sort_header(self, event: DataTable.HeaderSelected) -> None:
+        sort = self._SORT_COLUMNS.get(str(event.column_key.value))
+        if sort:
+            self.query_one("#picker-sort", Select).value = sort
+
+    @on(Input.Submitted, "#mt-search")
+    def _search_done(self) -> None:
+        self.focus_rows()
+
+    def action_details(self) -> None:
+        entry = self.current()
+        if entry is not None:
+            self.app.push_screen(
+                ModelDetailsScreen(entry, self._label(entry), picker=True)
+            )
+
+    @on(DataTable.RowSelected, "#mt-rows")
+    def _row_selected(self, event: DataTable.RowSelected) -> None:
+        event.stop()
+        event.prevent_default()
+        if event.row_key.value == "another-server":
+            self.post_message(self.AnotherServer())
+        else:
+            self.action_details()
+
+    def _row_cells(self, key: str, selected: bool) -> list[object] | None:
+        entry = self._by_key.get(key)
+        if entry is None:
+            return None
+        return self._picker_cells(entry, selected=selected)
+
+    def _picker_cells(
+        self, entry: ModelCatalogEntry, *, selected: bool
+    ) -> list[object]:
+        key = entry_key(entry)
+        status = ""
+        if key in self.saved:
+            status = _picker_status(entry)
+        caps = [c.lower() for c, v in entry.capabilities.items() if v == "yes"]
+        cells: dict[str, Text | str] = {
+            "pick": prefix(selected)
+            + (
+                _table().tab_table.ticked
+                if key in self._ticked
+                else _table().tab_table.unticked
+            ),
+            "model": Text(
+                entry.model_id,
+                style="" if selected else _colour("foreground"),
+                overflow="fold",
+            ),
+            "context": context_words(entry.context_tokens).replace(".0M", "M"),
+            "capabilities": Text(", ".join(caps), overflow="fold"),
+            "status": Text(
+                status,
+                style=_colour("success" if entry.status == "ready" else "warning"),
+            ),
+        }
+        for column, output in (("price_in", False), ("price_out", True)):
+            price = price_in_words(entry, output=output)
+            whole, _, _fraction = price.partition(".")
+            cells[column] = (
+                " " * max(0, self._price_digits[column] - cell_len(whole)) + price
+            )
+        return [cells[col] for col in self._column_widths]
+
+    def _redraw(self) -> None:
+        rows = self.query_one("#mt-rows", DataTable)
+        if not rows.is_mounted:
+            return
+        previous = self.current()
+        compact = self.app.size.width < 100
+        self.set_class(compact, "-compact")
+        words = tui_design().words
+        # Reserve cells for the fixed columns; the remaining width wraps model ids.
+        widths = {"pick": 6, "model": 0, "context": 10, "price_in": 11, "price_out": 12}
+        if not compact:
+            widths["capabilities"] = 21
+        widths["status"] = 13
+        widths["model"] = max(12, rows.size.width - 1 - sum(widths.values()))
+        self._column_widths = widths
+        self._price_digits = {
+            key: max(
+                (
+                    cell_len(price_in_words(e, output=key == "price_out").split(".")[0])
+                    for e in self.entries
+                ),
+                default=0,
+            )
+            for key in ("price_in", "price_out")
+        }
+        self._by_key = {entry_key(e): e for e in self.entries}
+        rows.clear(columns=True)
+        labels = {c.key: c.title for c in _table().tab_table.layouts["found"].columns}
+        labels["status"] = words["picker_status"]
+        labels["model"] = words["picker_name"]
+        for column, width in widths.items():
+            label = labels[column]
+            if self._SORT_COLUMNS.get(column) == self._sort:
+                label = words["picker_sorted"].format(column=label)
+            rows.add_column(Text(label), key=column, width=width)
+        visible = self._visible()
+        group = None
+        first_key = None
+        for entry in visible:
+            key = entry_key(entry)
+            mine = key in self.saved
+            if mine != group:
+                group = mine
+                heading = words["picker_your_models" if mine else "picker_all_models"]
+                rows.add_row(
+                    "",
+                    Text("\n" + heading + "\n", style="bold"),
+                    key="group:" + str(mine),
+                    height=3,
+                )
+            rows.add_row(
+                *self._picker_cells(entry, selected=False), key=key, height=None
+            )
+            first_key = first_key or key
+        if self.local:
+            rows.add_row(
+                "", Text(words["add_another_server"]), key="another-server", height=None
+            )
+        selected_key = entry_key(previous) if previous else None
+        target = selected_key if selected_key in rows.rows else first_key
+        if target:
+            rows.move_cursor(row=rows.get_row_index(target))
+        rows.mark_selection()
+        self.query_one("#picker-count", Static).update(
+            words["picker_count"].format(shown=len(visible), total=len(self.entries))
+        )
+        empty = self.query_one("#picker-empty", Static)
+        empty.display = not visible
+        if not visible:
+            text = self.query_one("#mt-search", Input).value
+            empty.update(
+                words["picker_no_match"].format(text=text)
+                if text
+                else words["picker_no_filter_match"]
+            )
+
+
+def _picker_status(entry: ModelCatalogEntry) -> str:
+    state = "untested" if entry.status == "listed" else entry.status
+    return tui_design().words["picker_status_" + state]
+
+
 def _detail_rows(
     entry: ModelCatalogEntry, provider_label: str
 ) -> list[tuple[str, str]]:
@@ -970,10 +1269,13 @@ class ModelDetailsScreen(ModalScreen[None]):
     """
     BINDINGS = [Binding("escape,i,q", "close", tui_design().words["button_close"])]
 
-    def __init__(self, entry: ModelCatalogEntry, provider_label: str) -> None:
+    def __init__(
+        self, entry: ModelCatalogEntry, provider_label: str, *, picker: bool = False
+    ) -> None:
         super().__init__()
         self._entry = entry
         self._label = provider_label
+        self._picker = picker
 
     def compose(self) -> ComposeResult:
         # Scrolls: on a small terminal the rows are taller than the screen.
@@ -981,7 +1283,21 @@ class ModelDetailsScreen(ModalScreen[None]):
             yield Label(
                 Text(_table().details["title"], style=f"bold {_colour('primary')}")
             )
-            for key, value in _detail_rows(self._entry, self._label):
+            details = _detail_rows(self._entry, self._label)
+            if self._picker:
+                words = tui_design().words
+                details = [
+                    (key, value)
+                    for key, value in details
+                    if key not in (_table().details["why"], _table().details["status"])
+                ]
+                entry = self._entry
+                description = words["picker_description_" + entry.deployment].format(
+                    name=entry.display_name, provider=self._label
+                )
+                details.insert(0, (words["picker_description"], description))
+                details.append((_table().details["status"], _picker_status(entry)))
+            for key, value in details:
                 with Horizontal():
                     yield Static(key, classes="mdk")
                     yield Static(value)
