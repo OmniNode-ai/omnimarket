@@ -380,18 +380,14 @@ def read_decline(stdout: str, token: str) -> ModelHookDelegateResult | None:
             doc = json.loads(line.strip())
         except json.JSONDecodeError:
             continue
-        if not isinstance(doc, dict):
-            continue
+        if not isinstance(doc, dict) or not _is_receipt(doc):
+            continue  # a progress line, not the receipt (R3-I1)
         if not any(_declares(reply, token) for reply in _replies(doc)):
             return None
-        receipt = doc.get("receipt")
-        run_id = doc.get("run_id") or (
-            receipt.get("run_id") if isinstance(receipt, dict) else ""
-        )
         return ModelHookDelegateResult(
             outcome=EnumHookDelegateOutcome.DECLINED,
             model=_model_of(doc),
-            run_id=str(run_id or ""),
+            run_id=_run_id_of(doc),
         )
     return None
 
@@ -403,8 +399,8 @@ def read_answer(stdout: str) -> ModelHookDelegateResult:
             doc = json.loads(line.strip())
         except json.JSONDecodeError:
             continue
-        if not isinstance(doc, dict):
-            continue
+        if not isinstance(doc, dict) or not _is_receipt(doc):
+            continue  # a progress line, not the receipt (R3-I1)
         receipt = doc.get("receipt", doc)
         if not isinstance(receipt, dict):
             break
@@ -425,13 +421,8 @@ def read_answer(stdout: str) -> ModelHookDelegateResult:
         if not isinstance(answer, str) or not answer.strip():
             break
         model = result.get("model_name")
-        run_id = doc.get("run_id") or receipt.get("run_id")
-        if (
-            not isinstance(model, str)
-            or not model
-            or not isinstance(run_id, str)
-            or not run_id
-        ):
+        run_id = _run_id_of(doc)
+        if not isinstance(model, str) or not model or not run_id:
             break
         correlation_id = result.get("correlation_id")
         try:
