@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_request import (
     ModelProvider,
@@ -33,6 +33,9 @@ class ModelModelTestResult(BaseModel):
     model: str | None = None
     endpoint: str | None = None
     reason: str | None = None
+    #: How long the model took to answer, as the run's receipt measured it
+    #: (OMN-26620 AC33); ``None`` when it was not measured.
+    duration_ms: int | None = Field(default=None, gt=0)
 
 
 class ModelModelLocalModel(BaseModel):

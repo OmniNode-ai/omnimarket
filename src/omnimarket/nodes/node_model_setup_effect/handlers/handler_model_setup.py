@@ -29,7 +29,7 @@ import re
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -385,6 +385,17 @@ def _receipt(stderr: str) -> dict[str, object]:
                 return {}
             return data if isinstance(data, dict) else {}
     return {}
+
+
+def _answer_ms(receipt: Mapping[str, object]) -> int | None:
+    """The model's own answer time from a run receipt (``result.metrics.latency_ms``),
+    not the whole run's; ``None`` when the receipt does not measure it."""
+    found: object = receipt
+    for key in ("receipt", "result", "metrics", "latency_ms"):
+        found = found.get(key) if isinstance(found, Mapping) else None
+    if isinstance(found, (int, float)) and not isinstance(found, bool) and found >= 1:
+        return round(found)
+    return None
 
 
 def _text(value: object) -> str | None:
@@ -1078,6 +1089,7 @@ class HandlerModelSetup:
             backend_id=backend_id,
             model=model,
             endpoint=endpoint,
+            duration_ms=_answer_ms(receipt) if passed else None,
             reason=None
             if passed
             else (
@@ -1308,6 +1320,7 @@ class HandlerModelSetup:
                 backend_id=backend_id,
                 model=_text(receipt.get("model")),
                 endpoint=_text(receipt.get("endpoint")),
+                duration_ms=_answer_ms(receipt),
             )
         else:
             reason = _failure_reason(stdout, stderr, exit_code)

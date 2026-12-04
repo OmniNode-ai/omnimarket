@@ -261,7 +261,7 @@ async def test_palette_fits_and_others_single_line(
     """SM7: every one of the 14 commands, walked to, at 80x24."""
     _long_hints(monkeypatch)
     total = len(tui_design().customer_commands)
-    assert total == 14
+    assert total == 15  # AC32 added /resume
     app = OnexTui(load_status=_ready)
     async with app.run_test(size=(80, 24)) as pilot:
         await _open(pilot, app, theme)

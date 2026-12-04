@@ -47,6 +47,7 @@ _CUSTOMER = [
     "/doctor",
     "/metering",
     # OMN-25070: a person's sign-in, in the places its spec names.
+    "/resume",
     "/settings",
     "/theme",
     "/login",

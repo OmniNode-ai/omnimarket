@@ -86,6 +86,7 @@ shortcuts:
   - {path: [dashboard], action: dashboard, help: "Start, open or stop the local dashboard."}
   - {path: [docker], action: docker, help: "Start the full self-hosted stack with Docker."}
   - {path: [metering], action: metering, help: "See your usage, cost and modelled savings."}
+  - {path: [resume], action: resume, help: "Go back to a past task and read its answer."}
   - {path: [settings], action: settings, help: "See your account, environment, dashboard and theme."}
   - {path: [theme], action: themes, help: Pick a colour theme with a live preview.}
   - {path: [login], action: login, help: "Sign in to OmniNode in your browser, or with a code."}
@@ -105,6 +106,7 @@ customer_commands:
   - [docker]
   - [doctor]
   - [metering]
+  - [resume]
   - [settings]
   - [theme]
   - [login]
@@ -471,6 +473,21 @@ tabs:
 # are filled in. The screens hold no sentence of their own (OMN-23413 AC27).
 words:
   menu_title: Commands
+  answered_in: "answered in {seconds} s"
+  # /resume (OMN-26620 AC32).
+  page_resume: Resume
+  resume_title: Past tasks
+  resume_search: Type to search
+  resume_cut: "…"
+  resume_when: "%b %d %H:%M"
+  resume_empty: No past tasks yet
+  resume_ok: done
+  resume_failed: failed
+  resume_saved: "saved ${usd}"
+  resume_not_measured: saving not measured
+  resume_no_answer: No answer was recorded.
+  problem_resume: "Could not read your past tasks. Run /doctor."
+  tab_hint_resume: "enter open · ↑↓ move · esc back"
   # The D+ shell (OMN-26620 AC22): the sidebar and the page title line.
   nav_mark: "▄▀▄ █▄ █ █▀▀ ▀▄▀\n▀▄▀ █ ▀█ ██▄ █ █"
   nav_mark_narrow: ONEX
@@ -1008,6 +1025,10 @@ icons:
       nerd: "\uf080"
       fallback: "≋"
       ascii: "$"
+    cmd_resume:
+      nerd: "\uf1da"
+      fallback: "↺"
+      ascii: "r"
     cmd_settings:
       nerd: "\uf007"
       fallback: "≣"
@@ -1057,7 +1078,7 @@ palette:
   more: "↓ {count} more"
   themes_title: Themes
   themes_help: Pick a colour theme
-  icon_commands: [config, model, delegation, dashboard, docker, doctor, metering, settings, theme, login, logout, clear, help, quit]
+  icon_commands: [config, model, delegation, dashboard, docker, doctor, metering, resume, settings, theme, login, logout, clear, help, quit]
   hints:
     config: providers, keys and models
     model: pick the model to try first
@@ -1066,6 +1087,7 @@ palette:
     docker: start the self-hosted stack
     doctor: check your setup
     metering: usage and cost
+    resume: go back to a past task
     settings: account, environment and theme
     theme: pick a colour theme
     login: sign in to OmniNode

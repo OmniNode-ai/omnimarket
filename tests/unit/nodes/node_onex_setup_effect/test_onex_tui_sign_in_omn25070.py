@@ -66,6 +66,7 @@ _CUSTOMER = [
     "/docker",
     "/doctor",
     "/metering",
+    "/resume",
     "/settings",
     "/theme",
     "/login",

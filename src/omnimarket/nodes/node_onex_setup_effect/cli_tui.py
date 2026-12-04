@@ -34,7 +34,7 @@ from urllib.parse import urlparse
 
 import click
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
-from rich.cells import cell_len
+from rich.cells import cell_len, set_cell_size
 from rich.console import Console, ConsoleOptions, Group, RenderableType
 from rich.console import RenderResult as ConsoleResult
 from rich.markdown import CodeBlock, Markdown, MarkdownElement
@@ -79,6 +79,12 @@ from textual.worker import Worker
 from omnimarket.handlers.routing.provider_feature_flags import provider_turned_off
 from omnimarket.models.model_catalog_entry import Deployment, ModelCatalogEntry
 from omnimarket.models.model_local_server_details import ModelLocalServerDetails
+from omnimarket.nodes.node_onex_setup_effect.cli_history import (
+    HistoryUnreadableError,
+    PastTask,
+    read_history,
+    search,
+)
 from omnimarket.nodes.node_onex_setup_effect.cli_model_table import (
     ModelTable,
     entry_key,
@@ -5662,6 +5668,170 @@ class ThemeScreen(_TabbedScreen[None]):
         self._close()
 
 
+def _task_row(task: PastTask, width: int) -> str:
+    """One past task in ``width`` cells: when, its first line, and, with room,
+    its model and saving."""
+    when = (
+        task.at.astimezone().strftime(_say("resume_when")) if task.at else ""
+    ).ljust(12)
+    glyphs = tui_design().glyphs
+    mark = glyphs.done if task.ok else glyphs.failed
+    wide = width >= 80
+    saved = "" if task.saved_usd is None else f"${task.saved_usd:.2f}"
+    tail = f"{set_cell_size(task.model, 24)}  {mark}  {saved:>7}" if wide else mark
+    room = max(width - cell_len(when) - cell_len(tail) - 4, 8)
+    title = task.title
+    if cell_len(title) > room:
+        title = set_cell_size(title, room - 1).rstrip() + _say("resume_cut")
+    return f"{when}  {set_cell_size(title, room)}  {tail}"
+
+
+class ResumeScreen(_TabbedScreen[None]):
+    """/resume (OMN-26620 AC32): past tasks, newest first, searched as you type.
+    Enter shows a task and its answer; nothing is run again."""
+
+    CSS = """
+    ResumeScreen { background: $background; }
+    #rpage { height: 1fr; padding: 0 1; }
+    #rpanel { height: 1fr; border: round $accent; border-title-color: $accent; border-title-style: bold; padding: 0 1; }
+    #resume-search { height: 1; border: none; padding: 0; background: $surface; margin-bottom: 1; }
+    #resume-list { height: 1fr; border: none; padding: 0; background: $background; }
+    #resume-card { height: 1fr; display: none; }
+    #resume-card Static { height: auto; }
+    #rnote { height: auto; }
+    #hint { height: 1; dock: bottom; padding: 0 2; }
+    """
+    TAB = "resume"
+    NOTE = "#rnote"
+    PROBLEM = "problem_resume"
+    BINDINGS = [Binding("escape", "cancel", _say("button_cancel"))]
+
+    def __init__(self, selection: ModelTuiSelection) -> None:
+        super().__init__()
+        self._selection = selection
+        self._tasks: tuple[PastTask, ...] = ()
+        self._shown_tasks: tuple[PastTask, ...] = ()
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="rpage"):
+            with Vertical(id="rpanel", classes="dp-panel"):
+                yield Input(placeholder=_say("resume_search"), id="resume-search")
+                yield SelectList(id="resume-list")
+                with VerticalScroll(id="resume-card"):
+                    yield Static(id="resume-text")
+            yield Static("", id="rnote")
+        yield Static(_tab_hint("tab_hint_resume"), id="hint")
+
+    def on_mount(self) -> None:
+        self.query_one("#rpanel").border_title = _say("resume_title")
+        self.query_one("#resume-search", Input).focus()
+        self.run_worker(self._read(), group="history", exclusive=True)
+
+    async def _read(self) -> None:
+        try:
+            self._tasks = await asyncio.to_thread(read_history)
+        except HistoryUnreadableError as error:
+            _LOG.warning("the task history could not be read: %r", error)
+            self._note(Text(_say(self.PROBLEM), style=_style("warning")))
+            return
+        if not self._tasks:
+            self._note(_say("resume_empty"))
+        self._fill()
+
+    def _fill(self) -> None:
+        typed = self.query_one("#resume-search", Input).value
+        self._shown_tasks = search(self._tasks, typed)
+        rows = self.query_one("#resume-list", SelectList)
+        # Inside the list: less the row's indent and the scrollbar.
+        width = (rows.size.width or self.app.size.width - 28) - 4
+        rows.set_labels(
+            {str(i): _task_row(t, width) for i, t in enumerate(self._shown_tasks)}
+        )
+        if self._shown_tasks:
+            rows.highlighted = 0
+
+    def on_resize(self) -> None:
+        super().on_resize()
+        if self.query("#resume-list"):
+            self.call_after_refresh(self._fill)
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        event.stop()
+        self._fill()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        event.stop()
+        self._open(self.query_one("#resume-list", SelectList).highlighted)
+
+    def on_key(self, event: events.Key) -> None:
+        """The arrows move the list while the search line keeps the keyboard."""
+        if event.key in ("up", "down") and self.focused is not None:
+            rows = self.query_one("#resume-list", SelectList)
+            event.stop()
+            event.prevent_default()
+            if event.key == "up":
+                rows.action_cursor_up()
+            else:
+                rows.action_cursor_down()
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        event.stop()
+        self._open(event.option_index)
+
+    def action_field(self, step: int) -> None:
+        self.on_key(events.Key("down" if step > 0 else "up", None))
+
+    def action_tab(self, step: int) -> None:
+        """Not one of the pages Tab cycles: Tab moves between this page's parts."""
+        if step > 0:
+            self.focus_next()
+        else:
+            self.focus_previous()
+
+    def _open(self, at: int | None) -> None:
+        if at is None or at >= len(self._shown_tasks):
+            return
+        task = self._shown_tasks[at]
+        text = Text()
+        when = task.at.astimezone().strftime(_say("resume_when")) if task.at else ""
+        saved = (
+            _say("resume_not_measured")
+            if task.saved_usd is None
+            else _say("resume_saved", usd=f"{task.saved_usd:.2f}")
+        )
+        outcome = _say("resume_ok" if task.ok else "resume_failed")
+        text.append(
+            _say("hint_separator").join(
+                p for p in (when, task.model, outcome, saved) if p
+            )
+            + "\n\n",
+            _style("muted"),
+        )
+        text.append(task.prompt.strip() + "\n\n", _style("foreground", "bold"))
+        text.append(task.answer.strip() or _say("resume_no_answer"))
+        self.query_one("#resume-text", Static).update(text)
+        self.query_one("#resume-search").display = False
+        self.query_one("#resume-list").display = False
+        card = self.query_one("#resume-card", VerticalScroll)
+        card.display = True
+        card.focus()
+
+    def action_cancel(self) -> None:
+        card = self.query_one("#resume-card", VerticalScroll)
+        if not card.display:
+            self._close()
+            return
+        card.display = False
+        self.query_one("#resume-search").display = True
+        self.query_one("#resume-list").display = True
+        self.query_one("#resume-search").focus()
+
+    def _show_selection(self) -> None:
+        """The setup does not change the history: the rows are drawn again."""
+        if self.query("#resume-list"):
+            self._fill()
+
+
 class OnexTui(App[int]):
     """The onex terminal UI."""
 
@@ -6933,6 +7103,8 @@ class OnexTui(App[int]):
             return cast(Screen[object], MeteringScreen(selection))
         if name == "themes":
             return cast(Screen[object], ThemeScreen(selection))
+        if name == "resume":
+            return cast(Screen[object], ResumeScreen(selection))
         return cast(Screen[object], ModelPickScreen(selection))
 
     async def open_add_models(
@@ -7084,7 +7256,11 @@ class OnexTui(App[int]):
             self._write(help_renderable(self._matches("")))
         elif action == "clear":
             self.query_one("#output", OutputPane).clear()
-        elif action in {spec.id for spec in tui_design().tabs} | {"metering", "themes"}:
+        elif action in {spec.id for spec in tui_design().tabs} | {
+            "metering",
+            "themes",
+            "resume",
+        }:
             # A tab stays open until Esc; its actions run while it is open.
             screen = await self.tab_screen(action)
             if not self.gated():
