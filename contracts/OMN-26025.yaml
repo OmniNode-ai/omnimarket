@@ -23,6 +23,11 @@ requirements:
     acceptance:
       - id: AC4
         statement: "AC4: the release-cut tick raises one row with an owner when dev's [project].version equals the highest published tag for more than 30 minutes, and none at 29 minutes -- falsifier: `uv run pytest tests -q -k dev_armed_row` over fixtures at 29 and 31 minutes"
+  - id: req-omn26025-bump-merges-fast
+    statement: The bump pull request merges within 30 minutes of the publish with no person commit on its branch.
+    acceptance:
+      - id: AC5
+        statement: "AC5: from the first cut after 2026-11-20 02:17 local and read by 2026-11-26, the time from publish to the bump pull request merging is 30 minutes or less with no human commit on the bump branch -- falsifier: `onex scm pr-view` of the bump pull request shows a merge more than 30 minutes after the publish, or a commit by a person on its branch"
 evidence_requirements:
   - kind: tests
     description: Run the focused tests of this change.
@@ -66,6 +71,14 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/handlers/test_dev_armed_row_omn26025.py -q --no-cov -p no:randomly -k dev_armed_row
+        cwd: .
+  - id: dod-omn26025-ac5-no-human-commit
+    description: "The bump commit carries every file the gates read, so no person commit is needed on the bump branch (the focused repin test). The publish-to-merge time is read from the next release cut's bump pull request after merge and is not claimed here."
+    source: manual
+    binds_ac: [AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_reopen_dev_repin_omn26025.py -q --no-cov -p no:randomly -k bump_applied_to_copy_passes
         cwd: .
   - id: dod-omn26025-deploy-probe
     description: "Hosted-runner source-artifact check read through the GitHub contents API at the exact checkout commit: the release workflow carries the clean-install probe step, the reopen-dev action carries the repin step, and the repin module defines the repin function. This checks the package artifact and does not attest a running deployment; the pre-change artifact has neither step."
