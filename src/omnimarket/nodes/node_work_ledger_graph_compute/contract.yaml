@@ -41,6 +41,10 @@ event_bus:
     - onex.cmd.omnimarket.work-ledger-graph-compute-requested.v1
   publish_topics:
     - onex.evt.omnimarket.work-ledger-graph-computed.v1
+externally_consumed_topics:
+  # The graph hash and counts leave the ONEX node graph here: read by the
+  # work ledger graph query effect through its graph input, not by a subscription.
+  - onex.evt.omnimarket.work-ledger-graph-computed.v1
 metadata:
   transport_type: kafka
 broker_acl_grants:
