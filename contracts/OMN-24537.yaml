@@ -9,6 +9,8 @@ requirements:
   - id: req-omn24537-overlay-before-code
     statement: A node that declares an overlay dependency is refused in ci when the row is absent from the overlay repository.
     acceptance:
+      - id: AC1
+        statement: "AC1: a contract, ticket contract or unit declaration that declares a dependency absent from the facts is refused with a finding naming it, and one whose dependencies are all present passes -- falsifier: pytest tests/unit/validation/test_checker_depends_on.py -k \"absent or present\" in omnibase_core fails when the checker accepts an absent dependency"
       - id: AC2
         statement: "AC2: the node library's build refuses the weekly coding test schedule node when its overlay row is not in the overlay repository and passes when it is -- falsifier: pytest tests/unit/nodes/node_depends_on_overlay_check_effect -k eval_tracking in omnimarket fails without the overlay row fixture"
       - id: AC3
@@ -24,6 +26,15 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
+  - id: dod-omn24537-ac1-absent-refused-present-passes
+    description: The core depends-on validator, as this consumer calls it, refuses the real weekly coding test schedule contract with a finding when its declared overlay row is absent and passes it when the row is present; the validator's own tests live in omnibase_core.
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_depends_on_overlay_check_effect -q --no-cov -p no:cacheprovider -k "eval_tracking_without or eval_tracking_same_contract"
+        cwd: .
+    binds_ac:
+      - AC1
   - id: dod-omn24537-ac2-eval-tracking-refused
     description: The real weekly coding test schedule contract, declaring its overlay row, is refused with no row in the overlay root and passes with the row.
     source: manual
