@@ -2,18 +2,27 @@
 # SPDX-License-Identifier: MIT
 """Which prompts the hook may delegate: an allow-list decided in code (OMN-23413 AC52).
 
-A prompt is delegated only when it is self-contained: it asks to write, explain
-or draft from text already in the prompt, or asks a general question. Anything
-that names a file, path, command, ticket, account, service, host or code
-identifier, needs a tool, asks about live state, speaks about the user or the
-assistant, or refers back to the conversation goes to Claude, and no model is
-called. When unsure, the prompt stays with Claude. The model's decline stays as
-a backstop; it is no longer the decision.
+Jonah's ruling, 2026-12-03: only self-contained prompts go to the delegation
+model (write, explain, or draft code from text that is already in the prompt);
+anything that names a file, path, command, account or the user's machine, or
+that would need a tool, stays with Claude. A prompt is delegated only by rule
+carries_material (Amendment 22), and every other prompt stays (rule
+unrecognised); no model is called for it.
 
-Paths, commands, tickets and hosts are looked for everywhere, quoted and
-backticked spans and pasted code included. The session checks (reference back,
-the user, workspace nouns, services, live state) read the whole prompt except
-fenced code (review round 1, B1 and B2).
+carries_material: the instruction is one verb from a fixed list (explain,
+summarize, translate, rewrite, proofread, convert, refactor, fix, review),
+optionally "this", "these" or "the following" and one plain material noun
+(code, text, sentence, paragraph, email, message, snippet, function, query,
+list, table, log lines), optionally a target ("into French", "in plain
+English", "to Python"), and nothing else. The material is a code fence, a
+quoted span, or text after a colon or new line of two or more lines or eight
+or more words, and it holds no session marker.
+
+The checks before that rule (paths, commands, tickets, hosts, identifiers,
+services, live state, references back, workspace nouns, the user, another
+language) only keep more prompts with Claude, and name why. Paths, commands,
+tickets and hosts are looked for everywhere, quoted and backticked spans and
+pasted code included.
 
 Every route carries the rule that decided it, so each routing decision can be
 logged and misroutes counted (AC53).
@@ -280,71 +289,53 @@ _LIVE_STATE = re.compile(
     re.IGNORECASE,
 )
 #: A question whose subject is one thing of the session doing something: "what
-#: did the probe print?", "is the probe passing?". A mechanism ask ("Why do the
-#: tides change?", "How does the thermostat work?") is a general question and is
-#: not read by it (review round 2).
+#: did the probe print?", "is the probe passing?", "why do the tides change?".
+#: Mechanism asks are read too (review round 2, R2-B2).
 _SESSION_SUBJECT = re.compile(
-    r"\b(?:does|did|do|will|would|can|could|should|has|have)\s+the\s+(?-i:[a-z][a-z-]*)"
-    r"\s+(?!(?:of|in|and|or|to|for|on|with|at|by)\b)(?-i:[a-z]+)\b"
-    r"|\b(?:is|are|was|were)\s+the\s+(?-i:[a-z][a-z-]*)\s+(?-i:[a-z]+ing)\b",
+    r"\b(?:does|did|do|will|would|can|could|should|has|have)\s+(?P<the>the)\s+"
+    r"(?-i:[a-z][a-z-]*)\s+(?!(?:of|in|and|or|to|for|on|with|at|by)\b)(?-i:[a-z]+)\b"
+    r"|\b(?:is|are|was|were)\s+(?P<the2>the)\s+(?-i:[a-z][a-z-]*)\s+(?-i:[a-z]+ing)\b",
     re.IGNORECASE,
 )
-_MECHANISM_SUBJECT = re.compile(
-    r"\s*(?:why|how)\s+(?:does|do|did|can|could|would)\s+the\b", re.IGNORECASE
-)
-_MECHANISM = re.compile(
-    r"(?:why|how\s+(?:does|do|is|are|can|could|would|did))\b", re.IGNORECASE
-)
-#: Short prompts about "the <noun>" (or "my", "our"): seven words or fewer,
-#: with no general anchor (a capitalised term, "a"/"an", "in"/"with"/"using"/
-#: "for"). Such a noun can only be the session's when the prompt is a
-#: where/who/whose/which/when question, a yes/no state question or an
-#: imperative other than an ask to write or explain (review round 2: fresh
-#: orchestrator sets leaked 3 and 5 of 30 this way).
-_SHORT_SESSION_WORDS = 7
-_DEFINITE = re.compile(r"\b(?:the|my|our)\s+[a-z]", re.IGNORECASE)
-_ANCHOR = re.compile(r"\b(?:a|an|in|with|using|for)\s+\S", re.IGNORECASE)
-_PLACE_QUESTION = re.compile(r"(?:where|who|whose|which|when)\b", re.IGNORECASE)
-_STATE_QUESTION = re.compile(
-    r"(?:is|are|was|were|did|does|do|has|have|can|could)\b", re.IGNORECASE
-)
-_QUESTION_WORD = re.compile(
-    r"(?:what(?:'s|s)?|why|how|where|who|whose|which|when|is|are|was|were|did|does"
-    r"|do|has|have|can|could|should|would|will|shall|may|might|must)\b",
-    re.IGNORECASE,
-)
-_WRITE_OR_EXPLAIN = re.compile(
-    r"(?:write|explain|describe|draft|translate)\b", re.IGNORECASE
-)
-_SUMMARIZE = re.compile(r"summari[sz]e\b", re.IGNORECASE)
 
 
-def _short_session_ask(checked: str, asked: str, carried: bool) -> bool:
-    """A short question or imperative about "the <noun>" with no general anchor."""
-    words = checked.split()
-    if len(words) > _SHORT_SESSION_WORDS or not _DEFINITE.search(checked):
-        return False
-    if _ANCHOR.search(checked):
-        return False
-    if any(w[:1].isupper() and w.strip("?.!,") != "I" for w in words[1:]):
-        return False
-    if _PLACE_QUESTION.match(asked) or _STATE_QUESTION.match(asked):
-        return True
-    if _QUESTION_WORD.match(asked) or _WRITE_OR_EXPLAIN.match(asked):
-        return False
-    # An imperative: only "summarize" of text the prompt gives may go.
-    return not (_SUMMARIZE.match(asked) and carried)
+def _session_subject(checked: str) -> bool:
+    """A "does the X ..." / "is the X ...ing" question."""
+    return bool(_SESSION_SUBJECT.search(checked))
 
 
 #: Questions about the user's own installation (2026-11-16, kept from the
-#: deny-list because each was recorded answered wrongly).
-_LOCAL_STATE_QUESTION = re.compile(
-    r"(?:why|what|how|where|which)\b.*\b(?:my|our|this|current)\b.*"
-    r"\b(?:installation|hook|dashboard|onex|claude|terminal|answer|text)\b"
-    r"|why\b.*(?:\byellow\b.*\b(?:text|answer)\b"
-    r"|\b(?:text|answer)\b.*\byellow\b)",
+#: deny-list because each was recorded answered wrongly): an opener, then
+#: my/our/this/current, then one of these, on the first line. Searched one
+#: after the other, never with two ".*" (review round 3, R3-I3).
+_LOCAL_OPENER = re.compile(r"(?:why|what|how|where|which)\b", re.IGNORECASE)
+_LOCAL_OWNER = re.compile(r"\b(?:my|our|this|current)\b", re.IGNORECASE)
+_LOCAL_THING = re.compile(
+    r"\b(?:installation|hook|dashboard|onex|claude|terminal|answer|text)\b",
     re.IGNORECASE,
 )
+_YELLOW = re.compile(r"\byellow\b", re.IGNORECASE)
+_TEXT_OR_ANSWER = re.compile(r"\b(?:text|answer)\b", re.IGNORECASE)
+
+
+def _local_state_question(checked: str) -> bool:
+    line = checked.split("\n", 1)[0]
+    if not _LOCAL_OPENER.match(line):
+        return False
+    owner = _LOCAL_OWNER.search(line)
+    if owner is not None and _LOCAL_THING.search(line, owner.end()):
+        return True
+    if not re.match(r"why\b", line, re.IGNORECASE):
+        return False
+    yellow = _YELLOW.search(line, 3)
+    said = _TEXT_OR_ANSWER.search(line, 3)
+    if yellow is None or said is None:
+        return False
+    return bool(
+        _TEXT_OR_ANSWER.search(line, yellow.end()) or _YELLOW.search(line, said.end())
+    )
+
+
 #: Someone the user works with, and what they did: "what <Name> approved".
 #: Case-sensitive, so the name must be capitalised and not open the prompt.
 _PERSON_DID = re.compile(
@@ -383,14 +374,6 @@ _GENERIC_PERSON = re.compile(
     r"|\bwhat\s+(?:do|would|should)\s+you\s+call\b",
     re.IGNORECASE,
 )
-#: Asks that make something new; "my" or "our" in them is subject matter
-#: ("Draft a note to my team ..."), not the user's system.
-_MAKE = re.compile(
-    r"(?:write|draft|compose|rewrite|rephrase|reword|paraphrase|translate|proofread"
-    r"|generate|suggest|create)\b",
-    re.IGNORECASE,
-)
-_POSSESSIVE = re.compile(r"\b(?:my|our)\b", re.IGNORECASE)
 #: Things in the user's workspace. Bare or plural, or after the/this/that, they
 #: point at the user's own (review round 1, B3.1).
 _WORKSPACE_PLURAL = (
@@ -467,20 +450,15 @@ _OPENS_WITH_POINTER = re.compile(
     r"^(?:it|its|this|that|these|those|them|they|here|there)\b(?!\s*:)",
     re.IGNORECASE,
 )
-#: A colon or newline that brings the material the prompt asks about.
-_CARRIED = re.compile(r"[:\n]\s*(?:(?:\S+\s+){3,}\S|\S{8,})")
+#: A colon or newline that brings the material the prompt asks about. Bounded
+#: repeats, so one try costs a few words, never the rest of the prompt (R3-I3).
+_CARRIED = re.compile(r"[:\n]\s*(?:(?:\S+\s+){3}\S|\S{8})")
+_MARK = re.compile(r"[:\n]")
 _FENCE = re.compile(r"```.*?(?:```|$)", re.DOTALL)
-#: Asks that work on text the prompt gives.
-_TRANSFORM = re.compile(
-    r"(?:rewrite|rephrase|reword|paraphrase|translate|proofread|summari[sz]e|shorten"
-    r"|simplify|correct|polish|edit|convert|explain|describe|tl;?dr)\b",
-    re.IGNORECASE,
-)
-#: Eight or more words after a colon or a new line: text, not a description.
-_MATERIAL_TAIL = re.compile(r"[:\n]\s*(?:\S+\s+){7,}\S")
+#: A quoted span: text given to work on.
 _QUOTED_MATERIAL = re.compile(
-    r"\"[^\"\n]*\s[^\"\n]*\"|\u201c[^\u201d\n]*\s[^\u201d\n]*\u201d|(?:^|(?<=\s))'[^'\n]*\s[^'\n]*'"
-    r"(?=[\s.,;:!?]|$)"
+    r"\"[^\"\n]*\S[^\"\n]*\"|\u201c[^\u201d\n]*\S[^\u201d\n]*\u201d"
+    r"|(?:^|(?<=\s))'[^'\n]*\S[^'\n]*'(?=[\s.,;:!?]|$)"
 )
 #: A table or call written out in the prompt: "orders(id, customer_id, total)".
 _INLINE_SCHEMA = re.compile(r"\b\w+\((?:\s*\w+\s*,)+\s*\w+\s*\)")
@@ -740,24 +718,75 @@ _POLITE = re.compile(
 _LEAD_IN = re.compile(
     r"^(?:in|for|using|with|from|regarding|about)\s+[^,]{1,40},\s*", re.IGNORECASE
 )
-_ASK = re.compile(
-    r"(?:write|draft|compose|rewrite|rephrase|reword|paraphrase|translate|summari[sz]e"
-    r"|explain|describe|define|compare|contrast|outline|generate|suggest|list|proofread"
-    r"|convert|create|implement|refactor|design|sketch|brainstorm|calculate|compute"
-    r"|solve|simplify|recommend|name|teach\s+me|show\s+me|give\s+me"
-    r"|give\s+(?:an?|one|two|three|some|\d+)\b|tell\s+me\s+(?:about|what|why|how)"
-    r"|walk\s+me\s+through)\b",
+
+#: carries_material, the only rule that delegates (Amendment 22): one verb
+#: from a fixed list, optionally "this", "these" or "the following" and one
+#: plain material noun, optionally a target ("into French", "in plain English",
+#: "to Python"), and nothing else; the material follows in the prompt.
+#: Amendment 23 adds five closed forms and nothing else: a bare determiner
+#: right before the colon or the material; one programming-language or format
+#: qualifier before the noun; "explain what this <noun> does/computes/means"
+#: and "explain how this <noun> works"; closed style targets; closed refactor
+#: aims.
+_MATERIAL_VERB = (
+    r"(?:explain|summari[sz]e|translate|rewrite|proofread|convert|refactor|fix"
+    r"|review)"
+)
+_MATERIAL_ASK = re.compile(_MATERIAL_VERB + r"\b", re.IGNORECASE)
+_PLAIN_NOUN = (
+    r"(?:code|text|sentences?|paragraphs?|emails?|messages?|snippets?|functions?"
+    r"|query|queries|lists?|tables?|log\s+lines?)"
+)
+#: The target is a closed list (agy round 4, R4-B2): a natural language, or a
+#: programming language or format, never any other word, so "from Jonah",
+#: "in Stripe" and "to Elena" keep the prompt with Claude.
+_NATURAL_LANGUAGE = (
+    r"(?:english|french|spanish|german|italian|portuguese|dutch|swedish"
+    r"|norwegian|danish|finnish|polish|czech|greek|turkish|russian|ukrainian"
+    r"|arabic|hebrew|hindi|bengali|urdu|chinese|mandarin|cantonese|japanese"
+    r"|korean|vietnamese|thai|indonesian|malay|swahili|latin)"
+)
+#: Programming languages and formats: a target, or (Amendment 23, form 2) the
+#: one qualifier allowed before the material noun ("this YAML snippet").
+_CODE_NAME = (
+    r"(?:python|javascript|typescript|java|kotlin|swift|go|rust|ruby|php|perl"
+    r"|scala|haskell|lua|r|c|c\+\+|c#|bash|shell|powershell|sql"
+    r"|json|yaml|toml|xml|csv|html|css|markdown)(?![\w+#])"
+)
+_TARGET = (
+    rf"(?:into|in|to)\s+(?:(?:plain|simple)\s+)?"
+    rf"(?:{_NATURAL_LANGUAGE}(?![\w+#])|{_CODE_NAME})"
+)
+_NOUN_PHRASE = rf"(?:{_CODE_NAME}\s+)?{_PLAIN_NOUN}"
+_DETERMINER = r"(?:this|these|the\s+following)"
+#: Amendment 23, form 4: the closed style targets.
+_HOW_MANY = r"(?:[1-9]|10|one|two|three|four|five|six|seven|eight|nine|ten)"
+_STYLE = (
+    rf"(?:in\s+(?:one\s+sentence|two\s+sentences|three\s+sentences"
+    rf"|{_HOW_MANY}\s+bullet\s+points|plain\s+english|simple\s+terms"
+    rf"|active\s+voice|passive\s+voice)"
+    rf"|more\s+concisely|to\s+be\s+more\s+concise|more\s+formally|more\s+casually"
+    rf"|shorter)"
+)
+#: Amendment 23, form 5: the closed refactor aims.
+_AIM = (
+    r"(?:to\s+use\s+(?:a\s+list\s+comprehension|a\s+dictionary\s+comprehension"
+    r"|reduce|map|async/await)|to\s+avoid\s+recursion|to\s+be\s+iterative"
+    r"|to\s+be\s+recursive)"
+)
+_END = r"\s*[:.!]?"
+_INSTRUCTION = re.compile(
+    # Amendment 23, form 1: a bare determiner right before the colon.
+    rf"{_MATERIAL_VERB}\s+{_DETERMINER}{_END}"
+    rf"|{_MATERIAL_VERB}(?:\s+{_DETERMINER}\s+{_NOUN_PHRASE})?"
+    rf"(?:\s+(?:{_TARGET}|{_STYLE}))?{_END}"
+    rf"|refactor(?:\s+{_DETERMINER}\s+{_NOUN_PHRASE})?\s+{_AIM}{_END}"
+    # Amendment 23, form 3.
+    rf"|explain\s+(?:what\s+this\s+{_NOUN_PHRASE}\s+(?:does|computes|means)"
+    rf"|how\s+this\s+{_NOUN_PHRASE}\s+works)(?:\s+(?:{_TARGET}|{_STYLE}))?{_END}",
     re.IGNORECASE,
 )
-_WH_QUESTION = re.compile(
-    r"(?:what(?:'s|s)?|why|how|when|where|which|who|whose)\b", re.IGNORECASE
-)
-#: A yes/no question counts only when it ends in "?": "do check the links" is
-#: an instruction (run 9687abf1, AC46).
-_AUX_QUESTION = re.compile(
-    r"(?:is|are|was|were|do|does|did|can|could|should|would|will|has|have)\b",
-    re.IGNORECASE,
-)
+
 
 # --- words that are not English ----------------------------------------------
 
@@ -769,10 +798,48 @@ _FOREIGN = re.compile(
     r"|expl[ií]calo|explica|ce|cette|ces|une|des|les|mes|fichier|pourquoi|quoi"
     r"|avec|und|ist|bitte|diese[rsmn]?|nicht|ich|mein|meine|mir|warum|wie|datei"
     r"|ordner|erkl[aä]re?|n[aã]o|voc[eê]|isso|esse|arquivo|perch[eé]|questo"
-    r"|questa|della|sono)\b"
+    r"|questa|della|sono"
+    # Dutch, Polish, Italian, Swedish, Portuguese (fix round 3, R2-B2).
+    r"|waarom|niet|mijn|wordt|gisteren|rapport|traag|faalt|uitleggen|deze"
+    r"|dlaczego|wszystkie|pliki|plik|katalogu|jest|czy|nie|wyja[sś]nij|kt[oó]ry"
+    r"|gdzie|spiega|fallisce|cosa|dove|perch[eè]|gli|anche|varf[oö]r|f[oö]rklara"
+    r"|inte|och|jag|hur|vad|filen|servern|falhou|explique|voc[eê]s|est[aã]o)\b"
     r"|[^\x00-\u024f\u2000-\u206f\u20a0-\u20cf\u2190-\u22ff\U0001f000-\U0001faff]",
     re.IGNORECASE,
 )
+
+
+#: A word with a letter English does not use (fix round 3): two of them, not
+#: capitalised as a name, make the prompt not English. Only letters count, not
+#: a typographic apostrophe or dash (review round 3, R3-I2).
+_ACCENTED_WORD = re.compile(
+    r"(?<![\w'\u2019])(?-i:[a-z])\w*[^\W\d_\x00-\x7f]\w*"
+    r"|(?<![\w'\u2019])[^\W\d_\x00-\x7f]\w*"
+)
+
+
+#: Short function words of Spanish, Portuguese and Italian, written without
+#: accents (fix round 3, class 1). One may be English ("en route", "em dash");
+#: two in one prompt are not.
+_ROMANCE_WORD = re.compile(
+    r"(?<![\w'-])(?:el|en|mi|la|los|las|por|que|un|una|del|de|lo|il|di|gli|della"
+    r"|um|uma|na|em|meu|minha|os)(?![\w'-])",
+    re.IGNORECASE,
+)
+
+
+def _not_english(checked: str) -> bool:
+    if _FOREIGN.search(checked):
+        return True
+    romance = [
+        m.group()
+        for m in _ROMANCE_WORD.finditer(checked)
+        if m.start() == 0 or not m.group()[:1].isupper()
+    ]
+    if len(romance) >= 2:
+        return True
+    words = [w for w in _ACCENTED_WORD.findall(checked) if not w[:1].isupper()]
+    return len(words) >= 2
 
 
 class PromptRoute(NamedTuple):
@@ -787,18 +854,23 @@ def _stays(rule: str) -> PromptRoute:
     return PromptRoute(EnumPromptDelegateOutcome.NOT_SELF_CONTAINED, rule)
 
 
-def _has_antecedent(prose: str, at: int) -> bool:
-    """Whether a word before ``at`` names something a pointer there can mean."""
-    return any(
-        w.lower() not in _NOT_ANTECEDENT and not w.isdigit()
-        for w in _WORD.findall(prose[:at])
-    )
+def _first_antecedent(prose: str) -> int:
+    """Where the first word a pointer could mean starts, or len(prose). Found
+    once per prompt, not once per pointer (review round 3, R3-I3)."""
+    for w in _WORD.finditer(prose):
+        word = w.group()
+        if word.lower() not in _NOT_ANTECEDENT and not word.isdigit():
+            return w.start()
+    return len(prose)
 
 
-def _carried_after(prose: str, at: int, has_code: bool) -> bool:
-    """Whether the prompt brings the material from ``at`` on: a colon or a new
-    line followed by text, or pasted code ("Rewrite this sentence: ...")."""
-    return has_code or bool(_CARRIED.search(prose, at))
+def _last_carry(prose: str) -> int:
+    """The last place a colon or a new line brings material, or -1. Tried from
+    the end, so the first hit stops the scan (R3-I3)."""
+    for mark in reversed([m.start() for m in _MARK.finditer(prose)]):
+        if _CARRIED.match(prose, mark):
+            return mark
+    return -1
 
 
 def _pointing_that(prose: str) -> set[int]:
@@ -810,22 +882,31 @@ def _pointing_that(prose: str) -> set[int]:
     }
 
 
+_THERE_IS = re.compile(r"\s+(?:is|are|was|were)\b")
+_HERE_IS = re.compile(r"\s*(?:is|are|'s)\b")
+
+
 def _refers_back(prose: str, has_code: bool) -> bool:
-    """A pointer with nothing in the prompt for it to point at."""
-    if _OPENS_WITH_POINTER.match(prose) and not _carried_after(prose, 0, has_code):
+    """A pointer with nothing in the prompt for it to point at. A pointer is
+    carried when the prompt brings material at or after it."""
+    first = _first_antecedent(prose)
+    last = len(prose) if has_code else _last_carry(prose)
+    if _OPENS_WITH_POINTER.match(prose) and last < 0:
         return True
     pointing_that = _pointing_that(prose)
     for m in _POINTER.finditer(prose):
         word = m.group().lower()
+        antecedent = first < m.start()
+        carried = last >= m.start()
         if word == "that" and m.start() not in pointing_that:
             continue  # a relative "that": "a function that reverses ..."
-        if word == "there" and _has_antecedent(prose, m.start()):
+        if word == "there" and antecedent:
             continue  # "is there a way"
-        if word == "there" and re.match(r"\s+(?:is|are|was|were)\b", prose[m.end() :]):
+        if word == "there" and _THERE_IS.match(prose, m.end()):
             continue
-        if word == "here" and re.match(r"\s*(?:is|are|'s)\b", prose[m.end() :]):
+        if word == "here" and _HERE_IS.match(prose, m.end()):
             continue  # "here is the text: ..."
-        if word == "here" and not _carried_after(prose, m.start(), has_code):
+        if word == "here" and not carried:
             return True  # "what does the user want here?"
         if (
             word in {"this", "that", "these", "those"}
@@ -834,9 +915,7 @@ def _refers_back(prose: str, has_code: bool) -> bool:
             and (word != "that" or m.start() in pointing_that)
         ):
             return True  # "which model answered that?", "what is this using?"
-        if _has_antecedent(prose, m.start()):
-            continue
-        if _carried_after(prose, m.start(), has_code):
+        if antecedent or carried:
             continue
         return True
     return False
@@ -848,58 +927,112 @@ def _names_workspace(prose: str, has_code: bool) -> bool:
     if _BARE_WORKSPACE.search(prose):
         return True
     pointing_that = _pointing_that(prose)
+    last = len(prose) if has_code else _last_carry(prose)
+    lowered = prose.lower()
+    first_seen: dict[str, int] = {}
     for m in _DETERMINED_WORKSPACE.finditer(prose):
         if m.group("det").lower() == "that" and m.start() not in pointing_that:
             continue  # "a regex that matches an email"
-        noun = m.group("noun").lower()
         if _CONCEPT_TAIL.match(prose, m.end()):
             continue  # "the two-phase commit protocol", "the test pyramid"
-        before = prose[: m.start()].lower()
-        if re.search(rf"\b{re.escape(noun.rstrip('s'))}", before):
+        stem = m.group("noun").lower().rstrip("s")
+        if stem not in first_seen:
+            hit = re.search(rf"\b{re.escape(stem)}", lowered)
+            first_seen[stem] = hit.start() if hit else len(prose)
+        if first_seen[stem] < m.start():
             continue  # "Write a function ... the function"
-        if _carried_after(prose, m.start(), has_code):
+        if last >= m.start():
             continue  # "Explain this code:\n```...```"
-        if (
-            _MECHANISM_SUBJECT.match(prose)
-            and m.group("noun") != m.group().split()[1]
-            and re.match(r"\s*[?.!]*\s*$", prose[m.end() :])
-        ):
-            continue  # "Why do the tides change?": the last word is the verb
         return True
     return False
 
 
-def _speaks_of_a_person(prose: str, asked: str) -> bool:
+def _speaks_of_a_person(prose: str) -> bool:
     """We, us, our, I, me, my, you, your about the user or the assistant."""
-    generic = _GENERIC_PERSON.sub(" ", prose)
-    if not _PERSON.search(generic):
-        return False
-    if _MAKE.match(asked):
-        # "Draft a note to my team": only my/our, as subject matter.
-        rest = _POSSESSIVE.sub(" ", generic)
-        return bool(_PERSON.search(rest))
-    return True
+    return bool(_PERSON.search(_GENERIC_PERSON.sub(" ", prose)))
 
 
-def _material(prose: str, asked: str) -> tuple[str, bool]:
-    """The part of the prompt the session checks read, and whether the prompt
-    carries text to work on.
+#: In text given to be rewritten or explained, words that tie it to the user's
+#: session (fix round 3, R2-B1): a person, a time, a place in their systems.
+_SESSION_WORDS = re.compile(
+    r"\b(?:i|me|my|mine|we|us|our|ours|today|yesterday|tonight|overnight"
+    r"|this\s+(?:morning|afternoon|evening)|last\s+night|since|staging|production"
+    r"|prod|cluster|server|servers|channel|inbox|queue|pager|repo|branch|laptop"
+    r"|machine|terminal|dashboard|standup|sprint|on-call)\b",
+    re.IGNORECASE,
+)
+#: Material that opens with an instruction: "fetch all unmerged pull requests".
+_IMPERATIVE = re.compile(
+    r"[\s\"'\u201c\u2018]*(?:check|run|rerun|restart|start|stop|kill|delete|remove"
+    r"|rm|drop|dump|deploy|fix|open|read|send|install|uninstall|push|pull|merge"
+    r"|reset|revert|update|upgrade|clear|wipe|copy|move|upload|download|cat|print"
+    r"|show|list|find|grep|search|close|reboot|rotate|disable|enable|export|import"
+    r"|fetch|inspect|query|look|ping|notify|tag|commit|release|scan|sync)\b",
+    re.IGNORECASE,
+)
 
-    Only an ask that works on given text ("Rewrite ...", "Translate ...",
-    "Summarize ...", "Explain ...") carries material, and only material long
-    enough to be text rather than a description of it: a quoted span of two or
-    more words, or eight or more words after a colon or a new line.
-    "Summarize this:\\nmy unread Slack messages from today" carries none, so
-    every word of it is checked (review round 1, B2)."""
-    if not _TRANSFORM.match(asked):
-        return prose, False
-    head = prose
-    carried = False
-    tail = _MATERIAL_TAIL.search(prose)
-    if tail is not None:
-        head, carried = prose[: tail.start()], True
-    quoted = _QUOTED_MATERIAL.sub(" ", head)
-    return quoted, carried or quoted != head
+
+#: Pasted structured log lines are session material (agy round 4, R4-B2, the
+#: orchestrator's ruling): an ISO timestamp, or a level word at a line start
+#: or after a timestamp.
+_LOG_LINE = re.compile(
+    r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}"
+    r"|^[ \t]*(?:WARN(?:ING)?|ERROR|INFO|FATAL|DEBUG)\b",
+    re.MULTILINE,
+)
+
+
+def _commands(span: str) -> bool:
+    """Whether any line of the material, not only the first, is an
+    instruction (agy round 4, R4-B2)."""
+    return any(_IMPERATIVE.match(line) for line in span.split("\n") if line.strip())
+
+
+def _marked(span: str) -> bool:
+    """Whether material the prompt carries is about the session (review round
+    3, R3-B2): a person, a time, live state, a workspace thing, a code
+    identifier, a service, a colleague, another language, or an instruction."""
+    return bool(
+        _SESSION_WORDS.search(span)
+        or _SERVICE_NAME.search(span)
+        or _LIVE_STATE.search(span)
+        or _BARE_WORKSPACE.search(span)
+        or _PERSON_DID.search(span)
+        or _commands(span)
+        or _LOG_LINE.search(span)
+        or _names_identifier(span)
+        or _not_english(span)
+    )
+
+
+def _fence_marked(text: str) -> bool:
+    """Pasted code is read only for a person, a time or live state; its
+    identifiers are the code's own."""
+    return any(
+        _SESSION_WORDS.search(code)
+        or _SERVICE_NAME.search(code)
+        or _LIVE_STATE.search(code)
+        or _LOG_LINE.search(code)
+        for code in _FENCE.findall(text)
+    )
+
+
+def _split_material(prose: str) -> tuple[str, list[str]]:
+    """The instruction part of a prompt and the material it carries: after the
+    first colon or new line, two or more lines or eight or more words; and
+    quoted spans. Fenced code was taken out before."""
+    instruction, spans = prose, []
+    mark = _MARK.search(prose)
+    if mark is not None:
+        rest = prose[mark.end() :]
+        lines = [line for line in rest.split("\n") if line.strip()]
+        if len(lines) >= 2 or len(rest.split()) >= 8:
+            instruction, spans = prose[: mark.start()], [rest]
+    quoted = _QUOTED_MATERIAL.findall(instruction)
+    if quoted:
+        instruction = _QUOTED_MATERIAL.sub(" ", instruction)
+        spans.extend(quoted)
+    return instruction, spans
 
 
 def _names_identifier(prose: str) -> bool:
@@ -909,11 +1042,30 @@ def _names_identifier(prose: str) -> bool:
     return any(m.group().lower() not in _KNOWN_CAMEL for m in _CAMEL.finditer(prose))
 
 
+#: Past this many characters a prompt stays with Claude unread: every check
+#: is linear, but forty of them over 100 KB took 170-250 ms, and the hook runs
+#: before the prompt is sent (review round 3, R3-I3). At the cap the slowest
+#: shape measured 24 ms.
+_LONGEST = 8_000
+#: A lone surrogate cannot be encoded and is never a user's text (R3-N1).
+_LONE_SURROGATE = re.compile(r"[\ud800-\udfff]")
+#: Invisible format characters split words and pass every word check (agy
+#: round 4, R4-B3): "the\u200b gateway" is not "the gateway" to a regex.
+_FORMAT_CHARACTER = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
+
+
 def route(prompt: str) -> PromptRoute:
-    """Where ``prompt`` goes: delegated only when it is self-contained."""
+    """Where ``prompt`` goes: delegated only when it matches carries_material
+    (Amendment 22); every other prompt stays with Claude (rule unrecognised).
+    The cheap checks run first, then the carries_material instruction, then
+    the long session scans, which only keep more prompts and name why."""
     text = prompt.strip()
     if not text:
         return PromptRoute(EnumPromptDelegateOutcome.EMPTY, "empty")
+    if _LONE_SURROGATE.search(text):
+        return _stays("not_english")
+    if _FORMAT_CHARACTER.search(text):
+        return _stays("format_character")
     if text.startswith("/"):
         return PromptRoute(EnumPromptDelegateOutcome.SLASH_COMMAND, "slash_command")
     if _NOT_FROM_USER.match(text):
@@ -928,6 +1080,8 @@ def route(prompt: str) -> PromptRoute:
         return PromptRoute(EnumPromptDelegateOutcome.CONTROL, "short")
     if _PERMISSION_REQUEST.match(text):
         return PromptRoute(EnumPromptDelegateOutcome.CONTROL, "permission")
+    if len(text) > _LONGEST:
+        return _stays("too_long")
     # The machine: read everywhere, quoted, backticked and pasted text included.
     if _CLAUDE_TOOLS.search(text):
         return _stays("needs_tool")
@@ -943,37 +1097,42 @@ def route(prompt: str) -> PromptRoute:
         return _stays("names_ticket")
     if _MACHINE.search(text):
         return _stays("names_machine")
-    # The session: read in the whole prompt except fenced code, and except
-    # text the prompt gives to be rewritten, translated or explained.
+    # The session: the instruction part is read whole; carried material is
+    # read for session markers before it is set aside.
     prose = _FENCE.sub(" ", text).strip()
     asked = _POLITE.sub("", _LEAD_IN.sub("", prose, count=1), count=1)
-    checked, carried = _material(prose, asked)
-    carried = carried or bool(_FENCE.search(text))
+    has_fence = bool(_FENCE.search(text))
+    material_ask = bool(_MATERIAL_ASK.match(asked))
+    checked, spans = _split_material(prose) if material_ask else (prose, [])
+    carried = material_ask and (has_fence or bool(spans))
+    instruction = re.sub(r"\s+", " ", _POLITE.sub("", checked.strip(), count=1))
+    # Only carries_material delegates (Amendment 22): a prompt that cannot
+    # match it stays now, before the long session scans (agy round 4, R4-I1).
+    if not (carried and _INSTRUCTION.fullmatch(instruction.strip())):
+        return _stays("unrecognised")
+    if any(_marked(span) for span in spans) or (has_fence and _fence_marked(text)):
+        return _stays("session_material")
     if _names_identifier(checked):
         return _stays("names_identifier")
-    if _FOREIGN.search(checked):
+    if _not_english(checked):
         return _stays("not_english")
     if _SERVICE_NAME.search(checked):
         return _stays("names_service")
-    if _LIVE_STATE.search(checked) or (
-        _SESSION_SUBJECT.search(checked) and not _MECHANISM.match(asked)
-    ):
+    if _LIVE_STATE.search(checked) or _session_subject(checked):
         return _stays("live_state")
     if _PERSON_DID.search(checked):
         return _stays("names_person")
-    if _REFERS_BACK.search(checked) or _refers_back(checked, carried):
+    if _REFERS_BACK.search(checked) or _refers_back(checked, carried or has_fence):
         return _stays("refers_back")
-    if _names_workspace(checked, carried) or _LOCAL_STATE_QUESTION.match(checked):
+    if _names_workspace(checked, carried or has_fence) or _local_state_question(
+        checked
+    ):
         return _stays("names_local")
-    if _speaks_of_a_person(_POLITE.sub("", checked, count=1), asked):
+    if _speaks_of_a_person(_POLITE.sub("", checked, count=1)):
         return _stays("personal")
-    if _short_session_ask(checked, asked, carried):
-        return _stays("short_session_ask")
-    if _ASK.match(asked):
-        return PromptRoute(None, "self_contained_ask")
-    if _WH_QUESTION.match(asked) or (_AUX_QUESTION.match(asked) and text.endswith("?")):
-        return PromptRoute(None, "self_contained_question")
-    return _stays("no_ask")
+    # The allow-list (Amendment 22): the instruction matched carries_material
+    # above, and no check found the session in it or in its material.
+    return PromptRoute(None, "carries_material")
 
 
 def skip_reason(prompt: str) -> EnumPromptDelegateOutcome | None:
