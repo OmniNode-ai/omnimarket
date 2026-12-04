@@ -452,7 +452,8 @@ docker:
   stopped: "The stack is stopped."
   failed: |-
     The stack did not start.
-    Open Docker Desktop, then press s to retry.
+    Open Docker Desktop.
+    Press s to retry.
 
 # /config, /model and /delegation are three tabs of one place: Tab and
 # Shift+Tab move between them, and a click on a tab opens it.
@@ -521,8 +522,11 @@ words:
   # AC78
   docker_problem: "● {reason}"
   docker_unavailable: "Docker isn't running. Open Docker Desktop, or get it at docker.com, then press s."
-  docker_permission: "Docker refused access. Ask for access to Docker, then press s."
-  docker_impaired: "● Not working: a service needs attention"
+  docker_permission: |-
+    Docker refused access.
+    Ask for access to Docker.
+    Press s to retry.
+  docker_impaired: "● Not working: service not ready"
   docker_starting: "○ Starting"
   docker_unreadable: "Couldn't read the stack. Open Docker Desktop, then press s to retry."
   docker_stop_failed: "The stack did not stop. Open Docker Desktop, then press s to retry."
