@@ -471,6 +471,27 @@ tabs:
 # are filled in. The screens hold no sentence of their own (OMN-23413 AC27).
 words:
   menu_title: Commands
+  # The D+ shell (OMN-26620 AC22): the sidebar and the page title line.
+  nav_mark: "▄▀▄ █▄ █ █▀▀ ▀▄▀\n▀▄▀ █ ▀█ ██▄ █ █"
+  nav_mark_narrow: ONEX
+  nav_dot: "●"
+  nav_config: Config
+  nav_model: Model
+  nav_delegation: Delegation
+  nav_dashboard: Dashboard
+  nav_docker: Docker
+  nav_settings: Settings
+  nav_providers: "{count} providers"
+  nav_models: "{count} models"
+  nav_not_working: "{count} not working"
+  nav_on: "on"
+  nav_off: "off"
+  nav_running: running
+  nav_stopped: stopped
+  page_themes: Theme
+  page_metering: Metering
+  page_doctor: Doctor
+  page_delegation_state: "delegation {state}"
   config_title: "Models for delegation: provider, key or URL, then models"
   key_placeholder: "API key"
   url_placeholder: "Server URL, such as http://<host>:<port>"

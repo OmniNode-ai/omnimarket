@@ -51,7 +51,12 @@ async def _rows(
             "".join(segment.text for segment in strip)
             for strip in app.screen._compositor.render_strips()
         ]
-        last = app.screen.query_one(panel).region.bottom - 2 if panel else -1
+        last = -1
+        if panel:
+            box = app.screen.query_one(panel)
+            # AC22 (D+): a page beside the sidebar has no frame of its own.
+            framed = box.styles.border_bottom[0] not in ("", "none", "hidden")
+            last = box.region.bottom - (2 if framed else 1)
         empty = False
         if probe:
             widget = app.screen.query_one(probe)

@@ -97,9 +97,9 @@ async def test_metering_opens_a_full_screen_with_four_cards_and_a_by_model_box()
 
 @pytest.mark.parametrize("command", ["/metering", "/theme"])
 async def test_metering_and_theme_are_not_tabs(command: str) -> None:
-    """The tab bar stays Config, Model, Delegation, Dashboard; Tab does not leave."""
-    _, text = await _open(command, _Meter(_REPORT))
-    assert "Delegation" not in text
+    """Neither is one of the pages Tab cycles. AC22 (D+) replaced the top tabs
+    with the sidebar, which names those sections on every page."""
+    await _open(command, _Meter(_REPORT))
     assert [spec.id for spec in tui_design().tabs] == [
         "config",
         "model",

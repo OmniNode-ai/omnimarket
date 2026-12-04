@@ -38,7 +38,6 @@ from collections.abc import Callable
 import pytest
 from omnibase_core.cli.cli_commands import cli
 from textual.pilot import Pilot
-from textual.widgets import Tabs
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
@@ -494,9 +493,9 @@ async def test_a_blocked_click_on_the_dashboard_keeps_the_open_tab_selected() ->
         await app.workers.wait_for_complete()
         await app._run_prompt("/delegation")
         await pilot.pause()
-        bar = app.screen.query_one(Tabs)
-        bar.active = "tab-dashboard"
+        # AC22 (D+): the sidebar replaced the top tabs.
+        await pilot.click("#nav-dashboard")
         await pilot.pause()
         await app.workers.wait_for_complete()
         await pilot.pause()
-        assert app.screen.query_one(Tabs).active == "tab-delegation"
+        assert app.screen.query_one("#nav-delegation").has_class("-open")

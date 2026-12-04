@@ -280,7 +280,12 @@ def _app(runner: _Runner) -> OnexTui:
     return OnexTui(root=_root, runner=runner, load_status=_status)
 
 
-_READS = {("models", "list"), ("models", "connections")}
+_READS = {
+    ("models", "list"),
+    ("models", "connections"),
+    ("dashboard", "status"),  # the sidebar's state words (OMN-26620 AC22)
+    ("stack", "status"),
+}
 
 
 def _actions(runner: _Runner) -> list[tuple[str, ...]]:
@@ -1511,7 +1516,7 @@ async def test_tab_and_shift_tab_cycle_the_three_screens_and_a_click_opens_one()
         for _ in range(4):
             await pilot.pause()
         assert isinstance(app.screen, ProvidersScreen)
-        await pilot.click("#tab-model")
+        await pilot.click("#nav-model")  # AC22 (D+): the sidebar
         await pilot.pause()
         await pilot.pause()
         assert isinstance(app.screen, ModelPickScreen)

@@ -44,7 +44,8 @@ async def test_docker_is_in_the_palette_and_the_tab_bar_from_the_design(
             await pilot.pause()
         labels = [spec.label.strip() for spec in design.tabs]
         assert "Docker" in labels
-        assert app.screen.query_one("#tab-docker") is not None
+        # AC22 (D+): the sidebar replaced the top tabs.
+        assert app.screen.query_one("#nav-docker") is not None
 
 
 @pytest.mark.parametrize(

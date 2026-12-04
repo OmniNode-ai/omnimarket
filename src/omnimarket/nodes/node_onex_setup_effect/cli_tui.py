@@ -48,13 +48,12 @@ from textual import events, on
 from textual.app import (
     App,
     ComposeResult,
-    RenderResult,
     SuspendNotSupported,
     SystemCommand,
 )
 from textual.binding import Binding, BindingType
 from textual.color import Color
-from textual.containers import Container, Horizontal, Vertical, VerticalScroll
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.content import Content
 from textual.css.query import NoMatches
 from textual.screen import ModalScreen, Screen
@@ -74,7 +73,6 @@ from textual.widgets import (
     Tab,
     Tabs,
 )
-from textual.widgets._tabs import Underline
 from textual.widgets.option_list import Option
 from textual.worker import Worker
 
@@ -95,6 +93,14 @@ from omnimarket.nodes.node_onex_setup_effect.cli_selection import (
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_selection import (
     tint as selection_tint,
+)
+from omnimarket.nodes.node_onex_setup_effect.cli_shell import (
+    PageHead,
+    SectionState,
+    Sidebar,
+)
+from omnimarket.nodes.node_onex_setup_effect.cli_shell import (
+    say as shell_say,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import (
     active_colours,
@@ -1127,44 +1133,6 @@ def _server_entry(
 _ResultT = TypeVar("_ResultT")
 
 
-class _TabRule(Underline):
-    """The heavy rule under the open tab only, as wide as its label."""
-
-    def render(self) -> RenderResult:
-        start, end = self._highlight_range
-        start = max(0, round(start))
-        rule = _say("tab_rule") * max(0, round(end) - start)
-        return Text(" " * start + rule, style=_style("primary", "bold"), no_wrap=True)
-
-
-class _TabBar(Tabs):
-    """The tab strip: plain labels, three spaces apart, a rule under the open one."""
-
-    DEFAULT_CSS = """
-    _TabBar Tab { padding: 0; margin: 0 3 0 0; color: $text-muted; }
-    _TabBar Tab.-active { color: $text; text-style: bold; background: transparent; }
-    _TabBar Tab:hover { background: transparent; }
-    _TabBar Underline { width: 1fr; }
-    """
-
-    def compose(self) -> ComposeResult:
-        with Container(id="tabs-scroll"), Vertical(id="tabs-list-bar"):
-            with Horizontal(id="tabs-list"):
-                yield from self._tabs
-            yield _TabRule()
-
-
-def _tab_strip(current: str) -> Tabs:
-    """The same strip on all four tabs, the current one underlined."""
-    strip = _TabBar(
-        *(Tab(spec.label, id=f"tab-{spec.id}") for spec in tui_design().tabs),
-        active=f"tab-{current}",
-        id="tabs",
-    )
-    strip.can_focus = False
-    return strip
-
-
 def _tab_hint(name: str) -> Text:
     """A tab's one footer line: each part's first word is its key, in bold."""
     text = Text(no_wrap=True, overflow="ellipsis")
@@ -1210,6 +1178,37 @@ def _base(url: str) -> str:
     return url.strip().rstrip("/").removesuffix("/v1")
 
 
+def mount_shell(screen: Screen[Any], current: str) -> None:
+    """Dock the D+ sidebar and page title on ``screen`` (OMN-26620 AC22)."""
+    app = screen.app
+    if not isinstance(app, OnexTui):
+        return
+    screen.add_class("-shelled")
+    screen.mount(
+        Sidebar(
+            current,
+            app.section_states,
+            _section_glyph,
+            app.person,
+            app.open_section,
+        ),
+        PageHead(_page_title(current), app.delegation_words),
+        before=0,
+    )
+    app.read_sections()
+
+
+def _section_glyph(name: str) -> str:
+    return icon(f"cmd_{name}")
+
+
+def _page_title(current: str) -> str:
+    words = tui_design().words
+    return (
+        words.get(f"page_{current}") or words.get(f"nav_{current}") or current.title()
+    )
+
+
 class _TabbedScreen(ModalScreen[_ResultT]):
     """A screen that is one tab of three: Tab and Shift+Tab move between them."""
 
@@ -1250,6 +1249,7 @@ class _TabbedScreen(ModalScreen[_ResultT]):
 
     def on_mount(self) -> None:
         # Runs after the tab's own on_mount (Textual calls each class's).
+        mount_shell(self, self.TAB)
         if self.reading and self.BODY:
             self.query_one(self.BODY).loading = True
         self.mount(Static("", id="too-small"))
@@ -1298,11 +1298,6 @@ class _TabbedScreen(ModalScreen[_ResultT]):
             # It would not open: step over it, so Tab still reaches the rest.
             target = order[(order.index(here) + 2 * step) % len(order)]
         self._leave(target)
-
-    def on_tabs_tab_activated(self, event: Tabs.TabActivated) -> None:
-        target = (event.tab.id or "").removeprefix("tab-")
-        if target and target != self.TAB:
-            self._leave(target)
 
     #: The id of the line this tab shows its notes and outcomes in.
     NOTE: ClassVar[str] = ""
@@ -1363,11 +1358,16 @@ class _TabbedScreen(ModalScreen[_ResultT]):
         app.run_worker(app.switch_tab(target), exclusive=True, group="tabs")
 
     def still_here(self, why: str) -> None:
-        """The tab asked for did not open: this one stays, says why, and the bar
-        names it again."""
+        """The page asked for did not open: this one stays and says why."""
         self._note(why, "warning")
-        for bar in self.query(Tabs):
-            bar.active = f"tab-{self.TAB}"
+
+    def leave_for(self, name: str) -> None:
+        """Swap this page for ``name``, as Tab does."""
+        self._leave(name)
+
+    def close_page(self) -> None:
+        """Close this page, as Esc does."""
+        self._close()
 
     def _close(self) -> None:
         """Esc or Cancel closes the tab, except while its action is running."""
@@ -1982,7 +1982,6 @@ class ProvidersScreen(_TabbedScreen[None]):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="form"):
-            yield _tab_strip(self.TAB)
             yield _summary(self._selection)
             with Horizontal(id="cfg-head"):
                 yield Static(_say("providers_title"), id="cfg-title")
@@ -2026,8 +2025,7 @@ class ProvidersScreen(_TabbedScreen[None]):
         self._fill()
 
     def on_tabs_tab_activated(self, event: Tabs.TabActivated) -> None:
-        """Configured or Available; the tab strip above is the base class's.
-        The code sets ``_view`` before it moves the tabs, so a tab that differs
+        """Configured or Available. The code sets ``_view`` before it moves the tabs, so a tab that differs
         from it is the user's choice, kept over a later read."""
         if event.tabs.id != "views":
             return
@@ -2424,7 +2422,6 @@ class SetupScreen(_TabbedScreen[None]):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="form"):
-            yield _tab_strip(self.TAB)
             yield _summary(self._selection)
             with Horizontal(id="cfg-head"):
                 yield Static("", id="cfg-title")
@@ -3147,7 +3144,6 @@ class DelegationScreen(_TabbedScreen[None]):
     def compose(self) -> ComposeResult:
         words = tui_design().delegation
         with Vertical(id="deleg"):
-            yield _tab_strip(self.TAB)
             yield _summary(self._selection)
             with Vertical(id="dstate"):
                 with Horizontal(id="dhead"):
@@ -3646,7 +3642,6 @@ class ModelPickScreen(_TabbedScreen[None]):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="pick"):
-            yield _tab_strip(self.TAB)
             yield _summary(self._selection)
             yield Static(self._now(), id="pnow")
             yield ModelTable(
@@ -3816,7 +3811,6 @@ class DockerScreen(_TabbedScreen[None]):
     def compose(self) -> ComposeResult:
         words = tui_design().docker
         with Vertical(id="dockerbox"):
-            yield _tab_strip(self.TAB)
             yield _summary(self._selection)
             yield Label(Text(words.title, style=_style("primary", "bold")))
             yield Static(Text(words.idle, style=_style("muted")), id="xstate")
@@ -3928,7 +3922,6 @@ class DashboardScreen(_TabbedScreen[None]):
     def compose(self) -> ComposeResult:
         words = tui_design().dashboard
         with Vertical(id="board"):
-            yield _tab_strip(self.TAB)
             yield _summary(self._selection)
             with Vertical(id="bbox"):
                 with Horizontal(id="bhead"):
@@ -5477,6 +5470,7 @@ class SettingsScreen(ModalScreen[None]):
             yield Static("", id="snote")
 
     def on_mount(self) -> None:
+        mount_shell(self, "settings")
         self.run_worker(self._read(None), exclusive=True, group="settings")
 
     def shown_text(self) -> str:
@@ -5716,6 +5710,9 @@ class OnexTui(App[int]):
     #prompt { border: none; height: 1; padding: 0; background: $background; }
     #status { height: 1; padding: 0 1; background: $panel; color: $text-muted; }
     #activity { height: 1; padding: 0 2; margin-top: 1; display: none; }
+    /* A page beside the sidebar has no frame of its own and takes the space
+       the sidebar leaves (AC22, AC30). */
+    .-shelled #form, .-shelled #deleg, .-shelled #board, .-shelled #pick, .-shelled #dockerbox, .-shelled #mboard, .-shelled #tboard, .-shelled #sboard { width: 100%; max-width: 100%; height: 1fr; border: none; padding: 0 1; background: $background; }
     """ + selection_css()
     BINDINGS = [
         Binding("ctrl+c", "interrupt", "Cancel or quit", priority=True),
@@ -5834,6 +5831,9 @@ class OnexTui(App[int]):
         #: about 2.8 s to answer, measured 2026-11-25), and the last one read.
         self._dashboard_warm: asyncio.Task[dict[str, object]] | None = None
         self._dashboard_last: dict[str, object] | None = None
+        #: The stack's services as last read, for the sidebar.
+        self._stack_last: tuple[tuple[str, str], ...] | None = None
+        self._sections_reading = False
         #: Whether a status read has landed this session. The OMN-26620 AC7
         #: seed shows in the status bar at once, but the /delegation tab still
         #: waits for a read: a state nobody has read is never drawn as OFF
@@ -5975,7 +5975,92 @@ class OnexTui(App[int]):
             )
         )
 
+    def open_section(self, name: str) -> None:
+        """A section clicked in the sidebar: that page takes this one's place."""
+        screen = self.screen
+        if name == "settings":
+            if isinstance(screen, SettingsScreen):
+                return
+            if isinstance(screen, _TabbedScreen):
+                screen.close_page()
+            self.push_screen(SettingsScreen())
+        elif isinstance(screen, _TabbedScreen):
+            if name != screen.TAB:
+                screen.leave_for(name)
+        else:
+            if isinstance(screen, SettingsScreen):
+                screen.dismiss(None)
+            self.run_worker(self.switch_tab(name), exclusive=True, group="tabs")
+
+    def section_states(self) -> dict[str, SectionState]:
+        """Each sidebar section's state word, from what was last read."""
+        states: dict[str, SectionState] = {}
+        entries = self._selection.entries if self._selection else ()
+        if entries:
+            providers = len({e.provider for e in entries})
+            states["config"] = SectionState(shell_say("nav_providers", count=providers))
+            failed = sum(e.status == "failed" for e in entries)
+            states["model"] = (
+                SectionState(shell_say("nav_not_working", count=failed), True)
+                if failed
+                else SectionState(shell_say("nav_models", count=len(entries)))
+            )
+        if self._status_read and self._status.delegation != "unknown":
+            on = self._status.delegation == "hook"
+            states["delegation"] = SectionState(
+                shell_say("nav_on" if on else "nav_off")
+            )
+        dashboard = self._dashboard_last
+        if dashboard is not None:
+            evidence = dashboard.get("evidence")
+            url = evidence.get("url") if isinstance(evidence, Mapping) else None
+            running = dashboard.get("status") == "success" and bool(url)
+            states["dashboard"] = SectionState(
+                shell_say("nav_running" if running else "nav_stopped")
+            )
+        if self._stack_last is not None:
+            up = any(state == "running" for _, state in self._stack_last)
+            states["docker"] = SectionState(shell_say("nav_on" if up else "nav_off"))
+        states["settings"] = SectionState(str(self.theme).removeprefix("onex-"))
+        return states
+
+    def person(self) -> str:
+        return signed_in_name() or ""
+
+    def delegation_words(self) -> str:
+        state = self.section_states().get("delegation")
+        return shell_say("page_delegation_state", state=state.word) if state else ""
+
+    def refresh_shell(self) -> None:
+        """Draw every open sidebar and page title again."""
+        for screen in self.screen_stack:
+            for bar in screen.query(Sidebar):
+                bar.show()
+            for head in screen.query(PageHead):
+                head.show()
+
+    def read_sections(self) -> None:
+        """Read the dashboard and stack states the sidebar has not seen yet."""
+
+        async def go() -> None:
+            try:
+                if self._selection is None:
+                    await self.load_selection()
+                if self._dashboard_last is None:
+                    await self.dashboard_state()
+                if self._stack_last is None:
+                    await self.docker_state()
+            except Exception as error:  # a word stays blank; the page says why
+                _LOG.warning("sidebar read failed: %r", error)
+            self.refresh_shell()
+
+        self.refresh_shell()
+        if not self._sections_reading:
+            self._sections_reading = True
+            self.run_worker(go(), group="sections")
+
     def _render_status(self) -> None:
+        self.refresh_shell()
         sep = (tui_design().drawing.wide_separator, _style("muted"))
         status = self._status
         main = self._main()
@@ -7312,11 +7397,13 @@ class OnexTui(App[int]):
         """`onex stack status --json`: each service's name and state."""
         _, out, _ = await self._runner.capture(tuple(tui_design().docker.status))
         found = (_last_json_object(out) or {}).get("stack")
-        return tuple(
+        self._stack_last = tuple(
             (str(row["name"]), str(row["state"]))
             for row in (found if isinstance(found, list) else [])
             if isinstance(row, dict) and "name" in row and "state" in row
         )
+        self.refresh_shell()
+        return self._stack_last
 
     async def docker_stop(self) -> Text:
         """Stop the stack; a failure shows the plain sentence, never raw output."""
