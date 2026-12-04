@@ -84,7 +84,7 @@ mcp:
     - tool_name: start_task
       description: >-
         Call only when the user asks to review this task. At kickoff, capture their goal and criteria; for an opt-in after delivery, record the available goal with baseline_missing true.
-        Returns a review_url to show the user as [Rate this task](review_url) after delivery. Never submits a review.
+        Returns a review_url to show the user as a "Rate this task" link that points at the review_url after delivery. Never submits a review.
       timeout_seconds: 30
       input_model: omnimarket.models.agent_performance_review.model_agent_performance_review_requests.ModelAgentPerformanceReviewStartRequest
       output_model: omnimarket.nodes.node_agent_performance_review_start_orchestrator.models.model_agent_performance_review_start.ModelAgentPerformanceReviewStartResult
