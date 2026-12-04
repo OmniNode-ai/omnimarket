@@ -662,8 +662,12 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
     conflict column(s).
     """
 
-    def __init__(self, db_path: Path) -> None:
+    def __init__(
+        self, db_path: Path, *, on_upgrade: Callable[[], None] | None = None
+    ) -> None:
         self._db_path = db_path
+        #: Told before one-time store steps run, which can take a while.
+        self._on_upgrade = on_upgrade
 
     @property
     def db_path(self) -> Path:
@@ -712,7 +716,10 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
                 _TENANT_INFERENCE_CREDENTIALS_ADDED_COLUMNS,
             )
             self._ensure_credential_route_columns(conn)
-            self._apply_store_steps(conn, self._db_path)
+            if self._on_upgrade is None:
+                self._apply_store_steps(conn, self._db_path)
+            else:
+                self._apply_store_steps(conn, self._db_path, self._on_upgrade)
         except BaseException:
             conn.close()
             raise
@@ -785,7 +792,12 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
         )
 
     @classmethod
-    def _apply_store_steps(cls, conn: sqlite3.Connection, db_path: Path) -> None:
+    def _apply_store_steps(
+        cls,
+        conn: sqlite3.Connection,
+        db_path: Path,
+        on_upgrade: Callable[[], None] | None = None,
+    ) -> None:
         """Run each one-time store step this store has not recorded, in order.
 
         Every connection goes through here, reads included, and a step's write
@@ -899,6 +911,8 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
         pending.extend(cls._credential_store_steps(conn))
         if not pending:
             return
+        if on_upgrade is not None:
+            on_upgrade()
         try:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute(_STORE_STEPS_DDL)
@@ -1395,7 +1409,9 @@ class SqliteWriteTransaction:
         return True
 
 
-def reconcile_existing_store(db_path: Path) -> None:
+def reconcile_existing_store(
+    db_path: Path, *, on_upgrade: Callable[[], None] | None = None
+) -> None:
     """Upgrade an existing local store before something only reads it (OMN-20226).
 
     Readers open the store read-only and never run the one-time store steps, so
@@ -1407,7 +1423,7 @@ def reconcile_existing_store(db_path: Path) -> None:
     if not db_path.exists():
         return
     try:
-        SqliteDatabaseAdapter(db_path).reconcile()
+        SqliteDatabaseAdapter(db_path, on_upgrade=on_upgrade).reconcile()
     except sqlite3.OperationalError as exc:
         if (exc.sqlite_errorcode & 0xFF) != sqlite3.SQLITE_READONLY:
             raise

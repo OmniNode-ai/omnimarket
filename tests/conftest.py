@@ -1188,6 +1188,50 @@ def _session_local_deployment_identity(
 
 
 # =============================================================================
+# No dashboard in the developer's real home (OMN-26620)
+# =============================================================================
+# A test whose stand-in stops holding would otherwise start a real dashboard
+# server over the real store, or write its record and log under ~/.onex.
+_REAL_ONEX_HOME = Path.home() / ".onex"
+
+
+@pytest.fixture(autouse=True)
+def _no_dashboard_in_the_real_home(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """Fail a start or a record against the real home; keep its log elsewhere."""
+    from omnimarket.nodes.node_local_dashboard_serve_effect.handlers import (
+        handler_local_dashboard_serve as serving,
+    )
+    from omnimarket.nodes.node_onex_setup_effect.handlers import (
+        handler_setup_dashboard as lifecycle,
+    )
+
+    def guarded(name: str) -> None:
+        real = getattr(lifecycle.HandlerSetupDashboard, name)
+
+        def check(self: Any, *args: Any) -> Any:
+            if self._home == _REAL_ONEX_HOME:
+                raise AssertionError(f"a test reached dashboard {name} in ~/.onex")
+            return real(self, *args)
+
+        monkeypatch.setattr(lifecycle.HandlerSetupDashboard, name, check)
+
+    for name in ("start", "stop", "record_foreground"):
+        guarded(name)
+    log_home = serving._log_home
+    monkeypatch.setattr(
+        serving,
+        "_log_home",
+        lambda onex_home: (
+            tmp_path_factory.getbasetemp() / "dashboard-log-home"
+            if log_home(onex_home) == _REAL_ONEX_HOME
+            else log_home(onex_home)
+        ),
+    )
+
+
+# =============================================================================
 # Local secret store isolation (OMN-18695)
 # =============================================================================
 # A provider ``secret_ref`` now resolves from this machine's own SQLite store

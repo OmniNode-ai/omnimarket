@@ -30,13 +30,23 @@ the distribution that owns the store, and it is deliberately the only one.
 from __future__ import annotations
 
 import asyncio
+import logging
+import os
 import socket
+import sqlite3
+import traceback
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from uuid import UUID
 
 import click
 import yaml
 
+from omnimarket.enums.enum_dashboard_start_fault import (
+    DASHBOARD_FAULT_PREFIX,
+    UPDATING_LOCAL_DATA,
+    EnumDashboardStartFault,
+)
 from omnimarket.local_deployment.tenant_identity import (
     LocalTenantIdentityError,
     mint_local_tenant_identity,
@@ -51,7 +61,10 @@ from omnimarket.nodes.node_local_dashboard_serve_effect.bundle import (
     ensure_bundle,
 )
 from omnimarket.nodes.node_local_dashboard_serve_effect.handlers.handler_local_dashboard_serve import (
+    DashboardPortError,
+    DashboardUpgradeError,
     HandlerLocalDashboardServe,
+    open_dashboard_log,
 )
 from omnimarket.nodes.node_local_dashboard_serve_effect.models import (
     DashboardBindError,
@@ -163,6 +176,36 @@ def _free_port(host: str) -> int:
         return int(probe.getsockname()[1])
 
 
+def _start_fault(
+    fault: EnumDashboardStartFault, error: BaseException, owned: bool
+) -> click.ClickException:
+    """The cause goes to the log; the person reads one plain sentence (AC37)."""
+    with os.fdopen(open_dashboard_log(), "a") as log:
+        traceback.print_exception(error, file=log)
+    if owned:
+        click.echo(DASHBOARD_FAULT_PREFIX + fault.value)
+    return click.ClickException(fault.sentence)
+
+
+def _record_foreground(request: ModelLocalDashboardServeRequest) -> None:
+    from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_dashboard import (
+        HandlerSetupDashboard,
+    )
+
+    try:
+        # On a thread of its own: the credential store runs its own event loop.
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(
+                HandlerSetupDashboard().record_foreground,
+                request.port,
+                request.access_token,
+            ).result()
+    except Exception as exc:  # serving matters more than being found
+        logging.getLogger(__name__).warning(
+            "onex dashboard: status will not see this dashboard: %s", exc
+        )
+
+
 @click.group("dashboard", invoke_without_command=True)
 @click.option(
     "--overlay",
@@ -196,31 +239,57 @@ def dashboard_command(ctx: click.Context, overlay_path: Path | None) -> None:
         host, port = resolve_dashboard_bind(overlay)
     except DashboardBindError as exc:
         raise click.ClickException(str(exc)) from exc
-    if port == 0:
-        port = _free_port(host)
+    # Set by the lifecycle that started this process; it reads the faults.
+    owned = "ONEX_DASHBOARD_TOKEN_FILE" in os.environ
+    try:
+        if port == 0:
+            port = _free_port(host)
+    except OSError as exc:
+        raise _start_fault(EnumDashboardStartFault.PORT, exc, owned) from exc
     # OMN-20705: the pages are fetched and verified before the address is
     # announced. A bundle that cannot be fetched or fails its checksum ends the
-    # command here, non-zero and named on stderr, rather than after it has
+    # command here, non-zero and said on stderr, rather than after it has
     # printed an address that serves nothing.
     try:
         pages = ensure_bundle()
     except DashboardBundleError as exc:
-        raise click.ClickException(
-            f"the dashboard pages are unavailable, so nothing was served: {exc}"
-        ) from exc
-    identity = read_local_tenant_identity()
+        raise _start_fault(EnumDashboardStartFault.PAGES, exc, owned) from exc
+    try:
+        identity = read_local_tenant_identity()
+    except (LocalTenantIdentityError, sqlite3.Error, OSError) as exc:
+        raise _start_fault(EnumDashboardStartFault.STORE, exc, owned) from exc
     tenant = None if identity is None else str(identity.tenant_uuid)
     # OMN-26226: the canonical setup lifecycle may mint a start token into
     # an owner-only file; a direct run mints its own. The token is never
     # announced here; `onex dashboard open` builds the authenticated URL.
     request = ModelLocalDashboardServeRequest(host=host, port=port, tenant_id=tenant)
-    # The address stays first on this line: the setup lifecycle reads its port
-    # from it (handler_setup_dashboard). The rest of the line says it needs
-    # this start's token, so the address is never offered as the thing to open.
-    click.echo(
-        f"onex dashboard: http://{host}:{port}/ is serving and needs this start's token; to open the dashboard, press Enter in the TUI, use the Open button, or run `onex dashboard open`."
+
+    def announce() -> None:
+        # OMN-26620 AC45: a dashboard run by hand is recorded like a started
+        # one, before its address is said, so status and stop find it.
+        if not owned and tenant is not None:
+            _record_foreground(request)
+        # The address stays first on this line: the setup lifecycle reads its
+        # port from it (handler_setup_dashboard). The rest of the line says it
+        # needs this start's token, so the address is never offered as the
+        # thing to open.
+        click.echo(
+            f"onex dashboard: http://{host}:{port}/ is serving and needs this start's token; to open the dashboard, press Enter in the TUI, use the Open button, or run `onex dashboard open`."
+        )
+
+    handler = HandlerLocalDashboardServe(
+        pages=pages,
+        on_updating=lambda: click.echo(UPDATING_LOCAL_DATA),
+        on_serving=announce,
     )
-    asyncio.run(HandlerLocalDashboardServe(pages=pages).handle(request))
+    try:
+        asyncio.run(handler.handle(request))
+    except DashboardUpgradeError as exc:
+        raise _start_fault(EnumDashboardStartFault.UPGRADE, exc, owned) from exc
+    except DashboardPortError as exc:
+        raise _start_fault(EnumDashboardStartFault.PORT, exc, owned) from exc
+    except sqlite3.Error as exc:
+        raise _start_fault(EnumDashboardStartFault.STORE, exc, owned) from exc
 
 
 attach_dashboard_lifecycle(dashboard_command)

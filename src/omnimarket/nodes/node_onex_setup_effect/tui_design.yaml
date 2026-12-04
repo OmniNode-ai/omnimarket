@@ -1326,6 +1326,8 @@ doctor_page:
     local_model_id_mismatch: "A model server you added serves a different model."
   # A check's own text by how it starts, said plainly (verify pass 2026-11-26).
   starts:
+    # The one location the page shows: where the dashboard's errors are written.
+    "Dashboard log:": "Log: ~/.onex/logs/dashboard.log"
     "Node.js not found": "Node.js is not installed."
     "Node.js not working": "Node.js is installed but does not run."
   # "Missing: A, B" names settings; each by a plain name, never its own.

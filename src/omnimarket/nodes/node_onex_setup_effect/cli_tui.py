@@ -78,6 +78,10 @@ from textual.widgets import (
 from textual.widgets.option_list import Option
 from textual.worker import Worker
 
+from omnimarket.enums.enum_dashboard_start_fault import (
+    UPDATING_LOCAL_DATA,
+    dashboard_sentences,
+)
 from omnimarket.handlers.routing.provider_feature_flags import provider_turned_off
 from omnimarket.models.model_catalog_entry import Deployment, ModelCatalogEntry
 from omnimarket.models.model_local_server_details import ModelLocalServerDetails
@@ -153,6 +157,9 @@ from omnimarket.nodes.node_onex_setup_effect.cli_theme import (
     style as _style,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_toggle import ToggleSwitch
+from omnimarket.nodes.node_onex_setup_effect.dashboard_updating import (
+    dashboard_updating,
+)
 from omnimarket.nodes.node_onex_setup_effect.doctor_page import (
     DoctorPage,
     render_doctor_page,
@@ -1470,6 +1477,8 @@ class _TabbedScreen(ModalScreen[_ResultT]):
         """A line that carries a raw cause (an errno, a path, an exception or an
         environment name) goes to the log; the screen says what to do instead."""
         plain = text.plain if isinstance(text, Text) else text
+        if plain in dashboard_sentences():  # they name the log (AC37)
+            return text
         if re.search(tui_design().words["raw_text_pattern"], plain):
             _LOG.warning("tab problem: %s", plain)
             return Text(_say(self.PROBLEM), style=_style("warning"))
@@ -4387,6 +4396,10 @@ class DockerScreen(_TabbedScreen[None]):
         self._close()
 
 
+#: How often the Dashboard page looks for a store update in progress.
+_UPDATE_POLL_S = 0.4
+
+
 class DashboardScreen(_TabbedScreen[None]):
     """The local dashboard: its real state, and Start, Open and Stop (OMN-23413)."""
 
@@ -4467,6 +4480,26 @@ class DashboardScreen(_TabbedScreen[None]):
         self._show_week()
         self._read_state()
         self.app.theme_changed_signal.subscribe(self, lambda _theme: self._redraw())
+        # A start from here or from a terminal may be upgrading the store.
+        self.set_interval(_UPDATE_POLL_S, self._watch_update)
+
+    #: Whether the note line is the one saying the data is being updated.
+    _saying_update = False
+
+    def _note(self, text: Text | str, style: str = "muted") -> None:
+        self._saying_update = False
+        super()._note(text, style)
+
+    def _watch_update(self) -> None:
+        """Say the local data is being updated while it is (AC36)."""
+        if not self.query("#bnote"):
+            return
+        if dashboard_updating(Path.home() / ".onex"):
+            if not self._saying_update:
+                self._note(Text(UPDATING_LOCAL_DATA, style=_style("warning")))
+                self._saying_update = True
+        elif self._saying_update:
+            self._note("")
 
     def _stack(self) -> None:
         self.set_class(self.app.size.width < _STACK_WIDTH, "-stacked")
@@ -4622,9 +4655,14 @@ class DashboardScreen(_TabbedScreen[None]):
                 document.get("fix") or _last_line(out, err),
             )
             said = words.could_not.format(action=name)
-            if name == "open" and (why := _last_line(out, err)).startswith("Error: "):
-                # It names the address to open by hand, or the sign-in to do.
-                said = why.removeprefix("Error: ")
+            why = _last_line(out, err)
+            reason = why.removeprefix("Error: ")
+            # The lifecycle's own sentences say what a start tripped on (AC37);
+            # open also names the address to open by hand, or the sign-in to do.
+            if why.startswith("Error: ") and (
+                name == "open" or reason in dashboard_sentences()
+            ):
+                said = reason
             line = Text(said, style=_style("error"))
             self.app.notify(
                 line.plain,
@@ -8251,6 +8289,7 @@ class OnexTui(App[int]):
             )
         else:
             reason = document.get("fix") or _last_line(out, err)
+            reason = str(reason).removeprefix("Error: ")
             line = Text(
                 f"{glyphs.failed} " + words.failed.format(action=name, reason=reason),
                 style=_style("error"),

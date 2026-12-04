@@ -100,11 +100,12 @@ def test_the_foreground_serve_never_offers_the_bare_address_to_open(
     import omnimarket.cli.cli_local as cli_local
 
     class _StubHandler:
-        def __init__(self, pages: object) -> None:
+        def __init__(self, pages: object, **hooks: object) -> None:
             self.pages = pages
+            self.on_serving = hooks["on_serving"]
 
         async def handle(self, request: object) -> None:
-            return None
+            self.on_serving()  # type: ignore[operator]  # now it answers
 
     monkeypatch.setattr(
         cli_local, "resolve_dashboard_bind", lambda _overlay: ("127.0.0.1", 18080)

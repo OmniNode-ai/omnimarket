@@ -248,11 +248,12 @@ def test_onex_dashboard_does_not_print_start_url_or_token(
     handed: list[ModelLocalDashboardServeRequest] = []
 
     class _Recorder:
-        def __init__(self, **_: object) -> None:
-            pass
+        def __init__(self, **hooks: object) -> None:
+            self.on_serving = hooks["on_serving"]
 
         async def handle(self, request: ModelLocalDashboardServeRequest) -> None:
             handed.append(request)
+            self.on_serving()  # type: ignore[operator]  # now it answers
 
     monkeypatch.setattr(cli_local, "HandlerLocalDashboardServe", _Recorder)
     monkeypatch.setattr(cli_local, "read_local_tenant_identity", lambda: None)

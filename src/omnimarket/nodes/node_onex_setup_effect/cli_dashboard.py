@@ -4,10 +4,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sqlite3
 import sys
+import traceback
 import urllib.parse
 from pathlib import Path
 
@@ -19,6 +21,11 @@ from omnibase_infra.gateway.client.store_gateway_credential import (
     StoreGatewayCredential,
 )
 
+from omnimarket.enums.enum_dashboard_start_fault import (
+    DASHBOARD_ACTION_FAULTS,
+    UPDATING_LOCAL_DATA,
+    EnumDashboardStartFault,
+)
 from omnimarket.nodes.node_onex_sign_in_effect.cli import (
     browser_can_open,
     sign_in_required,
@@ -30,6 +37,7 @@ def _dashboard_lifecycle(
     action: str, json_output: bool, correlation_id: str | None = None
 ) -> None:
     from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_dashboard import (
+        DashboardStartError,
         HandlerSetupDashboard,
     )
     from omnimarket.nodes.node_onex_setup_effect.models.model_setup_observation import (
@@ -40,40 +48,65 @@ def _dashboard_lifecycle(
     )
 
     owner = HandlerSetupDashboard()
+    # To stderr, so a --json reply stays one document.
+    owner.on_updating = lambda: click.echo(UPDATING_LOCAL_DATA, err=True)
     plan = ModelSetupPlan(
         workspace=Path.home(), components=("dashboard",), action="verify"
     )
+    already = stopped = False
     try:
         if action == "start":
+            already = owner.observe(plan).status == "success"
             # OMN-25070: the owner mints this install's identity when it has none.
             owner.apply(plan)
         elif action == "stop":
-            owner.stop()
+            stopped = owner.stop()
             observation = ModelSetupObservation(
                 step="dashboard", status="success", evidence={"running": "false"}
             )
         if action != "stop":
             observation = owner.observe(plan)
+    except DashboardStartError as error:
+        _log_cause(error)
+        raise click.ClickException(error.fault.sentence) from error
     except sqlite3.Error as error:
         # OMN-25070: the local store was busy past the read timeout or is damaged.
-        raise click.ClickException(
-            "Could not read the local onex database (~/.omninode/delegation): "
-            f"{error}. Close other onex windows and try again; if it persists, run onex doctor."
-        ) from error
+        _log_cause(error)
+        raise click.ClickException(EnumDashboardStartFault.STORE.sentence) from error
     except (OSError, RuntimeError, ValueError) as error:
-        raise click.ClickException(
-            "Dashboard lifecycle failed; check its owned process, session and local identity."
-        ) from error
+        _log_cause(error)
+        sentence = (
+            EnumDashboardStartFault.STOPPED.sentence
+            if action == "start"
+            else DASHBOARD_ACTION_FAULTS[action]
+        )
+        raise click.ClickException(sentence) from error
     if json_output:
         click.echo(observation.model_dump_json())
+    elif action == "stop":
+        click.echo("Dashboard stopped." if stopped else "The dashboard is not running.")
+    elif observation.status == "success":
+        if already:
+            click.echo("The dashboard is already running.")
+        else:
+            click.echo("Dashboard running.")
+        click.echo("Run `onex dashboard open --local` to open it.")
     else:
-        click.echo(f"Dashboard: {observation.status}")
-        if observation.status == "success":
-            click.echo("Run `onex dashboard open` to open the hosted dashboard.")
-        elif observation.fix:
+        click.echo("The dashboard is not running.")
+        if observation.fix:
             click.echo(observation.fix, err=True)
     if observation.status != "success":
         raise click.exceptions.Exit(1)
+
+
+def _log_cause(error: BaseException) -> None:
+    """The raw cause, kept for whoever has to look (AC9, AC37)."""
+    from omnimarket.nodes.node_local_dashboard_serve_effect.handlers.handler_local_dashboard_serve import (
+        open_dashboard_log,
+    )
+
+    with contextlib.suppress(OSError), os.fdopen(open_dashboard_log(), "a") as log:
+        traceback.print_exception(error, file=log)
 
 
 @click.command("start")
@@ -126,6 +159,7 @@ def hosted_dashboard_url(onex_root: Path) -> str | None:
 def _open_local(json_output: bool) -> None:
     """Open the local dashboard; its one-time token goes to the browser only."""
     from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_dashboard import (
+        DashboardStartError,
         HandlerSetupDashboard,
     )
 
@@ -133,6 +167,9 @@ def _open_local(json_output: bool) -> None:
         raise click.ClickException(_NOT_SIGNED_IN)
     try:
         found = HandlerSetupDashboard().open_address()
+    except DashboardStartError as error:
+        _log_cause(error)
+        raise click.ClickException(error.fault.sentence) from error
     except (OSError, RuntimeError, ValueError, httpx.HTTPError) as error:
         raise click.ClickException(
             "The local dashboard could not be read. Stop it and start it again."
