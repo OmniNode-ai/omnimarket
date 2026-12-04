@@ -5,6 +5,12 @@ summary: The morning ground-state orchestrator's dod_verify tool reads DOD_VERIF
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn26855-ac3-accepted-20261204t1320z:
+    - label: AC3
+      criterion_hash: 491fb96310644d71914eb8b8601661ed19e75f09d45a34425768c2ed6ccd6479
+      proposed_by: lane=q-bind7319-1310c
 requirements:
 - id: req-omn26855-tool-passes-budget
   statement: The morning dod_verify tool passes the declared start budget to the hosted verifier and refuses by name when it is missing.
@@ -16,6 +22,11 @@ requirements:
   acceptance:
   - id: AC2
     statement: "AC2: every caller of --execution-audience hosted under omnimarket/src names the budget -- falsifier: uv run pytest on a class test that scans omnimarket/src for the flag and asserts the budget is passed"
+- id: req-omn26855-morning-run-clean
+  statement: After the store step sets the budget, one morning triage run shows no DISPATCH_BUDGET_NOT_DECLARED.
+  acceptance:
+  - id: AC3
+    statement: "AC3: one morning triage run after the store step shows no DISPATCH_BUDGET_NOT_DECLARED -- falsifier: read of one morning triage run's output after the value 540 is set in the store"
 dod_evidence:
 - id: dod-omn26855-tool-budget-tests
   description: With the fact absent the tool raises a typed refusal naming DOD_VERIFY_START_BUDGET_S and the stand-in verifier never runs; with the fact present the child process reads the value. Both tests failed on the base commit and pass after the change.
@@ -42,6 +53,16 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26855 --kind test -- uv run --frozen pytest tests/nodes/node_morning_ground_state_orchestrator/test_hosted_verifier_callers_name_budget.py tests/nodes/node_morning_ground_state_orchestrator/test_morning_report_phase_tools.py -q --no-cov -n 0 -p no:randomly -k "start_budget or hosted_verifier"
+    cwd: .
+- id: dod-omn26855-ac3-accepted-20261204t1320z
+  description: AC3 accepted binding. After the store step sets DOD_VERIFY_START_BUDGET_S to 540, the newest morning triage run's output exists and carries no DISPATCH_BUDGET_NOT_DECLARED. The check fails while no run after the store step exists, so only the local Done gate runs it, after the merge.
+  source: manual
+  execution_scope: local_done_gate
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: command
+    check_value: bash -c 'f=$(ls -t "$OMNI_HOME"/.onex_state/morning*/*triage* 2>/dev/null | head -1); test -n "$f" && ! grep -q DISPATCH_BUDGET_NOT_DECLARED "$f"'
     cwd: .
 - id: dod-omn26855-morning-run-read
   description: After the store step sets 540, the newest morning triage run's output exists and carries no DISPATCH_BUDGET_NOT_DECLARED. It reads the ticket's AC3, which stays on the ticket and is not bound here because the hosted gate cannot run a read of a run that does not exist yet. The check fails until a run after the store step exists, so only the local Done gate runs it, after the merge.
