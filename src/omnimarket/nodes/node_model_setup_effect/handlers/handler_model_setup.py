@@ -23,17 +23,19 @@ delegation resolves it at the effect boundary, as every delegation does.
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 import yaml
@@ -187,6 +189,15 @@ def local_base_url(url: str) -> str:
             "http://<host>:<port>. Nothing was changed"
         )
     return base
+
+
+@contextmanager
+def _proof_lock(path: Path) -> Iterator[None]:
+    """Keep concurrent model tests from replacing one another's saved verdicts."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
 
 def _recorded_test(recorded: object) -> ModelModelTestResult | None:
@@ -521,6 +532,21 @@ class HandlerModelSetup:
             if request.provider is not None:
                 self._forget(request.provider)
             return ModelModelSetupResult(operation="forget")
+        if request.models:
+            provider = request.provider
+            if provider is None or provider == LOCAL_URL_PROVIDER:
+                raise ModelSetupRefusedError(
+                    "A model-specific test requires a hosted provider."
+                )
+            saved = resolve_local_byok_credential_models(provider)
+            if any(model not in saved for model in request.models):
+                raise ModelSetupRefusedError("Choose a model saved for this provider.")
+            return ModelModelSetupResult(
+                operation="test",
+                tests=tuple(
+                    self._test(provider, chosen=model) for model in request.models
+                ),
+            )
         providers = (
             (request.provider,)
             if request.provider is not None
@@ -810,7 +836,17 @@ class HandlerModelSetup:
         failed = next((r for r in results if r.status != "passed"), None)
         if models_reason is not None and failed is not None:
             self._restore_overlay(text if existed else None)
-            self._write_results(earlier_results)
+            with _proof_lock(self._results_path()):
+                results_now = self._read_results()
+                for key in (
+                    LOCAL_URL_PROVIDER,
+                    *(f"local:{e['backend_id']}" for e in named),
+                ):
+                    if key in earlier_results:
+                        results_now[key] = earlier_results[key]
+                    else:
+                        results_now.pop(key, None)
+                self._write_results(results_now)
             raise LocalModelUrlRefusedError(
                 f"{base} does not answer an OpenAI-compatible models or chat "
                 f"request ({models_reason}; chat, by one delegation pinned to "
@@ -1099,29 +1135,33 @@ class HandlerModelSetup:
             ),
         )
         path = local_model_tests_path(db_path)
-        try:
-            data = json.loads(path.read_text())
-            if not isinstance(data, dict):
-                raise ValueError("Invalid model proof record")
-        except FileNotFoundError:
-            data = {}
-        key = "connection:" + connection_id
-        rows = [
-            row
-            for row in data.get(key, [])
-            if isinstance(row, dict) and row.get("backend_id") != backend_id
-        ]
-        data[key] = [*rows, result.model_dump(mode="json")]
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(data, indent=2, sort_keys=True))
-        temporary.replace(path)
+        with _proof_lock(path):
+            try:
+                data = json.loads(path.read_text())
+                if not isinstance(data, dict):
+                    raise ValueError("Invalid model proof record")
+            except FileNotFoundError:
+                data = {}
+            key = "connection:" + connection_id
+            rows = [
+                row
+                for row in data.get(key, [])
+                if isinstance(row, dict) and row.get("backend_id") != backend_id
+            ]
+            data[key] = [*rows, result.model_dump(mode="json")]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(data, indent=2, sort_keys=True))
+            temporary.replace(path)
         return result
 
     def _forget(self, provider: ModelProvider) -> None:
-        results = self._read_results()
-        if results.pop(provider, None) is not None:
-            self._write_results(results)
+        with _proof_lock(self._results_path()):
+            results = self._read_results()
+            if provider in results or f"models:{provider}" in results:
+                results.pop(provider, None)
+                results.pop(f"models:{provider}", None)
+                self._write_results(results)
 
     def _status(
         self,
@@ -1153,7 +1193,8 @@ class HandlerModelSetup:
             )
             if wanted:
                 result_key = f"local:{wanted['backend_id']}"
-        recorded = self._read_results().get(result_key) if set_up else None
+        results = self._read_results() if set_up else {}
+        recorded = results.get(result_key)
         last = None
         if isinstance(recorded, dict):
             try:
@@ -1190,11 +1231,18 @@ class HandlerModelSetup:
                 provider != LOCAL_URL_PROVIDER and local_byok_key_test_failed(provider)
             )
         )
-        results = self._read_results() if local_entries else {}
+        proofs = results.get(f"models:{provider}", {})
+        model_tests = {
+            model: proof
+            for model in models
+            if isinstance(proofs, dict)
+            and (proof := _recorded_test(proofs.get(model))) is not None
+        }
         return ModelModelStatus(
             provider=provider,
             set_up=set_up,
             last_test=last,
+            model_tests=model_tests,
             models=models,
             tried_first=tried_first,
             first_model=choice[1] if tried_first and choice is not None else None,
@@ -1243,11 +1291,12 @@ class HandlerModelSetup:
     ) -> ModelModelTestResult:
         """One delegation pinned to ``provider``'s backend, or to ``backend_id``.
 
-        ``backend_id`` and ``chosen`` name one local model other than the first
-        (OMN-21211); the result recorded for ``provider`` is the first model's.
+        A hosted model named by ``chosen`` must answer on its own backend.
+        Its verdict is independent of the provider-wide routing verdict.
         """
         now = datetime.now(UTC).isoformat(timespec="seconds")
-        first = backend_id is None
+        pinned_hosted = chosen is not None and provider != LOCAL_URL_PROVIDER
+        first = backend_id is None and not pinned_hosted
         if backend_id is None and provider == LOCAL_URL_PROVIDER:
             entry = self._local_url_entry()
             backend_id = str(entry["backend_id"]) if entry is not None else None
@@ -1264,7 +1313,10 @@ class HandlerModelSetup:
             return ModelModelTestResult(
                 provider=provider, status="not_set_up", tested_at=now
             )
-        exit_code, stdout, stderr = self._run_delegation(backend_id)
+        if pinned_hosted:
+            exit_code, stdout, stderr = self._run_delegation(backend_id, model=chosen)
+        else:
+            exit_code, stdout, stderr = self._run_delegation(backend_id)
         retried: str | None = None
         every_throttled: tuple[str, ...] = ()
         if (
@@ -1324,44 +1376,49 @@ class HandlerModelSetup:
             )
         else:
             reason = _failure_reason(stdout, stderr, exit_code)
+            status: Literal["failed", "throttled"] = "failed"
             if exit_code == 0 and answered not in (None, backend_id):
                 reason = f"answered by {answered}, not {backend_id}"
             elif exit_code != 0 and _was_throttled(stdout, stderr):
                 # OMN-21464: a 429 is the provider's or the model's condition,
-                # not the key's. It is reported but never recorded, so a valid
-                # key keeps its earlier verdict and stays routed.
+                # not the key's. Keep its routing verdict. Only an explicitly
+                # selected model records this result in its own history.
                 if len(every_throttled) > 1:
                     reason = (
                         "every stored model is throttled upstream (HTTP 429): "
                         f"{', '.join(every_throttled)}; {reason}"
                     )
-                return ModelModelTestResult(
-                    provider=provider,
-                    status="throttled",
-                    tested_at=now,
-                    backend_id=backend_id,
-                    model=tested,
-                    reason=reason,
-                )
+                status = "throttled"
             # OMN-21259: name the model that failed, so the developer knows
             # which of the key's models to fix or replace.
             result = ModelModelTestResult(
                 provider=provider,
-                status="failed",
+                status=status,
                 tested_at=now,
                 backend_id=backend_id,
                 model=tested,
                 reason=reason,
             )
+            if result.status == "throttled" and not pinned_hosted:
+                return result
         is_first_local = provider == LOCAL_URL_PROVIDER and (
             first or backend_id == self.backend_for_first_local()
         )
-        results = self._read_results()
-        if provider == LOCAL_URL_PROVIDER:
-            results[f"local:{backend_id}"] = result.model_dump(mode="json")
-        if provider != LOCAL_URL_PROVIDER or is_first_local:
-            results[provider] = result.model_dump(mode="json")
-        self._write_results(results)
+        with _proof_lock(self._results_path()):
+            results = self._read_results()
+            if provider == LOCAL_URL_PROVIDER:
+                results[f"local:{backend_id}"] = result.model_dump(mode="json")
+            elif result.model:
+                proofs = results.get(f"models:{provider}", {})
+                if not isinstance(proofs, dict):
+                    proofs = {}
+                results[f"models:{provider}"] = {
+                    **proofs,
+                    result.model: result.model_dump(mode="json"),
+                }
+            if (provider != LOCAL_URL_PROVIDER and not pinned_hosted) or is_first_local:
+                results[provider] = result.model_dump(mode="json")
+            self._write_results(results)
         return result
 
     def backend_for_first_local(self) -> str | None:

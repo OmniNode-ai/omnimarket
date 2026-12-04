@@ -779,6 +779,7 @@ class ModelTuiDesign(BaseModel):
     footer: ModelTuiFooter
     #: What ? lists (AC29).
     keys: tuple[ModelTuiKeyGroup, ...] = Field(min_length=1)
+    picker_keys: ModelTuiKeyGroup
     doctor_page: ModelTuiDoctorPage
     metering_page: ModelTuiMeteringPage
     messages: ModelTuiMessages = Field(default_factory=ModelTuiMessages)

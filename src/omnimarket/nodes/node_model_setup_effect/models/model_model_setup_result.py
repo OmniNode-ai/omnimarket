@@ -63,6 +63,7 @@ class ModelModelStatus(BaseModel):
     provider: ModelProvider
     set_up: bool
     last_test: ModelModelTestResult | None = None
+    model_tests: dict[str, ModelModelTestResult] = Field(default_factory=dict)
     models: tuple[str, ...] = ()
     #: OMN-21346: this provider's first model is the one delegation tries first.
     tried_first: bool = False

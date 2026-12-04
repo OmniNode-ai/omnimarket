@@ -659,6 +659,7 @@ def stored_entries(
             continue
         provider = str(row.get("provider"))
         last = row.get("last_test")
+        proofs = row.get("model_tests")
         on_servers = row.get("local_models")
         deployment = deployment_of(provider)
         provider_models: dict[str, ModelByokListedModel] = {}
@@ -681,7 +682,14 @@ def stored_entries(
                 if isinstance(m, dict) and m.get("model") and m.get("base_url")
             ]
             if isinstance(on_servers, list) and on_servers
-            else [(str(model), None, last) for model in row.get("models") or ()]
+            else [
+                (
+                    str(model),
+                    None,
+                    proofs.get(str(model), last) if isinstance(proofs, dict) else last,
+                )
+                for model in row.get("models") or ()
+            ]
         )
         for model_id, url, tested in stored:
             status, reason = stored_status(

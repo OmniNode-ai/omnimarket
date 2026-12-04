@@ -1101,6 +1101,14 @@ def _discovered_models(text: str) -> tuple[str | None, list[str]]:
     return (None if found else str(message or _say("none_found"))), found
 
 
+type TestedCatalog = ModelByokModelListing | tuple[str, ...]
+
+
+def _step_rail(provider: str, passed: bool = False) -> str:
+    rail = "add_rail" if _hosted(provider) else "add_address_rail"
+    return _say(rail + "_done" if passed else rail)
+
+
 type ListModels = Callable[[str, str], ModelByokModelListing]
 #: Reads the models.dev index (cached under the ONEX home); tests pass a fixture.
 type LoadIndex = Callable[[], ModelsDevIndex]
@@ -1294,21 +1302,30 @@ class KeysScreen(ModalScreen[None]):
     """
     BINDINGS = [Binding("escape,question_mark", "close", "Back", show=False)]
 
+    def __init__(self, *, picker: bool = False) -> None:
+        super().__init__()
+        self.picker = picker
+
     def compose(self) -> ComposeResult:
         panel = VerticalScroll(id="keys-panel", classes="dp-panel")
         panel.border_title = _say("keys_title")
         with panel:
             with Container(id="keys-columns"):
-                for group in tui_design().keys:
+                for group in (
+                    (tui_design().picker_keys,) if self.picker else tui_design().keys
+                ):
                     text = Text(group.title, style=_style("primary", "bold"))
                     for key, words in group.rows:
                         text.append(f"\n{key:<11}", style=_style("foreground", "bold"))
                         text.append(words, style=_style("muted"))
                     yield Static(text, classes="keys-group")
-            yield Static(_say("keys_foot"), id="keys-foot")
+            yield Static(
+                _say("picker_keys_foot" if self.picker else "keys_foot"),
+                id="keys-foot",
+            )
 
     def on_mount(self) -> None:
-        self.set_class(self.app.size.width < FULL_WIDTH, "-narrow")
+        self.set_class(self.picker or self.app.size.width < FULL_WIDTH, "-narrow")
 
     def action_close(self) -> None:
         self.dismiss(None)
@@ -1871,6 +1888,8 @@ class KeyScreen(ModalScreen[str | None]):
         self._timer: Timer | None = None
         #: The value whose check passed; only it can be saved (AC61, AC52).
         self._passed: str | None = None
+        self.tested_catalog: TestedCatalog | None = None
+        self._testing: str | None = None
         #: Enter came before the check ended: save when it passes.
         self._save_when_passed = False
 
@@ -1879,7 +1898,7 @@ class KeyScreen(ModalScreen[str | None]):
         yield HintLine(_tab_hint("add_key_hint"))
         with Vertical(id="ks-box"):
             if not self._change:
-                yield Static(_say("add_rail"), id="ks-rail")
+                yield Static(_step_rail(self._provider), id="ks-rail")
             host = _key_host(self._provider) if hosted else None
             yield Static(
                 _say("card_host", host=host) if host else "",
@@ -1897,7 +1916,7 @@ class KeyScreen(ModalScreen[str | None]):
                     id="ks-field",
                 )
                 yield Static("", id="ks-mark")
-            yield Static("", id="ks-check")
+            yield Static("", id="ks-check", classes="-empty")
             with Horizontal(id="ks-buttons"):
                 yield Button(_say("button_cancel"), id="ks-cancel")
                 yield Button(
@@ -1939,6 +1958,8 @@ class KeyScreen(ModalScreen[str | None]):
 
     def _check(self) -> None:
         value = self._value()
+        if self._testing == value or self._passed == value:
+            return
         if not value or (
             _hosted(self._provider) and len(value) < tui_design().min_key_length
         ):
@@ -1947,12 +1968,16 @@ class KeyScreen(ModalScreen[str | None]):
 
     async def _read(self, value: str) -> None:
         """Read the model list with what was typed: the key works, or why not (T4)."""
+        if self._testing == value or self._passed == value:
+            return
+        self._testing = value
         self._mark(None, _say("add_testing"))
         try:
             if _hosted(self._provider):
                 listing = await asyncio.to_thread(
                     self._list_models, self._provider, value
                 )
+                tested: TestedCatalog = listing
                 count = len(listing.models)
                 ok = listing.outcome == "listed"
                 rejected = listing.outcome == "rejected"
@@ -1961,6 +1986,7 @@ class KeyScreen(ModalScreen[str | None]):
                     ("models", "discover", "--url", value, "--json")
                 )
                 _, found = _discovered_models(out)
+                tested = tuple(found)
                 count, ok, rejected = len(found), not code and bool(found), False
         except Exception:
             if self.is_mounted and value == self._value():
@@ -1968,8 +1994,12 @@ class KeyScreen(ModalScreen[str | None]):
                 self._passed = None
                 self._mark("add_not_tested", _say("add_retry"))
             return
+        finally:
+            if self._testing == value:
+                self._testing = None
         if value != self._value():  # typed on meanwhile
             return
+        self.tested_catalog = tested if ok else None
         self._passed = value if ok else None
         if ok and self._save_when_passed:
             self._save_when_passed = False  # one close, however many checks end
@@ -2001,11 +2031,11 @@ class KeyScreen(ModalScreen[str | None]):
                     "add_choose_models" if self._passed else "add_test_button"
                 )
             problem = word in ("add_refused", "add_not_tested")
-            self.query_one("#ks-check", Static).update(
-                Text(said, style=_style("warning" if problem else "muted"))
-            )
+            result = self.query_one("#ks-check", Static)
+            result.set_class(not said, "-empty")
+            result.update(Text(said, style=_style("warning" if problem else "muted")))
             for rail in self.query("#ks-rail").results(Static):
-                rail.update(_say("add_rail_done" if self._passed else "add_rail"))
+                rail.update(_step_rail(self._provider, self._passed is not None))
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         event.stop()
@@ -2023,6 +2053,10 @@ class KeyScreen(ModalScreen[str | None]):
             self.dismiss(value)
             return
         self._save_when_passed = True
+        if self._timer:
+            self._timer.stop()
+        if self._testing == value:
+            return
         self.run_worker(self._read(value), exclusive=True, group="ks-check")
 
     def action_close(self) -> None:
@@ -2481,6 +2515,10 @@ class ProvidersScreen(_TabbedScreen[None]):
             self._ask_key(provider, change=False)
 
     def _ask_key(self, provider: str, *, change: bool) -> None:
+        window = KeyScreen(
+            provider, change=change, runner=self._runner, list_models=self._list_models
+        )
+
         def answered(value: str | None) -> None:
             if not value:
                 self.query_one("#providers").focus()
@@ -2489,19 +2527,13 @@ class ProvidersScreen(_TabbedScreen[None]):
             elif _hosted(provider):
                 # Kept in memory, not stored: onex stores a key with the
                 # models it is for, and those are ticked on the Model tab.
-                self._open_models(provider, key=SecretStr(value))
+                self._open_models(
+                    provider, key=SecretStr(value), tested=window.tested_catalog
+                )
             else:
-                self._open_models(provider, url=value)
+                self._open_models(provider, url=value, tested=window.tested_catalog)
 
-        self.app.push_screen(
-            KeyScreen(
-                provider,
-                change=change,
-                runner=self._runner,
-                list_models=self._list_models,
-            ),
-            answered,
-        )
+        self.app.push_screen(window, answered)
 
     def _store_key(self, provider: str, key: str) -> None:
         """A new key for one of yours, stored with every model it has (T7); the
@@ -2510,12 +2542,16 @@ class ProvidersScreen(_TabbedScreen[None]):
         self._run(lambda app: app.apply_setup((choice,), progress=self._note))
 
     def _open_models(
-        self, provider: str, url: str | None = None, key: SecretStr | None = None
+        self,
+        provider: str,
+        url: str | None = None,
+        key: SecretStr | None = None,
+        tested: TestedCatalog | None = None,
     ) -> None:
         app = self.app
         if isinstance(app, OnexTui):
             app.run_worker(
-                app.open_add_models(provider, url=url, key=key),
+                app.open_add_models(provider, url=url, key=key, tested=tested),
                 exclusive=True,
                 group="tabs",
             )
@@ -2640,6 +2676,7 @@ class SetupScreen(_TabbedScreen[None]):
         url: str | None = None,
         key: SecretStr | None = None,
         stored_key: StoredKey | None = None,
+        tested: TestedCatalog | None = None,
     ) -> None:
         super().__init__()
         self._runner = runner
@@ -2654,6 +2691,7 @@ class SetupScreen(_TabbedScreen[None]):
         self._start = provider
         self._start_url = url
         self._start_key = key
+        self._tested_catalog = tested
         # The provider and key or URL the shown model list was read for.
         self._listed: tuple[str, str] | None = None
 
@@ -2924,6 +2962,7 @@ class SetupScreen(_TabbedScreen[None]):
     async def _fetch(
         self, note: Static, provider: str, wanted: tuple[str, str]
     ) -> None:
+        tested = self._tested_catalog
         if _hosted(provider):
             key = await self._key_for(provider)
             if not key:
@@ -2932,22 +2971,35 @@ class SetupScreen(_TabbedScreen[None]):
                 )
                 note.update(_say(word, provider=_label(provider)))
                 return
-            listing, index = await asyncio.gather(
-                asyncio.to_thread(self._list_models, provider, key),
-                asyncio.to_thread(self._load_index),
-            )
+            if tested is not None and not isinstance(tested, tuple):
+                listing = tested
+                index = await asyncio.to_thread(self._load_index)
+                if self._list_models is _list_and_remember_models:
+                    with contextlib.suppress(OSError):
+                        await asyncio.to_thread(
+                            _lazy(_CATALOG).remember_provider_listing, listing
+                        )
+            else:
+                listing, index = await asyncio.gather(
+                    asyncio.to_thread(self._list_models, provider, key),
+                    asyncio.to_thread(self._load_index),
+                )
             entries = [_listed_entry(provider, m, index) for m in listing.models]
             message = listing.message
             accepted = listing.outcome == "listed"
             rejected = listing.outcome == "rejected"
         else:
-            (code, out, err), index = await asyncio.gather(
-                self._runner.capture(
-                    ("models", "discover", "--url", self._value("url"), "--json")
-                ),
-                asyncio.to_thread(self._load_index),
-            )
-            message, found = _discovered_models(out or err)
+            if isinstance(tested, tuple):
+                code, message, found = 0, None, list(tested)
+                index = await asyncio.to_thread(self._load_index)
+            else:
+                (code, out, err), index = await asyncio.gather(
+                    self._runner.capture(
+                        ("models", "discover", "--url", self._value("url"), "--json")
+                    ),
+                    asyncio.to_thread(self._load_index),
+                )
+                message, found = _discovered_models(out or err)
             said = await asyncio.to_thread(
                 _safe_server, self._read_server, self._value("url"), tuple(found)
             )
@@ -2958,6 +3010,7 @@ class SetupScreen(_TabbedScreen[None]):
             accepted, rejected = not code and bool(found), False
         if self._source() != wanted:  # the key, URL or provider changed meanwhile
             return
+        self._tested_catalog = None
         entries = [self._as_stored(e, wanted[1]) for e in entries]
         self._accepted = accepted
         if isinstance(self, ProviderModelsScreen) and not accepted:
@@ -3153,7 +3206,13 @@ class ProviderModelsScreen(SetupScreen):
     #picker-buttons Button { height: 1; min-width: 10; border: none; margin-left: 1; }
     """
     )
-    BINDINGS = [Binding("k", "change_key", show=False)]
+    BINDINGS = [
+        Binding("k", "change_key", show=False),
+        Binding("question_mark", "keys", priority=True, show=False),
+    ]
+
+    def action_keys(self) -> None:
+        self.app.push_screen("picker_keys")
 
     _accepted = False
     _shown_key: str = ""
@@ -3169,7 +3228,7 @@ class ProviderModelsScreen(SetupScreen):
                 else _say("key_add_title", provider=_label(provider))
             )
             with Horizontal(id="picker-head"):
-                yield Static(_say("add_rail"), id="cfg-title")
+                yield Static(_step_rail(provider), id="cfg-title")
                 key_line = Static("", id="note")
                 key_line.can_focus = self._has_saved_key(provider)
                 yield key_line
@@ -3212,12 +3271,16 @@ class ProviderModelsScreen(SetupScreen):
         else:
             self._close()
 
-    def _original(self) -> dict[str, ModelCatalogEntry]:
+    def _original(
+        self, selection: ModelTuiSelection | None = None
+    ) -> dict[str, ModelCatalogEntry]:
         provider = self._provider()
         url = _base(self._value("url")) if not _hosted(provider) else None
         return {
             entry.model_id: entry
-            for entry in self._selection.entries
+            for entry in (
+                selection if selection is not None else self._selection
+            ).entries
             if entry.provider == provider
             and (not url or _base(entry.server_url or "") == url)
         }
@@ -3243,7 +3306,7 @@ class ProviderModelsScreen(SetupScreen):
 
     def _show_title(self) -> None:
         self.query_one("#cfg-title", Static).update(
-            _say("add_rail_done" if self._accepted else "add_rail")
+            _step_rail(self._provider(), self._accepted)
         )
 
     def _paint_basket(self) -> None:
@@ -3272,9 +3335,13 @@ class ProviderModelsScreen(SetupScreen):
         by_id = {entry.model_id: entry for entry in entries}
         for model, entry in original.items():
             by_id.setdefault(model, entry)
-        table.saved = {entry_key(by_id[model]) for model in original}
+        saved_keys = [entry_key(by_id[model]) for model in original]
+        new_saved = [key for key in saved_keys if key not in table.saved]
+        table.saved = set(saved_keys)
         table.set_entries(list(by_id.values()))
-        table.set_ticked([entry_key(by_id[model]) for model in original])
+        # Discovery may finish after the operator has already unticked a saved row.
+        if new_saved:
+            table.set_ticked([*(entry_key(e) for e in table.ticked), *new_saved])
         table.display = bool(by_id) or not _hosted(self._provider())
         self._paint_basket()
         self._show_title()
@@ -3308,51 +3375,76 @@ class ProviderModelsScreen(SetupScreen):
         if self._busy:
             return
         hosted = _hosted(self._provider())
+        window = KeyScreen(
+            self._provider(),
+            change=False,
+            runner=self._runner,
+            list_models=self._list_models,
+        )
 
         def answered(value: str | None) -> None:
             if value:
+                self._tested_catalog = window.tested_catalog
                 self._accepted = False
                 self._listed = None
                 self.query_one("#key" if hosted else "#url", Input).value = value
                 self._show_rows([])
                 self._schedule_find()
 
-        self.app.push_screen(
-            KeyScreen(
-                self._provider(),
-                change=False,
-                runner=self._runner,
-                list_models=self._list_models,
-            ),
-            answered,
-        )
+        self.app.push_screen(window, answered)
 
     def action_save(self) -> None:
-        if self._busy or not self._accepted or self._listed != self._source():
+        if self._busy:
             return
         original = self._original()
-        chosen = tuple(
-            entry.model_id for entry in self.query_one("#found", ModelTable).ticked
-        )
-        added = tuple(model for model in chosen if model not in original)
-        removed = tuple(model for model in original if model not in chosen)
+        chosen = tuple(e.model_id for e in self.query_one("#found", ModelTable).ticked)
+        added = tuple(m for m in chosen if m not in original)
+        removed = tuple(m for m in original if m not in chosen)
+        if (added or self._value("key")) and (
+            not self._accepted or self._listed != self._source()
+        ):
+            return
         if not added and not removed and not (chosen and self._value("key")):
             self._close()
             return
-        ready = {entry_key(e) for e in self._selection.entries if e.status == "ready"}
-        last = bool(ready) and ready.issubset({entry_key(original[m]) for m in removed})
+        self._busy = True
+        self.run_worker(self._prepare_save(added, removed))
 
-        def save(confirmed: bool | None) -> None:
-            if confirmed:
-                self._busy = True
-                self.run_worker(self._save_changes(chosen, added, removed, last))
+    async def _prepare_save(
+        self,
+        added: tuple[str, ...],
+        removed: tuple[str, ...],
+        *,
+        confirmed: bool = False,
+    ) -> None:
+        """Apply only the operator's changes to the current saved selection."""
+        app = self.app
+        assert isinstance(app, OnexTui)
+        try:
+            selection = await app.load_selection()
+        except Exception:
+            self._busy = False
+            self._note(_say("add_save_retry"), "warning")
+            return
+        current = self._original(selection)
+        additions = tuple(m for m in added if m not in current)
+        removals = tuple(m for m in removed if m in current)
+        chosen = tuple(m for m in current if m not in removals) + additions
+        ready = {entry_key(e) for e in selection.entries if e.status == "ready"}
+        last = bool(ready) and ready.issubset({entry_key(current[m]) for m in removals})
+        if last and not confirmed:
 
-        if last:
-            self.app.push_screen(
-                RemoveProviderScreen(_say("add_last_ready"), last=True), save
+            def answer(allow: bool | None) -> None:
+                if allow:
+                    self.run_worker(self._prepare_save(added, removed, confirmed=True))
+                else:
+                    self._busy = False
+
+            app.push_screen(
+                RemoveProviderScreen(_say("add_last_ready"), last=True), answer
             )
-        else:
-            save(True)
+            return
+        await self._save_changes(chosen, additions, removals, last)
 
     async def _save_changes(
         self,
@@ -3394,16 +3486,14 @@ class ProviderModelsScreen(SetupScreen):
                     return
                 failures.extend(m for m, status in tested.items() if status != "passed")
                 if not url:
-                    # models add tests the first model. add-model only edits the list.
-                    remaining = [
-                        m for m in (models[1:] if key else models) if m not in tested
-                    ]
+                    # The add may already report a tested model, including a fallback.
+                    remaining = [m for m in models if m not in tested]
                     failures.extend(await self._test_models(provider, remaining))
             # Replacing a key writes the exact chosen list in one operation.
             if removed and not (key and chosen):
                 flags = ("--url", url) if url else ()
-                if chosen or url:
-                    flags += tuple(part for m in removed for part in ("--model", m))
+                flag = "--model" if chosen or url else "--expect-model"
+                flags += tuple(part for m in removed for part in (flag, m))
                 if last:
                     flags += ("--allow-last",)
                 code, _, _ = await self._runner.capture(
@@ -3431,27 +3521,15 @@ class ProviderModelsScreen(SetupScreen):
             self._busy = False
 
     async def _test_models(self, provider: str, models: list[str]) -> list[str]:
-        from omnimarket.handlers.routing.byok_provider_backends import (
-            resolve_byok_provider_backend,
-        )
-
-        backend = resolve_byok_provider_backend(provider)
-        if backend is None:
-            return models
         failed = []
         for model in models:
-            code, _, _ = await self._runner.capture(
-                (
-                    "delegate",
-                    "--backend-id",
-                    backend.backend_id,
-                    "--model",
-                    model,
-                    "--json",
-                    _say("add_test_prompt"),
-                )
+            code, output, _ = await self._runner.capture(
+                ("models", "test", provider, "--model", model, "--json")
             )
-            if code:
+            if code or not any(
+                row.get("model") == model and row.get("status") == "passed"
+                for row in _json_rows(output)
+            ):
                 failed.append(model)
         return failed
 
@@ -6851,6 +6929,8 @@ class ResumeScreen(_TabbedScreen[None]):
 class OnexTui(App[int]):
     """The onex terminal UI."""
 
+    SCREENS = {"picker_keys": lambda: KeysScreen(picker=True)}
+
     TITLE = "onex"
     CSS = """
     Screen { layout: vertical; }
@@ -8146,6 +8226,7 @@ class OnexTui(App[int]):
         *,
         url: str | None = None,
         key: SecretStr | None = None,
+        tested: TestedCatalog | None = None,
     ) -> None:
         """The Model tab's add-models screen on ``provider``, in place of the open
         tab: its models are read there, with ``key``, its saved key or ``url``
@@ -8163,6 +8244,7 @@ class OnexTui(App[int]):
             url=url,
             key=key,
             stored_key=self._stored_key,
+            tested=tested,
         )
         if self._selection is None:  # not read yet: fill in when it lands
             screen.reading = True
@@ -8490,10 +8572,14 @@ class OnexTui(App[int]):
 
     async def load_selection(self) -> ModelTuiSelection:
         """The selected models, read through the CLI's own JSON (no second engine)."""
-        (_, listed, _), (_, connected, _) = await asyncio.gather(
+        (list_code, listed, _), (connections_code, connected, _) = await asyncio.gather(
             self._runner.capture(("models", "list", "--json")),
             self._runner.capture(("models", "connections", "--json")),
         )
+        if (list_code or connections_code) and isinstance(
+            self.screen, ProviderModelsScreen
+        ):
+            raise RuntimeError(_say("add_save_retry"))
         documents = _json_rows(connected)
         connections = documents[-1].get("connections") if documents else None
         rows = _json_rows(listed)

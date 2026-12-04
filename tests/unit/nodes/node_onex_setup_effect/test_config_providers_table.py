@@ -123,10 +123,29 @@ def _index(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cli_tui, "_default_read_server", lambda _base, _models: {})
 
 
+class _ProviderRunner(_Runner):
+    async def capture(
+        self, argv: tuple[str, ...], stdin: str | None = None
+    ) -> tuple[int, str, str]:
+        code, output, error = await super().capture(argv, stdin)
+        # AC70 needs the saved model's test verdict before opening the Models tab.
+        if (
+            argv[:2] == ("models", "add")
+            and "--model" in argv
+            and not code
+            and not output
+        ):
+            model = argv[argv.index("--model") + 1]
+            output = json.dumps(
+                {"provider": argv[2], "model": model, "status": "passed"}
+            )
+        return code, output, error
+
+
 def _runner(**extra: str) -> _Runner:
     rows = _selected_rows(connection=False)
     rows.update({tuple(k.split()): v for k, v in extra.items()})
-    return _Runner([], by_command=rows)
+    return _ProviderRunner([], by_command=rows)
 
 
 def _saved_key(provider: str) -> SecretStr | None:
@@ -335,9 +354,9 @@ async def test_a_saved_key_opens_its_models_on_the_model_tab() -> None:
         # AC70 keeps the tick step in a window over Providers.
         assert isinstance(app.screen_stack[-2], ProvidersScreen)
         assert adding.query_one("#provider").value == "anthropic"
-        before = len(seen)
+        # AC70 reuses the list returned by the successful key test.
         await _wait(pilot)
-        assert seen[before:] == [("anthropic", _KEY)]
+        assert seen == [("anthropic", _KEY)]
         assert _adds(runner) == []
         _tick(app, "qwen/qwen3.8-27b")
         await pilot.press("ctrl+s")
