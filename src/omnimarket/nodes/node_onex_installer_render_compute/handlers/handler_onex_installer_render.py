@@ -38,7 +38,7 @@ _TEMPLATE = r"""
 #      pinned uv release from GitHub, checks its sha256 against the value
 #      written in this script, and keeps it in a private directory
 #      (~/.local/share/omninode/uv). It never changes your own uv.
-#   4. Refuses, before installing anything, if an onex or omni-agent it did
+#   4. Refuses, before installing anything, if an onex it did
 #      not install is in uv's bin directory or anywhere else on PATH, names the
 #      file and the fix, and leaves it as it was. A newer onex than this
 #      installer carries is left alone.
@@ -255,24 +255,32 @@ installed_version() {
         $1 == want { sub(/^v/, "", $2); print $2; exit }'
 }
 
-# True when the dashboard recorded in ~/.onex has a live process.
+# True when the dashboard recorded in ~/.onex is still the process onex started:
+# its pid is live and its start time and command match the recorded stamp, the
+# check onex itself makes. A pid alone can belong to another process by now
+# (OMN-25070, 2026-12-03: a record from three days earlier).
 dashboard_running() {
-    local record="$HOME/.onex/dashboard.json" pid
+    local record="$HOME/.onex/dashboard.json" pid stamp now
     [ -f "$record" ] || return 1
     pid="$(sed -n 's/.*"pid"[: ]*\([0-9][0-9]*\).*/\1/p' "$record" | head -n 1)"
-    [ -n "$pid" ] && [ "$pid" -gt 1 ] && kill -0 "$pid" 2>/dev/null
+    stamp="$(sed -n 's/.*"process_stamp"[: ]*"\([^"]*\)".*/\1/p' "$record" | head -n 1)"
+    [ -n "$pid" ] && [ "$pid" -gt 1 ] && [ -n "$stamp" ] || return 1
+    now="$(/bin/ps -p "$pid" -o lstart= -o comm= 2>/dev/null | sed 's/^ *//; s/ *$//')"
+    [ "$now" = "$stamp" ]
 }
 
 # A dashboard started by an older onex keeps serving the old code; the new onex
 # stops the one it owns and starts its own.
 restart_dashboard() {
-    local onex="$1"
+    local onex="$1" output
     say "Restarting your dashboard on onex $ONEX_VERSION"
-    if "$onex" dashboard stop >/dev/null 2>&1 </dev/null &&
-        "$onex" dashboard start >/dev/null 2>&1 </dev/null; then
+    if output="$("$onex" dashboard stop 2>&1 </dev/null)" &&
+        output="$("$onex" dashboard start 2>&1 </dev/null)"; then
         return 0
     fi
-    warn "your dashboard could not be restarted. Run:  onex dashboard start"
+    # OMN-25070: name the reason, the last line the dashboard printed.
+    warn "your dashboard could not be restarted: $(printf '%s\n' "$output" | tail -n 1)"
+    warn "Run:  onex dashboard start"
 }
 
 # Refuse when any other launcher of the same name is on PATH: it would shadow,
@@ -465,7 +473,7 @@ Install the OmniNode onex command line on Apple Silicon macOS or Linux (x86_64, 
     curl -fsSL https://omninode.ai/install.sh | bash
 
 Installs $ONEX_PACKAGE $ONEX_VERSION with uv into your home directory (no sudo,
-no git) and puts onex and omni-agent in uv's bin directory. Running it again is
+no git) and puts onex in uv's bin directory. Running it again is
 safe; a newer installer upgrades in place.
 EOF
         return 0
@@ -535,7 +543,8 @@ EOF
         replace_dashboard=1
     fi
 
-    set -- tool install --python "$ONEX_PYTHON" --no-build
+    # OMN-25070: --no-progress keeps the package list on its own lines.
+    set -- tool install --no-progress --python "$ONEX_PYTHON" --no-build
     if [ -n "${ONEX_INSTALL_FIND_LINKS:-}" ]; then
         set -- "$@" --find-links "$ONEX_INSTALL_FIND_LINKS"
     fi

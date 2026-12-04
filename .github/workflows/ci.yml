@@ -3419,6 +3419,10 @@ jobs:
             echo "::error::this head does not install against the omnibase-infra $INFRA_REF_NAME and omnibase-core $CORE_REF_NAME its uv.lock pins; the missing sibling release is whatever this head requires beyond those pins"
             exit 1
           fi
+          # The customer package declares `onex`; omnibase-core 0.47.85 on does
+          # not. --no-deps keeps this head's wheel and the uv.lock pins.
+          uv pip install --no-config --python "$RUNNER_TEMP/pinned-venv/bin/python" \
+            --no-deps "$GITHUB_WORKSPACE/packages/omninode-onex"
           "$RUNNER_TEMP/pinned-venv/bin/python" - <<'PY'
           import importlib.metadata
           import json
