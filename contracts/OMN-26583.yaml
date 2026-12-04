@@ -88,14 +88,14 @@ dod_evidence:
   - check_type: command
     check_value: |-
       env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-ac3-exchange-26583 --kind other -- python3 -c 'import os, shlex, subprocess, sys, time, uuid
-      onex = shlex.split(os.environ.get("ONEX_BIN", "uv run --frozen onex"))
+      onex = shlex.split(os.environ.get("ONEX_BIN", "uv run --frozen python -c")) + ["from omnimarket.nodes.node_agent_message_client_effect.cli import agent_message_group; agent_message_group()"]
       token = uuid.uuid4().hex[:12]
       lane = "proof-" + token
-      sent = subprocess.run(onex + ["agent-message", "send", "--to", lane, "--thread", lane, "--kind", "question", "--platform", "claude", "--text", "ping " + token, "--bus-lane", "dev"])
+      sent = subprocess.run(onex + ["send", "--to", lane, "--thread", lane, "--kind", "question", "--platform", "claude", "--text", "ping " + token, "--bus-lane", "dev"])
       if sent.returncode != 0:
           sys.exit(1)
       for _ in range(int(os.environ.get("PROOF_POLLS", "20"))):
-          read = subprocess.run(onex + ["agent-message", "read", "--to", lane, "--thread", lane, "--bus-lane", "dev"], capture_output=True, text=True)
+          read = subprocess.run(onex + ["read", "--to", lane, "--thread", lane, "--bus-lane", "dev"], capture_output=True, text=True)
           if "ping " + token in read.stdout:
               sys.exit(0)
           time.sleep(float(os.environ.get("PROOF_POLL_SECONDS", "3")))
