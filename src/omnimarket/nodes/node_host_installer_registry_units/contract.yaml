@@ -2261,6 +2261,8 @@ units:
       ONEX_LEDGER_HOST_NAME: ledger_host_name
       OMNIBASE_INTERNAL_HOME: appender_root
       ONEX_RUNTIME_SSH_HOST: runtime_ssh_host
+      # The closer's ticket-node call opens the dev bus lane from this root; without it every call is refused before it is sent.
+      ONEX_WORKSPACE_CONFIG_ROOT: workspace_config_root
     required_environment_inputs: [ONEX_LEDGER_HOST_NAME, OMNIBASE_INTERNAL_HOME]
     environment_file: .config/onex/merged-change-runner-read.env
     evidence_file: .local/state/omni/temporal-worker/last-run.json
