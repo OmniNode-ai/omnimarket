@@ -69,3 +69,34 @@ async def test_paused_home_bar_keeps_last_cost_at_80_columns(first: str | None) 
         assert (f"{first} first" if first else "Auto · 2 models") in bar
         assert "Claude Code delegation on · paused" in bar
         assert "$0.0000" in bar
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "lmstudio-community/Qwen2.5-Coder-32B-Instruct-GGUF",
+        "registry/" + "界" * 60,
+    ],
+)
+async def test_long_first_model_leaves_room_for_delegation(model: str) -> None:
+    """At 80 columns the first model may shorten, but the hook state must fit."""
+
+    async def status() -> ModelTuiStatus:
+        return ModelTuiStatus(
+            model=model,
+            models=1,
+            first_url="http://127.0.0.1:8000",
+            delegation="hook",
+            hooks={"prompt_hook": "paused"},
+        )
+
+    app = OnexTui(root=_root, runner=_Runner([]), load_status=status)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settle(pilot)
+        bar = screen_lines(app)[-1]
+        assert "Claude Code delegation on · paused" in bar
+        assert model.split("/")[-1][:6] in bar
+        assert "first" in bar
+        await pilot.resize_terminal(220, 40)
+        await settle(pilot)
+        assert f"{model} on 127.0.0.1:8000 first" in screen_lines(app)[-1]

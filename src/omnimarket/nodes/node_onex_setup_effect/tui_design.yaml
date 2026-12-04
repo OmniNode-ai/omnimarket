@@ -1129,6 +1129,12 @@ words:
   settings_read_failed_again: Your settings still cannot be read. Press Esc, type /quit, then run onex settings in your terminal to see why.
   settings_switch_failed: The environment could not be changed. Choose it again to retry.
   settings_sign_out_unconfirmed: The sign-in server did not confirm the sign-out. Check your connection before you sign in again.
+  # AC7/AC97: saved models, routing eligibility and completed Claude Code reads on Home.
+  home_models_saved: "{count} models saved"
+  home_models_saved_one: "{count} model saved"
+  home_no_runnable: "No models can run · /model"
+  home_claude_missing: "Claude Code is not installed"
+  home_delegation_attention: "Check Claude Code delegation in /delegation"
   status_first: "{model} first"
   # Claude Code delegation in the status bar, as it is (OMN-23413).
   delegation_off: "Claude Code delegation off"

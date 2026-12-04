@@ -558,6 +558,9 @@ class ModelTuiStatus(BaseModel):
     first_url: str | None = None
     #: How many models are set up; ``None`` until the setup is read.
     models: int | None = None
+    #: Readiness is separate from the saved count. Untested models can run.
+    runnable_models: int | None = None
+    ready_models: int | None = None
     #: Claude Code delegation as it is: off or on (the hooks), "unknown" when
     #: the read failed, ``None`` until it is read. No folder: delegation is
     #: system-wide (OMN-23413).
@@ -615,6 +618,8 @@ def _delegation_read(
         value = document.get(part)
         if isinstance(value, str) and value in allowed:
             hooks[part] = value
+    if state == "needs_attention":
+        hooks["claude_code"] = claude_code_state(document)[0]
     return state, hooks, None
 
 
@@ -808,30 +813,35 @@ async def load_status() -> ModelTuiStatus:
     except ValueError as error:
         raise RuntimeError("models list returned invalid model status") from error
     try:
-        connection_status, connection_list = _lazy(_ROWS).connection_rows(
-            "\n".join(connected)
-        )
+        connections = _lazy(_ROWS).connection_result("\n".join(connected))
     except ValueError as error:
         raise RuntimeError(
             "models connections returned invalid configuration"
         ) from error
-    if connection_status != "ready":
+    if connections.status != "ready":
         raise RuntimeError("models connections could not be read")
     # The footer counts the same selection as the tables. Supplemental model
     # metadata is unnecessary for this count and must not trigger a network read.
     selection = selected_models(
         rows,
-        connection_list,
+        [row.model_dump(mode="json") for row in connections.connections],
         _lazy(_CATALOG).EMPTY_INDEX,
+        tests=[test.model_dump(mode="json") for test in connections.tests],
     )
+    runnable = models_that_can_run(selection.entries)
+    pick = selection.first_entry
+    if pick not in runnable:
+        pick = None
     hook: list[str] = []
     # The hook read asks Claude Code (about 3 s, 7 s measured 2026-11-15).
     code = await runner.stream(tui_design().delegation.claude_check, hook.append)
     delegation, hooks, problem = _delegation_read(code, "\n".join(hook))
     account = signed_in_account()
     return ModelTuiStatus(
-        model=selection.first[1] if selection.first else None,
-        first_url=selection.first_url,
+        model=pick.model_id if pick is not None else None,
+        first_url=pick.server_url if pick is not None else None,
+        runnable_models=len(runnable),
+        ready_models=sum(entry.status == "ready" for entry in runnable),
         models=len(selection.entries),
         delegation=delegation,
         hooks=hooks,
@@ -3782,6 +3792,23 @@ class ModelTuiSelection(BaseModel):
     only_connected: tuple[str, ...] = ()
     complete: bool = True
 
+    @property
+    def first_entry(self) -> ModelCatalogEntry | None:
+        """The configured pick on its saved server, or the first matching legacy row."""
+        first = self.first
+        if first is None:
+            return None
+        url = self.first_url
+        return next(
+            (
+                e
+                for e in self.entries
+                if (e.provider, e.model_id) == first
+                and (not url or e.server_url == url)
+            ),
+            None,
+        )
+
 
 def _failed_its_test(item: Mapping[str, object]) -> bool:
     """Routing's own reading of a local model's last test, asked only of a
@@ -5092,19 +5119,7 @@ class ModelPickScreen(_TabbedScreen[None]):
     def _pick(self) -> ModelCatalogEntry | None:
         """The entry chosen to be tried first; a choice kept without its
         server's address names the first server that runs the model."""
-        first = self._selection.first
-        if first is None:
-            return None
-        url = self._selection.first_url
-        return next(
-            (
-                e
-                for e in self._selection.entries
-                if (e.provider, e.model_id) == first
-                and (not url or e.server_url == url)
-            ),
-            None,
-        )
+        return self._selection.first_entry
 
     def _ordered(
         self,
@@ -6109,6 +6124,12 @@ def header_renderable(model: str | None, width: int) -> Text:
     return text
 
 
+def _home_attention(status: ModelTuiStatus) -> str:
+    if status.hooks.get("claude_code") == "not_installed":
+        return _say("home_claude_missing")
+    return _say("home_delegation_attention")
+
+
 def summary_renderable(status: ModelTuiStatus | None) -> Text:
     """The start screen's two-line status block; always two lines, so nothing jumps."""
     design = tui_design()
@@ -6120,7 +6141,15 @@ def summary_renderable(status: ModelTuiStatus | None) -> Text:
     on = status.delegation == "hook"
     unknown = status.delegation == "unknown"
     first = Text(no_wrap=True, overflow="crop")
-    if unknown:
+    if status.delegation == "needs_attention":
+        first.append(
+            f"{glyphs.dot_off} {_home_attention(status)}", style=_style("warning")
+        )
+    elif status.delegation is None:
+        first.append(
+            f"{glyphs.dot_off} {_say('delegation_reading')}", style=_style("muted")
+        )
+    elif unknown:
         first.append(
             f"{glyphs.dot_off} {_say('summary_unknown')}", style=_style("warning")
         )
@@ -6137,10 +6166,16 @@ def summary_renderable(status: ModelTuiStatus | None) -> Text:
         )
     second = Text(no_wrap=True, overflow="crop")
     if status.models:
-        second.append(
-            f"{glyphs.done} {_say('summary_models', count=status.models)}",
-            style=_style("success"),
-        )
+        if status.ready_models is None:
+            second.append(
+                _say("home_models_saved", count=status.models), style=_style("muted")
+            )
+        else:
+            ready = status.ready_models
+            second.append(
+                f"{glyphs.done if ready else glyphs.dot_off} {_say('summary_models', count=ready)}",
+                style=_style("success" if ready else "warning"),
+            )
         if status.model:
             second.append(
                 "   " + _say("start_first", model=status.model), style=_style("muted")
@@ -6278,12 +6313,17 @@ class StatusStore:
 
     @classmethod
     def save(cls, status: ModelTuiStatus) -> None:
-        document = {
-            "model": status.model,
-            "delegation": status.delegation,
-            "models": status.models,
-            "first_url": status.first_url,
-        }
+        document = status.model_dump(
+            include={
+                "model",
+                "first_url",
+                "models",
+                "ready_models",
+                "runnable_models",
+                "delegation",
+                "hooks",
+            }
+        )
         try:
             cls._path.parent.mkdir(parents=True, exist_ok=True)
             cls._path.write_text(json.dumps(document))
@@ -6300,6 +6340,9 @@ class StatusStore:
                 delegation=document.get("delegation"),
                 models=document.get("models"),
                 first_url=document.get("first_url"),
+                ready_models=document.get("ready_models"),
+                runnable_models=document.get("runnable_models"),
+                hooks=document.get("hooks", {}),
             )
         except (OSError, ValueError, AttributeError):
             return ModelTuiStatus()
@@ -8234,42 +8277,29 @@ class OnexTui(App[int]):
             self._sections_reading = True
             self.run_worker(go(), group="sections")
 
-    def _render_status(self) -> None:
+    def _render_status(self, terminal_width: int | None = None) -> None:
+        width = (self.size.width if terminal_width is None else terminal_width) - 2
         self.refresh_shell()
         sep = (tui_design().drawing.wide_separator, _style("muted"))
         status = self._status
         main = self._main()
-        main.query_one("#who", Static).update(self._who())
+        self._draw_who()
         main.query_one("#header", Static).update(
             header_renderable(
                 _on_server(status.model, status.first_url)
                 if status.model
-                else (_say("header_auto") if status.models else None),
-                max(self.size.width - 2, 0),
+                else (
+                    _say("header_auto")
+                    if status.models and status.runnable_models != 0
+                    else None
+                ),
+                max(width, 0),
             )
         )
         main.query_one("#bigmark", Static).update(self._bigmark())
         main.query_one("#summary", Static).update(
             summary_renderable(status)  # the saved setup until the read lands
         )
-        if status.models is None and status.model is None:
-            routing = (
-                (_say("status_unread_bar"), _style("warning"))
-                if status.problem
-                else (_say("status_reading"), _style("muted", "italic"))
-            )
-        elif status.model:
-            routing = (
-                _say("status_first", model=_on_server(status.model, status.first_url)),
-                _style("secondary", "bold"),
-            )
-        elif status.models:
-            routing = (
-                _say("status_auto", count=_count(status.models, "model")),
-                _style("secondary", "bold"),
-            )
-        else:
-            routing = (_say("status_none"), _style("warning", "bold"))
         pill = tui_design().model_table.status_pill
         on = status.delegation == "hook"
         paused = {key for key, state in status.hooks.items() if state == "paused"}
@@ -8279,13 +8309,50 @@ class OnexTui(App[int]):
         delegation = {
             "hook": (_say(delegating), _style("success", "bold")),
             "off": (_say("delegation_off"), _style("muted")),
+            "needs_attention": (_home_attention(status), _style("warning")),
             "unknown": (_say("delegation_unknown"), _style("warning")),
         }.get(
             status.delegation or "",
             (_say("delegation_reading"), _style("muted", "italic")),
         )
+        if status.models is None and status.model is None:
+            routing = (
+                (_say("status_unread_bar"), _style("warning"))
+                if status.problem
+                else (_say("status_reading"), _style("muted", "italic"))
+            )
+        elif status.model:
+            model_room = width - cell_len(
+                f"{pill} {sep[0]}{delegation[0]}" + _say("status_first", model="")
+            )
+            model = _on_server(status.model, status.first_url)
+            if cell_len(model) > model_room:
+                model = status.model
+            if cell_len(model) > model_room:
+                model = model.rsplit("/", 1)[-1]
+            if cell_len(model) > model_room:
+                model = _say(
+                    "name_cut",
+                    shown=set_cell_size(model, max(0, model_room - 1)).rstrip(),
+                )
+            routing = (
+                _say("status_first", model=model),
+                _style("secondary", "bold"),
+            )
+        elif status.models and status.runnable_models == 0:
+            routing = (_say("home_no_runnable"), _style("warning", "bold"))
+        elif status.models:
+            routing = (
+                _say(
+                    "status_auto",
+                    count=_count(status.runnable_models or status.models, "model"),
+                ),
+                _style("secondary", "bold"),
+            )
+        else:
+            routing = (_say("status_none"), _style("warning", "bold"))
         # Keep the most detailed receipt that fits between the bar's margins.
-        room = self.size.width - 2 - cell_len(f"{pill} {routing[0]}{delegation[0]}")
+        room = width - cell_len(f"{pill} {routing[0]}{delegation[0]}")
         last = ""
         for receipt in (self._last_run, self._last_run_short, self._last_run_cost):
             gap_room = room - cell_len(receipt)
@@ -8305,7 +8372,7 @@ class OnexTui(App[int]):
             line.append(sep[0], style=sep[1])
             line.append(last, style=_style("accent"))
         if self._active_task is None:  # while one runs, the live line says so
-            room = self.size.width - 2 - line.cell_len - len(sep[0])
+            room = width - line.cell_len - len(sep[0])
             hint = KeyFooter().render("main", room)
             if hint.plain:
                 line.append(sep[0], style=sep[1])
@@ -8676,9 +8743,9 @@ class OnexTui(App[int]):
         main.query_one("#header").display = not roomy
         main.query_one("#summary").display = not roomy
 
-    def on_resize(self) -> None:
+    def on_resize(self, event: events.Resize) -> None:
         self._layout()
-        self._render_status()  # the hint line is fitted to the width
+        self._render_status(event.size.width)
         if self._active_task is not None:
             self._fit_log()
 
