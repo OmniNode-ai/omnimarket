@@ -32,10 +32,10 @@ FULL_WIDTH = 100
 
 @dataclass(frozen=True)
 class SectionState:
-    """One section's state word; ``attention`` colours it."""
+    """One section's state word; ``tone`` is "", "warning" or "error"."""
 
     word: str = ""
-    attention: bool = False
+    tone: str = ""
 
 
 def say(name: str, **parts: object) -> str:
@@ -46,15 +46,16 @@ class Sidebar(Vertical):
     """The sections down the left edge, the open one marked."""
 
     DEFAULT_CSS = """
-    Sidebar { dock: left; width: 20; height: 100%; padding: 1 0 0 0; background: $surface; border-right: solid $border; }
-    Sidebar.-narrow { width: 6; }
-    Sidebar .dp-mark { height: auto; padding: 0 1; color: $primary; text-style: bold; }
-    Sidebar .dp-nav { height: 2; padding: 0 1; margin-top: 1; color: $muted; text-wrap: nowrap; text-overflow: ellipsis; }
-    Sidebar .dp-nav.-open { color: $foreground; background: $select-tint; text-style: bold; }
+    Sidebar { dock: left; width: 20; height: 100%; padding: 1 0 0 0; background: $surface; }
+    Sidebar.-narrow { width: 6; padding: 0; }
+    Sidebar .dp-mark { height: auto; margin-bottom: 2; padding: 0 2; color: $primary; text-style: bold; }
+    Sidebar.-narrow .dp-mark { padding: 0 1; }
+    Sidebar .dp-nav { height: 2; padding: 0; width: 100%; margin-top: 1; color: $muted; text-wrap: nowrap; text-overflow: ellipsis; }
+    Sidebar .dp-nav.-open { color: $foreground; }
     Sidebar.-narrow .dp-nav { height: 1; }
     Sidebar.-short .dp-nav { margin-top: 0; }
     Sidebar .dp-gap { height: 1fr; }
-    Sidebar #nav-who { height: 1; padding: 0 1; color: $muted; text-wrap: nowrap; text-overflow: ellipsis; }
+    Sidebar #nav-who { height: 1; margin-bottom: 1; padding: 0 2; color: $muted; text-wrap: nowrap; text-overflow: ellipsis; }
     """
 
     def __init__(
@@ -79,6 +80,9 @@ class Sidebar(Vertical):
             yield Static(id=f"nav-{name}", classes=f"dp-nav{open_one}")
         yield Static(classes="dp-gap")
         yield Static(id="nav-who")
+
+    def _tint(self) -> str:
+        return f" on {self.app.get_css_variables()['select-tint']}"
 
     def on_click(self, event: events.Click) -> None:
         clicked = event.widget.id if event.widget else None
@@ -110,42 +114,76 @@ class Sidebar(Vertical):
         self.query_one("#nav-mark", Static).update(
             Text(say("nav_mark_narrow" if narrow else "nav_mark"))
         )
+        width = 6 if narrow else 20
         for name in SECTIONS:
             state = states.get(name, SectionState())
-            tone = "warning" if state.attention else "muted"
-            line = Text(no_wrap=True, overflow="ellipsis")
-            line.append(self._glyph(name))
+            tone = state.tone or "muted"
+            here = name == self._current
+            # The open section's name row alone carries the selection tint.
+            row = Text("  " + self._glyph(name))
             if narrow:
-                if state.word:
-                    line.append(" " + say("nav_dot"), style=style(tone))
+                if state.tone:
+                    row.append(" " + say("nav_dot"), style=style(tone))
             else:
-                line.append(" " + say(f"nav_{name}"))
-                line.append("\n  " + state.word, style=style(tone))
+                row.append(" " + say(f"nav_{name}"))
+            if here:
+                row.pad_right(max(width - row.cell_len, 0))
+                row.stylize(style("foreground", "bold") + self._tint())
+            line = Text(no_wrap=True, overflow="ellipsis")
+            line.append_text(row)
+            if not narrow:
+                line.append("\n    " + state.word, style=style(tone))
             self.query_one(f"#nav-{name}", Static).update(line)
         self.query_one("#nav-who", Static).update(Text("" if narrow else self._who()))
 
 
 class PageHead(Horizontal):
-    """The page's title, with the delegation state at its right."""
+    """The page's title and what it is for, with the delegation state right."""
 
     DEFAULT_CSS = """
-    PageHead { dock: top; height: 1; padding: 0 2; }
-    PageHead #page-title { width: 1fr; text-style: bold; color: $foreground; text-wrap: nowrap; text-overflow: ellipsis; }
-    PageHead #page-state { width: auto; color: $muted; }
+    /* The sidebar is drawn over the first columns: the padding keeps clear. */
+    PageHead { dock: top; height: 1; padding: 0 1 0 22; }
+    .-narrow-window PageHead { padding: 0 1 0 7; }
+    PageHead #page-title { width: 1fr; height: 1; color: $foreground; text-wrap: nowrap; text-overflow: ellipsis; }
+    PageHead #page-state { width: auto; height: 1; }
     """
 
-    def __init__(self, title: str, state: Callable[[], str]) -> None:
+    def __init__(
+        self, title: str, about: str, state: Callable[[], tuple[str, str]]
+    ) -> None:
         super().__init__(id="page-head")
         self._title = title
+        self._about = about
         self._state = state
 
     def compose(self) -> ComposeResult:
-        yield Static(Text(self._title), id="page-title")
+        yield Static(id="page-title")
         yield Static(id="page-state")
 
     def on_mount(self) -> None:
         self.show()
 
     def show(self) -> None:
-        if self.query("#page-state"):
-            self.query_one("#page-state", Static).update(Text(self._state()))
+        if not self.query("#page-state"):
+            return
+        title = Text(no_wrap=True, overflow="ellipsis")
+        title.append(self._title, style=style("foreground", "bold"))
+        if self._about:
+            title.append("  " + self._about, style=style("muted"))
+        self.query_one("#page-title", Static).update(title)
+        words, role = self._state()
+        self.query_one("#page-state", Static).update(
+            Text(words, style=style(role), no_wrap=True)
+        )
+
+
+class HintLine(Static):
+    """The page's one hint line: its keys, the last of them "? more"."""
+
+    DEFAULT_CSS = """
+    HintLine { dock: bottom; height: 1; padding: 0 1 0 22; text-wrap: nowrap; text-overflow: ellipsis; }
+    .-narrow-window HintLine { padding: 0 1 0 7; }
+    """
+
+    def __init__(self, line: Text) -> None:
+        super().__init__(line, id="hint")

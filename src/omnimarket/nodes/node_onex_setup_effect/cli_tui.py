@@ -53,7 +53,7 @@ from textual.app import (
 )
 from textual.binding import Binding, BindingType
 from textual.color import Color
-from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.containers import Container, Horizontal, Vertical, VerticalScroll
 from textual.content import Content
 from textual.css.query import NoMatches
 from textual.screen import ModalScreen, Screen
@@ -101,6 +101,8 @@ from omnimarket.nodes.node_onex_setup_effect.cli_selection import (
     tint as selection_tint,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_shell import (
+    FULL_WIDTH,
+    HintLine,
     PageHead,
     SectionState,
     Sidebar,
@@ -1190,7 +1192,14 @@ def mount_shell(screen: Screen[Any], current: str) -> None:
     if not isinstance(app, OnexTui):
         return
     screen.add_class("-shelled")
+    # The sidebar is mounted last of the three: it is drawn over the others.
     screen.mount(
+        PageHead(
+            _page_title(current),
+            tui_design().words.get(f"about_{current}", ""),
+            app.delegation_words,
+        ),
+        HintLine(_tab_hint(_hint_key(screen, current))),
         Sidebar(
             current,
             app.section_states,
@@ -1198,14 +1207,19 @@ def mount_shell(screen: Screen[Any], current: str) -> None:
             app.person,
             app.open_section,
         ),
-        PageHead(_page_title(current), app.delegation_words),
         before=0,
     )
     app.read_sections()
 
 
+def _hint_key(screen: Screen[Any], current: str) -> str:
+    if isinstance(screen, _TabbedScreen):
+        return screen.hint_key()
+    return f"hint_{current}"
+
+
 def _section_glyph(name: str) -> str:
-    return icon(f"cmd_{name}")
+    return icon(f"nav_{name}")
 
 
 def _page_title(current: str) -> str:
@@ -1213,6 +1227,39 @@ def _page_title(current: str) -> str:
     return (
         words.get(f"page_{current}") or words.get(f"nav_{current}") or current.title()
     )
+
+
+class KeysScreen(ModalScreen[None]):
+    """?: every key, by the place it works in (AC29)."""
+
+    CSS = """
+    KeysScreen { align: center middle; background: $background 70%; }
+    #keys-panel { width: 94; max-width: 100%; height: auto; max-height: 100%; border: round $accent; border-title-color: $accent; border-title-style: bold; padding: 1 3; background: $surface; overflow-y: auto; }
+    #keys-columns { height: auto; layout: grid; grid-size: 2; grid-gutter: 1 2; grid-rows: auto; }
+    KeysScreen.-narrow #keys-columns { grid-size: 1; }
+    .keys-group { height: auto; }
+    #keys-foot { height: auto; margin-top: 1; color: $muted; }
+    """
+    BINDINGS = [Binding("escape,question_mark", "close", "Back", show=False)]
+
+    def compose(self) -> ComposeResult:
+        panel = VerticalScroll(id="keys-panel", classes="dp-panel")
+        panel.border_title = _say("keys_title")
+        with panel:
+            with Container(id="keys-columns"):
+                for group in tui_design().keys:
+                    text = Text(group.title, style=_style("primary", "bold"))
+                    for key, words in group.rows:
+                        text.append(f"\n{key:<11}", style=_style("foreground", "bold"))
+                        text.append(words, style=_style("muted"))
+                    yield Static(text, classes="keys-group")
+            yield Static(_say("keys_foot"), id="keys-foot")
+
+    def on_mount(self) -> None:
+        self.set_class(self.app.size.width < FULL_WIDTH, "-narrow")
+
+    def action_close(self) -> None:
+        self.dismiss(None)
 
 
 class _TabbedScreen(ModalScreen[_ResultT]):
@@ -1226,7 +1273,22 @@ class _TabbedScreen(ModalScreen[_ResultT]):
         # fields; a list or an open picker keeps its own arrows.
         Binding("down", "field(1)", "Next field", show=False),
         Binding("up", "field(-1)", "Previous field", show=False),
+        Binding("question_mark", "keys", "Keys", show=False),
     ]
+
+    #: The words key of this page's hint line; "" means ``hint_<TAB>``.
+    HINT: ClassVar[str] = ""
+
+    def hint_key(self) -> str:
+        return self.HINT or f"hint_{self.TAB}"
+
+    def show_hint(self) -> None:
+        """Draw the hint line again, after what its keys do changed."""
+        for line in self.query(HintLine):
+            line.update(_tab_hint(self.hint_key()))
+
+    def action_keys(self) -> None:
+        self.app.push_screen(KeysScreen())
 
     #: The part of the tab the setup fills: under a loading indicator
     #: until the first read lands, so the tab itself opens at once.
@@ -1309,44 +1371,9 @@ class _TabbedScreen(ModalScreen[_ResultT]):
     NOTE: ClassVar[str] = ""
     _busy: bool = False
 
-    #: The footer row, its key hints and its buttons, by id: in a narrow window
-    #: the row stacks, hints above and buttons below, so neither is cut off.
-    FOOT: ClassVar[tuple[str, str, str] | None] = None
-
     def on_resize(self) -> None:
         if self.query("#too-small"):
             self._fit_window()
-        self.call_after_refresh(self._fit_footer)
-
-    def _fit_footer(self) -> None:
-        if self.FOOT is None:
-            return
-        foot_id, keys_id, buttons_id = self.FOOT
-        found = self.query(foot_id)
-        if not found:  # the tab is closing
-            return
-        foot = found.first()
-        keys = self.query_one(keys_id, Static)
-        drawn = self._footer_screen()
-        hints = cell_len(
-            KeyFooter().render(drawn).plain if drawn else str(keys.render())
-        )
-        buttons = sum(
-            button.outer_size.width + 2
-            for button in self.query_one(buttons_id).query(Button)
-            if button.display
-        )
-        width = foot.size.width  # docked: as wide as the panel's inside
-        stacked = hints + buttons + 2 > width
-        foot.set_class(stacked, "-stacked")
-        if drawn:  # keys drop, least important first, when the line is narrow
-            keys.update(
-                KeyFooter().render(drawn, width if stacked else width - buttons - 2)
-            )
-
-    def _footer_screen(self) -> str | None:
-        """The footer.screens entry this tab draws its key hints from, if any."""
-        return None
 
     def _leave(self, target: str) -> None:
         """Swap this tab for another; this one stays up while the next is read."""
@@ -1926,7 +1953,6 @@ class ProvidersScreen(_TabbedScreen[None]):
     TAB = "config"
     NOTE = "#note"
     BODY = "#providers"
-    FOOT = ("#cfg-foot", "#keys", "#buttons")
     AUTO_FOCUS = "#providers"
     PROBLEM = "problem_config"
 
@@ -1954,13 +1980,6 @@ class ProvidersScreen(_TabbedScreen[None]):
     #providers > .datatable--even-row { background: $boost 40%; }
     #providers { height: 1fr; background: transparent; scrollbar-size-vertical: 1; scrollbar-color: $border; scrollbar-background: $panel; }
     #note { color: $text-muted; height: auto; }
-    #cfg-foot { dock: bottom; height: 1; }
-    #cfg-foot.-stacked { layout: vertical; height: 2; }
-    #cfg-foot.-stacked #keys { width: 100%; }
-    #cfg-foot.-stacked #buttons { width: 100%; align-horizontal: right; }
-    #keys { width: 1fr; height: 1; }
-    #buttons { width: auto; height: 1; }
-    #buttons Button { height: 1; min-width: 8; border: none; margin: 0 0 0 2; }
     """
     BINDINGS = [
         Binding("escape", "cancel", "Back"),
@@ -2017,11 +2036,6 @@ class ProvidersScreen(_TabbedScreen[None]):
                     show_header=False,
                 )
             yield Static("", id="note")
-            with Horizontal(id="cfg-foot"):
-                yield Static(_tab_hint("tab_hint_config"), id="keys")
-                with Horizontal(id="buttons"):
-                    yield Button(_say("button_guided_setup"), id="guided-setup")
-                    yield Button(_say("button_cancel"), id="cancel")
 
     def on_mount(self) -> None:
         table = self.query_one("#providers", _ProviderRows)
@@ -2210,7 +2224,7 @@ class ProvidersScreen(_TabbedScreen[None]):
             return
         if self.focused is not self.query_one("#providers", _ProviderRows):
             return
-        if char in ("k", "t", "x"):
+        if char in ("k", "t", "x", "?"):
             return
         search.focus()
         search.value += char
@@ -2329,12 +2343,6 @@ class ProvidersScreen(_TabbedScreen[None]):
             answered,
         )
 
-    def on_button_pressed(self, event: Button.Pressed) -> None:
-        if event.button.id == "cancel":
-            self._close()
-        elif event.button.id == "guided-setup":
-            self.action_guided_setup()
-
     def action_guided_setup(self) -> None:
         self._run(OnexTui.guided_setup)
 
@@ -2365,9 +2373,9 @@ class SetupScreen(_TabbedScreen[None]):
     why this"). Providers and keys are Config's; this screen is only models."""
 
     TAB = "model"
+    HINT = "hint_add_models"
     NOTE = "#note"
     BODY = "#basket"
-    FOOT = ("#cfg-foot", "#keys", "#buttons")
 
     CSS = """
     SetupScreen { align: center middle; }
@@ -2384,13 +2392,6 @@ class SetupScreen(_TabbedScreen[None]):
     #note { color: $text-muted; height: auto; }
     #basket { color: $success; height: auto; }
     #basket.-empty { color: $text-muted; }
-    #cfg-foot { dock: bottom; height: 1; }
-    #cfg-foot.-stacked { layout: vertical; height: 2; }
-    #cfg-foot.-stacked #keys { width: 100%; }
-    #cfg-foot.-stacked #buttons { width: 100%; align-horizontal: right; }
-    #keys { width: 1fr; height: 1; }
-    #buttons { width: auto; height: 1; }
-    #buttons Button { height: 1; min-width: 8; border: none; margin: 0 0 0 2; }
     """
     BINDINGS = [
         Binding("escape", "cancel", "Back"),
@@ -2462,11 +2463,6 @@ class SetupScreen(_TabbedScreen[None]):
             yield Static(
                 line, id="basket", classes="-empty" if self._is_empty(line) else ""
             )
-            with Horizontal(id="cfg-foot"):
-                yield Static(_tab_hint("tab_hint_add_models"), id="keys")
-                with Horizontal(id="buttons"):
-                    yield Button(_say("button_save"), variant="primary", id="save")
-                    yield Button(_say("button_cancel"), id="cancel")
 
     def _first(self, choices: list[ModelSetupPickerProvider]) -> str:
         """The provider asked for; else the first of yours with a saved key,
@@ -2740,7 +2736,7 @@ class SetupScreen(_TabbedScreen[None]):
             if entries:
                 table.focus_rows()
             else:  # nothing to choose from: the reason belongs on Config
-                self.query_one("#cancel", Button).focus()
+                self.set_focus(None)
         hosted = _hosted(provider)
         if accepted:
             self._mark_key("key_valid" if hosted else "url_valid")
@@ -2812,12 +2808,6 @@ class SetupScreen(_TabbedScreen[None]):
     def _basket_line(self) -> str:
         """What is added and not yet set up, or what is set up when nothing is."""
         return self._selected_line()
-
-    async def on_button_pressed(self, event: Button.Pressed) -> None:
-        if event.button.id == "cancel":
-            self.action_cancel()
-        elif event.button.id == "save":
-            self.action_save()
 
     def action_save(self) -> None:
         """Set up what is ticked or added, here, and stay; refuse with nothing chosen."""
@@ -3101,19 +3091,11 @@ class DelegationScreen(_TabbedScreen[None]):
     DelegationScreen.-short .agent-row { margin: 0 2 0 0; }
     #dfoot { dock: bottom; height: auto; border-top: solid $border; }
     #dnote { color: $text-muted; height: auto; }
-    #dbar { height: 1; }
-    #dbar.-stacked { layout: vertical; height: 2; }
-    #dbar.-stacked #dkeys { width: 100%; }
-    #dbar.-stacked #dbuttons { width: 100%; align-horizontal: right; }
-    #dkeys { width: 1fr; height: 1; }
-    #dbuttons { width: auto; height: 1; }
-    #dbuttons Button { height: 1; min-width: 8; border: none; margin: 0 0 0 2; }
     """
     TAB = "delegation"
     NOTE = "#dnote"
     #: No models table here (OMN-26688): the agents show while setup is read.
     BODY = ""
-    FOOT = ("#dbar", "#dkeys", "#dbuttons")
     PROBLEM = "problem_delegation"
     BINDINGS = [
         Binding("escape", "cancel", _say("button_cancel")),
@@ -3212,10 +3194,6 @@ class DelegationScreen(_TabbedScreen[None]):
                 legend.display = any(not a.live for a in self._listed())
                 yield legend
                 yield Static("", id="dnote")
-                with Horizontal(id="dbar"):
-                    yield Static(_tab_hint("tab_hint_delegation"), id="dkeys")
-                    with Horizontal(id="dbuttons"):
-                        yield Button(_say("button_close"), id="dcancel")
 
     def on_mount(self) -> None:
         self._show_turn()
@@ -3551,6 +3529,10 @@ class DelegationScreen(_TabbedScreen[None]):
         switch.set_class(on is False, "-off")
         self._show_ready()
         self._show_agents()
+        self.show_hint()
+
+    def hint_key(self) -> str:
+        return "hint_delegation_on" if self._enabled else "hint_delegation_off"
 
     def _show_agents(self) -> None:
         """Each agent in progress as switched, and the count."""
@@ -3602,10 +3584,6 @@ class DelegationScreen(_TabbedScreen[None]):
             ModelTuiDelegationChoice(on=True, commands=words.enable)
         )
 
-    def on_button_pressed(self, event: Button.Pressed) -> None:
-        if event.button.id == "dcancel":
-            self._close()
-
     def action_cancel(self) -> None:
         self._close()
 
@@ -3628,16 +3606,13 @@ class ModelPickScreen(_TabbedScreen[None]):
        without a bar whose track ANSI colour leaves invisible */
     #models DataTable { scrollbar-size-horizontal: 0; }
     #pnote { color: $text-muted; height: auto; }
-    #pfoot { dock: bottom; height: 1; }
-    #pkeys { width: 1fr; height: 1; }
-    #auto { width: auto; height: 1; min-width: 8; border: none; margin: 0; }
     """
     BINDINGS = [
         Binding("escape", "cancel", _say("button_cancel")),
-        Binding("a", "auto", show=False),
-        Binding("r,delete", "remove", show=False),
+        Binding("o", "auto", show=False),
+        Binding("x,r,delete", "remove", show=False),
         Binding("d", "details", "Details", show=False),
-        Binding("plus", "add_models", show=False),
+        Binding("a,plus", "add_models", show=False),
     ]
 
     def __init__(self, selection: ModelTuiSelection) -> None:
@@ -3657,9 +3632,6 @@ class ModelPickScreen(_TabbedScreen[None]):
                 layout="pick",
             )
             yield Static("", id="pnote")
-            with Horizontal(id="pfoot"):
-                yield Static(_tab_hint("tab_hint_model"), id="pkeys")
-                yield Button(_say("auto_button"), id="auto")
 
     def _first_key(self) -> str | None:
         """The table key of the model tried first, when one is chosen."""
@@ -3677,7 +3649,6 @@ class ModelPickScreen(_TabbedScreen[None]):
         table.set_first(self._first_key())
         table.set_entries(self._selection.entries)
         table.query_one("DataTable").focus()
-        self._fit_auto()
         if not self.reading:
             self._empty_note()
 
@@ -3710,11 +3681,6 @@ class ModelPickScreen(_TabbedScreen[None]):
         table.set_first(self._first_key())
         table.set_entries(self._selection.entries)
         self.query_one("#pnow", Static).update(self._now())
-        self._fit_auto()
-
-    def _fit_auto(self) -> None:
-        """Use Auto is offered only when a model is pinned first."""
-        self.query_one("#auto").display = self._selection.first is not None
 
     @on(ModelTable.Chosen)
     def _chosen(self, event: ModelTable.Chosen) -> None:
@@ -3733,10 +3699,6 @@ class ModelPickScreen(_TabbedScreen[None]):
             return
         picked = (entry.provider, entry.model_id, entry.server_url or "")
         self._run(lambda app: app.apply_model(picked))
-
-    def on_button_pressed(self, event: Button.Pressed) -> None:
-        if event.button.id == "auto":
-            self.action_auto()
 
     def action_auto(self) -> None:
         self._run(lambda app: app.apply_model(("", "", "")))
@@ -3801,8 +3763,6 @@ class DockerScreen(_TabbedScreen[None]):
     #dockerbox .summary { height: 1; margin: 0 0 1 0; }
     #xstate { height: auto; margin: 1 0; }
     #xnote { height: auto; }
-    #xkeys { color: $text-muted; height: 1; }
-    #xbuttons { height: 3; dock: bottom; align-horizontal: right; }
     """
     BINDINGS = [
         Binding("escape", "cancel", _say("button_cancel")),
@@ -3821,20 +3781,6 @@ class DockerScreen(_TabbedScreen[None]):
             yield Label(Text(words.title, style=_style("primary", "bold")))
             yield Static(Text(words.idle, style=_style("muted")), id="xstate")
             yield Static("", id="xnote")
-            yield Static(_tab_hint("tab_hint_docker"), id="xkeys")
-            with Horizontal(id="xbuttons"):
-                for label, button_id in (
-                    ("button_start", "xstart"),
-                    ("button_stop", "xstop"),
-                    ("button_cancel", "xcancel"),
-                ):
-                    button = Button(
-                        _say(label),
-                        variant="primary" if button_id == "xstart" else "default",
-                        id=button_id,
-                    )
-                    button.can_focus = False
-                    yield button
 
     def on_mount(self) -> None:
         self._read_state()
@@ -3849,8 +3795,16 @@ class DockerScreen(_TabbedScreen[None]):
 
         self.run_worker(go(), exclusive=True, group="docker-state")
 
+    #: Whether any service of the stack was last read running.
+    _up = False
+
+    def hint_key(self) -> str:
+        return "hint_docker_running" if self._up else "hint_docker_stopped"
+
     def _show_state(self, rows: tuple[tuple[str, str], ...]) -> None:
         words = tui_design().docker
+        self._up = any(state == "running" for _, state in rows)
+        self.show_hint()
         if not rows:
             self.query_one("#xstate", Static).update(
                 Text(words.idle, style=_style("muted"))
@@ -3874,15 +3828,6 @@ class DockerScreen(_TabbedScreen[None]):
     def action_stop(self) -> None:
         self._run(lambda app: app.docker_stop())
 
-    def on_button_pressed(self, event: Button.Pressed) -> None:
-        pressed = {
-            "xstart": self.action_start,
-            "xstop": self.action_stop,
-            "xcancel": self.action_cancel,
-        }.get(event.button.id or "")
-        if pressed is not None:
-            pressed()
-
     def action_cancel(self) -> None:
         self._close()
 
@@ -3891,6 +3836,11 @@ class DashboardScreen(_TabbedScreen[None]):
     """The local dashboard: its real state, and Start, Open and Stop (OMN-23413)."""
 
     TAB = "dashboard"
+
+    def hint_key(self) -> str:
+        running = self._dash_running
+        return "hint_dashboard_running" if running else "hint_dashboard_stopped"
+
     NOTE = "#bnote"
     PROBLEM = "problem_dashboard"
 
@@ -3936,28 +3886,11 @@ class DashboardScreen(_TabbedScreen[None]):
                 address = Static("", id="baddr")
                 address.display = False  # shown only while it runs
                 yield address
-                with Horizontal(id="bbuttons"):
-                    # The keys are S, Enter and X; a focused button would take Enter
-                    # for itself. The buttons stay clickable.
-                    for label, button_id in (
-                        (_say("button_start"), "bstart"),
-                        (words.button_open, "bopen"),
-                        (_say("button_stop"), "bstop"),
-                    ):
-                        button = Button(
-                            label,
-                            variant="primary" if button_id == "bstart" else "default",
-                            id=button_id,
-                        )
-                        button.can_focus = False
-                        button.display = False
-                        yield button
                 yield Static(_say("dashboard_about"), id="babout")
             with Vertical(id="cbox"):
                 yield Static(Text(words.cloud_title), id="ctitle")
                 yield Static(Text(words.cloud_soon), id="csoon")
             yield Static("", id="bnote")
-            yield Static(_tab_hint("tab_hint_dashboard_stopped"), id="bkeys")
 
     def on_mount(self) -> None:
         self._read_state()
@@ -4006,6 +3939,7 @@ class DashboardScreen(_TabbedScreen[None]):
         _LOG.warning("dashboard state could not be read: %r", error)
         words = tui_design().dashboard
         self._dash_running = None
+        self.show_hint()
         with contextlib.suppress(NoMatches):
             self.query_one("#bstate", Static).update(
                 Text(
@@ -4026,16 +3960,7 @@ class DashboardScreen(_TabbedScreen[None]):
             Text(str(found.get("url")), style=_style("accent")) if running else ""
         )
         address.display = running
-        self.query_one("#bstart").display = not running
-        self.query_one("#bopen").display = running
-        self.query_one("#bstop").display = running
-        self.query_one("#bkeys", Static).update(
-            _tab_hint(
-                "tab_hint_dashboard_running"
-                if running
-                else "tab_hint_dashboard_stopped"
-            )
-        )
+        self.show_hint()
 
     def _show_selection(self) -> None:
         super()._show_selection()
@@ -4098,15 +4023,6 @@ class DashboardScreen(_TabbedScreen[None]):
 
     def action_stop(self) -> None:
         self._run(lambda app: self._act(app, "stop"))
-
-    def on_button_pressed(self, event: Button.Pressed) -> None:
-        pressed = {
-            "bstart": self.action_start,
-            "bopen": self.action_open,
-            "bstop": self.action_stop,
-        }.get(event.button.id or "")
-        if pressed is not None:
-            pressed()
 
     def action_cancel(self) -> None:
         self._close()
@@ -5317,7 +5233,6 @@ class MeteringScreen(_TabbedScreen[None]):
     .mcard.-saved { border: round $success; }
     #mmodels { height: auto; max-height: 100%; border: round $border; padding: 0 1; }
     #mnote { height: 1; margin-top: 1; }
-    #mkeys { height: 1; dock: bottom; }
     """
     BINDINGS = [
         Binding("escape", "cancel", _say("button_cancel")),
@@ -5347,7 +5262,6 @@ class MeteringScreen(_TabbedScreen[None]):
                     yield Static("", id=f"mcard-{kind}", classes=f"mcard -{kind}")
             yield Static("", id="mmodels")
             yield Static("", id="mnote")
-            yield Static(_tab_hint("tab_hint_metering"), id="mkeys")
 
     def on_mount(self) -> None:
         self.query_one("#mmodels", Static).border_title = _say("metering_models_title")
@@ -5459,7 +5373,13 @@ class SettingsScreen(ModalScreen[None]):
     #settings-theme { margin: 1 0; }
     #snote { height: auto; }
     """
-    BINDINGS = [Binding("escape", "cancel", _say("button_cancel"))]
+    BINDINGS = [
+        Binding("escape", "cancel", _say("button_cancel")),
+        Binding("question_mark", "keys", "Keys", show=False),
+    ]
+
+    def action_keys(self) -> None:
+        self.app.push_screen(KeysScreen())
 
     def compose(self) -> ComposeResult:
         with Vertical(id="sboard"):
@@ -5587,7 +5507,6 @@ class ThemeScreen(_TabbedScreen[None]):
     #tlist { width: 34; border: round $border; }
     #tpreview { width: 1fr; border: round $primary; padding: 1 2; margin-left: 1; }
     #tnote { height: 1; margin-top: 1; }
-    #tkeys { height: 1; dock: bottom; }
     """
     BINDINGS = [Binding("escape", "cancel", _say("button_cancel"))]
 
@@ -5607,7 +5526,6 @@ class ThemeScreen(_TabbedScreen[None]):
                 yield SelectList(id="tlist")
                 yield Static("", id="tpreview")
             yield Static("", id="tnote")
-            yield Static(_tab_hint("tab_hint_themes"), id="tkeys")
 
     def on_mount(self) -> None:
         self._before = str(self.app.theme)
@@ -5661,7 +5579,7 @@ class ThemeScreen(_TabbedScreen[None]):
 
     def restyle(self) -> None:
         """The theme changed: the key line is drawn again in its colours."""
-        self.query_one("#tkeys", Static).update(_tab_hint("tab_hint_themes"))
+        self.show_hint()
 
     def action_cancel(self) -> None:
         self.app.theme = self._before
@@ -5699,7 +5617,6 @@ class ResumeScreen(_TabbedScreen[None]):
     #resume-card { height: 1fr; display: none; }
     #resume-card Static { height: auto; }
     #rnote { height: auto; }
-    #hint { height: 1; dock: bottom; padding: 0 2; }
     """
     TAB = "resume"
     NOTE = "#rnote"
@@ -5720,7 +5637,6 @@ class ResumeScreen(_TabbedScreen[None]):
                 with VerticalScroll(id="resume-card"):
                     yield Static(id="resume-text")
             yield Static("", id="rnote")
-        yield Static(_tab_hint("tab_hint_resume"), id="hint")
 
     def on_mount(self) -> None:
         self.query_one("#rpanel").border_title = _say("resume_title")
@@ -6170,11 +6086,18 @@ class OnexTui(App[int]):
             providers = len({e.provider for e in entries})
             states["config"] = SectionState(shell_say("nav_providers", count=providers))
             failed = sum(e.status == "failed" for e in entries)
-            states["model"] = (
-                SectionState(shell_say("nav_not_working", count=failed), True)
-                if failed
-                else SectionState(shell_say("nav_models", count=len(entries)))
-            )
+            untested = sum(e.status == "untested" for e in entries)
+            if failed:
+                model = SectionState(
+                    shell_say("nav_not_working", count=failed), "error"
+                )
+            elif untested:
+                model = SectionState(
+                    shell_say("nav_not_tested", count=untested), "warning"
+                )
+            else:
+                model = SectionState(shell_say("nav_models", count=len(entries)))
+            states["model"] = model
         if self._status_read and self._status.delegation != "unknown":
             on = self._status.delegation == "hook"
             states["delegation"] = SectionState(
@@ -6197,9 +6120,15 @@ class OnexTui(App[int]):
     def person(self) -> str:
         return signed_in_name() or ""
 
-    def delegation_words(self) -> str:
-        state = self.section_states().get("delegation")
-        return shell_say("page_delegation_state", state=state.word) if state else ""
+    def delegation_words(self) -> tuple[str, str]:
+        """The line at the top right and its colour; "" before the first read."""
+        if self._status_read and self._status.signed_in is False:
+            return shell_say("page_head_signed_out"), "muted"
+        if not self._status_read or self._status.delegation == "unknown":
+            return "", "muted"
+        if self._status.delegation == "hook":
+            return shell_say("page_head_on"), "success"
+        return shell_say("page_head_off"), "muted"
 
     def refresh_shell(self) -> None:
         """Draw every open sidebar and page title again."""

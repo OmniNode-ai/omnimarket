@@ -54,9 +54,9 @@ async def _rows(
         last = -1
         if panel:
             box = app.screen.query_one(panel)
-            # AC22 (D+): a page beside the sidebar has no frame of its own.
-            framed = box.styles.border_bottom[0] not in ("", "none", "hidden")
-            last = box.region.bottom - (2 if framed else 1)
+            # AC22 (D+): the page has no frame, and its hint line sits under it.
+            hints = app.screen.query("#hint")
+            last = hints.first().region.y if hints else box.region.bottom - 2
         empty = False
         if probe:
             widget = app.screen.query_one(probe)
@@ -73,15 +73,10 @@ def _row_with(rows: list[str], *words: str) -> int | None:
 
 @pytest.mark.parametrize("size", _SIZES)
 async def test_config_footer_is_one_row_at_the_bottom(size: tuple[int, int]) -> None:
-    """L1."""
+    """L1. Review R9: the hint line alone; Save and Cancel are keys."""
     rows, last, _ = await _rows("+", size, "#form")
-    hints = _row_with(rows, "space tick · ctrl+s save · esc back to providers")
-    buttons = _row_with(rows, "Save", "Cancel")
-    assert hints is not None, "\n".join(rows)
-    assert buttons is not None, "\n".join(rows)
-    # one row when it fits; in a narrow window the hints sit right above the buttons
-    assert buttons == last, (buttons, last)
-    assert hints in (last, last - 1), (hints, last)
+    hints = _row_with(rows, "space tick · ctrl+s save · esc back · ? more")
+    assert hints == last, (hints, last, "\n".join(rows))
 
 
 async def test_config_none_yet_is_not_green() -> None:
@@ -105,7 +100,7 @@ async def test_model_hints_and_auto_share_the_bottom_row(size: tuple[int, int]) 
     rows, last, _ = await _rows(
         "/model", size, "#pick", rows_by_command={("models", "list"): pinned}
     )
-    row = _row_with(rows, "esc close", "Auto")
+    row = _row_with(rows, "enter use first", "? more")
     assert row is not None, "\n".join(rows)
     assert row == last, (row, last)
     assert _row_with(rows, "Your models") is not None
@@ -121,7 +116,7 @@ async def test_delegation_is_boxed_with_one_footer_row(size: tuple[int, int]) ->
     assert "/1 enabled" in rows[title], rows[title]  # the count on its row
     assert _row_with(rows, "Claude Code") is not None
     assert _row_with(rows, words["order_title"]) is None  # no models table
-    row = _row_with(rows, "esc close", "Close")
+    row = _row_with(rows, "space turn", "? more")
     assert row is not None, "\n".join(rows)
     assert row == last, (row, last)
 

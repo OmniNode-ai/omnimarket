@@ -58,17 +58,20 @@ def _rows(first: bool) -> str:
 
 
 @pytest.mark.parametrize(("first", "shown"), [(False, False), (True, True)])
-async def test_the_auto_button_shows_only_when_a_model_is_first(
+async def test_the_auto_key_unpins_only_a_pinned_model(
     first: bool, shown: bool
 ) -> None:
-    """A1, A2."""
+    """A1, A2. Review R9 replaced the Use Auto button with the o key; pressing it
+    with nothing pinned changes nothing the person set."""
     app = _app(_Runner([], by_command={("models", "list"): _rows(first)}))
     async with app.run_test(size=(120, 36)) as pilot:
         await _type(pilot, "/model")
         await pilot.press("enter")
         for _ in range(8):
             await pilot.pause()
-        assert app.screen.query_one("#auto").display is shown
+        assert not app.screen.query("#auto")
+        said = str(app.screen.query_one("#pnow").render())
+        assert ("Auto" not in said) is shown, said
 
 
 def test_help_keys_wrap_between_pairs_never_inside_one() -> None:

@@ -477,7 +477,7 @@ async def test_auto_keeps_model_open() -> None:
     app = _app(runner)
     async with app.run_test(size=(170, 46)) as pilot:
         await _open(pilot, "/model")
-        await pilot.press("a")
+        await pilot.press("o")  # Auto: a adds, as on Config
         await _settle(pilot)
         assert isinstance(app.screen, ModelPickScreen)
         assert ("models", "first", "--clear") in runner.calls
@@ -757,7 +757,7 @@ async def test_escape_while_an_action_runs_keeps_the_tab_until_it_finishes() -> 
     app = _app(runner)
     async with app.run_test(size=(170, 46)) as pilot:
         await _open(pilot, "/model")
-        await pilot.press("a")
+        await pilot.press("o")  # Auto: a adds, as on Config
         await pilot.pause()
         await pilot.press("escape")
         await pilot.pause()
@@ -779,7 +779,7 @@ async def test_a_tab_switch_while_an_action_runs_waits_for_it() -> None:
     app = _app(runner)
     async with app.run_test(size=(170, 46)) as pilot:
         await _open(pilot, "/model")
-        await pilot.press("a")
+        await pilot.press("o")  # Auto: a adds, as on Config
         await pilot.pause()
         await pilot.press("tab")
         await pilot.pause()

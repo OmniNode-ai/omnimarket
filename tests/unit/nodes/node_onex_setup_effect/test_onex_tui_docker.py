@@ -69,7 +69,7 @@ async def test_start_names_the_cause_without_raw_error_text(
         await pilot.press("enter")
         for _ in range(8):
             await pilot.pause()
-        app.screen.query_one("#xstart").press()
+        await pilot.press("s")
         for _ in range(8):
             await pilot.pause()
         note = str(app.screen.query_one("#xnote").render())
@@ -94,7 +94,7 @@ async def test_start_runs_setup_with_the_shipped_files_and_none_typed() -> None:
         await pilot.press("enter")
         for _ in range(8):
             await pilot.pause()
-        app.screen.query_one("#xstart").press()
+        await pilot.press("s")
         for _ in range(8):
             await pilot.pause()
     assert (
@@ -171,12 +171,12 @@ async def test_tab_shows_each_services_state_and_refreshes_after_start_and_stop(
             assert state in shown
         reads = sum(1 for call in runner.calls if call[:2] == status)
         assert reads >= 1
-        app.screen.query_one("#xstart").press()
+        await pilot.press("s")
         for _ in range(8):
             await pilot.pause()
         after_start = sum(1 for call in runner.calls if call[:2] == status)
         assert after_start > reads
-        app.screen.query_one("#xstop").press()
+        await pilot.press("x")
         for _ in range(8):
             await pilot.pause()
         assert ("stack", "stop") in runner.calls

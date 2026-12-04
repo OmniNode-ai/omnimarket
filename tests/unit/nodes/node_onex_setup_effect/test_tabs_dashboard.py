@@ -69,13 +69,13 @@ async def test_address_shows_only_while_running(size: tuple[int, int]) -> None:
 @pytest.mark.parametrize("size", sup.SIZES)
 async def test_buttons_follow_the_state(size: tuple[int, int]) -> None:
     """E3."""
+    # Review R9: the hint line's keys follow the state in place of buttons.
     running = await _text(size, True)
-    assert "Open in browser" in running
-    assert "Stop" in _line(running, "Open in browser")
-    assert "Start" not in running
+    assert "s stop" in _line(running, "enter open in browser")
+    assert "s start" not in running
     stopped = await _text(size, False)
-    assert "Start" in stopped
-    assert "Open in browser" not in stopped
+    assert "s start" in stopped
+    assert "open in browser" not in stopped
     for text in (running, stopped):
         assert "Cancel" not in text, text
 
@@ -95,11 +95,11 @@ async def test_a_stopped_dashboard_does_not_print_the_clis_fix(
 async def test_the_only_instruction_is_the_footer_line(size: tuple[int, int]) -> None:
     """E5."""
     running = await _text(size, True)
-    assert "enter open local · s stop · esc close" in running
+    assert "enter open in browser · s stop · ? more" in running
     assert "Press Enter" not in running
     assert "onex dashboard open" not in running
     stopped = await _text(size, False)
-    assert "s start · esc close" in stopped
+    assert "s start · esc back · ? more" in stopped
 
 
 async def test_s_switches_and_x_still_stops() -> None:
@@ -191,8 +191,8 @@ async def test_the_cloud_dashboard_is_coming_soon(
         assert "open cloud" not in text
         soon = app.screen.query_one("#csoon").region
         assert soon.height == 1
-        assert soon.bottom <= app.screen.query_one("#bkeys").region.y
-        assert "esc close" in text
+        assert soon.bottom <= app.screen.query_one("#hint").region.y
+        assert "? more" in text
 
 
 @pytest.mark.parametrize("running", [True, False])
@@ -210,14 +210,13 @@ async def test_nothing_opens_the_cloud_dashboard(running: bool) -> None:
         assert not app.screen.query("#copen")
 
 
-@pytest.mark.parametrize("way", ["key", "click"])
-async def test_the_local_one_opens_the_local_command(way: str) -> None:
+async def test_the_local_one_opens_the_local_command() -> None:
     """C3."""
     run = _Dashboard(running=True)
     app = sup.app(run)
     async with app.run_test(size=(140, 40)) as pilot:
         await sup.open_tab(pilot, app, "dashboard")
-        await (pilot.press("enter") if way == "key" else pilot.click("#bopen"))
+        await pilot.press("enter")
         await sup.settle(pilot, 16)
         opened = [c for c in run.calls if c[:2] == ("dashboard", "open")]
         assert opened == [("dashboard", "open", "--local", "--json")]

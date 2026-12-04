@@ -21,13 +21,13 @@ from tests.unit.nodes.node_onex_setup_effect import tabs_redesign_support as sup
 pytestmark = pytest.mark.unit
 
 _TABS = ["config", "model", "delegation", "dashboard"]
-#: The footer line of each tab, exactly as the approved mockups print it.
+#: The hint line of each page, as the approved D+ pictures print it (AC29;
+#: review R9 replaced the tab footers).
 _FOOTER = {
-    # OMN-26688: /config is the providers table; + on Model adds models.
-    "config": "enter open · ←→ switch tab · k key · t test · x remove · esc close",
-    "model": "↑↓ move · enter first · + add · d info · esc close",
-    "delegation": "↑↓ navigate · space toggle · esc close",
-    "dashboard": "s start · esc close",
+    "config": "k key · t test · x remove · a add provider · ? more",
+    "model": "enter use first · t test · k key · x remove · ? more",
+    "delegation": "space turn off · ↑↓ move · esc back · ? more",
+    "dashboard": "s start · esc back · ? more",
 }
 
 

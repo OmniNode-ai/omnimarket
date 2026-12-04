@@ -538,7 +538,7 @@ async def test_the_table_and_footer_fit(size: tuple[int, int]) -> None:
     async with app.run_test(size=size) as pilot:
         screen = await _config(pilot, app)
         table = _table(screen).region
-        foot = screen.query_one("#cfg-foot").region
+        foot = screen.query_one("#hint").region
         assert table.height >= 3
         assert table.bottom <= foot.y
         assert foot.bottom <= size[1]

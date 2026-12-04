@@ -748,6 +748,15 @@ class ModelTuiWelcome(BaseModel):
         return self
 
 
+class ModelTuiKeyGroup(BaseModel):
+    """One place of the ? keys list: its name and its (key, what it does) rows."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    title: str = Field(min_length=1)
+    rows: tuple[tuple[str, str], ...] = Field(min_length=1)
+
+
 class ModelTuiDesign(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -758,6 +767,8 @@ class ModelTuiDesign(BaseModel):
     welcome: ModelTuiWelcome
     task_card: ModelTuiTaskCard
     footer: ModelTuiFooter
+    #: What ? lists (AC29).
+    keys: tuple[ModelTuiKeyGroup, ...] = Field(min_length=1)
     doctor_page: ModelTuiDoctorPage
     metering_page: ModelTuiMeteringPage
     messages: ModelTuiMessages = Field(default_factory=ModelTuiMessages)

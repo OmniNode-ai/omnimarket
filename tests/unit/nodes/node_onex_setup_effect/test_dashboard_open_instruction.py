@@ -34,7 +34,7 @@ async def test_the_dashboard_screen_instructs_how_to_open() -> None:
 
         text = screen_text(app)
         assert "enter open" in text
-        assert "Open in browser" in text
+        assert "open in browser" in text
         assert _URL in text
         assert "token" not in text.lower()
 

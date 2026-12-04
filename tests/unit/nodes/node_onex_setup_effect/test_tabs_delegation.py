@@ -33,7 +33,8 @@ pytestmark = pytest.mark.unit
 
 def _line(text: str, needle: str) -> str:
     for line in text.splitlines():
-        if needle in line:
+        # The page's subtitle names Claude Code too (review R1).
+        if needle in line and "hand tasks" not in line:
             return line
     raise AssertionError(f"no line holds {needle!r}:\n{text}")
 
@@ -80,7 +81,7 @@ async def test_one_toggle_and_no_save(size: tuple[int, int]) -> None:
         text = sup.screen_text(app)
     assert len(switches) == len(set(switches)) == 1, switches
     assert claude == "claude_code", claude
-    assert buttons == ["dcancel"], buttons
+    assert buttons == [], buttons  # review R9: Esc closes, no Close button
     assert saves == [], saves
     for old in ("Turn on", "Turn off", "ctrl+s", "press Save"):
         assert old not in text, (old, text)

@@ -515,8 +515,9 @@ async def test_shortcuts_lead_the_palette_like_coding_agent_tuis() -> None:
         assert not any("/models connections" in text for text in shown)
 
 
-async def _press[T](pilot: Pilot[T], app: OnexTui, button_id: str) -> None:
-    app.screen.query_one(f"#{button_id}").press()
+async def _press[T](pilot: Pilot[T], app: OnexTui, action: str) -> None:
+    """The page's key for ``action``: the D+ pages have no buttons (review R9)."""
+    await pilot.press({"save": "ctrl+s"}[action])
     await pilot.pause()
 
 
@@ -1001,7 +1002,7 @@ async def test_model_lists_set_up_models_and_makes_the_choice_first() -> None:
         assert "qwen3:8b is now tried first (Local Model)" in _log_text(app)
 
         # The tab stays open: A goes back to Auto from the same screen.
-        await pilot.press("a")
+        await pilot.press("o")  # Auto: a adds, as on Config
         for _ in range(6):
             await pilot.pause()
         assert _actions(runner)[-1] == ("models", "first", "--clear")
@@ -1279,7 +1280,6 @@ async def test_setup_is_not_a_tui_command_config_is() -> None:
 async def test_guided_setup_uses_the_cli_terminal_from_the_config_tab(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int
 ) -> None:
-    from textual.widgets import Button
 
     class WorkspaceRunner(_Runner):
         def in_terminal(self, argv: tuple[str, ...]) -> int:
@@ -1295,7 +1295,6 @@ async def test_guided_setup_uses_the_cli_terminal_from_the_config_tab(
         await pilot.press("enter", "ctrl+g")
         await pilot.pause()
         assert runner.terminal_calls == [("setup",)]
-        assert app.screen.query_one("#guided-setup", Button).display
         if code:  # said plainly, not as the exit code (verify pass 2026-11-26)
             assert "did not finish" in str(app.screen.query_one("#note").render())
         assert not [call for call in runner.calls if call[:2] == ("models", "add")]
@@ -1321,14 +1320,11 @@ async def test_save_stays_on_screen_with_a_long_list_and_ctrl_s_saves(
         await pilot.pause()
         screen.query_one("#key").value = "sk-or-long-list"
         await _wait_for_models(pilot)
-        for button in ("save", "cancel"):
-            region = screen.query_one(f"#{button}").region
-            assert region.height > 0, button
-            assert region.bottom <= 30, button
-        assert (
-            str(screen.query_one("#keys").render())
-            == (tui_design().words["tab_hint_add_models"])
-        )
+        # Review R9 replaced the Save and Cancel buttons with the hint line.
+        hint = screen.query_one("#hint")
+        assert hint.region.height == 1
+        assert hint.region.bottom <= 30
+        assert str(hint.render()) == tui_design().words["hint_add_models"]
         _tick(app, "qwen/qwen3.8-27b")
         await pilot.pause()
         await pilot.press("ctrl+s")

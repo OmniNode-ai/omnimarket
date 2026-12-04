@@ -487,7 +487,6 @@ words:
   resume_not_measured: saving not measured
   resume_no_answer: No answer was recorded.
   problem_resume: "Could not read your past tasks. Run /doctor."
-  tab_hint_resume: "enter open · ↑↓ move · esc back"
   # The D+ shell (OMN-26620 AC22): the sidebar and the page title line.
   nav_mark: "▄▀▄ █▄ █ █▀▀ ▀▄▀\n▀▄▀ █ ▀█ ██▄ █ █"
   nav_mark_narrow: ONEX
@@ -501,6 +500,7 @@ words:
   nav_providers: "{count} providers"
   nav_models: "{count} models"
   nav_not_working: "{count} not working"
+  nav_not_tested: "{count} not tested"
   nav_on: "on"
   nav_off: "off"
   nav_running: running
@@ -508,7 +508,36 @@ words:
   page_themes: Theme
   page_metering: Metering
   page_doctor: Doctor
-  page_delegation_state: "delegation {state}"
+  page_head_on: "● delegation on"
+  page_head_off: "○ delegation off"
+  page_head_signed_out: "○ not signed in"
+  # What each page is for, said once beside its title.
+  about_config: providers and keys
+  about_model: which model every task tries first
+  about_delegation: let Claude Code hand tasks to your models
+  about_dashboard: "usage, cost and savings"
+  about_docker: "optional: the full self-hosted stack"
+  about_settings: "account, look and notifications"
+  about_metering: "usage, cost and savings"
+  about_themes: "move to preview, enter to keep"
+  about_resume: go back to a past task
+  # Each page's one hint line (AC29): five keys at most, each part's first word
+  # its key; "? more" opens every key.
+  hint_config: "k key · t test · x remove · a add provider · ? more"
+  keys_title: Keys
+  keys_foot: "Type a task and press enter, or / to run a command."
+  hint_add_models: "space tick · ctrl+s save · esc back · ? more"
+  hint_model: "enter use first · t test · k key · x remove · ? more"
+  hint_delegation_on: "space turn off · ↑↓ move · esc back · ? more"
+  hint_delegation_off: "space turn on · ↑↓ move · esc back · ? more"
+  hint_dashboard_running: "enter open in browser · s stop · ? more"
+  hint_dashboard_stopped: "s start · esc back · ? more"
+  hint_docker_stopped: "s start · esc back · ? more"
+  hint_docker_running: "x stop · esc back · ? more"
+  hint_settings: "esc back · ? more"
+  hint_metering: "r refresh · esc back · ? more"
+  hint_themes: "enter keep · ↑↓ preview · esc back · ? more"
+  hint_resume: "enter open · ↑↓ move · esc back · ? more"
   config_title: "Models for delegation: provider, key or URL, then models"
   key_placeholder: "API key"
   url_placeholder: "Server URL, such as http://<host>:<port>"
@@ -568,6 +597,7 @@ words:
   # first word of each part is its key, drawn bold (mockups pages 4 to 7).
   tab_rule: "━"
   hint_separator: " · "
+  button_close: Close
   # A problem is said in plain words with the next step; the raw cause goes to
   # the log only (OMN-26620 AC9). A line holding an errno, a path, an exception
   # name or an environment name is replaced by its tab's sentence.
@@ -591,8 +621,6 @@ words:
   metering_col_tokens: "Tokens"
   metering_col_cost: "Cost"
   metering_note: "Savings are modelled, not billed."
-  tab_hint_metering: "r refresh · esc close"
-  tab_hint_themes: "↑↓ preview · enter keep · esc close"
   themes_title: "Themes"
   themes_list_title: "Pick a theme"
   themes_preview_title: "Preview"
@@ -718,16 +746,8 @@ words:
   order_title: "Tried in this order"
   models_box_title: "Your models"
   # Short, so it shares the bottom row with the key hints at any width.
-  auto_button: "Use Auto (A)"
   dashboard_about: "A local web page with your tasks, cost and savings over time, in your browser."
   order_none: "No models yet. Run /config."
-  tab_hint_config: "enter open · ←→ switch tab · k key · t test · x remove · esc close"
-  tab_hint_add_models: "space tick · ctrl+s save · esc back to providers"
-  tab_hint_model: "↑↓ move · enter first · + add · d info · esc close"
-  tab_hint_delegation: "↑↓ navigate · space toggle · esc close"
-  tab_hint_dashboard_stopped: "s start · esc close"
-  tab_hint_dashboard_running: "enter open local · s stop · esc close"
-  tab_hint_docker: "s start · x stop · esc close"
   # The one line under the tabs: how many models, on how many servers, and the first.
   summary: "{dot} {models} · {servers} · {first}"
   summary_no_servers: "{dot} {models} · {first}"
@@ -809,7 +829,6 @@ words:
   guided_setup_done: "Guided setup finished."
   button_save: Save
   button_cancel: Cancel
-  button_close: Close
   button_start: Start
   button_open: Open
   button_stop: Stop
@@ -950,6 +969,47 @@ footer:
         - {label: esc, words: close}
       drop_order: ["↑↓", enter]
 
+# What ? lists (AC29): every key that works, by the place it works in.
+keys:
+  - title: Everywhere
+    rows:
+      - ["/", "commands"]
+      - ["ctrl+p", "command palette"]
+      - ["?", "this list"]
+      - ["esc", "back"]
+      - ["tab", "next page"]
+      - ["ctrl+c", "stop a task, then quit"]
+  - title: Lists
+    rows:
+      - ["↑↓", "move"]
+      - ["enter", "open or use the row"]
+  - title: Config
+    rows:
+      - ["k", "enter or change the key"]
+      - ["t", "test the provider"]
+      - ["x", "remove the provider"]
+      - ["a", "add a provider"]
+      - ["ctrl+g", "guided setup"]
+  - title: Model
+    rows:
+      - ["enter", "use this model first"]
+      - ["t", "test the model"]
+      - ["k", "change its provider's key"]
+      - ["x", "remove the model"]
+      - ["a", "add a model"]
+      - ["o", "let onex pick (Auto)"]
+      - ["d", "model details"]
+  - title: Delegation and Dashboard
+    rows:
+      - ["space", "turn delegation on or off"]
+      - ["s", "start or stop the dashboard"]
+      - ["enter", "open the dashboard in a browser"]
+  - title: Docker and Metering
+    rows:
+      - ["s", "start the stack"]
+      - ["x", "stop the stack"]
+      - ["r", "read the usage again"]
+
 # /theme registry (OMN-26620 AC5).
 themes:
   onex-light:
@@ -997,6 +1057,30 @@ icons:
       nerd: "\uf054"
       fallback: "›"
       ascii: ">"
+    nav_config:
+      nerd: "\uf013"
+      fallback: "◆"
+      ascii: "*"
+    nav_model:
+      nerd: "\uf2db"
+      fallback: "◈"
+      ascii: "m"
+    nav_delegation:
+      nerd: "\uf0ec"
+      fallback: "⇄"
+      ascii: "g"
+    nav_dashboard:
+      nerd: "\uf0e4"
+      fallback: "▤"
+      ascii: "b"
+    nav_docker:
+      nerd: "\uf308"
+      fallback: "▦"
+      ascii: "k"
+    nav_settings:
+      nerd: "\uf013"
+      fallback: "⚙"
+      ascii: "s"
     cmd_config:
       nerd: "\uf013"
       fallback: "⚙"
