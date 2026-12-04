@@ -33,6 +33,21 @@ repos:
         files: ^(src/omnimarket/handlers/(overlay_store/.*|floor_fill_scheduled_tick\.py)|src/omnimarket/nodes/(node_floor_fill_scheduled_effect|node_host_table_keys_ingest_effect)/.*)$
         pass_filenames: false
         stages: [pre-commit]
+      # OMN-24537: CI runs these same seam and regression tests before reading the private overlays checkout.
+      - id: depends-on-overlay-check-tests
+        name: Depends-on overlay check regression tests
+        entry: uv run --frozen pytest tests/unit/nodes/node_depends_on_overlay_check_effect tests/test_seam_depends_on_overlay.py -q --no-cov -p no:cacheprovider
+        language: system
+        files: |
+          (?x)^(
+            \.github/workflows/ci\.yml|
+            src/omnimarket/handlers/node_overlay_reader\.py|
+            src/omnimarket/nodes/(node_depends_on_overlay_check_effect/.*|[^/]+/contract\.yaml)|
+            tests/test_seam_depends_on_overlay\.py|
+            tests/unit/nodes/node_depends_on_overlay_check_effect/.*
+          )$
+        pass_filenames: false
+        stages: [pre-commit]
       - id: github-webhook-http
         name: GitHub webhook runtime HTTP boundary
         entry: uv run --frozen pytest tests/nodes/node_github_webhook_ingress_effect/test_http_ingress.py tests/nodes/node_github_webhook_ingress_effect/test_http_runtime_profiles.py -q --no-cov
