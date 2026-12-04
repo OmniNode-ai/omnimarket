@@ -28,7 +28,8 @@ _FOOTER = {
     "config": "k change key · t check · x remove · ? more",
     "model": "enter use first · t test · k key · x remove · ? more",
     "delegation": "space turn off · ↑↓ move · esc back · ? more",
-    "dashboard": "s start · esc back · ? more",
+    # AC77 offers refresh when the runner returns no dashboard status.
+    "dashboard": "r refresh · esc back · ? keys",
 }
 
 

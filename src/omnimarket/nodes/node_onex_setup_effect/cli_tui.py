@@ -98,6 +98,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_config_page import (
 from omnimarket.nodes.node_onex_setup_effect.cli_dashboard_page import (
     bar_chart,
     keys_line,
+    model_figures,
     week_figures,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_delegation_page import (
@@ -4442,45 +4443,42 @@ class DashboardScreen(_TabbedScreen[None]):
 
     def hint_key(self) -> str:
         running = self._dash_running
+        if running is None:
+            return "hint_dashboard_unknown"
         return "hint_dashboard_running" if running else "hint_dashboard_stopped"
 
     NOTE = "#bnote"
     PROBLEM = "problem_dashboard"
 
     CSS = """
-    DashboardScreen.-shelled #board { padding: 1 0 1 1; }
+    DashboardScreen.-shelled #board { padding: 1 0 1 1; scrollbar-size-vertical: 1; }
+    DashboardScreen Panel { height: auto; padding: 1 2; }
     #dash-top { height: auto; }
-    /* Its keys act on this page, so it carries the accent. Not focused: a
-       focused widget holds back keys typed right after Esc. */
-    DashboardScreen #local-panel { width: 4fr; height: auto; padding: 1 2 0 2; border: round $accent; border-title-color: $accent; border-title-style: bold; }
-    DashboardScreen #cloud-panel { width: 3fr; height: 10; margin-left: 1; padding: 1 2; }
-    DashboardScreen #week-panel { height: 1fr; margin-top: 1; padding: 1 2; }
-    DashboardScreen.-stacked #board { padding: 0 0 0 1; }
-    DashboardScreen.-stacked #dash-top { layout: vertical; }
-    DashboardScreen.-stacked #local-panel { width: 100%; padding: 0 2; }
-    DashboardScreen.-stacked #cloud-panel { width: 100%; height: auto; margin: 0; padding: 0 2; }
-    DashboardScreen.-stacked #week-panel { margin: 0; padding: 0 2; }
-    DashboardScreen.-stacked #cabout { display: none; }
-    #bstate { height: 1; }
-    #baddr { height: 1; margin-top: 1; }
-    DashboardScreen.-stacked #baddr { margin-top: 0; }
-    #bkeys { height: 1; margin-top: 2; }
-    DashboardScreen.-stacked #bkeys { margin-top: 1; }
-    #bnote { height: auto; min-height: 1; }
-    #csoon { height: 1; color: $muted; }
-    #cabout { height: auto; margin-top: 1; color: $muted; }
-    /* Padding, not margin: a margin here also shortens the chart. */
-    #week-figures { width: 28; height: 1fr; }
-    /* Picture 05: one column further in, a row under the chart's caption. */
-    DashboardScreen #week-figures { padding: 1 0 0 1; }
-    DashboardScreen.-stacked #week-figures { width: 20; padding: 1 0 0 0; }
-    #week-chart { width: 1fr; height: 1fr; }
+    DashboardScreen #local-panel { width: 3fr; border: round $accent; border-title-color: $accent; border-title-style: bold; }
+    DashboardScreen #cloud-panel { width: 1fr; margin-left: 1; height: 6; }
+    DashboardScreen #week-panel, DashboardScreen #by-model { margin-top: 1; }
+    DashboardScreen #week-panel.-measured { height: 1fr; min-height: 12; }
+    #week-row { height: 7; }
+    #week-panel.-measured #week-row { height: 1fr; min-height: 7; }
+    #week-figures { width: 3fr; height: auto; }
+    #week-chart { width: 2fr; height: 100%; }
+    DashboardScreen.-stacked #week-figures { width: 2fr; }
+    DashboardScreen.-stacked #week-chart { width: 3fr; }
+    #csoon { height: auto; color: $muted; }
+    #usage-problem { height: auto; color: $warning; }
+    #week-explanation { height: auto; color: $muted; }
     """
     BINDINGS = [
         Binding("escape", "cancel", _say("button_cancel")),
         Binding("s", "start_or_stop", "Start or stop", show=False),
         Binding("enter", "open", _say("button_open"), show=False),
-        Binding("x", "stop", _say("button_stop"), show=False),
+        Binding("r", "refresh", "Refresh", show=False),
+        Binding("up", "scroll_body('scroll_up')", show=False),
+        Binding("down", "scroll_body('scroll_down')", show=False),
+        Binding("pageup", "scroll_body('page_up')", show=False),
+        Binding("pagedown", "scroll_body('page_down')", show=False),
+        Binding("home", "scroll_body('scroll_home')", show=False),
+        Binding("end", "scroll_body('scroll_end')", show=False),
     ]
 
     def __init__(self, selection: ModelTuiSelection) -> None:
@@ -4493,21 +4491,29 @@ class DashboardScreen(_TabbedScreen[None]):
 
     def compose(self) -> ComposeResult:
         words = tui_design().dashboard
-        with Vertical(id="board"):
+        # Keep focus on the screen so an Esc followed immediately by a command
+        # reaches the prompt. The screen forwards scrolling keys to the body.
+        board = VerticalScroll(id="board")
+        board.can_focus = False
+        with board:
             with Horizontal(id="dash-top"):
                 with Panel(_say("dash_local"), id="local-panel"):
                     yield Static(self._state_line(None), id="bstate")
-                    address = Static("", id="baddr")
-                    address.display = False  # shown only while it runs
-                    yield address
                     yield Static("", id="bkeys")
                     yield Static("", id="bnote")
                 with Panel(_say("dash_cloud"), id="cloud-panel"):
                     yield Static(Text(words.cloud_soon), id="csoon")
-                    yield Static(_say("dash_cloud_about"), id="cabout")
-            with Panel(_say("dash_week"), id="week-panel"), Horizontal():
-                yield Static("", id="week-figures")
-                yield Static("", id="week-chart")
+            with Panel(_say("dash_week"), id="week-panel"):
+                with Horizontal(id="week-row"):
+                    yield Static("", id="week-figures")
+                    yield Static("", id="week-chart")
+                yield Static("", id="usage-problem")
+                yield Static(_say("dash_modelled"), id="week-explanation")
+            with Panel(_say("dash_models"), id="by-model"):
+                yield Static("", id="model-figures")
+
+    async def action_scroll_body(self, action: str) -> None:
+        await self.app.run_action(action, self.query_one("#board"))
 
     def _put_note(self, widget: Static, line: Text | str) -> None:
         super()._put_note(widget, line)
@@ -4515,17 +4521,14 @@ class DashboardScreen(_TabbedScreen[None]):
         self._fold_note()
 
     def _fold_note(self) -> None:
-        """Stacked, the taller tab row (amendment 10) leaves no row to keep
-        empty: a note saying nothing gives its row to the week chart."""
+        """Give the chart the empty note's row, including at 80 columns."""
         for note in self.query("#bnote"):
-            note.display = self._note_said or not self.has_class("-stacked")
+            note.display = self._note_said
 
     def on_mount(self) -> None:
         self._stack()
-        local = self.query_one("#local-panel", Panel)
-        local.set_note(_say("dash_on_this"))
         self._show_week()
-        self._read_state()
+        self._read_state(cached=True)
         self.app.theme_changed_signal.subscribe(self, lambda _theme: self._redraw())
         # A start from here or from a terminal may be upgrading the store.
         self.set_interval(_UPDATE_POLL_S, self._watch_update)
@@ -4543,7 +4546,12 @@ class DashboardScreen(_TabbedScreen[None]):
             return
         if dashboard_updating(Path.home() / ".onex"):
             if not self._saying_update:
-                self._note(Text(UPDATING_LOCAL_DATA, style=_style("warning")))
+                self._note(
+                    Text(
+                        UPDATING_LOCAL_DATA.removesuffix(tui_design().drawing.ellipsis),
+                        style=_style("warning"),
+                    )
+                )
                 self._saying_update = True
         elif self._saying_update:
             self._note("")
@@ -4559,13 +4567,13 @@ class DashboardScreen(_TabbedScreen[None]):
             self.call_after_refresh(self._show_week)
 
     def _redraw(self) -> None:
-        self._show_week()
-        self._read_state()
+        self.usage_read()
 
     def usage_read(self) -> None:
-        self._show_week()
         if self._state is not None:
             self._show_state(self._state)
+        else:
+            self._show_week()
 
     def _show_week(self) -> None:
         """The last 7 days as measured: figures at the left, a bar a day."""
@@ -4573,21 +4581,55 @@ class DashboardScreen(_TabbedScreen[None]):
         if not isinstance(app, OnexTui) or not self.query("#week-chart"):
             return
         days = app.usage.days
-        compact = self.has_class("-stacked")
-        self.query_one("#week-figures", Static).update(
-            week_figures(days, say=_say, style=_style, compact=compact)
+        self.query_one("#week-row").display = bool(days)
+        self.query_one("#week-explanation").display = bool(days)
+        self.query_one("#by-model").display = bool(days)
+        problem = self.query_one("#usage-problem", Static)
+        missing = any(d.saved_usd is None or d.spent_usd is None for d in days)
+        missing = missing or any(
+            row.spent_usd is None or row.saved_usd is None
+            for day in days
+            for row in day.by_model
         )
-        chart = self.query_one("#week-chart", Static)
-        width, height = chart.content_size.width, chart.content_size.height
-        head = 0 if compact else 2
-        drawn = bar_chart(
-            days, say=_say, style=_style, width=width, height=height - head
-        )
-        if drawn.plain and head:
-            drawn = Text.assemble(
-                (_say("dash_per_day") + "\n\n", _style("muted")), drawn
+        self.query_one("#week-panel").set_class(bool(days) and not missing, "-measured")
+        problem.display = not days or missing
+        if not days:
+            key = (
+                "dash_usage_stopped"
+                if self._dash_running is False
+                else "dash_usage_missing"
             )
-        chart.update(drawn)
+            problem.update(Text(_say(key), style=_style("warning")))
+            return
+        if missing:
+            problem.update(Text(_say("dash_incomplete"), style=_style("warning")))
+        self.query_one("#week-figures", Static).update(
+            week_figures(
+                days, say=_say, style=_style, compact=self.has_class("-stacked")
+            )
+        )
+        self.query_one("#model-figures", Static).update(
+            model_figures(days, say=_say, style=_style)
+        )
+        self.call_after_refresh(self._draw_chart)
+
+    def _draw_chart(self) -> None:
+        app = self.app
+        if not isinstance(app, OnexTui):
+            return
+        chart = self.query_one("#week-chart", Static)
+        width, height = chart.content_size
+        chart.update(
+            bar_chart(
+                app.usage.days, say=_say, style=_style, width=width, height=height
+            )
+        )
+
+    def action_refresh(self) -> None:
+        self._note("")
+        self._read_state()
+        if isinstance(self.app, OnexTui):
+            self.app.read_usage_again()
 
     def _state_line(self, state: Mapping[str, object] | None) -> Text:
         """The word beside the title: running with its pid, stopped, or not read."""
@@ -4611,7 +4653,7 @@ class DashboardScreen(_TabbedScreen[None]):
             style=_style("muted", "bold"),
         )
 
-    def _read_state(self) -> None:
+    def _read_state(self, *, cached: bool = False) -> None:
         app = self.app
         if not isinstance(app, OnexTui):
             return
@@ -4619,7 +4661,7 @@ class DashboardScreen(_TabbedScreen[None]):
         async def go() -> None:
             try:
                 last = app.dashboard_last()
-                if last is not None:  # shown at once, then read again
+                if cached and last is not None:  # show the last state while opening
                     self._show_state(last)
                 self._show_state(await app.dashboard_state())
             except NoMatches:  # the user left this tab while it was read
@@ -4633,6 +4675,7 @@ class DashboardScreen(_TabbedScreen[None]):
         _LOG.warning("dashboard state could not be read: %r", error)
         words = tui_design().dashboard
         self._dash_running = None
+        self._state = None
         self.show_hint()
         with contextlib.suppress(NoMatches):
             self.query_one("#bstate", Static).update(
@@ -4641,9 +4684,14 @@ class DashboardScreen(_TabbedScreen[None]):
                     style=_style("warning", "bold"),
                 )
             )
-            self._note(Text(words.could_not_read, style=_style("warning")))
+            self.query_one("#bkeys", Static).update("")
+            self._note(Text(_say("dash_status_missing"), style=_style("warning")))
+            self._show_week()
 
     def _show_state(self, state: Mapping[str, object]) -> None:
+        if state.get("status") not in {"success", "unavailable", "action_required"}:
+            self._read_failed(ValueError("dashboard status unavailable"))
+            return
         evidence = state.get("evidence")
         found = evidence if isinstance(evidence, Mapping) else {}
         running = state.get("status") == "success" and bool(found.get("url"))
@@ -4659,18 +4707,12 @@ class DashboardScreen(_TabbedScreen[None]):
                 if local.date() == datetime.now().astimezone().date()
                 else _say("dash_since", when=_when_words(local))
             )
-            line.append("   " + said, f"not bold {_style('muted')}")
+            line.append(" " + said, f"not bold {_style('muted')}")
+        if running:
+            url = urlparse(str(found["url"]))
+            address = f"{url.scheme}://{url.netloc.rsplit('@', 1)[-1]}"
+            line.append(_say("hint_separator") + address, _style("foreground"))
         self.query_one("#bstate", Static).update(line)
-        address = self.query_one("#baddr", Static)
-        address.update(
-            Text.assemble(
-                (_say("dash_address") + "  ", _style("muted")),
-                (str(found.get("url")), _style("foreground", "bold")),
-            )
-            if running
-            else ""
-        )
-        address.display = running
         self.query_one("#bkeys", Static).update(
             keys_line(
                 _say("dash_keys_running" if running else "dash_keys_stopped"),
@@ -4679,6 +4721,7 @@ class DashboardScreen(_TabbedScreen[None]):
             )
         )
         self.show_hint()
+        self._show_week()
 
     def _show_selection(self) -> None:
         # No summary line here: the panels say it.
@@ -4702,20 +4745,34 @@ class DashboardScreen(_TabbedScreen[None]):
                 name,
                 document.get("fix") or _last_line(out, err),
             )
-            said = words.could_not.format(action=name)
+            said = _say("dash_retry", action=name)
             why = _last_line(out, err)
             reason = why.removeprefix("Error: ")
             # The lifecycle's own sentences say what a start tripped on (AC37);
             # open also names the address to open by hand, or the sign-in to do.
-            if why.startswith("Error: ") and (
-                name == "open" or reason in dashboard_sentences()
+            if reason in dashboard_sentences():
+                # Three lifecycle fixes include a terminal command. Keep the
+                # reason and offer the corresponding action on this page.
+                if "onex doctor" in reason or "`onex dashboard stop`" in reason:
+                    said = _say("dash_reason_retry", reason=reason.partition(". ")[0])
+                else:
+                    said = reason
+            elif name == "open" and reason.startswith(
+                "No browser could be opened here."
             ):
-                said = reason
-            line = Text(said, style=_style("error"))
+                said = _say("dash_browser_closed")
+                # Older CLIs return the browser address in this exact sentence.
+                manual = re.fullmatch(
+                    r"No browser could be opened here\. Open (https?://[\w.:-]+/?) yourself\.",
+                    reason,
+                )
+                if manual:
+                    said = reason
+            line = Text(said, style=_style("warning"))
             self.app.notify(
                 line.plain,
                 title=_say("toast_failed"),
-                severity="error",
+                severity="warning",
                 timeout=tui_design().toast_seconds,
             )
             return line
@@ -4726,6 +4783,7 @@ class DashboardScreen(_TabbedScreen[None]):
         app.remember_dashboard(document)
         with contextlib.suppress(NoMatches):
             self._show_state(document)
+        app.read_usage_again()
         done = words.note_started if name == "start" else words.note_stopped
         return Text(f"{tui_design().glyphs.done} {done}", style=_style("success"))
 

@@ -55,7 +55,10 @@ async def test_hint_ends_with_more_and_has_no_buttons(
         hint = one(the_app, "#hint")
         assert hint.region.height == 1, hint.region
         line = text_in(the_app, hint).strip()
-        assert line.endswith("· ? more"), line
+        # AC77 adopts the standard hint on Dashboard.
+        assert line.endswith(
+            "esc back · ? keys" if page == "dashboard" else "· ? more"
+        ), line
         buttons = [
             str(b.label)
             for b in the_app.screen.query(Button)

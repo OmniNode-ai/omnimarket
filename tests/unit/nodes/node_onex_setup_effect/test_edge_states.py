@@ -109,8 +109,21 @@ def test_a_hook_step_that_needs_action_reads_as_not_installed() -> None:
 
 async def test_a_stopped_dashboard_has_no_empty_address_row() -> None:
     """E3."""
-    rows = await _tab_rows("/dashboard", (140, 40), probe="#baddr")
-    assert rows[-1] == "probe-display=False", rows[-1]
+    # AC77 puts the address in the status itself, with no separate widget.
+    from tests.unit.nodes.node_onex_setup_effect.test_onex_tui_dashboard import (
+        _Dashboard,
+        _open_dashboard,
+    )
+
+    app = _app(_Dashboard(running=False))
+    async with app.run_test(size=(140, 40)) as pilot:
+        await _open_dashboard(pilot)
+        screen = app.screen
+        assert not screen.query("#baddr")
+        assert (
+            screen.query_one("#bkeys").region.y
+            == screen.query_one("#bstate").region.bottom
+        )
 
 
 async def test_an_80_column_model_tab_still_shows_each_status() -> None:

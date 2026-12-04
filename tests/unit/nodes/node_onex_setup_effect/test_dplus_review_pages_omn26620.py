@@ -264,4 +264,5 @@ async def test_no_chart_when_a_day_has_no_measured_saving() -> None:
     said = await _week((140, 40), shown.model_copy(update={"days": tuple(days)}))
     assert "Not measured" in said, said
     assert "█" not in said, said
-    assert "42 tasks delegated" in said, said
+    # AC77 uses the compact count beside the chart.
+    assert "42 tasks" in said, said

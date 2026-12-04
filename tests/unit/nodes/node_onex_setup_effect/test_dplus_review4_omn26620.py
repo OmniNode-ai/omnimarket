@@ -63,10 +63,8 @@ def _find(the_app: Any, words: str) -> tuple[int, int]:
     raise AssertionError(f"{words!r} is not drawn")
 
 
-@pytest.mark.parametrize(("size", "rows", "indent"), [(WIDE, 3, 1), (NARROW, 2, 0)])
-async def test_week_figures_sit_as_drawn(
-    size: tuple[int, int], rows: int, indent: int
-) -> None:
+@pytest.mark.parametrize("size", [WIDE, NARROW])
+async def test_week_figures_sit_as_drawn(size: tuple[int, int]) -> None:
     """D2: rows below the panel's title, and past the Local panel's text."""
     the_app = app()
     async with the_app.run_test(size=size) as pilot:
@@ -75,7 +73,8 @@ async def test_week_figures_sit_as_drawn(
         title_row = _find(the_app, "Last 7 days")[1]
         column, row = _find(the_app, "$4.12 saved")
         left = one(the_app, "#bstate").region.x
-        assert (row - title_row, column - left) == (rows, indent)
+        # AC79 aligns both panels and leaves one inner row before the figures.
+        assert (row - title_row, column - left) == (2, 0)
         # The chart still fills the panel beside them.
         chart = one(the_app, "#week-chart")
         assert chart.region.height == chart.parent.region.height  # type: ignore[union-attr]
@@ -101,17 +100,15 @@ async def test_week_numbers_are_bold(size: tuple[int, int]) -> None:
             assert not any(drawn[len(number) + 1 :]), (words, drawn)
 
 
-@pytest.mark.parametrize(("size", "gap"), [(WIDE, 3), (NARROW, 2)])
-async def test_keys_sit_below_the_address_as_drawn(
-    size: tuple[int, int], gap: int
-) -> None:
+@pytest.mark.parametrize("size", [WIDE, NARROW])
+async def test_keys_sit_below_the_address_as_drawn(size: tuple[int, int]) -> None:
     """D4: and the panel keeps its height."""
     the_app = app()
     async with the_app.run_test(size=size) as pilot:
         await start(pilot)
         await command(pilot, "dashboard")
-        address = _find(the_app, "Address")[1]
+        address = _find(the_app, "http://127.0.0.1:8765")[1]
         keys = _find(the_app, "enter open in browser")[1]
-        assert keys - address == gap
-        if size == WIDE:
-            assert one(the_app, "#local-panel").region.height == 10
+        # AC77 puts the keys directly under the status and address.
+        assert keys - address == 1
+        assert one(the_app, "#local-panel").region.height == 6

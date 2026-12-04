@@ -5,7 +5,7 @@
 Failure modes this suite is written against (enumerated before the code):
   E1  the Local panel does not say its state. (Page 05 of D+ replaced the
       "Local dashboard" title row and its process id.)
-  E2  the address is not on a line of its own, or shows while stopped.
+  E2  the address is missing from the running status, or shows while stopped.
   E3  the buttons are not the mockup's: Open in browser and Stop while
       running, Start while stopped; a Cancel button or both sets at once.
   E4  a stopped dashboard still prints the CLI's fix (a command with flags).
@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 
 from tests.unit.nodes.node_onex_setup_effect import tabs_redesign_support as sup
+from tests.unit.nodes.node_onex_setup_effect.dplus_support import text_in
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import _Runner
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui_dashboard import (
     _FIX,
@@ -50,7 +51,8 @@ async def _text(size: tuple[int, int], running: bool, **kwargs: object) -> str:
 @pytest.mark.parametrize("size", sup.SIZES)
 async def test_the_local_panel_says_its_state(size: tuple[int, int]) -> None:
     """E1."""
-    for running, said in ((True, "● running"), (False, "○ stopped")):
+    # AC77 capitalizes the state and puts the address on its line.
+    for running, said in ((True, "● Running"), (False, "○ Stopped")):
         text = await _text(size, running)
         assert text.index("─ Local") < text.index(said), text
 
@@ -60,7 +62,7 @@ async def test_address_shows_only_while_running(size: tuple[int, int]) -> None:
     """E2."""
     running = await _text(size, True)
     assert _URL in running
-    assert _URL in _line(running, "Address"), running
+    assert _URL in _line(running, "● Running"), running
     assert _URL not in await _text(size, False)
 
 
@@ -93,14 +95,14 @@ async def test_a_stopped_dashboard_does_not_print_the_clis_fix(
 async def test_the_only_instruction_is_the_footer_line(size: tuple[int, int]) -> None:
     """E5."""
     running = await _text(size, True)
-    assert "enter open in browser · s stop · ? more" in running
+    assert "enter open in browser · s stop · r refresh · esc back · ? keys" in running
     assert "Press Enter" not in running
     assert "onex dashboard open" not in running
     stopped = await _text(size, False)
-    assert "s start · esc back · ? more" in stopped
+    assert "s start · r refresh · esc back · ? keys" in stopped
 
 
-async def test_s_switches_and_x_still_stops() -> None:
+async def test_s_switches_and_x_leaves_it_running() -> None:
     """E6."""
     run = _Dashboard(running=False)
     app = sup.app(run)
@@ -109,16 +111,18 @@ async def test_s_switches_and_x_still_stops() -> None:
         await pilot.press("s")
         await sup.settle(pilot, 16)
         assert ("dashboard", "start", "--json") in run.calls
-        assert "● running" in sup.screen_text(app)
+        assert "● Running" in sup.screen_text(app)
         await pilot.press("s")
         await sup.settle(pilot, 16)
         assert run.calls.count(("dashboard", "stop", "--json")) == 1
-        assert "○ stopped" in sup.screen_text(app)
+        assert "○ Stopped" in sup.screen_text(app)
         await pilot.press("s")
         await sup.settle(pilot, 16)
         await pilot.press("x")
         await sup.settle(pilot, 16)
-        assert run.calls.count(("dashboard", "stop", "--json")) == 2
+        assert (
+            run.calls.count(("dashboard", "stop", "--json")) == 1
+        )  # AC77 reserves x for removal.
 
 
 @pytest.mark.parametrize("size", sup.SIZES)
@@ -130,7 +134,7 @@ async def test_a_failed_start_says_it_in_plain_words(size: tuple[int, int]) -> N
         await pilot.press("s")
         await sup.settle(pilot, 20)
         text = sup.screen_text(app)
-    assert "Could not start the dashboard. Run /doctor." in text, text
+    assert "Could not start the dashboard. Press r to refresh." in text, text
     assert "onex setup" not in text
     assert "did not work" not in text
 
@@ -158,8 +162,10 @@ async def test_no_raw_error_on_screen_when_the_state_cannot_be_read(
         await sup.open_tab(pilot, app, "dashboard")
         await sup.settle(pilot, 15)
         text = sup.screen_text(app)
+        # AC65 wraps the fix within the narrow Local card.
+        note = " ".join(text_in(app, app.screen.query_one("#bnote")).split())
     sup.assert_no_raw(text, tmp_path)
-    assert "Could not read the dashboard. Run /doctor." in text, text
+    assert note == "The local dashboard status is unavailable. Press r to refresh."
 
 
 # C1 the cloud dashboard is not named as coming soon; C2 its address or a way to
@@ -183,14 +189,14 @@ async def test_the_cloud_dashboard_is_coming_soon(
         await sup.open_tab(pilot, app, "dashboard")
         text = sup.screen_text(app)
         assert text.index("─ Local") < text.index("─ Cloud")
-        assert "○ coming soon" in text
+        assert "○ Coming soon" in text
         assert "cloud.test" not in text
         assert "Open cloud" not in text
         assert "open cloud" not in text
         soon = app.screen.query_one("#csoon").region
         assert soon.height == 1
         assert soon.bottom <= app.screen.query_one("#hint").region.y
-        assert "? more" in text
+        assert "esc back · ? keys" in text  # AC77 uses the standard key hint.
 
 
 @pytest.mark.parametrize("running", [True, False])

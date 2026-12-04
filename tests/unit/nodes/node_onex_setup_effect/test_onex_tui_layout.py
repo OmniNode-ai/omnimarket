@@ -39,7 +39,8 @@ _TABS = ["/config", "/model", "/delegation", "/dashboard", "/docker"]
 def _hint(tab: str, words: dict[str, str]) -> str:
     """The page's hint line (OMN-26620 AC29): plain words from the design."""
     name = tab.strip("/")
-    suffix = {"dashboard": "_stopped", "docker": "_stopped", "delegation": "_off"}
+    # AC77 offers refresh while this runner has no dashboard status.
+    suffix = {"dashboard": "_unknown", "docker": "_stopped", "delegation": "_off"}
     return words[f"hint_{name}{suffix.get(name, '')}"]
 
 
