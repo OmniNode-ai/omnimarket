@@ -374,10 +374,12 @@ _DASHBOARD_START_HINT = (
 
 
 def test_h5_the_stack_failure_names_an_in_app_retry() -> None:
-    # AC65 gives the in-app retry instruction its own line at 80 columns.
-    assert " ".join(tui_design().docker.failed.splitlines()) == (
-        "The stack did not start. Open Docker Desktop, then press s to retry."
-    )
+    # AC65 puts each complete recovery step on its own line at 80 columns.
+    assert tui_design().docker.failed.splitlines() == [
+        "The stack did not start.",
+        "Open Docker Desktop.",
+        "Press s to retry.",
+    ]
 
 
 def test_h5_dashboard_start_with_no_identity_starts_it(

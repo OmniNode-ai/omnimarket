@@ -244,16 +244,26 @@ async def test_refresh_reads_external_service_change():
         assert "● Running" in screen_text(made)
 
 
-async def test_paused_stack_is_impaired_and_stoppable():
+def _assert_message_fits(made, selector):
+    """Each authored line stays whole on the physical terminal."""
+    widget = made.screen.query_one(selector)
+    message = str(widget.render())
+    assert message.strip()
+    assert text_in(made, widget).splitlines() == message.splitlines()
+
+
+@pytest.mark.parametrize("size", [(80, 24), (120, 34)])
+async def test_paused_stack_is_impaired_and_stoppable(size):
     rows = [{"name": name, "state": "paused"} for name in ("postgres", "redpanda")]
     backend = Backend(
         by_command={**replies(), ("stack", "status"): json.dumps({"stack": rows})}
     )
     made = app(backend)
-    async with made.run_test(size=(80, 24)) as pilot:
+    async with made.run_test(size=size) as pilot:
         await start(pilot)
         await command(pilot, "docker")
         assert "Not working" in str(made.screen.query_one("#xstate").render())
+        _assert_message_fits(made, "#xstate")
         assert "s stop" in screen_lines(made)[-1]
         await pilot.press("s")
         await settle(pilot)
@@ -286,14 +296,17 @@ def engine_error(request, monkeypatch):
     return result.output, problem, fix
 
 
-async def test_engine_error_names_its_fix(engine_error):
+@pytest.mark.parametrize("size", [(80, 24), (120, 34)])
+async def test_engine_error_names_its_fix(engine_error, size):
     output, problem, fix = engine_error
     assert json.loads(output)["problem"] == problem
     made = app(Backend(by_command={**replies(), ("stack", "status"): output}))
-    async with made.run_test(size=(80, 24)) as pilot:
+    async with made.run_test(size=size) as pilot:
         await start(pilot)
         await command(pilot, "docker")
         assert fix in screen_text(made)
+        if problem == "permission":
+            _assert_message_fits(made, "#xstate")
 
 
 @pytest.fixture
@@ -320,14 +333,16 @@ async def test_failed_start_retains_both_streams(failed_start):
         assert "fixture-value" not in screen_text(made)
 
 
-async def test_failed_start_keeps_docker_desktop_together(failed_start):
+@pytest.mark.parametrize("size", [(80, 24), (120, 34)])
+async def test_failed_start_keeps_retry_instructions_whole(failed_start, size):
     made = app(failed_start)
-    async with made.run_test(size=(80, 24)) as pilot:
+    async with made.run_test(size=size) as pilot:
         await start(pilot)
         await command(pilot, "docker")
         await pilot.press("s")
         await settle(pilot)
         assert any("Open Docker Desktop" in line for line in screen_lines(made))
+        _assert_message_fits(made, "#xnote")
 
 
 @pytest.mark.parametrize("size", [(120, 34), (80, 24)])
