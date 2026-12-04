@@ -62,6 +62,9 @@ runtime_dispatch:
     success: "onex.evt.omnimarket.ask-state-completed.v1"
     failure: "onex.evt.omnimarket.ask-state-failed.v1"
   external_trigger: "node_ask_state_effect (python -m omnimarket.nodes.node_ask_state_effect --since <UTC stamp>) reads the sources and calls HandlerAskState.handle in process."
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_ask_state_effect --since <UTC stamp>
+    owner: OmniNode Platform Team
 
 # The bus demand path: a command on the request topic runs the fold and the report returns on the completed
 # topic (the failed topic on a refused request), so the dev runtime subscribes and a dispatch reaches the handler.

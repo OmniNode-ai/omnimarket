@@ -75,6 +75,9 @@ runtime_dispatch:
     success: onex.evt.omnimarket.ask-done-check-completed.v1
     failure: onex.evt.omnimarket.ask-done-check-failed.v1
   external_trigger: "python -m omnimarket.nodes.node_ask_done_check_effect --ask <id> --said-at <UTC stamp> --check <spec> (runtime_ask_done_check.py), or a command on the request topic."
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_ask_done_check_effect --ask <id> --said-at <UTC stamp> --check <spec>
+    owner: OmniNode Platform Team
 
 # The bus demand path: a command on the request topic runs the checks and the verdicts return on the
 # completed topic (the failed topic on a refused request), so the dev runtime subscribes and a dispatch
