@@ -38,6 +38,7 @@ from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
 )
 from tests.unit.nodes.node_onex_setup_effect.selection_screen_support import (
     all_in,
+    contrast,
     lines_of,
     span_of,
     text_of,
@@ -261,11 +262,13 @@ async def test_recent_tasks_line_up_under_their_heading(size: tuple[int, int]) -
 
 @pytest.mark.parametrize("theme", ["onex-dark", "onex-light"])
 async def test_tab_names_are_drawn_in_the_text_colour(theme: str) -> None:
-    """T6: every section name is in the foreground colour."""
+    """T6, changed by amendment 8: a tab you are not on is in the muted colour,
+    and that colour still reads at least 4.5:1 on the theme's own ground."""
     the_app = app()
     async with the_app.run_test(size=WIDE) as pilot:
         await start(pilot, theme)
         await command(pilot, "config")
         row = lines_of(the_app, one(the_app, "#tab-dashboard"))[0]
         said = span_of(row, "Dashboard")
-        assert all_in(said, token(theme, "foreground")), (text_of(row), said)
+        assert all_in(said, token(theme, "muted")), (text_of(row), said)
+        assert contrast(token(theme, "muted"), token(theme, "background")) >= 4.5

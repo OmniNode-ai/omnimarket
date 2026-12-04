@@ -54,7 +54,9 @@ def say(name: str, **parts: object) -> str:
 class TabBar(Horizontal):
     """The sections in one row across the top, the account at its right.
 
-    A tab that needs a look carries a dot; its full wording is in its page.
+    The open tab is a filled block; a tab whose page needs you carries an amber
+    or red dot, and a healthy one none (amendment 8). The full wording is in
+    its page.
     """
 
     DEFAULT_CSS = """
@@ -96,20 +98,12 @@ class TabBar(Horizontal):
     def on_resize(self) -> None:
         self.show()
 
-    def _dot(self, name: str, state: SectionState) -> tuple[str, str] | None:
-        """The dot after a name and its colour: not working, not tested or
-        running; delegation, when off, keeps a hollow one."""
-        if state.tone:
+    @staticmethod
+    def _dot(state: SectionState) -> tuple[str, str] | None:
+        """The dot after a name and its colour, only when the page needs you:
+        amber when something is not tested, red when something is not working."""
+        if state.tone in ("warning", "error"):
             return say("nav_dot"), state.tone
-        running = {
-            "delegation": "nav_on",
-            "dashboard": "nav_running",
-            "docker": "nav_on",
-        }
-        if name in running and state.word == say(running[name]):
-            return say("nav_dot"), "success"
-        if name == "delegation" and state.word:
-            return say("nav_dot_off"), "muted"
         return None
 
     def show(self) -> None:
@@ -120,15 +114,19 @@ class TabBar(Horizontal):
         used = 2 + 3 * len(SECTIONS)  # the row's edges and the gaps
         for name in SECTIONS:
             here = name == self._current
-            lead = style("foreground", "bold") if here else style("foreground")
+            lead = (
+                f"{style('tab_open_text', 'bold')} on {style('tab_open')}"
+                if here
+                else style("muted")
+            )
             tab = Text(" " + say(f"nav_{name}"), style=lead, no_wrap=True)
-            dot = self._dot(name, states.get(name, SectionState()))
+            dot = self._dot(states.get(name, SectionState()))
             if dot:
                 tab.append(" ")
                 tab.append(dot[0], style=style(dot[1]))
             tab.append(" ")
             if here:
-                tab.stylize(f"on {self.app.get_css_variables()['select-tint']}")
+                tab.stylize(f"on {style('tab_open')}")
             used += tab.cell_len
             self.query_one(f"#tab-{name}", Static).update(tab)
         words, role = self._account()

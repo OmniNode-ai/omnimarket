@@ -13,31 +13,48 @@ Failure modes:
   TB6  a two-panel page leaves one column stopping short of the other.
   TB7  signed out is not said, or delegation off is not visible.
   TB8  a click on a tab does not open it.
+  TB9  the open tab looks like the list highlight, or its text is hard to read
+       (amendment 8: a filled #2563EB block, white text).
+  TB10 a healthy tab shows a green or empty circle (amendment 8: dots only
+       for not tested and not working).
 """
 
 from __future__ import annotations
 
 import itertools
+from collections.abc import Callable
 
 import pytest
+from textual.color import Color
 
+from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
+    ModelTuiSelection,
+)
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
+    GEMINI,
+    LOCAL_URL,
+    QWEN,
     app,
     command,
+    model_entry,
     offline,
     one,
     screen_lines,
     screen_text,
+    selection,
     settle,
     start,
     text_in,
 )
 from tests.unit.nodes.node_onex_setup_effect.selection_screen_support import (
     all_in,
+    contrast,
     lines_of,
+    same_colour,
     span_of,
     text_of,
     token,
+    tokens,
 )
 
 __all__ = ["offline"]
@@ -137,28 +154,30 @@ async def test_both_columns_reach_the_same_line(
 
 @pytest.mark.parametrize("theme", THEMES)
 async def test_a_tab_needing_attention_has_a_dot(theme: str) -> None:
-    """TB3: the sample data has a model that is not working; delegation is on."""
+    """TB3, amendment 8: a model not working gives Model a red dot; delegation
+    on is healthy and gives none."""
     the_app = app()
     async with the_app.run_test(size=(140, 40)) as pilot:
         await start(pilot, theme)
-        await command(pilot, "model")
-        for tab, role in (("model", "error"), ("delegation", "success")):
-            row = lines_of(the_app, one(the_app, f"#tab-{tab}"))[0]
-            assert f"{tab.title()} ●" in text_of(row), text_of(row)
-            dot = span_of(row, "●")
-            assert all_in(dot, token(theme, role)), (tab, dot)
+        await command(pilot, "config")
+        row = lines_of(the_app, one(the_app, "#tab-model"))[0]
+        assert "Model ●" in text_of(row), text_of(row)
+        assert all_in(span_of(row, "●"), token(theme, "error")), row
+        healthy = text_of(lines_of(the_app, one(the_app, "#tab-delegation"))[0])
+        assert "●" not in healthy, healthy
+        assert "○" not in healthy, healthy
 
 
 @pytest.mark.parametrize("size", SIZES)
-async def test_delegation_off_is_a_hollow_dot(size: tuple[int, int]) -> None:
-    """TB7."""
+async def test_delegation_off_has_no_dot(size: tuple[int, int]) -> None:
+    """TB7, amendment 8: delegation off is a choice, not a problem: no circle."""
     the_app = app(delegation="off")
     async with the_app.run_test(size=size) as pilot:
         await start(pilot)
         await command(pilot, "model")
-        row = lines_of(the_app, one(the_app, "#tab-delegation"))[0]
-        assert "Delegation ○" in text_of(row), text_of(row)
-        assert all_in(span_of(row, "○"), token("onex-dark", "muted"))
+        shown = text_of(lines_of(the_app, one(the_app, "#tab-delegation"))[0])
+        assert "○" not in shown, shown
+        assert "●" not in shown, shown
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -243,3 +262,89 @@ async def test_settings_opens_from_slash_and_palette() -> None:
         await pilot.press("enter")
         await settle(pilot, 20)
         assert type(the_app.screen).__name__ == "SettingsScreen", the_app.screen
+
+
+def _all_ready() -> ModelTuiSelection:
+    """Every model ready: no tab needs the person."""
+    return ModelTuiSelection(
+        entries=(
+            model_entry(QWEN, provider="local", url=LOCAL_URL),
+            model_entry(GEMINI, price_in="0.08", price_out="0.30"),
+        ),
+        first=("local", QWEN),
+        first_url=LOCAL_URL,
+    )
+
+
+def _one_untested() -> ModelTuiSelection:
+    """One model not tested and none failing: the Model tab is amber."""
+    return ModelTuiSelection(
+        entries=(
+            model_entry(QWEN, provider="local", url=LOCAL_URL),
+            model_entry(GEMINI, status="untested", price_in="0.08", price_out="0.30"),
+        ),
+        first=("local", QWEN),
+        first_url=LOCAL_URL,
+    )
+
+
+@pytest.mark.parametrize("theme", THEMES)
+@pytest.mark.parametrize("size", SIZES)
+async def test_open_tab_is_filled_accent(theme: str, size: tuple[int, int]) -> None:
+    """Amendment 8: the open tab is a solid #2563EB block with white text; the
+    others are plain muted text on the terminal's own ground."""
+    the_app = app(chosen=_all_ready)
+    async with the_app.run_test(size=size) as pilot:
+        await start(pilot, theme)
+        await command(pilot, "model")
+        open_row = lines_of(the_app, one(the_app, "#tab-model"))[0]
+        name = span_of(open_row, "Model")
+        assert all(same_colour(c.bg, "#2563eb") for c in name), name
+        assert all(same_colour(c.fg, "#ffffff") for c in name), name
+        assert same_colour(open_row[0].bg, "#2563eb"), open_row[0]
+        assert same_colour(open_row[-1].bg, "#2563eb"), open_row[-1]
+        for other in ("config", "delegation", "dashboard", "docker"):
+            row = lines_of(the_app, one(the_app, f"#tab-{other}"))[0]
+            assert not any(same_colour(c.bg, "#2563eb") for c in row), (other, row)
+            assert all_in(span_of(row, other.title()), token(theme, "muted")), other
+
+
+def test_open_tab_contrast() -> None:
+    """Amendment 8: white on the fill reads at least 4.5:1, in both themes."""
+    for theme in THEMES:
+        colours = tokens(theme)
+        ratio = contrast(
+            Color.parse(colours.tab_open_text).hex6.lower(),
+            Color.parse(colours.tab_open).hex6.lower(),
+        )
+        assert ratio >= 4.5, (theme, ratio)
+
+
+@pytest.mark.parametrize(
+    ("chosen", "delegation", "dot"),
+    [
+        (_all_ready, "hook", None),
+        (_one_untested, "hook", "warning"),
+        (selection, "off", "error"),
+    ],
+)
+async def test_tab_dots_only_for_attention(
+    chosen: Callable[[], ModelTuiSelection], delegation: str, dot: str | None
+) -> None:
+    """Amendment 8: all ready shows no dot anywhere; one model not tested shows an
+    amber dot on Model; one not working shows red. Delegation off and a running
+    dashboard never show one."""
+    the_app = app(chosen=chosen, delegation=delegation)
+    async with the_app.run_test(size=(140, 40)) as pilot:
+        await start(pilot)
+        await command(pilot, "config")
+        for name in ("config", "delegation", "dashboard", "docker"):
+            shown = text_of(lines_of(the_app, one(the_app, f"#tab-{name}"))[0])
+            assert "●" not in shown, (name, shown)
+            assert "○" not in shown, (name, shown)
+        row = lines_of(the_app, one(the_app, "#tab-model"))[0]
+        if dot is None:
+            assert "●" not in text_of(row), text_of(row)
+            assert "○" not in text_of(row), text_of(row)
+        else:
+            assert all_in(span_of(row, "●"), token("onex-dark", dot)), (dot, row)
