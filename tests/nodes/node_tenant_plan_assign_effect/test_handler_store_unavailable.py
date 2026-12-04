@@ -78,6 +78,10 @@ def test_probe_answers_ready_through_the_provision_overlay(
         encoding="utf-8",
     )
     monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path))
+    # The loader also searches the home directory and the workspace root; keep host files out of the probe.
+    monkeypatch.delenv("OMNIBASE_PATH", raising=False)
+    monkeypatch.delenv("OMNI_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     exit_code = main(["--probe"])
     output = capsys.readouterr()
     assert exit_code == 0, output.err
