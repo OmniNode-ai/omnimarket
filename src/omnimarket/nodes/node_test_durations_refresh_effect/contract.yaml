@@ -77,6 +77,9 @@ broker_acl_grants:
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.test-durations-refresh-requested.v1
   external_trigger: "The test-durations-refresh workflow invokes the node's runtime entry point on each push to dev."
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_test_durations_refresh_effect status
+    owner: OmniNode Platform Team
 
 descriptor:
   node_archetype: effect
