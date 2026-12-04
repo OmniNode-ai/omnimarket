@@ -21,6 +21,14 @@ emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
+context:
+  ac_binding_provenance:
+    "dod-omn23288-ac1-env-and-plist":
+      - label: "AC1"
+        criterion_hash: "a6f9edcdd207182f013a7d9b8dce88fa82973cfb196c25099d8bded13384dc72"
+        proposed_by: "lane=dod-closeout-bind-2026-11-29T0745Z-c2"
+        accepted_by: "lane=dod-closeout-accept-2026-11-29T0745Z-c2"
+        accepted_at: "2026-11-29T08:21:45Z"
 dod_evidence:
 - id: dod-omn23288-ac1-env-and-plist
   description: Builds the harness's own ledger appender from the environment the rendered unit carries, overrides the host name, removes either ledger variable as the named break (the appender refuses), and pins the template comment. The named break is the merge base, where 4 of the 5 fail.
@@ -29,7 +37,7 @@ dod_evidence:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_harness_ledger_env.py -q --no-cov
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_harness_ledger_env.py -q --no-cov
     cwd: .
 - id: dod-omn23288-ac1-node-tests
   description: The node's other test files still pass, run as one file each in the lane and as the whole node on a lab host.
@@ -38,7 +46,7 @@ dod_evidence:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units -q --no-cov
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units -q --no-cov
     cwd: .
 - id: dod-omn23288-ac2-appender-builds
   description: The cause of the Mac unit's exit 1 was that it built no ledger appender; this test builds the harness's own appender from the environment the rendered unit carries and it builds, and the named break (either ledger variable removed) makes the appender refuse. It fails on the merge base. Hosted CI can run it; it does not replace the read of the installed unit below.
@@ -47,7 +55,7 @@ dod_evidence:
   - AC2
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_harness_ledger_env.py -q --no-cov -k "builds_the_ledger_appender or without_a_ledger_variable"
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_harness_ledger_env.py -q --no-cov -k "builds_the_ledger_appender or without_a_ledger_variable"
     cwd: .
 - id: dod-omn23288-ac2-mac-run
   description: After the unit is installed on the Mac from the pull request's branch, launchctl list for the unit shows last exit 0 and its stdout log has a run after the install. Only the Mac runs this check, so only the local Done gate does; it binds no criterion here because the hosted merge-base control cannot run a local-gate item, and the criterion is bound by the appender test above.
