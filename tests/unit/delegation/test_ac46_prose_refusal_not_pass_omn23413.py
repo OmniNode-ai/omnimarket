@@ -12,7 +12,10 @@ user saw the refusal instead of Claude working on the request.
 Root cause: ``review``, ``code_review`` and ``complex_reasoning`` (prose classes)
 declared no ``no_refusal`` heuristic, so the refusal phrases the gate already
 knows (``i cannot``, ``unable to complete``, ...) were never evaluated for them.
-Every other prose class declares it.
+Review round 1 (I5) found ``planning`` and ``agent_delegation`` the same way: a
+hardcoded list of three classes could not see them. The classes are now read
+from the contract: every class whose answer is text for a person, that is every
+``complexity_contract.output_kind`` other than ``code`` or ``patch``.
 
 Failure modes, each caught below:
 
@@ -23,6 +26,8 @@ Failure modes, each caught below:
   R4  a class gains no_refusal in one place but not in the declared DoD that the
       bus-less ``onex delegate`` path resolves (the test reads the resolver the
       port reads, not the YAML).
+  R5  a prose class is added, or was missed, and no test sees it: the list of
+      classes is read from the contract the resolver reads, never written out.
 
 Not covered here (see the hand-back): an answer that is not a refusal and does
 not address the question is not detectable by a phrase check.
@@ -38,7 +43,11 @@ from omnibase_core.models.delegation.wire import ModelQualityGateInput
 from omnimarket.nodes.node_delegation_quality_gate_reducer.handlers.handler_quality_gate import (
     delta as quality_gate_delta,
 )
+from omnimarket.nodes.node_delegation_quality_gate_reducer.models.model_quality_gate_result import (
+    ModelQualityGateResult,
+)
 from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegation_routing import (
+    _get_task_class_contract,
     resolve_task_class_dod_checks,
 )
 
@@ -63,14 +72,41 @@ _PROMPT = (
     "User message:\ndo check deeply regaridng the urls also\n"
 )
 
-_PROSE_CLASSES_WITHOUT_NO_REFUSAL = (
-    "review",
-    "code_review",
-    "complex_reasoning",
-)
+#: Output kinds that are an artifact a program reads, not text for a person.
+_ARTIFACT_KINDS = frozenset({"code", "patch"})
 
 
-def _gate(task_type: str, content: str, prompt: str = _PROMPT):  # type: ignore[no-untyped-def]
+def _prose_classes() -> tuple[str, ...]:
+    """Every class in the contract the resolver reads whose answer is prose."""
+    contract = _get_task_class_contract()
+    assert contract is not None, "the task-class contract is not readable"
+    classes = contract["task_classes"]
+    assert isinstance(classes, dict)
+    return tuple(
+        sorted(
+            name
+            for name, spec in classes.items()
+            if spec.get("complexity_contract", {}).get("output_kind")
+            not in _ARTIFACT_KINDS
+        )
+    )
+
+
+_PROSE_CLASSES = _prose_classes()
+
+
+def test_the_prose_classes_are_read_from_the_contract() -> None:
+    """R5: the list is the contract's, and covers the classes found missing."""
+    assert len(_PROSE_CLASSES) >= 15
+    for name in ("review", "code_review", "complex_reasoning", "planning"):
+        assert name in _PROSE_CLASSES
+    assert "agent_delegation" in _PROSE_CLASSES
+    assert "code_generation" not in _PROSE_CLASSES
+
+
+def _gate(
+    task_type: str, content: str, prompt: str = _PROMPT
+) -> ModelQualityGateResult:
     deterministic, heuristic = resolve_task_class_dod_checks(task_type, prompt=prompt)
     return quality_gate_delta(
         ModelQualityGateInput(
@@ -84,7 +120,7 @@ def _gate(task_type: str, content: str, prompt: str = _PROMPT):  # type: ignore[
     )
 
 
-@pytest.mark.parametrize("task_type", _PROSE_CLASSES_WITHOUT_NO_REFUSAL)
+@pytest.mark.parametrize("task_type", _PROSE_CLASSES)
 def test_the_recorded_refusal_does_not_pass(task_type: str) -> None:
     """R1, R4."""
     result = _gate(task_type, _RECORDED_REFUSAL)
@@ -97,7 +133,7 @@ def test_the_recorded_refusal_does_not_pass(task_type: str) -> None:
     assert result.fallback_recommended is True
 
 
-@pytest.mark.parametrize("task_type", _PROSE_CLASSES_WITHOUT_NO_REFUSAL)
+@pytest.mark.parametrize("task_type", _PROSE_CLASSES)
 @pytest.mark.parametrize(
     "content",
     [
