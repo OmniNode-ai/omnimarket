@@ -60,6 +60,15 @@ class ModelTicketCloserScheduleOverlay(BaseModel):
             "profile's clone readings sit under; None keeps the in-memory defaults."
         ),
     )
+    merge_horizon_hours: int | None = Field(
+        default=None,
+        gt=0,
+        description=(
+            "When set, the bound profile takes its candidates from the PR watcher's "
+            "recorded merges of this many past hours (deduped by ticket) instead of the "
+            "contract index; None keeps the contract-index source."
+        ),
+    )
     bus_lane: str | None = Field(
         default=None,
         description=(

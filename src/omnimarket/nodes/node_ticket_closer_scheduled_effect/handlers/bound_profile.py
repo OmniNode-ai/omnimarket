@@ -6,9 +6,10 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
+from omnimarket.models.closeout_scope_overlay import ModelCloseoutScopeOverlay
 from omnimarket.models.ticket_closer import ModelTicketCloserScheduleOverlay
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_contract_index import (
     GitCloneContractIndex,
@@ -31,11 +32,15 @@ from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.contract_cand
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.dod_verify_reading import (
     DodVerifyReader,
 )
+from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.merged_change_candidate_source import (
+    MergedChangeCandidateSource,
+)
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_bus_call import (
     bus_ticket_call,
 )
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_done_writer import (
     BusTicketDoneWriter,
+    ProtocolTicketWriteCall,
 )
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_reader import (
     BusTicketReader,
@@ -102,7 +107,35 @@ def bound_closer_parts(
         bus_lane=schedule.bus_lane,
         timeout_s=schedule.ticket_timeout_seconds,
     )
-    source = ContractCandidateSource(
+    source: ProtocolCloserCandidateSource
+    if schedule.merge_horizon_hours is not None:
+        source = MergedChangeCandidateSource(
+            state_path=state,
+            home=root,
+            scope=scope,
+            clock=clock,
+            since=clock() - timedelta(hours=schedule.merge_horizon_hours),
+            tickets=BusTicketReader(call, schedule.lane),
+            open_prs=WatcherOpenPullRequests(state, scope, clock),
+            eligible_states=frozenset(scope.eligible_states),
+        )
+    else:
+        source = _contract_source(schedule, root, environ, scope, clock, call)
+    verifier = DodVerifyReader()
+    writer = BusTicketDoneWriter(call)
+    return CloserParts(source=source, verifier=verifier, writer=writer)
+
+
+def _contract_source(
+    schedule: ModelTicketCloserScheduleOverlay,
+    root: Path,
+    environ: Mapping[str, str],
+    scope: ModelCloseoutScopeOverlay,
+    clock: Callable[[], datetime],
+    call: ProtocolTicketWriteCall,
+) -> ContractCandidateSource:
+    assert schedule.scan_limit is not None
+    return ContractCandidateSource(
         contracts=GitCloneContractIndex(root, scope),
         merges=GitCloneMergeReader(root, scope),
         tickets=BusTicketReader(call, schedule.lane),
@@ -112,6 +145,3 @@ def bound_closer_parts(
         eligible_states=frozenset(scope.eligible_states),
         scan_limit=schedule.scan_limit,
     )
-    verifier = DodVerifyReader()
-    writer = BusTicketDoneWriter(call)
-    return CloserParts(source=source, verifier=verifier, writer=writer)
