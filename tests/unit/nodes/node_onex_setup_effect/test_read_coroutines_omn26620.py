@@ -8,6 +8,7 @@ cancels the first, often before it has started.
 Failure modes this suite is written against (enumerated before the code):
   C1  the cancelled read's coroutine was already made, and is never awaited.
   C2  the newer read does not run.
+  C3  both reads run: the newer one no longer cancels the older.
 """
 
 from __future__ import annotations
@@ -26,8 +27,10 @@ pytestmark = [pytest.mark.unit, pytest.mark.timeout(60)]
 
 
 @pytest.mark.parametrize("read", ["usage", "dashboard"])
-async def test_a_read_asked_for_twice_is_awaited(read: str) -> None:
-    """C1, C2."""
+async def test_a_read_asked_for_twice_runs_once_and_is_awaited(
+    monkeypatch: pytest.MonkeyPatch, read: str
+) -> None:
+    """C1, C2, C3."""
     reads: list[str] = []
 
     async def load_usage() -> Any:
@@ -41,7 +44,7 @@ async def test_a_read_asked_for_twice_is_awaited(read: str) -> None:
         reads.append("dashboard")
         return await state()
 
-    made.dashboard_state = dashboard_state
+    monkeypatch.setattr(made, "dashboard_state", dashboard_state)
     with warnings.catch_warnings(record=True) as seen:
         warnings.simplefilter("always")
         async with made.run_test(size=(80, 24)) as pilot:
@@ -59,4 +62,4 @@ async def test_a_read_asked_for_twice_is_awaited(read: str) -> None:
         gc.collect()
     unawaited = [str(w.message) for w in seen if "never awaited" in str(w.message)]
     assert not unawaited, unawaited
-    assert read in reads, "the newer read did not run"
+    assert reads.count(read) == 1, f"one read should have run: {reads}"
