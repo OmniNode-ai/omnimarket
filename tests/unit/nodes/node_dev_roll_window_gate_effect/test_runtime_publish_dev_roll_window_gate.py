@@ -3,12 +3,12 @@
 """The gate's release reaches the bus through the runtime's own result normalization (OMN-26501).
 
 The tick handler the contract declares must hand the runtime the released commands in a shape the runtime
-publishes with the multi-event (def-B fan-out) seam at its default, OFF. With the seam OFF the runtime drops
-a bare ``Sequence[BaseModel]`` return (``output_events=[]``, status SUCCESS), so a gate that returned its
-released commands as a list marked them released in its own state, published none of them, and held every later
-command behind a roll the agent never saw until the completion deadline abandoned it (dev, 2026-11-23: rolls
-bf8d7d4c-6dc0-4299-a493-bb2210979c02 released 02:26:31Z and 4b3ddc3b-f469-4806-8dca-d0d6136fcdb6 released
-03:26:31Z, each logged as "DROPPING" by omnibase_infra.runtime.auto_wiring.fanout_seam).
+publishes. Until the multi-event fan-out seam flag was retired the runtime dropped a bare ``Sequence[BaseModel]``
+return (``output_events=[]``, status SUCCESS), so a gate that returned its released commands as a list marked them
+released in its own state, published none of them, and held every later command behind a roll the agent never saw
+until the completion deadline abandoned it (dev, 2026-11-23: rolls bf8d7d4c-6dc0-4299-a493-bb2210979c02 released
+02:26:31Z and 4b3ddc3b-f469-4806-8dca-d0d6136fcdb6 released 03:26:31Z). The tick handler still returns one event per
+tick, which both runtimes publish.
 
 These tests run the declared handler's real return through ``handler_wiring._normalize_handler_result``, the
 function the runtime applies to every handler return.
@@ -54,13 +54,6 @@ CONTRACT = (
 )
 
 
-@pytest.fixture(autouse=True)
-def seam_at_its_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The runtime ships with the fan-out seam OFF; prove the test runs in that state."""
-    monkeypatch.delenv(handler_wiring.ENV_MULTI_EVENT_PUBLISH_SEAM, raising=False)
-    assert handler_wiring.multi_event_seam_enabled() is False
-
-
 def a_tick(gate: Gate) -> ModelRuntimeTick:
     return ModelRuntimeTick(
         now=gate.clock.now,
@@ -102,7 +95,7 @@ def declared_tick_handler(gate: Gate, *, policy=POLICY) -> object:
 
 
 def published_by_the_runtime(result: object) -> list[BaseModel]:
-    """What the runtime publishes for one handler return: the real normalization, the seam at its default."""
+    """What the runtime publishes for one handler return: the real normalization."""
     dispatched = handler_wiring._normalize_handler_result(
         result, {"payload": {}}, "ModelRuntimeTick", EnumNodeKind.EFFECT
     )
@@ -121,14 +114,6 @@ def published_over_ticks(
 
 def commands_in(published: list[BaseModel]) -> list[ModelDeployPublishCommand]:
     return [m for m in published if isinstance(m, ModelDeployPublishCommand)]
-
-
-def test_control_a_bare_sequence_return_is_dropped_by_the_runtime_with_the_seam_off() -> (
-    None
-):
-    """Positive control: the failure mode this file guards is real, not an artifact of the helper."""
-    assert published_by_the_runtime([command(number=1)]) == []
-    assert published_by_the_runtime(command(number=1)) != []
 
 
 def test_the_declared_tick_handler_publishes_every_released_command_oldest_first(
