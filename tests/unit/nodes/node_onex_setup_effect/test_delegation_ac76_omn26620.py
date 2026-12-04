@@ -187,7 +187,7 @@ async def test_compact_recent_tasks_scroll_after_switching(monkeypatch):
         await pilot.press("pagedown", "pagedown", "pagedown")
         await settle(pilot)
         assert "Models ▸" in screen_text(the_app), screen_text(the_app)
-        assert the_app.screen.query_one("#claude-panel").scroll_y > 0
+        assert the_app.screen.query_one("#dsays").scroll_y > 0
         await pilot.press("pageup", "down", "end")
         await settle(pilot)
         assert usage().recent[-1].title in screen_text(the_app)
