@@ -638,6 +638,22 @@ def stored_status(
     return "failed", str(last_test.get("reason") or last_test.get("status") or "")
 
 
+def stored_status_by_model(
+    row: Mapping[str, Any], model_id: str
+) -> tuple[ModelStatus, str | None]:
+    """``model_id``'s status from its own last test, else from the provider's."""
+    own = next(
+        (
+            test
+            for test in row.get("model_tests") or ()
+            if isinstance(test, Mapping) and test.get("model") == model_id
+        ),
+        None,
+    )
+    last = row.get("last_test")
+    return stored_status(model_id, own or (last if isinstance(last, Mapping) else None))
+
+
 def stored_entries(
     rows: Iterable[Mapping[str, Any]],
     *,
@@ -684,9 +700,12 @@ def stored_entries(
             else [(str(model), None, last) for model in row.get("models") or ()]
         )
         for model_id, url, tested in stored:
-            status, reason = stored_status(
-                model_id, tested if isinstance(tested, dict) else None
-            )
+            if url is None:
+                status, reason = stored_status_by_model(row, model_id)
+            else:
+                status, reason = stored_status(
+                    model_id, tested if isinstance(tested, dict) else None
+                )
             if model_id in provider_models:
                 entry = listed_catalog_entry(
                     provider,

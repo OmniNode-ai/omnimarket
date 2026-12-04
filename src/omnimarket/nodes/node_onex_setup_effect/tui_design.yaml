@@ -562,6 +562,7 @@ words:
   config_fault: "{model}: {reason}"
   config_test_again: "t test again"
   config_why_key: "the key was refused."
+  key_none_needed: "{provider} needs no key. Enter opens its models."
   config_why_credit: "it has no credit left."
   config_why_busy: "the provider was busy."
   config_why_slow: "it did not answer in time."
@@ -675,7 +676,7 @@ words:
   hint_resume: "enter open · ↑↓ move · esc back · ? more"
   config_title: "Models for delegation: provider, key or URL, then models"
   key_placeholder: "API key"
-  url_placeholder: "Server URL, such as http://<host>:<port>"
+  url_placeholder: "Address, such as http://<host>:<port>"
   basket_empty: "Selected: none yet (at least one is needed)"
   basket: "Selected: {choices}"
   loading: "loading {provider} models…"
@@ -720,6 +721,11 @@ words:
   model_ready: "{model} ready ({provider})"
   model_test_failed: "{model} was added, but its test failed: {reason}"
   model_busy: "{model} was added; the provider was busy, so test it later: {reason}"
+  # A retest of a saved model, on Providers and Models (OMN-26620 AC64): the
+  # status, never "was added".
+  retest_failed: "{model}: Not working: {reason}"
+  retest_key_refused: "{model}: Key refused"
+  retest_busy: "{model}: Not tested: the provider was busy"
   # A tab stays open while its action runs, then shows how it went.
   working: "working…"
   # Pop-up titles after an action.
@@ -785,8 +791,8 @@ words:
   key_change_title: "Change the {provider} key"
   url_add_title: "Add {provider}"
   button_continue: Continue
-  key_checking: "checking the key…"
-  key_unchecked: "could not check it just now; you can still continue"
+  key_checking: "testing the key…"
+  key_unchecked: "could not test it just now; try again"
   models_available: "{count} models available"
   models_available_one: "{count} model available"
   key_not_yours: "{provider} is not set up yet: press Enter to add it"
@@ -846,7 +852,7 @@ words:
   provider_count: "{total} providers"
   provider_count_shown: "{shown} of {total}"
   key_box: Key
-  url_box: Server URL
+  url_box: Address
   key_valid: "✓ valid"
   key_rejected: "! not accepted"
   url_valid: "✓ reachable"
@@ -1122,10 +1128,11 @@ keys:
       - ["enter", "open or use the row"]
   - title: Providers
     rows:
-      - ["k", "enter or change the key"]
-      - ["t", "test the provider"]
+      - ["k", "change the key"]
+      - ["t", "test its models"]
       - ["x", "remove the provider"]
-      - ["enter", "add the provider under the cursor"]
+      - ["r", "refresh"]
+      - ["enter", "open its models, or add it"]
       # OMN-26620 AC67: the Details scroll while the keyboard stays on the list.
       - ["pageup", "scroll the Details up"]
       - ["pagedown", "scroll the Details down"]

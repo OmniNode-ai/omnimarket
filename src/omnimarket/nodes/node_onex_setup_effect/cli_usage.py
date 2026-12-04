@@ -176,6 +176,9 @@ def _tests(
             providers[provider] = when
         if record.get("model"):
             duration = record.get("duration_ms")
+            earlier = models.get(f"{provider}\t{record['model']}")
+            if "status" not in record and earlier is not None:
+                duration = earlier.duration_ms  # a throttled try measured nothing
             models[f"{provider}\t{record['model']}"] = ModelTuiModelTest(
                 tested_at=when,
                 duration_ms=duration if isinstance(duration, int) else None,
