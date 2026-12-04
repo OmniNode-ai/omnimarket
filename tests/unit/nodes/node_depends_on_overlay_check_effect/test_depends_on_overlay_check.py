@@ -224,3 +224,23 @@ class TestCli:
     def test_cli_exit_3_when_a_root_cannot_be_read(self, tmp_path: Path) -> None:
         nodes = _write_nodes(tmp_path, {EVAL_TRACKING: _real_contract()})
         assert main(self._argv(nodes, tmp_path / "absent")) == 3
+
+
+def test_contract_terminal_event_and_on_demand_trigger() -> None:
+    """The terminal event is the declared completed topic, and the node declares who runs it (CI, not the bus)."""
+    import omnimarket.nodes.node_depends_on_overlay_check_effect as package
+
+    contract = yaml.safe_load(
+        (Path(package.__file__).parent / "contract.yaml").read_text(encoding="utf-8")
+    )
+    assert (
+        contract["terminal_event"]
+        == "onex.evt.omnimarket.depends-on-overlay-check-completed.v1"
+    )
+    assert (
+        contract["terminal_event"]
+        == contract["topics"]["depends_on_overlay_check_completed"]
+    )
+    on_demand = contract["runtime_dispatch"]["on_demand"]
+    assert "node_depends_on_overlay_check_effect" in on_demand["command"]
+    assert on_demand["owner"]
