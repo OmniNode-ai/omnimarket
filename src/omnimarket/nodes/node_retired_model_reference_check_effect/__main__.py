@@ -18,10 +18,10 @@ from .models.model_retired_model_reference_check import (
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo-root", default=".")
+    parser.add_argument("--hardcoded-baseline-base")
     args = parser.parse_args(argv)
-    result = HandlerRetiredModelReferenceCheck().handle(
-        ModelRetiredModelReferenceCheckRequest(repo_root=args.repo_root)
-    )
+    request = ModelRetiredModelReferenceCheckRequest.model_validate(vars(args))
+    result = HandlerRetiredModelReferenceCheck().handle(request)
     for line in result.output_lines:
         sys.stdout.write(line + "\n")
     return result.exit_code

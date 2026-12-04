@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 name: node_retired_model_reference_check_effect
 version: 1.0.0
-description: Refuses retired-model references throughout repository content
+description: Check a repository for retired model references and enforce a shrink-only model-config baseline.
 omnibase_core_compat: '>=0.47.28,<0.48.0'
 entry_points:
   onex.nodes:

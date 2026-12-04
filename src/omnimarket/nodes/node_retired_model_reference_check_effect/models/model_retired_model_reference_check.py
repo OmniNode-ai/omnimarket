@@ -9,6 +9,7 @@ class ModelRetiredModelReferenceCheckRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     repo_root: str
     paths: tuple[str, ...] = ()
+    hardcoded_baseline_base: str | None = None
 
 
 class ModelRetiredModelReferenceCheckResult(BaseModel):

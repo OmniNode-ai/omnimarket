@@ -14,6 +14,13 @@ import subprocess
 from pathlib import Path
 
 import yaml
+from omnibase_core.errors.model_onex_error import ModelOnexError
+from omnibase_core.utils.util_safe_yaml_loader import load_yaml_content_as_model
+from omnibase_core.validation.hardcoded_model_config.handler import added_entries
+from omnibase_core.validation.hardcoded_model_config.models import (
+    ModelHardcodedModelConfigBaseline,
+)
+from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
 from ..models.model_retired_model_reference_check import (
     ModelRetiredModelReferenceCheckRequest,
@@ -67,6 +74,66 @@ def violations(root: Path, paths: list[Path]) -> list[str]:
     return found
 
 
+_HARDCODED_BASELINE = "config/hardcoded_model_config_baseline.yaml"
+
+
+def _check_hardcoded_baseline(
+    root: Path, base_ref: str
+) -> ModelRetiredModelReferenceCheckResult:
+    def git(*args: str) -> str:
+        return subprocess.check_output(
+            ["git", *args], cwd=root, env=scrub_git_location_env(), text=True
+        ).strip()
+
+    try:
+        current = load_yaml_content_as_model(
+            (root / _HARDCODED_BASELINE).read_text(encoding="utf-8"),
+            ModelHardcodedModelConfigBaseline,
+        )
+        revision = git(
+            "rev-parse", "--verify", "--end-of-options", f"{base_ref}^{{commit}}"
+        )
+        has_baseline = git(
+            "ls-tree", "--name-only", revision, "--", _HARDCODED_BASELINE
+        )
+        if not has_baseline:
+            return ModelRetiredModelReferenceCheckResult(
+                admitted=True,
+                exit_code=0,
+                output_lines=(
+                    f"Initial model-config baseline: {len(current.entries)} entries.",
+                ),
+            )
+        previous = load_yaml_content_as_model(
+            git("show", f"{revision}:{_HARDCODED_BASELINE}"),
+            ModelHardcodedModelConfigBaseline,
+        )
+    except (OSError, ValueError, subprocess.CalledProcessError, ModelOnexError):
+        return ModelRetiredModelReferenceCheckResult(
+            admitted=False,
+            exit_code=1,
+            output_lines=(f"Cannot read {_HARDCODED_BASELINE} or its base revision.",),
+        )
+
+    grown = added_entries(list(previous.entries), list(current.entries))
+    if grown:
+        return ModelRetiredModelReferenceCheckResult(
+            admitted=False,
+            exit_code=1,
+            output_lines=tuple(
+                f"{entry.path}: baseline entry added ({entry.family}, {entry.content_sha1})"
+                for entry in grown
+            ),
+        )
+    return ModelRetiredModelReferenceCheckResult(
+        admitted=True,
+        exit_code=0,
+        output_lines=(
+            f"Model-config baseline: {len(current.entries)} entries, zero added.",
+        ),
+    )
+
+
 class HandlerRetiredModelReferenceCheck:
     """Read repository content and refuse every retired-model reference."""
 
@@ -74,6 +141,8 @@ class HandlerRetiredModelReferenceCheck:
         self, request: ModelRetiredModelReferenceCheckRequest
     ) -> ModelRetiredModelReferenceCheckResult:
         root = Path(request.repo_root).resolve()
+        if request.hardcoded_baseline_base is not None:
+            return _check_hardcoded_baseline(root, request.hardcoded_baseline_base)
         if request.paths:
             paths = [root / path for path in request.paths]
         else:

@@ -12,6 +12,7 @@ node_version: 1.0.0
 description: Read repository files and refuse retired-model references in names, comments,
   historical content and decoded YAML/JSON keys and values. Deployment identifiers
   belong in external overlays; no local file is exempt.
+  The baseline mode compares model-config entries with their committed base revision and refuses additions.
 input_model:
   name: ModelRetiredModelReferenceCheckRequest
   module: omnimarket.nodes.node_retired_model_reference_check_effect.models.model_retired_model_reference_check
@@ -47,6 +48,10 @@ inputs:
     type: list
     required: false
     description: Explicit paths; otherwise scan tracked and unignored files.
+  hardcoded_baseline_base:
+    type: str
+    required: false
+    description: Base revision for the shrink-only model-config baseline check.
 outputs:
   admitted:
     type: bool

@@ -91,6 +91,13 @@ repos:
         always_run: true
         pass_filenames: false
         stages: [manual]
+      - id: hardcoded-model-config-baseline-shrink
+        name: Hard-coded model baseline only shrinks
+        entry: env -u PYTHONPATH uv run --frozen python -m omnimarket.nodes.node_retired_model_reference_check_effect --hardcoded-baseline-base origin/dev
+        language: system
+        files: ^config/hardcoded_model_config_baseline\.yaml$
+        pass_filenames: false
+        stages: [pre-commit]
       - id: history-archive-safety
         name: History removal requires verified archives
         entry: env -u PYTHONPATH uv run --frozen pytest tests/nodes/test_file_retention_archive_safety.py -q -n 0 -p no:randomly --no-cov
@@ -203,6 +210,12 @@ repos:
     hooks:
       - id: check-public-runner-placement
         args: [--repo, omnimarket, --visibility, public]
+        require_serial: true
+  # The local model-config scan and the CI job share the same immutable core revision.
+  - repo: https://github.com/OmniNode-ai/omnibase_core
+    rev: dev-20261029152335-095ea7558cf0
+    hooks:
+      - id: check-hardcoded-model-config-compute
         require_serial: true
   # Stub implementation detection + receipt-honesty gate + transport-mock lint
   # sourced from omnibase_core. Rev bumped to OMN-13026 (transport-mock-lint).
