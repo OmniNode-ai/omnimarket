@@ -128,6 +128,10 @@ def test_installer_document_carries_host_id_and_sender_and_loads_as_options(
         _request,
     )
 
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_host_installer_registry_units.handlers.handler_registry_units.interpreter_present",
+        lambda _path: True,
+    )
     monkeypatch.setenv("ONEX_LEDGER_HOST_NAME", "h051")
     monkeypatch.setenv("ONEX_ALARM_LAB_WIDE_SENDER_HOST", "h053")
     rendered = _handler().handle(_request(tmp_path))

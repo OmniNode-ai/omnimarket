@@ -8,10 +8,13 @@ unreadable for <pr> ..." (a detector fault the person cannot act on until it has
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
+from typing import cast
 
 import pytest
 import yaml
+from omnibase_core.types import JsonType
 
 from omnimarket.handlers.alarm_post_policy_source import PostPolicySource
 from omnimarket.models.alarm_post_policy import ModelAlarmPostPolicy
@@ -86,18 +89,19 @@ def test_the_policy_is_read_from_the_settings_store_before_the_bootstrap_default
     from omnimarket.handlers.overlay_store.store_in_memory import InMemoryOverlayStore
 
     paged = _policy()
+    kinds = cast("list[dict[str, object]]", paged["kinds"])
     paged["kinds"] = [
-        {**k, "alarm_class": "page", "action": "read it"}  # type: ignore[dict-item]
-        if k["kind"] == "merge_without_override"  # type: ignore[index]
+        {**k, "alarm_class": "page", "action": "read it"}
+        if k["kind"] == "merge_without_override"
         else k
-        for k in paged["kinds"]  # type: ignore[attr-defined]
+        for k in kinds
     ]
     store = InMemoryOverlayStore()
     asyncio.run(
         store.write_version(
             {
                 "overlay_id": OVERLAY_ID,
-                "document": paged,
+                "document": cast("dict[str, JsonType]", paged),
                 "loaded_at": "2026-11-28T00:00:00+00:00",
             }
         )
@@ -124,13 +128,17 @@ def test_the_policy_is_read_from_the_settings_store_before_the_bootstrap_default
 
 
 def test_an_unreachable_store_falls_back_to_the_bootstrap_default() -> None:
-    class Down:
-        async def read_current(self, overlay_id: str) -> None:
+    from omnimarket.handlers.overlay_store.store_in_memory import (
+        InMemoryOverlayStore,
+    )
+
+    class Down(InMemoryOverlayStore):
+        async def read_current(self, overlay_id: str) -> Mapping[str, JsonType] | None:
             raise ConnectionError("store down")
 
     source = PostPolicySource(
         ModelAlarmPostPolicy.model_validate(_policy()),
-        store=Down(),  # type: ignore[arg-type]
+        store=Down(),
     )
     assert source.current() is not None
     assert source.last_source == "bootstrap"
