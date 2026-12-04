@@ -48,6 +48,7 @@ class ModelTempRoot(_Frozen):
 
     path: NonEmptyStr
     protected_name_patterns: tuple[NonEmptyStr, ...] = ()
+    lock_name_patterns: tuple[NonEmptyStr, ...] = ()
 
 
 class ModelStoreCeiling(_Frozen):
