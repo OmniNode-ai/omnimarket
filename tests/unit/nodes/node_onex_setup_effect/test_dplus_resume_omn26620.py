@@ -11,8 +11,11 @@ Failure modes:
 
 from __future__ import annotations
 
+import contextlib
+import inspect
 import sqlite3
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -73,15 +76,46 @@ def _history(path: Path) -> Path:
     return path
 
 
+@contextlib.contextmanager
+def _utc_time() -> Iterator[None]:
+    """The process in UTC, and in its own zone again afterwards."""
+    try:
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setenv("TZ", "UTC")
+            time.tzset()
+            yield
+    finally:
+        time.tzset()  # restoring the variable alone leaves the process in UTC
+
+
 @pytest.fixture
-def history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     # The times are shown in local time: pin it for the assertions.
-    monkeypatch.setenv("TZ", "UTC")
-    time.tzset()
-    path = tmp_path / "onex" / "delegation.sqlite"
-    path.parent.mkdir()
-    _point_at(monkeypatch, path)
-    return _history(path)
+    with _utc_time():
+        path = tmp_path / "onex" / "delegation.sqlite"
+        path.parent.mkdir()
+        _point_at(monkeypatch, path)
+        yield _history(path)
+
+
+def test_the_history_fixture_gives_the_zone_back(tmp_path: Path) -> None:
+    """The zone the history fixture pins does not outlast it: a later test in
+    the same process reads its own local time. The fixture itself is run and
+    torn down here, as pytest does it: its teardown, then its monkeypatch's."""
+    try:
+        with pytest.MonkeyPatch.context() as zone:
+            zone.setenv("TZ", "Asia/Kolkata")
+            time.tzset()
+            with pytest.MonkeyPatch.context() as patch:
+                made = inspect.unwrap(history)(tmp_path, patch)
+                if inspect.isgenerator(made):
+                    next(made)
+                assert time.timezone == 0, time.tzname
+                if inspect.isgenerator(made):
+                    assert next(made, None) is None
+            assert time.timezone == -19800, time.tzname
+    finally:
+        time.tzset()
 
 
 def _point_at(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
