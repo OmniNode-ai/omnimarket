@@ -51,6 +51,7 @@ from omnimarket.handlers.routing.byok_provider_backends import (
 )
 from omnimarket.inference.local_byok_credential_adapter import (
     LocalByokCredentialStore,
+    resolve_local_byok_credential_models,
     resolve_local_byok_credential_plan,
     resolve_local_byok_credential_ref,
 )
@@ -713,31 +714,32 @@ def add_key(
         raise ModelKeyRefusedError("a model is named twice. Nothing was stored.")
     plan = resolve_local_byok_credential_plan(provider)
     # OMN-21263: a generic endpoint's key is checked and stored with its URL.
-    with endpoints.registering_endpoint(provider, url, ModelKeyRefusedError):
-        for extra in models[1:]:
-            check_chosen_model(provider, plan, key, extra, echo)
-        store_key(
-            f"llm.{provider}.api_key",
-            key,
-            force=True,
-            model_option=models[0] if models else None,
-            ask_model=ask_model,
-            echo=echo,
-        )
-    handler = model_handler()
-    if len(models) > 1:
-        try:
-            listed = handler.handle(
-                ModelModelSetupRequest(
-                    operation="add_models",
-                    provider=provider,
-                    models=tuple(models[1:]),
-                )
+    with model_membership_lock():
+        with endpoints.registering_endpoint(provider, url, ModelKeyRefusedError):
+            for extra in models[1:]:
+                check_chosen_model(provider, plan, key, extra, echo)
+            store_key(
+                f"llm.{provider}.api_key",
+                key,
+                force=True,
+                model_option=models[0] if models else None,
+                ask_model=ask_model,
+                echo=echo,
             )
-        except ModelSetupRefusedError as refusal:
-            raise ModelKeyRefusedError(f"{refusal}. Nothing was changed.") from None
-        label = MODEL_LABELS[provider]
-        echo(f"Your {label} models, first tried first: {', '.join(listed.models)}")
+        handler = model_handler()
+        if len(models) > 1:
+            try:
+                listed = handler.handle(
+                    ModelModelSetupRequest(
+                        operation="add_models",
+                        provider=provider,
+                        models=tuple(models[1:]),
+                    )
+                )
+            except ModelSetupRefusedError as refusal:
+                raise ModelKeyRefusedError(f"{refusal}. Nothing was changed.") from None
+            label = MODEL_LABELS[provider]
+            echo(f"Your {label} models, first tried first: {', '.join(listed.models)}")
     (result,) = handler.handle(
         ModelModelSetupRequest(operation="test", provider=provider)
     ).tests
@@ -778,7 +780,20 @@ def refuse_last_usable(provider: str) -> None:
     )
 
 
-def remove_key(provider: str, echo: Echo = _quiet, *, allow_last: bool = False) -> None:
+@contextmanager
+def model_membership_lock() -> Iterator[None]:
+    """Serialize CLI model list edits with conditional last-model removal."""
+    with _removal_lock(LocalByokCredentialStore().db_path):
+        yield
+
+
+def remove_key(
+    provider: str,
+    echo: Echo = _quiet,
+    *,
+    allow_last: bool = False,
+    expected_models: tuple[str, ...] = (),
+) -> None:
     """Delete ``provider``'s stored key, unless it is the last usable model.
 
     Keys only; a Local Model is removed in the terminal, and the guard excludes it.
@@ -793,6 +808,12 @@ def remove_key(provider: str, echo: Echo = _quiet, *, allow_last: bool = False) 
     if not handler.is_set_up(provider):
         raise ModelKeyRefusedError(f"no {MODEL_LABELS[provider]} key is stored.")
     with _removal_lock(LocalByokCredentialStore().db_path):
+        if expected_models and set(
+            resolve_local_byok_credential_models(provider)
+        ) != set(expected_models):
+            raise ModelKeyRefusedError(
+                "The saved models changed. Reopen the provider and try again."
+            )
         if not allow_last:
             refuse_last_usable(provider)
         _delete_key(f"llm.{provider}.api_key", echo)
@@ -815,6 +836,7 @@ __all__ = [
     "list_providers",
     "model_chosen_by",
     "model_handler",
+    "model_membership_lock",
     "refuse_last_usable",
     "remove_key",
     "resolve_model",

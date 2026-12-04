@@ -130,9 +130,15 @@ async def test_add_more_models_later():
             ("models", "add-model", "openrouter", "--model", _NEW),
             ("models", "remove", "openrouter", "--model", _FIRST),
         ]
-        assert any(
-            _NEW in c and "--model" in c and c[0] == "delegate" for c in backend.calls
-        )
+        # Model-specific tests now record the verified receipt for reopening.
+        assert (
+            "models",
+            "test",
+            "openrouter",
+            "--model",
+            _NEW,
+            "--json",
+        ) in backend.calls
 
 
 async def test_untick_last_ready_asks():

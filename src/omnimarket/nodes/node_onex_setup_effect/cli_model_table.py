@@ -9,6 +9,7 @@ screens pass entries and read selections; none of them formats a model row.
 
 from __future__ import annotations
 
+import re
 import textwrap
 from collections.abc import Collection, Mapping, Sequence
 from decimal import Decimal
@@ -108,6 +109,10 @@ def context_words(tokens: int | None) -> str:
         number = f"{whole}" if rest == 0 else f"{tokens / 1_000_000:.1f}"
         return number + words.context_million
     return f"{round(tokens / 1000)}{words.context_thousand}"
+
+
+def picker_context(tokens: int | None) -> str:
+    return context_words(tokens).replace(".0M", "M")
 
 
 def price_in_words(entry: ModelCatalogEntry, *, output: bool = False) -> str:
@@ -417,7 +422,7 @@ class ModelTable(Widget):
         Binding("space", "tick", "Tick", show=False),
         Binding("i", "details", "Details", show=False),
         Binding("f", "filter", "Filter", show=False),
-        Binding("s", "sort", "Sort", show=False),
+        Binding("s", "sort", tui_design().words["picker_sort"], show=False),
         Binding("slash", "search", "Search", show=False),
     ]
 
@@ -915,6 +920,13 @@ class ModelTable(Widget):
             self.post_message(self.Chosen(entry))
 
 
+class _PickerSearch(Input):
+    def check_consume_key(self, key: str, character: str | None) -> bool:
+        if key == "question_mark":
+            return False
+        return super().check_consume_key(key, character)
+
+
 class _PickerRows(_Rows):
     """Type from a model row and skip the two group labels with the arrows."""
 
@@ -994,7 +1006,7 @@ class ProviderModelTable(ModelTable, inherit_bindings=False):
     def compose(self) -> ComposeResult:
         words = tui_design().words
         with Container(id="picker-tools"):
-            yield Input(
+            yield _PickerSearch(
                 placeholder=words["picker_search"],
                 id="mt-search",
                 select_on_focus=False,
@@ -1117,7 +1129,7 @@ class ProviderModelTable(ModelTable, inherit_bindings=False):
                 style="" if selected else _colour("foreground"),
                 overflow="fold",
             ),
-            "context": context_words(entry.context_tokens).replace(".0M", "M"),
+            "context": picker_context(entry.context_tokens),
             "capabilities": Text(", ".join(caps), overflow="fold"),
             "status": Text(
                 status,
@@ -1210,12 +1222,22 @@ class ProviderModelTable(ModelTable, inherit_bindings=False):
 
 
 def _picker_status(entry: ModelCatalogEntry) -> str:
+    reason = (entry.status_reason or "").casefold()
+    if entry.status == "failed" and (
+        re.search(r"\b401\b|\bunauthorized\b|\binvalid_api_key\b", reason)
+        or ("key" in reason and ("refus" in reason or "invalid" in reason))
+    ):
+        return tui_design().words["picker_status_refused"]
     state = "untested" if entry.status == "listed" else entry.status
     return tui_design().words["picker_status_" + state]
 
 
 def _detail_rows(
-    entry: ModelCatalogEntry, provider_label: str, *, page: bool = False
+    entry: ModelCatalogEntry,
+    provider_label: str,
+    *,
+    page: bool = False,
+    picker: bool = False,
 ) -> list[tuple[str, str]]:
     """Each row's name and words come from tui_design.yaml (model_table.details)."""
     source = entry.sources
@@ -1237,16 +1259,17 @@ def _detail_rows(
             return sourced(text, "price")
         return sourced(text, field)
 
+    context = picker_context if picker else context_text
     rows = [
         (say["provider"], provider_label),
         *([(say["server"], entry.server_url)] if entry.server_url else []),
         (say["model"], entry.model_id),
         (say["name"], sourced(entry.display_name, "name")),
         (say["runs"], _table().deployment[entry.deployment].text),
-        (say["context"], sourced(context_text(entry.context_tokens), "context")),
+        (say["context"], sourced(context(entry.context_tokens), "context")),
         (
             say["max_output"],
-            sourced(context_text(entry.max_output_tokens), "max_output"),
+            sourced(context(entry.max_output_tokens), "max_output"),
         ),
         (say["input"], token_price(entry.input_usd_per_million, "input")),
         (say["output"], token_price(entry.output_usd_per_million, "output")),
@@ -1289,10 +1312,18 @@ class ModelDetailsScreen(ModalScreen[None]):
     ModelDetailsScreen { align: center middle; }
     #md { width: 80; height: auto; max-height: 90%; border: round $accent; padding: 1 2; background: $panel; }
     #md Horizontal { height: auto; }
+    #md .mdv { width: 1fr; height: auto; }
     #md .mdk { width: 14; color: $text-muted; }
     ModelDetailsScreen.-page #md-title { margin-bottom: 1; }
     """
-    BINDINGS = [Binding("escape,i,q", "close", tui_design().words["button_close"])]
+    BINDINGS = [
+        Binding("escape,i,q", "close", tui_design().words["button_close"]),
+        Binding("question_mark", "keys", show=False),
+    ]
+
+    def action_keys(self) -> None:
+        if self._picker:
+            self.app.push_screen("picker_keys")
 
     def __init__(
         self,
@@ -1315,7 +1346,9 @@ class ModelDetailsScreen(ModalScreen[None]):
                 Text(_table().details["title"], style=f"bold {_colour('primary')}"),
                 id="md-title",
             )
-            details = _detail_rows(self._entry, self._label, page=self._page)
+            details = _detail_rows(
+                self._entry, self._label, page=self._page, picker=self._picker
+            )
             if self._picker:
                 words = tui_design().words
                 details = [
@@ -1332,7 +1365,7 @@ class ModelDetailsScreen(ModalScreen[None]):
             for key, value in details:
                 with Horizontal():
                     yield Static(key, classes="mdk")
-                    yield Static(value)
+                    yield Static(value, classes="mdv", markup=False)
 
     def on_mount(self) -> None:
         self.query_one("#md", VerticalScroll).focus()

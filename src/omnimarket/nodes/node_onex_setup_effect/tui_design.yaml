@@ -877,6 +877,8 @@ words:
   # AC70 and AC71 — provider add window
   add_rail: "1 Key  ›  2 Test  ›  3 Models"
   add_rail_done: "1 Key ✓  ›  2 Test ✓  ›  3 Models"
+  add_address_rail: "1 Address  ›  2 Test  ›  3 Models"
+  add_address_rail_done: "1 Address ✓  ›  2 Test ✓  ›  3 Models"
   add_address: "Address"
   add_test_button: "Test"
   add_choose_models: "Choose models"
@@ -898,6 +900,8 @@ words:
   add_save_retry: "Could not save these changes. Reopen the provider and try again."
   add_failed_test: "Not working: {model}. Open Providers and test again."
   # Amendment 17 — the provider model picker
+  picker_keys_foot: "esc back · ? keys"
+  picker_status_refused: "● Key refused"
   picker_hint: "type to search · space tick · enter details · ctrl+s save · esc back · ? keys"
   picker_search: "/  Search"
   picker_sort: "Sort"
@@ -1277,6 +1281,18 @@ footer:
       drop_order: ["↑↓", enter]
 
 # What ? lists (AC29): every key that works, by the place it works in.
+# AC63 — help inside the provider model picker
+picker_keys:
+  title: Model picker
+  rows:
+    - ["type or /", "Search models"]
+    - ["↑↓", "Move between models"]
+    - ["space", "Tick models or untick them"]
+    - ["enter", "Open model details"]
+    - ["tab", "Move between controls"]
+    - ["k", "Change the key on the saved key line"]
+    - ["ctrl+s", "Save ticked choices"]
+    - ["esc", "Clear search or go back"]
 keys:
   - title: Everywhere
     rows:

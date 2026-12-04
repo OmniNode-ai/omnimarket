@@ -33,7 +33,8 @@ def edit_model_list(
 ) -> None:
     """Run one list edit and say the resulting order, or the refusal."""
     try:
-        result = handler.handle(request)
+        with model_keys.model_membership_lock():
+            result = handler.handle(request)
     except ModelSetupRefusedError as refusal:
         raise click.ClickException(f"{refusal}. Nothing was changed.") from None
     label = MODEL_LABELS[cast(str, request.provider)]

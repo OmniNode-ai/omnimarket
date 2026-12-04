@@ -294,7 +294,8 @@ async def test_picker_removal_of_the_last_usable_turns_delegation_off(status):
         await pilot.click("#rm-yes")
         await settle(pilot, 15)
         assert store.writes() == [("models", "remove"), ("delegation", "off")]
-        assert ("models", "remove", "openrouter", "--allow-last") in store.calls
+        removal = ("models", "remove", "openrouter", "--expect-model", _PICKED)
+        assert (*removal, "--allow-last") in store.calls
         assert not store.enabled
 
 

@@ -964,15 +964,22 @@ def add_model(
 @click.option(
     "--each-model", is_flag=True, hidden=True, help="Test every model, one each."
 )
+@click.option("--model", default=None, help="Test this saved hosted model.")
 @model_json
-def test_models(provider: str | None, each_model: bool, as_json: bool) -> None:
+def test_models(
+    provider: str | None, each_model: bool, as_json: bool, model: str | None
+) -> None:
     """Test PROVIDER, or every set-up provider, with one pinned delegation each."""
     request = ModelModelSetupRequest(
         operation="test",
         provider=provider.lower() if provider else None,
         each_model=each_model,
+        models=(model,) if model else (),
     )
-    tests = _model_handler().handle(request).tests
+    try:
+        tests = _model_handler().handle(request).tests
+    except ModelSetupRefusedError as refusal:
+        raise click.ClickException(str(refusal)) from None
     if not tests:
         raise click.ClickException(
             "no model is set up. Add one with: onex models add <provider>"
@@ -1088,11 +1095,13 @@ def _listed_default_model(provider: str) -> str:
     help="The terminal app's remove, after its own confirmation: skips the "
     "last-usable refusal (OMN-26620 amendment 15).",
 )
+@click.option("--expect-model", "expected_models", multiple=True, hidden=True)
 def remove_model(
     provider: str,
     model_options: tuple[str, ...],
     url: str | None,
     allow_last: bool,
+    expected_models: tuple[str, ...] = (),
 ) -> None:
     """Delete PROVIDER's stored key, or with --model just those models from its list."""
     name = provider.lower()
@@ -1123,7 +1132,12 @@ def remove_model(
     # OMN-20816: the shared remove, which refuses the last usable provider here
     # as it does on the local dashboard.
     try:
-        model_keys.remove_key(name, click.echo, allow_last=allow_last)
+        if expected_models:
+            model_keys.remove_key(
+                name, click.echo, allow_last=allow_last, expected_models=expected_models
+            )
+        else:
+            model_keys.remove_key(name, click.echo, allow_last=allow_last)
     except model_keys.ModelKeyRefusedError as refusal:
         raise _refused(refusal) from None
 
