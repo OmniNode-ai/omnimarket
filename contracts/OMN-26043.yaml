@@ -531,3 +531,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_delegation_check_probe.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26043-hop-fields-read-from-receipt-attempt
+  description: The clean-machine run read hands the hop clause the attempt's own backend_id and model_id, so a local-tier hop of a real receipt reads backend and model named and C13 and C14 stop failing receipt_hops_chain_order with missing fields at [0]; a hop with neither still reads red.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_c13_c14_customer_machine_collector.py -q --no-cov -n 0 -p no:randomly -k "three_agreeing or backend_id_and_model_id"
+    cwd: .

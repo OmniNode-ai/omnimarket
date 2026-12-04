@@ -167,8 +167,8 @@ def _write_run(root: Path, **over: Any) -> Path:
                 "attempts": [
                     {
                         "tier": "local",
-                        "backend_ref": "local-omnipc2-chat",
-                        "model_used": MODEL,
+                        "backend_id": "local-omnipc2-chat",
+                        "model_id": MODEL,
                         "acceptance_decision": "accept",
                     }
                 ],
@@ -664,3 +664,30 @@ def test_a_setting_with_no_model_is_a_collector_absent_and_launches_nothing(
         machine.run_fall_through("C13", RESPONDER)
     assert raised.value.name == "fall_through_model"
     assert runner.calls == []
+
+
+def test_a_receipt_attempt_named_by_backend_id_and_model_id_grades_the_hop_chain_green(
+    tmp_path: Path,
+) -> None:
+    """The dev receipt's attempt record carries backend_id and model_id; the run read must hand both to the hop clause."""
+    from omnimarket.nodes.node_delegation_check_probe_effect.handlers.grade_delegation_checks import (
+        grade_hop_chain_order,
+    )
+    from omnimarket.nodes.node_delegation_check_probe_effect.models.model_delegation_check_probe import (
+        ModelDelegateObservation,
+        ModelDelegationHop,
+    )
+
+    hops = driver.read_run(_write_run(tmp_path))["attempt_hops"]
+    obs = ModelDelegateObservation.model_construct(
+        attempt_hops=tuple(ModelDelegationHop(**h) for h in hops)
+    )
+    assert grade_hop_chain_order(obs).ok is True
+    blank = ModelDelegateObservation.model_construct(
+        attempt_hops=(
+            ModelDelegationHop(
+                tier="local", backend=None, model=None, outcome="accept"
+            ),
+        )
+    )
+    assert grade_hop_chain_order(blank).ok is False
