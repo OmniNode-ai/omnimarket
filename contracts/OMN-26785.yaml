@@ -4,7 +4,7 @@
 schema_version: "1.0.0"
 ticket_id: OMN-26785
 title: "Launchd registry units never sync a canonical clone's venv on a tick"
-summary: The silent-failure-alarm, rescue-patch-review and consumer-group-guard launchd units declare tick_no_sync, so their plists render uv run --no-sync like the other registry units. A test renders every launchd registry unit and requires --no-sync.
+summary: Dev already declares tick_no_sync on the silent-failure-alarm, rescue-patch-review and consumer-group-guard launchd units; this adds the test that renders every launchd registry unit and requires --no-sync.
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -13,10 +13,10 @@ requirements:
     statement: Every launchd registry unit that runs uv run against the registry clone renders --no-sync.
     acceptance:
       - id: AC3
-        statement: "AC3: every launchd registry unit renders uv run --no-sync, with a test that fails on the base for the three units that synced -- falsifier: uv run pytest on the new render test at the base exits 0, or at the fix head exits non-zero"
+        statement: "AC3: every launchd registry unit renders uv run --no-sync, with a regression test that fails when a unit's tick_no_sync is removed -- falsifier: uv run pytest on the new render test exits non-zero at the head, or exits 0 with a unit's tick_no_sync removed"
 evidence_requirements:
   - kind: tests
-    description: The render test, which fails on the base for consumer-group-guard, rescue-patch-review and silent-failure-alarm and passes at the fix.
+    description: The render test, which passes at the head and fails when a unit's tick_no_sync is removed.
     command: uv run pytest tests/nodes/node_host_installer_registry_units/test_launchd_units_never_sync_canonical_venv.py -q --no-cov
 emergency_bypass:
   enabled: false
@@ -24,7 +24,7 @@ emergency_bypass:
   follow_up_ticket_id: ""
 dod_evidence:
   - id: dod-omn26785-launchd-no-sync-render
-    description: "Each launchd registry unit's rendered plist carries --no-sync before --project; the three units that synced fail on the base and pass at the fix."
+    description: "Each launchd registry unit's rendered plist carries --no-sync before --project; dev already declares tick_no_sync on the three units, and the test holds it."
     source: manual
     binds_ac: [AC3]
     checks:
