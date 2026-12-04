@@ -170,3 +170,13 @@ def test_a_failure_with_no_server_does_not_follow_the_model(
     _edit(state, lambda record: record.pop("endpoint"))
     assert _routed() == [_A, _B]
     assert _page_failed() == set()
+
+
+def test_a_failed_test_keeps_its_exact_time(
+    server: str, pinned: Any, state: Path
+) -> None:
+    """Point 7 review, finding 5: the first failure is not rounded down."""
+    _two_models(server)
+    _test_local(pinned, "local-url")
+    record = json.loads((state / "model_tests.json").read_text("utf-8"))
+    assert "." in record["local:local-url"]["tested_at"]

@@ -1444,6 +1444,8 @@ class HandlerModelSetup:
         if provider == LOCAL_URL_PROVIDER and result.status == "failed":
             result = result.model_copy(
                 update={
+                    # Not rounded down: the re-check counts five minutes from it.
+                    "tested_at": datetime.now(UTC).isoformat(),
                     "endpoint": next(
                         (
                             str(e.get("endpoint_url"))
@@ -1451,7 +1453,7 @@ class HandlerModelSetup:
                             if e.get("backend_id") == backend_id
                         ),
                         None,
-                    )
+                    ),
                 }
             )
         is_first_local = provider == LOCAL_URL_PROVIDER and (

@@ -3607,6 +3607,19 @@ class ModelTuiSelection(BaseModel):
     complete: bool = True
 
 
+def _failed_its_test(item: Mapping[str, object]) -> bool:
+    """Routing's own reading of a local model's last test, asked only of a
+    failed one: the check needs the inference stack."""
+    last = item.get("last_test")
+    if not isinstance(last, Mapping) or last.get("status") != "failed":
+        return False
+    from omnimarket.handlers.routing.local_byok_route import local_model_test_failed
+
+    return local_model_test_failed(
+        str(item["base_url"]), str(item["model"]), last_test=last
+    )
+
+
 def server_models(rows: list[dict[str, object]]) -> dict[str, list[tuple[str, str]]]:
     """Base URL -> (provider, model) for every stored model run on a server by URL."""
     found: dict[str, list[tuple[str, str]]] = {}
@@ -3615,7 +3628,14 @@ def server_models(rows: list[dict[str, object]]) -> dict[str, list[tuple[str, st
         if not row.get("set_up") or not isinstance(on_servers, list):
             continue
         for item in on_servers:
-            if isinstance(item, dict) and item.get("model") and item.get("base_url"):
+            if (
+                isinstance(item, dict)
+                and item.get("model")
+                and item.get("base_url")
+                # A failed model's server is left to the re-check, which keeps
+                # to its five minutes (AC97 point 7).
+                and not _failed_its_test(item)
+            ):
                 found.setdefault(str(item["base_url"]), []).append(
                     (str(row["provider"]), str(item["model"]))
                 )

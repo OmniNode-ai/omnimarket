@@ -48,10 +48,14 @@ Related:
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import logging
+import os
 import re
-from collections.abc import Callable, Mapping
+import threading
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
@@ -580,18 +584,84 @@ def _due(record: Mapping[str, object], now: datetime) -> bool:
         return True
 
 
-def _lists(base: str, model_id: str) -> bool:
-    """Whether the server at ``base`` names ``model_id`` in its model list."""
-    try:
-        listed = get_models_json(
-            url=f"{base}/v1/models", timeout_seconds=_RECHECK_TIMEOUT_S
-        )
-    except Exception:  # any failure is the answer: it is not answering
-        return False
+def _listed_models(base: str) -> frozenset[str]:
+    """The models the server at ``base`` lists; none when it does not answer.
+
+    The limit is for the whole answer. The transport's own timeout starts again
+    at every read, so the question is asked on a thread left behind when late.
+    """
+    answers: list[object] = []
+
+    def ask() -> None:
+        # Any failure is the answer: it is not answering.
+        with contextlib.suppress(Exception):
+            answers.append(
+                get_models_json(
+                    url=f"{base}/v1/models", timeout_seconds=_RECHECK_TIMEOUT_S
+                )
+            )
+
+    asking = threading.Thread(target=ask, name="local-model-recheck", daemon=True)
+    asking.start()
+    asking.join(_RECHECK_TIMEOUT_S)
+    listed = answers[0] if answers and not asking.is_alive() else None
     data = listed.get("data") if isinstance(listed, dict) else None
-    return isinstance(data, list) and any(
-        isinstance(item, dict) and item.get("id") == model_id for item in data
+    if not isinstance(data, list):
+        return frozenset()
+    return frozenset(
+        str(item["id"]) for item in data if isinstance(item, dict) and item.get("id")
     )
+
+
+@contextlib.contextmanager
+def _records_locked(path: Path) -> Iterator[None]:
+    """One caller at a time reads and rewrites the records, across processes."""
+    descriptor = os.open(path.with_suffix(".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(descriptor)
+
+
+#: A failed record claimed for one re-check: its key, model and claimed record.
+type _Claim = tuple[str, str, dict[str, object]]
+
+
+def _claim_due(
+    path: Path, backends: Sequence[Mapping[str, object]], asked_at: datetime
+) -> dict[str, list[_Claim]]:
+    """The failed models of each server with one due, claimed by this caller.
+
+    Their time is moved to now before anyone is asked, so another caller finds
+    nothing due. One answer settles every failed model on a server, so they are
+    claimed together.
+    """
+    records = _test_records(path)
+    failed: dict[str, list[tuple[str, str, dict[str, object]]]] = {}
+    for backend in backends:
+        backend_id = backend.get("backend_id")
+        endpoint = str(backend.get("endpoint_url") or "")
+        model_id = str(backend.get("model_name") or "")
+        if not is_local_url_backend(backend_id) or not endpoint:
+            continue
+        key = f"local:{backend_id}"
+        record = records.get(key)
+        if isinstance(record, dict) and local_model_test_failed(
+            endpoint, model_id, last_test=record
+        ):
+            failed.setdefault(_server_base(endpoint), []).append(
+                (key, model_id, record)
+            )
+    claimed: dict[str, list[_Claim]] = {}
+    for base, models in failed.items():
+        if not any(_due(record, asked_at) for _, _, record in models):
+            continue
+        for key, model_id, record in models:
+            claim = {**record, "tested_at": asked_at.isoformat()}
+            _write_record(path, key, claim)
+            claimed.setdefault(base, []).append((key, model_id, claim))
+    return claimed
 
 
 def recheck_failed_local_models(
@@ -600,49 +670,36 @@ def recheck_failed_local_models(
     """Ask again about each local model that failed over five minutes ago
     (OMN-26620 AC97 point 7), so a server that came back is used by itself.
 
-    A listed model is recorded as passed; otherwise the new failure time is
-    recorded, so a dead server is asked at most once every five minutes. The
-    time is written before the question, so a run starting meanwhile does not
-    ask too, and a test recorded meanwhile is never overwritten.
+    Each server is asked once, with one limit for its whole answer. A listed
+    model is recorded as passed; otherwise the new failure time stands, so a
+    dead server is asked at most once every five minutes. A test recorded while
+    the server was being asked is never overwritten.
     """
-    clock = now or _utc_now
     path = local_model_tests_path(db_path)
+    if not path.is_file():
+        return ()
     try:
         backends = load_bifrost_backends()
+        with _records_locked(path):
+            claimed = _claim_due(path, backends, (now or _utc_now)())
     except (OSError, ValueError, ProtocolConfigurationError):
-        return ()
+        return ()  # an unreadable or unwritable record leaves the models as they were
     checked: list[LocalModelRecheck] = []
-    for backend in backends:
-        backend_id = backend.get("backend_id")
-        endpoint = str(backend.get("endpoint_url") or "")
-        model_id = str(backend.get("model_name") or "")
-        if not is_local_url_backend(backend_id) or not endpoint:
-            continue
-        key = f"local:{backend_id}"
-        record = _test_records(path).get(key)
-        if not isinstance(record, dict) or not local_model_test_failed(
-            endpoint, model_id, last_test=record
-        ):
-            continue
-        asked_at = clock()
-        if not _due(record, asked_at):
-            continue
-        claim = {**record, "tested_at": asked_at.isoformat(timespec="seconds")}
-        base = _server_base(endpoint)
-        try:
-            _write_record(path, key, claim)
-            back = _lists(base, model_id)
-            if back and _test_records(path).get(key) == claim:
+    for base, claims in claimed.items():
+        listed = _listed_models(base)
+        for key, model_id, claim in claims:
+            back = model_id in listed
+            if back:
                 passed = {
                     **claim,
                     "status": "passed",
                     "reason": None,
                     "duration_ms": None,
                 }
-                _write_record(path, key, passed)
-        except OSError:  # an unwritable record leaves the model as it was
-            continue
-        checked.append(LocalModelRecheck(model_id, base, back))
+                with contextlib.suppress(OSError), _records_locked(path):
+                    if _test_records(path).get(key) == claim:
+                        _write_record(path, key, passed)
+            checked.append(LocalModelRecheck(model_id, base, back))
     return tuple(checked)
 
 
