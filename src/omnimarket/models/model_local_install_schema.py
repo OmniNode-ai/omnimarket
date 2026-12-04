@@ -317,6 +317,9 @@ def recompute_run_savings(conn: sqlite3.Connection) -> None:
         RUN_SAVINGS_INPUT_COLUMNS,
         modelled_run_savings_columns,
     )
+    from omnimarket.nodes.node_projection_metering_summary.baseline import (
+        pinned_baselines,
+    )
 
     have = {
         str(info[1]) for info in conn.execute("PRAGMA table_info(delegation_events)")
@@ -328,12 +331,15 @@ def recompute_run_savings(conn: sqlite3.Connection) -> None:
     rows = conn.execute(
         f"SELECT rowid, {', '.join(read)} FROM delegation_events"
     ).fetchall()
-    for rowid, *values in rows:
-        derived = modelled_run_savings_columns(dict(zip(read, values, strict=True)))
-        conn.execute(
-            f"UPDATE delegation_events SET {assignments} WHERE rowid = ?",
-            (*(derived[column] for column in RUN_SAVINGS_DERIVED_COLUMNS), rowid),
-        )
+    # OMN-26620 AC35: one price for the whole recompute. Reading it opens the
+    # manifest, which per stored run took minutes on a real store.
+    with pinned_baselines():
+        for rowid, *values in rows:
+            derived = modelled_run_savings_columns(dict(zip(read, values, strict=True)))
+            conn.execute(
+                f"UPDATE delegation_events SET {assignments} WHERE rowid = ?",
+                (*(derived[column] for column in RUN_SAVINGS_DERIVED_COLUMNS), rowid),
+            )
 
 
 def refresh_local_priced_models(conn: sqlite3.Connection, db_path: object) -> None:
@@ -492,7 +498,7 @@ def _warn_manifest_unloaded() -> None:
 
 def _manifest_on_disk_matches(prices: list[str]) -> bool:
     """Whether the manifest on disk loads now and prices exactly what the digest was taken from. The recompute prices
-    each run from the file (resolve_baseline reads it uncached), so a file that went, was torn or was cut short, or
+    its runs from the file (resolve_baseline reads it uncached), so a file that went, was torn or was cut short, or
     that changed under this process, would otherwise fail the open, or price every run from other prices than the
     digest it records -- a record no later open would correct."""
     from omnibase_infra.models.pricing.model_pricing_table import ModelPricingTable
