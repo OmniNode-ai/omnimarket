@@ -558,6 +558,73 @@ def test_a_run_id_that_is_not_a_string_is_not_recorded(routing_store: Path) -> N
             state=EnumDelegateCliState.EXITED, exit_code=1, stdout=json.dumps(bad)
         )
     )
-    _result(cli, "Explain how a mutex differs from a semaphore")
+    _result(
+        cli,
+        "Explain this text: a mutex has a single owner, while a semaphore only counts available permits.",
+    )
     (row,) = _rows(routing_store)
     assert (row["model"], row["run_id"]) == ("Qwen3.8-27B", None)
+
+
+# R3-I1: read_decline and read_answer read the receipt the way read_run does.
+# A JSON progress line after the receipt is not the receipt, and a run_id that
+# is not a string is dropped, never stringified.
+_DONE = json.dumps({"event": "done"})
+_ANSWERED_DOC = {
+    "run_id": "run-r3-i1",
+    "result": {"response": "A mutex has one owner.", "model_name": "Qwen3.8-27B"},
+}
+_DECLINED_DOC = {
+    "run_id": "run-r3-i1",
+    "result": {"response": f"{DECLINE_TOKEN}: unsure", "model_name": "Qwen3.8-27B"},
+}
+_PROMPT_R3_I1 = "Explain this text: a mutex has a single owner, while a semaphore only counts available permits."
+
+
+def _exited(stdout: str) -> _Ran:
+    return _Ran(
+        ModelDelegateCliRun(
+            state=EnumDelegateCliState.EXITED, exit_code=0, stdout=stdout
+        )
+    )
+
+
+def test_an_answer_before_a_progress_line_is_still_the_answer(
+    routing_store: Path,
+) -> None:
+    """R3-I1: read_answer skips a trailing JSON line that is not the receipt."""
+    result = _result(_exited(json.dumps(_ANSWERED_DOC) + "\n" + _DONE), _PROMPT_R3_I1)
+    assert result.outcome is EnumPromptDelegateOutcome.ANSWERED
+    (row,) = _rows(routing_store)
+    assert (row["outcome"], row["model"], row["run_id"]) == (
+        "answered",
+        "Qwen3.8-27B",
+        "run-r3-i1",
+    )
+
+
+def test_a_decline_before_a_progress_line_is_still_a_decline(
+    routing_store: Path,
+) -> None:
+    """R3-I1: read_decline skips a trailing JSON line that is not the receipt."""
+    _result(_exited(json.dumps(_DECLINED_DOC) + "\n" + _DONE), _PROMPT_R3_I1)
+    (row,) = _rows(routing_store)
+    assert (row["outcome"], row["model"], row["run_id"]) == (
+        "declined",
+        "Qwen3.8-27B",
+        "run-r3-i1",
+    )
+
+
+def test_a_declined_run_id_that_is_not_a_string_is_not_recorded(
+    routing_store: Path,
+) -> None:
+    """R3-I1: read_decline uses _run_id_of, so {"nested": 1} is dropped."""
+    bad = {**_DECLINED_DOC, "run_id": {"nested": 1}}
+    _result(_exited(json.dumps(bad)), _PROMPT_R3_I1)
+    (row,) = _rows(routing_store)
+    assert (row["outcome"], row["model"], row["run_id"]) == (
+        "declined",
+        "Qwen3.8-27B",
+        None,
+    )
