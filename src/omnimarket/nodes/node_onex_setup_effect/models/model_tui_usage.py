@@ -1,0 +1,63 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""What the onex TUI pages show as measured numbers (OMN-26620 AC26).
+
+``None``, or an empty tuple, means not measured.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from decimal import Decimal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class ModelTuiModelUse(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    model: str
+    tasks: int
+    tokens: int | None = None
+    spent_usd: Decimal | None = None
+    saved_usd: Decimal | None = None
+
+
+class ModelTuiDay(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    day: date
+    tasks: int
+    tokens: int | None = None
+    spent_usd: Decimal | None = None
+    saved_usd: Decimal | None = None
+    by_model: tuple[ModelTuiModelUse, ...] = ()
+
+
+class ModelTuiTask(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    at: datetime | None
+    title: str
+    model: str
+    ok: bool
+    saved_usd: Decimal | None = None
+
+
+class ModelTuiModelTest(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    tested_at: datetime | None = None
+    duration_ms: int | None = None
+
+
+class ModelTuiUsage(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    days: tuple[ModelTuiDay, ...] = ()
+    recent: tuple[ModelTuiTask, ...] = ()
+    handled_today: int | None = None
+    kept_today: int | None = None
+    dashboard_since: datetime | None = None
+    tested_at: dict[str, datetime] = Field(default_factory=dict)
+    tests: dict[str, ModelTuiModelTest] = Field(default_factory=dict)

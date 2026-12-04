@@ -114,16 +114,13 @@ async def test_a_stopped_dashboard_has_no_empty_address_row() -> None:
 
 
 async def test_an_80_column_model_tab_still_shows_each_status() -> None:
-    """E4."""
+    """E4. Review R6: a dot and the price, both in full, on every row."""
     rows = await _tab_rows("/model", (80, 24), long=True)
-    header = [r for r in rows if "Model" in r and "Context" in r]
-    assert len(header) == 1, "\n".join(rows)
-    assert "Status" in header[0], header[0]
-    # every status in full: "not tested y" is not one
-    untested = [r for r in rows if "not tested" in r]
-    assert untested, "\n".join(rows)
-    for row in untested:
-        assert "not tested yet" in row, row
+    listed = [r for r in rows if "OpenRouter" in r]
+    assert listed, "\n".join(rows)
+    for row in listed:
+        assert any(dot in row for dot in "●○"), row
+        assert "$" in row or row.rstrip(" │").endswith("-"), row
 
 
 async def test_an_80_column_model_tab_has_no_stray_scrollbar_glyph() -> None:
@@ -179,6 +176,7 @@ async def test_an_80_column_model_tab_keeps_two_servers_apart() -> None:
         ]
     assert len(names) == 2, names
     assert names[0] != names[1], names
+    # Review R6: the status is a dot in the list, in words in Details.
     for row in shown:
-        if "Qwen" in row:
-            assert "not tested yet" in row or "ready" in row, row
+        if "Qwen" in row and "Local Model" in row:
+            assert any(dot in row for dot in "●○"), row

@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""AC20 and AC21 (OMN-26620): one selection style in every list, a quieter Config tab.
+"""AC20 (OMN-26620): one selection style in every list.
 
 Operator 2026-12-04, on a screenshot of the Config tab: "too bad".
 
@@ -8,8 +8,13 @@ Failure modes:
   SS1  a list fills its selected row, or leaves it without the marker or accent.
   SS2  the selected row repaints a status in the selection's colour.
   SS3  the style is written out per list instead of once.
-  CT1  the line under Configured/Available is a thick bar.
-  CT2  the provider table sits in a box, or its titles are not muted.
+
+AC21's two Config tests (the thin tab rule, no box round the table) were
+removed: review R7 replaced the tabs and the table with the Providers panel,
+which test_dplus_review_pages_omn26620.py covers.
+
+The Delegation agent row is gone too (review R8: no tint behind the switch);
+that page's list, its recent tasks, is in test_dplus_selection_omn26620.py.
 """
 
 from __future__ import annotations
@@ -23,7 +28,6 @@ from textual.widgets import DataTable, OptionList
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
-    DelegationScreen,
     ModelPickScreen,
     OnexTui,
     ProvidersScreen,
@@ -34,13 +38,11 @@ from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
 )
 from tests.unit.nodes.node_onex_setup_effect.selection_screen_support import (
     MARKER,
-    SIZES,
     THEMES,
     Cell,
     all_in,
     lines_of,
     same_colour,
-    screen_cells,
     settle,
     span_of,
     text_of,
@@ -58,8 +60,6 @@ from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import (
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(90)]
-
-_CONFIG_CASES = [(size, theme) for size in SIZES for theme in THEMES]
 
 
 @pytest.fixture(autouse=True)
@@ -133,8 +133,11 @@ def _table_row(app: OnexTui, selector: str, name: str) -> _Selected:
     table = app.screen.query_one(selector, DataTable)
     rows = lines_of(app, table)
     line = next(row for row in rows if name in text_of(row))
-    # A blank line of the table, under its last row.
-    blank = next(row for row in reversed(rows) if not text_of(row[:-2]).strip())
+    # A blank line of the table, under its last row; a table no taller than its
+    # rows (the Model page) takes a row that is not selected.
+    blank = next(
+        (row for row in reversed(rows) if not text_of(row[:-2]).strip()), rows[-1]
+    )
     return _Selected(line[:-1], name, blank[2].bg)
 
 
@@ -169,16 +172,6 @@ async def _pick(pilot, app) -> _Selected:
     return _table_row(app, "#mt-rows", "qwen/qwen3.8-27b")
 
 
-async def _agents(pilot, app) -> _Selected:
-    await _tab(pilot, app, "/delegation", DelegationScreen)
-    row = app.screen.query_one(".agent-row.-current")
-    label = row.query_one(".agent-name")
-    cells = lines_of(app, row)[label.region.y - row.region.y]
-    name = text_of(cells[: label.region.width]).strip().lstrip(f"{MARKER} ")
-    blank = screen_cells(app)[0][0].bg
-    return _Selected(cells[: label.region.width], name.split("  ")[0], blank)
-
-
 async def _theme_picker(pilot, app) -> _Selected:
     app.action_change_theme()
     await settle(pilot)
@@ -209,7 +202,6 @@ _LISTS: dict[str, Callable[..., Awaitable[_Selected]]] = {
     "providers": _providers,
     "config-models": _found,
     "model-models": _pick,
-    "delegation-agents": _agents,
     "theme-picker": _theme_picker,
     "theme-tab": _theme_tab,
     "signed-in": _signed_in_box,
@@ -257,7 +249,8 @@ def test_the_selection_style_is_declared_once() -> None:
 @pytest.mark.parametrize("theme", THEMES)
 @pytest.mark.parametrize(
     ("which", "status"),
-    [("providers", "last test failed"), ("model-models", "not working")],
+    # Review R6: on the Model page the status is the row's dot.
+    [("providers", "not working"), ("model-models", "●")],
 )
 async def test_selected_row_keeps_status_colour(
     which: str, status: str, theme: str
@@ -291,51 +284,3 @@ async def test_the_marker_moves_with_the_selection(theme: str) -> None:
             assert expected.lower() in marked[0].lower(), marked
             await pilot.press("down")
             await settle(pilot)
-
-
-async def _config_screen(pilot, app, theme: str) -> ProvidersScreen:
-    await settle(pilot)
-    await apply_theme(app, theme)
-    await settle(pilot)
-    await _tab(pilot, app, "/config", ProvidersScreen)
-    return app.screen
-
-
-@pytest.mark.parametrize(("size", "theme"), _CONFIG_CASES)
-async def test_config_tab_rule_is_thin(size: tuple[int, int], theme: str) -> None:
-    """CT1: one thin line in the theme's border colour."""
-    app = _app()
-    async with app.run_test(size=size) as pilot:
-        screen = await _config_screen(pilot, app, theme)
-        views = screen.query_one("#views")
-        rows = lines_of(app, views)
-        labels = next(i for i, r in enumerate(rows) if "Configured" in text_of(r))
-        rule = rows[labels + 1]
-        assert set(text_of(rule)) == {"─"}, text_of(rule)
-        assert all_in(rule, token(theme, "border")), {c.fg for c in rule}
-        assert len(rows) == labels + 2, [text_of(r) for r in rows]
-
-
-@pytest.mark.parametrize(("size", "theme"), _CONFIG_CASES)
-async def test_provider_table_has_no_box(size: tuple[int, int], theme: str) -> None:
-    """CT2: nothing frames the table, and its titles are muted."""
-    app = _app()
-    async with app.run_test(size=size) as pilot:
-        screen = await _config_screen(pilot, app, theme)
-        for selector in ("#providers-box", "#providers"):
-            styles = screen.query_one(selector).styles
-            edges = (
-                styles.border_top[0],
-                styles.border_bottom[0],
-                styles.border_left[0],
-                styles.border_right[0],
-            )
-            assert set(edges) <= {"", "none", "hidden"}, (selector, edges)
-        head = screen.query_one("#providers-head")
-        titles = lines_of(app, head)[0]
-        for word in ("Provider", "Status"):
-            said = span_of(titles, word)
-            assert all_in(said, token(theme, "muted")), (word, said)
-        table = screen.query_one("#providers", DataTable)
-        left = screen_cells(app)[table.region.y][table.region.x - 1].char
-        assert not left.strip(), left

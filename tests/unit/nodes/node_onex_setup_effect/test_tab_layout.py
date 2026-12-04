@@ -103,7 +103,8 @@ async def test_model_hints_and_auto_share_the_bottom_row(size: tuple[int, int]) 
     row = _row_with(rows, "enter use first", "? more")
     assert row is not None, "\n".join(rows)
     assert row == last, (row, last)
-    assert _row_with(rows, "Your models") is not None
+    # Review R6: the panel is "Models".
+    assert _row_with(rows, "─ Models") is not None
 
 
 @pytest.mark.parametrize("size", _SIZES)
@@ -111,10 +112,8 @@ async def test_delegation_is_boxed_with_one_footer_row(size: tuple[int, int]) ->
     """L4."""
     rows, last, _ = await _rows("/delegation", size, "#deleg")
     words = tui_design().words
-    title = _row_with(rows, tui_design().delegation.title)
-    assert title is not None
-    assert "/1 enabled" in rows[title], rows[title]  # the count on its row
-    assert _row_with(rows, "Claude Code") is not None
+    # Review R8: the "Claude Code" panel holds the one switch; no count of one.
+    assert _row_with(rows, "─ Claude Code") is not None
     assert _row_with(rows, words["order_title"]) is None  # no models table
     row = _row_with(rows, "space turn", "? more")
     assert row is not None, "\n".join(rows)

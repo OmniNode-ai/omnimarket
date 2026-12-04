@@ -24,7 +24,8 @@ _TABS = ["config", "model", "delegation", "dashboard"]
 #: The hint line of each page, as the approved D+ pictures print it (AC29;
 #: review R9 replaced the tab footers).
 _FOOTER = {
-    "config": "k key · t test · x remove · a add provider · ? more",
+    # Review 2: the picture's own words on Config.
+    "config": "k change key · t check · x remove · a add provider · ? more",
     "model": "enter use first · t test · k key · x remove · ? more",
     "delegation": "space turn off · ↑↓ move · esc back · ? more",
     "dashboard": "s start · esc back · ? more",

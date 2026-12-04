@@ -10,6 +10,9 @@ Failure modes, one test group each:
   R5  the narrow rail breaks "ONEX" over two lines.
   (R6 to R8, the page contents, are in test_dplus_review_pages_omn26620.py.)
   R9  a hint line does not end "? more", or a button sits beside it.
+  S1  a second line sits under the delegation state at the top right.
+  S3  the open section's state dot loses its colour in the narrow rail, or the
+      rail's icons are not one row apart.
 """
 
 from __future__ import annotations
@@ -79,6 +82,22 @@ async def test_title_sits_right_of_the_sidebar(
             assert SUBTITLES[page] in shown, shown
         top = screen_lines(the_app)[0][: bar.region.right]
         assert page.title() not in top, top
+
+
+@pytest.mark.parametrize("size", [(140, 40), (80, 24)])
+async def test_title_and_hint_start_beside_the_sidebar(size: tuple[int, int]) -> None:
+    """R1: two cells in at full width, one in the narrow rail, as the pictures."""
+    the_app = app()
+    async with the_app.run_test(size=size) as pilot:
+        await start(pilot)
+        await command(pilot, "config")
+        edge = one(the_app, "#sidebar").region.right
+        for selector in ("#page-title", "#hint"):
+            widget = one(the_app, selector)
+            line = lines_of(the_app, widget)[0]
+            shown = text_of(line)
+            at = widget.region.x + len(shown) - len(shown.lstrip())
+            assert at == edge + 2, (selector, at, edge)
 
 
 @pytest.mark.parametrize("theme", THEMES)
@@ -215,3 +234,37 @@ async def test_question_mark_lists_every_key_and_escape_closes(page: str) -> Non
         await pilot.press("escape")
         await settle(pilot)
         assert type(the_app.screen) is before, type(the_app.screen)
+
+
+@pytest.mark.parametrize("page", PAGES)
+async def test_nothing_sits_under_the_delegation_state(page: str) -> None:
+    """S1."""
+    the_app = app()
+    async with the_app.run_test(size=(140, 40)) as pilot:
+        await start(pilot)
+        await command(pilot, page)
+        state = one(the_app, "#page-state")
+        under = screen_lines(the_app)[1][state.region.x : state.region.right]
+        assert "providers" not in under, (page, under)
+
+
+@pytest.mark.parametrize("theme", THEMES)
+async def test_narrow_rail_dot_keeps_its_colour_when_open(theme: str) -> None:
+    """S3: not working is red on the open section too."""
+    the_app = app()
+    async with the_app.run_test(size=(80, 24)) as pilot:
+        await start(pilot, theme)
+        await command(pilot, "model")
+        row = lines_of(the_app, one(the_app, "#nav-model"))[0]
+        dot = span_of(row, "●")
+        assert all_in(dot, token(theme, "error")), dot
+
+
+async def test_narrow_rail_icons_are_one_row_apart() -> None:
+    """S3."""
+    the_app = app()
+    async with the_app.run_test(size=(80, 24)) as pilot:
+        await start(pilot)
+        await command(pilot, "model")
+        rows = [one(the_app, f"#nav-{name}").region.y for name in SECTIONS]
+        assert rows == [3, 5, 7, 9, 11, 13], rows

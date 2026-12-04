@@ -110,7 +110,8 @@ async def test_no_models_table_on_the_delegation_tab(size: tuple[int, int]) -> N
         tables = list(app.screen.query("ModelTable"))
         text = sup.screen_text(app)
     assert tables == [], tables
-    for model_word in ("Tried in this order", "qwen3", "gemini", "In $/1M"):
+    # Page 04 names the models on a task's path; there is still no table.
+    for model_word in ("Tried in this order", "In $/1M"):
         assert model_word not in text, (model_word, text)
 
 

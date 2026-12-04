@@ -8,12 +8,9 @@ should has all the columns", then "when we select model and if that is not
 configured then api key enter pop window open".
 
 Failure modes:
-  T1  /config shows a model list or more than Provider and Status, or mixes
-      yours with the rest instead of two tabs, Configured and Available
-      (operator 2026-11-26: "just keep Provider, Status and inside config two
-      tabs Configured Available").
-  T2  a new user opens on an empty Configured tab, the keys cannot switch
-      tabs, or a search with no match in the open tab hides one in the other.
+  T1  /config shows a model list, or mixes yours with the ones to add (review
+      R7 replaced the Configured and Available tabs with one list).
+  T2  a new user opens on no provider, or the search misses one.
   T3  Enter on a provider with no key does not ask for one in a window, or Esc
       on the window runs something anyway.
   T4  the window does not say whether the key works before it is saved.
@@ -175,7 +172,9 @@ def _table(screen) -> DataTable:
 
 
 def _rows(screen) -> list[str]:
-    return [str(key.value) for key in _table(screen).rows]
+    """The rows that are a provider, or one to add another server of."""
+    keys = [str(key.value) for key in _table(screen).rows]
+    return [key for key in keys if not key.startswith("_")]
 
 
 def _cells(screen, provider: str) -> list[str]:
@@ -194,9 +193,6 @@ def _box_text(widget) -> str:
 async def _go_to(pilot, screen, provider: str) -> None:
     table = _table(screen)
     table.focus()
-    if provider not in _rows(screen):  # it is in the other tab
-        await pilot.press("right" if screen.view == "configured" else "left")
-        await _settle(pilot, 3)
     table.move_cursor(row=table.get_row_index(provider))
     await _settle(pilot, 3)
 
@@ -215,53 +211,38 @@ def _offered() -> set[str]:
     return written & {e.provider for e in cli_tui._picker()}
 
 
-async def test_config_is_two_tabs_of_provider_and_status() -> None:
-    """T1: yours under Configured, the rest under Available."""
+async def test_config_lists_yours_then_the_ones_to_add() -> None:
+    """T1. Review R7 replaced the Configured and Available tabs with one list."""
     app, _ = _make(_runner())
     async with app.run_test(size=(160, 40)) as pilot:
         screen = await _config(pilot, app)
-        table = _table(screen)
-        labels = [str(column.label) for column in table.columns.values()]
-        assert labels == ["Provider", "Status"]
-        assert screen.view == "configured"
-        assert _rows(screen) == ["openrouter", "ollama"]
-        assert "ready" in _cells(screen, "openrouter")[1]
-
-        picker = _offered()
-        tabs = [str(t.label) for t in screen.query("#views Tab")]
-        available = picker - {"openrouter", "ollama"}
-        assert tabs == ["Configured 2", f"Available {len(available)}"]
-        table.focus()
-        await pilot.press("right")
-        await _settle(pilot, 3)
-        assert screen.view == "available"
         rows = _rows(screen)
-        assert set(rows) == available
-        assert "not set up" in _cells(screen, "anthropic")[1]
+        assert rows[:2] == ["openrouter", "ollama"]
+        rest = {row.removeprefix("add:") for row in rows[2:]}
+        assert rest - {"ollama"} == _offered() - {"openrouter", "ollama"}
+        assert "key saved" in _cells(screen, "openrouter")[1]
+        assert "not added" in _cells(screen, "anthropic")[1]
+        assert not screen.query("#views")
         assert not screen.query("#found")
         assert not screen.query("RadioSet")
-        await pilot.press("left")
-        await _settle(pilot, 3)
-        assert screen.view == "configured"
 
 
-async def test_a_new_user_opens_on_available_and_search_finds_either_tab() -> None:
-    """T2."""
+async def test_a_new_user_starts_on_a_provider_to_add_and_search_finds_any() -> None:
+    """T2. Review R7 replaced the two tabs with one list."""
     app, _ = _make(_Runner([]))
     async with app.run_test(size=(160, 40)) as pilot:
         screen = await _config(pilot, app)
-        assert screen.view == "available"
+        assert screen.current() == _rows(screen)[0]
         assert "anthropic" in _rows(screen)
     app, _ = _make(_runner())
     async with app.run_test(size=(160, 40)) as pilot:
         screen = await _config(pilot, app)
-        assert screen.view == "configured"
+        assert screen.current() == "openrouter"
+        total = len(_rows(screen))
         screen.query_one("#provider-search", Input).value = "anthro"
         await _settle(pilot, 3)
-        assert screen.view == "available"
         assert _rows(screen) == ["anthropic"]
-        available_count = len(_offered() - {"openrouter", "ollama"})
-        assert _text(screen.query_one("#cfg-count")) == f"1 of {available_count}"
+        assert screen.query_one("#providers-panel").note == f"1 of {total}"
         await pilot.press("enter")
         await _settle(pilot, 3)
         assert screen.current() == "anthropic"
@@ -587,51 +568,30 @@ class _SlowSetupRead(_Runner):
         return await super().capture(argv, stdin)
 
 
-async def test_config_opened_before_the_setup_read_lands_on_configured() -> None:
+async def test_config_opened_before_the_setup_read_then_lists_yours() -> None:
     """T13."""
     runner = _SlowSetupRead()
     app, _ = _make(runner)
     async with app.run_test(size=(160, 40)) as pilot:
         screen = await _config(pilot, app)
-        assert screen.view == "available"  # nothing read yet
+        assert "key saved" not in " ".join(_cells(screen, _rows(screen)[0]))
         runner.release.set()
         await _settle(pilot, 20)
-        assert screen.view == "configured"
-        assert _rows(screen) == ["openrouter", "ollama"]
+        assert _rows(screen)[:2] == ["openrouter", "ollama"]
 
 
-async def test_providers_read_as_a_table_across_the_width() -> None:
-    """T14."""
+async def test_provider_columns_fit_the_panel_at_each_width() -> None:
+    """T14. Review R7: the table sits in the Providers panel with no header."""
     app, _ = _make(_runner())
     async with app.run_test(size=(160, 40)) as pilot:
         screen = await _config(pilot, app)
         table = _table(screen)
-        box = screen.query_one("#providers-box")
-        # No box of its own since OMN-26620 AC21; the line under the head stays.
-        assert box.styles.border_top[0] in ("", "none", "hidden")
-        assert table.zebra_stripes
-        assert not table.show_header  # drawn above, with its line
-        head = screen.query_one("#providers-head")
-        assert head.styles.border_bottom[0] not in ("", "none", "hidden")
-        assert head.region.bottom == table.region.y  # the line, then the rows
-        labels = [_text(s) for s in head.query(Static)]
-        assert labels == ["Provider", "Status"]
-        status = head.query(Static)[1]
-        pad = table.cell_padding
-        provider_width = next(iter(table.columns.values())).width
-        assert status.region.x == table.region.x + provider_width + 2 * pad + pad
-        for key in _rows(screen):
-            name = table.get_row(key)[0]
-            assert "bold" not in str(getattr(name, "style", "")), key
-        provider, status = (c.width for c in table.columns.values())
-        inside = table.size.width
-        assert provider >= inside * 0.35, (provider, inside)
-        assert provider + status >= inside * 0.8, (provider, status, inside)
-        await pilot.resize_terminal(110, 40)
-        await _settle(pilot, 4)
-        provider, status = (c.width for c in table.columns.values())
-        assert provider + status <= table.size.width, (provider, status)
-        assert provider + status >= table.size.width * 0.8
+        for width in (160, 110, 80):
+            await pilot.resize_terminal(width, 40)
+            await _settle(pilot, 4)
+            used = sum(column.width for column in table.columns.values())
+            assert table.size.width - 2 <= used <= table.size.width, (width, used)
+        assert not table.show_header
 
 
 async def test_config_lists_catalogue_providers_without_fetching_models_dev() -> None:
@@ -645,7 +605,8 @@ async def test_config_lists_catalogue_providers_without_fetching_models_dev() ->
 
         listed = {e.provider for e in cli_tui._picker()}
         assert "deepseek" in listed  # control: the shipped list is longer
-        assert set(_rows(screen)) == _offered() - {"openrouter"}
+        shown = {r.removeprefix("add:") for r in _rows(screen)}
+        assert shown - {"ollama"} == _offered() - {"ollama"}
         await pilot.press("enter")
         await _settle(pilot)
         window = app.screen

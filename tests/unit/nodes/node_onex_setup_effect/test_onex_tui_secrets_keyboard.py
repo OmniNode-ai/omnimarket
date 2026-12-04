@@ -103,7 +103,9 @@ async def test_a_typed_key_never_reaches_the_screen_or_the_pane() -> None:
         table = app.screen.query_one("#providers")
         assert app.focused is table
         names = [str(key.value) for key in table.rows]
-        await pilot.press(*["down"] * names.index("openrouter"))
+        # Review R7: gaps sit between the rows, so the cursor is moved to it.
+        table.move_cursor(row=names.index("openrouter"))
+        await pilot.pause()
         await pilot.press("enter")
         for _ in range(4):
             await pilot.pause()

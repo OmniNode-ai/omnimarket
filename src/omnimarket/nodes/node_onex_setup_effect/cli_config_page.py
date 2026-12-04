@@ -1,0 +1,127 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""The words of the Config page's rows and Details panel (OMN-26620 AC26, D+ page 02)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+
+from rich.text import Text
+
+Say = Callable[..., str]
+Style = Callable[[str], str]
+
+
+@dataclass(frozen=True)
+class GivenModel:
+    """A model a provider gives, and how its last test went."""
+
+    name: str
+    status: str
+    reason: str | None = None
+
+
+def provider_state(statuses: Sequence[str], hosted: bool) -> tuple[str, str, str]:
+    if statuses:
+        if all(s == "failed" for s in statuses):
+            return ("\u25cf", "config_not_working", "error")
+        if all(s == "untested" for s in statuses):
+            return ("\u25cb", "config_not_tested", "warning")
+    word = "config_key_saved" if hosted else "config_this_computer"
+    return ("\u25cf", word, "success")
+
+
+def model_state(model: GivenModel) -> tuple[str, str, str]:
+    if model.status == "ready":
+        return ("\u25cf", "config_ready", "success")
+    if model.status == "failed":
+        reason = (model.reason or "").lower()
+        if "key" in reason and "refus" in reason:
+            return ("\u25cf", "config_key_refused", "error")
+        return ("\u25cf", "config_not_working", "error")
+    return ("\u25cb", "config_not_tested", "warning")
+
+
+#: The cells a Details label takes, its value after them.
+_LABEL = 12
+
+
+def details(
+    label: str,
+    models: Sequence[GivenModel],
+    *,
+    hosted: bool,
+    added: bool,
+    last_check: str | None,
+    address: str | None,
+    say: Say,
+    style: Style,
+    compact: bool = False,
+) -> Text:
+    """The Details panel of one provider; ``compact`` leaves out the spacing."""
+    text = Text()
+
+    def line(*parts: tuple[str, str]) -> None:
+        if compact and not parts:
+            return
+        for words, role in parts:
+            text.append(words, style=style(role))
+        text.append("\n")
+
+    def fact(name: str, value: str) -> None:
+        line((say(name).ljust(_LABEL), "muted"), (value, "foreground"))
+
+    line((label, "foreground"))
+    text.stylize("bold")
+    line()
+    if not added:
+        line(("\u25cb " + say("config_not_added_line"), "muted"))
+        line()
+        line((say("config_add_it"), "foreground"))
+    else:
+        glyph, word, role = provider_state([m.status for m in models], hosted)
+        if word == "config_not_working":
+            line((glyph + " ", role), (say(word), role))
+        else:
+            said = say("config_saved_line" if hosted else "config_local_line")
+            line((glyph + " ", role), (said, "foreground"))
+        for model in models:
+            if model.status != "failed":
+                continue
+            refused = model_state(model)[1] == "config_key_refused"
+            name = "config_one_refuses" if refused else "config_one_fails"
+            line(("  " + say(name, model=model.name), "foreground"))
+            if model.reason:
+                line(("  " + model.reason, "muted"))
+        line()
+        fact("config_last_check", last_check or say("config_not_measured"))
+        if hosted:
+            fact("config_key", say("config_hidden"))
+        elif address:
+            fact("config_address", address)
+        line()
+        line((say("config_models_given"), "muted"))
+        line()
+        width = max((len(m.name) for m in models), default=0) + 4
+        for model in models:
+            glyph, word, role = model_state(model)
+            line(
+                (glyph + " ", role),
+                (model.name.ljust(width), "foreground"),
+                (say(word), "muted"),
+            )
+        line()
+        line((say("config_keys"), "muted"))
+    target = label if hosted else address
+    if target:
+        line()
+        line()
+        line((say("config_key_goes" if hosted else "config_requests_go"), "muted"))
+        line()
+        line(("onex  \u2500\u2500\u25b6  " + target, "foreground"))
+        if hosted:
+            line()
+            line((say("config_not_sent"), "muted"))
+    text.rstrip()
+    return text

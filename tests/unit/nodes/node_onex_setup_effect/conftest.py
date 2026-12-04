@@ -51,6 +51,20 @@ def _hosted_run_without_a_hosted_bus(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _a_throwaway_task_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The pages show measured tasks (OMN-26620): a test must never read the
+    store of the person running it. The path is fixed at import, so HOME alone
+    does not move it."""
+    from omnimarket.projection import sqlite_database
+
+    monkeypatch.setattr(
+        sqlite_database,
+        "_DEFAULT_EVIDENCE_DB_PATH",
+        tmp_path / "evidence" / "delegation.sqlite",
+    )
+
+
+@pytest.fixture(autouse=True)
 def _tui_state_in_a_throwaway_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

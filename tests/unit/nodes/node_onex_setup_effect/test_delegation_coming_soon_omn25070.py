@@ -22,6 +22,10 @@ from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_toggle import ToggleSwitch
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from tests.unit.nodes.node_onex_setup_effect import tabs_redesign_support as sup
+from tests.unit.nodes.node_onex_setup_effect.selection_screen_support import (
+    lines_of,
+    text_of,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -39,7 +43,8 @@ async def test_only_claude_code_is_on_the_page(size: tuple[int, int]) -> None:
         text = sup.screen_text(app)
     assert keys == ["claude_code"], keys
     assert legend is False
-    assert "0/1 enabled" in text, text
+    # Review R8: one switch, so its state is said, not counted.
+    assert "Delegation is off" in text, text
     assert "Coming soon" not in text, text
     later = [a.name for a in tui_design().delegation.agents if a.soon]
     assert len(later) == 19, later
@@ -91,7 +96,7 @@ async def test_every_state_says_ready_or_what_is_missing(
         chosen = sup.selection() if models else cli_tui.ModelTuiSelection()
         await app.push_screen(app._build_tab("delegation", chosen))
         await sup.settle(pilot)
-        shown = " ".join(sup.screen_text(app).replace("\u2502", " ").split())
+        shown = _panel_words(app)
     assert said in shown, shown
     states = [w for w in ("Ready to connect", "Connected.", "Not ready.") if w in shown]
     assert len(states) == 1, states
@@ -140,6 +145,17 @@ async def test_the_message_follows_the_switch() -> None:
         assert "Ready to connect" in sup.screen_text(app)
 
 
+def _panel_words(app: cli_tui.OnexTui) -> str:
+    """The words beside the switch and the note under it, as one line: they wrap
+    in their column (review R8), between the switch and the other panel."""
+    rows = [
+        text_of(row).strip()
+        for part in ("#dsays", "#dnote")
+        for row in lines_of(app, app.screen.query_one(part))
+    ]
+    return " ".join(" ".join(rows).split())
+
+
 def _state(name: str) -> Callable[[], Awaitable[tuple[str, str]]]:
     async def answer() -> tuple[str, str]:
         return name, ""
@@ -158,7 +174,7 @@ async def test_the_message_agrees_with_the_note_when_there_is_no_model() -> None
         screen._selection = cli_tui.ModelTuiSelection()
         await pilot.press("space")
         await sup.settle(pilot)
-        shown = sup.screen_text(app)
+        shown = _panel_words(app)
     assert tui_design().delegation.no_models in shown
     assert "Ready to connect" not in shown
     assert "Not ready." in shown

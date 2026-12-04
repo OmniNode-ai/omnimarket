@@ -1045,7 +1045,10 @@ async def test_the_table_says_when_a_provider_list_has_expired(
             await pilot.pause()
             grid = app.screen.query_one("#models").query_one(DataTable)
             assert grid.row_count == 1
-            return "  ".join(str(cell) for cell in grid.get_row_at(0))
+            # Review R6: the context is in Details, not in the row.
+            details = app.screen.query_one("#model-text").render()
+            row = "  ".join(str(cell) for cell in grid.get_row_at(0))
+            return f"{row}  {details}"
 
     # No list was ever kept: nothing has expired, so no marker either.
     never = await shown_row()
@@ -1396,9 +1399,6 @@ async def test_model_names_each_local_model_by_the_server_that_runs_it() -> None
     from textual.widgets import DataTable
 
     from omnimarket.models.model_local_server_details import ModelLocalServerDetails
-    from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
-        tui_design,
-    )
 
     rows = json.dumps(
         {
@@ -1454,13 +1454,20 @@ async def test_model_names_each_local_model_by_the_server_that_runs_it() -> None
             str(grid.get_row_at(i)[0]): [str(c) for c in grid.get_row_at(i)]
             for i in range(grid.row_count)
         }
-        mark = tui_design().model_table.unknown_mark
         ollama = next(v for k, v in cells.items() if "saluki:latest" in k)
         vllm = next(v for k, v in cells.items() if "Qwen3.8-27B" in k)
         assert "saluki:latest on ollama.test:11434" in ollama[0]
-        assert ollama[1] == "41k"
+        assert "Ollama" in ollama[1], ollama
         assert "Qwen3.8-27B on vllm.test:8000" in vllm[0]
-        assert vllm[1] == mark
+        # Review R6: the context is in Details, for the row under the cursor.
+        said = {}
+        for at in range(grid.row_count):
+            grid.move_cursor(row=at)
+            await pilot.pause()
+            shown = str(app.screen.query_one("#model-text").render())
+            said[str(grid.get_row_at(at)[0]).split()[0]] = " ".join(shown.split())
+        assert "Context 41k tokens" in said["saluki:latest"], said
+        assert "Context Not measured" in said["Qwen3.8-27B"], said
         assert not any("?" in c for row in cells.values() for c in row)
         assert isinstance(grid.get_row_at(0)[0], Text)
 

@@ -139,7 +139,7 @@ async def test_config_and_delegation_open_with_two_servers_of_one_model() -> Non
     async with app.run_test(size=(160, 44)) as pilot:
         await _open(pilot, "/delegation")
         assert isinstance(app.screen, DelegationScreen)
-        assert len(app.screen.query(".agent-name")) == 1
+        assert len(app.screen.query("#dturn")) == 1
         assert list(app.screen.query("ModelTable")) == []
 
 
@@ -628,7 +628,7 @@ async def test_a_tab_opens_from_the_last_read_setup_before_reading_again() -> No
         await pilot.press("tab")
         await pilot.pause(0.1)  # well inside the 0.3 s a read takes
         assert isinstance(app.screen, DelegationScreen)
-        assert len(app.screen.query(".agent-name")) == 1
+        assert len(app.screen.query("#dturn")) == 1
         await pilot.pause(0.5)
         assert runner.calls.count(("models", "list", "--json")) == reads + 1
 

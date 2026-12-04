@@ -181,6 +181,32 @@ def deployment_text(entry: ModelCatalogEntry) -> Text:
     return Text(word.text, style=_colour(word.colour))
 
 
+def _dot(entry: ModelCatalogEntry) -> tuple[str, str]:
+    """The status dot of the Model page: its glyph and colour role."""
+    words = tui_design().words
+    if entry.status == "ready":
+        return words["model_dot"], "success"
+    if entry.status in ("failed", "unavailable"):
+        return words["model_dot"], "error"
+    role = "warning" if entry.status == "untested" else "muted"
+    return words["config_hollow"], role
+
+
+def price_pair(entry: ModelCatalogEntry) -> str:
+    """'$0.50/$2.00', or '$0 local'; unknown is never free."""
+    words = tui_design().words
+    if entry.deployment == "local":
+        return words["model_price_local"]
+    price_in, price_out = entry.input_usd_per_million, entry.output_usd_per_million
+    if price_in is None and price_out is None:
+        return _table().price_variable if entry.tiered_price else _table().price_unknown
+    unknown = _table().unknown_mark
+    return words["model_price_pair"].format(
+        input=_money(price_in) if price_in is not None else unknown,
+        output=_money(price_out) if price_out is not None else unknown,
+    ) + (_table().price_tier_mark if entry.tiered_price else "")
+
+
 def entry_key(entry: ModelCatalogEntry) -> str:
     """One row per model, and per server for a model two servers run (OMN-23413)."""
     key = f"{entry.provider}\t{entry.model_id}"
@@ -252,6 +278,24 @@ def _cut_middle(name: Text, room: int) -> Text:
     if tail:
         cut.append_text(name[len(plain) - tail :])
     return cut
+
+
+def _cut_end(name: Text, room: int) -> Text:
+    """``name`` cut at its end with "…", the word "first" kept after it; a name
+    that carries its server is cut in the middle, so the server still shows."""
+    words = tui_design().words
+    first = " " + words["model_first"]
+    marked = name.plain.endswith(first)
+    base = name[: len(name.plain) - len(first)] if marked else name.copy()
+    left = room - (len(first) if marked else 0)
+    if words["model_on_server"].format(model="", server="") in base.plain:
+        base = _cut_middle(base, left)
+    else:
+        base.truncate(left - 1, overflow="crop")
+        base.append("…", style=_colour("muted"))
+    if marked:
+        base.append(first, style=_colour("muted"))
+    return base
 
 
 #: A model name is never cut shorter than this: past it, the table scrolls.
@@ -457,6 +501,18 @@ class ModelTable(Widget):
                 )
                 _say_expired(marked, entry)
                 cells.append(marked)
+            elif key == "model_first":
+                cells.append(self._page_name(entry, name_style))
+            elif key == "provider_name":
+                muted = name_style and _colour("muted")
+                named = Text(self._label(entry), style=muted)
+                _say_expired(named, entry)
+                cells.append(named)
+            elif key == "dot":
+                glyph, role = _dot(entry)
+                cells.append(Text(glyph, style=_colour(role)))
+            elif key == "price_pair":
+                cells.append(Text(price_pair(entry), style=_colour("muted")))
             elif key == "context":
                 cells.append(Text(context_words(entry.context_tokens)))
             elif key == "price_in":
@@ -481,9 +537,21 @@ class ModelTable(Widget):
             if self._layout is not None
             else self._classic_cells(entry, name_style)
         )
-        if cells:
+        # The Model page's rows are set in by the cell's own padding.
+        if cells and self._layout != "page":
             cells[0] = Text.assemble(prefix(selected), cast(Text, cells[0]))
         return cells
+
+    def _page_name(self, entry: ModelCatalogEntry, name_style: str) -> Text:
+        """The name, its server where the list holds more than one server, and
+        the word for the one tried first."""
+        servers = {e.server_url for e in self._entries if e.server_url}
+        named = Text.assemble(
+            (_named(entry) if len(servers) > 1 else entry.model_id, name_style)
+        )
+        if entry_key(entry) == self._first:
+            named.append(" " + tui_design().words["model_first"], _colour("muted"))
+        return named
 
     def _row_cells(self, key: str, selected: bool) -> list[object] | None:
         """One row drawn again, as the selection moves to it or off it."""
@@ -541,7 +609,7 @@ class ModelTable(Widget):
         named = [
             i
             for i, column in enumerate(columns)
-            if column.key in ("model", "model_numbered", "model_marked")
+            if column.key in ("model", "model_numbered", "model_marked", "model_first")
         ]
         width = rows.scrollable_content_region.width
         if not named or width <= 0:
@@ -556,25 +624,46 @@ class ModelTable(Widget):
             for i, column in enumerate(columns)
             if i != named[0]
         )
-        self._name_cut = (named[0], max(width - others - pad, _NAME_FLOOR))
+        room = max(width - others - pad, _NAME_FLOOR)
+        self._name_cut = (named[0], room)
+        if self._layout == "page":
+            longest = max(cell_len(str(cells[named[0]])) for cells in built)
+            prices = max(cell_len(str(cells[-1])) for cells in built)
+            self._price_room = prices + max(room - longest, 0)
         self._cut_names(built)
 
     #: The name column and the cells it has, once the names have been fitted.
     _name_cut: tuple[int, int] | None = None
 
+    #: The cells the price column has, its prices drawn against the right edge.
+    _price_room = 0
+
+    def _align_prices(self, built: list[list[object]]) -> None:
+        for cells in built:
+            price = cells[-1]
+            if self._price_room and isinstance(price, Text):
+                price.pad_left(max(self._price_room - price.cell_len, 0))
+
     def _cut_names(self, built: list[list[object]]) -> None:
+        if self._layout == "page":
+            self._align_prices(built)
         if self._name_cut is None:
             return
         column, room = self._name_cut
         for cells in built:
             name = cells[column]
             if isinstance(name, Text) and name.cell_len > room:
-                cells[column] = _cut_middle(name, room)
+                cells[column] = (
+                    _cut_end(name, room)
+                    if self._layout == "page"
+                    else _cut_middle(name, room)
+                )
 
     def _redraw(self) -> None:
         rows = self.query_one("#mt-rows", _Rows)
         keep = self.current()
         self._name_cut = None
+        self._price_room = 0
         rows.clear()
         if self._layout is not None:
             # DataTable.clear keeps each column's widest cell: start from the

@@ -49,12 +49,12 @@ async def _text(size: tuple[int, int], **kwargs: object) -> str:
 @pytest.mark.parametrize("size", sup.SIZES)
 async def test_the_toggle_shows_the_state(size: tuple[int, int]) -> None:
     """D1."""
-    on = _line(await _text(size), "Claude Code")  # its switch is on its line
+    on = _line(await _text(size), "\u2588\u2588\u2588\u2588")  # the switch's knob
     assert "ON" in on, on
     assert "OFF" not in on, on
     off = _line(
         await _text(size, delegation="off", hooks={"prompt_hook": "missing"}),
-        "Claude Code",
+        "\u2588\u2588\u2588\u2588",
     )
     assert "OFF" in off, off
 

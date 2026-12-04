@@ -93,7 +93,9 @@ async def test_no_servers_are_not_counted() -> None:
     app = _app(_Runner([], by_command=_selected_rows(connection=False)))
     async with app.run_test(size=(120, 36)) as pilot:
         await _open(pilot, "/config")
-        assert "0 servers" not in str(app.screen.query_one(".summary").render())
+        # Review R7: Config has no summary line; nothing on it counts servers.
+        shown = "\n".join(s.text for s in app.screen._compositor.render_strips())
+        assert "0 servers" not in shown
 
 
 @pytest.mark.parametrize(

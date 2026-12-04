@@ -13,10 +13,14 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
+from rich.segment import Segment
+from rich.style import Style
 from rich.text import Text
 from textual import events
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
+from textual.geometry import Region
+from textual.strip import Strip
 from textual.widgets import Static
 
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import style
@@ -38,6 +42,13 @@ class SectionState:
     tone: str = ""
 
 
+#: Rules that depend on the screen's class. A widget's own DEFAULT_CSS is
+#: scoped to it, so these live in the app's stylesheet.
+NARROW_CSS = """
+.-narrow-window PageHead, .-narrow-window HintLine { padding: 0 1 0 8; }
+"""
+
+
 def say(name: str, **parts: object) -> str:
     return tui_design().words[name].format(**parts)
 
@@ -54,6 +65,8 @@ class Sidebar(Vertical):
     Sidebar .dp-nav.-open { color: $foreground; }
     Sidebar.-narrow .dp-nav { height: 1; }
     Sidebar.-short .dp-nav { margin-top: 0; }
+    /* The narrow rail has the rows to spare: one between the icons. */
+    Sidebar.-narrow .dp-nav { margin-top: 1; }
     Sidebar .dp-gap { height: 1fr; }
     Sidebar #nav-who { height: 1; margin-bottom: 1; padding: 0 2; color: $muted; text-wrap: nowrap; text-overflow: ellipsis; }
     """
@@ -120,15 +133,19 @@ class Sidebar(Vertical):
             tone = state.tone or "muted"
             here = name == self._current
             # The open section's name row alone carries the selection tint.
-            row = Text("  " + self._glyph(name))
+            lead = style("foreground", "bold") if here else ""
+            row = Text()
+            row.append("  " + self._glyph(name), style=lead)
             if narrow:
                 if state.tone:
-                    row.append(" " + say("nav_dot"), style=style(tone))
+                    # The dot keeps its own colour on the open section too.
+                    row.append(" ")
+                    row.append(say("nav_dot"), style=style(tone))
             else:
-                row.append(" " + say(f"nav_{name}"))
+                row.append(" " + say(f"nav_{name}"), style=lead)
             if here:
                 row.pad_right(max(width - row.cell_len, 0))
-                row.stylize(style("foreground", "bold") + self._tint())
+                row.stylize(self._tint().strip())
             line = Text(no_wrap=True, overflow="ellipsis")
             line.append_text(row)
             if not narrow:
@@ -143,7 +160,6 @@ class PageHead(Horizontal):
     DEFAULT_CSS = """
     /* The sidebar is drawn over the first columns: the padding keeps clear. */
     PageHead { dock: top; height: 1; padding: 0 1 0 22; }
-    .-narrow-window PageHead { padding: 0 1 0 7; }
     PageHead #page-title { width: 1fr; height: 1; color: $foreground; text-wrap: nowrap; text-overflow: ellipsis; }
     PageHead #page-state { width: auto; height: 1; }
     """
@@ -182,8 +198,56 @@ class HintLine(Static):
 
     DEFAULT_CSS = """
     HintLine { dock: bottom; height: 1; padding: 0 1 0 22; text-wrap: nowrap; text-overflow: ellipsis; }
-    .-narrow-window HintLine { padding: 0 1 0 7; }
     """
 
     def __init__(self, line: Text) -> None:
         super().__init__(line, id="hint")
+
+
+class Panel(Vertical):
+    """A rounded panel, its title in the top border and a note at its right.
+
+    Only the panel holding the keyboard is drawn in the accent (AC24).
+    """
+
+    DEFAULT_CSS = """
+    Panel { height: 1fr; border: round $border; border-title-color: $foreground; border-title-style: none; padding: 0; background: $background; }
+    Panel:focus-within { border: round $accent; border-title-color: $accent; border-title-style: bold; }
+    """
+
+    def __init__(self, title: str, *, id: str | None = None) -> None:
+        super().__init__(id=id, classes="dp-panel")
+        self.border_title = title
+        self._note = ""
+
+    @property
+    def note(self) -> str:
+        return self._note
+
+    def set_note(self, note: str) -> None:
+        if note != self._note:
+            self._note = note
+            self.refresh()
+
+    def render_lines(self, crop: Region) -> list[Strip]:
+        lines = super().render_lines(crop)
+        if not self._note or crop.y != 0 or not lines:
+            return lines
+        words = f" {self._note} "
+        width = len(words)
+        at = self.outer_size.width - width - 2 - crop.x
+        top = lines[0]
+        if at <= 0 or at + width > top.cell_length:
+            return lines
+        muted = Style.parse(style("muted"))
+        ground = next(iter(top.crop(at, at + 1)), None)
+        if ground is not None and ground.style is not None:
+            muted = Style(bgcolor=ground.style.bgcolor) + muted
+        lines[0] = Strip.join(
+            [
+                top.crop(0, at),
+                Strip([Segment(words, muted)], width),
+                top.crop(at + width, top.cell_length),
+            ]
+        )
+        return lines

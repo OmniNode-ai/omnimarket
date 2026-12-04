@@ -19,7 +19,7 @@ from __future__ import annotations
 import inspect
 import json
 from collections.abc import Callable
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -124,7 +124,7 @@ def usage(*, task_title: str | None = None) -> Any:
         )
     recent = tuple(
         ModelTuiTask(
-            at=datetime(2026, 12, 4, *map(int, clock.split(":")), tzinfo=UTC),
+            at=datetime(2026, 12, 4, *map(int, clock.split(":"))).astimezone(),
             title=task_title if task_title and not at else title,
             model=model,
             ok=True,
@@ -137,8 +137,8 @@ def usage(*, task_title: str | None = None) -> Any:
         recent=recent,
         handled_today=8,
         kept_today=5,
-        dashboard_since=datetime(2026, 12, 4, 8, 55, tzinfo=UTC),
-        tested_at={"openrouter": datetime(2026, 12, 4, 9, 12, tzinfo=UTC)},
+        dashboard_since=datetime(2026, 12, 4, 8, 55).astimezone(),
+        tested_at={"openrouter": datetime(2026, 12, 4, 9, 12).astimezone()},
     )
 
 
@@ -188,6 +188,8 @@ def replies() -> dict[tuple[str, ...], str]:
         ("stack", "status"): STACK_STOPPED,
         ("doctor", "--json"): DOCTOR,
         ("doctor",): DOCTOR,
+        # Claude Code is there; no status line, so the app's own state stands.
+        ("delegation", "status"): json.dumps({"claude_code": "ready"}),
         ("models", "test"): json.dumps({"status": "passed", "model": AION3}),
         ("delegation", "on"): json.dumps({"status": "on"}),
         ("delegation", "off"): json.dumps({"status": "off"}),

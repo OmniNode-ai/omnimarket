@@ -1,0 +1,231 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""Read the numbers the D+ pages show, from what the runtime already records
+(OMN-26620 AC26).
+
+Every figure comes from an existing reader: the stored daily metering rows
+(``onex metering --day``), the delegation store, the saved model tests and the
+dashboard's process record. Nothing is computed that a reader does not give,
+and nothing is written. What cannot be read is left unmeasured.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import sqlite3
+from contextlib import closing
+from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Any
+
+from omnimarket.cli.cli_metering import check_row_current, read_served_row, row_payload
+from omnimarket.inference.local_byok_credential_adapter import local_model_tests_path
+from omnimarket.local_deployment.tenant_identity import require_local_tenant_identity
+from omnimarket.nodes.node_metering_tenant_records_effect import read_tenant_records
+from omnimarket.nodes.node_onex_setup_effect.cli_history import read_history
+from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import (
+    ModelTuiDay,
+    ModelTuiModelTest,
+    ModelTuiModelUse,
+    ModelTuiTask,
+    ModelTuiUsage,
+)
+from omnimarket.nodes.node_projection_metering_summary.newest_baseline import (
+    served_baseline,
+)
+from omnimarket.projection.sqlite_metering_reader import default_metering_db_path
+
+_LOG = logging.getLogger(__name__)
+
+#: The days a chart covers, today last.
+DAYS = 7
+#: The recent tasks the Delegation page lists.
+RECENT = 5
+#: How `ps -o lstart` writes the start of the dashboard process.
+_LSTART = "%a %b %d %H:%M:%S %Y"
+
+
+def _money(value: object) -> Decimal | None:
+    if value is None:
+        return None
+    try:
+        return Decimal(str(value))
+    except InvalidOperation:
+        return None
+
+
+def _count(*values: object) -> int | None:
+    if any(not isinstance(v, int) for v in values):
+        return None
+    return sum(v for v in values if isinstance(v, int))
+
+
+def _model_use(row: dict[str, Any]) -> ModelTuiModelUse:
+    return ModelTuiModelUse(
+        model=str(row.get("model") or ""),
+        tasks=int(row.get("runs") or 0),
+        tokens=_count(row.get("tokens_in"), row.get("tokens_out")),
+        spent_usd=_money(row.get("spend_usd")),
+        saved_usd=_money(row.get("savings_usd")),
+    )
+
+
+def _day(db: Path, tenant: str, day: date) -> ModelTuiDay:
+    """One UTC day: the stored row when it is current, else only its run count."""
+    start = day.isoformat()
+    baseline = served_baseline(None, db, tenant, "day", start)
+    row = read_served_row(db, tenant, "day", start, baseline)
+    refusal = check_row_current(
+        db,
+        row,
+        tenant_id=tenant,
+        window_kind="day",
+        window_start=start,
+        baseline_model=baseline,
+    )
+    if row is None or refusal is not None:
+        first = datetime.combine(day, time.min, tzinfo=UTC)
+        runs = read_tenant_records(tenant, db, first, first + timedelta(days=1))
+        if runs:
+            return ModelTuiDay(day=day, tasks=len(runs))
+        return ModelTuiDay(
+            day=day, tasks=0, tokens=0, spent_usd=Decimal(0), saved_usd=Decimal(0)
+        )
+    payload = row_payload(row)
+    return ModelTuiDay(
+        day=day,
+        tasks=int(payload.get("runs_total") or 0),
+        tokens=_count(payload.get("tokens_in"), payload.get("tokens_out")),
+        spent_usd=_money(payload.get("spend_usd")),
+        saved_usd=_money(payload.get("savings_usd")),
+        by_model=tuple(_model_use(m) for m in payload.get("by_model") or ()),
+    )
+
+
+def _days(db: Path, today: date) -> tuple[ModelTuiDay, ...]:
+    tenant = str(require_local_tenant_identity(db_path=db))
+    days = tuple(
+        _day(db, tenant, today - timedelta(days=back))
+        for back in range(DAYS - 1, -1, -1)
+    )
+    return days if any(d.tasks for d in days) else ()
+
+
+def _today(db: Path, today: date) -> tuple[int, int]:
+    """Today's tasks the models handled, and those returned to the caller."""
+    with closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)) as store:
+        causes = [
+            cause
+            for (cause,) in store.execute(
+                "select terminal_failure_cause from delegation_events"
+                " where substr(created_at, 1, 10) = ?",
+                (today.isoformat(),),
+            )
+        ]
+    handled = sum(not cause for cause in causes)
+    kept = sum(cause == "returned_to_caller" for cause in causes)
+    return handled, kept
+
+
+def _recent(db: Path) -> tuple[ModelTuiTask, ...]:
+    return tuple(
+        ModelTuiTask(
+            at=task.at,
+            title=task.title,
+            model=task.model,
+            ok=task.ok,
+            saved_usd=_money(task.saved_usd),
+        )
+        for task in read_history(db)[:RECENT]
+    )
+
+
+def _when(value: object) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+
+
+def _tests(
+    path: Path,
+) -> tuple[dict[str, datetime], dict[str, ModelTuiModelTest]]:
+    """The last test time of each provider, and each tested model's record."""
+    if not path.is_file():
+        return {}, {}
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    records = [
+        record
+        for value in saved.values()
+        for record in (value if isinstance(value, list) else [value])
+        if isinstance(record, dict) and record.get("provider")
+    ]
+    providers: dict[str, datetime] = {}
+    models: dict[str, ModelTuiModelTest] = {}
+    for record in sorted(records, key=lambda r: str(r.get("tested_at"))):
+        provider, when = str(record["provider"]), _when(record.get("tested_at"))
+        if when is not None:
+            providers[provider] = when
+        if record.get("model"):
+            duration = record.get("duration_ms")
+            models[f"{provider}\t{record['model']}"] = ModelTuiModelTest(
+                tested_at=when,
+                duration_ms=duration if isinstance(duration, int) else None,
+            )
+    return providers, models
+
+
+def _dashboard_since(record: Path) -> datetime | None:
+    if not record.is_file():
+        return None
+    stamp = json.loads(record.read_text(encoding="utf-8")).get("process_stamp")
+    try:
+        return datetime.strptime(str(stamp).strip(), _LSTART).astimezone()
+    except ValueError:
+        return None
+
+
+def read_usage(
+    db_path: Path | None = None,
+    *,
+    tests_path: Path | None = None,
+    dashboard_record: Path | None = None,
+    now: datetime | None = None,
+) -> ModelTuiUsage:
+    """What this machine has measured. A part that cannot be read stays empty."""
+    db = db_path or default_metering_db_path()
+    today = (now or datetime.now(UTC)).astimezone(UTC).date()
+    found: dict[str, Any] = {}
+
+    def part(name: str, read: Any) -> None:
+        try:
+            read()
+        except Exception as error:  # one unreadable source blanks only itself
+            _LOG.warning("usage %s could not be read: %r", name, error)
+
+    def history() -> None:
+        found["recent"] = _recent(db)
+
+    def counts() -> None:
+        found["handled_today"], found["kept_today"] = _today(db, today)
+
+    def days() -> None:
+        found["days"] = _days(db, today)
+
+    def tests() -> None:
+        path = tests_path or local_model_tests_path()
+        found["tested_at"], found["tests"] = _tests(path)
+
+    def dashboard() -> None:
+        if dashboard_record is not None:
+            found["dashboard_since"] = _dashboard_since(dashboard_record)
+
+    if db.is_file():
+        part("history", history)
+        part("today", counts)
+        part("days", days)
+    part("tests", tests)
+    part("dashboard", dashboard)
+    return ModelTuiUsage(**found)

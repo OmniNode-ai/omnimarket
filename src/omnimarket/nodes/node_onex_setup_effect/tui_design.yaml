@@ -326,15 +326,14 @@ model_table:
           - {key: price_in, title: "In $/1M"}
           - {key: price_out, title: "Out $/1M"}
           - {key: capabilities, title: Capabilities}
-      pick:
-        header: true
+      # The Model page (review R6): the context and each price are in Details.
+      page:
+        header: false
         columns:
-          # The marker leads the model name; the title is indented past it.
-          - {key: model_marked, title: "    Model"}
-          - {key: context, title: Context}
-          - {key: price_in, title: "In $/1M"}
-          - {key: price_out, title: "Out $/1M"}
-          - {key: status, title: Status}
+          - {key: model_first, title: Model}
+          - {key: provider_name, title: Provider}
+          - {key: dot, title: Status}
+          - {key: price_pair, title: Price}
 
 # /delegation: one switch, the prompt hook; subagents always run on Claude (OMN-23413).
 delegation:
@@ -523,7 +522,104 @@ words:
   about_resume: go back to a past task
   # Each page's one hint line (AC29): five keys at most, each part's first word
   # its key; "? more" opens every key.
-  hint_config: "k key · t test · x remove · a add provider · ? more"
+  hint_config: "k change key · t check · x remove · a add provider · ? more"
+  config_providers: "Providers"
+  config_details: "Details"
+  config_added: "{count} added"
+  config_available: "AVAILABLE TO ADD"
+  config_add: "+ Add a provider"
+  config_another: "add another server"
+  config_none_added: "No providers added yet."
+  config_none_found: "No provider matches."
+  config_one_model: "1 model"
+  config_models: "{count} models"
+  config_key_saved: "key saved"
+  config_this_computer: "on this computer"
+  config_not_working: "not working"
+  config_not_tested: "not tested"
+  config_not_added: "not added"
+  config_hollow: "○"
+  config_ready: "ready"
+  config_key_refused: "key refused"
+  config_saved_line: "Key saved."
+  config_local_line: "On this computer."
+  config_not_added_line: "Not added."
+  config_add_it: "enter adds it"
+  config_add_text: "enter or a opens guided setup, which adds a provider."
+  config_one_refuses: "One model refuses it: {model}."
+  config_one_fails: "One model is not working: {model}."
+  config_last_check: "Last check"
+  config_not_measured: "Not measured"
+  config_today: "today {time}"
+  config_key: "Key"
+  config_hidden: "•••••••• hidden"
+  config_address: "Address"
+  config_models_given: "Models it gives"
+  config_keys: "k change key  ·  x remove  ·  t check"
+  config_key_goes: "Where the key goes"
+  config_requests_go: "Where requests go"
+  config_not_sent: "It is not sent to other providers."
+  model_models: "Models"
+  model_first: "first"
+  model_add: "+ Add a model"
+  model_keys_in_config: "keys live in Config ▸"
+  model_dot: "●"
+  model_price_local: "$0 local"
+  model_price_local_long: "$0, runs on this computer"
+  model_price_pair: "{input}/{output}"
+  model_price_long: "{input} in, {output} out per 1M tokens"
+  model_status_ready: "Ready."
+  model_status_answered: "Ready — it {answered}."
+  model_not_working: "Not working."
+  model_not_tested: "Not tested."
+  model_status_unavailable: "Needs a key."
+  model_status_listed: "Available."
+  model_last_test: "Last test"
+  model_context: "Context"
+  model_tokens: "{context} tokens"
+  model_price: "Price"
+  model_your_task: "Your task"
+  model_if_fails: "if it fails"
+  model_fallback_order: "Fallback order"
+  model_auto_order: "Auto: delegation picks the model for each task."
+  model_arrow: "→"
+  model_down: "▼"
+  model_pipe: "│"
+  model_box: "╭╮╰╯─│"
+  model_box_first: "┏┓┗┛━┃"
+  model_seven_days: "Last 7 days"
+  model_seven_days_short: "7 days"
+  model_saved: "{amount} saved"
+  spark_levels: "▁▂▃▄▅▆▇█"
+  model_key_local: "{provider} has no key to change."
+  switch_knob: "████"
+  deleg_claude_code: "Claude Code"
+  deleg_onex: "ONEX"
+  deleg_today: "Today"
+  deleg_where: "Where a task goes"
+  deleg_is_on: "Delegation is on"
+  deleg_is_off: "Delegation is off"
+  deleg_is_unread: "Delegation's state is not read yet"
+  deleg_space_off: "space turns it off"
+  deleg_space_on: "space turns it on"
+  deleg_handled: "handled by your models"
+  deleg_kept: "kept by Claude"
+  deleg_saved_unknown: "saved: Not measured"
+  deleg_bar_filled: "━"
+  deleg_bar_empty: "─"
+  deleg_your_models: "your models"
+  deleg_claude: "Claude"
+  deleg_recent: "RECENT TASKS"
+  deleg_recent_short: "RECENT"
+  deleg_no_recent: "No past tasks yet."
+  deleg_cut: "…"
+  deleg_ok: "✓"
+  deleg_failed: "✗"
+  deleg_no_saving: "-"
+  deleg_last_resort: "If no model can do it, Claude Code does the task itself."
+  deleg_tasks_handled: "{count} tasks handled"
+  hint_delegation_tasks_on: "space turn off · enter open task · ↑↓ move · ? more"
+  hint_delegation_tasks_off: "space turn on · enter open task · ↑↓ move · ? more"
   keys_title: Keys
   keys_foot: "Type a task and press enter, or / to run a command."
   hint_add_models: "space tick · ctrl+s save · esc back · ? more"
