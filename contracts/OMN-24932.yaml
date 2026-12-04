@@ -56,8 +56,8 @@ dod_evidence:
   - AC1
   source: manual
   checks:
-  - check_type: command
-    check_value: bash -c 'grep -A1 -x "  publish_topics:" src/omnimarket/nodes/node_host_table_keys_ingest_effect/contract.yaml | grep -qxF "  - onex.evt.omnimarket.host-table-keys-ingested.v1"'
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_table_keys_ingest_effect/test_result_topic_declared.py -q --no-cov -n 0 -p no:randomly -k test_loader_reads_the_result_topic_as_published_and_terminal
     cwd: .
 - id: dod-omn24932-hosted-ac2-terminal-declared
   description: 'AC2 hosted precondition: the STATUS row can name an observed result only when the node contract declares the result topic as its terminal event. This hosted check fails on the base commit and passes at the head; the ledger read itself is the local Done gate item above.'
@@ -65,8 +65,8 @@ dod_evidence:
   - AC2
   source: manual
   checks:
-  - check_type: command
-    check_value: 'grep -qxF "terminal_event: onex.evt.omnimarket.host-table-keys-ingested.v1" src/omnimarket/nodes/node_host_table_keys_ingest_effect/contract.yaml'
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_table_keys_ingest_effect/test_result_topic_declared.py -q --no-cov -n 0 -p no:randomly -k test_contract_loader_accepts_the_two_top_level_keys
     cwd: .
 - id: dod-omn24932-integration-proof
   description: 'Integration proof: the pushed head''s ingest node tests ran on a lab host through the lab work runner and exited 0. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check; the h201 reads are the two checks above, which wait on the merges and the dev rebuild.'

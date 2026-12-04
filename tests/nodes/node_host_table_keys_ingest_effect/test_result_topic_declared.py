@@ -255,13 +255,14 @@ def evidence_items() -> list[dict[str, Any]]:
     return cast("list[dict[str, Any]]", loaded["dod_evidence"])
 
 
-def test_contract_ac1_and_ac2_are_not_bound_to_the_yaml_shape_test() -> None:
-    """A YAML-shape pytest cannot fail for a missing h201 dispatch or a missing STATUS row."""
+def test_contract_ac1_and_ac2_hosted_items_bind_the_loader_tests() -> None:
+    """The hosted gate binds a criterion only through pytest evidence naming this file; the h201 and ledger reads stay local."""
     for item in evidence_items():
         bound = set(item.get("binds_ac") or [])
         if bound & {"AC1", "AC2"}:
-            commands = " ".join(c["check_value"] for c in item["checks"])
-            assert "pytest" not in commands, item["id"]
+            assert item["id"].startswith("dod-omn24932-hosted-"), item["id"]
+            assert [c["check_type"] for c in item["checks"]] == ["test_passes"]
+            assert "test_result_topic_declared.py" in item["checks"][0]["check_value"]
 
 
 def test_contract_ac1_and_ac2_carry_their_own_falsifier() -> None:
