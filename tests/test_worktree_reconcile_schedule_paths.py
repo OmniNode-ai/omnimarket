@@ -160,7 +160,7 @@ def test_a_host_paths_key_for_an_unknown_host_is_rejected(tmp_path: Path) -> Non
 
 
 def test_an_overlay_without_host_paths_resolves_to_the_globals(tmp_path: Path) -> None:
-    """The existing overlays carry no host_paths: every host keeps the four globals."""
+    """The existing host configs carry no host_paths: every host keeps the four globals."""
     parsed = ModelWorktreeScheduleOverlay.model_validate(
         yaml.safe_load(overlay(tmp_path).read_text())
     )

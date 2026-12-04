@@ -132,7 +132,7 @@ def test_worktree_reconcile_launchd_a_declared_definition_holds_its_path_in_the_
     """The declared paths land in the live-path set, so a tree under one would be kept."""
     daemons = tmp_path / "LaunchDaemons"
     entry = install_malformed_plist(daemons)
-    tree = tmp_path / "omni_worktrees" / "OMN-1" / "overlays"
+    tree = tmp_path / "omni_worktrees" / "OMN-1" / "sidecar"
     roots = reader_for(
         daemons,
         _Launchctl(loaded=(SYSTEM_LABEL,)),
@@ -163,6 +163,6 @@ def test_worktree_reconcile_policy_declared_launchd_definitions_must_be_absolute
     )
     with pytest.raises(ValidationError) as path:
         ModelWorktreeReconcilePolicy(
-            unreadable_launchd_definitions={absolute: ("worktrees/overlays",)}
+            unreadable_launchd_definitions={absolute: ("worktrees/sidecar",)}
         )
     assert "holds a path that is not absolute" in str(path.value)
