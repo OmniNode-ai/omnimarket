@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from omnimarket.handlers.lab_fill_coordination import (
-    GatedTicketService,
+    GatedTicketSource,
     InMemoryClaimLock,
     LedgerClaimLock,
     blockers_from_linear,
@@ -19,7 +19,7 @@ from omnimarket.handlers.lab_fill_coordination import (
     resolve_claim_lock,
 )
 from omnimarket.handlers.lab_fill_ticket_source import (
-    InMemoryTicketService,
+    InMemoryTicketSource,
     read_open_launch_issues,
 )
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
@@ -82,7 +82,7 @@ def _env(tmp_path: Path, lock: str = "in_memory") -> dict[str, str]:
 async def test_lab_fill_coordination_dependency_clears_when_the_blocker_closes() -> (
     None
 ):
-    service = InMemoryTicketService(TICKETS)
+    service = InMemoryTicketSource(TICKETS)
     assert await read_open_blockers(service, ["OMN-1", "OMN-2"]) == {"OMN-1": ["OMN-2"]}
     await service.update_ticket_status("OMN-2", "Done")
     # no stored state: the next read finds the blocker closed, the ticket is free
@@ -139,7 +139,7 @@ def test_lab_fill_coordination_overlay_marks_blocked_issues(
     tmp_path: Path,
 ) -> None:
     env = _env(tmp_path)
-    registry = {"in_memory": lambda _cfg: InMemoryTicketService(TICKETS)}
+    registry = {"in_memory": lambda _cfg: InMemoryTicketSource(TICKETS)}
     _operator, issues = read_open_launch_issues(env, registry)
     by_id = {i["id"]: i for i in issues}
     assert by_id["OMN-1"]["blocked_by"] == ["OMN-2"]
@@ -209,9 +209,9 @@ async def test_lab_fill_coordination_done_requires_the_declared_gate(
 ) -> None:
     gate = coordination(_env(tmp_path)).done_gate
     assert gate is not None
-    inner = InMemoryTicketService(TICKETS)
+    inner = InMemoryTicketSource(TICKETS)
     receipts: dict[str, ModelLocalDoneGateReceipt] = {}
-    svc = GatedTicketService(inner, gate, receipts.get)
+    svc = GatedTicketSource(inner, gate, receipts.get)
     with pytest.raises(PermissionError, match="dod-a"):
         await svc.update_ticket_status("OMN-1", "Done")
     receipts["OMN-1"] = _receipt({"dod-a": "FAILED"})

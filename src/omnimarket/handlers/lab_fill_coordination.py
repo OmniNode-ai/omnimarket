@@ -7,7 +7,7 @@
   closes; nothing is stored.
 * Claims: placements take an item through ``ProtocolLabFillClaimLock``. The adapter is named by
   ``coordination.claim_lock.adapter``; the shared one is the ledger's, never a file on a host.
-* Done gate: ``GatedTicketService`` refuses the move to a done status unless the ticket's local done-gate
+* Done gate: ``GatedTicketSource`` refuses the move to a done status unless the ticket's local done-gate
   receipt carries each declared item as VERIFIED.
 """
 
@@ -345,7 +345,7 @@ def done_gate_refusal(
     return f"{ticket_id} done gate: {', '.join(bad)}" if bad else None
 
 
-class GatedTicketService:
+class GatedTicketSource:
     """A ``ProtocolTicketService`` that refuses the move to a done status until the declared gate reads verified."""
 
     def __init__(
@@ -372,7 +372,7 @@ class GatedTicketService:
 __all__ = [
     "DEFAULT_CLAIM_LOCKS",
     "BusLedgerPort",
-    "GatedTicketService",
+    "GatedTicketSource",
     "InMemoryClaimLock",
     "LedgerClaimLock",
     "ProtocolLabFillClaimLock",

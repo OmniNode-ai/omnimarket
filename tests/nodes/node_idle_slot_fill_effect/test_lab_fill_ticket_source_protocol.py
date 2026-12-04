@@ -13,7 +13,7 @@ from omnibase_spi.protocols.services.protocol_ticket_service import (
 )
 
 from omnimarket.handlers.lab_fill_ticket_source import (
-    InMemoryTicketService,
+    InMemoryTicketSource,
     read_open_launch_issues,
     resolve_ticket_service,
 )
@@ -75,7 +75,7 @@ def test_lab_fill_ticket_source_protocol_in_memory_adapter_swaps_by_overlay(
     tmp_path: Path,
 ) -> None:
     env = _env(tmp_path, "in_memory")
-    registry = {"in_memory": lambda _cfg: InMemoryTicketService(TICKETS)}
+    registry = {"in_memory": lambda _cfg: InMemoryTicketSource(TICKETS)}
     service = resolve_ticket_service(env, registry)
     assert isinstance(service, ProtocolTicketService)
     operator, issues = read_open_launch_issues(env, registry)
@@ -89,7 +89,7 @@ def test_lab_fill_ticket_source_protocol_linear_adapter_is_the_declared_default(
     env = _env(tmp_path, "linear")
     service = resolve_ticket_service(env)
     assert isinstance(service, ProtocolTicketService)
-    assert type(service).__name__ == "LinearTicketService"
+    assert type(service).__name__ == "LinearTicketSource"
 
 
 def test_lab_fill_ticket_source_protocol_unknown_adapter_refuses_naming_it(
@@ -155,13 +155,13 @@ def _page_fake(total: int):
 async def test_lab_fill_ticket_source_protocol_linear_reads_an_operator_with_7040_open_issues(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from omnimarket.handlers.lab_fill_ticket_source import LinearTicketService
+    from omnimarket.handlers.lab_fill_ticket_source import LinearTicketSource
     from omnimarket.nodes.node_linear_snapshot_effect.handlers import (
         handler_linear_snapshot as snapshot,
     )
 
     monkeypatch.setattr(snapshot, "http_post", _page_fake(7040))
-    service = LinearTicketService()
+    service = LinearTicketSource()
     # "me" is the signed-in user, who owns every row the read returns
     rows = await service.list_tickets(
         {"assignee": "me", "labels": ["launch"], "status_types": ["unstarted"]}, 8000

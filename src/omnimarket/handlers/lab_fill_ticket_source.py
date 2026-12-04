@@ -41,7 +41,7 @@ from omnimarket.models.lab_fill.model_lab_fill_ticket_source import (
 AdapterFactory = Callable[[ModelLabFillTicketSource], ProtocolTicketService]
 
 
-class InMemoryTicketService:
+class InMemoryTicketSource:
     """A ``ProtocolTicketService`` over a list of ticket dicts, for tests and the overlay's ``in_memory`` key."""
 
     def __init__(self, tickets: list[dict[str, Any]] | None = None) -> None:
@@ -131,7 +131,7 @@ def _filtered(
     return out
 
 
-class LinearTicketService:
+class LinearTicketSource:
     """Read-only ``ProtocolTicketService`` over the signed-in user's open Linear issues.
 
     Reads with the Linear snapshot node's own query and transport (the key comes from the
@@ -206,8 +206,8 @@ class LinearTicketService:
 
 
 DEFAULT_REGISTRY: dict[str, AdapterFactory] = {
-    "linear": lambda _cfg: LinearTicketService(),
-    "in_memory": lambda _cfg: InMemoryTicketService(),
+    "linear": lambda _cfg: LinearTicketSource(),
+    "in_memory": lambda _cfg: InMemoryTicketSource(),
 }
 
 
@@ -274,8 +274,8 @@ def read_open_launch_issues(
 
 __all__ = [
     "DEFAULT_REGISTRY",
-    "InMemoryTicketService",
-    "LinearTicketService",
+    "InMemoryTicketSource",
+    "LinearTicketSource",
     "read_open_launch_issues",
     "resolve_ticket_service",
     "ticket_source",
