@@ -45,6 +45,7 @@ def unit_line_path_refusal(path: str) -> str | None:
         return f"{STORE_DSN_ENV_FILE_KEY} {path!r} is not an absolute path a unit line can carry unquoted"
     return None
 
+
 #: The keys the pool, tickets, brake and stop seams read; absent keys leave their seam unread, never unbound.
 SEAM_KEYS: tuple[str, ...] = (
     "pool_snapshot_path",

@@ -119,7 +119,6 @@ def test_live_profile_unit_exec_carries_profile_and_live_section(
         "floor_fill": OVERLAY,
         "floor_fill_live": {
             **section,
-            "store_dsn_env_file": None,
             # The optional policy keys the section does not carry, as the settings dump them.
             "brake_min_admitting_hosts": 1,
             "stop_modes": None,

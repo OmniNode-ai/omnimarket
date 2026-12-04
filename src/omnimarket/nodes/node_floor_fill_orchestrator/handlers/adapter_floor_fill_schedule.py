@@ -113,7 +113,10 @@ def overlay_json(
         "lab_hosts": rows,
     }
     if live is not None:
-        document[LIVE_OVERLAY_SECTION] = live.model_dump(mode="json", exclude_none=True)
+        live_document = live.model_dump(mode="json")
+        if live_document.get("store_dsn_env_file") is None:
+            live_document.pop("store_dsn_env_file", None)
+        document[LIVE_OVERLAY_SECTION] = live_document
     return json.dumps(document, sort_keys=True, separators=(",", ":"))
 
 
@@ -165,6 +168,11 @@ def render_systemd(
         "OMNI_HOME": root,
         "PATH": f"{user_home}/.local/bin:/usr/local/bin:/usr/bin:/bin",
     }
+    environment_file = (
+        ""
+        if live is None or live.store_dsn_env_file is None
+        else _environment_file_line(live.store_dsn_env_file)
+    )
     if live is not None:
         unit_variables.update(
             FloorFillUnitEnvironment()
@@ -182,11 +190,6 @@ def render_systemd(
             .variables
         )
     interval = f"{config.tick_interval_seconds}s"
-    environment_file = (
-        ""
-        if live is None or live.store_dsn_env_file is None
-        else _environment_file_line(live.store_dsn_env_file)
-    )
     service = (
         "# Rendered by the floor fill node (schedule install); the node contract owns the unit's name and\n"
         "# deadline and the overlay the interval, so change those and install again rather than editing this file.\n"
