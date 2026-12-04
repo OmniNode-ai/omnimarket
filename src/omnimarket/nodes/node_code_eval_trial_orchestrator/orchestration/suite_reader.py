@@ -189,11 +189,11 @@ class GitCodeEvalSuiteReader:
             check_files = self._check_files(
                 root, candidate.merge_commit, bound, changed
             )
+            check_paths = {file.path for file in check_files}
             held = tuple(
                 path
                 for path in changed
-                if path != contract_path
-                and path not in {file.path for file in check_files}
+                if path != contract_path and path not in check_paths
             )
         else:
             check_files = self._recorded_check_files(
