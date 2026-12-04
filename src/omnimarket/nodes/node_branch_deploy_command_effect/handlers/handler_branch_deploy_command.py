@@ -13,6 +13,11 @@ deploy agent throws a command signed with another key away without a job and wit
 the dev recovery's first command was lost that way), so a key that differs, or a check value the node did not serve, is a
 typed refusal and nothing is published; a mismatch names both check values in typed result fields (never a key). An
 overlay that does not set it publishes as before and says so in the result detail.
+
+The standalone entry can resolve the signing key from the effective overlay's signing_key_store block (OMN-24611).
+It reads that store once if the signing variable is unset or verify_env_key requires a comparison with the
+environment key. An explicit store refusal or a mismatch ends the command before publish. With no explicit reader
+the handler keeps the environment-first lookup and the host store fallback where the caller supplies one.
 """
 
 from __future__ import annotations
@@ -21,7 +26,7 @@ import hashlib
 import hmac
 import json
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -51,10 +56,14 @@ from omnimarket.nodes.node_branch_deploy_command_effect.overlay import (
     DEFAULT_HMAC_SECRET_FOLDER,
     NODE_NAME,
     ModelBranchDeployCommandOverlay,
+    ModelSigningKeyStoreOverlay,
     load_overlay,
 )
 from omnimarket.nodes.node_branch_deploy_command_effect.protocols.protocol_agent_key_check import (
     ProtocolAgentKeyCheck,
+)
+from omnimarket.nodes.node_branch_deploy_command_effect.protocols.protocol_signing_key import (
+    ProtocolSigningKey,
 )
 from omnimarket.nodes.node_deploy_agent_key_check_effect.handlers.handler_deploy_agent_key_check import (
     HandlerDeployAgentKeyCheck,
@@ -99,6 +108,11 @@ class HandlerBranchDeployCommand:
         key_check_reader: ProtocolAgentKeyCheck | None = None,
         settings_store: ProtocolSettingStore | None = None,
         overlay_store: ProtocolOverlayStore | None = None,
+        signing_key_reader: ProtocolSigningKey | None = None,
+        signing_key_reader_factory: Callable[
+            [ModelSigningKeyStoreOverlay], ProtocolSigningKey
+        ]
+        | None = None,
     ) -> None:
         self._settings_store = settings_store
         # The central settings store (OMN-24052). When given, every command reads this node's overlay from it first; the
@@ -109,6 +123,8 @@ class HandlerBranchDeployCommand:
         self._declared_store_resolved = False
         self._bus: Any = event_bus
         self._configured_key_check_reader = key_check_reader
+        self._configured_signing_key_reader = signing_key_reader
+        self._signing_key_reader_factory = signing_key_reader_factory
         self._configured_overlay = overlay
         self._environ: Mapping[str, str] = (
             environ if environ is not None else os.environ
@@ -121,10 +137,10 @@ class HandlerBranchDeployCommand:
             self._configured_overlay = load_overlay()
         return self._configured_overlay
 
-    def _key_check_enabled(self) -> bool:
+    def _key_check_enabled(self, overlay: ModelBranchDeployCommandOverlay) -> bool:
         """True when the overlay asks for the key check or a reader was injected."""
         return (
-            self._overlay.check_agent_key is True
+            overlay.check_agent_key is True
             or self._configured_key_check_reader is not None
         )
 
@@ -140,29 +156,37 @@ class HandlerBranchDeployCommand:
     def _refuse(
         self,
         request: ModelBranchDeployCommandRequest,
+        overlay: ModelBranchDeployCommandOverlay,
         detail: str,
+        *,
         signer_key_check: str = "",
         agent_key_check: str = "",
+        store_key_check: str = "",
     ) -> ModelBranchDeployCommandResult:
         return ModelBranchDeployCommandResult(
             correlation_id=request.correlation_id,
             mode=request.mode,
             status="refused",
-            detail=detail[: self._overlay.detail_max_chars],
+            detail=detail[: overlay.detail_max_chars],
             signer_key_check=signer_key_check,
             agent_key_check=agent_key_check,
+            store_key_check=store_key_check,
         )
 
     async def _key_check_refusal(
-        self, request: ModelBranchDeployCommandRequest, secret: str
+        self,
+        request: ModelBranchDeployCommandRequest,
+        overlay: ModelBranchDeployCommandOverlay,
+        secret: str,
     ) -> ModelBranchDeployCommandResult | None:
         """A refusal when the signing key is not shown to be the deploy agent's key, else None."""
-        if not self._key_check_enabled():
+        if not self._key_check_enabled(overlay):
             return None
         reading = await self._key_check_reader().read()
         if reading.status == "refused":
             return self._refuse(
                 request,
+                overlay,
                 f"the deploy agent's key check value was not served ({reading.detail}), so the signing key was not "
                 "checked; nothing was published",
             )
@@ -170,6 +194,7 @@ class HandlerBranchDeployCommand:
         if reading.key_check != mine:
             return self._refuse(
                 request,
+                overlay,
                 f"the signing key does not match the deploy agent's key (signer check {mine}, agent check "
                 f"{reading.key_check}); nothing was published",
                 signer_key_check=mine,
@@ -178,9 +203,10 @@ class HandlerBranchDeployCommand:
         return None
 
     def _build_envelope(
-        self, request: ModelBranchDeployCommandRequest
+        self,
+        request: ModelBranchDeployCommandRequest,
+        overlay: ModelBranchDeployCommandOverlay,
     ) -> dict[str, Any]:
-        overlay = self._overlay
         if request.form == "code_ref_pin":
             return self._build_pin_envelope(request)
         envelope: dict[str, Any] = {
@@ -231,16 +257,67 @@ class HandlerBranchDeployCommand:
             )
         return envelope
 
-    async def _resolve_secret(self, name: str) -> str:
-        """The signing key: the environment first, then the injected secret store's folder (OMN-19998)."""
-        value = self._environ.get(name, "").strip()
-        if value or self._settings_store is None:
-            return value
+    async def _read_host_signing_key(
+        self, overlay: ModelBranchDeployCommandOverlay, name: str
+    ) -> str:
+        if self._settings_store is None:
+            return ""
         stored = await self._settings_store.read(
-            self._overlay.hmac_secret_folder or DEFAULT_HMAC_SECRET_FOLDER,
-            self._overlay.hmac_secret_key or name,
+            overlay.hmac_secret_folder or DEFAULT_HMAC_SECRET_FOLDER,
+            overlay.hmac_secret_key or name,
         )
         return stored.get_secret_value().strip() if stored is not None else ""
+
+    async def _resolve_signing_key(
+        self,
+        request: ModelBranchDeployCommandRequest,
+        overlay: ModelBranchDeployCommandOverlay,
+        name: str,
+    ) -> str | ModelBranchDeployCommandResult:
+        env_key = self._environ.get(name, "").strip()
+        config = overlay.signing_key_store
+        if env_key and (config is None or not config.verify_env_key):
+            return env_key
+
+        reader = self._configured_signing_key_reader
+        if (
+            reader is None
+            and config is not None
+            and self._signing_key_reader_factory is not None
+        ):
+            reader = self._signing_key_reader_factory(config)
+        if reader is None:
+            return env_key or await self._read_host_signing_key(overlay, name)
+
+        reading = await reader.read()
+        if reading.status == "refused":
+            if env_key:
+                detail = (
+                    "the signing key variable is set but the secret store did not return the dev key to check "
+                    f"it against ({reading.detail}); nothing was published"
+                )
+            else:
+                detail = (
+                    "the signing key variable is not set and the secret store did not return it "
+                    f"({reading.detail}); nothing was published"
+                )
+            return self._refuse(request, overlay, detail)
+
+        stored_key = reading.key.get_secret_value().strip()
+        if not env_key:
+            return stored_key
+        signer_check = key_check_value(env_key)
+        store_check = key_check_value(stored_key)
+        if signer_check == store_check:
+            return env_key
+        return self._refuse(
+            request,
+            overlay,
+            f"the signing key in the environment is not the dev signing key of the store (signer check "
+            f"{signer_check}, store check {store_check}); nothing was published",
+            signer_key_check=signer_check,
+            store_key_check=store_check,
+        )
 
     def _store(self) -> ProtocolOverlayStore | None:
         """The injected store, else the one the declared settings source names, built once (the auto-wired path)."""
@@ -249,9 +326,9 @@ class HandlerBranchDeployCommand:
             self._declared_store_resolved = True
         return self._overlay_store
 
-    async def _refresh_overlay_from_store(
+    async def _resolve_overlay(
         self, request: ModelBranchDeployCommandRequest
-    ) -> ModelBranchDeployCommandResult | None:
+    ) -> ModelBranchDeployCommandOverlay | ModelBranchDeployCommandResult:
         """Take this command's overlay from the settings store, or return the refusal that says why it cannot be.
 
         A store that holds the overlay wins over the file on every command, so a value set in the store is the next
@@ -269,11 +346,11 @@ class HandlerBranchDeployCommand:
                 detail=f"the declared settings source could not be built ({type(exc).__name__}); nothing was published",
             )
         if store is None:
-            return None
+            return self._overlay
         try:
             document = await StoreOverlayReader(store).read_document(NODE_NAME)
         except OverlayAbsentFromStoreError:
-            return None
+            return self._overlay
         except (
             Exception
         ) as exc:  # any backend failure is one fact: the store did not answer
@@ -284,9 +361,7 @@ class HandlerBranchDeployCommand:
                 detail=f"the settings store did not answer ({type(exc).__name__}); nothing was published",
             )
         try:
-            self._configured_overlay = ModelBranchDeployCommandOverlay.model_validate(
-                document
-            )
+            return ModelBranchDeployCommandOverlay.model_validate(document)
         except ValidationError:
             return ModelBranchDeployCommandResult(
                 correlation_id=request.correlation_id,
@@ -294,15 +369,13 @@ class HandlerBranchDeployCommand:
                 status="refused",
                 detail="the settings store holds an overlay document this node refuses; nothing was published",
             )
-        return None
 
     async def handle(
         self, request: ModelBranchDeployCommandRequest
     ) -> ModelBranchDeployCommandResult:
-        store_refusal = await self._refresh_overlay_from_store(request)
-        if store_refusal is not None:
-            return store_refusal
-        overlay = self._overlay
+        overlay = await self._resolve_overlay(request)
+        if isinstance(overlay, ModelBranchDeployCommandResult):
+            return overlay
         if overlay.hmac_secret_env is None:
             return ModelBranchDeployCommandResult(
                 correlation_id=request.correlation_id,
@@ -310,7 +383,11 @@ class HandlerBranchDeployCommand:
                 status="refused",
                 detail="the overlay names no signing key variable (hmac_secret_env is absent)",
             )
-        secret = await self._resolve_secret(overlay.hmac_secret_env)
+        secret = await self._resolve_signing_key(
+            request, overlay, overlay.hmac_secret_env
+        )
+        if isinstance(secret, ModelBranchDeployCommandResult):
+            return secret
         if not secret:
             return ModelBranchDeployCommandResult(
                 correlation_id=request.correlation_id,
@@ -318,10 +395,10 @@ class HandlerBranchDeployCommand:
                 status="refused",
                 detail="the deploy agent rejects unsigned commands and the signing key named by the overlay is not set",
             )
-        refusal = await self._key_check_refusal(request, secret)
+        refusal = await self._key_check_refusal(request, overlay, secret)
         if refusal is not None:
             return refusal
-        envelope = self._build_envelope(request)
+        envelope = self._build_envelope(request, overlay)
         signed = _sign_envelope(envelope, secret)
         try:
             await self._bus.publish(
@@ -337,7 +414,7 @@ class HandlerBranchDeployCommand:
                 detail=type(exc).__name__,
             )
         detail = f"published to {self._topic}"
-        if not self._key_check_enabled():
+        if not self._key_check_enabled(overlay):
             detail += (
                 " (the signing key was not checked against the deploy agent's key: "
                 "the overlay does not ask for the key check)"

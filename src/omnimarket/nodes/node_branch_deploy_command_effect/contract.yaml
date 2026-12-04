@@ -85,7 +85,14 @@ externally_consumed_topics:
 secret_dependencies:
   DEPLOY_AGENT_HMAC_SECRET:
     required: true
-    description: "Shared HMAC secret the deploy agent verifies on every command; the overlay's hmac_secret_env names the variable; the environment is read first, then the secret store folder the overlay's hmac_secret_folder names (default /shared/env) through the host's declared store config. Its one-way check value is compared with the deploy agent's expected key check value, served by node_deploy_agent_key_check_effect, before every publish."
+    description: >-
+      HMAC key the deploy agent verifies on every command. The overlay's hmac_secret_env
+      names the environment variable. The standalone entry uses signing_key_store
+      when declared and the variable is unset, or to check the environment key
+      when verify_env_key is true. Without that block, the host store can resolve
+      the key named by hmac_secret_key or hmac_secret_env from hmac_secret_folder
+      (default /shared/env). When check_agent_key is set, the signer compares its
+      key check value with the value served by node_deploy_agent_key_check_effect.
 
 dependencies:
   packages:
@@ -97,3 +104,4 @@ metadata:
   author: "OmniNode Platform Team"
   related_tickets:
     - "OMN-24027"
+    - "OMN-24611"

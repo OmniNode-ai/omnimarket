@@ -31,6 +31,9 @@ from omnimarket.nodes.node_branch_deploy_command_effect.handlers.handler_branch_
     HandlerBranchDeployCommand,
     _sign_envelope,
 )
+from omnimarket.nodes.node_branch_deploy_command_effect.overlay import (
+    ModelBranchDeployCommandOverlay,
+)
 from tests.nodes.node_branch_deploy_command_effect.support import (
     SIGNING_ENV,
     SIGNING_KEY,
@@ -228,8 +231,9 @@ async def test_failing_control_always_sibling_tags_fails_byte_identity(
     def _always(
         build_self: HandlerBranchDeployCommand,
         build_request: ModelBranchDeployCommandRequest,
+        build_overlay: ModelBranchDeployCommandOverlay,
     ) -> dict[str, Any]:
-        envelope = original(build_self, build_request)
+        envelope = original(build_self, build_request, build_overlay)
         envelope["sibling_tags"] = {}
         return envelope
 
