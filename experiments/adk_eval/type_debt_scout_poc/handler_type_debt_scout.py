@@ -75,10 +75,7 @@ class ModelTrackBConfig(BaseModel):
     model_id: str = Field(
         ...,
         min_length=1,
-        description=(
-            "Model identifier passed to the provider and the LLM request; "
-            "a deployment fact with no default."
-        ),
+        description="Model identifier passed to the provider and the LLM request.",
     )
     max_tokens: int = Field(
         default=_DEFAULT_MAX_TOKENS,

@@ -4690,7 +4690,7 @@ jobs:
       contents: read
     uses: ./.github/workflows/hardcoded-model-config-reusable.yml
     with:
-      core_ref: 095ea7558cf0584f84ef4ba71319ef66ec0369e1  # pragma: allowlist secret
+      core_ref: 095ea7558cf0584f84ef4ba71319ef66ec0369e1
 
   # Canonical-file-shape ratchet (OMN-20304). Operator ruling 2026-10-01: no
   # new scripts, plugins or exceptions in any repository. Refuses a new code
