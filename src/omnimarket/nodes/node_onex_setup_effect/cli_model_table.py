@@ -553,9 +553,10 @@ class ModelTable(Widget):
         self.query_one("#mt-rows", DataTable).focus()
 
     def current(self) -> ModelCatalogEntry | None:
-        rows = self.query_one("#mt-rows", DataTable)
-        if not rows.row_count:
+        found = list(self.query("#mt-rows").results(DataTable))
+        if not found or not found[0].row_count:
             return None
+        rows = found[0]
         key = rows.coordinate_to_cell_key(rows.cursor_coordinate).row_key.value
         return next((e for e in self._entries if entry_key(e) == key), None)
 
@@ -755,7 +756,12 @@ class ModelTable(Widget):
                 cells[column] = _cut_middle(name, room)
 
     def _redraw(self) -> None:
-        rows = self.query_one("#mt-rows", _Rows)
+        # A read can land before the rows are composed or after they are taken
+        # down (a tab closing); there is then nothing to draw.
+        found = list(self.query("#mt-rows").results(_Rows))
+        if not found:
+            return
+        rows = found[0]
         keep = self.current()
         self._name_cut = None
         rows.clear()

@@ -4,7 +4,7 @@
 
 One test per fault, named for it:
   R1  two servers with the same model id: the wrong one is numbered.
-  R2  a failed model delegation still tries is listed as skipped.
+  R2  a failed model is numbered, even first, instead of listed as skipped.
   R3  x on a provider's only model asks nothing and removes nothing.
   R4  a refused key reads "Not working" in the Details.
   R5  the d window says the old status words and the stored diagnostic.
@@ -124,29 +124,44 @@ async def test_the_server_delegation_names_is_numbered() -> None:
         assert _TWO in first, [str(k.value) for k in _grid(the_app).rows]
 
 
-async def test_a_failed_model_still_tried_is_not_called_skipped() -> None:
-    """R2: delegation's order names it, so it keeps its number and its status."""
+@pytest.mark.parametrize("picked", [False, True])
+@pytest.mark.parametrize("size", [(120, 34), (80, 24)])
+async def test_a_failed_model_is_skipped_and_never_first(
+    picked: bool, size: tuple[int, int]
+) -> None:
+    """R2: AC73 puts it under Skipped with no number, even while delegation's
+    order still names its endpoint; the next model is 1."""
 
     def chosen() -> ModelTuiSelection:
         return ModelTuiSelection(
             entries=(
+                model_entry("demo", provider="local", url=LOCAL_URL, status="failed"),
                 model_entry(AION3),
-                model_entry(QWEN, provider="local", url=LOCAL_URL, status="failed"),
-            )
+            ),
+            first=("local", "demo") if picked else None,
+            first_url=LOCAL_URL if picked else None,
         )
 
     reading = _routes(
-        ("", QWEN, f"{LOCAL_URL}/v1/chat/completions"),
+        ("", "demo", f"{LOCAL_URL}/v1/chat/completions"),
         ("openrouter", AION3, "https://example.invalid/v1/chat/completions"),
-        order=(QWEN, AION3),
+        order=("demo", AION3),
     )
     the_app = app(chosen=chosen, reading=reading)
-    async with the_app.run_test(size=(120, 34)) as pilot:
+    async with the_app.run_test(size=size) as pilot:
         await _open(pilot)
-        assert "SKIPPED" not in screen_text(the_app), screen_text(the_app)
-        row = _lines(the_app, "Qwen3.8-27B", "Not working")
-        assert row, screen_text(the_app)
-        assert " 1 " in row[0], screen_text(the_app)
+        screen = screen_text(the_app)
+        lines = screen.splitlines()
+        heading = next(i for i, s in enumerate(lines) if "SKIPPED" in s)
+        failed = next(
+            i
+            for i, s in enumerate(lines)
+            if "demo" in s and "Not working" in s and "$" in s
+        )
+        assert failed > heading, screen
+        assert " 1 " not in lines[failed], screen
+        first = _lines(the_app, "aion-3.0", "$")[0]
+        assert " 1 " in first, screen
 
 
 def _one_hosted(local: str = "ready"):
@@ -288,3 +303,19 @@ async def test_the_details_of_a_middle_row_can_be_reached() -> None:
         await settle(pilot, 8)
         assert _lines(the_app, "model-01", "$"), screen_text(the_app)
         assert _grid(the_app).cursor_row == at
+
+
+@pytest.mark.parametrize("gone", ["#mt-rows", "#models"])
+@pytest.mark.parametrize("landing", ["usage_read", "_show_selection"])
+async def test_a_read_that_lands_without_the_table_does_not_crash(
+    landing: str, gone: str
+) -> None:
+    """A read can finish while the table is being taken down (seen under load
+    as NoMatches '#mt-rows' when a test closed the app)."""
+    the_app = app()
+    async with the_app.run_test(size=(120, 34)) as pilot:
+        await _open(pilot)
+        page = the_app.screen
+        await page.query_one(gone).remove()
+        getattr(page, landing)()
+        await settle(pilot, 4)
