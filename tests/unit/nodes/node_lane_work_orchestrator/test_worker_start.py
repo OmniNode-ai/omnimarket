@@ -164,10 +164,15 @@ def test_the_four_host_paths_are_declared_defaults_and_the_sketch_names_each() -
     assert all(getattr(declared, key) is None for key in _STORE_ONLY)
 
 
-def test_a_start_with_the_declared_defaults_and_the_sketch_sha_is_not_refused() -> None:
+def test_a_start_with_the_declared_defaults_and_the_sketch_sha_is_not_refused(
+    tmp_path: Path,
+) -> None:
     with_defaults = load_orchestrator_overlay()
     assert with_defaults.worker_start.unset() == _STORE_ONLY
-    store_row = {key: TEST_WORKER_SETTINGS[key] for key in _STORE_ONLY}
+    store_row = {
+        **{key: TEST_WORKER_SETTINGS[key] for key in _STORE_ONLY},
+        "brief_path": str(tmp_path / "briefs"),
+    }
     ready = with_defaults.model_copy(
         update={"worker_start": with_defaults.worker_start.model_copy(update=store_row)}
     )
@@ -181,7 +186,7 @@ def test_a_start_with_the_declared_defaults_and_the_sketch_sha_is_not_refused() 
         == TEST_WORKER_SETTINGS["ledger_path"]
     )
     brief = unit.argv[unit.argv.index("--brief") + 1]
-    assert brief.startswith(f"{TEST_WORKER_SETTINGS['brief_path']}/")
+    assert brief.startswith(f"{tmp_path / 'briefs'}/")
     assert "{" not in brief
 
 
