@@ -16,7 +16,7 @@ requirements:
     statement: 'AC1: every omnimarket pull request runs the hard-coded model guard over the whole tree against config/hardcoded_model_config_baseline.yaml, inside CI Summary -- falsifier: a pull request
       adding a model name as a routing choice in src merges green'
 - id: req-omn26651-planted-forms
-  statement: Each form of model choice found in the 27 is refused by the guard, or is not yet refused and a tripwire test names it.
+  statement: Each form of model choice found in the 27 is refused by the guard at the pinned commit.
   acceptance:
   - id: AC2
     statement: 'AC2: planted cases for every form found in the 27 (bare model id, local-qwen alias, environment name, price key, engine label) are each refused or listed as a named allowed label --
@@ -53,7 +53,7 @@ dod_evidence:
     cwd: .
 - id: dod-omn26651-ac2
   description: A planted bare model id, price key, environment name, model value, tier alias, engine label and inference endpoint are each refused by the guard and the same file without them is clean;
-    the bare local-qwen alias is named by a tripwire test as not yet refused at the pinned commit (omnibase_core#2364 carries the rule).
+    the bare local-qwen alias is refused too, now that the installed core carries its rule.
   source: manual
   binds_ac:
   - AC2
@@ -93,4 +93,11 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/test_pricing_model_bindings_in_overlay_omn26651.py tests/nodes/node_hook_install_emission_compute/test_tool_declared_by_request_omn26651.py tests/nodes/node_lab_daemon_sync_effect/test_lab_daemon_sync_trigger_declared_omn26651.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26651-baseline-recorded-at-rebased-head
+  description: The baseline is re-recorded over the tree at the head that merges dev, so the guard reads every finding of that tree as covered by one entry and none as new; the one family L entry (the lane work classifier's bootstrap overlay read) is a family the pinned guard judges and the enrolled set names it.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/ci/test_omn26651_hardcoded_model_config_wiring.py -q --no-cov -n 0 -p no:randomly -k "enrolled_families or planted or shape"
     cwd: .

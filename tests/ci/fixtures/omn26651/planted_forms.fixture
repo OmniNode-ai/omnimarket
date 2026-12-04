@@ -22,6 +22,10 @@ model value in yaml:
   path: src/omnimarket/nodes/node_planted_effect/planted.yaml
   text: "model: deepseek-chat\n"
   family: M
+local-qwen alias:
+  path: src/omnimarket/nodes/node_planted_effect/handler_planted.py
+  text: "BACKEND_LABEL = \"local-qwen\"\n"
+  family: M
 tier alias:
   path: src/omnimarket/nodes/node_planted_effect/planted.yaml
   text: "model: sonnet\n"

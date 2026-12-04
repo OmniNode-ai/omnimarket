@@ -366,6 +366,9 @@ entries:
   - path: config/test_selection_replay_receipt.json
     family: M
     content_sha1: b552b884acd6ac01c281c75c38e65fcac2e859e6
+  - path: contracts/evidence/OMN-26731/ac3-own-key-delegation-receipt.json
+    family: M
+    content_sha1: 36093a9a108e1caeafaf5b8b09653357c4d6b5ee
   - path: docs/evidence/OMN-17013-deployed-bus-receipt.json
     family: M
     content_sha1: 03062ffa98c8821828a6e6fc6d0c20dd5cf233d0
@@ -674,25 +677,40 @@ entries:
     content_sha1: 0968740fa2b9e20378d2b2ce3f3f7fb1536ee186
   - path: src/omnimarket/configs/byok_provider_backends.v1.yaml
     family: E
+    content_sha1: 20c4d85d02dc0ae4586b503ebe5262b3572824a6
+  - path: src/omnimarket/configs/byok_provider_backends.v1.yaml
+    family: E
     content_sha1: 40f4304cba0f749175a18cdcfed33c3f78bd6f5a
   - path: src/omnimarket/configs/byok_provider_backends.v1.yaml
     family: E
     content_sha1: 4c67a6f40a582c780265ae8b0ffeaf8bc69e6adc
   - path: src/omnimarket/configs/byok_provider_backends.v1.yaml
     family: E
-    content_sha1: 62b0f3fc18490f2819d7c656d862e367e0993b45
+    content_sha1: 52b605b1d77b6eaf71c23c5068b459ebb6cc9d2d
   - path: src/omnimarket/configs/byok_provider_backends.v1.yaml
     family: E
-    content_sha1: 62b0f3fc18490f2819d7c656d862e367e0993b45
+    content_sha1: 52b605b1d77b6eaf71c23c5068b459ebb6cc9d2d
+  - path: src/omnimarket/configs/byok_provider_backends.v1.yaml
+    family: E
+    content_sha1: 598a8beac6c2872011dd8526f08a97e78b76ff49
   - path: src/omnimarket/configs/byok_provider_backends.v1.yaml
     family: E
     content_sha1: 67b51afe99aedf834c29bb2d1a64bd4b2234ecc4
   - path: src/omnimarket/configs/byok_provider_backends.v1.yaml
     family: E
+    content_sha1: 690e98a51d1f35f2a2f48cfa0e19e72ec1dadef5
+  - path: src/omnimarket/configs/byok_provider_backends.v1.yaml
+    family: E
     content_sha1: 6c0816ae29ccea77cada1c33462582aeaa4c8b78
   - path: src/omnimarket/configs/byok_provider_backends.v1.yaml
     family: E
+    content_sha1: 9b28235e45664f043acc8450b41e4e06c7279668
+  - path: src/omnimarket/configs/byok_provider_backends.v1.yaml
+    family: E
     content_sha1: a2370e85611996ca09da30bee726d7823c8bad20
+  - path: src/omnimarket/configs/byok_provider_backends.v1.yaml
+    family: E
+    content_sha1: b0abbff2196b4a4a6de61e1f9b446d770037b7e7
   - path: src/omnimarket/configs/byok_provider_backends.v1.yaml
     family: E
     content_sha1: b3156045d9f54e183d7058876c4f6bf11ad052ab
@@ -708,6 +726,9 @@ entries:
   - path: src/omnimarket/configs/byok_provider_backends.v1.yaml
     family: E
     content_sha1: d97ccc7b312cda3d0a7b59b165f489550dc91d93
+  - path: src/omnimarket/configs/byok_provider_backends.v1.yaml
+    family: E
+    content_sha1: e590431cde710692a72bc64c9ac46e5ab8620747
   - path: src/omnimarket/configs/byok_provider_backends.v1.yaml
     family: E
     content_sha1: f1f1664c40bb0c2fe63122bde80a766ad1bba7d5
@@ -729,6 +750,12 @@ entries:
   - path: src/omnimarket/configs/byok_provider_backends.v1.yaml
     family: M
     content_sha1: 18460bb467a36cb208928211b9d07b12c584bada
+  - path: src/omnimarket/configs/byok_provider_backends.v1.yaml
+    family: M
+    content_sha1: 2235cc32724b301ddaffd2da1a0607722f59c8bb
+  - path: src/omnimarket/configs/byok_provider_backends.v1.yaml
+    family: M
+    content_sha1: 2235cc32724b301ddaffd2da1a0607722f59c8bb
   - path: src/omnimarket/configs/byok_provider_backends.v1.yaml
     family: M
     content_sha1: 2d0875fba5c6d04f72bb65e51ab88c411b96f168
@@ -777,6 +804,9 @@ entries:
   - path: src/omnimarket/configs/byok_provider_backends.v1.yaml
     family: M
     content_sha1: 948932b50c294dfe7bd3f5d6056b0d50f0ee3e39
+  - path: src/omnimarket/configs/byok_provider_backends.v1.yaml
+    family: M
+    content_sha1: 9cdae966a96941970853b53549887952bc8ea959
   - path: src/omnimarket/configs/byok_provider_backends.v1.yaml
     family: M
     content_sha1: ae377b204aa47981e58613fea0d3f150b844dba3
@@ -2108,7 +2138,19 @@ entries:
     content_sha1: 31970013152298d32a2cd6701eeeb6d80672cd4a
   - path: src/omnimarket/handlers/model_provider_labels.py
     family: N
-    content_sha1: fb2afe5f64a4351abc4ca7fe5a9ea50d24d10c17
+    content_sha1: 3cdcc4820ed9e0176ce322c4e17da5abf06b56be
+  - path: src/omnimarket/handlers/routing/byok_catalog_providers.yaml
+    family: E
+    content_sha1: 61d7048814fef3ce6bcdda040608a308677e9843
+  - path: src/omnimarket/handlers/routing/byok_catalog_providers.yaml
+    family: E
+    content_sha1: fd8ac9cf4f5e78d5e00c0e1fc0b9a8b8e379c73e
+  - path: src/omnimarket/handlers/routing/byok_catalog_withheld_providers.yaml
+    family: E
+    content_sha1: 4fe745bf651f4704f8539aad8e287e7ce3988c8d
+  - path: src/omnimarket/handlers/routing/byok_catalog_withheld_providers.yaml
+    family: E
+    content_sha1: cbc29a5e277f79f2de46aa59bd01215ff1c0267a
   - path: src/omnimarket/handlers/routing/delegation_backend_resolution.py
     family: E
     content_sha1: a7b5ca6d39ae601d27642733f37538635a46bd79
@@ -2117,7 +2159,7 @@ entries:
     content_sha1: c180c124f504131592815848b47dcea21a5e9340
   - path: src/omnimarket/models/delegation/model_delegation_target.py
     family: N
-    content_sha1: 1db41f963737c12d92f725c2ec846b7e1ea8971d
+    content_sha1: c2508b3bc4936dd1e15763e29832631cb302a31f
   - path: src/omnimarket/models/delegation/wire/model_bifrost_delegation_config.py
     family: M
     content_sha1: 618345c1d4b68ccf3a9ba892b16d7c420a259c9c
@@ -2202,9 +2244,6 @@ entries:
   - path: src/omnimarket/models/model_execution_identity.py
     family: N
     content_sha1: 7f0c3d4bae85194c469d477105c2db42b507c0e5
-  - path: src/omnimarket/models/model_provider_name.py
-    family: N
-    content_sha1: 720709d2b4b1efcea9c9b2474f71b9dfdc9728e1
   - path: src/omnimarket/models/remote_lane_placement/model_remote_lane_placement.py
     family: N
     content_sha1: 7ca793dec79e9930433a7d140da621aa806046a9
@@ -2784,15 +2823,27 @@ entries:
   - path: src/omnimarket/nodes/node_hook_delegate_effect/tests/test_hook_delegate.py
     family: M
     content_sha1: 329bf9b6c2c59e74f5fbef0de065d9fbfbde7f80
+  - path: src/omnimarket/nodes/node_hook_delegate_effect/tests/test_hook_output_omn26688.py
+    family: M
+    content_sha1: 158a886c6c4b83d44d5bcdb40c516dd74a8d7401
+  - path: src/omnimarket/nodes/node_hook_delegate_effect/tests/test_hook_output_omn26688.py
+    family: M
+    content_sha1: 3f2acc8ff0ac3415fa865cd7ff6e13f763c528cb
+  - path: src/omnimarket/nodes/node_hook_delegate_effect/tests/test_prompt_delegate.py
+    family: M
+    content_sha1: 0f2dc7f0999161beb2c646af2f8b558dae9952c2
   - path: src/omnimarket/nodes/node_hook_delegate_effect/tests/test_prompt_delegate.py
     family: M
     content_sha1: 2e13ddd16e6c8614d2fa8ec3723a95e7ed30206a
   - path: src/omnimarket/nodes/node_hook_delegate_effect/tests/test_prompt_delegate.py
     family: M
-    content_sha1: 53899ba8e102878b3d73901cd7095b0b6d8ccd51
-  - path: src/omnimarket/nodes/node_hook_delegate_effect/tests/test_prompt_delegate.py
-    family: M
     content_sha1: a9d5f92ebbf7244139daaa7f1586da9a49d55980
+  - path: src/omnimarket/nodes/node_hook_delegate_effect/tests/test_prompt_delegate_claude_tools.py
+    family: M
+    content_sha1: 2e13ddd16e6c8614d2fa8ec3723a95e7ed30206a
+  - path: src/omnimarket/nodes/node_hook_delegate_effect/tests/test_prompt_delegate_claude_tools.py
+    family: M
+    content_sha1: 9a2083ceee4071fd89456df9b4e2e916c8e27cd2
   - path: src/omnimarket/nodes/node_hostile_reviewer_orchestrator/model_config_loader.py
     family: N
     content_sha1: 7de257d089a31546dc1641588cb85f9384a9c7ed
@@ -2994,6 +3045,21 @@ entries:
   - path: src/omnimarket/nodes/node_lane_queue_start_decision_compute/models/model_lane_queue_start_decision.py
     family: N
     content_sha1: 1526da3faee804bd7ab0e5737c5fabc262011616
+  - path: src/omnimarket/nodes/node_lane_work_event_classify_compute/handlers/handler_lane_work_event_classify.py
+    family: L
+    content_sha1: 2b1db6475b95f14fcb4d2682ada863cb833cecd1
+  - path: src/omnimarket/nodes/node_lane_work_orchestrator/overlay.example.yaml
+    family: M
+    content_sha1: 77c8f0d91e5be2d19686cd6cca16e62e74443322
+  - path: src/omnimarket/nodes/node_lane_work_orchestrator/overlay.example.yaml
+    family: M
+    content_sha1: 99900a906ce4c9b4a4a3df807b9ea286397bb9c4
+  - path: src/omnimarket/nodes/node_lane_work_orchestrator/overlay.example.yaml
+    family: M
+    content_sha1: d5e224d550374eff2de5b1e71b6d8ca77ff9f0aa
+  - path: src/omnimarket/nodes/node_lane_work_orchestrator/overlay.example.yaml
+    family: M
+    content_sha1: fd73d1983d296c307c1e55da452d791b83a794f7
   - path: src/omnimarket/nodes/node_llm_codegen_effect/handlers/handler_llm_codegen.py
     family: M
     content_sha1: 5a88e256aac07d1343debeb24c29701a4c8392d8
@@ -3555,6 +3621,30 @@ entries:
   - path: tests/constants.py
     family: M
     content_sha1: d4d960cf9b9e43c754d68b9412546bf375de5d8d
+  - path: tests/contracts/test_omn26728_tier_receipts.py
+    family: M
+    content_sha1: 1442b589ff7678280b694e2ee2aec1e158ef3bb2
+  - path: tests/contracts/test_omn26728_tier_receipts.py
+    family: M
+    content_sha1: 14e3e9055e70423d612975be044ed90785a1c0ab
+  - path: tests/contracts/test_omn26728_tier_receipts.py
+    family: M
+    content_sha1: 3c234c046d9668a474c4d9c68d0587a7c67b7321
+  - path: tests/contracts/test_omn26728_tier_receipts.py
+    family: M
+    content_sha1: 53a078f32c25d7b580f2f91806ac0589dab72c83
+  - path: tests/contracts/test_omn26728_tier_receipts.py
+    family: M
+    content_sha1: 801b7eeb1536540b9f24e6d38791e4c750fa7429
+  - path: tests/contracts/test_omn26728_tier_receipts.py
+    family: M
+    content_sha1: 99f102ced6cb26e7f243d9029fe1929f25829538
+  - path: tests/contracts/test_omn26728_tier_receipts.py
+    family: M
+    content_sha1: d76a4ee3d249bbff7cddde76c3a8a06f71b35e96
+  - path: tests/contracts/test_omn26728_tier_receipts.py
+    family: M
+    content_sha1: f232dea9437cc1dfd5f5272835eb148dfb1baf9d
   - path: tests/delegation_golden/runner.py
     family: E-LAN
     content_sha1: 9d4eafd7acdd53c3ed0509bba366e295758de87d
@@ -3579,6 +3669,18 @@ entries:
   - path: tests/delegation_golden/test_runner_corpus_pacing.py
     family: M
     content_sha1: bffc6b68ff9186cb28daa3be93c526abfb9880e4
+  - path: tests/delegation_golden/test_runner_local_target_follows_pricing_omn26043.py
+    family: M
+    content_sha1: 48741be0dd688559205eddfca959981086a9dd55
+  - path: tests/delegation_golden/test_runner_local_target_follows_pricing_omn26043.py
+    family: M
+    content_sha1: 6a99a8930ead89b5f612fa0346ab7a911f2f9dab
+  - path: tests/delegation_golden/test_runner_local_target_follows_pricing_omn26043.py
+    family: M
+    content_sha1: 87a3f6e97f596c35f297c8a5885e9823a6fbaa84
+  - path: tests/delegation_golden/test_runner_local_target_follows_pricing_omn26043.py
+    family: M
+    content_sha1: a1096c16381257635b10faa75847cfc3b0438be5
   - path: tests/delegation_golden/test_runner_terminal_ok_omn13543.py
     family: M
     content_sha1: 001fd2df57e3f8641df7601d7784e293a4a39bd2
@@ -5948,6 +6050,9 @@ entries:
     content_sha1: 270ec5b538f00c54f64256133dcdad145fbb022e
   - path: tests/fixtures/harness_handlers/delegation_routing.harness.overlay.yaml
     family: M
+    content_sha1: 2724aa61917616efb0a8d9f57e4fb0ea6bdda5d2
+  - path: tests/fixtures/harness_handlers/delegation_routing.harness.overlay.yaml
+    family: M
     content_sha1: 45e9e41cb081950fc2295663b14313c2381c455d
   - path: tests/fixtures/harness_handlers/delegation_routing.harness.overlay.yaml
     family: M
@@ -6126,6 +6231,9 @@ entries:
   - path: tests/fixtures/omn19987/run_step_chain.json
     family: M
     content_sha1: 98e5c56174ea36b0f0a1cec8803ff13e6b75081a
+  - path: tests/fixtures/omn26859/own_key_delegation_terminal.json
+    family: M
+    content_sha1: e245e6c4ddc9393856b259f2f3c55fa38b74cb0d
   - path: tests/fixtures/openrouter_models_2026_10_25.json
     family: M
     content_sha1: 411314d2b7c78df4c7474e027430b9062285c665
@@ -6708,6 +6816,18 @@ entries:
   - path: tests/handlers/routing/test_delegation_check_responder_chain.py
     family: M
     content_sha1: 28f2be5c1c12ae71d3009823f18d44ba422b6f47
+  - path: tests/handlers/routing/test_omn26464_gateway_rung_chain.py
+    family: M
+    content_sha1: 3913e1a22fca97737fbf917b60ec863730a9e629
+  - path: tests/handlers/routing/test_omn26464_gateway_rung_chain.py
+    family: M
+    content_sha1: 98fe297aac0b8a3d42a8632513ecca1602addfb4
+  - path: tests/handlers/routing/test_omn26464_gateway_rung_chain.py
+    family: M
+    content_sha1: 9b8c1e8d8692060ddc69f342ade7f956b0269a01
+  - path: tests/handlers/routing/test_omn26464_gateway_rung_chain.py
+    family: M
+    content_sha1: f3427dea2e5a9b34a94764b6901c5e5ff1c999d0
   - path: tests/handlers/test_ledger_row_grammar_running_path.py
     family: M
     content_sha1: 704e95c618a059ac63978c838b31e296bc669034
@@ -6936,6 +7056,9 @@ entries:
   - path: tests/nodes/node_architecture_discovery_orchestrator/test_golden_chain_architecture_discovery.py
     family: E-LAN
     content_sha1: 3fd411286fa79cd6860196dfa3452b68a2cdb1cb
+  - path: tests/nodes/node_c31_local_dashboard_parity_probe_effect/test_probe_cases.py
+    family: M
+    content_sha1: 52ababfd2a53f1a627e649eea461ca5fe64ec2e5
   - path: tests/nodes/node_ci_fix_effect/test_golden_chain_ci_fix_effect.py
     family: M
     content_sha1: 67fb9767f4032d803e5bb6d236627eec207e16c9
@@ -7209,6 +7332,15 @@ entries:
   - path: tests/nodes/node_delegation_capability_map_compute/test_line_not_configured_safe_alone.py
     family: M
     content_sha1: 9eaa1b96b43360b45af5905a71fc152ca4bb85eb
+  - path: tests/nodes/node_delegation_check_probe_effect/golden_answers.json
+    family: M
+    content_sha1: a12a0f49f694b60b759fd42c5d19005944a0893c
+  - path: tests/nodes/node_delegation_check_probe_effect/test_c13_c14_customer_machine_collector.py
+    family: M
+    content_sha1: 5d640e594b66a94c146d033db3c5c19b3d5b3488
+  - path: tests/nodes/node_delegation_check_probe_effect/test_c13_c14_customer_machine_collector.py
+    family: M
+    content_sha1: 91e3308c5573a13fee74e97453db8316038b6a41
   - path: tests/nodes/node_delegation_check_probe_effect/test_customer_install_entry.py
     family: M
     content_sha1: 5d640e594b66a94c146d033db3c5c19b3d5b3488
@@ -7218,6 +7350,9 @@ entries:
   - path: tests/nodes/node_delegation_check_probe_effect/test_delegation_check_probe_node.py
     family: M
     content_sha1: 8106324e96140214889908caaa38848a28520ce3
+  - path: tests/nodes/node_delegation_check_probe_effect/test_http_responder_reader_live_shapes.py
+    family: M
+    content_sha1: 47a31b9d780b7540ed6868c9b667e27f7d595913
   - path: tests/nodes/node_delegation_check_probe_effect/test_no_check_pins_a_model.py
     family: M
     content_sha1: 2128fd0b9ff464266d5dae44e4c49015e0cfe3d4
@@ -7550,13 +7685,13 @@ entries:
     content_sha1: f051b680dab8569c56e217f8e3eb972044f49667
   - path: tests/nodes/node_delegation_routing_reducer/test_local_rung_context_ceiling_omn24980.py
     family: M
-    content_sha1: 16c08196909f001fe6674911662bdd8515a0374d
-  - path: tests/nodes/node_delegation_routing_reducer/test_local_rung_context_ceiling_omn24980.py
-    family: M
     content_sha1: 77183387de14930afcf5dc5d63f97b28709d6f9d
   - path: tests/nodes/node_delegation_routing_reducer/test_local_rung_context_ceiling_omn24980.py
     family: M
     content_sha1: b02cce65ddefe090bf9f415870a4128f40aee466
+  - path: tests/nodes/node_delegation_routing_reducer/test_local_rung_context_ceiling_omn24980.py
+    family: M
+    content_sha1: ca772ecff0f6344e4209559c395aa9497e2fc496
   - path: tests/nodes/node_delegation_routing_reducer/test_local_rung_context_ceiling_omn24980.py
     family: M
     content_sha1: eca7943477a2be2eaf9c483ac9d30365226b485f
@@ -11430,6 +11565,12 @@ entries:
   - path: tests/test_omn17985_real_postgres_wedged_partition_gate.py
     family: M
     content_sha1: 4a0e2280c6eebe3a261cbde8c27ed05a1c09e82e
+  - path: tests/test_omn18079_receipt_names_answering_model.py
+    family: M
+    content_sha1: 87b9e5a8381ac36927d15dd46899b8640bde54e8
+  - path: tests/test_omn18079_receipt_names_answering_model.py
+    family: M
+    content_sha1: 9025e8b686bbeea61f679ce9708c98bb82ca758c
   - path: tests/test_omn18139_real_postgres_tenant_guc_representation.py
     family: M
     content_sha1: 2d08816d200c17411c3d7a955895c2e1dd6a67fc
@@ -11988,6 +12129,12 @@ entries:
   - path: tests/test_omn24874_tenant_overlay_cost_real_postgres.py
     family: M
     content_sha1: 86afe8b8273202e5415090b8fb7d038e5a3449c5
+  - path: tests/test_omn26594_registration_slug_writes_tenant_uuid.py
+    family: M
+    content_sha1: b6ac6d0d06e5caa1768dce89ca58c89bda3d1349
+  - path: tests/test_omn26594_registration_slug_writes_tenant_uuid.py
+    family: M
+    content_sha1: fa661dd57805a59fa5b359197ca18e0de9852354
   - path: tests/test_openrouter_free_rung_legacy_id_omn21079.py
     family: M
     content_sha1: 455eb7b88b296374b76b1e7d3d1ac2dbe2c5f129
@@ -12618,6 +12765,12 @@ entries:
   - path: tests/unit/cli/test_omn23167_models_list_ladder.py
     family: M
     content_sha1: cad1966f69f13c4fbcebf8ef409893e90cc460c9
+  - path: tests/unit/cli/test_omn26566_tenant_key_secret_environment.py
+    family: M
+    content_sha1: a091c5b9b26755d30d32a096d7b1a35ae11cdba7
+  - path: tests/unit/cli/test_omn26731_own_key_delegation_receipt.py
+    family: M
+    content_sha1: 45b3981e7bd1cc5cc6ae89eb8127ea7574fa5e80
   - path: tests/unit/cli/test_openai_compatible_provider_omn21263.py
     family: M
     content_sha1: 94834069cb560257784e9f124d8ddbadbbb630e4
@@ -12723,6 +12876,9 @@ entries:
   - path: tests/unit/delegation/conftest.py
     family: M
     content_sha1: ea4de37541d3f9443ba91fc53bb3618a09c56db5
+  - path: tests/unit/delegation/fixtures/omn19998_ambiguous_unmarked_reply/recorded_reply.json
+    family: M
+    content_sha1: b9728281df7ddd0d9cc09502f765ab2ee0990288
   - path: tests/unit/delegation/fixtures/omn20844_unbound_pytest_answers.json
     family: M
     content_sha1: 55d71fe1d1b7501a35894af06b995b2eabc1039d
@@ -13029,6 +13185,42 @@ entries:
   - path: tests/unit/delegation/test_ceiling_quality_gate_wiring_omn13335.py
     family: M
     content_sha1: d3132127b420f66605164324e3ab1a9fab031d11
+  - path: tests/unit/delegation/test_claude_harness_api_key_tier_omn26219.py
+    family: M
+    content_sha1: 2ff185470ca9726e6df997de94ecab209518ffce
+  - path: tests/unit/delegation/test_claude_harness_api_key_tier_omn26219.py
+    family: M
+    content_sha1: 36d53160f49a8500fb1bfb843da1a62e043b1817
+  - path: tests/unit/delegation/test_claude_harness_api_key_tier_omn26219.py
+    family: M
+    content_sha1: 5c78484cabd5657409f28592dd86c1e8287a30c6
+  - path: tests/unit/delegation/test_claude_harness_subscription_omn26043.py
+    family: M
+    content_sha1: 41df2a21a74799b87a404d82a4a706515aae494a
+  - path: tests/unit/delegation/test_claude_harness_subscription_omn26043.py
+    family: M
+    content_sha1: 447a69cd4b0e55ee4a248738707ca88eb81f0921
+  - path: tests/unit/delegation/test_claude_harness_subscription_omn26043.py
+    family: M
+    content_sha1: 619ccf10fb4b6eea6114fc220c841231f37a9c24
+  - path: tests/unit/delegation/test_claude_harness_subscription_omn26043.py
+    family: M
+    content_sha1: 707219776f96e4c9907497f1cb13a29329dca8a6
+  - path: tests/unit/delegation/test_claude_harness_subscription_omn26043.py
+    family: M
+    content_sha1: af74bb9ff6698c4d3db1d95e8571c0fbbb0585c8
+  - path: tests/unit/delegation/test_claude_harness_subscription_omn26043.py
+    family: M
+    content_sha1: d47067060da321ebdfe8453e38d71117dbe68f56
+  - path: tests/unit/delegation/test_claude_harness_subscription_omn26043.py
+    family: M
+    content_sha1: decf7dca6b0e2b68b41977243a825b3810bdca3f
+  - path: tests/unit/delegation/test_claude_harness_subscription_omn26043.py
+    family: M
+    content_sha1: e56e17d406192b1d761a488619b29ea0b8e4620d
+  - path: tests/unit/delegation/test_claude_harness_subscription_omn26043.py
+    family: M
+    content_sha1: fcabaeabe526a20243982f3b971c9d3f54678b44
   - path: tests/unit/delegation/test_cloud_escalation_omn13140.py
     family: M
     content_sha1: 0186a563b35c12547d15f8470135a38da5161ac0
@@ -13559,6 +13751,9 @@ entries:
     content_sha1: 666cba957c2c097ab460817dce5eebc661508de5
   - path: tests/unit/delegation/test_handler_inference_intent.py
     family: M
+    content_sha1: 96e59c9efbca64604d80c9b8d48d9bfa443c828e
+  - path: tests/unit/delegation/test_handler_inference_intent.py
+    family: M
     content_sha1: ae1bd0d251adcba07360fdc6dbf1ee2d0971862f
   - path: tests/unit/delegation/test_handler_inference_intent.py
     family: M
@@ -13608,6 +13803,12 @@ entries:
   - path: tests/unit/delegation/test_harness_handler_gate_escalation_cost_omn26219.py
     family: M
     content_sha1: 768bead67de6813c8258343a3ec22d62de596fd9
+  - path: tests/unit/delegation/test_harness_lab_agent_local_rung.py
+    family: M
+    content_sha1: 3f2acc8ff0ac3415fa865cd7ff6e13f763c528cb
+  - path: tests/unit/delegation/test_harness_lab_agent_local_rung.py
+    family: M
+    content_sha1: 5a783aa833444f9a7dc28987136b1126d2b58d09
   - path: tests/unit/delegation/test_inference_attempt_identity_omn15542.py
     family: E-LAN
     content_sha1: 3575924180b8c4108cd6146903e8432ff303b2b7
@@ -13980,15 +14181,30 @@ entries:
   - path: tests/unit/delegation/test_omn24874_tenant_overlay_terminal_cost.py
     family: M
     content_sha1: cb7c397b5883e3aa529da566bc5839a36210809d
+  - path: tests/unit/delegation/test_omn25506_openrouter_user_not_found_is_key_rejected.py
+    family: M
+    content_sha1: b61cd7dc32f181d4cd0b75c64643e26eb746d587
+  - path: tests/unit/delegation/test_omn25506_wrong_customer_key_is_a_typed_refusal.py
+    family: M
+    content_sha1: f327848090a1a8acd4741af0f62490c256f24799
   - path: tests/unit/delegation/test_omn25827_house_overlay_route_climbs.py
     family: M
     content_sha1: f327848090a1a8acd4741af0f62490c256f24799
+  - path: tests/unit/delegation/test_omn26043_dead_key_rung_skipped.py
+    family: M
+    content_sha1: e51009ad1ac8d88ca6b92ef4ecb7339e99cf92c3
+  - path: tests/unit/delegation/test_omn26043_unresolvable_pool_key_skipped.py
+    family: M
+    content_sha1: 9c54fc4c1a3a7ff371d5b677d4982f87afec6939
   - path: tests/unit/delegation/test_omn26365_house_route_needs_no_customer_key.py
     family: M
     content_sha1: 7c5dd183e6efe241ecfcb81a86c61fdede023cdc
   - path: tests/unit/delegation/test_omn26365_house_route_needs_no_customer_key.py
     family: M
     content_sha1: de6f1c9fa5969fa346c00125138168ecb4b2d583
+  - path: tests/unit/delegation/test_omn26566_truncated_overlay_answer_escalates.py
+    family: M
+    content_sha1: 368e5d17f4085728a181411cd557cc6ce95e14dc
   - path: tests/unit/delegation/test_omn_18295_rule_evaluations_on_terminal.py
     family: M
     content_sha1: faacb86783327e4d1c15d7f8adf8579fc3cd6728
@@ -14751,6 +14967,9 @@ entries:
   - path: tests/unit/inference/test_omn21059_only_chosen_models_routed.py
     family: M
     content_sha1: dfd662d12fdba8ca625c27929e12d64a3418a45b
+  - path: tests/unit/inference/test_omn26859_fixture_key_never_shadows_install_key.py
+    family: M
+    content_sha1: 1c9347d0b4d7162fcc109227199e3cc81f4917ea
   - path: tests/unit/inference/test_protocol_config.py
     family: M
     content_sha1: 2553c20ae9049410037567d95d1d4e3c6d5e1f81
@@ -15588,6 +15807,18 @@ entries:
   - path: tests/unit/nodes/node_delegate_skill_orchestrator/test_omn21015_local_dispatch_usage_tier.py
     family: M
     content_sha1: decc0c1b6b464a502bca816d05228bbbdf667c37
+  - path: tests/unit/nodes/node_delegate_skill_orchestrator/test_omn25861_local_dispatch_usage_backend.py
+    family: M
+    content_sha1: 93009ac4e15bec2c8c648dfe23407a5aa2a5af04
+  - path: tests/unit/nodes/node_delegate_skill_orchestrator/test_omn25861_local_dispatch_usage_backend.py
+    family: M
+    content_sha1: bd2c4c926d559c61a5d483c569247a50714174da
+  - path: tests/unit/nodes/node_delegate_skill_orchestrator/test_omn25861_local_dispatch_usage_backend.py
+    family: M
+    content_sha1: c6bb3c6e4c82aae488506931697c87be885efff7
+  - path: tests/unit/nodes/node_delegate_skill_orchestrator/test_omn25861_local_dispatch_usage_backend.py
+    family: M
+    content_sha1: c71ac86b006c19819baa7e888dc5390dfa064919
   - path: tests/unit/nodes/node_delegate_skill_orchestrator/test_provider_quota_observed_topic_omn20154.py
     family: M
     content_sha1: e7fb4bab44c84d03932d0d8e996caa646578ae7f
@@ -15915,6 +16146,15 @@ entries:
   - path: tests/unit/nodes/node_generation_consumer/test_p2_seam_extensions.py
     family: M
     content_sha1: 64eb326b475a2eb087463d5325f8c950db6bc99e
+  - path: tests/unit/nodes/node_lane_work_event_classify_compute/test_lane_work_event_classify.py
+    family: M
+    content_sha1: 86afe8b8273202e5415090b8fb7d038e5a3449c5
+  - path: tests/unit/nodes/node_lane_work_event_classify_compute/test_lane_work_event_classify.py
+    family: M
+    content_sha1: 940d909fb385ad34d9d0b706ed915e32cb8d72f9
+  - path: tests/unit/nodes/node_lane_work_event_classify_compute/test_lane_work_event_classify.py
+    family: M
+    content_sha1: b9ca20fed2b4befe22834907e7ce7ea211d99afa
   - path: tests/unit/nodes/node_ledger_stats_compute/test_node_ledger_stats_compute.py
     family: M
     content_sha1: 1a44a86f71f16aa5a2bc5ad9e80c77ed1220d967
@@ -16038,6 +16278,108 @@ entries:
   - path: tests/unit/nodes/node_model_router/test_declared_output_parity_omn18159.py
     family: M
     content_sha1: de36f4d596dc7b8bced7c8d9734e4e257c4dc2c1
+  - path: tests/unit/nodes/node_onex_setup_effect/tabs_redesign_support.py
+    family: M
+    content_sha1: 04c3a2054815dea0825d11f47b8714cf331646b4
+  - path: tests/unit/nodes/node_onex_setup_effect/tabs_redesign_support.py
+    family: M
+    content_sha1: a091c5b9b26755d30d32a096d7b1a35ae11cdba7
+  - path: tests/unit/nodes/node_onex_setup_effect/tabs_redesign_support.py
+    family: M
+    content_sha1: b9abb94ca2c60eda3ba98959a4a15c1d5655f977
+  - path: tests/unit/nodes/node_onex_setup_effect/test_answer_layout.py
+    family: M
+    content_sha1: 129ef3ed87d5795c16420c2d43b00e38618ef7c7
+  - path: tests/unit/nodes/node_onex_setup_effect/test_answer_layout.py
+    family: M
+    content_sha1: 838b677c94110de28fd6388315e92d0574ba21fa
+  - path: tests/unit/nodes/node_onex_setup_effect/test_config_list_header_search.py
+    family: M
+    content_sha1: ed87174c40e83f7513ce4636ed81e152eef946d5
+  - path: tests/unit/nodes/node_onex_setup_effect/test_config_providers_table.py
+    family: M
+    content_sha1: 16832892ea38fede82cf6910f813d677e083f9ef
+  - path: tests/unit/nodes/node_onex_setup_effect/test_config_providers_table.py
+    family: M
+    content_sha1: 1e7a04f4e17fba689975592524a33ed7e969a244
+  - path: tests/unit/nodes/node_onex_setup_effect/test_config_providers_table.py
+    family: M
+    content_sha1: 5234f6a4d34718c477c81fc51bea9c3d329ac5fc
+  - path: tests/unit/nodes/node_onex_setup_effect/test_config_providers_table.py
+    family: M
+    content_sha1: 5234f6a4d34718c477c81fc51bea9c3d329ac5fc
+  - path: tests/unit/nodes/node_onex_setup_effect/test_config_providers_table.py
+    family: M
+    content_sha1: 98a90cdd3848dbcc590f080221383505010bb9a4
+  - path: tests/unit/nodes/node_onex_setup_effect/test_config_providers_table.py
+    family: M
+    content_sha1: c3617c3639ae7c00128c0bf59b1a4a2d60606e69
+  - path: tests/unit/nodes/node_onex_setup_effect/test_dashboard_opens_fast.py
+    family: M
+    content_sha1: 4ffef30266b728a5443741dccc3af2a07cd3bfb2
+  - path: tests/unit/nodes/node_onex_setup_effect/test_delegation_agents.py
+    family: M
+    content_sha1: 48ea806922bfe9119f02bcece0afd6604fb95eb1
+  - path: tests/unit/nodes/node_onex_setup_effect/test_doctor_page_polish.py
+    family: M
+    content_sha1: 6145b56e1e3cc48cbee5ffaa15f300f03a2696e6
+  - path: tests/unit/nodes/node_onex_setup_effect/test_e2e_findings.py
+    family: M
+    content_sha1: 838b677c94110de28fd6388315e92d0574ba21fa
+  - path: tests/unit/nodes/node_onex_setup_effect/test_edge_states.py
+    family: M
+    content_sha1: 54f26a58d536c0501aadfd5943b247ce7032330b
+  - path: tests/unit/nodes/node_onex_setup_effect/test_edge_states.py
+    family: M
+    content_sha1: 7f8e059f92bd3817b63bee32bb0c09993aad39b7
+  - path: tests/unit/nodes/node_onex_setup_effect/test_edge_states.py
+    family: M
+    content_sha1: 7f8e059f92bd3817b63bee32bb0c09993aad39b7
+  - path: tests/unit/nodes/node_onex_setup_effect/test_edge_states.py
+    family: M
+    content_sha1: c1903bbe80ec4f768b51b1bea499ade86094039a
+  - path: tests/unit/nodes/node_onex_setup_effect/test_guide_and_outcome_fit.py
+    family: M
+    content_sha1: 4ffef30266b728a5443741dccc3af2a07cd3bfb2
+  - path: tests/unit/nodes/node_onex_setup_effect/test_help_and_auto.py
+    family: M
+    content_sha1: 493d5ab6d1d79284ab5edd4c1eb44d353872bed4
+  - path: tests/unit/nodes/node_onex_setup_effect/test_help_and_auto.py
+    family: M
+    content_sha1: f4e67601d15800abc6890ff8fa3bfaa88f87fa9a
+  - path: tests/unit/nodes/node_onex_setup_effect/test_late_reads.py
+    family: M
+    content_sha1: dd92e83d33f7a81a0dd89897774ea4e694a050ad
+  - path: tests/unit/nodes/node_onex_setup_effect/test_message_styles.py
+    family: M
+    content_sha1: 35b84cfbe9832023a1ae09afec3ca970a915b242
+  - path: tests/unit/nodes/node_onex_setup_effect/test_message_styles.py
+    family: M
+    content_sha1: 803282ff2ae4449c8f48e547e769f00bcb90a67c
+  - path: tests/unit/nodes/node_onex_setup_effect/test_message_styles.py
+    family: M
+    content_sha1: 838b677c94110de28fd6388315e92d0574ba21fa
+  - path: tests/unit/nodes/node_onex_setup_effect/test_metering_table_fits.py
+    family: M
+    content_sha1: 4ffef30266b728a5443741dccc3af2a07cd3bfb2
+  - path: tests/unit/nodes/node_onex_setup_effect/test_metering_table_fits.py
+    family: M
+    content_sha1: 5199c7155db27d2f47ba1530f4c371203bbb98b6
+  - path: tests/unit/nodes/node_onex_setup_effect/test_metering_table_fits.py
+    family: M
+    content_sha1: a12a0f49f694b60b759fd42c5d19005944a0893c
+  - path: tests/unit/nodes/node_onex_setup_effect/test_metering_theme_screens.py
+    family: M
+    content_sha1: 6a096c68a218643625c5719d5bbe83631963e429
+  - path: tests/unit/nodes/node_onex_setup_effect/test_metering_theme_screens.py
+    family: M
+    content_sha1: a12a0f49f694b60b759fd42c5d19005944a0893c
+  - path: tests/unit/nodes/node_onex_setup_effect/test_metering_theme_screens.py
+    family: M
+    content_sha1: f85065b30ffc01e60268879ac2c319b6699677f8
+  - path: tests/unit/nodes/node_onex_setup_effect/test_natural_background.py
+    family: M
+    content_sha1: 900a931a8b6689d3f8ed0b0a277bdb53f69e21e5
   - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui.py
     family: M
     content_sha1: 023b0c2dd0aa9f30d9f273df561875a2ac02dccc
@@ -16055,16 +16397,10 @@ entries:
     content_sha1: 1c57e83945274be17834c445f6d0e351ebf4e065
   - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui.py
     family: M
-    content_sha1: 219797ca48c13593198f2653df5b88f6e486245c
-  - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui.py
-    family: M
-    content_sha1: 3b105ce7cca31672ba453edb84297888e11224d5
+    content_sha1: 2e8ef2e5f90dba59556a7d9989ba6c1b8051888f
   - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui.py
     family: M
     content_sha1: 40fdad40a9ec4f91e51fe20798e80e9fa2804456
-  - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui.py
-    family: M
-    content_sha1: 42b8177a8d941c03dbee35a3c047f3b3dda48bc6
   - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui.py
     family: M
     content_sha1: 4de7e75a3eabafc345151a19459817128e328500
@@ -16088,12 +16424,6 @@ entries:
     content_sha1: 60bd62ce37a2d955f19e03f02abd74c5a25b6ecb
   - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui.py
     family: M
-    content_sha1: 626d9122e8a22e67641db13a4b14e0a07d7d8d30
-  - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui.py
-    family: M
-    content_sha1: 6dda9cc73f357cd097ff07095ea2bb6532b0fb11
-  - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui.py
-    family: M
     content_sha1: 71557eee7b8489fb6e77b3a2e8a8bed7b9f4d0f3
   - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui.py
     family: M
@@ -16106,10 +16436,13 @@ entries:
     content_sha1: 7282ebe01147ccbb891cf212f67319bbf499b7df
   - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui.py
     family: M
+    content_sha1: 7ad146dbfb86e749739bf9f05b5d98bbecb4bfba
+  - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui.py
+    family: M
     content_sha1: 7f8e059f92bd3817b63bee32bb0c09993aad39b7
   - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui.py
     family: M
-    content_sha1: 867e168c3507cfde206bcb70904536cacd3895fa
+    content_sha1: 86a8d3b271c365c68e35279a816d444c7fd3c815
   - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui.py
     family: M
     content_sha1: 8ea34f2c9efb8e8a60a318d4df761632f1bb831b
@@ -16139,25 +16472,16 @@ entries:
     content_sha1: ad5f239a4e287d759441d0d3771eb2d29cf0bb8b
   - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui.py
     family: M
-    content_sha1: ad7b4cc6dda813d1cfccdae619167b88f4baccde
-  - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui.py
-    family: M
     content_sha1: ae3af2abb0d6cf6531b6a69f4f2ee1cd31dc6d72
   - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui.py
     family: M
     content_sha1: b0da6da643003a576a55d01e7736579feb364b8e
   - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui.py
     family: M
-    content_sha1: b36a2f181eef78ca98bd55505ead0a2958554e2f
-  - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui.py
-    family: M
     content_sha1: b40ad03e89a1cb02288241eda1942165df3da92f
   - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui.py
     family: M
     content_sha1: b5fe5664995c78cd060cbbd2d298f65e5ae74898
-  - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui.py
-    family: M
-    content_sha1: b7669689d3e307b04719b204882b803dbbc296c8
   - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui.py
     family: M
     content_sha1: bbde481c1846c8d48491a00ebacb7b94c0c86fd8
@@ -16172,10 +16496,22 @@ entries:
     content_sha1: d0afee47399cd179190a82cd22efc369a0a9d1d1
   - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui.py
     family: M
+    content_sha1: d249327455496e5b251688cf72572603f1eecfd2
+  - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui.py
+    family: M
     content_sha1: d4452b83567f18854589fb10b6442418c8b5b846
   - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui.py
     family: M
+    content_sha1: d6c220cd8b330941d0bff2d4b230daa366700a40
+  - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui.py
+    family: M
+    content_sha1: dd95e6d355e577172b1189460938fc0442d22230
+  - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui.py
+    family: M
     content_sha1: e82d2bb4275aab2b2c332edcab6a360f9778ec24
+  - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui.py
+    family: M
+    content_sha1: e955c41f4fa3867729ae873c6d171342d6f3735e
   - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui.py
     family: M
     content_sha1: effd4ad4ac67718d0ee1c739c9d01aef36ff79b4
@@ -16220,9 +16556,6 @@ entries:
     content_sha1: 9d076019859790399247bed5f7c3dd69c51bd0ef
   - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui_local_servers.py
     family: M
-    content_sha1: 9d076019859790399247bed5f7c3dd69c51bd0ef
-  - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui_local_servers.py
-    family: M
     content_sha1: a64720f329e718f0a181143d439df30891c1a43f
   - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui_local_servers.py
     family: M
@@ -16236,6 +16569,45 @@ entries:
   - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui_reasons.py
     family: M
     content_sha1: f9354d3bcce6934b617c39288e6cc554aa853a8d
+  - path: tests/unit/nodes/node_onex_setup_effect/test_onex_tui_sign_in_omn25070.py
+    family: M
+    content_sha1: 3f2acc8ff0ac3415fa865cd7ff6e13f763c528cb
+  - path: tests/unit/nodes/node_onex_setup_effect/test_output_blocks.py
+    family: M
+    content_sha1: 6145b56e1e3cc48cbee5ffaa15f300f03a2696e6
+  - path: tests/unit/nodes/node_onex_setup_effect/test_page_polish2.py
+    family: M
+    content_sha1: 6145b56e1e3cc48cbee5ffaa15f300f03a2696e6
+  - path: tests/unit/nodes/node_onex_setup_effect/test_page_polish2.py
+    family: M
+    content_sha1: a12a0f49f694b60b759fd42c5d19005944a0893c
+  - path: tests/unit/nodes/node_onex_setup_effect/test_review_defects.py
+    family: M
+    content_sha1: 03062ffa98c8821828a6e6fc6d0c20dd5cf233d0
+  - path: tests/unit/nodes/node_onex_setup_effect/test_review_defects.py
+    family: M
+    content_sha1: 1f6d5b81d0e9bedccabfee3b498ecfcf04e5d0eb
+  - path: tests/unit/nodes/node_onex_setup_effect/test_review_defects.py
+    family: M
+    content_sha1: 7514e5e3013a65860ab8e54906faf9458b80d844
+  - path: tests/unit/nodes/node_onex_setup_effect/test_run_card_odd_numbers_omn25070.py
+    family: M
+    content_sha1: bbadab2877802378e86c80a2991171a6540be909
+  - path: tests/unit/nodes/node_onex_setup_effect/test_run_card_omn25070.py
+    family: M
+    content_sha1: 03062ffa98c8821828a6e6fc6d0c20dd5cf233d0
+  - path: tests/unit/nodes/node_onex_setup_effect/test_run_card_omn25070.py
+    family: M
+    content_sha1: 3eb32154d41ced7f3a91ef58ae9b3e371b50b051
+  - path: tests/unit/nodes/node_onex_setup_effect/test_run_card_omn25070.py
+    family: M
+    content_sha1: 4bbf829b9003c0d83083009ae6f66858d83497f4
+  - path: tests/unit/nodes/node_onex_setup_effect/test_run_card_omn25070.py
+    family: M
+    content_sha1: a12a0f49f694b60b759fd42c5d19005944a0893c
+  - path: tests/unit/nodes/node_onex_setup_effect/test_setup_guide.py
+    family: M
+    content_sha1: 4ffef30266b728a5443741dccc3af2a07cd3bfb2
   - path: tests/unit/nodes/node_onex_setup_effect/test_setup_rerun_new_provider_omn23825.py
     family: M
     content_sha1: 02bcbf52e0989e739f19c8aeaa7bfc61019054c4
@@ -16311,6 +16683,66 @@ entries:
   - path: tests/unit/nodes/node_onex_setup_effect/test_setup_rerun_new_provider_omn23825.py
     family: M
     content_sha1: fa653a8b2d57fa53c3375706cfad62d82878dab2
+  - path: tests/unit/nodes/node_onex_setup_effect/test_status_line_fits.py
+    family: M
+    content_sha1: 6e39caa86874358c69fb73b92b5489692b98bf78
+  - path: tests/unit/nodes/node_onex_setup_effect/test_tab_layout.py
+    family: M
+    content_sha1: 055cab3be9cb0adc97b67f88baeeadff913d15ec
+  - path: tests/unit/nodes/node_onex_setup_effect/test_tab_layout.py
+    family: M
+    content_sha1: bbde481c1846c8d48491a00ebacb7b94c0c86fd8
+  - path: tests/unit/nodes/node_onex_setup_effect/test_tabs_config.py
+    family: M
+    content_sha1: 562c9add93fc1f8c53b5a0e941b021272087387f
+  - path: tests/unit/nodes/node_onex_setup_effect/test_tabs_config.py
+    family: M
+    content_sha1: d63717fba9f76fe50135e4cf303185d27bee3363
+  - path: tests/unit/nodes/node_onex_setup_effect/test_tabs_config.py
+    family: M
+    content_sha1: eb8b8416708fc92ecb3931476e600eacfd59ab18
+  - path: tests/unit/nodes/node_onex_setup_effect/test_tabs_model.py
+    family: M
+    content_sha1: 036b908fd0eea1f4f1dda80beaac86443f8f99d3
+  - path: tests/unit/nodes/node_onex_setup_effect/test_tabs_model.py
+    family: M
+    content_sha1: 2c6fc422ce3e5e9afd943e29fc37d1524c077f7d
+  - path: tests/unit/nodes/node_onex_setup_effect/test_tabs_model.py
+    family: M
+    content_sha1: 7bd0c2736d7d2e664148f3d1a7ecaf6c43a18798
+  - path: tests/unit/nodes/node_onex_setup_effect/test_tabs_model.py
+    family: M
+    content_sha1: c63806c1baeb8d6cec20081f58b3cab0b0d63231
+  - path: tests/unit/nodes/node_onex_setup_effect/test_tabs_model.py
+    family: M
+    content_sha1: cdcd011dab5f278795d530304c5f8cfb312852b1
+  - path: tests/unit/nodes/node_onex_setup_effect/test_task_card.py
+    family: M
+    content_sha1: 1326f799af19ad134264672cae0ebafec9220aa7
+  - path: tests/unit/nodes/node_onex_setup_effect/test_task_card.py
+    family: M
+    content_sha1: a12a0f49f694b60b759fd42c5d19005944a0893c
+  - path: tests/unit/nodes/node_onex_setup_effect/test_task_card.py
+    family: M
+    content_sha1: df68759798e41133c906adfd89cb20ec08b9a599
+  - path: tests/unit/nodes/node_onex_setup_effect/test_uniform_model_columns.py
+    family: M
+    content_sha1: 9779eca7c6d0abdcd314d3d85bbd45137ee3f725
+  - path: tests/unit/nodes/node_onex_setup_effect/test_welcome_screen.py
+    family: M
+    content_sha1: 4ffef30266b728a5443741dccc3af2a07cd3bfb2
+  - path: tests/unit/nodes/node_onex_setup_effect/test_working_flow.py
+    family: M
+    content_sha1: 2dab08b6e97737db0a43db58609bd3ad716d32e6
+  - path: tests/unit/nodes/node_onex_setup_effect/test_working_flow.py
+    family: M
+    content_sha1: 4ffef30266b728a5443741dccc3af2a07cd3bfb2
+  - path: tests/unit/nodes/node_onex_setup_effect/test_working_flow.py
+    family: M
+    content_sha1: d736d2ca236f013967d03145c2ef2ebef7e5ee96
+  - path: tests/unit/nodes/node_onex_setup_effect/test_working_flow.py
+    family: M
+    content_sha1: d95504f0e92ee2d1a9869df328bcdd4ea4d75dd2
   - path: tests/unit/nodes/node_operator_capture_compute/fixtures/week_2026_10_05_samples.json
     family: M
     content_sha1: 387deef5819872670b882c9696de3ebb63cdb4ff
@@ -16353,6 +16785,12 @@ entries:
   - path: tests/unit/nodes/node_operator_capture_effect/test_words_promotion_effect.py
     family: M
     content_sha1: b18619f9962abef1141f343d282ed0aa8fe92834
+  - path: tests/unit/nodes/node_overlay_setting_set/test_setting_set_first_record.py
+    family: M
+    content_sha1: b1c0f85add5b152480495732096cccef87420ec6
+  - path: tests/unit/nodes/node_overlay_setting_set/test_setting_set_first_record.py
+    family: M
+    content_sha1: bda2744286fa66c000703229aef4a38ebb3678f3
   - path: tests/unit/nodes/node_platform_diagnostics/test_dimension_checks.py
     family: E-LAN
     content_sha1: 1262799566a929ecc79edd45e84218e70932920f
@@ -16707,6 +17145,30 @@ entries:
   - path: tests/unit/review/test_inference_served_provenance.py
     family: M
     content_sha1: bba91676c508c62e5d96e75ecd1941e45135e1c8
+  - path: tests/unit/routing/fixtures/opencode_go_models_2026-11-26.json
+    family: M
+    content_sha1: 3ab475709ee71ec27901a872a5760eb61668fe66
+  - path: tests/unit/routing/fixtures/opencode_go_models_2026-11-26.json
+    family: M
+    content_sha1: 437f0acf714b332c50b3a640aae8e7f96b6753c8
+  - path: tests/unit/routing/fixtures/opencode_go_models_2026-11-26.json
+    family: M
+    content_sha1: 5ccd21922eae123cfb2be58fa9f5d3561a3e1a2c
+  - path: tests/unit/routing/fixtures/opencode_go_models_2026-11-26.json
+    family: M
+    content_sha1: 6dca8e22a3bc10a35ec3590d651c195ad3827977
+  - path: tests/unit/routing/fixtures/opencode_go_models_2026-11-26.json
+    family: M
+    content_sha1: 90ecb3913ca34736bb4f7eb219c26cbb30105ba3
+  - path: tests/unit/routing/fixtures/opencode_go_models_2026-11-26.json
+    family: M
+    content_sha1: 95d9e9b63646238ea5028b2ef755854d56f8b427
+  - path: tests/unit/routing/fixtures/opencode_go_models_2026-11-26.json
+    family: M
+    content_sha1: a446b9803bc61f514bfe9e5f6e08e1fb60cc587e
+  - path: tests/unit/routing/fixtures/opencode_go_models_2026-11-26.json
+    family: M
+    content_sha1: a9634fbb552d60ebdded518000e9f772a241984e
   - path: tests/unit/routing/test_backend_placement_omn19215.py
     family: M
     content_sha1: 0fa97506a9306016ecfc05d24d31b5eb1b9df5e6
@@ -16853,6 +17315,12 @@ entries:
     content_sha1: 03062ffa98c8821828a6e6fc6d0c20dd5cf233d0
   - path: tests/unit/routing/test_dod_overlay.py
     family: M
+    content_sha1: 03062ffa98c8821828a6e6fc6d0c20dd5cf233d0
+  - path: tests/unit/routing/test_dod_overlay.py
+    family: M
+    content_sha1: 03062ffa98c8821828a6e6fc6d0c20dd5cf233d0
+  - path: tests/unit/routing/test_dod_overlay.py
+    family: M
     content_sha1: 1411fea1cc71bd0f4190648cd2a3e5e122cac4fa
   - path: tests/unit/routing/test_dod_overlay.py
     family: M
@@ -16929,6 +17397,78 @@ entries:
   - path: tests/unit/routing/test_handler_routing_intent_dod_overlay.py
     family: M
     content_sha1: a7d6536b1960a41c7ad541fee98797a5530fc860
+  - path: tests/unit/routing/test_hopscotch_provider.py
+    family: M
+    content_sha1: 0d6f4fc756d32ce06db4fff700b1056fed69a309
+  - path: tests/unit/routing/test_hopscotch_provider.py
+    family: M
+    content_sha1: 1f8761006d96638f3ddaca057aa8bbfd4c4aa870
+  - path: tests/unit/routing/test_hopscotch_provider.py
+    family: M
+    content_sha1: 3dc4010c6dee1e891709265aa96ab5f94b60177f
+  - path: tests/unit/routing/test_hopscotch_provider.py
+    family: M
+    content_sha1: 48633d501f536a4cc11bc3f8ab63a0293a739c0e
+  - path: tests/unit/routing/test_hopscotch_provider.py
+    family: M
+    content_sha1: 63b406f2132b3cfc49dc1ec3fd3bb45415b931af
+  - path: tests/unit/routing/test_hopscotch_provider.py
+    family: M
+    content_sha1: 76117ac7523611b72c78f54dffd24f8fa7adb881
+  - path: tests/unit/routing/test_hopscotch_provider.py
+    family: M
+    content_sha1: b95103eaa5d97b847be2ee8bfe392519a0b15abe
+  - path: tests/unit/routing/test_hopscotch_provider.py
+    family: M
+    content_sha1: d09dfb6ba28117c9156139802c9055712ded9e22
+  - path: tests/unit/routing/test_hopscotch_provider.py
+    family: M
+    content_sha1: d09dfb6ba28117c9156139802c9055712ded9e22
+  - path: tests/unit/routing/test_hopscotch_provider.py
+    family: M
+    content_sha1: d55ef11bc4eb6ddcd9bfaf9b60626c58b6b2a5a0
+  - path: tests/unit/routing/test_hopscotch_provider.py
+    family: M
+    content_sha1: d55ef11bc4eb6ddcd9bfaf9b60626c58b6b2a5a0
+  - path: tests/unit/routing/test_hopscotch_provider.py
+    family: M
+    content_sha1: fa6e2fe638135d0ff7ce3f3bb4bd58505942502b
+  - path: tests/unit/routing/test_listed_details_official.py
+    family: M
+    content_sha1: 0f8de9c50f3c28d753f48472cde88e254aca23f7
+  - path: tests/unit/routing/test_listed_details_official.py
+    family: M
+    content_sha1: 1984207ce2c5777b312aa552717e4dcac93a1ace
+  - path: tests/unit/routing/test_listed_details_official.py
+    family: M
+    content_sha1: 27978e68f5a8cef1913099be874e6a2a8a0c947b
+  - path: tests/unit/routing/test_listed_details_official.py
+    family: M
+    content_sha1: 3bb406091fce84c9df18523f23982b284f3c699e
+  - path: tests/unit/routing/test_listed_details_official.py
+    family: M
+    content_sha1: 3c65754ff2036a25f35e28a24a63d1c3aa7cbb20
+  - path: tests/unit/routing/test_listed_details_official.py
+    family: M
+    content_sha1: 41b548283dfd78b74acfa118b7163a7f2d407c36
+  - path: tests/unit/routing/test_listed_details_official.py
+    family: M
+    content_sha1: 7903045a492831c8da50fcbfa066fdd78852e8ad
+  - path: tests/unit/routing/test_listed_details_official.py
+    family: M
+    content_sha1: 7a963e32e39af195626252ad4c28f6ad4dd960fa
+  - path: tests/unit/routing/test_listed_details_official.py
+    family: M
+    content_sha1: 7e505f33717235e86bb2d662c9ee5c00b650289e
+  - path: tests/unit/routing/test_listed_details_official.py
+    family: M
+    content_sha1: 8ef85fc0749042fecebc29056df83a3b74d00477
+  - path: tests/unit/routing/test_listed_details_official.py
+    family: M
+    content_sha1: 93819299b8984bbcd3892f3121b295e01777909c
+  - path: tests/unit/routing/test_listed_details_official.py
+    family: M
+    content_sha1: cd5242c8ec0af9cdc5f239d563e7c15a3a38ce9c
   - path: tests/unit/routing/test_load_aware_local_pick_omn26534.py
     family: M
     content_sha1: 140872797491c2ee8111b0d0f9ddbaeb2d36d081
@@ -16980,12 +17520,54 @@ entries:
   - path: tests/unit/routing/test_omn21378_refusal_reads_the_credential_store.py
     family: M
     content_sha1: 3bead8d25c62e90b33d6e82dd696166d4566b10c
+  - path: tests/unit/routing/test_omn26688_catalog_providers.py
+    family: M
+    content_sha1: 1147ccda444e6e15d40ca9dd578b78283471f260
+  - path: tests/unit/routing/test_omn26688_catalog_providers.py
+    family: M
+    content_sha1: 2ea6762c6e49293237c1107af01d1e35634b451e
+  - path: tests/unit/routing/test_omn26688_catalog_providers.py
+    family: M
+    content_sha1: 2ea6762c6e49293237c1107af01d1e35634b451e
+  - path: tests/unit/routing/test_omn26688_catalog_providers.py
+    family: M
+    content_sha1: 2f9ca94c11bb3836fb65fe6df16cf1e0b23d0256
+  - path: tests/unit/routing/test_omn26688_catalog_providers.py
+    family: M
+    content_sha1: 2fda732138c23b3ea40dc3f3caed0f51fc366a43
+  - path: tests/unit/routing/test_omn26688_catalog_providers.py
+    family: M
+    content_sha1: 5c051ab4876aa330a90177d3ccac3e9fc2dd2081
+  - path: tests/unit/routing/test_omn26688_catalog_providers.py
+    family: M
+    content_sha1: f80e3826b2372499f382d59b5750853accfb0c4a
+  - path: tests/unit/routing/test_opencode_go.py
+    family: M
+    content_sha1: 6c908347d4432230c22185f3e505548801e46a65
+  - path: tests/unit/routing/test_opencode_go.py
+    family: M
+    content_sha1: 76669ab0996b13a7b5f03900f344e7d55be62e79
+  - path: tests/unit/routing/test_opencode_go.py
+    family: M
+    content_sha1: 86f5d6b3c0e0a2f08448fd14a1d95da6924a5b69
+  - path: tests/unit/routing/test_opencode_provider.py
+    family: M
+    content_sha1: 680ab11156f0631abc1734bad91a007d29a30108
+  - path: tests/unit/routing/test_opencode_provider.py
+    family: M
+    content_sha1: 964237a14845b729ae7164b69250f85c608d5a42
+  - path: tests/unit/routing/test_opencode_provider.py
+    family: M
+    content_sha1: f0661542453dec8821737d5eb29c4c60a7519c55
   - path: tests/unit/routing/test_placement_render_parity_omn17427.py
     family: M
     content_sha1: 6c487c5a31fa783dbdf3f829ac5b7a90405eba68
   - path: tests/unit/routing/test_placement_render_parity_omn17427.py
     family: M
     content_sha1: 8042ae0faf3b0e95a496b479169e0f5bf823f855
+  - path: tests/unit/routing/test_provider_feature_flags.py
+    family: M
+    content_sha1: b51fd7c6609cbb71054d111132fa5772a7f0c42f
   - path: tests/unit/routing/test_review_spread_omn20289.py
     family: M
     content_sha1: b9083f0b3052ea53a45008744c99306241015d7d

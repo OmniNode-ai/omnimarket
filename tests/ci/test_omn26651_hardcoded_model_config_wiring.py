@@ -59,8 +59,10 @@ STRICT_ROW = "hardcoded-model-config / hardcoded-model-config"
 REUSABLE_USE = "./.github/workflows/hardcoded-model-config-reusable.yml"
 CORE_REPO = "https://github.com/OmniNode-ai/omnibase_core"
 
-# The families the pinned guard judges and the baseline may therefore hold.
-ENROLLED_FAMILIES = frozenset({"M", "E", "E-LAN", "T", "N"})
+# The families the pinned guard judges and the baseline may therefore hold. L is an
+# example file loaded by code; the lane work classifier's bootstrap overlay read is its
+# one entry. D and R read the private vocabulary and are never baselined here.
+ENROLLED_FAMILIES = frozenset({"M", "E", "E-LAN", "T", "N", "L"})
 # The families a later core commit adds; they are not judged at the pin.
 UNENROLLED_FAMILIES = frozenset({"O", "G", "F", "P", "S", "H", "B"})
 
@@ -226,22 +228,6 @@ def test_the_same_file_without_the_choice_is_clean(
     form: str, policy: ModelHardcodedModelConfigPolicy
 ) -> None:
     assert scan(PLANTED_FORMS[form]["path"], "VALUE = 1\n", policy) == []
-
-
-def test_the_bare_local_alias_is_not_yet_refused_by_the_pinned_guard(
-    policy: ModelHardcodedModelConfigPolicy,
-) -> None:
-    """Tripwire for the one planted form the pinned guard does not yet refuse.
-
-    A bare ``local-qwen`` alias has no digit or dash after the family name, so the
-    family M pattern of the pinned omnibase_core commit does not match it; the
-    pattern gains it in omnibase_core#2364. When this test fails, the installed
-    core carries that change: move the alias into ``PLANTED_FORMS`` as an ``M``
-    form and delete this test.
-    """
-    alias = 'BACKEND_LABEL = "local-qwen"\n'
-    assert "local-qwen" not in policy.model_id_pattern
-    assert scan(SOURCE_PATH, alias, policy) == []
 
 
 # --- AC4: a registry repository with source runs the guard ---------------------

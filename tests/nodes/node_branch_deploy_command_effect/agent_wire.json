@@ -46,5 +46,8 @@
    "open_pr": "omnibase_infra#5917@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   },
   "signature": "9b1d3a31ffed12aedb33c97a3b7d94ea2a935438690cf2cb6f7ce7713a0a21f9"
- }
+ },
+  "code_ref_pin_source": "deploy_agent.consumer._process_message step 2a, omnibase_infra.models.model_dev_lane_code_ref_pin_command.ModelDevLaneCodeRefPinCommand and deploy_agent.auth.verify_command of omnibase_infra dev 2a2c7cf50 (OMN-19998)",
+  "code_ref_pin_fields": ["command", "action", "correlation_id", "requested_by", "runtime_lane", "branch", "head", "pr", "ticket", "ttl_minutes", "_signature"],
+  "code_ref_pin_max_ttl_minutes": 240
 }
