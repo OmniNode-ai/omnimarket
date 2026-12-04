@@ -21,7 +21,7 @@ from omnimarket.models.model_work_ledger_fold_request import ModelWorkLedgerFold
 from omnimarket.nodes.node_projection_work_ledger.contract_topics import (
     ROLLBACK_ROW_TOPICS,
 )
-from omnimarket.nodes.node_projection_work_ledger.models.model_work_ledger_accepted_row_relay import (
+from omnimarket.nodes.node_work_ledger_accepted_row_relay_effect.models.model_work_ledger_accepted_row_relay import (
     ModelRepublishedRow,
     ModelRepublishRequest,
     ModelRepublishResult,
