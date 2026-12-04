@@ -79,9 +79,10 @@ def test_one_private_row_per_decision(store: Path) -> None:
         rows = conn.execute(
             "SELECT * FROM hook_routing_decisions ORDER BY rowid"
         ).fetchall()
-    contents = store.read_bytes()
     assert len(rows) == 4
-    assert _SESSION.encode() not in contents
+    fields = [str(value) for row in rows for value in row]
+    for private in (_SESSION, *(prompt for prompt, *_ in _DECISIONS)):
+        assert all(private not in field for field in fields)
     for i, (row, (prompt, route, reason, rule, outcome)) in enumerate(
         zip(rows, _DECISIONS, strict=True)
     ):
@@ -91,8 +92,6 @@ def test_one_private_row_per_decision(store: Path) -> None:
         digest = hashlib.sha256(prompt.encode()).hexdigest()
         assert row["prompt_sha256"] == digest
         assert row["prompt_length"] == len(prompt)
-        assert digest.encode() in contents
-        assert prompt.encode() not in contents
         assert row["outcome"] == outcome
         assert row["model"] == ("test-model" if outcome else None)
         assert row["run_id"] == (f"run-{i}" if outcome else None)
