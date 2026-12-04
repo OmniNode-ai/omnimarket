@@ -112,12 +112,18 @@ async def test_local_model_is_listed_once_with_its_status() -> None:
 
 
 async def test_a_second_server_is_asked_for_and_read_at_its_own_address() -> None:
-    """L2 and L3. AC69 offers this from Local Model's model window; the window
-    it opens is the same one, asked for here directly."""
+    """L2 and L3. AC69 and AC71: offered from Local Model's model window."""
     app, runner = _app()
     async with app.run_test(size=(140, 40)) as pilot:
-        screen = await _on(pilot, app, "local")
-        screen._ask_key("local", change=False)
+        # AC71 puts another server at the end of the existing provider's model window.
+        await _on(pilot, app, "local")
+        await pilot.press("enter")
+        await _wait(pilot)
+        rows = app.screen.query_one("#mt-rows")
+        assert list(rows.rows)[-1].value == "another-server"
+        rows.move_cursor(row=rows.row_count - 1)
+        rows.focus()
+        await pilot.press("enter")
         await _settle(pilot)
         assert isinstance(app.screen, KeyScreen)
         field = app.screen.query_one("#ks-field", Input)
@@ -134,7 +140,7 @@ async def test_a_second_server_is_asked_for_and_read_at_its_own_address() -> Non
             for c in runner.calls
             if c[:2] == ("models", "discover")
         }
-        assert read == {_TWO}
+        assert read == {_ONE, _TWO}
 
 
 async def test_control_a_hosted_provider_set_up_is_still_not_offered_again() -> None:

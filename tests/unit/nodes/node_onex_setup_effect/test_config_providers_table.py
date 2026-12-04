@@ -314,7 +314,8 @@ async def test_the_window_says_whether_the_key_works() -> None:
         await _type(pilot, _KEY)
         await _wait(pilot)
         window = app.screen
-        assert "not accepted" in _text(window.query_one("#ks-mark"))
+        # AC70 uses the plain refusal and never exposes the upstream message.
+        assert "Key refused" in _text(window.query_one("#ks-mark"))
         assert "Anthropic refused this key" in _text(window.query_one("#ks-check"))
 
 
@@ -332,7 +333,8 @@ async def test_a_saved_key_opens_its_models_on_the_model_tab() -> None:
         await _settle(pilot)
         adding = app.screen
         assert isinstance(adding, SetupScreen)
-        assert adding.TAB == "model"
+        # AC70 keeps the tick step in a window over Providers.
+        assert isinstance(app.screen_stack[-2], ProvidersScreen)
         assert adding.query_one("#provider").value == "anthropic"
         before = len(seen)
         await _wait(pilot)
@@ -484,11 +486,10 @@ async def test_the_models_screen_is_one_providers_models_only() -> None:
         for hidden in ("#provider", "#key", "#url"):
             assert adding.query_one(hidden).region.area == 0, hidden
         assert not adding.query("#provider-search")
-        title = _text(adding.query_one("#cfg-title"))
-        assert "Anthropic" in title, title
-        assert "valid" in title, title
-        assert "2 models" in title, title
-        assert "step" not in _text(adding.query_one("#cfg-step"))
+        # AC70 keeps the provider on the border and marks completed steps on the rail.
+        assert "Anthropic" in str(adding.query_one("#form").border_title)
+        assert "2 Test ✓" in _text(adding.query_one("#cfg-title"))
+        assert "2 models" in _text(adding.query_one("#note"))
         await pilot.press("escape")
         await _settle(pilot)
         assert isinstance(app.screen, ProvidersScreen)
@@ -502,7 +503,7 @@ async def test_the_models_screen_is_one_providers_models_only() -> None:
         await _wait(pilot)
         await pilot.press("space")  # the list has the keyboard once it loads
         await _settle(pilot, 3)
-        assert "1 ticked" in _text(app.screen.query_one("#cfg-step"))
+        assert "1 ticked" in _text(app.screen.query_one("#basket"))
         await pilot.press("ctrl+s")
         await _settle(pilot, 20)
         assert isinstance(app.screen, ModelPickScreen)
