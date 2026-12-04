@@ -581,6 +581,23 @@ class ModelTuiIcon(BaseModel):
             raise ValueError(f"{value!r} is not plain ASCII")
         return value
 
+    def shown(self, mode: str) -> str:
+        """The form the icon mode picks: Unicode unless it says Nerd or ASCII."""
+        if mode == "nerd":
+            return self.nerd
+        return self.ascii if mode == "ascii" else self.fallback
+
+
+class ModelTuiSelectionStyle(BaseModel):
+    """How the selected row of every list is drawn (OMN-26620 AC20)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: In front of the selected row.
+    marker: ModelTuiIcon
+    #: The theme colour of the marker and the selected name.
+    colour: Literal["primary", "secondary", "accent"]
+
 
 class ModelTuiIcons(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -596,6 +613,12 @@ class ModelTuiPalette(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     name_width: int = Field(ge=8)
+    #: The most rows the / menu takes between its two rules, the count included.
+    max_rows: int = Field(ge=3)
+    #: The most lines the selected command's description takes.
+    selected_lines: int = Field(ge=1)
+    #: The menu's last line when commands are below it.
+    more: str = Field(min_length=1)
     themes_title: str = Field(min_length=1)
     themes_help: str = Field(min_length=1)
     icon_commands: tuple[str, ...]
@@ -741,6 +764,7 @@ class ModelTuiDesign(BaseModel):
     messages: ModelTuiMessages = Field(default_factory=ModelTuiMessages)
     icons: ModelTuiIcons = Field(default_factory=ModelTuiIcons)
     palette: ModelTuiPalette
+    selection: ModelTuiSelectionStyle
     wordmark: ModelTuiWordmark
     shortcuts: tuple[ModelTuiShortcut, ...] = Field(min_length=1)
     aliases: dict[str, str]

@@ -85,8 +85,16 @@ from omnimarket.nodes.node_onex_setup_effect.cli_model_table import (
     ModelTable,
     entry_key,
 )
+from omnimarket.nodes.node_onex_setup_effect.cli_selection import (
+    SELECT,
+    SelectList,
+    SelectTable,
+    prefix,
+    selection_css,
+)
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import (
     active_colours,
+    colours_for,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import (
     style as _style,
@@ -163,18 +171,142 @@ def _shortcut_paths() -> dict[tuple[str, ...], str]:
     return {s.path: s.help for s in tui_design().shortcuts}
 
 
-def _palette_row(entry: ModelTuiCommand) -> Text:
-    """One palette row: icon, /name, short hint (all from the design)."""
+#: The cells of the icon column, the space after the icon included: padded by
+#: cell width, so a wide glyph never moves a name (OMN-26620 AC19).
+_ICON_CELLS = 3
+
+
+def _command_columns(entry: ModelTuiCommand) -> tuple[str, str, str]:
+    """A command's icon, /name and hint, the first two padded to their columns."""
     design = tui_design()
     name = entry.path[0]
-    row = Text(no_wrap=True, overflow="ellipsis")
-    row.append(f"{icon(f'cmd_{name}'):<2} ", style=_style("primary"))
-    row.append(
+    glyph = icon(f"cmd_{name}")
+    return (
+        glyph + " " * max(_ICON_CELLS - cell_len(glyph), 1),
         f"/{' '.join(entry.path)}".ljust(design.palette.name_width),
-        style=_style("foreground", "bold"),
+        design.palette.hints.get(name, entry.help),
     )
-    row.append(design.palette.hints.get(name, entry.help), style=_style("muted"))
+
+
+def _palette_row(entry: ModelTuiCommand) -> Text:
+    """One command as /help lists it: icon, /name, short hint."""
+    glyph, name, hint = _command_columns(entry)
+    row = Text(no_wrap=True, overflow="ellipsis")
+    row.append(glyph, style=_style("primary"))
+    row.append(name, style=_style("foreground", "bold"))
+    row.append(hint, style=_style("muted"))
     return row
+
+
+def _menu_row(
+    entry: ModelTuiCommand, *, selected: bool, width: int, console: Console
+) -> Text:
+    """One row of the / menu, fitted to ``width``: the hint is cut with an
+    ellipsis, or, on the selected row, wrapped under its own column. No colour
+    here: the menu's stylesheet gives the row the theme's (OMN-26620 AC18)."""
+    glyph, name, hint = _command_columns(entry)
+    head = f"{prefix(selected)}{glyph}{name}"
+    indent = cell_len(head)
+    room = max(width - indent, 1)
+    lines = [Text(hint)]
+    if selected:
+        wrapped = list(Text(hint).wrap(console, room))
+        keep = tui_design().palette.selected_lines
+        if len(wrapped) > keep:
+            rest = Text(" ").join(wrapped[keep - 1 :])
+            wrapped = [*wrapped[: keep - 1], rest]
+        lines = wrapped
+    row = Text(head, no_wrap=True)
+    for at, line in enumerate(lines):
+        line.rstrip()
+        line.truncate(room, overflow="ellipsis")
+        if at:
+            row.append("\n" + " " * indent)
+        row.append_text(line)
+    return row
+
+
+class _CommandMenu(OptionList):
+    """The / menu (OMN-26620 AC18): a row a command, the selected one marked and
+    alone wrapping, and under them how many more there are, never a scrollbar."""
+
+    def __init__(self) -> None:
+        super().__init__(id="palette", classes=SELECT)
+        self._entries: list[ModelTuiCommand] = []
+        #: The line under the rows, with the menu's lower rule.
+        self.more = Static(id="palette-more")
+
+    def fill(self, entries: list[ModelTuiCommand]) -> None:
+        # Emptied first: clearing moves the highlight, which redraws by entry.
+        self._entries = []
+        self.clear_options()
+        self._entries = entries
+        self.add_options(
+            Option(self._row(entry, False), id=" ".join(entry.path))
+            for entry in entries
+        )
+        self.shown(bool(entries))
+        if entries:
+            self.highlighted = 0
+
+    def shown(self, shown: bool) -> None:
+        self.display = shown
+        self.more.display = shown
+
+    def _row(self, entry: ModelTuiCommand, selected: bool) -> Text:
+        width = self.size.width or self.app.size.width
+        return _menu_row(
+            entry, selected=selected, width=width, console=self.app.console
+        )
+
+    def watch_highlighted(self, highlighted: int | None) -> None:
+        super().watch_highlighted(highlighted)
+        self._draw()
+
+    def on_resize(self) -> None:
+        self._draw()
+
+    def watch_scroll_y(self, old_value: float, new_value: float) -> None:
+        super().watch_scroll_y(old_value, new_value)
+        self._count()
+
+    def _draw(self) -> None:
+        for at, entry in enumerate(self._entries):
+            self.replace_option_prompt_at_index(
+                at, self._row(entry, at == self.highlighted)
+            )
+        self._fit()
+
+    def _row_heights(self) -> list[int]:
+        """The lines each command takes."""
+        return [
+            str(self.get_option_at_index(at).prompt).count("\n") + 1
+            for at in range(self.option_count)
+        ]
+
+    def _fit(self) -> None:
+        """When the commands do not fit, one of the rows goes to the count."""
+        rows = tui_design().palette.max_rows
+        overflow = sum(self._row_heights()) > rows
+        # The upper rule is part of this widget's height.
+        self.styles.max_height = rows + (0 if overflow else 1)
+        self.more.styles.height = 2 if overflow else 1
+        self.call_after_refresh(self._follow)
+
+    def _follow(self) -> None:
+        self.scroll_to_highlight()
+        self._count()
+
+    def _count(self) -> None:
+        rows = tui_design().palette.max_rows
+        heights = self._row_heights()
+        words = ""
+        if sum(heights) > rows:
+            end = int(self.scroll_offset.y) + rows - 1
+            below = sum(sum(heights[:at]) >= end for at in range(len(heights)))
+            if below:
+                words = tui_design().palette.more.format(count=below)
+        self.more.update(Text(words))
 
 
 #: The widest line of /help's keys: narrower than any window onex is laid
@@ -1308,23 +1440,11 @@ class _TabbedScreen(ModalScreen[_ResultT]):
         self.query_one("#summary", Static).update(_summary_text(self._selection))
 
 
-def _choice(word: str) -> Text:
-    """A choice with room for the pointer in front of it."""
-    return Text(_say("choice_off", choice=_say(word)))
-
-
-class _Choices(OptionList):
-    """Choices with a pointer in front of the one Enter takes."""
+class _Choices(SelectList):
+    """Choices, the one Enter takes marked."""
 
     def __init__(self, words: Mapping[str, str], *, id: str) -> None:
-        self._words = words
-        super().__init__(*(Option(_choice(w), id=k) for k, w in words.items()), id=id)
-
-    def watch_highlighted(self, highlighted: int | None) -> None:
-        super().watch_highlighted(highlighted)
-        for at, word in enumerate(self._words.values()):
-            mark = "choice_on" if at == highlighted else "choice_off"
-            self.replace_option_prompt_at_index(at, Text(_say(mark, choice=_say(word))))
+        super().__init__({k: _say(w) for k, w in words.items()}, id=id)
 
 
 _GATE_SECONDS = 3.0
@@ -1376,7 +1496,6 @@ class SignInScreen(Screen[None]):
     #gate-said { width: 100%; height: auto; padding: 0; margin-top: 1; }
     #gate-choices { height: auto; max-height: 4; border: none; padding: 0; margin-top: 1; background: $background; }
     #gate-choices > .option-list--option { padding: 0; }
-    #gate-choices > .option-list--option-highlighted { color: $primary; background: $background; text-style: none; }
     """
     BINDINGS = [Binding("escape", "cancel", show=False)]
 
@@ -1525,7 +1644,6 @@ class SignedInScreen(ModalScreen[bool]):
     #si-keys { margin-top: 1; }
     #si-choices { height: auto; max-height: 4; border: none; background: $background; padding: 0; }
     #si-choices > .option-list--option { padding: 0; }
-    #si-choices > .option-list--option-highlighted { color: $primary; background: $background; text-style: none; }
     """
     BINDINGS = [Binding("escape", "close", show=False)]
 
@@ -1763,7 +1881,7 @@ class KeyScreen(ModalScreen[str | None]):
             self.dismiss(None)
 
 
-class _ProviderRows(DataTable[object]):
+class _ProviderRows(SelectTable):
     """The providers table. Up on the first row moves to the search above;
     Left and Right switch between Configured and Available (V3)."""
 
@@ -1809,13 +1927,17 @@ class ProvidersScreen(_TabbedScreen[None]):
     #cfg-title { width: 1fr; text-style: bold; color: $primary; }
     #cfg-count { width: auto; color: $text-muted; }
     #provider-search { height: 1; border: none; padding: 0 1; margin-top: 1; background: $boost; }
-    #views { margin-top: 1; }
-    /* A framed table across the width (T14): header row, striped rows. */
-    #providers-box { height: 1fr; border: round $border; }
+    /* One thin line under Configured and Available, no heavy bar (AC21). */
+    #views { margin-top: 1; height: 2; border-bottom: solid $border; }
+    #views Underline { display: none; }
+    #views Tab { color: $muted; }
+    #views Tab.-active { color: $text; text-style: bold; background: transparent; }
+    /* A table across the width (T14), with no box of its own (AC21). */
+    #providers-box { height: 1fr; }
     /* The header, then a line, then the rows (operator 2026-11-26: "one libe
        after provider for better looking?"); its labels sit on the columns. */
     #providers-head { height: 2; padding: 0 0 0 1; border-bottom: solid $border; }
-    #providers-head Static { text-style: bold; color: $text; }
+    #providers-head Static { text-style: bold; color: $muted; }
     #ph-provider { width: auto; }
     #ph-status { width: 1fr; }
     #providers > .datatable--even-row { background: $boost 40%; }
@@ -1875,7 +1997,8 @@ class ProvidersScreen(_TabbedScreen[None]):
             )
             with Vertical(id="providers-box"):
                 with Horizontal(id="providers-head"):
-                    yield Static(_say("col_provider"), id="ph-provider")
+                    # Over the names, which start after the marker's cells.
+                    yield Static(prefix(False) + _say("col_provider"), id="ph-provider")
                     yield Static(_say("col_status"), id="ph-status")
                 yield _ProviderRows(
                     id="providers",
@@ -1892,6 +2015,7 @@ class ProvidersScreen(_TabbedScreen[None]):
 
     def on_mount(self) -> None:
         table = self.query_one("#providers", _ProviderRows)
+        table.painter = self._row_cells
         for key in ("col_provider", "col_status"):
             table.add_column(_say(key), key=key)
         self._fill()
@@ -1978,6 +2102,15 @@ class ProvidersScreen(_TabbedScreen[None]):
             f"{glyphs.unchanged} {_say('detail_untested')}", style=_style("warning")
         )
 
+    #: The names of the rows shown, by provider.
+    _names: dict[str, str]
+
+    def _row_cells(self, provider: str, selected: bool) -> list[object]:
+        """A provider's row. Plain names: the tab, not bold white, says which
+        are yours (T14)."""
+        name = Text(prefix(selected) + self._names[provider])
+        return [name, self._status(provider)]
+
     def _views(self, wanted: str) -> dict[str, list[ModelSetupPickerProvider]]:
         """Yours and the rest, each narrowed by the search."""
         mine = set(self._set_up())
@@ -2016,14 +2149,13 @@ class ProvidersScreen(_TabbedScreen[None]):
             )
         shown = views[self._view]
         table.clear()
+        self._names = {entry.provider: entry.label for entry in shown}
         for entry in shown:
-            # Plain names: the tab, not bold white, says which are yours (T14).
-            table.add_row(
-                Text(entry.label), self._status(entry.provider), key=entry.provider
-            )
+            table.add_row(*self._row_cells(entry.provider, False), key=entry.provider)
         keys = [e.provider for e in shown]
         if was in keys:
             table.move_cursor(row=keys.index(was))
+        table.mark_selection()
         total = len(everything[self._view])
         self.query_one("#cfg-count", Static).update(
             _say("provider_count", total=total)
@@ -2951,9 +3083,6 @@ class DelegationScreen(_TabbedScreen[None]):
     /* One line per agent: its name, then its switch at the right. */
     .agent-row { height: 1; margin: 1 2 0 0; }
     .agent-name { width: 1fr; height: 1; color: $foreground; text-wrap: nowrap; text-overflow: ellipsis; }
-    /* The row whose switch has the keyboard (-current, set on focus): its
-       name bold, in the accent colour. */
-    .agent-row.-current .agent-name { color: $primary; text-style: bold; }
     #dlegend { height: 1; color: $text-muted; }
     .agent-note { height: auto; }
     .hook { height: 1; text-wrap: nowrap; text-overflow: ellipsis; }
@@ -3096,8 +3225,12 @@ class DelegationScreen(_TabbedScreen[None]):
     def _mark_current(self) -> None:
         """Mark the row whose switch has the keyboard, and no other."""
         focused = self.focused
-        for row in self.query(".agent-row"):
-            row.set_class(focused is not None and focused.parent is row, "-current")
+        for agent in self._listed():
+            for row in self.query(f"#row-{agent.key}"):
+                current = focused is not None and focused.parent is row
+                row.set_class(current, "-current")
+                name = row.query_one(".agent-name", Static)
+                name.update(self._name_text(agent, selected=current))
 
     def selection_read(self, selection: ModelTuiSelection) -> None:
         super().selection_read(selection)
@@ -3112,10 +3245,10 @@ class DelegationScreen(_TabbedScreen[None]):
             )
 
     @staticmethod
-    def _name_text(agent: ModelTuiDelegationAgent) -> Text:
+    def _name_text(agent: ModelTuiDelegationAgent, *, selected: bool = False) -> Text:
         """Its name; an agent whose integration is in progress carries the
         mark the bottom line explains."""
-        text = Text(agent.name)
+        text = Text(prefix(selected) + agent.name)
         if not agent.live:
             text.append(" ")
             text.append(_say("agent_in_progress_mark"), style=_style("info"))
@@ -4084,11 +4217,7 @@ def icon(name: str) -> str:
     spec = icons.glyphs.get(name)
     if spec is None:
         return ""
-    if icons.mode == "nerd":
-        return spec.nerd
-    if icons.mode == "ascii":
-        return spec.ascii
-    return spec.fallback
+    return spec.shown(icons.mode)
 
 
 #: Calls that put their first argument on the screen as it is written (AC8).
@@ -4533,13 +4662,13 @@ class ThemePickScreen(ModalScreen[None]):
         self._before = ""
 
     def compose(self) -> ComposeResult:
-        yield OptionList(id="themes")
+        yield SelectList(id="themes")
 
     def on_mount(self) -> None:
         self._before = str(self.app.theme)
-        themes = self.query_one("#themes", OptionList)
+        themes = self.query_one("#themes", SelectList)
         names = sorted(self.app.available_themes)
-        themes.add_options(Option(name, id=name) for name in names)
+        themes.set_labels({name: name for name in names})
         themes.border_title = tui_design().palette.themes_title
         themes.highlighted = names.index(self._before) if self._before in names else 0
         themes.focus()
@@ -5470,16 +5599,16 @@ class ThemeScreen(_TabbedScreen[None]):
             with Horizontal(id="thead"):
                 yield Static(Text(_say("themes_title")), id="ttitle")
             with Horizontal(id="tbody"):
-                yield OptionList(id="tlist")
+                yield SelectList(id="tlist")
                 yield Static("", id="tpreview")
             yield Static("", id="tnote")
             yield Static(_tab_hint("tab_hint_themes"), id="tkeys")
 
     def on_mount(self) -> None:
         self._before = str(self.app.theme)
-        themes = self.query_one("#tlist", OptionList)
+        themes = self.query_one("#tlist", SelectList)
         names = sorted(self.app.available_themes)
-        themes.add_options(Option(name, id=name) for name in names)
+        themes.set_labels({name: name for name in names})
         themes.border_title = _say("themes_list_title")
         self.query_one("#tpreview", Static).border_title = _say("themes_preview_title")
         themes.highlighted = names.index(self._before) if self._before in names else 0
@@ -5572,13 +5701,17 @@ class OnexTui(App[int]):
     OutputBlock.-answer { border: round $primary; padding: 0 1; margin-top: 1; }
     OutputBlock.-facts { border: round $success; padding: 0 1; margin: 1 0; }
     OutputBlock.-answer.-cursor, OutputBlock.-facts.-cursor { border: heavy $accent; padding: 0 1; }
-    #palette { height: auto; max-height: 12; border: round $accent; display: none; }
+    /* The / menu (AC18): no box and no fill, a rule above and one below, which
+       the count line carries. No scrollbar: the count says there is more. */
+    #palette { height: auto; border: none; border-top: solid $border; padding: 0; background: transparent; overflow-y: hidden; display: none; }
+    #palette > .option-list--option { padding: 0; color: $muted; }
+    #palette-more { display: none; height: 1; border-bottom: solid $border; color: $muted; }
     #promptrow { height: 1; margin-top: 1; }
     #promptmark { width: 2; color: $primary; text-style: bold; }
     #prompt { border: none; height: 1; padding: 0; background: $background; }
     #status { height: 1; padding: 0 1; background: $panel; color: $text-muted; }
     #activity { height: 1; padding: 0 2; margin-top: 1; display: none; }
-    """
+    """ + selection_css()
     BINDINGS = [
         Binding("ctrl+c", "interrupt", "Cancel or quit", priority=True),
         Binding("alt+up", "block_up", "Previous block", show=False, priority=True),
@@ -5730,13 +5863,15 @@ class OnexTui(App[int]):
         with Vertical(id="conversation"):
             yield OutputPane(id="output")
             yield Static(id="activity")
-        yield OptionList(id="palette")
         with Horizontal(id="promptrow"):
             yield Static(tui_design().glyphs.prompt, id="promptmark")
             yield PromptInput(
                 id="prompt",
                 placeholder=tui_design().prompt_placeholder,
             )
+        menu = _CommandMenu()
+        yield menu
+        yield menu.more
         yield Static(id="status")
 
     async def on_mount(self) -> None:
@@ -6035,20 +6170,12 @@ class OnexTui(App[int]):
             return
         # The palette lives on the main screen; a tab or modal may be on top
         # (self.query_one searches the active screen only: OMN-19998).
-        palette = self._main().query_one("#palette", OptionList)
+        palette = self._main().query_one("#palette", _CommandMenu)
         if not event.value.startswith("/"):
-            palette.display = False
-            self._layout()
-            return
-        palette.clear_options()
-        palette.add_options(
-            Option(_palette_row(entry), id=" ".join(entry.path))
-            for entry in self._matches(event.value[1:])[:50]
-        )
-        palette.display = palette.option_count > 0
+            palette.shown(False)
+        else:
+            palette.fill(self._matches(event.value[1:])[:50])
         self._layout()
-        if palette.option_count:
-            palette.highlighted = 0
 
     def _block_step(self, delta: int) -> None:
         if self.screen is self._main():  # a tab owns the keys while it is open
@@ -6062,9 +6189,9 @@ class OnexTui(App[int]):
 
     def action_escape(self) -> None:
         """Esc closes the palette, or else cancels the running task."""
-        palette = self.query_one("#palette", OptionList)
+        palette = self.query_one("#palette", _CommandMenu)
         if palette.display:
-            palette.display = False
+            palette.shown(False)
             prompt = self.query_one("#prompt", Input)
             if prompt.value.strip() == "/":  # only the key that opened it
                 prompt.value = ""
@@ -6161,6 +6288,7 @@ class OnexTui(App[int]):
         """Our themes define the chip fill; a built-in theme gets the same default."""
         variables = super().get_css_variables()
         variables.setdefault("chip", tui_design().theme.chip)
+        variables.setdefault("muted", colours_for(self).muted)
         variables.setdefault("route-cheap", tui_design().theme.route_cheap)
         return variables
 
@@ -6331,7 +6459,7 @@ class OnexTui(App[int]):
         await self._shortcut("help")
 
     def action_close_palette(self) -> None:
-        self.query_one("#palette", OptionList).display = False
+        self.query_one("#palette", _CommandMenu).shown(False)
         self._layout()
 
     def _in_dialog(self, key: str) -> bool:

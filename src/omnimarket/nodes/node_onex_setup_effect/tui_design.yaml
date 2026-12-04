@@ -306,7 +306,7 @@ model_table:
         ruled: true
         columns:
           # The position leads the name, as the Model tab's marker does.
-          - {key: model_numbered, title: "  Model"}
+          - {key: model_numbered, title: "    Model"}
           - {key: context, title: Context}
           - {key: price_in, title: "In $/1M"}
           - {key: price_out, title: "Out $/1M"}
@@ -327,7 +327,7 @@ model_table:
         header: true
         columns:
           # The marker leads the model name; the title is indented past it.
-          - {key: model_marked, title: "  Model"}
+          - {key: model_marked, title: "    Model"}
           - {key: context, title: Context}
           - {key: price_in, title: "In $/1M"}
           - {key: price_out, title: "Out $/1M"}
@@ -720,8 +720,6 @@ words:
   signing_out_line: "{frame} {verb}…"
   gate_cancelled: Sign-in cancelled. Choose Login to try again.
   gate_close: Close
-  choice_on: "> {choice}"
-  choice_off: "  {choice}"
   signed_in_title: Already signed in
   signed_in_as: "Signed in as: {account}"
   signed_in_again: Sign in again
@@ -965,39 +963,76 @@ icons:
     cmd_model:
       nerd: "\uf2db"
       fallback: "◈"
-      ascii: "+"
+      ascii: "m"
     cmd_delegation:
       nerd: "\uf0ec"
       fallback: "⇄"
-      ascii: "<>"
+      ascii: "g"
     cmd_dashboard:
       nerd: "\uf0e4"
       fallback: "▦"
-      ascii: "#"
+      ascii: "b"
     cmd_docker:
-      nerd: "\uf395"
-      fallback: "🐳"
-      ascii: "D"
+      nerd: "\uf308"
+      fallback: "⬡"
+      ascii: "k"
     cmd_doctor:
       nerd: "\uf0f1"
       fallback: "✚"
       ascii: "+"
-    cmd_theme:
-      nerd: "\uf1fc"
-      fallback: "◐"
-      ascii: "~"
     cmd_metering:
       nerd: "\uf080"
       fallback: "≋"
-      ascii: "="
+      ascii: "$"
+    cmd_settings:
+      nerd: "\uf007"
+      fallback: "≣"
+      ascii: "s"
+    cmd_theme:
+      nerd: "\uf1fc"
+      fallback: "◐"
+      ascii: "t"
+    cmd_login:
+      nerd: "\uf090"
+      fallback: "↪"
+      ascii: ">"
+    cmd_logout:
+      nerd: "\uf08b"
+      fallback: "↩"
+      ascii: "<"
+    cmd_clear:
+      nerd: "\uf12d"
+      fallback: "⌫"
+      ascii: "-"
+    cmd_help:
+      nerd: "\uf059"
+      fallback: "?"
+      ascii: "?"
+    cmd_quit:
+      nerd: "\uf011"
+      fallback: "✕"
+      ascii: "x"
 
-# The / palette and ctrl+p (OMN-26620): a short hint per customer command, the
-# commands that carry an icon, the width of the name column, and Themes.
+# The one selection style of every list (OMN-26620 AC20): the marker in front of
+# the selected row, and the theme colour of the marker and the selected name. The
+# row has no fill, and a status in it keeps its own colour.
+selection:
+  marker: {nerd: "❯", fallback: "❯", ascii: ">"}
+  colour: accent
+
+# The / menu and ctrl+p (OMN-26620 AC18, AC19): a short hint and an icon per
+# customer command, the width of the name column, and Themes. The menu has no box:
+# it sits under the input between two rules, and takes max_rows rows at most, the
+# last one saying how many commands are below. Only the selected command's hint
+# wraps, to selected_lines lines.
 palette:
   name_width: 14
+  max_rows: 10
+  selected_lines: 2
+  more: "↓ {count} more"
   themes_title: Themes
   themes_help: Pick a colour theme
-  icon_commands: [config, model, delegation, dashboard, docker, doctor, metering, theme]
+  icon_commands: [config, model, delegation, dashboard, docker, doctor, metering, settings, theme, login, logout, clear, help, quit]
   hints:
     config: providers, keys and models
     model: pick the model to try first

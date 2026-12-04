@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from decimal import Decimal
+from typing import cast
 from urllib.parse import urlparse
 
 from rich.cells import cell_len
@@ -26,6 +27,10 @@ from textual.widget import Widget
 from textual.widgets import DataTable, Input, Label, Static
 
 from omnimarket.models.model_catalog_entry import ModelCatalogEntry
+from omnimarket.nodes.node_onex_setup_effect.cli_selection import (
+    SelectTable,
+    prefix,
+)
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import style as _colour
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
     ModelTuiModelTable,
@@ -209,7 +214,7 @@ def _sort_key(entry: ModelCatalogEntry, sort: str) -> tuple[object, ...]:
     return (entry.display_name.lower(), entry.model_id)
 
 
-class _Rows(DataTable[object]):
+class _Rows(SelectTable):
     """A row is chosen by one click, not by clicking it a second time."""
 
     def action_cursor_up(self) -> None:
@@ -324,7 +329,8 @@ class ModelTable(Widget):
         yield _Rows(id="mt-rows", cursor_type="row", zebra_stripes=True)
 
     def on_mount(self) -> None:
-        rows = self.query_one("#mt-rows", DataTable)
+        rows = self.query_one("#mt-rows", _Rows)
+        rows.painter = self._row_cells
         if self._layout is not None:
             spec = _table().tab_table.layouts[self._layout]
             rows.show_header = spec.header and not spec.ruled
@@ -410,7 +416,9 @@ class ModelTable(Widget):
             return shown
         return sorted(shown, key=lambda e: _sort_key(e, self._sort))
 
-    def _tab_cells(self, entry: ModelCatalogEntry, position: int) -> list[object]:
+    def _tab_cells(
+        self, entry: ModelCatalogEntry, position: int, name_style: str
+    ) -> list[object]:
         """A row of a tab layout: plain words, no coloured pills."""
         words = _table().tab_table
         cells: list[object] = []
@@ -426,24 +434,27 @@ class ModelTable(Widget):
                         )
                     )
             elif key == "model":
-                named = Text(_named(entry), style=_colour("foreground"))
+                named = Text(_named(entry), style=name_style)
                 _say_expired(named, entry)
                 cells.append(named)
             elif key == "model_numbered":
                 # The position in the name cell, right-aligned, as the Model
                 # tab leads with its marker: one column fewer, so an
                 # 80-column window keeps the status whole.
-                named = Text(f"{position:>{self._digits}} ", style=_colour("muted"))
-                named.append(_named(entry), style=_colour("foreground"))
+                # Assembled: a base style would colour the selected name too.
+                number = f"{position:>{self._digits}} "
+                named = Text.assemble(
+                    (number, _colour("muted")), (_named(entry), name_style)
+                )
                 _say_expired(named, entry)
                 cells.append(named)
             elif key == "model_marked":
                 first = entry_key(entry) == self._first
-                marked = Text(
-                    (words.marker_first if first else words.marker_other) + " ",
-                    style=_colour("primary" if first else "muted"),
+                mark = (words.marker_first if first else words.marker_other) + " "
+                marked = Text.assemble(
+                    (mark, _colour("primary" if first else "muted")),
+                    (_named(entry), name_style),
                 )
-                marked.append(_named(entry), style=_colour("foreground"))
                 _say_expired(marked, entry)
                 cells.append(marked)
             elif key == "context":
@@ -459,9 +470,31 @@ class ModelTable(Widget):
                 cells.append(Text(word.text, style=_colour(word.colour)))
         return cells
 
-    def _cells(self, entry: ModelCatalogEntry, position: int = 0) -> list[object]:
-        if self._layout is not None:
-            return self._tab_cells(entry, position)
+    def _cells(
+        self, entry: ModelCatalogEntry, position: int = 0, *, selected: bool = False
+    ) -> list[object]:
+        """A row's cells. The marker leads the first one; the selected row's
+        name has no colour of its own, so the selection's is drawn."""
+        name_style = "" if selected else _colour("foreground")
+        cells = (
+            self._tab_cells(entry, position, name_style)
+            if self._layout is not None
+            else self._classic_cells(entry, name_style)
+        )
+        if cells:
+            cells[0] = Text.assemble(prefix(selected), cast(Text, cells[0]))
+        return cells
+
+    def _row_cells(self, key: str, selected: bool) -> list[object] | None:
+        """One row drawn again, as the selection moves to it or off it."""
+        for position, entry in enumerate(self._visible(), start=1):
+            if entry_key(entry) == key:
+                cells = self._cells(entry, position, selected=selected)
+                self._cut_names([cells])
+                return cells
+        return None
+
+    def _classic_cells(self, entry: ModelCatalogEntry, name_style: str) -> list[object]:
         words = _table()
         cells: list[object] = []
         for column in words.columns:
@@ -475,7 +508,7 @@ class ModelTable(Widget):
             elif column.key == "provider":
                 cells.append(provider_text(entry, self._label(entry)))
             elif column.key == "model":
-                cells.append(Text(entry.model_id, style=_colour("foreground")))
+                cells.append(Text(entry.model_id, style=name_style))
             elif column.key == "context":
                 cells.append(Text(context_text(entry.context_tokens), justify="right"))
             elif column.key == "price":
@@ -523,15 +556,25 @@ class ModelTable(Widget):
             for i, column in enumerate(columns)
             if i != named[0]
         )
-        room = max(width - others - pad, _NAME_FLOOR)
+        self._name_cut = (named[0], max(width - others - pad, _NAME_FLOOR))
+        self._cut_names(built)
+
+    #: The name column and the cells it has, once the names have been fitted.
+    _name_cut: tuple[int, int] | None = None
+
+    def _cut_names(self, built: list[list[object]]) -> None:
+        if self._name_cut is None:
+            return
+        column, room = self._name_cut
         for cells in built:
-            name = cells[named[0]]
+            name = cells[column]
             if isinstance(name, Text) and name.cell_len > room:
-                cells[named[0]] = _cut_middle(name, room)
+                cells[column] = _cut_middle(name, room)
 
     def _redraw(self) -> None:
-        rows = self.query_one("#mt-rows", DataTable)
+        rows = self.query_one("#mt-rows", _Rows)
         keep = self.current()
+        self._name_cut = None
         rows.clear()
         if self._layout is not None:
             # DataTable.clear keeps each column's widest cell: start from the
@@ -565,6 +608,7 @@ class ModelTable(Widget):
         )
         if keep is not None and keep in visible:
             rows.move_cursor(row=visible.index(keep))
+        rows.mark_selection()
         if self._ruled():
             self.call_after_refresh(self._fit_head)
 

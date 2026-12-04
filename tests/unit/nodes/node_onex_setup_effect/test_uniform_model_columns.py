@@ -110,7 +110,8 @@ async def test_the_delegation_list_fits_an_80_column_window() -> None:
             await pilot.pause()
         rows = table.query_one("#mt-rows", DataTable)
         cells = [str(cell).strip() for cell in rows.get_row_at(0)]
-        assert cells[0].startswith("1 "), cells
+        # The cursor row leads with the selection marker (OMN-26620 AC20).
+        assert cells[0].startswith("\u276f 1 "), cells
         shown = "\n".join(
             "".join(segment.text for segment in strip)
             for strip in app.screen._compositor.render_strips()

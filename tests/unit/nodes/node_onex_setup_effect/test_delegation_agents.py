@@ -34,6 +34,7 @@ from __future__ import annotations
 import json
 
 import pytest
+from textual.color import Color
 from textual.widgets import Static
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
@@ -90,7 +91,9 @@ async def test_the_agents_are_listed_one_line_each(size: tuple[int, int]) -> Non
         legend = str(app.screen.query_one("#dlegend", Static).render())
         title = str(app.screen.query_one("#dtitle", Static).render())
         text = sup.screen_text(app)
-    assert [name.replace(MARK, "").strip() for name in names] == AGENTS, names
+    # The row with the keyboard starts with the selection marker (OMN-26620 AC20).
+    plain = [name.replace(MARK, "").replace("\u276f", "").strip() for name in names]
+    assert plain == AGENTS, names
     assert heights == {1}, heights
     assert title == "Agent delegation", title
     for agent, name in zip(AGENTS, names, strict=True):
@@ -217,7 +220,8 @@ async def test_the_row_with_the_keyboard_is_marked() -> None:
     app = sup.app()
     async with app.run_test(size=(140, 40)) as pilot:
         await sup.open_tab(pilot, app, "delegation")
-        primary = app.get_css_variables()["primary"]
+        # The one selection style's colour is the theme accent (OMN-26620 AC20).
+        accent = Color.parse(app.get_css_variables()["accent"]).hex.lower()
 
         def marked() -> list[str]:
             return [
@@ -239,8 +243,8 @@ async def test_the_row_with_the_keyboard_is_marked() -> None:
         left_colour = name_colour("row-claude_code")
     assert first == ["row-claude_code"], first
     assert moved == ["row-opencode"], moved
-    assert first_colour == moved_colour == primary.lower(), (first_colour, primary)
-    assert left_colour != primary.lower(), left_colour
+    assert first_colour == moved_colour == accent, (first_colour, accent)
+    assert left_colour != accent, left_colour
 
 
 @pytest.mark.parametrize("size", [*sup.SIZES, (173, 42)])

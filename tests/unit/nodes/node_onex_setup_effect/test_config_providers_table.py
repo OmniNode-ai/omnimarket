@@ -32,7 +32,7 @@ Failure modes:
       on the table does not search.
   T13 /config opened before the setup is read stays on Available once it
       lands, though providers are configured (seen on a real run, 2026-11-26).
-  T14 the table does not read as a table: no frame, both columns packed at the
+  T14 the table does not read as a table: both columns packed at the
       left, every row one shade, or names in bold white (operator 2026-11-26,
       on a screenshot: "why white text - cretae likea table"), or the header
       has no line under it or sits off its columns (operator 2026-11-26: "one
@@ -600,14 +600,15 @@ async def test_config_opened_before_the_setup_read_lands_on_configured() -> None
         assert _rows(screen) == ["openrouter", "ollama"]
 
 
-async def test_providers_read_as_a_framed_table_across_the_width() -> None:
+async def test_providers_read_as_a_table_across_the_width() -> None:
     """T14."""
     app, _ = _make(_runner())
     async with app.run_test(size=(160, 40)) as pilot:
         screen = await _config(pilot, app)
         table = _table(screen)
         box = screen.query_one("#providers-box")
-        assert box.styles.border_top[0] not in ("", "none", "hidden")
+        # No box of its own since OMN-26620 AC21; the line under the head stays.
+        assert box.styles.border_top[0] in ("", "none", "hidden")
         assert table.zebra_stripes
         assert not table.show_header  # drawn above, with its line
         head = screen.query_one("#providers-head")
