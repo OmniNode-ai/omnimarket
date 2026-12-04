@@ -4023,6 +4023,15 @@ class _ModelsLink(Static, can_focus=True):
     BINDINGS = [Binding("enter", "screen.open_models", show=False)]
 
 
+class _ClaudePanel(Panel):
+    """Let the operator page through the summary with the switch focused."""
+
+    BINDINGS = [
+        Binding("pageup", "page_up", show=False),
+        Binding("pagedown", "page_down", show=False),
+    ]
+
+
 class _RecentTasks(OptionList):
     """The recent tasks; Up on the first one goes back to the switch."""
 
@@ -4079,6 +4088,10 @@ class DelegationScreen(_TabbedScreen[None]):
     DelegationScreen.-stacked #deleg-route { margin-top: 0; }
     DelegationScreen.-stacked #deleg { grid-columns: 7fr 3fr; padding: 1 0; }
     DelegationScreen.-stacked #dsays { margin-left: 1; }
+    /* Keep two task lines between the panel borders and their insets. */
+    DelegationScreen.-short.-stacked.-has-tasks #deleg { grid-columns: 5fr 2fr; grid-rows: 1fr 6; }
+    DelegationScreen.-short.-stacked.-has-tasks #claude-panel { overflow-y: auto; scrollbar-size-vertical: 1; }
+    DelegationScreen.-short.-stacked.-has-tasks #dnote { dock: bottom; height: auto; }
     #dhead { height: 1; }
     #dtitle { width: 1fr; text-style: bold; color: $foreground; }
     #dcount { width: auto; color: $muted; }
@@ -4149,7 +4162,7 @@ class DelegationScreen(_TabbedScreen[None]):
         words = tui_design().delegation
         single = self._single()
         with Container(id="deleg"):
-            with Panel(_say("deleg_claude_code"), id="claude-panel"):
+            with _ClaudePanel(_say("deleg_claude_code"), id="claude-panel"):
                 with Horizontal(id="dhead"):
                     yield Static(Text(words.title), id="dtitle")
                     yield Static(self._count_text(), id="dcount")
@@ -4303,6 +4316,7 @@ class DelegationScreen(_TabbedScreen[None]):
         app = self.app
         if not isinstance(app, OnexTui) or not self.query("#recent"):
             return
+        self.set_class(bool(app.usage.recent), "-has-tasks")
         self._show_first()
         self._show_today(app.usage)
         self._show_recent(app.usage)
@@ -4324,7 +4338,7 @@ class DelegationScreen(_TabbedScreen[None]):
                 ),
             ]
             self._append_pair(text, counts, width)
-            if handled + kept and width and not self.has_class("-stacked"):
+            if handled + kept and width:
                 filled = round(width * handled / (handled + kept))
                 text.append("\n")
                 text.append(_say("deleg_bar_filled") * filled, _style("accent"))
