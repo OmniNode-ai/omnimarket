@@ -1,0 +1,36 @@
+schema_version: 1.0.0
+ticket_id: OMN-26877
+title: Integration batch h053 run readings for six L0 lines
+summary: A read-only local_done_gate case for the dod_verify command line verdict publish reading.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn26877-read
+  statement: The dod_verify command line publishes a local_done_gate verdict on the bus.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: each of the six lines has one run line from its declared CLI or unit trigger on h053 -- falsifier: grep the six omnimarket numbers in integration-ledger.md for a reading dated after 2026-12-04T00Z'
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn26877-ldg-readonly-case
+  description: A read-only local_done_gate case that runs the true command.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: "true"
+    cwd: .
+- id: dod-omn26877-bound-readonly-check
+  description: A read-only check that binds AC1.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: command
+    check_value: "true"
+    cwd: .
