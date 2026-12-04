@@ -3,7 +3,7 @@
 """Counts agree in number (OMN-26620): seen "1 providers" and "1 models".
 
 Failure modes:
-  CA1  the sidebar says "1 providers" or "1 models".
+  CA1  Config says "1 providers" or "1 models".
   CA2  another counted sentence says "1 <plural>".
   CA3  a new counted sentence is added with no singular form.
   CA4  two or more of a thing is said as one.
@@ -27,11 +27,9 @@ from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     command,
     model_entry,
     offline,
-    one,
     screen_text,
     selection,
     start,
-    text_in,
 )
 
 __all__ = ["offline"]
@@ -63,17 +61,14 @@ def _one_model() -> object:
     return selection().model_copy(update={"entries": (only,)})
 
 
-async def test_the_sidebar_says_one_provider_and_one_model() -> None:
-    """CA1."""
+async def test_config_says_one_provider_and_one_model() -> None:
+    """CA1: where the counts are read now there is no sidebar."""
     the_app = app(chosen=_one_model)  # type: ignore[arg-type]
     async with the_app.run_test(size=(140, 40)) as pilot:
         await start(pilot)
         await command(pilot, "config")
-        config = " ".join(text_in(the_app, one(the_app, "#nav-config")).split())
-        model = " ".join(text_in(the_app, one(the_app, "#nav-model")).split())
-        assert config.endswith("1 provider"), config
-        assert model.endswith("1 model"), model
         shown = screen_text(the_app)
+        assert "1 model" in shown, shown
         assert not ONE_PLURAL.search(shown), ONE_PLURAL.search(shown)
 
 

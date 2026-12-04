@@ -494,9 +494,9 @@ async def test_a_blocked_click_on_the_dashboard_keeps_the_open_tab_selected() ->
         await app.workers.wait_for_complete()
         await app._run_prompt("/delegation")
         await pilot.pause()
-        # AC22 (D+): the sidebar replaced the top tabs.
-        await pilot.click("#nav-dashboard")
+        # Tabs on top (operator 2026-12-04).
+        await pilot.click("#tab-dashboard")
         await pilot.pause()
         await app.workers.wait_for_complete()
         await pilot.pause()
-        assert app.screen.query_one("#nav-delegation").has_class("-open")
+        assert app.screen.query_one("#tab-delegation").has_class("-open")

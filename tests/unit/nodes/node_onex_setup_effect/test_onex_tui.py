@@ -1519,7 +1519,7 @@ async def test_tab_and_shift_tab_cycle_the_three_screens_and_a_click_opens_one()
         for _ in range(4):
             await pilot.pause()
         assert isinstance(app.screen, ProvidersScreen)
-        await pilot.click("#nav-model")  # AC22 (D+): the sidebar
+        await pilot.click("#tab-model")  # tabs on top (operator 2026-12-04)
         await pilot.pause()
         await pilot.pause()
         assert isinstance(app.screen, ModelPickScreen)

@@ -550,7 +550,7 @@ async def test_saving_config_keeps_config_open_and_shows_the_outcome() -> None:
 
 async def test_clicking_another_tab_never_shows_the_main_screen() -> None:
     """T1: the next page is read while this one stays up, then swapped in.
-    AC22 (D+): the click is on the sidebar, which replaced the top tabs."""
+    The click is on the tab row (operator 2026-12-04)."""
     from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
         ProvidersScreen,
     )
@@ -562,12 +562,12 @@ async def test_clicking_another_tab_never_shows_the_main_screen() -> None:
         await pilot.press("enter")
         await _settle(pilot, 20)
         assert isinstance(app.screen, ModelPickScreen)
-        # The sidebar mounts after the page shows (OMN-26652: wall-clock bound).
+        # The tab row mounts after the page shows (OMN-26652: wall-clock bound).
         deadline = time.monotonic() + 60.0
-        while not app.screen.query("#nav-config"):
-            assert time.monotonic() < deadline, "the sidebar never mounted"
+        while not app.screen.query("#tab-config"):
+            assert time.monotonic() < deadline, "the tab row never mounted"
             await pilot.pause(0.05)
-        await pilot.click("#nav-config")
+        await pilot.click("#tab-config")
         for _ in range(40):
             await pilot.pause(0.05)
             assert len(app.screen_stack) >= 2, "the main screen showed"

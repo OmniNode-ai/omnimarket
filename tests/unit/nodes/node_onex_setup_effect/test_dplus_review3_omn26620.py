@@ -170,7 +170,7 @@ async def test_narrow_models_panel_has_no_spare_row() -> None:
         await command(pilot, "model")
         models, details = panels(the_app)["Models"], panels(the_app)["Details"]
         assert models.region.height == 7, _rows(the_app, models)
-        assert details.region.y == 8, details.region
+        assert details.region.y == models.region.bottom, details.region
 
 
 async def test_a_failing_model_is_named_on_its_own_line() -> None:
@@ -260,12 +260,12 @@ async def test_recent_tasks_line_up_under_their_heading(size: tuple[int, int]) -
 
 
 @pytest.mark.parametrize("theme", ["onex-dark", "onex-light"])
-async def test_sidebar_names_are_drawn_in_the_text_colour(theme: str) -> None:
-    """T6: the pictures draw every section name in the foreground colour."""
+async def test_tab_names_are_drawn_in_the_text_colour(theme: str) -> None:
+    """T6: every section name is in the foreground colour."""
     the_app = app()
     async with the_app.run_test(size=WIDE) as pilot:
         await start(pilot, theme)
         await command(pilot, "config")
-        row = lines_of(the_app, one(the_app, "#nav-dashboard"))[0]
+        row = lines_of(the_app, one(the_app, "#tab-dashboard"))[0]
         said = span_of(row, "Dashboard")
         assert all_in(said, token(theme, "foreground")), (text_of(row), said)

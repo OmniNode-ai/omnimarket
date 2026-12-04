@@ -139,12 +139,11 @@ from omnimarket.nodes.node_onex_setup_effect.cli_selection import (
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_shell import (
     FULL_WIDTH,
-    NARROW_CSS,
     HintLine,
     PageHead,
     Panel,
     SectionState,
-    Sidebar,
+    TabBar,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_shell import (
     say as shell_say,
@@ -1245,27 +1244,16 @@ async def _load_usage() -> ModelTuiUsage:
 
 
 def mount_shell(screen: Screen[Any], current: str) -> None:
-    """Dock the D+ sidebar and page title on ``screen`` (OMN-26620 AC22)."""
+    """Dock the D+ tab row and page title on ``screen`` (OMN-26620 AC22)."""
     app = screen.app
     if not isinstance(app, OnexTui):
         return
     screen.add_class("-shelled")
-    # The sidebar is mounted last of the three: it is drawn over the others.
     screen.mount(
-        PageHead(
-            _page_title(current),
-            tui_design().words.get(f"about_{current}", ""),
-            app.delegation_words,
-        ),
+        PageHead(_page_title(current), tui_design().words.get(f"about_{current}", "")),
         HintLine(_tab_hint(_hint_key(screen, current))),
-        Sidebar(
-            current,
-            app.section_states,
-            _section_glyph,
-            app.person,
-            app.open_section,
-        ),
-        before=0,
+        TabBar(current, app.section_states, app.account_words, app.open_section),
+        before=0,  # the last is drawn on top
     )
     app.read_sections()
     if hasattr(screen, "usage_read"):  # a page that shows measured numbers
@@ -1276,10 +1264,6 @@ def _hint_key(screen: Screen[Any], current: str) -> str:
     if isinstance(screen, _TabbedScreen):
         return screen.hint_key()
     return f"hint_{current}"
-
-
-def _section_glyph(name: str) -> str:
-    return icon(f"nav_{name}")
 
 
 def _page_title(current: str) -> str:
@@ -3994,10 +3978,10 @@ class ModelPickScreen(_TabbedScreen[None]):
 
     CSS = """
     ModelPickScreen.-shelled #pick { layout: horizontal; padding: 1 0 1 1; }
-    ModelPickScreen #models-panel { width: 4fr; height: auto; max-height: 100%; padding: 1 0; }
+    ModelPickScreen #models-panel { width: 4fr; height: 1fr; padding: 1 0; }
     ModelPickScreen #model-details { width: 3fr; margin-left: 1; }
     ModelPickScreen.-stacked #pick { layout: vertical; padding: 0 0 0 1; }
-    ModelPickScreen.-stacked #models-panel { width: 100%; max-height: 60%; padding: 0; }
+    ModelPickScreen.-stacked #models-panel { width: 100%; height: auto; max-height: 60%; padding: 0; }
     ModelPickScreen.-stacked #model-details { width: 100%; height: 1fr; margin-left: 0; }
     ModelPickScreen #models { height: auto; }
     ModelPickScreen #models DataTable { height: auto; max-height: 16; background: transparent; scrollbar-size-horizontal: 0; scrollbar-size-vertical: 1; }
@@ -4130,7 +4114,12 @@ class ModelPickScreen(_TabbedScreen[None]):
         # The row marked "first" says it; Auto has no row to mark.
         now.display = self._selection.first is None and bool(self._selection.entries)
         panel = self.query_one("#models-panel", Panel)
-        panel.set_note(str(len(self._selection.entries)))
+        note = str(len(self._selection.entries))
+        app = self.app
+        state = app.section_states().get("model") if isinstance(app, OnexTui) else None
+        if state is not None and state.tone:  # "1 not working", said in words
+            note = _say("model_models_note", state=state.word, count=note)
+        panel.set_note(note)
         self._show_details()
 
     def usage_read(self) -> None:
@@ -6439,8 +6428,7 @@ class OnexTui(App[int]):
     """The onex terminal UI."""
 
     TITLE = "onex"
-    CSS = (
-        """
+    CSS = """
     Screen { layout: vertical; }
     /* A tab covers the main screen: the welcome behind must not show at its edges
        (Textual leaves a modal screen transparent in ANSI colour). */
@@ -6489,10 +6477,7 @@ class OnexTui(App[int]):
     /* A page beside the sidebar has no frame of its own and takes the space
        the sidebar leaves (AC22, AC30). */
     .-shelled #form, .-shelled #deleg, .-shelled #board, .-shelled #pick, .-shelled #dockerbox, .-shelled #mboard, .-shelled #tboard, .-shelled #sboard { width: 100%; max-width: 100%; height: 1fr; border: none; padding: 0 0 0 1; background: $background; }
-    """
-        + selection_css()
-        + NARROW_CSS
-    )
+    """ + selection_css()
     BINDINGS = [
         Binding("ctrl+c", "interrupt", "Cancel or quit", priority=True),
         Binding("alt+up", "block_up", "Previous block", show=False, priority=True),
@@ -6835,21 +6820,21 @@ class OnexTui(App[int]):
     def person(self) -> str:
         return signed_in_name() or ""
 
-    def delegation_words(self) -> tuple[str, str]:
-        """The line at the top right and its colour; "" before the first read."""
-        if self._status_read and self._status.signed_in is False:
-            return shell_say("page_head_signed_out"), "muted"
-        if not self._status_read or self._status.delegation == "unknown":
+    def account_words(self) -> tuple[str, str]:
+        """Who is signed in, for the right of the tab row, and its colour;
+        "" before the first read."""
+        if not self._status_read:
             return "", "muted"
-        if self._status.delegation == "hook":
-            return shell_say("page_head_on"), "success"
-        return shell_say("page_head_off"), "muted"
+        if self._status.signed_in is False:
+            return shell_say("page_head_signed_out"), "muted"
+        name = self.person() or shell_say("page_head_signed_in")
+        return shell_say("page_head_account", who=name), "success"
 
     def refresh_shell(self) -> None:
-        """Draw every open sidebar and page title again."""
+        """Draw every open tab row and page title again."""
         for screen in self.screen_stack:
-            for bar in screen.query(Sidebar):
-                bar.show()
+            for tabs in screen.query(TabBar):
+                tabs.show()
             for head in screen.query(PageHead):
                 head.show()
 

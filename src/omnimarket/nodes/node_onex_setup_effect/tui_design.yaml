@@ -487,8 +487,8 @@ words:
   resume_no_answer: No answer was recorded.
   problem_resume: "Could not read your past tasks. Run /doctor."
   # The D+ shell (OMN-26620 AC22): the sidebar and the page title line.
-  nav_mark: "▄▀▄ █▄ █ █▀▀ ▀▄▀\n▀▄▀ █ ▀█ ██▄ █ █"
-  nav_mark_narrow: ONEX
+  nav_mark: ONEX
+  nav_dot_off: "○"
   nav_dot: "●"
   nav_config: Config
   nav_model: Model
@@ -509,8 +509,8 @@ words:
   page_themes: Theme
   page_metering: Metering
   page_doctor: Doctor
-  page_head_on: "● delegation on"
-  page_head_off: "○ delegation off"
+  page_head_account: "● {who}"
+  page_head_signed_in: "signed in"
   page_head_signed_out: "○ not signed in"
   # What each page is for, said once beside its title.
   about_config: providers and keys
@@ -563,6 +563,7 @@ words:
   config_requests_go: "Where requests go"
   config_not_sent: "It is not sent to other providers."
   model_models: "Models"
+  model_models_note: "{state} · {count}"
   model_first: "first"
   model_add: "+ Add a model"
   model_keys_in_config: "keys live in Config ▸"

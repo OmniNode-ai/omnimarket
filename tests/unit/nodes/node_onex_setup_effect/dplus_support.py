@@ -8,7 +8,7 @@ backend is a stub: no test runs a command, reads this machine or reaches the
 network.
 
 The widgets the tests name are the redesign's contract:
-``#sidebar`` and ``#nav-<section>``; ``#page-title`` and ``#page-state``;
+``#tab-bar``, ``#tab-<section>`` and ``#tab-who``; ``#page-title``;
 ``#hint``; panels with the class ``dp-panel`` and a border title; toasts with
 the class ``dp-toast`` and one of ``-success -info -warning -error``; and the
 job chip ``#job-chip``.
