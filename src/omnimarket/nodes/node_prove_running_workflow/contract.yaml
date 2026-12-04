@@ -74,6 +74,9 @@ runtime_dispatch:
     one workflow per NOT RUNNING line. The schedule --target-host <host:port> verb creates or updates the hourly
     schedule, with --trigger for an immediate batch run. The worker runs read-not-running and group-by-host as batch
     step commands. The server is the Temporal server a host install brings up; this node never starts it.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_prove_running_workflow start --target-host <host:port> --batch <batch.json>
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: orchestrator
   purity: effectful
