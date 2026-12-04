@@ -4035,6 +4035,12 @@ class _ClaudePanel(Panel):
 class _RecentTasks(OptionList):
     """The recent tasks; Up on the first one goes back to the switch."""
 
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
+        """No paging a list with no rows or no height: Textual raises KeyError."""
+        if action in ("page_up", "page_down"):
+            return bool(self.option_count and self.scrollable_content_region.height)
+        return True
+
     def action_cursor_up(self) -> None:
         if not self.highlighted:
             self.screen.query_one("#dturn", ToggleSwitch).focus()
