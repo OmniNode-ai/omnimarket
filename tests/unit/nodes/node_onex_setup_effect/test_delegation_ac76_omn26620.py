@@ -120,7 +120,13 @@ async def test_no_seven_days_on_delegation(size: tuple[int, int]) -> None:
         assert set(cards) == {"Claude Code", "Today", "Recent tasks"}
         assert "Last 7 days" not in screen_text(the_app)
         today = text_in(the_app, cards["Today"])
-        for phrase in ("8 by your models", "5 by Claude", "$0.79 saved", "$0.08 spent"):
+        # AC76 uses the same handoff label in Today and Recent tasks.
+        for phrase in (
+            "8 by your models",
+            "5 Failed → Claude",
+            "$0.79 saved",
+            "$0.08 spent",
+        ):
             assert phrase in today, today
         recent = cards["Recent tasks"].region
         assert recent.x == cards["Claude Code"].region.x

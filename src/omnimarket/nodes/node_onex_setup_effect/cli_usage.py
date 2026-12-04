@@ -35,7 +35,11 @@ from omnimarket.inference.local_byok_credential_adapter import (
 )
 from omnimarket.local_deployment.tenant_identity import require_local_tenant_identity
 from omnimarket.nodes.node_metering_tenant_records_effect import read_tenant_records
-from omnimarket.nodes.node_onex_setup_effect.cli_history import read_history
+from omnimarket.nodes.node_onex_setup_effect.cli_history import (
+    optional_event_columns,
+    read_history,
+    returned_to_claude,
+)
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import (
     ModelTuiDay,
     ModelTuiModelTest,
@@ -125,18 +129,19 @@ def _days(db: Path, today: date) -> tuple[ModelTuiDay, ...]:
 
 
 def _today(db: Path, today: date) -> tuple[int, int]:
-    """Today's tasks the models handled, and those returned to the caller."""
+    """Today's tasks handled by models and the recorded handoffs to Claude."""
+    handled = kept = 0
     with closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)) as store:
-        causes = [
-            cause
-            for (cause,) in store.execute(
-                "select terminal_failure_cause from delegation_events"
-                " where substr(created_at, 1, 10) = ?",
-                (today.isoformat(),),
-            )
-        ]
-    handled = sum(not cause for cause in causes)
-    kept = sum(cause == "returned_to_caller" for cause in causes)
+        _, caller_column = optional_event_columns(store)
+        for cause, caller in store.execute(
+            f"select terminal_failure_cause, {caller_column} from delegation_events"
+            " where substr(created_at, 1, 10) = ?",
+            (today.isoformat(),),
+        ):
+            if not cause:
+                handled += 1
+            elif returned_to_claude(cause, caller):
+                kept += 1
     return handled, kept
 
 

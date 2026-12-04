@@ -3880,7 +3880,7 @@ class DelegationScreen(_TabbedScreen[None]):
     #recent { height: 1fr; border: none; padding: 0; background: $background; scrollbar-size-vertical: 1; }
     #recent > .option-list--option { padding: 0; }
     DelegationScreen.-stacked #deleg-route { margin-top: 0; }
-    DelegationScreen.-stacked #deleg { grid-columns: 8fr 3fr; padding: 1 0; }
+    DelegationScreen.-stacked #deleg { grid-columns: 7fr 3fr; padding: 1 0; }
     DelegationScreen.-stacked #dsays { margin-left: 1; }
     #dhead { height: 1; }
     #dtitle { width: 1fr; text-style: bold; color: $foreground; }
@@ -4115,7 +4115,11 @@ class DelegationScreen(_TabbedScreen[None]):
         if handled is not None and kept is not None:
             counts = [
                 _say("delegation_by_models", count=handled),
-                _say("delegation_by_claude", count=kept),
+                _say(
+                    "delegation_by_claude",
+                    count=kept,
+                    outcome=_say("delegation_returned_task"),
+                ),
             ]
             self._append_pair(text, counts, width)
             if handled + kept and width and not self.has_class("-stacked"):
