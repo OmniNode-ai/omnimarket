@@ -1,4 +1,4 @@
-"""Unit tests for scripts/generate_adapters.py."""
+"""Unit tests for omnimarket.handlers.skill_adapter_generator."""
 
 from __future__ import annotations
 
@@ -13,7 +13,11 @@ import pytest
 import yaml
 
 _SCRIPT_PATH = (
-    Path(__file__).resolve().parent.parent.parent / "scripts" / "generate_adapters.py"
+    Path(__file__).resolve().parent.parent.parent
+    / "src"
+    / "omnimarket"
+    / "handlers"
+    / "skill_adapter_generator.py"
 )
 
 spec = importlib.util.spec_from_file_location("generate_adapters", _SCRIPT_PATH)
