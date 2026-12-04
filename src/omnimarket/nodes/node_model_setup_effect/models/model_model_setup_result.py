@@ -70,6 +70,8 @@ class ModelModelStatus(BaseModel):
     first_model: str | None = None
     #: OMN-23413: the server ``first_model`` runs on, for a local model.
     first_url: str | None = None
+    #: OMN-26620: the last verdict of each of a key's models that has one.
+    model_tests: tuple[ModelModelTestResult, ...] = ()
     #: OMN-23413: each local model on each server, in the order they are
     #: tried. Two servers can run the same model; each is its own entry with
     #: its own backend and its own last test.

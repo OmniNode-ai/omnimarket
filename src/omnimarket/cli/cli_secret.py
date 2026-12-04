@@ -961,12 +961,16 @@ def add_model(
 
 @models_group.command("test")
 @click.argument("provider", required=False, type=_model_choice)
+@click.option(
+    "--each-model", is_flag=True, hidden=True, help="Test every model, one each."
+)
 @model_json
-def test_models(provider: str | None, as_json: bool) -> None:
+def test_models(provider: str | None, each_model: bool, as_json: bool) -> None:
     """Test PROVIDER, or every set-up provider, with one pinned delegation each."""
     request = ModelModelSetupRequest(
         operation="test",
         provider=provider.lower() if provider else None,
+        each_model=each_model,
     )
     tests = _model_handler().handle(request).tests
     if not tests:

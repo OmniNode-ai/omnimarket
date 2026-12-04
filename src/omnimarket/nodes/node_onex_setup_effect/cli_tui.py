@@ -1072,8 +1072,16 @@ def plain_reason(raw: str, limit: int) -> str:
     return text + tui_design().drawing.ellipsis if cut and text else text
 
 
-def _tested_line(provider: str, result: Mapping[str, object]) -> Text:
-    """One model's test result as one line: ready, busy, or stored but failing."""
+def _tested_line(
+    provider: str,
+    result: Mapping[str, object],
+    *,
+    retest: bool = False,
+    hosted: bool = True,
+) -> Text:
+    """One model's test result as one line: ready, busy, or stored but failing.
+
+    A ``retest`` added nothing, so it says the status and a plain reason."""
     glyphs = tui_design().glyphs
     model = str(result.get("model"))
     status = result.get("status")
@@ -1082,6 +1090,19 @@ def _tested_line(provider: str, result: Mapping[str, object]) -> Text:
             f"{glyphs.done} " + _say("model_ready", model=model, provider=provider),
             style=_style("success"),
         )
+    if retest:
+        if status == "throttled":
+            said = _say("retest_busy", model=model)
+        else:
+            reason = str(result.get("reason") or "")
+            why = cli_config_page.why(reason, hosted, _say)
+            said = (
+                _say("retest_key_refused", model=model)
+                if why is None
+                else _say("retest_failed", model=model, reason=why.rstrip("."))
+            )
+        mark = glyphs.unchanged if status == "throttled" else glyphs.failed
+        return Text(f"{mark} {said}", style=_style("warning"))
     short = plain_reason(str(result.get("reason") or ""), tui_design().reason_chars)
     short = short or str(status)
     if status == "throttled":
@@ -2089,7 +2110,7 @@ _STEPPED_OVER = ("_gap", _HEAD_ROW, _NONE_ROW)
 #: Below this width the Providers panels are stacked, the details under the list.
 _STACK_WIDTH = 120
 #: The rows around the stacked panels (page head, hint, form padding, the gap)
-#: and around the list's own rows (borders, search row, note row).
+#: and around the list's own rows (borders, search row, bottom blank row).
 _STACKED_OUTSIDE, _LIST_FRAME = 9, 4
 #: The fewest provider rows the stacked list shows.
 _LIST_LEAST = 3
@@ -2156,6 +2177,7 @@ class ProvidersScreen(_TabbedScreen[None]):
 
     TAB = "config"
     NOTE = "#note"
+    NOTE_FOLDS = True
     BODY = "#providers"
     AUTO_FOCUS = "#providers"
     PROBLEM = "problem_config"
@@ -2168,8 +2190,8 @@ class ProvidersScreen(_TabbedScreen[None]):
     ProvidersScreen.-stacked #providers-panel { width: 100%; }
     ProvidersScreen.-stacked #details-panel { width: 100%; height: 1fr; margin: 1 0 0 0; }
     #provider-search { height: 1; border: none; padding: 0 2; background: $background; }
-    #providers { height: 1fr; background: transparent; scrollbar-size-vertical: 1; scrollbar-color: $border; scrollbar-background: $background; }
-    #note { color: $muted; height: auto; min-height: 1; padding: 0 2; }
+    #providers { height: 1fr; margin-bottom: 1; background: transparent; scrollbar-size-vertical: 1; scrollbar-color: $border; scrollbar-background: $background; }
+    #note { color: $muted; height: auto; padding: 0 2; margin-bottom: 1; }
     #details-scroll { height: 1fr; margin: 1 0; scrollbar-size-vertical: 1; scrollbar-color: $border; scrollbar-background: $background; }
     #details { height: auto; padding: 0 2; }
     """
@@ -2177,6 +2199,7 @@ class ProvidersScreen(_TabbedScreen[None]):
         Binding("escape", "cancel", "Back"),
         Binding("k", "change_key", show=False),
         Binding("t", "test", show=False),
+        Binding("r", "refresh", show=False),
         Binding("x,delete", "remove", show=False),
         # The Details scroll from the list, where the keyboard stays.
         Binding("pagedown", "details_page(1)", show=False, priority=True),
@@ -2214,14 +2237,16 @@ class ProvidersScreen(_TabbedScreen[None]):
                     show_header=False,
                     cell_padding=0,
                 )
-                yield Static("", id="note")
             with (
                 Panel(_say("config_details"), id="details-panel"),
                 VerticalScroll(id="details-scroll", can_focus=False),
             ):
+                # What an action said: here it wraps whole and scrolls.
+                yield Static("", id="note")
                 yield Static("", id="details")
 
     def on_mount(self) -> None:
+        self.query_one("#note").display = False
         self.query_one("#providers", _ProviderRows).painter = self._row_cells
         self._stack()
         self.call_after_refresh(self.fit_columns)
@@ -2442,7 +2467,9 @@ class ProvidersScreen(_TabbedScreen[None]):
                 added=added,
                 last_check=self._last_check(provider),
                 address=self._stored_url(provider) if added else None,
-                servers=[e.server_url for e in self._entries_of(provider)],
+                servers=[e.server_url for e in self._entries_of(provider)]
+                if self._stored_url(provider)
+                else self._connected_urls(provider),
                 say=_say,
                 style=_style,
                 stored_here=self._stored_here,
@@ -2450,6 +2477,25 @@ class ProvidersScreen(_TabbedScreen[None]):
                 **extra,
             )
         )
+
+    def _connected_urls(self, provider: str) -> list[str | None]:
+        """The addresses of ``provider``'s named connections."""
+        return [
+            url for owner, _, url in self._selection.connections if owner == provider
+        ]
+
+    def _put_note(self, widget: Static, line: Text | str) -> None:
+        super()._put_note(widget, line)
+        if str(line):  # at the top of the Details, where it is read from
+            self.query_one("#details-scroll", VerticalScroll).scroll_home(animate=False)
+
+    def action_refresh(self) -> None:
+        if self._busy:
+            self._note(_say("still_working"), "warning")
+            return
+        self._put_note(self.query_one("#note", Static), "")
+        self.refresh_selection()
+        self.run_worker(self._read_keys(), exclusive=True, group="keys")
 
     def usage_read(self) -> None:
         self._show_details()
@@ -2486,7 +2532,7 @@ class ProvidersScreen(_TabbedScreen[None]):
             return
         if self.focused is not self.query_one("#providers", _ProviderRows):
             return
-        if char in ("k", "t", "x", "?"):
+        if char in ("k", "r", "t", "x", "?"):
             return
         search.focus()
         search.value += char
@@ -2561,6 +2607,8 @@ class ProvidersScreen(_TabbedScreen[None]):
             return
         if provider in self._set_up() and _hosted(provider):
             self._ask_key(provider, change=True)
+        elif provider in self._set_up():
+            self._note(_say("key_none_needed", provider=_label(provider)))
         else:
             self._note(_say("key_not_yours", provider=_label(provider)))
 
@@ -2572,7 +2620,7 @@ class ProvidersScreen(_TabbedScreen[None]):
         if not provider or not self._is_yours(provider):
             return
         self._note(_say("testing_provider", provider=_label(provider)))
-        self._run(lambda app: app.test_provider(provider))
+        self._run(lambda app: app.test_provider(provider, every=True))
 
     def action_remove(self) -> None:
         provider = self.current()
@@ -3561,6 +3609,10 @@ class ModelTuiSelection(BaseModel):
     first: tuple[str, str] | None = None
     #: The server the first model runs on, for a model added by URL.
     first_url: str | None = None
+    #: Named connections, as (provider, name, address).
+    connections: tuple[tuple[str, str, str], ...] = ()
+    #: Providers whose every model comes from a named connection.
+    only_connected: tuple[str, ...] = ()
 
 
 def server_models(rows: list[dict[str, object]]) -> dict[str, list[tuple[str, str]]]:
@@ -3583,6 +3635,7 @@ def selected_models(
     connections: list[dict[str, object]],
     index: ModelsDevIndex,
     servers: Mapping[tuple[str, str, str], ModelLocalServerDetails] | None = None,
+    tests: Sequence[Mapping[str, object]] = (),
 ) -> ModelTuiSelection:
     """`models list --json` rows and `models connections --json` as one table.
 
@@ -3604,23 +3657,41 @@ def selected_models(
     first = (str(chosen["provider"]), str(chosen["first_model"])) if chosen else None
     first_url = str(chosen["first_url"]) if chosen and chosen.get("first_url") else None
     seen = {entry_key(e) for e in entries}
+    listed = {e.provider for e in entries}
+    named: list[tuple[str, str, str]] = []
+    # A connection's proofs, by (the endpoint it was sent to, model).
+    proofs = {(str(t.get("endpoint")), str(t.get("model"))): t for t in tests}
     for connection in connections:
         provider = str(connection.get("provider") or "")
         models = connection.get("models")
+        url = str(connection.get("url") or "")
+        if connection.get("connection_id"):
+            named.append((provider, str(connection["connection_id"]), url))
         for model in models if isinstance(models, list) else ():
+            proof = proofs.get((f"{url}/v1/chat/completions", str(model)), {})
+            status = {"passed": "ready", "failed": "failed"}.get(
+                str(proof.get("status")), "untested"
+            )
             entry = _lazy(_CATALOG).catalog_entry(
                 provider,
                 str(model),
                 deployment=_deployment(provider),
                 index=index,
                 provider_label=_label(provider),
-                status="untested",
+                status=status,
+                status_reason=str(proof.get("reason") or "") or None,
             )
             key = entry_key(entry)
             if key not in seen:
                 entries.append(entry)
                 seen.add(key)
-    return ModelTuiSelection(entries=tuple(entries), first=first, first_url=first_url)
+    return ModelTuiSelection(
+        entries=tuple(entries),
+        first=first,
+        first_url=first_url,
+        connections=tuple(named),
+        only_connected=tuple(sorted({p for p, _, _ in named} - listed)),
+    )
 
 
 class ModelTuiDelegationChoice(BaseModel):
@@ -8849,15 +8920,37 @@ class OnexTui(App[int]):
         self._toast(outcome, ok=all_ok)
         return outcome
 
-    async def test_provider(self, provider: str) -> Text:
-        """One real delegation per model of ``provider``, as `onex models test`
-        runs it; each result is one line (Y5)."""
+    async def test_provider(self, provider: str, *, every: bool = False) -> Text:
+        """One real delegation for ``provider``, as `onex models test` runs it,
+        or with ``every`` one for each of its models, named connections
+        included (OMN-26620 AC68); each result is one line (Y5)."""
         glyphs = tui_design().glyphs
         label = _label(provider)
-        _, out, err = await self._runner.capture(("models", "test", provider, "--json"))
-        results = [r for r in _json_rows(out) if r.get("model") and r.get("status")]
+        selected = (every and self._selection) or ModelTuiSelection()
+        results: list[dict[str, object]] = []
+        out = err = ""
+        if provider not in selected.only_connected:
+            flags = ("--each-model", "--json") if every else ("--json",)
+            _, out, err = await self._runner.capture(
+                ("models", "test", provider, *flags)
+            )
+            results += _json_rows(out)
+        for owner, name, _ in selected.connections:
+            if owner != provider:
+                continue
+            # The person asked for the test, which is what --yes stands for.
+            _, out, err = await self._runner.capture(
+                ("models", "test-connection", name, "--yes", "--json")
+            )
+            said = (_last_json_object(out) or {}).get("tests")
+            if isinstance(said, list):
+                results += [r for r in said if isinstance(r, dict)]
+        results = [r for r in results if r.get("model") and r.get("status")]
         if results:
-            outcome = Text("\n").join(_tested_line(label, r) for r in results)
+            outcome = Text("\n").join(
+                _tested_line(label, r, retest=True, hosted=_hosted(provider))
+                for r in results
+            )
             ok = all(r.get("status") == "passed" for r in results)
         else:
             reason = plain_reason(err or out, tui_design().reason_chars)
@@ -8974,6 +9067,7 @@ class OnexTui(App[int]):
         )
         documents = _json_rows(connected)
         connections = documents[-1].get("connections") if documents else None
+        proofs = documents[-1].get("tests") if documents else None
         rows = _json_rows(listed)
         by_server = server_models(rows)
         index, *answers = await asyncio.gather(
@@ -8996,6 +9090,9 @@ class OnexTui(App[int]):
             else [],
             index,
             servers,
+            [t for t in proofs if isinstance(t, dict)]
+            if isinstance(proofs, list)
+            else [],
         )
         self._read_at = time.monotonic()
         return self._selection

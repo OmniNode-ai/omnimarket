@@ -412,7 +412,14 @@ async def test_test_and_remove_act_on_your_provider_and_remove_asks() -> None:
         await _go_to(pilot, screen, "openrouter")
         await pilot.press("t")
         await _settle(pilot, 12)
-        assert ("models", "test", "openrouter", "--json") in runner.calls
+        # OMN-26620 AC68: `t` on Providers tests every model of the provider.
+        assert (
+            "models",
+            "test",
+            "openrouter",
+            "--each-model",
+            "--json",
+        ) in runner.calls
         assert "qwen/qwen3.8-27b ready" in _text(screen.query_one("#note"))
         await pilot.press("x")
         await _settle(pilot)

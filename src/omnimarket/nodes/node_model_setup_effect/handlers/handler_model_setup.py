@@ -526,9 +526,12 @@ class HandlerModelSetup:
             if request.provider is not None
             else tuple(p for p in self._providers() if self.is_set_up(p))
         )
-        return ModelModelSetupResult(
-            operation="test", tests=tuple(self._test(p) for p in providers)
+        tests = (
+            tuple(r for p in providers for r in self._test_each(p))
+            if request.each_model
+            else tuple(self._test(p) for p in providers)
         )
+        return ModelModelSetupResult(operation="test", tests=tests)
 
     # -- the order models are tried in ---------------------------------------
 
@@ -1120,8 +1123,14 @@ class HandlerModelSetup:
 
     def _forget(self, provider: ModelProvider) -> None:
         results = self._read_results()
-        if results.pop(provider, None) is not None:
-            self._write_results(results)
+        of_models = (f"model:{provider}:", f"tried:{provider}:")
+        kept = {
+            key: value
+            for key, value in results.items()
+            if key != provider and not key.startswith(of_models)
+        }
+        if len(kept) != len(results):
+            self._write_results(kept)
 
     def _status(
         self,
@@ -1190,7 +1199,7 @@ class HandlerModelSetup:
                 provider != LOCAL_URL_PROVIDER and local_byok_key_test_failed(provider)
             )
         )
-        results = self._read_results() if local_entries else {}
+        results = self._read_results() if set_up else {}
         return ModelModelStatus(
             provider=provider,
             set_up=set_up,
@@ -1199,6 +1208,12 @@ class HandlerModelSetup:
             tried_first=tried_first,
             first_model=choice[1] if tried_first and choice is not None else None,
             first_url=first_url if tried_first else None,
+            model_tests=tuple(
+                test
+                for model in models
+                if provider != LOCAL_URL_PROVIDER
+                and (test := _recorded_test(results.get(f"model:{provider}:{model}")))
+            ),
             local_models=tuple(
                 ModelModelLocalModel(
                     model=str(e["model_name"]),
@@ -1234,17 +1249,50 @@ class HandlerModelSetup:
             return None
         return resolve_local_byok_credential_model(provider)
 
+    def _test_each(self, provider: ModelProvider) -> tuple[ModelModelTestResult, ...]:
+        """One pinned delegation for every model of ``provider`` (OMN-26620 AC68).
+
+        The first model's result stays the provider's own record, which routing
+        reads; every model's is kept under its own name.
+        """
+        if provider == LOCAL_URL_PROVIDER:
+            entries = self._local_url_entries()
+            if entries:
+                return tuple(
+                    self._test(
+                        provider,
+                        backend_id=str(entry["backend_id"]),
+                        chosen=str(entry["model_name"]),
+                    )
+                    for entry in entries
+                )
+        stored = (
+            resolve_local_byok_credential_models(provider)
+            if provider != LOCAL_URL_PROVIDER and self.is_set_up(provider)
+            else ()
+        )
+        if len(stored) < 2:
+            return (self._test(provider),)
+        return tuple(
+            self._test(provider, model=model, primary=at == 0)
+            for at, model in enumerate(stored)
+        )
+
     def _test(
         self,
         provider: ModelProvider,
         *,
         backend_id: str | None = None,
         chosen: str | None = None,
+        model: str | None = None,
+        primary: bool = True,
     ) -> ModelModelTestResult:
         """One delegation pinned to ``provider``'s backend, or to ``backend_id``.
 
         ``backend_id`` and ``chosen`` name one local model other than the first
         (OMN-21211); the result recorded for ``provider`` is the first model's.
+        ``model`` names one stored model of a key; with ``primary`` False its
+        result is kept for that model alone.
         """
         now = datetime.now(UTC).isoformat(timespec="seconds")
         first = backend_id is None
@@ -1264,11 +1312,16 @@ class HandlerModelSetup:
             return ModelModelTestResult(
                 provider=provider, status="not_set_up", tested_at=now
             )
-        exit_code, stdout, stderr = self._run_delegation(backend_id)
+        if model is None:
+            exit_code, stdout, stderr = self._run_delegation(backend_id)
+        else:
+            chosen = model
+            exit_code, stdout, stderr = self._run_delegation(backend_id, model=model)
         retried: str | None = None
         every_throttled: tuple[str, ...] = ()
         if (
             first
+            and model is None
             and provider != LOCAL_URL_PROVIDER
             and exit_code != 0
             and _was_throttled(stdout, stderr)
@@ -1335,6 +1388,7 @@ class HandlerModelSetup:
                         "every stored model is throttled upstream (HTTP 429): "
                         f"{', '.join(every_throttled)}; {reason}"
                     )
+                self._record_attempt(provider, backend_id, tested, now)
                 return ModelModelTestResult(
                     provider=provider,
                     status="throttled",
@@ -1359,10 +1413,26 @@ class HandlerModelSetup:
         results = self._read_results()
         if provider == LOCAL_URL_PROVIDER:
             results[f"local:{backend_id}"] = result.model_dump(mode="json")
-        if provider != LOCAL_URL_PROVIDER or is_first_local:
+        elif result.model:
+            results[f"model:{provider}:{result.model}"] = result.model_dump(mode="json")
+        if is_first_local or (provider != LOCAL_URL_PROVIDER and primary):
             results[provider] = result.model_dump(mode="json")
         self._write_results(results)
         return result
+
+    def _record_attempt(
+        self, provider: ModelProvider, backend_id: str, model: str | None, when: str
+    ) -> None:
+        """When a throttled test ran (OMN-26620 AC72): a time and no verdict, so
+        Last test moves and what routing reads is left as it was."""
+        results = self._read_results()
+        name = backend_id if provider == LOCAL_URL_PROVIDER else model
+        results[f"tried:{provider}:{name}"] = {
+            "provider": provider,
+            "model": model,
+            "tested_at": when,
+        }
+        self._write_results(results)
 
     def backend_for_first_local(self) -> str | None:
         """The backend id of the local model tried first, if any is declared."""

@@ -66,7 +66,9 @@ def where_words(urls: Sequence[str | None], key: str, say: Say) -> str:
 _CAUSES = (
     (
         "key",
-        r"key\b.*refus|refus\w*\b.*\bkey\b|\b401\b|unauthori[sz]ed|credential_refus",
+        r"key\b.*refus|refus\w*\b.*\bkey\b|\b401\b|unauthori[sz]ed|credential_refus"
+        r"|credential_rejected|auth(entication)?_(failed|error)"
+        r"|(invalid|incorrect)[ _-]+(x[ _-])?api[ _-]?key",
     ),
     ("credit", r"quota|credit|\b402\b|payment"),
     ("busy", r"\b429\b|rate.?limit|throttl"),
@@ -80,6 +82,16 @@ _CAUSES = (
 def _cause(reason: str | None) -> str:
     said = (reason or "").lower()
     return next((name for name, found in _CAUSES if re.search(found, said)), "unknown")
+
+
+def why(reason: str | None, hosted: bool, say: Say) -> str | None:
+    """A failed test's cause as a plain sentence; None for a refused key."""
+    cause = _cause(reason)
+    if cause == "key":
+        return None
+    if cause == "refused" and not hosted:
+        cause = "server_refused"
+    return say(f"config_why_{cause}")
 
 
 def model_state(model: GivenModel) -> tuple[str, str, str]:
@@ -215,10 +227,8 @@ def details(
         if model.status == "failed"
     ]
     for name, model in failing:
-        cause = _cause(model.reason)
-        if cause == "refused" and not hosted:
-            cause = "server_refused"
-        said = say("config_fault", model=name, reason=say(f"config_why_{cause}"))
+        reason = why(model.reason, hosted, say) or say("config_why_key")
+        said = say("config_fault", model=name, reason=reason)
         wrapped(said, 2, "warning")
     if failing:
         text.append("  ")
