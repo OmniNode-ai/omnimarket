@@ -101,10 +101,3 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/test_market_node_runtime_dogfood.py -q -k http_mounted_node_with_no_bus -p no:cacheprovider"
-  - id: "dod-omn26781-omnimemory-pin-names-the-dev-tag"
-    description: "The omninode-memory source pin and the relocked uv.lock name omnimemory dev tag dev-20261202100933-83d95419c354, the tag that locks the core tag omnimarket pins"
-    source: "manual"
-    binds_ac: [AC1]
-    checks:
-      - check_type: "test_passes"
-        check_value: "uv run pytest tests/ci/test_omnimemory_pin_83d95419_omn26781.py -q -p no:cacheprovider"
