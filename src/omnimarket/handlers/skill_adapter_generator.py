@@ -7,18 +7,11 @@ filters to nodes with node_role=orchestrator, and generates:
   - adapters/cursor/{slug}.mdc
   - adapters/codex/skills/{slug}/SKILL.md
 
-Usage:
-    python -m omnimarket.handlers.skill_adapter_generator
-    python -m omnimarket.handlers.skill_adapter_generator --dry-run
-    python -m omnimarket.handlers.skill_adapter_generator --node node_ticket_pipeline
-    python -m omnimarket.handlers.skill_adapter_generator --output-dir /path/to/output
-    python -m omnimarket.handlers.skill_adapter_generator --canonical-codex-skills --check
+Command line entry: omnimarket.nodes.node_agent_performance_review_form_effect.runtime_generate_skill_adapters
 """
 
 from __future__ import annotations
 
-import argparse
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -911,79 +904,3 @@ def generate_adapters_for_node(
         "mdc": mdc_path,
         "instructions_md": instructions_path,
     }
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        description="Generate multi-host adapter files for orchestrator nodes."
-    )
-    parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Log actions without writing files",
-    )
-    parser.add_argument(
-        "--node",
-        metavar="NODE_NAME",
-        default=None,
-        help="Generate adapters for a single named node only (e.g. node_ticket_pipeline)",
-    )
-    parser.add_argument(
-        "--output-dir",
-        metavar="DIR",
-        default=str(ADAPTERS_DIR),
-        help=f"Output directory for generated adapters (default: {ADAPTERS_DIR})",
-    )
-    parser.add_argument(
-        "--canonical-codex-skills",
-        action="store_true",
-        help="Generate/check the exact manifest-backed Codex skill paths only",
-    )
-    parser.add_argument(
-        "--check",
-        action="store_true",
-        help="Fail when canonical Codex skill output would change",
-    )
-    args = parser.parse_args(argv)
-
-    if args.canonical_codex_skills:
-        return skill_generation.run_apr_canonical_cli(
-            args,
-            adapters_dir=ADAPTERS_DIR,
-            nodes_dir=NODES_DIR,
-            generate=generate_canonical_codex_skills,
-            logger_name=__name__,
-        )
-
-    output_dir = Path(args.output_dir)
-    nodes = discover_orchestrator_nodes(NODES_DIR, filter_node=args.node)
-
-    if not nodes:
-        sys.stdout.write(
-            "No orchestrator nodes found"
-            + (f" matching '{args.node}'" if args.node else "")
-            + ". Add node_role: orchestrator to a node's metadata.yaml to generate adapters.\n"
-        )
-        return 0
-
-    prefix = "[DRY RUN] " if args.dry_run else ""
-    generated = 0
-    for node_dir, metadata, contract in nodes:
-        paths = generate_adapters_for_node(
-            node_dir=node_dir,
-            metadata=metadata,
-            contract=contract,
-            output_dir=output_dir,
-            dry_run=args.dry_run,
-        )
-        sys.stdout.write(f"{prefix}Generated adapters for {node_dir.name}:\n")
-        for kind, path in paths.items():
-            sys.stdout.write(f"  {kind}: {path}\n")
-        generated += 1
-
-    sys.stdout.write(f"\n{prefix}Total: {generated} node(s) processed.\n")
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

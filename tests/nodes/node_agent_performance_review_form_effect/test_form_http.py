@@ -189,7 +189,9 @@ async def test_page_and_errors_share_the_exact_script_hash_and_headers(
 ) -> None:
     page = await form.client.get(form.page)
     assert page.status_code == 200
-    scripts = re.findall(r"<script>(.*?)</script>", page.text, re.DOTALL)
+    scripts = re.findall(
+        r"<script>(.*?)</script>", page.text, re.DOTALL | re.IGNORECASE
+    )
     assert len(scripts) == 1
     digest = base64.b64encode(hashlib.sha256(scripts[0].encode()).digest()).decode()
     csp = f"default-src 'none'; script-src 'sha256-{digest}'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"

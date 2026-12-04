@@ -88,7 +88,6 @@ def main(source: Path, out: Path, version: str) -> None:
         if missing_entries := names - set(entries[group]):
             raise SystemExit(f"missing {group} entries: {missing_entries}")
     shutil.copyfile(root / "LICENSE", stage / "LICENSE")
-    version = version
     q = json.dumps
     lines = [
         "[build-system]",

@@ -13,7 +13,9 @@ def load_page() -> tuple[str, str, str]:
     directory = files("omnimarket.nodes.node_agent_performance_review_form_effect.page")
     html = directory.joinpath("index.html").read_text(encoding="utf-8")
     css = directory.joinpath("styles.css").read_text(encoding="utf-8")
-    scripts = re.findall(r"<script>(.*?)</script>", html, flags=re.DOTALL)
+    scripts = re.findall(
+        r"<script>(.*?)</script>", html, flags=re.DOTALL | re.IGNORECASE
+    )
     if len(scripts) != 1:
         raise ValueError("The review page must contain one inline script.")
     digest = hashlib.sha256(scripts[0].encode("utf-8")).digest()
