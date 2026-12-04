@@ -4,7 +4,7 @@
 
 Every value the runner's try leg takes, declared by the deployment: the
 attempt ladder, the try wall-clock bound (the score's own bound is the score node's contract timeout), the receipt slack and
-the nudge cadence, the agent's turn and diff ceilings, the draft checks, the
+the nudge cadence, the agent's turn, wall-budget and diff ceilings, the draft checks, the
 tools the runner needs, the source surface, the unit lane prefix, the onex
 executable and the caller's ticket. No key has a default but the two retry and
 void keys of OMN-24173 (0 retries and a tenth, so an overlay written before them
@@ -53,6 +53,8 @@ class ModelCodeEvalRunnerOverlay(BaseModel):
     #: True: the loop's check is the contract's own test command, its test file is in the
     #: worktree and the touched files are shown as context. False: the overlay's draft checks only.
     real_check_in_loop: bool = False
+    #: Optional empty finish limit. Omission uses the code-edit loop's default.
+    max_no_change_finishes: int | None = Field(default=None, ge=1, le=10)
     #: Times an infrastructure-unscorable try is scored again or regenerated (OMN-24173); 0 retries none.
     infra_retries: int = Field(default=0, ge=0)
     #: A run closes void when more than this percent of its first tries were infrastructure-unscorable.
