@@ -346,6 +346,11 @@ requirements:
     acceptance:
       - id: AC149
         statement: 'AC149: the host retention example overlay declarations validate inside the contract bounds on a host whose /data/scratch runner roots are symlinks, and the same read without the fixture still refuses them -- falsifier: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_example_overlay_host_independent_omn19998.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-pool-ssh-transport-retry
+    statement: The Claude pool rotation tick retries a dropped or slow ssh connection to the marks source instead of ending exit 3.
+    acceptance:
+      - id: AC150
+        statement: 'AC150: an ssh exit 255 or runner timeout is retried up to three attempts and the later answer is returned, a failure of the remote command and a missing ssh binary are attempted once, and the marks mirror read survives one dropped connection -- falsifier: uv run --frozen pytest tests/nodes/node_claude_token_pool_effect/test_ssh_transport_retry.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -1328,4 +1333,13 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_example_overlay_host_independent_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+
+  - id: dod-omn19998-pool-ssh-transport-retry
+    description: The rotation tick's ssh runner retries a transport failure (exit 255, timeout) up to three attempts, never a remote command failure; the live reading on h101 is on the pull request's Lab line.
+    source: manual
+    binds_ac: [AC150]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_claude_token_pool_effect/test_ssh_transport_retry.py -q --no-cov -n 0 -p no:randomly
         cwd: .
