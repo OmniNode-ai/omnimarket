@@ -1460,11 +1460,32 @@ class _TabbedScreen(ModalScreen[_ResultT]):
                 )
             )
 
-    @_when_built
+    #: A refresh landed while the first read was still awaited: it is newer.
+    _superseded: bool = False
+    #: Which reads have landed and are not drawn yet.
+    _first_landed: bool = False
+    _refresh_landed: bool = False
+
     def selection_read(self, selection: ModelTuiSelection) -> None:
-        """The first setup read landed after this tab opened: show it."""
-        self.reading = False
-        self._selection = selection
+        """The first setup read landed after this tab opened: show it, unless a
+        refresh has already brought a newer one."""
+        if not self._superseded:
+            self._selection = selection
+        self._first_landed = True
+        self._draw_selection()
+
+    @_when_built
+    def _draw_selection(self) -> None:
+        """Draw ``self._selection``, the latest read, once for all that landed."""
+        first, self._first_landed = self._first_landed, False
+        refreshed, self._refresh_landed = self._refresh_landed, False
+        if first:
+            self.reading = False
+            self._first_read_applied()
+        if refreshed and not (first and self.BODY):
+            self._show_selection()
+
+    def _first_read_applied(self) -> None:
         if not self.BODY:
             return
         with contextlib.suppress(NoMatches):
@@ -1594,16 +1615,15 @@ class _TabbedScreen(ModalScreen[_ResultT]):
 
         async def go() -> None:
             try:
-                self._selection = await app.load_selection()
-                self._refreshed()
+                selection = await app.load_selection()
+                self._superseded = self.reading
+                self._selection = selection
+                self._refresh_landed = True
+                self._draw_selection()
             except Exception as error:
                 self._refresh_failed(error)
 
         self.run_worker(go(), exclusive=True, group="tab-refresh")
-
-    @_when_built
-    def _refreshed(self) -> None:
-        self._show_selection()
 
     @_when_built
     def _refresh_failed(self, error: BaseException) -> None:
@@ -4412,9 +4432,8 @@ class DelegationScreen(_TabbedScreen[None]):
                 name = row.query_one(".agent-name", Static)
                 name.update(self._name_text(agent, selected=current))
 
-    @_when_built
-    def selection_read(self, selection: ModelTuiSelection) -> None:
-        super().selection_read(selection)
+    def _first_read_applied(self) -> None:
+        super()._first_read_applied()
         with contextlib.suppress(NoMatches):
             self._empty_note()
             self._show_first()
