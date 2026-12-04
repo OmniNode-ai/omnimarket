@@ -13,6 +13,8 @@ requirements:
     statement: 'AC1: the packaged contract declares the command topic as its subscribe topic and runtime command topic, and the terminal event as its publish topic -- falsifier: pytest tests/nodes/node_lab_ssh_probe_compute -q fails when either topic is removed from the contract'
   - id: AC2
     statement: 'AC2: the contract grants the runtime principal read and describe on the command topic and write and describe on the terminal event -- falsifier: pytest tests/nodes/node_lab_ssh_probe_compute/test_bus_route_lab_ssh_probe.py -q fails when a grant is removed'
+  - id: AC3
+    statement: 'AC3: no host file, unit or plist was edited by hand: every change went through the declared installer, read from the installer own receipt -- falsifier: the STATUS row cites no installer receipt, or the installed unit differs from the revision the receipt names'
 evidence_requirements:
 - kind: tests
   description: The lab ssh probe node tests pass.
@@ -56,4 +58,14 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_lab_ssh_probe_compute/test_bus_route_lab_ssh_probe.py -k runtime_command_publishes_correlated_terminal -q --no-cov
+    cwd: .
+- id: dod-omn25456-ac3
+  description: This pull request changes only repository files (the node contract, its tests and this ticket contract); it edits no host file, unit or plist. The installed revision is read after merge through the declared installer and its receipt, which the post-merge STATUS row cites.
+  source: manual
+  execution_scope: local_done_gate
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: command
+    check_value: sh -c 'test -z "$(git diff --name-only origin/dev...HEAD | grep -v -E "^(contracts/|src/omnimarket/nodes/node_lab_ssh_probe_compute/|tests/nodes/node_lab_ssh_probe_compute/|config/test_file_durations.d/tests__nodes__node_lab_ssh_probe_compute__)")"'
     cwd: .
