@@ -22,6 +22,10 @@ requirements:
           check subprocess, so an onex lab-work run --bus-lane dev item runs -- falsifier: the
           verifier test whose check runs a bus-lane command with no OMNIBASE_PATH in the parent
           environment fails on today's verifier
+      - id: "AC2"
+        statement: >-
+          dod_verify OMN-26117 on h201 reads dod-omn26117-c11-integration-proof-dev-lane verified --
+          falsifier: the node_dod_verify run output for OMN-26117 lists that item failed
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -51,4 +55,18 @@ dod_evidence:
           env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket
           --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26771 --kind test -- env
           PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/lab_work/test_bus_lane_env.py -q --no-cov
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26771-ac2-omn26117-reading"
+    description: >-
+      AC2: node_dod_verify for OMN-26117 reads the integration-proof item verified; it needs the lab,
+      so only the local Done gate runs it.
+    source: "manual"
+    binds_ac: ["AC2"]
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          env DOD_VERIFY_CHECK_TIMEOUT_S=420 uv run python -m omnimarket.nodes.node_dod_verify
+          --ticket-id OMN-26117 --contract-path "${OMNI_HOME}/onex_change_control/contracts/OMN-26117.yaml"
+          --execution-audience local_done_gate
         cwd: "${OMNI_HOME}/omnimarket"
