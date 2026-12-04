@@ -23,10 +23,17 @@ description: >
   that short reply; the token opening the reply counts in any case or Markdown with a colon, dash or bracket
   after it. Accepted answers and declines are reused for identical tasks within a session turn; every new
   prompt invalidates the previous turn's answers. The prompt_delegate operation (OMN-23413 AC33) takes
-  every prompt omniclaude's prompt hook (onex_delegate_prompts.sh, UserPromptSubmit) submits: slash
-  commands, prompts starting with @claude, sensitive prompts and prompts with a pasted image go to Claude; any other prompt is delegated with the recent conversation (sent only when the caller's sensitivity check,
-  run on every turn the excerpt touches, passes it; without a check it is never sent), its own
-  rules, criteria, token cap, 90 s limit and decline token. It returns the hook's whole output: non-blocking
+  every prompt omniclaude's prompt hook (onex_delegate_prompts.sh, UserPromptSubmit) submits. A paused
+  switch or a sensitive prompt sends it to Claude first; slash commands, prompts starting with @claude
+  and prompts with a pasted image go to Claude too. Every other prompt is classified in code by an
+  allow-list (handlers/prompt_route.py): only a self-contained prompt, one that asks to write, explain
+  or draft from text it carries or asks a general question, is delegated, with its own rules and
+  decline token and never the conversation, under a 240 s limit; onex delegate applies its own
+  quality gates and token limit, and the hook adds none (AC50). A prompt that names a file, path,
+  command, ticket, service, host or code identifier, speaks about the user or the assistant, asks about
+  live state or refers back goes to Claude with no model call. Each decision writes one private routing
+  row (prompt and session hashed) with the rule that decided it; a delegated row also holds the model,
+  run id and outcome, and a failed write never changes the prompt. It returns the hook's whole output: non-blocking
   context carrying an accepted answer for Claude to relay, or, when the prompt passes to Claude,
   the delegated exchanges Claude has not yet seen, once.
 handler:

@@ -3,11 +3,10 @@
 """node_hook_delegate_effect: review findings, seen in review 2026-11-15 (OMN-23413).
 
 Failure modes, each caught below:
-  R1  the sensitivity check sees the conversation only after it is cut to
-      CONTEXT_CHARS, so a cut that starts inside "password" or one character
-      into an sk- key sends the secret with the prompt.
-  R3  with no sensitivity check given (a runner older than the argument), the
-      conversation is sent unchecked and the log line does not say so.
+  R1, R3  (were: a secret in the recent conversation slips past the cut or an
+      absent check). Since Amendment 18 (AC52) no recent conversation is sent
+      with a delegated prompt at all, so the conversation, a secret in it
+      included, never leaves the machine whatever the caller's check says.
   R4  a decline spelled with Markdown, in lower case, or with a dash or bracket
       after the token is read as an answer: it blocks the real subagent.
   R5  the session lock is held for the whole `onex delegate` run, so a session's
@@ -24,6 +23,7 @@ import json
 import re
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -31,9 +31,6 @@ import pytest
 from omnimarket.nodes.node_hook_delegate_effect.container import (
     build_handler,
     build_prompt_handler,
-)
-from omnimarket.nodes.node_hook_delegate_effect.handlers.handler_prompt_delegate import (
-    CONTEXT_CHARS,
 )
 from omnimarket.nodes.node_hook_delegate_effect.models import (
     DECLINE_TOKEN,
@@ -92,25 +89,9 @@ def _transcript(tmp_path: Path, rows: list[dict[str, object]]) -> Path:
     return path
 
 
-def _cut_inside(tmp_path: Path, turn: str, cut_at: str) -> Path:
-    """A transcript whose last CONTEXT_CHARS characters start at ``cut_at`` in ``turn``."""
-    user = f"USER: {turn}"
-    filler = CONTEXT_CHARS + user.index(cut_at) - len(user) - 1 - len("ASSISTANT: ")
-    return _transcript(
-        tmp_path,
-        [
-            {"type": "user", "message": {"content": turn}},
-            {
-                "type": "assistant",
-                "message": {"content": [{"type": "text", "text": "x" * filler}]},
-            },
-        ],
-    )
-
-
 def _prompt(transcript: Path, session: str = "s") -> ModelPromptDelegateRequest:
     return ModelPromptDelegateRequest(
-        prompt="How do TCP and UDP differ?",
+        prompt="Explain this text: TCP keeps a connection and resends lost packets, while UDP just sends them.",
         session_id=session,
         transcript_path=str(transcript),
     )
@@ -120,55 +101,38 @@ _KEY = "sk-ant-api03-" + "A1b2C3d4" * 10
 
 
 @pytest.mark.parametrize(
-    ("turn", "secret", "cut_at"),
-    [
-        (
-            "for staging use password: hunter2-staging-pw",
-            "hunter2-staging-pw",
-            "word: hunter2",
-        ),
-        (f"my key is {_KEY} keep it safe", _KEY[1:], _KEY[1:]),
-    ],
+    "check",
+    [None, _gate, lambda _: False],
+    ids=["no check", "a check that flags", "a check that does not flag"],
 )
-def test_a_cut_inside_a_secret_never_slips_past_the_check(
-    tmp_path: Path, turn: str, secret: str, cut_at: str
+def test_the_conversation_is_never_sent_with_a_delegated_prompt(
+    tmp_path: Path, check: Callable[[str], bool] | None
 ) -> None:
-    """R1: the check sees every turn the cut touches, whole."""
-    cli = _Cli()
-    handler = build_prompt_handler(cli, sensitive=_gate)
-    result = handler.handle(_prompt(_cut_inside(tmp_path, turn, cut_at)))
-    assert result.outcome is EnumPromptDelegateOutcome.ANSWERED
-    ((argv),) = cli.calls
-    assert secret not in argv[1]
-    assert "How do TCP and UDP differ?" in argv[1]
-    assert "excerpt=withheld_sensitive" in result.log_line
-
-
-def test_a_check_that_does_not_flag_keeps_the_conversation(tmp_path: Path) -> None:
-    """R6: only a flagged conversation is withheld."""
-    transcript = _transcript(
-        tmp_path, [{"type": "user", "message": {"content": "Tell me about TCP."}}]
-    )
-    cli = _Cli()
-    result = build_prompt_handler(cli, sensitive=lambda _: False).handle(
-        _prompt(transcript)
-    )
-    assert "Tell me about TCP." in cli.calls[0][1]
-    assert "excerpt=sent" in result.log_line
-
-
-def test_without_a_check_the_conversation_is_not_sent(tmp_path: Path) -> None:
-    """R3: fail closed, and say so in the log line."""
+    """R1, R3, R6 under Amendment 18: the prompt alone is delegated."""
     transcript = _transcript(
         tmp_path,
-        [{"type": "user", "message": {"content": "my db login is SECRET-VALUE"}}],
+        [
+            {
+                "type": "user",
+                "message": {"content": "for staging use password: hunter2"},
+            },
+            {"type": "user", "message": {"content": f"my key is {_KEY}"}},
+            {"type": "user", "message": {"content": "Tell me about TCP."}},
+        ],
     )
     cli = _Cli()
-    result = build_prompt_handler(cli).handle(_prompt(transcript))
+    result = build_prompt_handler(cli, sensitive=check).handle(_prompt(transcript))
     assert result.outcome is EnumPromptDelegateOutcome.ANSWERED
-    assert "SECRET-VALUE" not in cli.calls[0][1]
-    assert "How do TCP and UDP differ?" in cli.calls[0][1]
-    assert "excerpt=withheld_unchecked" in result.log_line
+    ((argv),) = cli.calls
+    sent = "\n".join(argv)
+    for said in ("hunter2", _KEY, "Tell me about TCP."):
+        assert said not in sent
+    assert (
+        "Explain this text: TCP keeps a connection and resends lost packets, while UDP just sends them."
+        in argv[1]
+    )
+    assert result.excerpt is None
+    assert "excerpt=" not in result.log_line
 
 
 def _subagent(
@@ -218,7 +182,10 @@ def test_a_markdown_decline_passes_a_prompt_to_claude() -> None:
     """R4: the prompt path reads declines the same way."""
     cli = _Cli(f"**{DECLINE_TOKEN}**: needs the user's files")
     result = build_prompt_handler(cli, sensitive=_gate).handle(
-        ModelPromptDelegateRequest(prompt="what does notes.txt say?", session_id="s")
+        ModelPromptDelegateRequest(
+            prompt="Explain this text: a mutex has a single owner, while a semaphore only counts available permits.",
+            session_id="s",
+        )
     )
     assert result.outcome is EnumPromptDelegateOutcome.DECLINED
 
@@ -291,7 +258,10 @@ def test_a_leftover_gateway_journal_does_not_stop_delegation(
     cli = _Cli()
     assert build_handler(cli).handle(_subagent("explain TCP")).answered
     prompt = build_prompt_handler(cli, sensitive=_gate).handle(
-        ModelPromptDelegateRequest(prompt="How do TCP and UDP differ?", session_id="s")
+        ModelPromptDelegateRequest(
+            prompt="Explain this text: TCP keeps a connection and resends lost packets, while UDP just sends them.",
+            session_id="s",
+        )
     )
     assert prompt.outcome is EnumPromptDelegateOutcome.ANSWERED
     assert len(cli.calls) == 2

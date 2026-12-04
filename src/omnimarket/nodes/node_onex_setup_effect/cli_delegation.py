@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""`onex delegation status|on|off`: Claude Code delegation, global (OMN-23413).
+"""`onex delegation`: Claude Code delegation, global (OMN-23413).
 
 The delegation hooks live in Claude Code's user settings and ~/.omninode, so a
 `claude` started in any folder delegates once this is on. Nothing here reads
@@ -225,6 +225,42 @@ def status_command(json_output: bool) -> None:
     )
     on = all(o.status == "success" for o in seen) or older_on
     _report(seen, "on" if on else "off", json_output)
+
+
+@delegation_group.command("log")
+@click.option("--json", "json_output", is_flag=True)
+def log_command(json_output: bool) -> None:
+    """Count local prompt routing decisions and potential misroutes."""
+    import sqlite3
+
+    from omnimarket.nodes.node_hook_delegate_effect.routing_log import routing_counts
+
+    try:
+        counts = routing_counts()
+    except (OSError, sqlite3.Error) as exc:
+        raise click.ClickException(
+            f"Could not read the local routing log: {exc}"
+        ) from exc
+    # The CLI exposes only these aggregates, even if the reader gains diagnostics.
+    groups = {
+        "by_route": counts["by_route"],
+        "by_reason": counts["by_reason"],
+        "by_rule": counts["by_rule"],
+        "by_outcome": counts["by_outcome"],
+    }
+    if json_output:
+        click.echo(
+            json.dumps(
+                {**groups, "misroute_candidates": counts["misroute_candidates"]},
+                sort_keys=True,
+            )
+        )
+        return
+    for name, group in groups.items():
+        click.echo(f"{name.removeprefix('by_').capitalize()}:")
+        for value, count in sorted(group.items()):
+            click.echo(f"  {value}: {count}")
+    click.echo(f"Misroute candidates: {counts['misroute_candidates']}")
 
 
 @delegation_group.command("on")

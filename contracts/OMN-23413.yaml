@@ -190,6 +190,49 @@ requirements:
       as Unknown and Not measured; onex delegate prints cost unknown. A really free model (local, a :free
       id, a free tier, a declared zero price) still shows $0. Existing local rows stored as 0 are re-derived,
       never deleted.'
+- id: req-omn23413-ac52
+  statement: 'The hook delegates a prompt only when it is self-contained. It asks to write, explain or
+    draft from text already in the prompt. A prompt that names a file, path, command, account, service
+    or the user''s machine, needs a tool, or refers back to earlier conversation ("this", "that", "it",
+    "above", "do it", "same as before") goes to Claude without any model call. The rule is an allow-list
+    decided in code, not by the model. Evidence: a red-first table test of at least 30 prompts. At least
+    15 are self-contained. At least 15 must stay with Claude. These include "eod the start the day 12
+    hours", "which hooks onex toggle installed?" and "fix the broken dashboard". On today''s `skip_reason`,
+    at least one must-stay prompt is delegated (red). After the change, none is delegated. At least 90%
+    of the self-contained prompts are delegated. A stub delegate that fails when called proves no model
+    call is made for a must-stay prompt. Amendments 20 to 24 narrow what is delegated; see the spec.'
+  acceptance:
+  - id: AC52
+    statement: 'The hook delegates a prompt only when it is self-contained. It asks to write, explain
+      or draft from text already in the prompt. A prompt that names a file, path, command, account, service
+      or the user''s machine, needs a tool, or refers back to earlier conversation ("this", "that", "it",
+      "above", "do it", "same as before") goes to Claude without any model call. The rule is an allow-list
+      decided in code, not by the model. Evidence: a red-first table test of at least 30 prompts. At least
+      15 are self-contained. At least 15 must stay with Claude. These include "eod the start the day 12
+      hours", "which hooks onex toggle installed?" and "fix the broken dashboard". On today''s `skip_reason`,
+      at least one must-stay prompt is delegated (red). After the change, none is delegated. At least
+      90% of the self-contained prompts are delegated. A stub delegate that fails when called proves no
+      model call is made for a must-stay prompt.'
+- id: req-omn23413-ac53
+  statement: 'Every prompt the hook sees writes one routing row to the local delegation store. The row
+    contains: time, a hash of the session id, route (delegated or claude), the reason code and the rule
+    that decided it, prompt length and a sha256 of the prompt (never the prompt text). For delegated prompts,
+    it also contains the model, run id and final outcome (answered, declined, or returned to Claude by
+    AC46/AC46b). A delegated prompt that comes back to Claude is counted as a misroute candidate. `onex
+    delegation log --json` prints the counts by route, reason and outcome. Evidence: a test sends four
+    prompts (two self-contained, two must-stay) through the handler. It finds four rows with the expected
+    route and reason. A search of the store for each prompt''s text finds nothing. Amendment 19 moves
+    the text search to hook_routing_decisions and the JSON log.'
+  acceptance:
+  - id: AC53
+    statement: 'Every prompt the hook sees writes one routing row to the local delegation store. The row
+      contains: time, a hash of the session id, route (delegated or claude), the reason code and the rule
+      that decided it, prompt length and a sha256 of the prompt (never the prompt text). For delegated
+      prompts, it also contains the model, run id and final outcome (answered, declined, or returned to
+      Claude by AC46/AC46b). A delegated prompt that comes back to Claude is counted as a misroute candidate.
+      `onex delegation log --json` prints the counts by route, reason and outcome. Evidence: a test sends
+      four prompts (two self-contained, two must-stay) through the handler. It finds four rows with the
+      expected route and reason. A search of the store for each prompt''s text finds nothing.'
 evidence_requirements:
 - kind: tests
   description: Run fixture controls plus required installed-wheel and actual model/Claude evidence; preserve
@@ -672,4 +715,33 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/projection/test_omn23413_historical_unknown_cost.py -q --no-cov
       -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn23413-ac52-prompt-route
+  description: The prompt hook delegates only a prompt that carries its own material and a closed instruction;
+    every must-stay prompt in the table and in the five independent review rounds stays with Claude through
+    a stub delegate that fails when called, and the self-contained prompts are delegated. These test files
+    do not exist at the merge base.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC52
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest src/omnimarket/nodes/node_hook_delegate_effect/tests/test_prompt_route_ac52.py
+      src/omnimarket/nodes/node_hook_delegate_effect/tests/test_prompt_route_r3.py src/omnimarket/nodes/node_hook_delegate_effect/tests/test_prompt_route_r5.py
+      -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn23413-ac53-routing-rows
+  description: Every prompt the hook sees writes one hook_routing_decisions row with route, reason, rule,
+    length and sha256, never the text; a delegated row keeps its model, run id and outcome; a write error
+    never breaks the prompt; onex delegation log --json prints only counts. These test files do not exist
+    at the merge base.
+  source: manual
+  execution_scope: hosted_and_local
+  binds_ac:
+  - AC53
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest src/omnimarket/nodes/node_hook_delegate_effect/tests/test_prompt_routing_rows_ac53.py
+      src/omnimarket/nodes/node_hook_delegate_effect/tests/test_routing_log.py -q --no-cov -n 0 -p no:randomly
     cwd: .
