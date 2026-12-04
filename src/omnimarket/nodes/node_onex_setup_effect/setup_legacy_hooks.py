@@ -4,8 +4,10 @@
 
 import hashlib
 import json
+import re
 import shlex
 import shutil
+import stat
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -79,6 +81,61 @@ def hook_rows(
                 )
         rows[event] = groups
     return rows
+
+
+def remove_legacy_hook_rows(claude_home: Path) -> bool:
+    """Remove the old installer's commands, preserving sibling hooks and settings."""
+    from .setup_shell_profiles import _atomic
+
+    root = _root()
+    settings = read_claude_settings(claude_home)
+    changed = False
+    for event, groups in hook_rows(settings).items():
+        keep = []
+        for group in groups:
+            hooks = group.get("hooks") or []
+            kept_hooks = [
+                hook for hook in hooks if not _legacy_command(hook.get("command"), root)
+            ]
+            if len(kept_hooks) == len(hooks):
+                keep.append(group)
+            elif kept_hooks:
+                keep.append({**group, "hooks": kept_hooks})
+        if keep != groups:
+            changed = True
+            if keep:
+                settings["hooks"][event] = keep
+            else:
+                del settings["hooks"][event]
+    if changed:
+        if not settings["hooks"]:
+            del settings["hooks"]
+        path = (claude_home / "settings.json").resolve(strict=True)
+        content = json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
+        _atomic(path, content.encode("utf-8"), stat.S_IMODE(path.stat().st_mode))
+    return changed
+
+
+def _legacy_command(command: object, root: Path) -> bool:
+    if not isinstance(command, str) or str(root) not in command:
+        return False
+    # Only command paths in the installer's script trees establish ownership.
+    # A similarly named script in another plugin stays registered.
+    prefixes = (f"{root}/plugin/plugins/onex/hooks/", f"{root}/hook-scripts/")
+    try:
+        tokens = iter(shlex.split(command))
+    except ValueError:
+        return False
+    executable = next(tokens, "")
+    if executable == "env":
+        executable = next(tokens, "")
+    while re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*=.*", executable):
+        executable = next(tokens, "")
+    if re.fullmatch(
+        r"bash|sh|python(?:[0-9.]+)?", Path(executable).name
+    ) or executable in ("${ONEX_DELEGATION_PYTHON}", "$ONEX_DELEGATION_PYTHON"):
+        executable = next(tokens, "")
+    return executable.startswith(prefixes)
 
 
 def _files(root: Path) -> dict[Path, Path]:

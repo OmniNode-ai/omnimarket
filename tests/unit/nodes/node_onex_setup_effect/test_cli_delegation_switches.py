@@ -85,5 +85,6 @@ def test_status_names_the_switch(
 
     monkeypatch.setattr(cli_delegation, "HandlerSetupClaude", _ready().make)
     text = CliRunner().invoke(cli_delegation.delegation_group, ["status"]).output
-    assert "Prompts: on" in text
+    # AC100 keeps the prompt guard in JSON and prints one plugin line.
+    assert text == "onex plugin  on\n"
     assert json.loads(json.dumps(doc))["status"] == "on"
