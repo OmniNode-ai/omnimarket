@@ -9,9 +9,12 @@ import subprocess
 from collections.abc import Collection
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
+import yaml
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
+from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
 
 from omnimarket.handlers.runtime_proof_close_rules import (
     GitRevisionContainment,
@@ -25,11 +28,20 @@ from omnimarket.models.runtime_proof.model_runtime_proof_close import (
     EnumProofAction,
     ModelProofCloseRequest,
 )
+from omnimarket.models.ticket_closer import (
+    ModelCloserVerifyReading,
+    ModelCloserWriteReceipt,
+    ModelTicketCloserResult,
+    ModelTicketCloserScheduleOverlay,
+)
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_contract_index import (
     InMemoryContractIndex,
 )
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.contract_candidate_source import (
     ContractCandidateSource,
+)
+from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.handler_ticket_closer_scheduled import (
+    HandlerTicketCloserScheduled,
 )
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.lab_pass_receipts import (
     LabPassRuntimeReceipts,
@@ -188,3 +200,85 @@ def test_bound_reader_without_overlay_is_unread() -> None:
     reader = build_runtime_receipts({})
     assert reader.read() is None
     assert reader.unread_cause != ""
+
+
+OVERLAY = next((Path(__file__).parent / "fixtures").rglob("overlay.yaml"))
+
+
+class _Verifier:
+    def __init__(self, head: str) -> None:
+        self._head = head
+
+    def verify(
+        self, ticket_id: str, execution_audience: str
+    ) -> ModelCloserVerifyReading:
+        return ModelCloserVerifyReading.model_validate(
+            {
+                "ticket_id": ticket_id,
+                "ran": True,
+                "total_checks": 1,
+                "verified_count": 1,
+                "behavior_proving_count": 1,
+                "bound_criteria": ("AC1",),
+                "head_revision": self._head,
+                "exercises_running_system": False,
+            }
+        )
+
+
+class _Writer:
+    def __init__(self) -> None:
+        self.closed: list[str] = []
+
+    def mark_done(
+        self, ticket_id: str, *, state: str, lane: str, evidence: str
+    ) -> ModelCloserWriteReceipt:
+        self.closed.append(ticket_id)
+        return ModelCloserWriteReceipt(ok=True)
+
+
+async def _closer_run(
+    source: ContractCandidateSource, head: str
+) -> tuple[ModelTicketCloserResult, _Writer]:
+    writer = _Writer()
+    overlay = ModelTicketCloserScheduleOverlay.model_validate(
+        yaml.safe_load(OVERLAY.read_text(encoding="utf-8"))
+    )
+    run = HandlerTicketCloserScheduled(
+        schedule=overlay, source=source, verifier=_Verifier(head), writer=writer
+    )
+    tick = ModelRuntimeTick(
+        now=NOW,
+        tick_id=uuid4(),
+        sequence_number=1,
+        scheduled_at=NOW,
+        correlation_id=uuid4(),
+        scheduler_id="runtime-fixture",
+        tick_interval_ms=1000,
+    )
+    result = await run.handle(tick)
+    assert result is not None
+    return result, writer
+
+
+async def test_ac3_proxy_closer_run_with_the_running_receipt_flips_a_ticket(
+    clone: tuple[Path, str, str],
+) -> None:
+    """Hosted proxy for AC3: the dev reading itself is the local item; this runs one closer run
+    through the real candidate source on a git clone and reads flipped of 1."""
+    repo, _, merge = clone
+    receipts = LabPassRuntimeReceipts(
+        Evidence(ModelMrcEvidenceRead(evidence=(_evidence(merge),)))
+    )
+    result, writer = await _closer_run(_source(repo, merge, receipts), merge)
+    assert result.flipped == 1
+    assert writer.closed == ["OMN-1"]
+
+
+async def test_ac3_proxy_failing_control_without_receipts_flips_nothing(
+    clone: tuple[Path, str, str],
+) -> None:
+    repo, _, merge = clone
+    result, writer = await _closer_run(_source(repo, merge, None), merge)
+    assert result.flipped == 0
+    assert writer.closed == []
