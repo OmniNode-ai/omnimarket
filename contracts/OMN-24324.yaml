@@ -61,3 +61,20 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24324 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_seam_skill_hook_to_skill_lifecycle_fold.py tests/test_golden_chain_projection_skill_lifecycle.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn24324-ac1-accepted-20261204t0345z
+  description: 'AC1 accepted binding: the seam module folds a hook-keyed skill-started and skill-completed pair to one run id and replays to the same run and event ids; the module is absent at the fix parent, so the check fails there.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_seam_skill_hook_to_skill_lifecycle_fold.py -q -p no:randomly --no-cov
+    cwd: .
+context:
+  ac_binding_provenance:
+    dod-omn24324-ac1-accepted-20261204t0345z:
+    - label: AC1
+      criterion_hash: ea2f296b7163ed8f81af725a2aabd4b7281874d6d4b99d956ee667d45bd3c95f
+      proposed_by: lane=dod-closeout-bind-2026-12-04T0345Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-12-04T0345Z-c1
