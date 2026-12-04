@@ -112,7 +112,7 @@ def test_install_renders_a_60_second_agent_running_the_module_from_the_branch_ch
     )
     assert env["PATH"].startswith(str(tmp_path / "omni" / "omnibase_infra" / "scripts"))
     assert "/opt/homebrew/bin" in env["PATH"].split(":")
-    assert env["ONEX_LEDGER_BUS_READ_COMMAND"].endswith("onex ledger query --stdin")
+    assert env["ONEX_LEDGER_BUS_READ_COMMAND"].endswith("ledger query --stdin")
 
 
 @pytest.mark.usefixtures("canonical")
