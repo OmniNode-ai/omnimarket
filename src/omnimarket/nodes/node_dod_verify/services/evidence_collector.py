@@ -76,6 +76,7 @@ from omnimarket.enums.enum_dod_verify_execution_audience import (
 from omnimarket.enums.enum_dod_verify_unresolved_cause import (
     EnumDodVerifyUnresolvedCause,
 )
+from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.models.model_criteria_drift import (
     ModelCriteriaCheck,
 )
@@ -88,6 +89,7 @@ from omnimarket.models.model_local_done_gate_receipt import (
 from omnimarket.models.model_local_done_gate_receipt_store import (
     ProtocolLocalDoneGateReceiptSource,
     default_receipt_source,
+    missing_receipt_reason,
     receipt_reads_verified,
 )
 from omnimarket.nodes.node_dod_verify.handlers.dod_evidence_local_source import (
@@ -191,6 +193,16 @@ from omnimarket.nodes.node_dod_verify.services.product_clone import product_clon
 from omnimarket.nodes.node_dod_verify.services.released_evidence import (
     evaluate_released,
     parse_released_check_value,
+)
+from omnimarket.nodes.node_dod_verify.services.standard_ticket_contract import (
+    cutover_unreadable_refusal,
+    grandfathered_record,
+    is_grandfathered,
+    load_cutover,
+    schema_refusal,
+    scoped_item_refusal,
+    standard_ticket_refusals,
+    verified_repository,
 )
 from omnimarket.occ_evidence_probative_class import (
     EnumEvidenceProbativeClass,
@@ -459,6 +471,11 @@ _ALLOW_STALE_PRODUCT_CLONE_ENV = "DOD_VERIFY_ALLOW_STALE_PRODUCT_CLONE"
 # OMN-26725: the runtime declares that a clean, behind-only product clone is
 # fast-forwarded before its verdict instead of being refused.
 _REFRESH_PRODUCT_CLONE_ENV = "DOD_VERIFY_REFRESH_PRODUCT_CLONE"
+
+
+def _is_read_only_fetch_failure(stderr: str) -> bool:
+    """True when git could not fetch because the clone's filesystem is read-only."""
+    return "read-only file system" in stderr.lower()
 
 
 def apply_execution_audience_defaults(
@@ -2559,6 +2576,7 @@ class EvidenceCollector:
         execution_audience: EnumDodVerifyExecutionAudience = (
             EnumDodVerifyExecutionAudience.HOSTED
         ),
+        full_contract_path: str | None = None,
     ) -> list[ModelEvidenceCheckResult]:
         """Load an explicit contract or the ticket's product-repository contracts.
 
@@ -2570,7 +2588,12 @@ class EvidenceCollector:
         apply_execution_audience_defaults(execution_audience)
         self._durable_gate_inputs = None
         if contract_path is not None:
-            return self._collect_impl(ticket_id, contract_path, execution_audience)
+            return self._collect_impl(
+                ticket_id,
+                contract_path,
+                execution_audience,
+                full_contract_path=full_contract_path,
+            )
 
         repo_results = self._collect_repo_governed(ticket_id, execution_audience)
         if repo_results is not None:
@@ -2810,12 +2833,15 @@ class EvidenceCollector:
         goal_id: UUID | None = None,
         contract_schema_version: str | None = None,
         loaded_contract: tuple[dict[str, Any], ModelDodContractSubject] | None = None,
+        full_contract_path: str | None = None,
     ) -> list[ModelEvidenceCheckResult]:
         """Load contract and run all dod_evidence checks (worktree-agnostic core).
 
         Args:
             ticket_id: Linear ticket ID (e.g. OMN-1234).
             contract_path: Explicit path to contract YAML. If None, auto-detect.
+            full_contract_path: The complete head contract, which the standard-ticket
+                rules read when ``contract_path`` is a scoped copy (OMN-23771).
 
         Returns:
             One ModelEvidenceCheckResult per dod_evidence item.
@@ -2892,6 +2918,15 @@ class EvidenceCollector:
         failure = contract_structure_failure(ticket_id, raw, path)
         if failure is not None:
             return [failure]
+        standard_refusals, standard_record = self._standard_ticket_verdict(
+            ticket_id,
+            raw,
+            path,
+            full_contract_path,
+            judged=inline_items is None,
+        )
+        if standard_refusals:
+            return standard_refusals
         dod_items = raw["dod_evidence"]
 
         # OMN-20153: the author's own accepted falsifiers become evidence items
@@ -3223,7 +3258,78 @@ class EvidenceCollector:
                 )
             results = stamped
 
+        if standard_record is not None:
+            results.append(standard_record)
         return results
+
+    def _standard_ticket_verdict(
+        self,
+        ticket_id: str,
+        raw: dict[str, Any],
+        path: Path | None,
+        full_contract_path: str | None,
+        *,
+        judged: bool,
+    ) -> tuple[list[ModelEvidenceCheckResult], ModelEvidenceCheckResult | None]:
+        """The standard-ticket rules for the loaded contract (OMN-23771), no network read.
+
+        Returns ``(refusals, grandfathered record)``. Off until the node's overlay
+        names a cutover, and never applied to a goal-scoped inline run. The complete
+        head contract is ``full_contract_path`` when given, else the loaded contract;
+        the loaded contract, a scoped copy or not, is what the checks run from.
+        """
+        if not judged:
+            return [], None
+        try:
+            cutover = load_cutover()
+        except NodeOverlayError as exc:
+            return [cutover_unreadable_refusal(ticket_id, exc)], None
+        if cutover is None:
+            return [], None
+        full: dict[str, Any] = raw
+        full_path = path
+        subject = self.contract_subject
+        if full_contract_path is not None:
+            full_path = Path(full_contract_path)
+            if not full_path.exists():
+                return [
+                    schema_refusal(
+                        ticket_id,
+                        f"the full contract file {full_contract_path} was not found",
+                    )
+                ], None
+            loaded_full = self._load_yaml(full_path)
+            if loaded_full is None:
+                return [
+                    schema_refusal(
+                        ticket_id,
+                        self.contract_load_error
+                        or f"YAML parse error in {full_contract_path}",
+                    )
+                ], None
+            if loaded_full.get("ticket_id") != ticket_id:
+                return [
+                    schema_refusal(
+                        ticket_id,
+                        "the full contract names ticket "
+                        f"{loaded_full.get('ticket_id')!r}, not {ticket_id!r}",
+                    )
+                ], None
+            full = loaded_full
+            subject = resolve_contract_subject(full_path)
+        repository = verified_repository(
+            full_path, subject.repository if subject is not None else None
+        )
+        refusals = standard_ticket_refusals(ticket_id, full, cutover, repository)
+        if refusals:
+            return refusals, None
+        if full is not raw:
+            scoped_refusal = scoped_item_refusal(ticket_id, raw, full)
+            if scoped_refusal is not None:
+                return [scoped_refusal], None
+        if is_grandfathered(ticket_id, cutover):
+            return [], grandfathered_record(ticket_id, cutover)
+        return [], None
 
     def collect_inline(
         self,
@@ -3356,6 +3462,25 @@ class EvidenceCollector:
             item_id=item_id,
         )
 
+    def _local_done_gate_receipt_absence(self, ticket_id: str, item_id: str) -> str:
+        """Why ``_local_done_gate_receipt_for`` found no receipt (OMN-26725)."""
+        subject = self.contract_subject
+        sha = subject.commit_sha if subject is not None else None
+        source = self._local_done_gate_receipts
+        if source is None:
+            source = default_receipt_source()
+        if source is None:
+            return (
+                "no receipt store is readable: neither ONEX_STATE_DIR nor "
+                "ONEX_STATE_ROOT is set in the verifier's environment"
+            )
+        return missing_receipt_reason(
+            source.receipts_for(ticket_id),
+            ticket_id=ticket_id,
+            contract_sha=sha,
+            item_id=item_id,
+        )
+
     def _execute_item(
         self,
         item: Any,
@@ -3428,7 +3553,11 @@ class EvidenceCollector:
                             "NOT_EVALUATED [local_done_gate] -- hosted "
                             "node_dod_verify is not an authorized consumer; "
                             "the local Done gate must execute this item and "
-                            "persist its result."
+                            "persist its result. No receipt cleared it: "
+                            + self._local_done_gate_receipt_absence(
+                                ticket_id, skipped_label
+                            )
+                            + "."
                         ),
                     )
                 ]
@@ -5829,7 +5958,21 @@ class EvidenceCollector:
         remote, branch = upstream.split("/", 1)
 
         rc, _out, stderr = self._run_git(cwd_path, "fetch", "--quiet", remote, branch)
-        if rc != 0:
+        if rc != 0 and _is_read_only_fetch_failure(stderr):
+            # OMN-26725: a read-only product mount (the dev runtime mounts every
+            # clone ``ro``) can never take a fetch, so the fetch cannot be the
+            # freshness test there. The host's canonical-clone sync keeps the
+            # remote-tracking ref current, and HEAD..<upstream> below still
+            # refuses a clone that is behind it. Only a failure that is not a
+            # read-only filesystem stays UNKNOWN.
+            logger.warning(
+                "OMN-26725: %s is read-only, so the fetch of %s cannot run; "
+                "measuring HEAD against the host-synced %s as it stands.",
+                repo_root,
+                upstream,
+                upstream,
+            )
+        elif rc != 0:
             return ModelProductCloneResolution(
                 repo_root=repo_root,
                 freshness=EnumProductCloneFreshness.UNKNOWN,

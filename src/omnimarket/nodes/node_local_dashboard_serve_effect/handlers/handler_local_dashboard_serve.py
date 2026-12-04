@@ -65,6 +65,7 @@ import asyncio
 import contextlib
 import logging
 import secrets
+import time
 import urllib.parse
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -88,6 +89,7 @@ from omnimarket.models.model_projection_read import (
 from omnimarket.nodes.node_local_dashboard_serve_effect.bundle import (
     DashboardBundleError,
     ensure_bundle,
+    load_pin,
 )
 from omnimarket.nodes.node_local_dashboard_serve_effect.handlers.handler_native_environment_report import (
     build_native_report,
@@ -203,6 +205,7 @@ def create_dashboard_app(
     topic_map: dict[str, ProjectionTableConfig] | None = None,
     pages: Path | None = None,
     row_source: ProtocolProjectionRowSource | None = None,
+    pages_version: str | None = None,
 ) -> FastAPI:
     """The loopback app: the catalogue, reads dispatched to the read node, and the pages.
 
@@ -234,6 +237,10 @@ def create_dashboard_app(
         return JSONResponse(
             {
                 "tenant": tenant,
+                "dashboard_protocol": DASHBOARD_PROTOCOL,
+                # The dashboard pages this process serves (the pinned OmniDash
+                # version), so onex replaces it after an upgrade brings newer pages.
+                "dashboard_pages": pages_version,
                 "topics": [
                     _catalogue_row(cfg, failures.get(cfg.topic))
                     for cfg in topics.values()
@@ -513,6 +520,32 @@ def _forbidden(error: str, detail: str) -> JSONResponse:
     return JSONResponse(status_code=403, content={"error": error, "detail": detail})
 
 
+def _token_required() -> JSONResponse:
+    return JSONResponse(
+        status_code=401,
+        headers={"WWW-Authenticate": "Bearer"},
+        content={
+            "error": "token_required",
+            "detail": (
+                "open the URL `onex dashboard` printed when it started; "
+                "it carries this start's token"
+            ),
+        },
+    )
+
+
+#: What this server serves, named on its catalogue answer. onex replaces a running
+#: dashboard that names another, or none: that one was started by an older onex and
+#: lacks what this one needs (the open code below, first of all). Raise it whenever
+#: onex starts to depend on a route or field an earlier server does not have.
+DASHBOARD_PROTOCOL = 2
+
+#: Where ``onex dashboard open --local`` asks for a code to open the page with.
+OPEN_CODE_PATH = "/local-open"
+_OPEN_CODE_PARAM = "open"
+_OPEN_CODE_SECONDS = 60.0
+
+
 def require_local_access(app: FastAPI, *, token: str, port: int) -> None:
     """Refuse every request that is not this start's, from a loopback page.
 
@@ -524,6 +557,10 @@ def require_local_access(app: FastAPI, *, token: str, port: int) -> None:
     """
     expected = token.encode("utf-8")
     cookie = dashboard_cookie_name(port)
+    # Codes not used yet, and when each stops working. The address the browser is
+    # started with can be read by every user here, so it carries one of these:
+    # it opens the page once, within a minute, and reads nothing by itself.
+    codes: dict[str, float] = {}
 
     @app.middleware("http")
     async def local_access(
@@ -541,8 +578,26 @@ def require_local_access(app: FastAPI, *, token: str, port: int) -> None:
                 "origin_not_allowed",
                 "this dashboard answers only its own pages",
             )
+        now = time.monotonic()
+        for old in [code for code, until in codes.items() if until <= now]:
+            del codes[old]
+        if request.url.path == OPEN_CODE_PATH and request.method == "POST":
+            # The header only: a token in an address is what this avoids.
+            bearer = request.headers.get("authorization", "")
+            if not _matches(bearer.removeprefix("Bearer "), expected):
+                return _token_required()
+            code = secrets.token_urlsafe(32)
+            codes[code] = now + _OPEN_CODE_SECONDS
+            return JSONResponse(
+                content={"code": code}, headers={"Cache-Control": "no-store"}
+            )
         presented = _presented_tokens(request, cookie)
         accept = request.headers.get("accept", "")
+        given = request.query_params.get(_OPEN_CODE_PARAM, "")
+        if request.url.path == "/" and codes.pop(given, None) is not None:
+            opened = RedirectResponse(url="/", status_code=303)
+            opened.set_cookie(cookie, token, httponly=True, samesite="strict", path="/")
+            return opened
         if not any(_matches(p, expected) for p in presented):
             if request.url.path == "/" and "text/html" in accept:
                 return HTMLResponse(
@@ -553,21 +608,11 @@ def require_local_access(app: FastAPI, *, token: str, port: int) -> None:
                         "<h1>ONEX local dashboard</h1>"
                         "<p>This address needs this start's token. "
                         "Press Enter in the TUI, use the Open button, or run "
-                        "<code>onex dashboard open</code> to open it.</p>"
+                        "<code>onex dashboard open --local</code> to open it.</p>"
                         "</body></html>"
                     ),
                 )
-            return JSONResponse(
-                status_code=401,
-                headers={"WWW-Authenticate": "Bearer"},
-                content={
-                    "error": "token_required",
-                    "detail": (
-                        "open the URL `onex dashboard` printed when it started; "
-                        "it carries this start's token"
-                    ),
-                },
-            )
+            return _token_required()
         query_token = request.query_params.get(DASHBOARD_TOKEN_PARAM)
         if query_token and _matches(query_token, expected) and "text/html" in accept:
             remaining = [
@@ -655,12 +700,17 @@ class HandlerLocalDashboardServe:
             else None
         )
         pages = self._pages if self._pages is not None else self._resolve_pages()
+        try:
+            pages_version: str | None = load_pin().version
+        except DashboardBundleError:
+            pages_version = None
         app = create_dashboard_app(
             handler=HandlerProjectionRead(topic_map=topics, row_source=source),
             tenant=request.tenant_id,
             topic_map=topics,
             pages=pages,
             row_source=source,
+            pages_version=pages_version,
         )
         require_local_access(
             app, token=request.access_token.get_secret_value(), port=request.port
