@@ -165,10 +165,12 @@ async def test_no_raw_error_on_screen_when_the_state_cannot_be_read(
         await sup.open_tab(pilot, app, "dashboard")
         await sup.settle(pilot, 15)
         text = sup.screen_text(app)
-        # AC65 wraps the fix within the narrow Local card.
+        # AC64 puts the reason in the status and leaves one action in the note.
+        state = " ".join(text_in(app, app.screen.query_one("#bstate")).split())
         note = " ".join(text_in(app, app.screen.query_one("#bnote")).split())
     sup.assert_no_raw(text, tmp_path)
-    assert note == "The local dashboard status is unavailable. Press r to refresh."
+    assert "Not working: dashboard status unavailable" in state
+    assert note == "Press r to refresh."
 
 
 # C1 the cloud dashboard is not named as coming soon; C2 its address or a way to

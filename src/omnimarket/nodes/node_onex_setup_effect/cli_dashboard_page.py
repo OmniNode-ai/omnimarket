@@ -81,7 +81,7 @@ def week_figures(
         if text:
             text.append(separator, muted)
         _number_first(text, words, number, strong=strong, muted=muted)
-    if all(day.saved_usd is not None for day in days):
+    if count and all(day.saved_usd is not None for day in days):
         best = max(days, key=lambda day: day.saved_usd or Decimal(0))
         text.append(
             separator
@@ -108,15 +108,31 @@ def model_figures(
                 return Text(say("dash_no_breakdown"), style("warning"))
             measured.setdefault(row.model, []).append(row)
     if not measured:
-        return Text(say("dash_no_breakdown"), style("warning"))
+        return Text(say("dash_quiet_week"), style("muted"))
     table = Table.grid(padding=(0, 2))
     for _ in range(4):
         table.add_column(overflow="fold")
     for model, rows in measured.items():
         count = sum(row.tasks for row in rows)
+        tasks = Text(
+            say(
+                "dash_tasks_short_one" if count == 1 else "dash_tasks_short",
+                count=count,
+            )
+        )
+        if any(row.partially_measured for row in rows):
+            counts = [
+                row.measured_tasks for row in rows if row.measured_tasks is not None
+            ]
+            coverage = (
+                say("dash_coverage", measured=sum(counts), count=count)
+                if len(counts) == len(rows)
+                else say("dash_partial_costs")
+            )
+            tasks.append("\n" + coverage, style("warning"))
         table.add_row(
             Text(model),
-            say("dash_tasks_short", count=count),
+            tasks,
             say("dash_spent", amount=_amount([row.spent_usd for row in rows], say)),
             say("dash_saved", amount=_amount([row.saved_usd for row in rows], say)),
         )
@@ -131,7 +147,7 @@ def _value(value: Decimal) -> str:
 
 def _centre(words: str, slot: int) -> str:
     left = max(slot - cell_len(words), 0) // 2
-    return (" " * left + words).ljust(slot)[:slot]
+    return (" " * left + words).ljust(slot)
 
 
 def bar_chart(
@@ -143,9 +159,24 @@ def bar_chart(
     slot = width // len(days) if days else 0
     if len(values) != len(days) or slot < _SLOT_FLOOR or height < 3:
         return Text("")
+    labels = [_value(value) for value in values]
+    label_width = max(map(len, labels))
+    top = max(values)
+    if label_width >= slot:
+        # Put each day on its own row so a wide dollar amount keeps its cents.
+        bar_width = max(0, width - label_width - 5)
+        text = Text()
+        for day, label, value in zip(days, labels, values, strict=True):
+            if text:
+                text.append("\n")
+            text.append(f"{day.day:%a} ", style("muted"))
+            text.append(label.rjust(label_width), f"bold {style('foreground')}")
+            if value > 0 and bar_width:
+                length = max(1, round(bar_width * value / top))
+                text.append(" " + say("chart_block") * length, style("secondary"))
+        return text
     bar = max(3, min(_BAR_CEIL, slot * 2 // 3))
     plot = height - 2
-    top = max(values)
     rows = [
         max(1, round(plot * float(v / top))) if v > 0 and top > 0 else 0 for v in values
     ]

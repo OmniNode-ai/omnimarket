@@ -5104,7 +5104,10 @@ class DashboardScreen(_TabbedScreen[None]):
     DashboardScreen #local-panel { width: 3fr; border: round $accent; border-title-color: $accent; border-title-style: bold; }
     DashboardScreen #cloud-panel { width: 1fr; margin-left: 1; height: 6; }
     DashboardScreen #week-panel, DashboardScreen #by-model { margin-top: 1; }
-    DashboardScreen #week-panel.-measured { height: 1fr; min-height: 12; }
+    DashboardScreen #week-panel { height: 1fr; min-height: 13; }
+    DashboardScreen #week-panel.-unavailable { min-height: 7; }
+    #week-panel.-unavailable #usage-problem { height: 1fr; }
+    DashboardScreen #week-panel.-measured { min-height: 12; }
     #week-row { height: 7; }
     #week-panel.-measured #week-row { height: 1fr; min-height: 7; }
     #week-figures { width: 3fr; height: auto; }
@@ -5229,16 +5232,17 @@ class DashboardScreen(_TabbedScreen[None]):
             return
         days = app.usage.days
         self.query_one("#week-row").display = bool(days)
-        self.query_one("#week-explanation").display = bool(days)
         self.query_one("#by-model").display = bool(days)
         problem = self.query_one("#usage-problem", Static)
         missing = any(d.saved_usd is None or d.spent_usd is None for d in days)
         missing = missing or any(
-            row.spent_usd is None or row.saved_usd is None
+            row.spent_usd is None or row.saved_usd is None or row.partially_measured
             for day in days
             for row in day.by_model
         )
-        self.query_one("#week-panel").set_class(bool(days) and not missing, "-measured")
+        week = self.query_one("#week-panel")
+        week.set_class(not days, "-unavailable")
+        week.set_class(bool(days) and not missing, "-measured")
         problem.display = not days or missing
         if not days:
             key = (
@@ -7452,7 +7456,7 @@ class OnexTui(App[int]):
             self.usage = await self._load_usage()
         except Exception as error:  # a page then says "Not measured"
             _LOG.warning("usage could not be read: %r", error)
-            return
+            self.usage = self.usage.model_copy(update={"days": ()})
         for screen in self.screen_stack:
             read = getattr(screen, "usage_read", None)
             if callable(read):
