@@ -6,6 +6,11 @@ Failure modes:
   D1  Internal service names, the models summary, or clipped panels appear.
   D2  Starting twice, stopping with x, or opening the log changes the wrong state.
   D3  A missing binary or stopped daemon looks like a stopped stack.
+  D4  Starting a stopped stack never reaches its Compose project.
+  D5  Refresh keeps stale service state, or a paused stack looks healthy.
+  D6  Engine access errors give the wrong fix.
+  D7  The last start log drops service output or reveals a credential.
+  D8  The retry splits Docker Desktop, or the log footer leaves the last row.
 """
 
 from __future__ import annotations
@@ -93,25 +98,31 @@ async def test_docker_plain_names(size: tuple[int, int]) -> None:
 
 class _StackBackend(Backend):
     async def capture(self, argv, stdin=None):
-        if argv[:2] == ("setup", "--path"):
-            self._by_command[("setup", "--path")] = "Stack started successfully."
-            self._by_command[("stack", "status")] = json.dumps(
-                {
-                    "stack": [{"name": "postgres", "state": "running"}],
-                    "started_at": datetime.now()
-                    .astimezone()
-                    .replace(hour=10, minute=4)
-                    .isoformat(),
-                }
-            )
-        elif argv[:2] == ("stack", "stop"):
+        if argv[:2] == ("stack", "stop"):
             self._by_command[("stack", "status")] = '{"stack":[]}'
         return await super().capture(argv, stdin)
 
 
-async def test_docker_s_starts_and_stops() -> None:
+async def test_docker_s_starts_and_stops(monkeypatch) -> None:
     """D2. A key cycle refreshes state and retains the last start log after stop."""
     backend = _StackBackend()
+    # AC78 starts the same shipped Compose project as status and stop.
+    starts = []
+
+    async def started(cmd):
+        starts.append(cmd)
+        backend._by_command["stack", "status"] = json.dumps(
+            {
+                "stack": [{"name": "postgres", "state": "running"}],
+                "started_at": datetime.now()
+                .astimezone()
+                .replace(hour=10, minute=4)
+                .isoformat(),
+            }
+        )
+        return 0, "", "Stack started successfully."
+
+    monkeypatch.setattr(cli_stack, "run_compose", started)
     made = app(backend)
     async with made.run_test(size=(80, 24)) as pilot:
         await start(pilot)
@@ -134,7 +145,7 @@ async def test_docker_s_starts_and_stops() -> None:
         await pilot.press("escape")
         await settle(pilot)
         assert "Self-hosted stack" in screen_text(made)
-        assert sum(call[0] == "setup" for call in backend.calls) == 1
+        assert len(starts) == 1
 
 
 @pytest.fixture(
@@ -159,6 +170,11 @@ async def test_docker_missing_says_so(
     monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.setenv("TERM", "xterm-256color")
     monkeypatch.setenv("COLORTERM", "truecolor")
+
+    async def unexpected_start():
+        pytest.fail("An unavailable engine must not start a stack")
+
+    monkeypatch.setattr(cli_stack, "start_stack", unexpected_start)
     status, reason = unavailable_status
     backend = Backend(by_command={**replies(), ("stack", "status"): status})
     made = app(backend)
@@ -179,5 +195,150 @@ async def test_docker_missing_says_so(
         assert reason not in screen_text(made)
         await pilot.press("s")
         await settle(pilot)
-        assert not any(call[0] == "setup" for call in backend.calls)
         assert "Docker isn't running." in screen_text(made)
+
+
+async def test_stopped_stack_invokes_shipped_compose(tmp_path, monkeypatch):
+    """A stopped stack must reach the Docker executable with the shipped project."""
+    executable = tmp_path / "docker"
+    executable.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$DOCKER_ARGV"\n')
+    executable.chmod(0o755)
+    argv = tmp_path / "argv"
+    monkeypatch.setenv("DOCKER_ARGV", str(argv))
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
+    made = app()
+    async with made.run_test(size=(80, 24)) as pilot:
+        await start(pilot)
+        await command(pilot, "docker")
+        await pilot.press("s")
+        await settle(pilot)
+        assert argv.exists(), "Start never reached Docker Compose"
+        assert argv.read_text().splitlines() == [
+            "compose",
+            "-f",
+            str(cli_stack.COMPOSE_FILE),
+            "up",
+            "-d",
+        ]
+
+
+async def test_refresh_reads_external_service_change():
+    backend = Backend()
+    made = app(backend)
+    async with made.run_test(size=(80, 24)) as pilot:
+        await start(pilot)
+        await command(pilot, "docker")
+        assert "○ Stopped" in screen_text(made)
+        backend._by_command["stack", "status"] = json.dumps(
+            {
+                "stack": [
+                    {"name": name, "state": "running"}
+                    for name in ("postgres", "redpanda")
+                ]
+            }
+        )
+        reads = backend.calls.count(("stack", "status", "--json"))
+        await pilot.press("r")
+        await settle(pilot)
+        assert backend.calls.count(("stack", "status", "--json")) > reads
+        assert "● Running" in screen_text(made)
+
+
+async def test_paused_stack_is_impaired_and_stoppable():
+    rows = [{"name": name, "state": "paused"} for name in ("postgres", "redpanda")]
+    backend = Backend(
+        by_command={**replies(), ("stack", "status"): json.dumps({"stack": rows})}
+    )
+    made = app(backend)
+    async with made.run_test(size=(80, 24)) as pilot:
+        await start(pilot)
+        await command(pilot, "docker")
+        assert "Not working" in str(made.screen.query_one("#xstate").render())
+        assert "s stop" in screen_lines(made)[-1]
+        await pilot.press("s")
+        await settle(pilot)
+        assert ("stack", "stop") in backend.calls
+
+
+@pytest.fixture(
+    params=[
+        (
+            "permission denied accessing /var/run/docker.sock",
+            "permission",
+            "access to Docker",
+        ),
+        (
+            "dial tcp 192.0.2.10:2375: connect: connection refused",
+            "unavailable",
+            "docker.com",
+        ),
+    ]
+)
+def engine_error(request, monkeypatch):
+    reason, problem, fix = request.param
+
+    async def failed(cmd):
+        return 1, reason, ""
+
+    monkeypatch.setattr(cli_stack, "run_compose", failed)
+    result = CliRunner().invoke(cli_stack.stack_group, ["status", "--json"])
+    assert result.exit_code == 0
+    return result.output, problem, fix
+
+
+async def test_engine_error_names_its_fix(engine_error):
+    output, problem, fix = engine_error
+    assert json.loads(output)["problem"] == problem
+    made = app(Backend(by_command={**replies(), ("stack", "status"): output}))
+    async with made.run_test(size=(80, 24)) as pilot:
+        await start(pilot)
+        await command(pilot, "docker")
+        assert fix in screen_text(made)
+
+
+@pytest.fixture
+def failed_start(monkeypatch):
+    async def failed(cmd):
+        return 1, "Event bus could not start. token=fixture-value", "Database started."
+
+    monkeypatch.setattr(cli_stack, "run_compose", failed)
+
+    return Backend()
+
+
+async def test_failed_start_retains_both_streams(failed_start):
+    made = app(failed_start)
+    async with made.run_test(size=(80, 24)) as pilot:
+        await start(pilot)
+        await command(pilot, "docker")
+        await pilot.press("s")
+        await settle(pilot)
+        await pilot.press("enter")
+        await settle(pilot)
+        assert "Database started." in screen_text(made)
+        assert "Event bus could not start." in screen_text(made)
+        assert "fixture-value" not in screen_text(made)
+
+
+async def test_failed_start_keeps_docker_desktop_together(failed_start):
+    made = app(failed_start)
+    async with made.run_test(size=(80, 24)) as pilot:
+        await start(pilot)
+        await command(pilot, "docker")
+        await pilot.press("s")
+        await settle(pilot)
+        assert any("Open Docker Desktop" in line for line in screen_lines(made))
+
+
+@pytest.mark.parametrize("size", [(120, 34), (80, 24)])
+async def test_log_footer_is_the_last_row(size):
+    made = app()
+    async with made.run_test(size=size) as pilot:
+        await start(pilot)
+        await command(pilot, "docker")
+        await pilot.press("enter")
+        await settle(pilot)
+        lines = screen_lines(made)
+        assert lines[-1].strip() == "esc back · ? keys"
+        assert not lines[-2].strip()
+        assert made.screen.query_one("#docker-log").region.bottom == size[1] - 2
