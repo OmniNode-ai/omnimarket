@@ -5,7 +5,7 @@ ticket_id: "OMN-26771"
 title: "dod_verify runs an onex lab-work bus-lane check with its workspace root set"
 summary: >-
   Acceptance for OMN-26771 in omnimarket. The verifier's command-check environment for an
-  onex lab-work item carries the workspace root (OMNIBASE_PATH, else OMNI_HOME) so the CLI can
+  onex lab-work item carries the workspace root (OMNIBASE_PATH, set from the directory the item runs in) so the CLI can
   locate the lane declaration. AC1 is bound to tests/unit/lab_work/test_bus_lane_env.py; AC2 is a
   live reading (dod_verify OMN-26117 on h201) recorded on the pull request's Lab line.
 is_seam_ticket: false
@@ -30,8 +30,8 @@ emergency_bypass:
 dod_evidence:
   - id: "dod-omn26771-ac1-workspace-root"
     description: >-
-      AC1: a lab-work check with no OMNIBASE_PATH in the parent environment reads the root from
-      OMNI_HOME; a caller-set root is kept; other commands get none.
+      AC1: a lab-work check with no OMNIBASE_PATH in the parent environment gets the directory it runs in as its root;
+      a caller-set root is kept; other commands get none.
     source: "manual"
     binds_ac: ["AC1"]
     checks:
