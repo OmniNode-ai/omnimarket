@@ -60,7 +60,7 @@ def _drift(ticket: str) -> list[str]:
     ]
 
 
-@pytest.mark.parametrize("ticket", ["OMN-26121", "OMN-26678", "OMN-25912"])
+@pytest.mark.parametrize("ticket", ["OMN-26121", "OMN-26678", "OMN-25912", "OMN-25856"])
 def test_contract_reads_current_against_ticket_criteria(ticket: str) -> None:
     assert _drift(ticket) == []
 
