@@ -1154,7 +1154,7 @@ class ProviderModelTable(ModelTable, inherit_bindings=False):
         return [cells[col] for col in self._column_widths]
 
     def _redraw(self) -> None:
-        rows = self.query_one("#mt-rows", DataTable)
+        rows = self.query_one("#mt-rows", _PickerRows)
         if not rows.is_mounted:
             return
         previous = self.current()
@@ -1180,7 +1180,10 @@ class ProviderModelTable(ModelTable, inherit_bindings=False):
         }
         self._by_key = {entry_key(e): e for e in self.entries}
         rows.clear(columns=True)
-        labels = {c.key: c.title for c in _table().tab_table.layouts["found"].columns}
+        # Keyed by column name: wider than the layout's own keys.
+        labels: dict[str, str] = {
+            c.key: c.title for c in _table().tab_table.layouts["found"].columns
+        }
         labels["status"] = words["picker_status"]
         labels["model"] = words["picker_name"]
         for column, width in widths.items():

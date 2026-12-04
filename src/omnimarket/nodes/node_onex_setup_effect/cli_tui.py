@@ -227,7 +227,10 @@ def _preload() -> None:
 
 
 def _list_for_window(provider: str, api_key: str) -> ModelByokModelListing:
-    return _lazy(_CATALOG).list_byok_models(provider, api_key)
+    # Imported on first use, like _CATALOG, and checked against its own signature.
+    from omnimarket.handlers.routing.byok_model_listing import list_byok_models
+
+    return list_byok_models(provider, api_key)
 
 
 def _list_and_remember_models(provider: str, api_key: str) -> ModelByokModelListing:
@@ -3593,7 +3596,7 @@ class ProviderModelsScreen(SetupScreen):
                     failures.extend(await self._test_models(provider, remaining))
             # Replacing a key writes the exact chosen list in one operation.
             if removed and not (key and chosen):
-                flags = ("--url", url) if url else ()
+                flags: tuple[str, ...] = ("--url", url) if url else ()
                 flag = "--model" if chosen or url else "--expect-model"
                 flags += tuple(part for m in removed for part in (flag, m))
                 if last:
