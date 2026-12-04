@@ -2772,13 +2772,8 @@ jobs:
           fi
           uv run python -m omnimarket.nodes.node_effect_bypass_scan_effect check "${args[@]}"
 
-  # OMN-16344: release-identity gate — the mechanism that keeps dev's
-  # project.version permanently ahead of the last published tag, matching
-  # omnibase_core (OMN-13411) and omnibase_infra (OMN-13412). omnimarket had no
-  # such gate, which is why dev sat at 0.4.8 — identical to the published
-  # v0.4.8 tag — while carrying seven commits of src/ changes, so one version
-  # string named two distinct code states and a release could not be cut
-  # without a manual hand-bump first.
+  # OMN-26770: release-identity compares versions on release refs and release PRs.
+  # A branch and a feature PR can change packaged source at the published version.
   #
   # fetch-depth: 0 is REQUIRED, not incidental, and OMN-18443 made it doubly so.
   # The gate resolves the latest published version from the tags REACHABLE FROM
@@ -2812,20 +2807,22 @@ jobs:
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref || 'dev' }}
           HEAD_REF: ${{ github.event.pull_request.head.ref || '' }}
+          # Match the pull request predicate in auto-tag-on-merge.yml before it merges.
+          RELEASE_PR: >-
+            ${{ contains(github.event.pull_request.labels.*.name, 'release') ||
+                startsWith(github.event.pull_request.title, 'release:') ||
+                startsWith(github.event.pull_request.title, 'chore: release') ||
+                startsWith(github.event.pull_request.title, 'chore(release)') }}
         run: |
           set -euo pipefail
           BASE="${BASE_REF}"
           git fetch --quiet origin "${BASE}" || true
-          # OMN-26770: the version-ahead rule is the release path's. A release ref
-          # (a tag, main, a PR into main, or a release/ branch) is checked in the
-          # release context; every other ref is a branch and is never refused for
-          # its version. SYNC with the pre-commit hook 'check-release-identity',
-          # which runs in the branch context.
+          # SYNC with the pre-commit hook 'check-release-identity', which runs in branch context.
           CONTEXT=branch
           case "${GITHUB_REF}" in
             refs/tags/*|refs/heads/main|refs/heads/release/*) CONTEXT=release ;;
           esac
-          if [ "${BASE}" = "main" ] || [[ "${HEAD_REF}" == release/* ]]; then
+          if [[ "${BASE}" == main || "${HEAD_REF}" == release/* || "${RELEASE_PR:-false}" == true ]]; then
             CONTEXT=release
           fi
           echo "release-identity context: ${CONTEXT}"

@@ -1,13 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""OMN-26770: no work is blocked on a version; identity is checked on the release path.
-
-The pre-commit hook ``check-release-identity`` runs in the branch context and the
-ci.yml ``release-identity-gate`` job runs the release context only on a release ref
-or tag. Both run omnibase_core's runtime at the sha pinned in
-``.pre-commit-config.yaml``; these tests run that runtime, the way the hook and the
-job do, on a throwaway repository whose pyproject version equals its latest tag.
-"""
+"""Exercise the pinned release validator from the hook and CI on an equal-version tree."""
 
 from __future__ import annotations
 
@@ -15,6 +8,7 @@ import os
 import re
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -23,16 +17,16 @@ from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_locat
 pytestmark = pytest.mark.unit
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+PRE_COMMIT_CONFIG = REPO_ROOT / ".pre-commit-config.yaml"
+WORKFLOWS = REPO_ROOT / ".github" / "workflows"
 CORE_URL = "https://github.com/OmniNode-ai/omnibase_core"
 STEP_NAME = "No code merged onto a published version without a bump (OMN-16344)"
 
 
 def _hook() -> tuple[str, list[str]]:
-    config = yaml.safe_load(
-        (REPO_ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
-    )
+    config = yaml.safe_load(PRE_COMMIT_CONFIG.read_text(encoding="utf-8"))
     found = [
-        (str(repo["rev"]), [str(a) for a in hook.get("args", [])])
+        (str(repo["rev"]), [str(arg) for arg in hook.get("args", [])])
         for repo in config["repos"]
         if repo["repo"] == CORE_URL
         for hook in repo.get("hooks") or []
@@ -42,126 +36,148 @@ def _hook() -> tuple[str, list[str]]:
     return found[0]
 
 
-def _gate_step() -> dict[str, object]:
-    workflow = yaml.safe_load(
-        (REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    )
+def _gate_step() -> dict[str, Any]:
+    workflow = yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))
     steps = workflow["jobs"]["release-identity-gate"]["steps"]
-    return next(s for s in steps if s.get("name") == STEP_NAME)
+    return next(step for step in steps if step.get("name") == STEP_NAME)
 
 
 def _git(root: Path, *argv: str) -> None:
-    identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
     subprocess.run(
-        ["git", *identity, *argv],
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *argv],
         cwd=root,
         env=scrub_git_location_env(os.environ),
         check=True,
         capture_output=True,
+        timeout=30,
     )
 
 
 @pytest.fixture
 def equal_version_repo(tmp_path: Path) -> Path:
-    """A repo at 1.0.0, tagged v1.0.0, with packaged source changed after the tag."""
+    """Change packaged source after the v1.0.0 tag, with local CI base refs."""
     root = tmp_path / "repo"
     (root / "src").mkdir(parents=True)
     (root / "pyproject.toml").write_text(
-        '[project]\nname = "example"\nversion = "1.0.0"\n'
+        '[project]\nname = "example"\nversion = "1.0.0"\n', encoding="utf-8"
     )
-    (root / "src" / "example.py").write_text("X = 1\n")
+    example = root / "src" / "example.py"
+    example.write_text("VALUE = 1\n", encoding="utf-8")
     _git(root, "init", "-q", "-b", "dev")
-    _git(root, "add", "-A")
+    _git(root, "add", "pyproject.toml", "src/example.py")
     _git(root, "commit", "-q", "-m", "release 1.0.0")
     _git(root, "tag", "v1.0.0")
-    (root / "src" / "example.py").write_text("X = 2\n")
-    _git(root, "add", "-A")
+    _git(root, "branch", "main")
+    _git(root, "switch", "-qc", "feature")
+    _git(root, "remote", "add", "origin", ".")
+    example.write_text("VALUE = 2\n", encoding="utf-8")
+    _git(root, "add", "src/example.py")
     _git(root, "commit", "-q", "-m", "change packaged source at the published version")
+    (root / PRE_COMMIT_CONFIG.name).write_bytes(PRE_COMMIT_CONFIG.read_bytes())
     return root
 
 
-def _run_pinned(root: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
-    rev, _ = _hook()
+def _run_gate(
+    root: Path, ref: str, base: str, head: str, *, release_pr: bool = False
+) -> subprocess.CompletedProcess[str]:
     env = scrub_git_location_env(os.environ)
+    env.update(
+        GITHUB_REF=ref,
+        BASE_REF=base,
+        HEAD_REF=head,
+        RELEASE_PR="true" if release_pr else "false",
+    )
     return subprocess.run(
-        [
-            "uv", "run", "--no-project",
-            "--with", f"omnibase-core @ git+{CORE_URL}@{rev}",
-            "python", "-m",
-            "omnibase_core.nodes.node_release_identity_check_compute."
-            "runtime_release_identity_check",
-            "--root", str(root), *args, "src/example.py",
-        ],
-        capture_output=True, text=True, env=env, check=False,
-    )  # fmt: skip
+        ["bash", "-c", _gate_step()["run"]],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
 
 
-def _gate_context(ref: str, base: str = "dev", head: str = "") -> str:
-    """The context the ci.yml step computes for an event, run from its own script."""
-    script = str(_gate_step()["run"])
-    before_runtime = script.split("# OMN-21940")[0]
-    result = subprocess.run(
-        ["bash", "-c", before_runtime + '\necho "CONTEXT=${CONTEXT}"'],
-        capture_output=True, text=True, check=False, cwd=REPO_ROOT,
-        env={"PATH": os.environ["PATH"], "GITHUB_REF": ref, "BASE_REF": base,
-             "HEAD_REF": head},
-    )  # fmt: skip
-    match = re.search(r"^CONTEXT=(\w+)$", result.stdout, re.M)
-    assert match, result.stdout + result.stderr
-    return match.group(1)
-
-
-def test_hook_runs_in_branch_context_pinned_to_a_sha() -> None:
+def test_hook_runs_in_branch_context_at_a_dev_merge_tag() -> None:
     rev, args = _hook()
-    assert re.fullmatch(r"[0-9a-f]{40}", rev)
-    assert args[args.index("--context") + 1] == "branch"
-    assert "--root" in args
+    assert re.fullmatch(r"dev-\d{14}-[0-9a-f]{12}", rev)
+    assert args == ["--root", ".", "--context", "branch"]
 
 
-def test_ci_gate_reads_the_rev_the_hook_pins() -> None:
-    script = str(_gate_step()["run"])
-    assert "check-release-identity" in script
-    assert "--context" in script
-    assert not re.search(r"omnibase_core@[0-9a-f]{40}", script)
+def test_ci_gate_matches_the_auto_tag_release_pr_predicate() -> None:
+    auto_tag = yaml.safe_load(
+        (WORKFLOWS / "auto-tag-on-merge.yml").read_text(encoding="utf-8")
+    )
+    release_pr = _gate_step()["env"]["RELEASE_PR"].strip()
+    predicate = " ".join(release_pr.removeprefix("${{").removesuffix("}}").split())
+    tag_condition = " ".join(auto_tag["jobs"]["auto-tag"]["if"].split())
+    assert tag_condition.endswith(f"&& ({predicate})")
 
 
 def test_branch_commit_at_equal_version_passes_with_the_hook_args(
     equal_version_repo: Path,
 ) -> None:
-    _, args = _hook()
-    args = [str(equal_version_repo) if a == "." else a for a in args]
-    result = _run_pinned(equal_version_repo, args)
+    rev, args = _hook()
+    result = subprocess.run(
+        [
+            "uv",
+            "run",
+            "--no-project",
+            "--with",
+            f"omnibase-core @ git+{CORE_URL}@{rev}",
+            "python",
+            "-m",
+            "omnibase_core.nodes.node_release_identity_check_compute."
+            "runtime_release_identity_check",
+            *args,
+            "src/example.py",
+        ],
+        cwd=equal_version_repo,
+        env=scrub_git_location_env(os.environ),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
     assert result.returncode == 0, result.stdout + result.stderr
 
 
 @pytest.mark.parametrize(
-    ("ref", "base", "head"),
+    ("ref", "head"),
     [
-        ("refs/pull/9/merge", "dev", "omn-26770-feature"),
-        ("refs/heads/dev", "dev", ""),
-        ("refs/heads/gh-readonly-queue/dev/pr-9", "dev", ""),
+        pytest.param("refs/pull/9/merge", "feature", id="feature-pr"),
+        pytest.param("refs/heads/dev", "", id="dev-push"),
+        pytest.param("refs/heads/gh-readonly-queue/dev/pr-9", "", id="dev-merge-queue"),
     ],
 )
-def test_ci_gate_context_on_a_branch_is_branch(ref: str, base: str, head: str) -> None:
-    assert _gate_context(ref, base, head) == "branch"
+def test_ci_branch_at_equal_version_passes(
+    equal_version_repo: Path, ref: str, head: str
+) -> None:
+    result = _run_gate(equal_version_repo, ref, "dev", head)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "release-identity context: branch" in result.stdout
 
 
 @pytest.mark.parametrize(
-    ("ref", "base", "head"),
+    ("ref", "base", "head", "release_pr"),
     [
-        ("refs/tags/v1.0.0", "dev", ""),
-        ("refs/heads/main", "main", ""),
-        ("refs/pull/9/merge", "main", "dev"),
-        ("refs/pull/9/merge", "dev", "release/1.0.1"),
+        pytest.param("refs/tags/v1.0.0", "dev", "", False, id="tag"),
+        pytest.param("refs/heads/main", "main", "", False, id="main-push"),
+        pytest.param("refs/pull/9/merge", "main", "dev", False, id="main-pr"),
+        pytest.param(
+            "refs/pull/9/merge", "dev", "release/1.0.1", False, id="release-ref"
+        ),
+        pytest.param(
+            "refs/pull/9/merge", "dev", "feature", True, id="auto-tag-release-pr"
+        ),
     ],
 )
-def test_ci_gate_context_on_a_release_ref_is_release(
-    ref: str, base: str, head: str
+def test_release_ref_at_equal_version_is_refused(
+    equal_version_repo: Path, ref: str, base: str, head: str, release_pr: bool
 ) -> None:
-    assert _gate_context(ref, base, head) == "release"
-
-
-def test_release_ref_at_equal_version_is_refused(equal_version_repo: Path) -> None:
-    context = _gate_context("refs/tags/v1.0.0")
-    result = _run_pinned(equal_version_repo, ["--context", context])
+    result = _run_gate(equal_version_repo, ref, base, head, release_pr=release_pr)
     assert result.returncode == 1, result.stdout + result.stderr
+    assert "release-identity context: release" in result.stdout
+    assert "NOT ahead of the latest published version 1.0.0" in result.stderr, (
+        result.stdout + result.stderr
+    )
