@@ -88,6 +88,11 @@ from omnimarket.nodes.node_onex_setup_effect.cli_config_page import (
 from omnimarket.nodes.node_onex_setup_effect.cli_config_page import (
     details as config_details,
 )
+from omnimarket.nodes.node_onex_setup_effect.cli_dashboard_page import (
+    bar_chart,
+    keys_line,
+    week_figures,
+)
 from omnimarket.nodes.node_onex_setup_effect.cli_delegation_page import (
     recent_row,
     switch_box,
@@ -1220,12 +1225,16 @@ def _base(url: str) -> str:
 
 async def _load_usage() -> ModelTuiUsage:
     """What this machine has measured, read off the event loop."""
-    # Imported here: the reader loads the inference stack, which the first
-    # frame must not wait for (OMN-26688).
-    from omnimarket.nodes.node_onex_setup_effect.cli_usage import read_usage
-
     record = user_config_path().parent / "dashboard.json"
-    return await asyncio.to_thread(read_usage, dashboard_record=record)
+
+    def read() -> ModelTuiUsage:
+        # Imported in the thread: the reader loads the inference stack, which
+        # neither the first frame nor a typed key may wait for (OMN-26688).
+        from omnimarket.nodes.node_onex_setup_effect.cli_usage import read_usage
+
+        return read_usage(dashboard_record=record)
+
+    return await asyncio.to_thread(read)
 
 
 def mount_shell(screen: Screen[Any], current: str) -> None:
@@ -4347,22 +4356,29 @@ class DashboardScreen(_TabbedScreen[None]):
     PROBLEM = "problem_dashboard"
 
     CSS = """
-    DashboardScreen { align: center middle; }
-    #board { width: 92%; max-width: 160; height: 92%; border: round $primary; padding: 0 2; background: $panel; }
-    #board .summary { display: none; }
-    #bbox { height: auto; border: round $border; padding: 0 1; margin-top: 1; }
-    #babout { height: auto; color: $text-muted; margin-bottom: 1; }
-    #cbox { height: auto; border: round $border; padding: 0 1; }
-    #ctitle { text-style: bold; color: $primary; }
-    #csoon { height: 1; color: $text-muted; }
-    #bhead { height: 1; }
-    #btitle { width: 1fr; text-style: bold; color: $primary; }
-    #bstate { width: auto; text-style: bold; }
-    #baddr { height: 1; color: $accent; }
-    #bbuttons { height: 1; margin: 1 0; }
-    #bbuttons Button { height: 1; min-width: 8; width: auto; border: none; margin: 0 2 0 0; }
-    #bnote { height: auto; }
-    #bkeys { height: 1; dock: bottom; }
+    DashboardScreen.-shelled #board { padding: 1 1 1 1; }
+    #dash-top { height: auto; }
+    /* Its keys act on this page, so it carries the accent. Not focused: a
+       focused widget holds back keys typed right after Esc. */
+    DashboardScreen #local-panel { width: 4fr; height: auto; padding: 1 2; border: round $accent; border-title-color: $accent; border-title-style: bold; }
+    DashboardScreen #cloud-panel { width: 3fr; height: 10; margin-left: 1; padding: 1 2; }
+    DashboardScreen #week-panel { height: 1fr; margin-top: 1; padding: 1 2; }
+    DashboardScreen.-stacked #board { padding: 0 1; }
+    DashboardScreen.-stacked #dash-top { layout: vertical; }
+    DashboardScreen.-stacked #local-panel { width: 100%; padding: 0 2; }
+    DashboardScreen.-stacked #cloud-panel { width: 100%; height: auto; margin: 0; padding: 0 2; }
+    DashboardScreen.-stacked #week-panel { margin: 0; padding: 0 2; }
+    DashboardScreen.-stacked #cabout { display: none; }
+    #bstate { height: 1; }
+    #baddr { height: 1; margin-top: 1; }
+    DashboardScreen.-stacked #baddr { margin-top: 0; }
+    #bkeys { height: 1; margin-top: 1; }
+    #bnote { height: auto; min-height: 1; }
+    #csoon { height: 1; color: $muted; }
+    #cabout { height: auto; margin-top: 1; color: $muted; }
+    #week-figures { width: 28; height: 1fr; }
+    DashboardScreen.-stacked #week-figures { width: 20; }
+    #week-chart { width: 1fr; height: 1fr; }
     """
     BINDINGS = [
         Binding("escape", "cancel", _say("button_cancel")),
@@ -4376,26 +4392,73 @@ class DashboardScreen(_TabbedScreen[None]):
         self._selection = selection
         #: Whether the dashboard runs, once its state was read; ``None`` before.
         self._dash_running: bool | None = None
+        self._state: Mapping[str, object] | None = None
 
     def compose(self) -> ComposeResult:
         words = tui_design().dashboard
         with Vertical(id="board"):
-            yield _summary(self._selection)
-            with Vertical(id="bbox"):
-                with Horizontal(id="bhead"):
-                    yield Static(Text(words.title), id="btitle")
+            with Horizontal(id="dash-top"):
+                with Panel(_say("dash_local"), id="local-panel"):
                     yield Static(self._state_line(None), id="bstate")
-                address = Static("", id="baddr")
-                address.display = False  # shown only while it runs
-                yield address
-                yield Static(_say("dashboard_about"), id="babout")
-            with Vertical(id="cbox"):
-                yield Static(Text(words.cloud_title), id="ctitle")
-                yield Static(Text(words.cloud_soon), id="csoon")
-            yield Static("", id="bnote")
+                    address = Static("", id="baddr")
+                    address.display = False  # shown only while it runs
+                    yield address
+                    yield Static("", id="bkeys")
+                    yield Static("", id="bnote")
+                with Panel(_say("dash_cloud"), id="cloud-panel"):
+                    yield Static(Text(words.cloud_soon), id="csoon")
+                    yield Static(_say("dash_cloud_about"), id="cabout")
+            with Panel(_say("dash_week"), id="week-panel"), Horizontal():
+                yield Static("", id="week-figures")
+                yield Static("", id="week-chart")
 
     def on_mount(self) -> None:
+        self._stack()
+        local = self.query_one("#local-panel", Panel)
+        local.set_note(_say("dash_on_this"))
+        self._show_week()
         self._read_state()
+        self.app.theme_changed_signal.subscribe(self, lambda _theme: self._redraw())
+
+    def _stack(self) -> None:
+        self.set_class(self.app.size.width < _STACK_WIDTH, "-stacked")
+
+    def on_resize(self) -> None:
+        super().on_resize()
+        self._stack()
+        if self.query("#week-chart"):
+            self.call_after_refresh(self._show_week)
+
+    def _redraw(self) -> None:
+        self._show_week()
+        self._read_state()
+
+    def usage_read(self) -> None:
+        self._show_week()
+        if self._state is not None:
+            self._show_state(self._state)
+
+    def _show_week(self) -> None:
+        """The last 7 days as measured: figures at the left, a bar a day."""
+        app = self.app
+        if not isinstance(app, OnexTui) or not self.query("#week-chart"):
+            return
+        days = app.usage.days
+        compact = self.has_class("-stacked")
+        self.query_one("#week-figures", Static).update(
+            week_figures(days, say=_say, style=_style, compact=compact)
+        )
+        chart = self.query_one("#week-chart", Static)
+        width, height = chart.content_size.width, chart.content_size.height
+        head = 0 if compact else 2
+        drawn = bar_chart(
+            days, say=_say, style=_style, width=width, height=height - head
+        )
+        if drawn.plain and head:
+            drawn = Text.assemble(
+                (_say("dash_per_day") + "\n\n", _style("muted")), drawn
+            )
+        chart.update(drawn)
 
     def _state_line(self, state: Mapping[str, object] | None) -> Text:
         """The word beside the title: running with its pid, stopped, or not read."""
@@ -4456,16 +4519,40 @@ class DashboardScreen(_TabbedScreen[None]):
         found = evidence if isinstance(evidence, Mapping) else {}
         running = state.get("status") == "success" and bool(found.get("url"))
         self._dash_running = running
-        self.query_one("#bstate", Static).update(self._state_line(state))
+        self._state = state
+        line = self._state_line(state)
+        app = self.app
+        since = app.usage.dashboard_since if isinstance(app, OnexTui) else None
+        if running and since is not None:
+            local = since.astimezone()
+            said = (
+                _say("dash_since_today", time=f"{local:%H:%M}")
+                if local.date() == datetime.now().astimezone().date()
+                else _say("dash_since", when=_when_words(local))
+            )
+            line.append("   " + said, f"not bold {_style('muted')}")
+        self.query_one("#bstate", Static).update(line)
         address = self.query_one("#baddr", Static)
         address.update(
-            Text(str(found.get("url")), style=_style("accent")) if running else ""
+            Text.assemble(
+                (_say("dash_address") + "  ", _style("muted")),
+                (str(found.get("url")), _style("foreground", "bold")),
+            )
+            if running
+            else ""
         )
         address.display = running
+        self.query_one("#bkeys", Static).update(
+            keys_line(
+                _say("dash_keys_running" if running else "dash_keys_stopped"),
+                say=_say,
+                style=_style,
+            )
+        )
         self.show_hint()
 
     def _show_selection(self) -> None:
-        super()._show_selection()
+        # No summary line here: the panels say it.
         self._read_state()
 
     async def _act(self, app: OnexTui, name: str) -> Text | str | None:

@@ -412,7 +412,7 @@ dashboard:
   start: [dashboard, start, --json]
   open: [dashboard, open, --local, --json]
   cloud_title: Cloud dashboard
-  cloud_soon: Coming soon
+  cloud_soon: "○ coming soon"
   stop: [dashboard, stop, --json]
   running: "Running (process {pid}). Press Enter, use the Open button, or run onex dashboard open --local to open it."
   not_running: "Not running. {fix}"
@@ -422,9 +422,9 @@ dashboard:
   failed: "Dashboard {action} did not work: {reason}"
   # The Dashboard tab (OMN-26620 mockup page 7): state beside the title, the
   # address under it, one footer line; a failure is one plain sentence.
-  state_running: "{dot} Running · pid {pid}"
-  state_running_nopid: "{dot} Running"
-  state_stopped: "{dot_off} Stopped"
+  state_running: "{dot} running"
+  state_running_nopid: "{dot} running"
+  state_stopped: "{dot_off} stopped"
   state_reading: "{dot_reading} checking…"
   state_unread: "{dot_reading} status unknown"
   dot_on: "●"
@@ -620,6 +620,26 @@ words:
   deleg_tasks_handled: "{count} tasks handled"
   hint_delegation_tasks_on: "space turn off · enter open task · ↑↓ move · ? more"
   hint_delegation_tasks_off: "space turn on · enter open task · ↑↓ move · ? more"
+  dash_local: "Local"
+  dash_on_this: "on this computer"
+  dash_cloud: "Cloud"
+  dash_cloud_about: "The same figures for all your computers, from any browser."
+  dash_week: "Last 7 days"
+  dash_since_today: "since {time} today"
+  dash_since: "since {when}"
+  dash_address: "Address"
+  dash_keys_running: "enter open in browser · s stop"
+  dash_keys_stopped: "s start"
+  dash_saved: "{amount} saved"
+  dash_this_week: "this week"
+  dash_tasks: "{count} tasks delegated"
+  dash_tasks_short: "{count} tasks"
+  dash_spent: "{amount} spent"
+  dash_best: "Best day"
+  dash_best_day: "{day}  ·  {amount}"
+  dash_modelled: "Savings are modelled,\nnot billed."
+  dash_per_day: "Saved per day ($)"
+  chart_block: "█"
   keys_title: Keys
   keys_foot: "Type a task and press enter, or / to run a command."
   hint_add_models: "space tick · ctrl+s save · esc back · ? more"
@@ -842,7 +862,6 @@ words:
   order_title: "Tried in this order"
   models_box_title: "Your models"
   # Short, so it shares the bottom row with the key hints at any width.
-  dashboard_about: "A local web page with your tasks, cost and savings over time, in your browser."
   order_none: "No models yet. Run /config."
   # The one line under the tabs: how many models, on how many servers, and the first.
   summary: "{dot} {models} · {servers} · {first}"

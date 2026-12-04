@@ -24,6 +24,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import (
     ModelTuiModelTest,
+    ModelTuiUsage,
 )
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     AION2,
@@ -245,3 +246,41 @@ async def test_enter_opens_that_task_even_after_a_newer_one(
         assert isinstance(the_app.screen, cli_tui.ResumeScreen), the_app.screen
         said = screen_text(the_app)
     assert f"answer of {picked.title}" in said, said
+
+
+async def _week(size: tuple[int, int], shown: ModelTuiUsage) -> str:
+    the_app = app(reading=lambda: shown)
+    async with the_app.run_test(size=size) as pilot:
+        await start(pilot)
+        await command(pilot, "dashboard")
+        return text_in(the_app, panels(the_app)["Last 7 days"])
+
+
+@pytest.mark.parametrize("size", [(140, 40), (80, 24)])
+async def test_the_tallest_bar_is_the_best_day(size: tuple[int, int]) -> None:
+    """Page 05: seven bars, as high as what each day saved."""
+    shown = usage()
+    said = await _week(size, shown)
+    lines = said.splitlines()
+    labels = next(line for line in lines if "Sat" in line and "Fri" in line)
+    heights = {}
+    for day in shown.days:
+        name = f"{day.day:%a}"
+        at = labels.index(name) + 1
+        heights[name] = sum(line[at : at + 1] == "█" for line in lines)
+    best = max(shown.days, key=lambda d: d.saved_usd or 0)
+    least = min(shown.days, key=lambda d: d.saved_usd or 0)
+    assert heights[f"{best.day:%a}"] == max(heights.values()), heights
+    assert heights[f"{least.day:%a}"] == min(heights.values()), heights
+    assert len(set(heights.values())) >= 5, heights
+
+
+async def test_no_chart_when_a_day_has_no_measured_saving() -> None:
+    """A missing figure is said, never drawn as a zero bar."""
+    shown = usage()
+    days = list(shown.days)
+    days[2] = days[2].model_copy(update={"saved_usd": None})
+    said = await _week((140, 40), shown.model_copy(update={"days": tuple(days)}))
+    assert "Not measured" in said, said
+    assert "█" not in said, said
+    assert "42 tasks delegated" in said, said

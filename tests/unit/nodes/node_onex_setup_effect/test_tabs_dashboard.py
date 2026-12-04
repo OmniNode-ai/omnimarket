@@ -3,7 +3,8 @@
 """Dashboard tab, mockup page 7 (OMN-26620 AC12).
 
 Failure modes this suite is written against (enumerated before the code):
-  E1  the title has no state beside it, or the pid is missing while running.
+  E1  the Local panel does not say its state. (Page 05 of D+ replaced the
+      "Local dashboard" title row and its process id.)
   E2  the address is not on a line of its own, or shows while stopped.
   E3  the buttons are not the mockup's: Open in browser and Stop while
       running, Start while stopped; a Cancel button or both sets at once.
@@ -47,13 +48,11 @@ async def _text(size: tuple[int, int], running: bool, **kwargs: object) -> str:
 
 
 @pytest.mark.parametrize("size", sup.SIZES)
-async def test_title_row_has_the_state_and_pid(size: tuple[int, int]) -> None:
+async def test_the_local_panel_says_its_state(size: tuple[int, int]) -> None:
     """E1."""
-    running = _line(await _text(size, True), "Local dashboard")
-    assert "● Running · pid 35653" in running, running
-    assert running.index("Local dashboard") < running.index("● Running")
-    stopped = _line(await _text(size, False), "Local dashboard")
-    assert "○ Stopped" in stopped, stopped
+    for running, said in ((True, "● running"), (False, "○ stopped")):
+        text = await _text(size, running)
+        assert text.index("─ Local") < text.index(said), text
 
 
 @pytest.mark.parametrize("size", sup.SIZES)
@@ -61,8 +60,7 @@ async def test_address_shows_only_while_running(size: tuple[int, int]) -> None:
     """E2."""
     running = await _text(size, True)
     assert _URL in running
-    title_row = running.splitlines().index(_line(running, "Local dashboard"))
-    assert _URL in running.splitlines()[title_row + 1], running
+    assert _URL in _line(running, "Address"), running
     assert _URL not in await _text(size, False)
 
 
@@ -111,11 +109,11 @@ async def test_s_switches_and_x_still_stops() -> None:
         await pilot.press("s")
         await sup.settle(pilot, 16)
         assert ("dashboard", "start", "--json") in run.calls
-        assert "● Running" in sup.screen_text(app)
+        assert "● running" in sup.screen_text(app)
         await pilot.press("s")
         await sup.settle(pilot, 16)
         assert run.calls.count(("dashboard", "stop", "--json")) == 1
-        assert "○ Stopped" in sup.screen_text(app)
+        assert "○ stopped" in sup.screen_text(app)
         await pilot.press("s")
         await sup.settle(pilot, 16)
         await pilot.press("x")
@@ -184,8 +182,8 @@ async def test_the_cloud_dashboard_is_coming_soon(
     async with app.run_test(size=size) as pilot:
         await sup.open_tab(pilot, app, "dashboard")
         text = sup.screen_text(app)
-        assert text.index("Local dashboard") < text.index("Cloud dashboard")
-        assert "Coming soon" in text
+        assert text.index("─ Local") < text.index("─ Cloud")
+        assert "○ coming soon" in text
         assert "cloud.test" not in text
         assert "Open cloud" not in text
         assert "open cloud" not in text
@@ -203,7 +201,7 @@ async def test_nothing_opens_the_cloud_dashboard(running: bool) -> None:
     async with app.run_test(size=(140, 40)) as pilot:
         await sup.open_tab(pilot, app, "dashboard")
         await pilot.press("c")
-        for place in ("#ctitle", "#csoon"):
+        for place in ("#cloud-panel", "#csoon"):
             await pilot.click(place)
         await sup.settle(pilot, 16)
         assert [c for c in run.calls if c[:2] == ("dashboard", "open")] == []

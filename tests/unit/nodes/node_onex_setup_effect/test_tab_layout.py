@@ -121,7 +121,6 @@ async def test_delegation_is_boxed_with_one_footer_row(size: tuple[int, int]) ->
 
 
 async def test_dashboard_says_what_it_is() -> None:
-    """L5."""
+    """L5. Page 05 (D+): the page's subtitle says it."""
     rows, _, _ = await _rows("/dashboard", (140, 46))
-    about = tui_design().words["dashboard_about"]
-    assert about.split(".")[0] in " ".join(" ".join(rows).split())
+    assert "usage, cost and savings" in " ".join(" ".join(rows).split())
