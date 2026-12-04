@@ -82,7 +82,7 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.tenant-plan-assign-completed.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.tenant-plan-assign-completed.v1, operation: DESCRIBE}
 overlay:
-  node: node_tenant_plan_assign_effect
+  node: node_tenant_provision_effect
   roots_env: ONEX_SKILL_OVERLAY_ROOTS
 secret_dependencies:
   tenant_identity.database.dsn:
