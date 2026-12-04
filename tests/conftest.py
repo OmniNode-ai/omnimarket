@@ -220,8 +220,37 @@ def fake_omni_home(tmp_path: Path) -> Path:
     return home
 
 
+HOST_OVERLAY_ENV = ("ONEX_SKILL_OVERLAY_ROOTS", "OMNIBASE_PATH", "OMNI_HOME")
+
+
 @pytest.fixture(autouse=True)
-def _ensure_omni_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def _no_host_overlay_roots(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    request: pytest.FixtureRequest,
+) -> None:
+    """No unit test reads the host's own overlay documents (OMN-24293).
+
+    The overlay root resolver reads ONEX_SKILL_OVERLAY_ROOTS, then the folders
+    beside OMNIBASE_PATH and OMNI_HOME, then the store under HOME. On a host that
+    has a real overlay for a node, a test of that node's "no settings document"
+    refusal read the host's document and answered 401 instead of 503. Every test
+    starts with those three variables removed and HOME in an empty per-test folder.
+    A test that needs the real roots is marked ``real_overlay_roots``.
+    """
+    if request.node.get_closest_marker("real_overlay_roots") is not None:
+        return
+    for name in HOST_OVERLAY_ENV:
+        monkeypatch.delenv(name, raising=False)
+    home = tmp_path / "overlay-free-home"
+    home.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("HOME", str(home))
+
+
+@pytest.fixture(autouse=True)
+def _ensure_omni_home(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, _no_host_overlay_roots: None
+) -> None:
     """Set OMNI_HOME to a tmp dir for any test that runs without it in the env.
 
     Guards against os.environ["OMNI_HOME"] KeyErrors in handlers that read
