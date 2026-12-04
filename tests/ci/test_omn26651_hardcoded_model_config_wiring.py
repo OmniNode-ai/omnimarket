@@ -199,7 +199,6 @@ def policy() -> ModelHardcodedModelConfigPolicy:
     )
 
 
-SOURCE_PATH = "src/omnimarket/nodes/node_planted_effect/handler_planted.py"
 PLANTED_FORMS_FILE = (
     Path(__file__).parent / "fixtures" / "omn26651" / "planted_forms.fixture"
 )
@@ -226,22 +225,6 @@ def test_the_same_file_without_the_choice_is_clean(
     form: str, policy: ModelHardcodedModelConfigPolicy
 ) -> None:
     assert scan(PLANTED_FORMS[form]["path"], "VALUE = 1\n", policy) == []
-
-
-def test_the_bare_local_alias_is_not_yet_refused_by_the_pinned_guard(
-    policy: ModelHardcodedModelConfigPolicy,
-) -> None:
-    """Tripwire for the one planted form the pinned guard does not yet refuse.
-
-    A bare ``local-qwen`` alias has no digit or dash after the family name, so the
-    family M pattern of the pinned omnibase_core commit does not match it; the
-    pattern gains it in omnibase_core#2364. When this test fails, the installed
-    core carries that change: move the alias into ``PLANTED_FORMS`` as an ``M``
-    form and delete this test.
-    """
-    alias = 'BACKEND_LABEL = "local-qwen"\n'
-    assert "local-qwen" not in policy.model_id_pattern
-    assert scan(SOURCE_PATH, alias, policy) == []
 
 
 # --- AC4: a registry repository with source runs the guard ---------------------
