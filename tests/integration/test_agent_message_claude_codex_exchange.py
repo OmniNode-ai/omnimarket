@@ -17,6 +17,7 @@ import os
 import sys
 import time
 import uuid
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -37,10 +38,8 @@ _POLL_SECONDS = 3.0
 
 def _server(lane: str) -> StdioServerParameters:
     return StdioServerParameters(
-        command=sys.executable,
+        command=str(Path(sys.executable).parent / "onex"),
         args=[
-            "-m",
-            "omnibase_core.cli.cli_commands",
             "agent-message",
             "serve-mcp",
             "--bus-lane",
