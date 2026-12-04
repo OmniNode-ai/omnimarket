@@ -1040,6 +1040,7 @@ node_lane_work_event_classify_compute = "omnimarket.nodes.node_lane_work_event_c
 node_lane_work_orchestrator = "omnimarket.nodes.node_lane_work_orchestrator"
 node_lane_work_reducer = "omnimarket.nodes.node_lane_work_reducer"
 node_launch_validity_compute = "omnimarket.nodes.node_launch_validity_compute"
+node_lease_receipt_reducer = "omnimarket.nodes.node_lease_receipt_reducer"
 node_ledger_append_effect = "omnimarket.nodes.node_ledger_append_effect"
 node_ledger_hash_compute = "omnimarket.nodes.node_ledger_hash_compute"
 node_ledger_hold_verdict_effect = "omnimarket.nodes.node_ledger_hold_verdict_effect"
