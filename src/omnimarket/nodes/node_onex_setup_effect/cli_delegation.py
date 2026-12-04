@@ -245,6 +245,7 @@ def log_command(json_output: bool) -> None:
     groups = {
         "by_route": counts["by_route"],
         "by_reason": counts["by_reason"],
+        "by_rule": counts["by_rule"],
         "by_outcome": counts["by_outcome"],
     }
     if json_output:
