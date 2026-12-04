@@ -123,7 +123,7 @@ def test_installer_tick_runs_the_overlay_probe(
     for name, value in installer_env.items():
         assert plist["EnvironmentVariables"][name] == value
     assert plist["EnvironmentVariables"]["ONEX_LEDGER_BUS_READ_COMMAND"] == (
-        f"{req.registry_root}/.onex-dispatch-venv/bin/onex ledger query --stdin"
+        f"{req.registry_root}/.onex-dispatch-venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
     )
     argv = plist["ProgramArguments"]
     module_index = argv.index("-m") + 1
