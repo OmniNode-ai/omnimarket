@@ -1072,16 +1072,8 @@ def plain_reason(raw: str, limit: int) -> str:
     return text + tui_design().drawing.ellipsis if cut and text else text
 
 
-def _tested_line(
-    provider: str,
-    result: Mapping[str, object],
-    *,
-    retest: bool = False,
-    hosted: bool = True,
-) -> Text:
-    """One model's test result as one line: ready, busy, or stored but failing.
-
-    A ``retest`` added nothing, so it says the status and a plain reason."""
+def _tested_line(provider: str, result: Mapping[str, object]) -> Text:
+    """One model's test result as one line: ready, busy, or stored but failing."""
     glyphs = tui_design().glyphs
     model = str(result.get("model"))
     status = result.get("status")
@@ -1090,19 +1082,6 @@ def _tested_line(
             f"{glyphs.done} " + _say("model_ready", model=model, provider=provider),
             style=_style("success"),
         )
-    if retest:
-        if status == "throttled":
-            said = _say("retest_busy", model=model)
-        else:
-            reason = str(result.get("reason") or "")
-            why = cli_config_page.why(reason, hosted, _say)
-            said = (
-                _say("retest_key_refused", model=model)
-                if why is None
-                else _say("retest_failed", model=model, reason=why.rstrip("."))
-            )
-        mark = glyphs.unchanged if status == "throttled" else glyphs.failed
-        return Text(f"{mark} {said}", style=_style("warning"))
     short = plain_reason(str(result.get("reason") or ""), tui_design().reason_chars)
     short = short or str(status)
     if status == "throttled":
@@ -9101,11 +9080,10 @@ class OnexTui(App[int]):
             if isinstance(said, list):
                 results += [r for r in said if isinstance(r, dict)]
         results = [r for r in results if r.get("model") and r.get("status")]
+        if every:  # a retest added nothing: it is said as the Models page says it
+            return await self._retested(provider, results, err or out)
         if results:
-            outcome = Text("\n").join(
-                _tested_line(label, r, retest=True, hosted=_hosted(provider))
-                for r in results
-            )
+            outcome = Text("\n").join(_tested_line(label, r) for r in results)
             ok = all(r.get("status") == "passed" for r in results)
         else:
             reason = plain_reason(err or out, tui_design().reason_chars)
@@ -9159,6 +9137,33 @@ class OnexTui(App[int]):
             )
         done = _say("model_tested_every", provider=label)
         if any(why(str(r.get("reason"))) == "model_why_key" for r in failed):
+            return Text(f"{done} {_say('model_tested_key')}", style=_style("warning"))
+        if failed:  # amber on the page, never a red pop-up
+            said = _say("model_tested_some", count=len(failed))
+            return Text(f"{done} {said}", style=_style("warning"))
+        self._toast(done, ok=True)
+        return Text(done, style=_style("muted"))
+
+    async def _retested(
+        self, provider: str, results: list[dict[str, object]], raw: str
+    ) -> Text:
+        """What testing every model came to; the provider's text is only logged."""
+        label = _label(provider)
+        failed = [r for r in results if r.get("status") != "passed"]
+        if failed or not results:
+            _LOG.warning("model test: %s", failed or raw)
+        await self._refresh_status()
+        if not results:
+            return Text(
+                _say("model_not_tested_now", provider=label), style=_style("warning")
+            )
+        done = _say("model_tested_every", provider=label)
+        if any(
+            r.get("status") == "failed"
+            and cli_config_page.why(str(r.get("reason")), _hosted(provider), _say)
+            is None
+            for r in failed
+        ):
             return Text(f"{done} {_say('model_tested_key')}", style=_style("warning"))
         if failed:  # amber on the page, never a red pop-up
             said = _say("model_tested_some", count=len(failed))

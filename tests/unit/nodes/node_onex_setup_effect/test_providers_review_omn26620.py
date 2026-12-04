@@ -200,54 +200,66 @@ def test_keys_window_says_what_providers_keys_do() -> None:
 
 
 @pytest.mark.parametrize("size", [WIDE, NARROW])
-async def test_a_long_result_can_be_read_whole(size: tuple[int, int]) -> None:
+async def test_a_result_is_read_whole(size: tuple[int, int]) -> None:
     """R9."""
     long_name = "org/" + "very-long-model-name-" * 4 + "instruct-v2"
-    reason = (
-        "the model server closed the connection after accepting the request and "
-        "before returning the response body to the client that was waiting"
-    )
+    reason = "the model server closed the connection before returning " * 3
     the_app = app(_backend(_tested("failed", long_name, reason)))
     async with the_app.run_test(size=size) as pilot:
         await _open(pilot, the_app, "local")
         await pilot.press("t")
         await settle(pilot, 20)
         note = one(the_app, "#note")
-        said = str(note.render())
-        assert "Not working" in said, said
         # It sits in the Details, which scroll, and not in the list's last rows.
         assert one(the_app, "#details-scroll") in note.ancestors
-        seen = ""
-        for _ in range(8):
-            seen += text_in(the_app, one(the_app, "#details-panel"))
-            await pilot.press("pagedown")
-            await settle(pilot, 3)
-        flat = "".join(seen.replace("│", "").split())
-        assert "instruct-v2" in flat, seen
+        shown = text_in(the_app, one(the_app, "#details-panel")).replace("│", " ")
+        assert " ".join(str(note.render()).split()) in " ".join(shown.split()), shown
         listed = text_in(the_app, one(the_app, "#providers-panel")).splitlines()
         assert not listed[-2].strip(" │"), listed
+
+
+_EVERY = "Tested every model of OpenRouter."
 
 
 @pytest.mark.parametrize(
     ("status", "reason", "said"),
     [
-        ("failed", "HTTP 400 bad request", "Not working: the provider refused it"),
-        ("failed", "HTTP 401", "Key refused"),
-        ("throttled", "HTTP 429", "Not tested: the provider was busy"),
+        ("passed", None, _EVERY),
+        ("failed", "HTTP 400", f"{_EVERY} 1 did not pass: press t to try again."),
+        (
+            "failed",
+            "HTTP 401",
+            f"{_EVERY} Key refused: change the key on the Providers tab.",
+        ),
+        ("throttled", "HTTP 429", f"{_EVERY} 1 did not pass: press t to try again."),
     ],
 )
-async def test_a_retest_does_not_say_added(status: str, reason: str, said: str) -> None:
-    """R10."""
+async def test_a_retest_does_not_say_added(
+    status: str, reason: str | None, said: str
+) -> None:
+    """R10: the words the Models page says for the same test."""
     the_app = app(_backend(_tested(status, reason=reason)))
     async with the_app.run_test(size=WIDE) as pilot:
         await _open(pilot, the_app)
         await pilot.press("t")
         await settle(pilot, 20)
         note = " ".join(str(one(the_app, "#note").render()).split())
-        assert f"{AION2}: {said}" in note, note
+        assert note == said, note
         shown = screen_text(the_app)
         assert "was added" not in shown, shown
         assert "HTTP" not in shown, shown
+
+
+async def test_a_test_with_no_answer_shows_no_raw_error() -> None:
+    """R10."""
+    the_app = app(_backend("Traceback: boom"))
+    async with the_app.run_test(size=WIDE) as pilot:
+        await _open(pilot, the_app)
+        await pilot.press("t")
+        await settle(pilot, 20)
+        note = " ".join(str(one(the_app, "#note").render()).split())
+        assert note == "OpenRouter could not be tested. Press t to try again.", note
+        assert "boom" not in screen_text(the_app)
 
 
 def test_the_key_window_words() -> None:

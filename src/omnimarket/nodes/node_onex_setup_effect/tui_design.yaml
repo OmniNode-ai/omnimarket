@@ -813,11 +813,6 @@ words:
   model_ready: "{model} ready ({provider})"
   model_test_failed: "{model} was added, but its test failed: {reason}"
   model_busy: "{model} was added; the provider was busy, so test it later: {reason}"
-  # A retest of a saved model, on Providers and Models (OMN-26620 AC64): the
-  # status, never "was added".
-  retest_failed: "{model}: Not working: {reason}"
-  retest_key_refused: "{model}: Key refused"
-  retest_busy: "{model}: Not tested: the provider was busy"
   # A tab stays open while its action runs, then shows how it went.
   working: "working…"
   # Pop-up titles after an action.

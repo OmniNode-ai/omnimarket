@@ -58,8 +58,8 @@ def test_no_words_name_a_config_tab() -> None:
     old = [s for s in said if re.search(r"\bConfig\b", s)]
     assert not old, old
     renamed = [s for s in said if "Providers tab" in s]
-    # The other pages add sentences of their own that name the tab.
-    assert len(renamed) >= 3, renamed
+    # Counted over every page's words, the retest's key sentence (AC64) included.
+    assert len(renamed) == 6, renamed
 
 
 @pytest.mark.parametrize("size", [(120, 34), (80, 24)])
