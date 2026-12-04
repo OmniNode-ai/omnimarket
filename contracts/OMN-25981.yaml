@@ -67,6 +67,14 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_item_owner_dispatch_effect -q -k never_admits_or_refuses
         cwd: .
+  - id: dod-omn25981-ac1-temporal-one-owner
+    description: The tick workflow starts one child per owner key on the time-skipping Temporal server, and a second tick over the same key places nothing.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_item_owner_dispatch_effect/test_item_owner_temporal.py -q
+        cwd: .
   - id: dod-omn25981-integration-proof
     description: Run this pull request's own tests on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
     source: manual
