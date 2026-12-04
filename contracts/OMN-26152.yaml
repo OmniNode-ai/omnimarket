@@ -53,6 +53,46 @@ requirements:
     acceptance:
       - id: AC13
         statement: "AC13: the retention gate's contract_schedule parse, about 10.6 percent of the shared dev runtime's CPU samples (a YAML parse on every runtime tick), parses an unchanged contract once through a bounded cache keyed by path and content hash, one pull request for that cause, with tests -- falsifier: `uv run pytest tests/unit/nodes/node_retention_cleanup/test_contract_schedule_cache_omn26152.py -q -n 0 --no-cov -p no:cacheprovider` passes at the unfixed base or fails at the fixed head"
+  - id: req-omn26152-closer-git-once-per-clone
+    statement: The ticket closer reads each repository clone once per run and caps its git processes, instead of running git processes per ticket per clone.
+    acceptance:
+      - id: AC14
+        statement: "AC14: the ticket closer's merge reader, 53 percent of the shared dev runtime's CPU in git children (97 git processes in 40 s), runs one git log per clone for a whole run, answers every id equal to the per-ticket reading, and caps the git processes of a run, one pull request for that cause, with tests -- falsifier: `uv run pytest tests/nodes/node_ticket_closer_scheduled_effect/test_contract_candidate_source.py -q -n 0 --no-cov -p no:cacheprovider` passes at the unfixed base or fails at the fixed head"
+  - id: req-omn26152-dod-outcome-held-read
+    statement: The delegation x DoD join is read in full only when a revision probe of its sources moves; an unchanged source returns the held rows, equal to a fresh read.
+    acceptance:
+      - id: AC15
+        statement: "AC15: routing/dod_overlay read_dod_outcomes, 16 percent of the shared dev runtime's GIL samples (198 of 1215), which fetched every verdict row and re-joined on each delegation, reads the join once while a count-and-newest-timestamp probe of both sources is unchanged and equals a fresh read after either moves, one pull request for that cause, with tests -- falsifier: `uv run pytest tests/unit/routing/test_dod_overlay.py -q -n 0 --no-cov -k omn26152` passes at the unfixed base or fails at the fixed head"
+  - id: req-omn26152-work-ledger-incremental-window
+    statement: A held work ledger window whose store watermark moved is extended with only the rows projected since it was built, and the answer equals a full rebuild; rows are built without a per-row validation pass.
+    acceptance:
+      - id: AC16
+        statement: "AC16: the work ledger query node's window read, which rebuilt and re-parsed every row of the window whenever the store watermark moved (about 30 lanes append continuously), reads only the rows projected since the held read and appends them to the held parse, one pull request for that cause, with tests -- falsifier: `uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_window_appended_rows_omn26152.py -q --no-cov` passes at the unfixed base or fails at the fixed head"
+  - id: req-omn26152-work-ledger-sliding-since
+    statement: A work ledger window read whose since moves with the clock finds its held window, so the lab alarm's poll no longer reads and parses the whole window on every call.
+    acceptance:
+      - id: AC17
+        statement: "AC17: the work ledger query node's held read, keyed on the value of the request's since so a poller whose since moves with the clock (the lab alarm's newest read) never found its hold and rebuilt the window on every call, is keyed on whether a start was asked, one pull request for that cause, with tests -- falsifier: `uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_window_appended_rows_omn26152.py -q --no-cov -k sliding_since` passes at the unfixed base or fails at the fixed head"
+  - id: req-omn26152-work-ledger-paged-poll-shape
+    statement: A paged rows poll whose since and until both move with the clock and whose store watermark moves between polls extends its held window, the shape the dev runtime's query handler was read serving.
+    acceptance:
+      - id: AC18
+        statement: "AC18: a regression test built from the request shape read off the live dev runtime (a paged ROWS request, since and until moving with the clock, no lane, kinds or term, a moving store watermark) parses only the appended row on each poll -- falsifier: `uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_window_appended_rows_omn26152.py -q --no-cov -k paged_rows_poll` passes at the unfixed base 4d4cc81b5a or fails at the fixed head"
+  - id: req-omn26152-work-ledger-window-path-log
+    statement: Each work ledger window read logs which path answered it (rebuilt, held or extended), so the runtime log shows the appended-rows path ran.
+    acceptance:
+      - id: AC19
+        statement: "AC19: the work ledger query node's window read logs one INFO line naming its path (rebuilt, held or extended), because the handler logged nothing and a live read of the appended-rows path left no line on the dev runtime -- falsifier: `uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_window_appended_rows_omn26152.py -q --no-cov -k logs_which` passes at the unfixed base or fails at the fixed head"
+  - id: req-omn26152-work-ledger-term-key
+    statement: A work ledger rows read whose term changes on every call but whose start is given reads the same rows each time, so it finds its held window instead of making a new hold per call and evicting the other caller's.
+    acceptance:
+      - id: AC20
+        statement: "AC20: the work ledger query node's held read, keyed on the term of the request although the store narrows by a term only for a read with no start, so the red main alarm's lookup (kinds STATUS and MSG, a new term req=<uuid> each call, since the 1970 epoch, a page of 3 lines) read and parsed every STATUS and MSG row on each call and evicted the lab alarm's hold from the two held windows, is keyed on the term only when the store narrows by it, one pull request for that cause, with a regression test built from that request shape -- falsifier: `uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_window_appended_rows_omn26152.py -k red_main_alarm -q --no-cov` passes at the unfixed base or fails at the fixed head"
+  - id: req-omn26152-held-reads-capacity
+    statement: The held whole-window reads keep one hold per polling request shape, so a read after an appended row extends its hold and logs path=extended on dev instead of path=rebuilt.
+    acceptance:
+      - id: AC21
+        statement: "AC21: six request shapes polling the ledger each extend their held read after an appended row, because the held reads shared the rows window cache's capacity of 2 -- falsifier: `uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_reads_capacity_omn26152.py -q --no-cov` passes at the unfixed base or fails at the fixed head"
 evidence_requirements:
   - kind: tests
     description: Writer golden chain including the narrow-path regression tests.
@@ -163,3 +203,75 @@ dod_evidence:
       - check_type: test_passes
         check_value: >-
           uv run pytest tests/unit/runtime_guard/test_lab_receipt_waiters_leave_loop_free.py -q --no-cov
+  - id: dod-omn26152-closer-git-once-per-clone
+    description: "The ticket closer's merge reader runs one git log per clone for a whole run, answers every id from an in-memory map equal to the per-ticket reading, and caps the git processes of a run; the new tests are absent at the merge base so the check fails there (must-fail control)."
+    source: manual
+    binds_ac: [AC14]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run pytest tests/nodes/node_ticket_closer_scheduled_effect/test_contract_candidate_source.py -q -n 0 --no-cov -p no:cacheprovider
+  - id: dod-omn26152-ac15-dod-outcome-held
+    description: "A second read of an unchanged delegation x DoD join runs no full verdict or delegation fetch, a moved source is read fresh and equals a fresh reader; the held-read test fails at the merge base (must-fail control, run at the pre-image)."
+    source: manual
+    binds_ac: [AC15]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run pytest tests/unit/routing/test_dod_overlay.py -q -n 0 --no-cov -k omn26152
+  - id: dod-omn26152-ac16
+    description: "A held window plus appended rows is parsed alone and answers as a full rebuild does; the test file is absent at the merge base so the check fails there (must-fail control)."
+    source: manual
+    binds_ac: [AC16]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_window_appended_rows_omn26152.py -q --no-cov
+  - id: dod-omn26152-ac16-late-rows
+    description: "A row that reaches the store after a newer row (another lane's late append) is merged into the held window in store order, not rebuilt; the test fails at the base where a late row forces a full rebuild (must-fail control)."
+    source: manual
+    binds_ac: [AC16]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_window_appended_rows_omn26152.py -k late_rows_older -q --no-cov
+  - id: dod-omn26152-ac17-sliding-since
+    description: "A second read with a later since and an unchanged watermark parses no row, a moved watermark parses only the appended row, and the answer equals a fresh handler's; the check fails at the base where the whole window is parsed again (must-fail control)."
+    source: manual
+    binds_ac: [AC17]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_window_appended_rows_omn26152.py -k sliding_since -q --no-cov
+  - id: dod-omn26152-ac18-paged-poll
+    description: "A paged rows poll with a clock-moving since and until parses only the appended row on each poll; the check fails at 4d4cc81b5a where each poll parses the whole window (must-fail control)."
+    source: manual
+    binds_ac: [AC18]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_window_appended_rows_omn26152.py -k paged_rows_poll -q --no-cov
+  - id: dod-omn26152-ac19-window-path-log
+    description: "A window read logs its path (rebuilt, then held, then extended after an appended row); the test fails at the base where the handler logs nothing (must-fail control)."
+    source: manual
+    binds_ac: [AC19]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_window_appended_rows_omn26152.py -k logs_which -q --no-cov
+  - id: dod-omn26152-ac20-term-key
+    description: "A rows lookup with a new term on every call, kinds STATUS and MSG, since the 1970 epoch and a page of 3 lines parses only the appended row on each call; the check fails at cdb7f879a9 where each call parses the whole window (must-fail control)."
+    source: manual
+    binds_ac: [AC20]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_window_appended_rows_omn26152.py -k red_main_alarm -q --no-cov
+  - id: dod-omn26152-ac21-held-reads-capacity
+    description: "Six request shapes polling the ledger each extend their held read after an appended row; the held reads' capacity is declared in the contract (max_read_windows) and the check fails at the base where capacity 2 evicts every shape and each read is rebuilt (must-fail control)."
+    source: manual
+    binds_ac: [AC21]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_reads_capacity_omn26152.py -q --no-cov

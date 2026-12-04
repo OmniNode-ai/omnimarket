@@ -81,3 +81,20 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_classify_eval_compute/test_committed_suite.py -q -n 0 -p no:randomly --no-cov
     cwd: .
+- id: dod-omn23972-ac3-accepted-20261202t0145z
+  description: 'AC3: the ledger line format and the reply shapes the delegation step returns are read by fixtures taken from real runs, and the packaged overlay example validates. The seam and overlay tests fail with the merged fix reverted.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_classify_eval_compute/test_seam_ledger_and_reply_shapes.py tests/nodes/node_classify_eval_compute/test_overlay_keys.py -q -n 0 -p no:randomly --no-cov
+    cwd: .
+context:
+  ac_binding_provenance:
+    dod-omn23972-ac3-accepted-20261202t0145z:
+    - accepted_at: '2026-12-02T02:21:09Z'
+      accepted_by: lane=dod-closeout-accept-2026-12-02T0145Z-c2
+      criterion_hash: 0e099ce3675fc35b741c5faeb05316659450108c39184f17ca5adeabd6522578
+      label: AC3
+      proposed_by: lane=dod-closeout-bind-2026-12-02T0145Z-c2

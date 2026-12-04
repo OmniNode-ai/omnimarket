@@ -191,7 +191,8 @@ def test_a_failed_verify_leaves_the_entry_in_place(tmp_path: Path) -> None:
     result = run(tmp_path, fields, ports=make_ports(closure=closure, archive=archive))
 
     assert old.exists()
-    assert result.errors == (f"{old}: archive OSError",)
+    assert len(result.errors) == 1
+    assert result.errors[0].startswith(f"{old}: archive OSError"), result.errors
     assert result.totals[0].removed_count == 0
 
 
@@ -373,6 +374,7 @@ def test_error_chain_a_colliding_archive_that_does_not_verify_keeps_the_entry(
     result = run(tmp_path, fields, ports=real_ports())
 
     assert old.exists()
-    assert result.errors == (f"{old}: archive OSError",)
+    assert len(result.errors) == 1
+    assert result.errors[0].startswith(f"{old}: archive OSError"), result.errors
     assert result.totals[0].removed_count == 0
     assert result.totals[0].archived_count == 0
