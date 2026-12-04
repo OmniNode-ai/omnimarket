@@ -84,6 +84,8 @@ def test_setup_exits_zero_and_writes_its_configuration_on_a_clean_machine(
                 "-i",
                 f"HOME={home}",
                 f"PATH={venv_bin}:/usr/bin:/bin",
+                # the operator command groups are INTERNAL (omnibase_core#2362): the closed env names the switch
+                "ONEX_CLI_SHOW_ALL_COMMANDS=1",
                 str(onex),
                 "setup",
                 "--workspace",
