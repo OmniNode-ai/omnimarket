@@ -168,6 +168,7 @@ from omnimarket.nodes.node_onex_setup_effect.metering_page import (
     parse_metering,
     render_metering_page,
 )
+from omnimarket.nodes.node_onex_setup_effect.model_readiness import models_that_can_run
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
     ModelSetupPickerProvider,
     setup_provider_traits,
@@ -1777,9 +1778,12 @@ class RemoveProviderScreen(ModalScreen[bool]):
     """
     BINDINGS = [Binding("escape", "keep", show=False)]
 
-    def __init__(self, question: str, *, last: bool = False) -> None:
+    def __init__(
+        self, question: str, *, last: bool = False, title: str | None = None
+    ) -> None:
         super().__init__()
         self._question = question
+        self._title = title or _say("remove_title")
         #: The last provider tasks can use: said in amber, Keep it / Remove
         #: anyway (OMN-26620 amendment 15).
         self._last = last
@@ -1798,7 +1802,7 @@ class RemoveProviderScreen(ModalScreen[bool]):
                 )
 
     def on_mount(self) -> None:
-        self.query_one("#rm-box").border_title = _say("remove_title")
+        self.query_one("#rm-box").border_title = self._title
         if self._last:
             self.add_class("-last")
         self.query_one("#rm-cancel", Button).focus()
@@ -2005,6 +2009,14 @@ class KeyScreen(ModalScreen[str | None]):
 #: The CLI's own words when it refuses to remove the last usable provider
 #: (handler_model_keys.refuse_last_usable).
 _LAST_REFUSAL = "is the last model delegation can use"
+
+
+def _removes_last_runnable(
+    entries: Sequence[ModelCatalogEntry], removed: Sequence[ModelCatalogEntry]
+) -> bool:
+    runnable = models_that_can_run(entries)
+    targets = {entry_key(entry) for entry in removed}
+    return bool(runnable) and all(entry_key(entry) in targets for entry in runnable)
 
 
 def _when_words(when: datetime | None) -> str | None:
@@ -2515,27 +2527,36 @@ class ProvidersScreen(_TabbedScreen[None]):
         servers = [e.server_url for e in entries if e.server_url]
         url = servers[0] if len(set(servers)) == 1 else None
 
-        last = self._last_ready(provider)
+        last = _removes_last_runnable(self._selection.entries, entries)
+        # The terminal also guards the last *tested* key, even when untested models remain.
+        guarded = last or self._last_ready(provider)
+        turn_off = last and cast("OnexTui", self.app).delegation_on
 
         def answered(remove: bool | None) -> None:
             if remove:
                 self._run(
-                    lambda app: app.remove_provider(provider, url, allow_last=last)
+                    lambda app: app.remove_provider(
+                        provider, url, allow_last=guarded, turn_off_if_empty=turn_off
+                    )
                 )
             else:
                 self.query_one("#providers").focus()
 
         count = len(entries)
-        question = (
-            _say("remove_last_question", provider=_label(provider))
-            if last
-            else _say(
+        if last:
+            question = _say(
+                "remove_last_and_stop" if turn_off else "remove_last_question",
+                provider=_label(provider),
+            )
+        elif guarded:
+            question = _say("remove_tested_provider", provider=_label(provider))
+        else:
+            question = _say(
                 "remove_question",
                 provider=_label(provider),
                 models=f"{count} model{'' if count == 1 else 's'}",
             )
-        )
-        self.app.push_screen(RemoveProviderScreen(question, last=last), answered)
+        self.app.push_screen(RemoveProviderScreen(question, last=guarded), answered)
 
     def _last_ready(self, provider: str) -> bool:
         """True when ``provider`` gives the only ready models, or the CLI said
@@ -3593,22 +3614,17 @@ class DelegationScreen(_TabbedScreen[None]):
         line = _say("hint_separator").join(pair)
         text.append(line if cell_len(line) <= width else "\n".join(pair))
 
-    def _has_ready_model(self) -> bool:
-        return any(entry.status == "ready" for entry in self._selection.entries)
-
     def _show_first(self) -> None:
         order = self._order()
         first = self.query_one("#deleg-first", Static)
-        if self._selection.entries and not self._has_ready_model():
-            first.update(Text(tui_design().delegation.no_models, _style("warning")))
-        elif order and self._selection.entries:
+        if not models_that_can_run(self._selection.entries):
+            first.update("")
+        elif order:
             first.update(
                 Text(_say("delegation_first", model=order[0].rsplit("/", 1)[-1]))
             )
-        elif self._selection.entries:
-            first.update(Text(_say("delegation_order_unknown"), _style("muted")))
         else:
-            first.update("")
+            first.update(Text(_say("delegation_order_unknown"), _style("muted")))
 
     def _show_selection(self) -> None:
         # No summary line here: the switch and the panels say it.
@@ -3642,12 +3658,12 @@ class DelegationScreen(_TabbedScreen[None]):
         with contextlib.suppress(NoMatches):
             self._empty_note()
             self._show_first()
-            self._show_ready()
+            self._show_turn()
 
     def _empty_note(self) -> None:
         note = self.query_one("#dnote", Static)
         warning = tui_design().delegation.no_models
-        if not self._selection.entries:
+        if not models_that_can_run(self._selection.entries):
             self._put_note(note, Text(warning, style=_style("warning")))
         elif str(note.render()) == warning:
             self._put_note(note, "")
@@ -3706,9 +3722,8 @@ class DelegationScreen(_TabbedScreen[None]):
             return None
         if self._saved == "unknown":
             return "claude_state_unread", "warning"
-        if not self._selection.entries:
-            # While the models are still read, none listed is not none set up.
-            return None if self.reading else ("claude_no_model", "warning")
+        if not models_that_can_run(self._selection.entries):
+            return None  # the model warning is already shown below the switch
         plugin = self._claude_state == "ready"
         if not self.any_on():
             return "claude_ready_off" if plugin else "claude_installed", "info"
@@ -3725,15 +3740,7 @@ class DelegationScreen(_TabbedScreen[None]):
     def _show_ready(self) -> None:
         line = self.query_one("#claude-off", Static)
         found = self._ready_words()
-        ready = found is not None and found[0] in (
-            "claude_connected",
-            "claude_ready_off",
-        )
-        line.display = (
-            found is not None
-            and found[0] != "claude_no_model"
-            and (not ready or self._has_ready_model())
-        )
+        line.display = found is not None
         if found is not None:
             # Beside the one switch, being ready is plain text, as page 04.
             role = found[1]
@@ -3766,7 +3773,7 @@ class DelegationScreen(_TabbedScreen[None]):
         if self._busy:
             return
         on = not all(self._boxes().values())
-        if on and not self._selection.entries:
+        if on and not models_that_can_run(self._selection.entries):
             self._show_ready()
             words = tui_design().delegation
             self._note(
@@ -3980,7 +3987,9 @@ class DelegationScreen(_TabbedScreen[None]):
             Text(head, _style("foreground", "bold"))
         )
         about = self.query_one("#hooks-title", Static)
-        about.display = on is not None
+        about.display = on is not None and bool(
+            models_that_can_run(self._selection.entries)
+        )
         if on is not None:
             about.update(
                 Text(
@@ -4010,7 +4019,9 @@ class DelegationScreen(_TabbedScreen[None]):
 
     def action_save(self) -> None:
         """Switch here and stay; the outcome shows on this tab."""
-        if self.any_on() and not self._selection.entries:
+        if self.any_on() and not models_that_can_run(self._selection.entries):
+            self._sync_switches()
+            self._show_turn()
             self._note(tui_design().delegation.no_models, "warning")
             return
         self._run(self._save)
@@ -4033,6 +4044,9 @@ class DelegationScreen(_TabbedScreen[None]):
                 words.save_unread if self._saved == "unknown" else words.save_just_read
             )
             return Text(said, style=_style("warning"))
+        if on and not models_that_can_run(self._selection.entries):
+            self._sync_switches()
+            return Text(words.no_models, style=_style("warning"))
         if on and self._claude_state == "not_installed":  # the user installs it
             line = str(self.query_one("#claude", Static).render())
             return Text(line, style=_style("warning"))
@@ -4349,6 +4363,11 @@ class ModelPickScreen(_TabbedScreen[None]):
         entry = self.query_one("#models", ModelTable).current()
         if entry is None:
             return
+        if cast("OnexTui", self.app).delegation_on and _removes_last_runnable(
+            self._selection.entries, (entry,)
+        ):
+            self._confirm_last_model(entry)
+            return
         key = entry_key(entry)
         named = _on_server(entry.model_id, entry.server_url)
         if self._removing != key:
@@ -4365,6 +4384,47 @@ class ModelPickScreen(_TabbedScreen[None]):
             return
         self._removing = None
         self._run(lambda app: app.remove_model(entry))
+
+    def _confirm_last_model(self, entry: ModelCatalogEntry) -> None:
+        provider = entry.provider
+        provider_entries = [
+            e for e in self._selection.entries if e.provider == provider
+        ]
+        # Removing the final model of a key requires removing the provider.
+        # A single local model likewise removes only its own server.
+        remove_provider = len(provider_entries) == 1
+        if remove_provider:
+            question = _say("remove_last_and_stop", provider=_label(provider))
+        else:
+            question = _say(
+                "remove_last_model_and_stop",
+                model=_on_server(entry.model_id, entry.server_url),
+            )
+
+        def answered(remove: bool | None) -> None:
+            if remove:
+                if remove_provider:
+                    self._run(
+                        lambda app: app.remove_provider(
+                            provider,
+                            entry.server_url,
+                            allow_last=True,
+                            turn_off_if_empty=True,
+                        )
+                    )
+                else:
+                    self._run(
+                        lambda app: app.remove_model(entry, turn_off_if_empty=True)
+                    )
+
+        self.app.push_screen(
+            RemoveProviderScreen(
+                question,
+                last=True,
+                title=None if remove_provider else _say("remove_model_title"),
+            ),
+            answered,
+        )
 
     def action_cancel(self) -> None:
         self._close()
@@ -8084,8 +8144,34 @@ class OnexTui(App[int]):
         self._toast(outcome, ok=ok)
         return outcome
 
+    @property
+    def delegation_on(self) -> bool:
+        return self._status.delegation == "hook"
+
+    async def _finish_removal(
+        self, outcome: Text, *, removed: bool, turn_off_if_empty: bool
+    ) -> Text:
+        if removed and turn_off_if_empty and self.delegation_on:
+            # Another model may have been added while the question was open.
+            remaining = await self.load_selection()
+            if not models_that_can_run(remaining.entries):
+                switched = await self.apply_delegation(
+                    ModelTuiDelegationChoice(
+                        on=False, commands=tui_design().delegation.disable
+                    )
+                )
+                return Text.assemble(outcome, "\n", switched) if switched else outcome
+        await self._refresh_status()
+        self._toast(outcome, ok=removed)
+        return outcome
+
     async def remove_provider(
-        self, provider: str, url: str | None, *, allow_last: bool = False
+        self,
+        provider: str,
+        url: str | None,
+        *,
+        allow_last: bool = False,
+        turn_off_if_empty: bool = False,
     ) -> Text:
         """`onex models remove`, the CLI's own remove. It refuses the last
         working provider unless the person confirmed that in the app's own
@@ -8124,9 +8210,9 @@ class OnexTui(App[int]):
                 ),
                 style=_style("error"),
             )
-        await self._refresh_status()
-        self._toast(outcome, ok=code == 0)
-        return outcome
+        return await self._finish_removal(
+            outcome, removed=code == 0, turn_off_if_empty=turn_off_if_empty
+        )
 
     async def load_selection(self) -> ModelTuiSelection:
         """The selected models, read through the CLI's own JSON (no second engine)."""
@@ -8354,7 +8440,9 @@ class OnexTui(App[int]):
         self._toast(line, ok=ok)
         return line
 
-    async def remove_model(self, entry: ModelCatalogEntry) -> Text | str:
+    async def remove_model(
+        self, entry: ModelCatalogEntry, *, turn_off_if_empty: bool = False
+    ) -> Text | str:
         """Remove one model through the CLI; the outcome goes to the log and is returned."""
         argv = (
             "models",
@@ -8380,9 +8468,9 @@ class OnexTui(App[int]):
                 style=_style("error"),
             )
         )
-        await self._refresh_status()
-        self._toast(outcome, ok=not code)
-        return outcome
+        return await self._finish_removal(
+            outcome, removed=code == 0, turn_off_if_empty=turn_off_if_empty
+        )
 
     async def apply_model(self, picked: tuple[str, str, str]) -> Text | str:
         """Make a model first, or Auto; the outcome goes to the log and is returned."""
