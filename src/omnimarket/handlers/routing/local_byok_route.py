@@ -97,6 +97,9 @@ from omnimarket.nodes.node_model_setup_effect.connection_storage import (
 from omnimarket.nodes.node_model_setup_effect.models.model_endpoint_connection import (
     ModelEndpointConnection,
 )
+from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_result import (
+    ModelModelTestResult,
+)
 
 
 def is_registered_named_connection_route(
@@ -491,7 +494,8 @@ def local_model_test_failed(
     ``local_byok_key_test_failed`` is for a key. ``last_test`` is the record
     ``onex models list --json`` gives for that server (``local_models[].last_test``);
     without it the same record is read from disk. A model never tested, a
-    record that cannot be read, or one of another model or server, is no failure.
+    record that cannot be read as the listing reads it, one that names no
+    server, or one of another model or server, is no failure.
     """
     base = _server_base(endpoint_url)
     if last_test is None:
@@ -513,12 +517,18 @@ def local_model_test_failed(
             return False
     if not isinstance(last_test, Mapping):
         return False
-    tested_on = last_test.get("endpoint")
+    # The listing's own reading: what Models shows as Not tested skips nothing.
+    try:
+        record = ModelModelTestResult.model_validate(dict(last_test))
+    except ValueError:
+        return False
     return (
-        last_test.get("status") == "failed"
-        and last_test.get("model") == model_id
-        # A backend id is reused after a removal; its record names its server.
-        and (not tested_on or _server_base(str(tested_on)) == base)
+        record.status == "failed"
+        and record.model == model_id
+        # A backend id is reused after a removal, so the record must name this
+        # server; one that names none cannot be tied to it.
+        and record.endpoint is not None
+        and _server_base(record.endpoint) == base
     )
 
 

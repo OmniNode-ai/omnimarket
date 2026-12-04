@@ -124,6 +124,9 @@ from omnimarket.enums.enum_delegation_acceptance import (
 from omnimarket.enums.enum_delegation_context_strategy import (
     EnumDelegationContextStrategy,
 )
+from omnimarket.enums.enum_delegation_end_of_ladder_reason import (
+    EnumDelegationEndOfLadderReason,
+)
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
 from omnimarket.enums.enum_probe_rung_credential import EnumProbeRungCredential
 from omnimarket.enums.enum_usage_source import EnumUsageSource
@@ -2851,6 +2854,7 @@ class LocalDelegationDispatchPort:
                 trace_id=trace_id,
                 queue_wait_ms=queue_wait_ms,
                 started_monotonic=dispatch_started,
+                returned_reason=EnumDelegationEndOfLadderReason.NO_RUNG_REACHABLE,
             )
             run_steps.terminal(
                 succeeded=False,
@@ -2874,6 +2878,12 @@ class LocalDelegationDispatchPort:
                 "escalation_count": 0,
                 "cost_usd": 0.0,
                 "attempts": attempts,
+                # OMN-23165: no model could be called, so the caller does the
+                # task; these two facts are how the handler knows it.
+                "attempts_count": 0,
+                "terminal_failure_reason": (
+                    EnumDelegationEndOfLadderReason.NO_RUNG_REACHABLE.value
+                ),
                 "skipped_rungs": list(skipped_rungs),
                 "provenance": None,
             }
@@ -6675,8 +6685,12 @@ class LocalDelegationDispatchPort:
         trace_id: UUID | None = None,
         queue_wait_ms: int | None = None,
         started_monotonic: float | None = None,
+        returned_reason: EnumDelegationEndOfLadderReason | None = None,
     ) -> None:
         """Record a run refused before any rung was dispatched (OMN-21305).
+
+        With ``returned_reason`` the run had no model it could call and went
+        back to its caller (OMN-23165); the row says so instead of a refusal.
 
         The terminal carries no attempts and declares ``refused_before_dispatch``,
         the one cause the OMN-19004 construction guard allows with a zero count,
@@ -6703,6 +6717,13 @@ class LocalDelegationDispatchPort:
             "attempts_count": 0,
             "terminal_failure_cause": (
                 EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH.value
+                if returned_reason is None
+                else EnumDelegationTerminalFailureCause.RETURNED_TO_CALLER.value
+            ),
+            **(
+                {}
+                if returned_reason is None
+                else {"terminal_failure_reason": returned_reason.value}
             ),
             "metrics": {
                 "input_tokens": 0,
