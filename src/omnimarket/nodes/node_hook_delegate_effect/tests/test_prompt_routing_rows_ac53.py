@@ -12,7 +12,15 @@ Failure modes, each caught below:
   L4  a delegated prompt that comes back to Claude (declined, or no answer)
       is logged as answered, so it is never a misroute candidate.
   L5  a store that cannot be written breaks the prompt: the hook must still
-      answer or pass the prompt to Claude.
+      answer or pass the prompt to Claude, print nothing to stdout but its
+      answer, and keep the delegated additionalContext whole. Any error, not
+      only a disk or SQLite one: a lone surrogate cannot be encoded (review
+      round 1, I3).
+  L6  a paused or sensitive prompt is classified anyway, so its row names a
+      classifier rule, or names not_self_contained instead of paused or
+      sensitive (review round 1, I4).
+  L7  a quality gate vetoes the delegated answer and the row keeps no model or
+      run id, so the misroute cannot be traced (review round 1, B4).
 """
 
 from __future__ import annotations
@@ -26,12 +34,20 @@ from pathlib import Path
 import pytest
 
 from omnimarket.nodes.node_hook_delegate_effect.container import build_prompt_handler
+from omnimarket.nodes.node_hook_delegate_effect.handlers import (
+    handler_prompt_delegate,
+)
+from omnimarket.nodes.node_hook_delegate_effect.handlers.handler_hook_delegate import (
+    write_switches,
+)
 from omnimarket.nodes.node_hook_delegate_effect.models import (
     DECLINE_TOKEN,
     EnumDelegateCliState,
     EnumPromptDelegateOutcome,
     ModelDelegateCliRun,
+    ModelDelegationSwitches,
     ModelPromptDelegateRequest,
+    ModelPromptDelegateResult,
 )
 from omnimarket.nodes.node_hook_delegate_effect.routing_log import routing_counts
 
@@ -67,9 +83,34 @@ def _home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
 
 
+class _Ran:
+    """Returns one CLI run as given."""
+
+    def __init__(self, ran: ModelDelegateCliRun) -> None:
+        self.ran = ran
+        self.calls = 0
+
+    def run(self, args: list[str], timeout_seconds: float) -> ModelDelegateCliRun:
+        self.calls += 1
+        return self.ran
+
+
+def _result(
+    cli: _Cli | _Ran, prompt: str, *, sensitive: bool = False
+) -> ModelPromptDelegateResult:
+    request = ModelPromptDelegateRequest(
+        prompt=prompt, session_id=_SESSION, sensitive=sensitive
+    )
+    return build_prompt_handler(cli).handle(request)
+
+
 def _send(cli: _Cli, prompt: str) -> EnumPromptDelegateOutcome:
-    request = ModelPromptDelegateRequest(prompt=prompt, session_id=_SESSION)
-    return build_prompt_handler(cli).handle(request).outcome
+    return _result(cli, prompt).outcome
+
+
+def _context(result: ModelPromptDelegateResult) -> str:
+    output = json.loads(result.hook_output)
+    return str(output["hookSpecificOutput"]["additionalContext"])
 
 
 def _rows(store: Path) -> list[sqlite3.Row]:
@@ -156,9 +197,137 @@ def test_a_store_that_cannot_be_written_never_breaks_the_prompt(
     """L5: the store path is a directory, so every write fails, and says so."""
     routing_store.mkdir()
     cli = _Cli("A mutex has an owner; a semaphore counts.")
-    assert (
-        _send(cli, "Explain how a mutex differs from a semaphore")
-        is EnumPromptDelegateOutcome.ANSWERED
-    )
+    answered = _result(cli, "Explain how a mutex differs from a semaphore")
+    assert answered.outcome is EnumPromptDelegateOutcome.ANSWERED
+    assert "A mutex has an owner; a semaphore counts." in _context(answered)
     assert _send(cli, "continue") is EnumPromptDelegateOutcome.CONTROL
-    assert capsys.readouterr().err.count("onex: routing log not written:") == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.count("onex: routing log not written:") == 2
+
+
+@pytest.mark.parametrize(
+    "error",
+    [ValueError("pricing manifest unreadable"), RuntimeError("anything else")],
+    ids=["value_error", "runtime_error"],
+)
+def test_any_error_from_the_routing_write_never_breaks_the_prompt(
+    error: Exception,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """L5: not only a disk or SQLite error."""
+
+    def _raise(**_: object) -> None:
+        raise error
+
+    monkeypatch.setattr(handler_prompt_delegate, "record_routing_decision", _raise)
+    cli = _Cli("A mutex has an owner; a semaphore counts.")
+    answered = _result(cli, "Explain how a mutex differs from a semaphore")
+    assert answered.outcome is EnumPromptDelegateOutcome.ANSWERED
+    assert "A mutex has an owner; a semaphore counts." in _context(answered)
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert f"onex: routing log not written: {error}" in captured.err
+
+
+def test_a_lone_surrogate_in_the_prompt_never_breaks_it(
+    routing_store: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """L5: JSON may carry a lone surrogate; it cannot be UTF-8 encoded."""
+    cli = _Cli("A mutex has an owner; a semaphore counts.")
+    answered = _result(cli, "Explain how a mutex differs from a semaphore \ud800")
+    assert answered.outcome is EnumPromptDelegateOutcome.ANSWERED
+    assert "A mutex has an owner; a semaphore counts." in _context(answered)
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "onex: routing log not written:" in captured.err
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Explain how a mutex differs from a semaphore",
+        "what does src/omnimarket/cli.py do?",
+    ],
+    ids=["self_contained", "must_stay"],
+)
+def test_a_paused_prompt_is_logged_paused_without_classifying_it(
+    prompt: str, routing_store: Path
+) -> None:
+    """L6: the pause switch is read before the classifier."""
+    write_switches(ModelDelegationSwitches(prompts=False, subagents=True))
+    cli = _Cli()
+    assert _send(cli, prompt) is EnumPromptDelegateOutcome.PAUSED
+    assert cli.calls == 0
+    (row,) = _rows(routing_store)
+    assert (row["route"], row["reason_code"], row["rule"]) == (
+        "claude",
+        "paused",
+        "paused",
+    )
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Explain how a mutex differs from a semaphore",
+        "what does src/omnimarket/cli.py do?",
+    ],
+    ids=["self_contained", "must_stay"],
+)
+def test_a_sensitive_prompt_is_logged_sensitive_without_classifying_it(
+    prompt: str, routing_store: Path
+) -> None:
+    """L6: the sensitive flag is read before the classifier."""
+    cli = _Cli()
+    assert (
+        _result(cli, prompt, sensitive=True).outcome
+        is EnumPromptDelegateOutcome.SENSITIVE
+    )
+    assert cli.calls == 0
+    (row,) = _rows(routing_store)
+    assert (row["route"], row["reason_code"], row["rule"]) == (
+        "claude",
+        "sensitive",
+        "sensitive",
+    )
+
+
+_VETOED = {
+    "run_id": "run-vetoed-7",
+    "status": "failed",
+    "receipt": {
+        "run_id": "run-vetoed-7",
+        "status": "failed",
+        "result": {
+            "status": "failed",
+            "quality_gate_passed": False,
+            "response": "I cannot verify the URLs.",
+            "attempts": [{"model_id": "Qwen3.8-27B", "status": "vetoed"}],
+        },
+    },
+}
+
+
+@pytest.mark.parametrize("exit_code", [1, 0], ids=["exit_1", "exit_0"])
+def test_a_vetoed_delegation_keeps_its_model_and_run_id(
+    exit_code: int, routing_store: Path
+) -> None:
+    """L7: AC46 / AC46b vetoes come back to Claude, traceable."""
+    cli = _Ran(
+        ModelDelegateCliRun(
+            state=EnumDelegateCliState.EXITED,
+            exit_code=exit_code,
+            stdout=json.dumps(_VETOED),
+        )
+    )
+    result = _result(cli, "Explain how a mutex differs from a semaphore")
+    assert result.outcome is EnumPromptDelegateOutcome.NOT_ANSWERED
+    (row,) = _rows(routing_store)
+    assert (row["route"], row["outcome"], row["model"], row["run_id"]) == (
+        "delegated",
+        "returned_to_claude",
+        "Qwen3.8-27B",
+        "run-vetoed-7",
+    )
