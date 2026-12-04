@@ -14,6 +14,13 @@ capabilities:
   requires_repo: false
   requires_secrets: false
   side_effect_class: filesystem_write
+dependencies:
+- click
+- fastapi
+- omnibase-infra
+- omnibase-spi
+- starlette
+- uvicorn
 authors:
 - OmniNode Team
 license: MIT

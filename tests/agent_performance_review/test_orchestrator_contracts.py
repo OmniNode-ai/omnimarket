@@ -17,6 +17,13 @@ from omnibase_core.models.contracts.subcontracts.model_protocol_dependency impor
     ModelProtocolDependency,
 )
 
+from omnimarket.nodes.node_agent_performance_review_finish_orchestrator.handlers.handler_local_finish_task import (
+    HandlerLocalFinishTask,
+)
+from omnimarket.nodes.node_agent_performance_review_start_orchestrator.handlers.handler_local_start_task import (
+    HandlerLocalStartTask,
+)
+
 pytestmark = [
     pytest.mark.unit,
     pytest.mark.parametrize("operation", ["start", "finish"]),
@@ -43,8 +50,16 @@ def test_tool_routes_one_command_and_two_replies(
     assert tool.timeout_seconds * 1000 == contract["descriptor"]["timeout_ms"] == 30_000
 
     command = f"onex.cmd.omnimarket.agent-performance-review-{operation}-requested.v1"
-    completed = f"onex.evt.omnimarket.agent-performance-review-{operation}-completed.v1"
-    failed = f"onex.evt.omnimarket.agent-performance-review-{operation}-failed.v1"
+    completed, failed = {
+        "node_agent_performance_review_start_orchestrator": (
+            "onex.evt.omnimarket.agent-performance-review-start-completed.v1",
+            "onex.evt.omnimarket.agent-performance-review-start-failed.v1",
+        ),
+        "node_agent_performance_review_finish_orchestrator": (
+            "onex.evt.omnimarket.agent-performance-review-finish-completed.v1",
+            "onex.evt.omnimarket.agent-performance-review-finish-failed.v1",
+        ),
+    }[contract["name"]]
     assert (tool.command_topic, tool.completed_topic, tool.failed_topic) == (
         command,
         completed,
@@ -59,6 +74,7 @@ def test_tool_routes_one_command_and_two_replies(
         [completed, failed]
     )
     assert contract["terminal_event"] == completed
+    assert set(contract["externally_consumed_topics"]) == {completed, failed}
     assert sorted(
         (e["event_type"], e["topic"]) for e in contract["published_events"]
     ) == [
@@ -80,8 +96,11 @@ def test_tool_handler_and_builder_share_the_planned_models_and_seams(
     assert contract["descriptor"]["runtime_profiles"] == ["effects"]
     assert "handler_routing" not in contract
     handler = contract["handler"]
-    assert handler["module"] == f"{module}.handlers.handler_{operation}_task"
-    assert handler["class"] == f"HandlerAgentPerformanceReview{label}Task"
+    handler_type = {"start": HandlerLocalStartTask, "finish": HandlerLocalFinishTask}[
+        operation
+    ]
+    assert handler["module"] == handler_type.__module__
+    assert handler["class"] == handler_type.__name__
     assert contract["runtime"]["build"] == (
         f"{module}.runtime_agent_performance_review_{operation}:build_handler"
     )

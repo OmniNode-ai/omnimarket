@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: APR macOS acceptance
+
+on:
+  pull_request:
+    branches: [dev, main]
+    paths:
+      - '.github/workflows/apr-macos-acceptance.yml'
+      - 'contracts/OMN-26757.yaml'
+      - 'src/omnimarket/nodes/node_agent_performance_review_*/**'
+      - 'src/omnimarket/nodes/node_apr_packaging_effect/**'
+      - 'src/omnimarket/nodes/node_mcp_server_effect/**'
+      - 'tests/agent_performance_review/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
+
+permissions:
+  contents: read
+
+jobs:
+  installed-apr:
+    name: Installed APR lifecycle and egress
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
+        with:
+          python-version: '3.12'
+          enable-cache: false
+      - name: Build and install the APR wheel with locked runtime dependencies
+        env:
+          APR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$APR_HEAD"
+          uv sync --frozen --no-install-project --python 3.12
+          uv pip install --python .venv/bin/python 'hatchling==1.33.0'
+          version="$(.venv/bin/python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          PYTHONPATH=src .venv/bin/python -m omnimarket.nodes.node_apr_packaging_effect.runtime_build_source_candidate \
+            --source . --out "$RUNNER_TEMP/apr-wheel" --version "$version+local.$APR_HEAD"
+          uv pip install --no-deps --python .venv/bin/python "$RUNNER_TEMP"/apr-wheel/dist/*.whl
+      - name: Exercise the installed lifecycle and the kernel network guard
+        env:
+          ONEX_CLI_SHOW_ALL_COMMANDS: '1'
+        run: |
+          APR_INSTALLED_PYTHON="$PWD/.venv/bin/python" .venv/bin/python -m pytest \
+            tests/agent_performance_review/test_end_to_end.py \
+            tests/agent_performance_review/test_egress.py -m unit --refuse-skips -v

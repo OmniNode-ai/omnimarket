@@ -14,8 +14,8 @@ output_model:
   name: ModelAgentPerformanceReviewStartResult
   module: omnimarket.nodes.node_agent_performance_review_start_orchestrator.models.model_agent_performance_review_start
 handler:
-  module: omnimarket.nodes.node_agent_performance_review_start_orchestrator.handlers.handler_start_task
-  class: HandlerAgentPerformanceReviewStartTask
+  module: omnimarket.nodes.node_agent_performance_review_start_orchestrator.handlers.handler_local_start_task
+  class: HandlerLocalStartTask
   input_model: omnimarket.models.agent_performance_review.model_agent_performance_review_requests.ModelAgentPerformanceReviewStartRequest
   output_model: omnimarket.nodes.node_agent_performance_review_start_orchestrator.models.model_agent_performance_review_start.ModelAgentPerformanceReviewStartResult
 protocol_dependencies:
@@ -57,6 +57,10 @@ event_bus:
   publish_topics:
     - onex.evt.omnimarket.agent-performance-review-start-completed.v1
     - onex.evt.omnimarket.agent-performance-review-start-failed.v1
+# The local MCP caller subscribes to both replies for the lifetime of each request.
+externally_consumed_topics:
+  - onex.evt.omnimarket.agent-performance-review-start-completed.v1
+  - onex.evt.omnimarket.agent-performance-review-start-failed.v1
 broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
     grants:
@@ -84,7 +88,7 @@ mcp:
     - tool_name: start_task
       description: >-
         Call only when the user asks to review this task. At kickoff, capture their goal and criteria; for an opt-in after delivery, record the available goal with baseline_missing true.
-        Returns a review_url to show the user as [Rate this task](review_url) after delivery. Never submits a review.
+        Returns a review_url to show the user as a link labeled "Rate this task" after delivery. Never submits a review.
       timeout_seconds: 30
       input_model: omnimarket.models.agent_performance_review.model_agent_performance_review_requests.ModelAgentPerformanceReviewStartRequest
       output_model: omnimarket.nodes.node_agent_performance_review_start_orchestrator.models.model_agent_performance_review_start.ModelAgentPerformanceReviewStartResult

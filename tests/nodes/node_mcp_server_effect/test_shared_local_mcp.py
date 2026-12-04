@@ -4,14 +4,18 @@ import pytest
 from omnibase_core.event_bus.event_bus_inmemory import EventBusInmemory
 from pydantic import BaseModel
 
+from omnimarket.nodes.node_mcp_server_effect.handlers.handler_mcp_tools_list import (
+    HandlerMcpToolsList,
+)
 from omnimarket.nodes.node_mcp_server_effect.models.model_mcp_tools_list import (
     EnumMcpRegistrationState,
     ModelMcpRegistryRow,
+    ModelMcpToolsListRequest,
 )
 from omnimarket.nodes.node_mcp_server_effect.models.refusal import McpServerRefusalError
 from omnimarket.nodes.node_mcp_server_effect.runtime_local_mcp import (
+    HandlerLocalMcpTools,
     LocalBusDispatcher,
-    LocalToolRegistry,
 )
 
 
@@ -65,7 +69,7 @@ def registry_for(
         def read_registrations(self):
             return [row]
 
-    return LocalToolRegistry(Reader(), {"example": handler}, set(allowed))
+    return HandlerLocalMcpTools(Reader(), {"example": handler}, set(allowed))
 
 
 @pytest.mark.asyncio
@@ -90,6 +94,15 @@ async def test_registry_gates_and_correlated_bus_calls():
             await dispatcher.call("unlisted", {"value": "x"})
     finally:
         await dispatcher.close()
+
+
+def test_unreadable_registry_refuses_tool_discovery():
+    class UnavailableRegistry:
+        def read_registrations(self):
+            raise OSError("registry unavailable")
+
+    with pytest.raises(McpServerRefusalError, match="registry_unreadable"):
+        HandlerMcpToolsList(UnavailableRegistry()).handle(ModelMcpToolsListRequest())
 
 
 def test_inactive_disabled_and_denied_never_list():
@@ -307,7 +320,7 @@ async def test_discovery_requires_installed_registration_exposure_and_compositio
             return value + "-bound"
 
     service_type = import_module("sample_active.ports").Service
-    registry = LocalToolRegistry.from_installed(
+    registry = HandlerLocalMcpTools.from_installed(
         {service_type: Service()},
         {
             "sample_active_tool",

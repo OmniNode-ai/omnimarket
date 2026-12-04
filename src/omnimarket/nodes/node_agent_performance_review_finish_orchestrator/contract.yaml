@@ -14,8 +14,8 @@ output_model:
   name: ModelAgentPerformanceReviewFinishResult
   module: omnimarket.nodes.node_agent_performance_review_finish_orchestrator.models.model_agent_performance_review_finish
 handler:
-  module: omnimarket.nodes.node_agent_performance_review_finish_orchestrator.handlers.handler_finish_task
-  class: HandlerAgentPerformanceReviewFinishTask
+  module: omnimarket.nodes.node_agent_performance_review_finish_orchestrator.handlers.handler_local_finish_task
+  class: HandlerLocalFinishTask
   input_model: omnimarket.models.agent_performance_review.model_agent_performance_review_requests.ModelAgentPerformanceReviewFinishRequest
   output_model: omnimarket.nodes.node_agent_performance_review_finish_orchestrator.models.model_agent_performance_review_finish.ModelAgentPerformanceReviewFinishResult
 protocol_dependencies:
@@ -57,6 +57,10 @@ event_bus:
   publish_topics:
     - onex.evt.omnimarket.agent-performance-review-finish-completed.v1
     - onex.evt.omnimarket.agent-performance-review-finish-failed.v1
+# The local MCP caller subscribes to both replies for the lifetime of each request.
+externally_consumed_topics:
+  - onex.evt.omnimarket.agent-performance-review-finish-completed.v1
+  - onex.evt.omnimarket.agent-performance-review-finish-failed.v1
 broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
     grants:
@@ -84,7 +88,7 @@ mcp:
     - tool_name: finish_task
       description: >-
         Record the result of a task the user already opted into reviewing. Result text and run details are caller-supplied data.
-        Returns the task's review_url to show the user as [Rate this task](review_url). Never submits a review.
+        Returns the task's review_url to show the user as a link labeled "Rate this task". Never submits a review.
       timeout_seconds: 30
       input_model: omnimarket.models.agent_performance_review.model_agent_performance_review_requests.ModelAgentPerformanceReviewFinishRequest
       output_model: omnimarket.nodes.node_agent_performance_review_finish_orchestrator.models.model_agent_performance_review_finish.ModelAgentPerformanceReviewFinishResult

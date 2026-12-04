@@ -129,11 +129,13 @@ def open_store(
                 ensure_private_directory(overlay.data_dir)
                 prepare_database(db_path)
                 timeout_ms = _busy_timeout_ms(configured_ms, deadline)
-                connection = sqlite3.connect(
-                    db_path,
-                    isolation_level=None,
-                    timeout=timeout_ms / 1000,
-                    check_same_thread=False,
+                connection = (
+                    sqlite3.connect(  # no-contract-check: injected APR store boundary
+                        db_path,
+                        isolation_level=None,
+                        timeout=timeout_ms / 1000,
+                        check_same_thread=False,
+                    )
                 )
                 try:
                     _configure_store(connection, configured_ms, deadline, applied_at)
