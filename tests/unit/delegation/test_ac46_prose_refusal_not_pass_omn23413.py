@@ -12,10 +12,11 @@ user saw the refusal instead of Claude working on the request.
 Root cause: ``review``, ``code_review`` and ``complex_reasoning`` (prose classes)
 declared no ``no_refusal`` heuristic, so the refusal phrases the gate already
 knows (``i cannot``, ``unable to complete``, ...) were never evaluated for them.
-Review round 1 (I5) found ``planning`` and ``agent_delegation`` the same way: a
-hardcoded list of three classes could not see them. The classes are now read
-from the contract: every class whose answer is text for a person, that is every
-``complexity_contract.output_kind`` other than ``code`` or ``patch``.
+Review round 1 (I5) found ``planning`` the same way: a hardcoded list of three
+classes could not see it. The classes are now read from the contract: every
+class whose answer is text for a person (``complexity_contract.output_kind``
+other than ``code`` or ``patch``), except a class no tier can serve
+(``routing_availability.status`` ``pending_capability``; see ``_UNROUTABLE``).
 
 Failure modes, each caught below:
 
@@ -74,20 +75,40 @@ _PROMPT = (
 
 #: Output kinds that are an artifact a program reads, not text for a person.
 _ARTIFACT_KINDS = frozenset({"code", "patch"})
+#: A class no tier can serve yet. agent_delegation is one today: its
+#: routing_availability is pending_capability (missing_capability
+#: agent_orchestration, tracking OMN-15961 WS-4/C6), so a live delegation raises
+#: ONEX_CORE_041 and no hook answer is ever graded as it; its acceptance
+#: authority is its declared response contract, not the DoD heuristics
+#: (OMN-15196). A refusal check on it would guard nothing that can run.
+_UNROUTABLE = "pending_capability"
 
 
-def _prose_classes() -> tuple[str, ...]:
-    """Every class in the contract the resolver reads whose answer is prose."""
+def _classes() -> dict[str, dict[str, object]]:
     contract = _get_task_class_contract()
     assert contract is not None, "the task-class contract is not readable"
     classes = contract["task_classes"]
     assert isinstance(classes, dict)
+    return classes
+
+
+def _unroutable(spec: dict[str, object]) -> bool:
+    availability = spec.get("routing_availability")
+    return isinstance(availability, dict) and availability.get("status") == _UNROUTABLE
+
+
+def _output_kind(spec: dict[str, object]) -> object:
+    complexity = spec.get("complexity_contract")
+    return complexity.get("output_kind") if isinstance(complexity, dict) else None
+
+
+def _prose_classes() -> tuple[str, ...]:
+    """Every routable class in the contract the resolver reads whose answer is prose."""
     return tuple(
         sorted(
             name
-            for name, spec in classes.items()
-            if spec.get("complexity_contract", {}).get("output_kind")
-            not in _ARTIFACT_KINDS
+            for name, spec in _classes().items()
+            if _output_kind(spec) not in _ARTIFACT_KINDS and not _unroutable(spec)
         )
     )
 
@@ -100,8 +121,13 @@ def test_the_prose_classes_are_read_from_the_contract() -> None:
     assert len(_PROSE_CLASSES) >= 15
     for name in ("review", "code_review", "complex_reasoning", "planning"):
         assert name in _PROSE_CLASSES
-    assert "agent_delegation" in _PROSE_CLASSES
     assert "code_generation" not in _PROSE_CLASSES
+
+
+def test_only_agent_delegation_is_left_out_as_unroutable() -> None:
+    """R5: a class that becomes unroutable, or routable again, changes this test."""
+    excluded = {name for name, spec in _classes().items() if _unroutable(spec)}
+    assert excluded == {"agent_delegation"}
 
 
 def _gate(
