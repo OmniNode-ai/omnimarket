@@ -288,7 +288,7 @@ async def test_test_key_tests_the_provider_and_says_so() -> None:
         await settle(pilot, 12)
         assert "Tested every model of OpenRouter." in _note(the_app), _note(the_app)
     assert _calls(backend, "models", "test") == [
-        ("models", "test", "openrouter", "--json")
+        ("models", "test", "openrouter", "--each-model", "--json")
     ]
 
 

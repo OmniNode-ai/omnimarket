@@ -4841,8 +4841,8 @@ class ModelPickScreen(_TabbedScreen[None]):
         The numbers are the pick, then delegation's own order
         (``selected_model_routes``). Nothing delegation does not name is
         numbered, so an unread order numbers only the pick. A failed model is
-        never numbered: it is listed under Skipped (AC73, AC74), though
-        delegation's order may still name a failed local endpoint.
+        never numbered: it is listed under Skipped (AC73, AC74), and routing
+        leaves it out too (AC97).
         """
         entries = self._selection.entries
         failed = [e for e in entries if e.status in ("failed", "unavailable")]
@@ -9134,7 +9134,9 @@ class OnexTui(App[int]):
         """The Models page's test (OMN-26620 AC75): `onex models test`, said in
         the page's words. The provider's own text goes to the log only."""
         label = _label(provider)
-        _, out, err = await self._runner.capture(("models", "test", provider, "--json"))
+        _, out, err = await self._runner.capture(
+            ("models", "test", provider, "--each-model", "--json")
+        )
         results = [r for r in _json_rows(out) if r.get("model") and r.get("status")]
         failed = [r for r in results if r.get("status") != "passed"]
         if failed or not results:

@@ -669,6 +669,9 @@ def stored_entries(
     capabilities. OMN-23413: a model added by URL is one entry per server (the
     row's ``local_models``), each with its own server's last test.
     """
+    # Imported here: the routing module reads this catalogue's own modules.
+    from omnimarket.handlers.routing.local_byok_route import local_model_test_failed
+
     entries: list[ModelCatalogEntry] = []
     for row in rows:
         if not row.get("set_up"):
@@ -703,9 +706,15 @@ def stored_entries(
             if url is None:
                 status, reason = stored_status_by_model(row, model_id)
             else:
-                status, reason = stored_status(
-                    model_id, tested if isinstance(tested, dict) else None
-                )
+                record = tested if isinstance(tested, dict) else None
+                status, reason = stored_status(model_id, record)
+                # OMN-26620 AC97: "Not working" is what routing skips, by the
+                # same check.
+                if provider == "local":
+                    if local_model_test_failed(url, model_id, last_test=record or {}):
+                        status = "failed"
+                    elif status == "failed":
+                        status, reason = "untested", None
             if model_id in provider_models:
                 entry = listed_catalog_entry(
                     provider,

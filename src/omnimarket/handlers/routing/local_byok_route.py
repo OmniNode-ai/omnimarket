@@ -48,8 +48,10 @@ Related:
 
 from __future__ import annotations
 
+import json
 import logging
 import re
+from collections.abc import Mapping
 from pathlib import Path
 
 from omnibase_infra.errors import ProtocolConfigurationError
@@ -74,6 +76,7 @@ from omnimarket.handlers.routing.routing_tiers_path import (
 )
 from omnimarket.inference.local_byok_credential_adapter import (
     local_byok_key_test_failed,
+    local_model_tests_path,
     registered_local_byok_providers,
     resolve_local_byok_credential_model,
     resolve_local_byok_credential_models,
@@ -466,16 +469,89 @@ def is_local_url_backend(backend_id: object) -> bool:
     )
 
 
+def _server_base(url: str) -> str:
+    """A server's base URL, from its base or its complete chat endpoint."""
+    return url.rstrip("/").removesuffix("/v1/chat/completions").removesuffix("/v1")
+
+
+def local_model_test_failed(
+    endpoint_url: str,
+    model_id: str,
+    *,
+    last_test: object = None,
+    db_path: Path | None = None,
+) -> bool:
+    """True when ``model_id``'s own last test on the server at ``endpoint_url``
+    failed (OMN-26620 AC97).
+
+    The one rule routing and the Models page share, as
+    ``local_byok_key_test_failed`` is for a key. ``last_test`` is the record
+    ``onex models list --json`` gives for that server (``local_models[].last_test``);
+    without it the same record is read from disk. A model never tested, a
+    record that cannot be read, or one of another model or server, is no failure.
+    """
+    base = _server_base(endpoint_url)
+    if last_test is None:
+        try:
+            recorded = json.loads(
+                local_model_tests_path(db_path).read_text(encoding="utf-8")
+            )
+            last_test = next(
+                (
+                    recorded.get(f"local:{backend.get('backend_id')}")
+                    for backend in load_bifrost_backends()
+                    if is_local_url_backend(backend.get("backend_id"))
+                    and _server_base(str(backend.get("endpoint_url") or "")) == base
+                    and backend.get("model_name") == model_id
+                ),
+                None,
+            )
+        except (OSError, ValueError, AttributeError, ProtocolConfigurationError):
+            return False
+    if not isinstance(last_test, Mapping):
+        return False
+    tested_on = last_test.get("endpoint")
+    return (
+        last_test.get("status") == "failed"
+        and last_test.get("model") == model_id
+        # A backend id is reused after a removal; its record names its server.
+        and (not tested_on or _server_base(str(tested_on)) == base)
+    )
+
+
+def skipped_local_model_routes(
+    task_type: str,
+) -> tuple[ModelResolvedDelegationBackend, ...]:
+    """The declared local models routing leaves out: each failed its last test."""
+    return tuple(
+        route
+        for route in _declared_local_model_routes(task_type)
+        if local_model_test_failed(route.endpoint_ref, route.model_id)
+    )
+
+
 def registered_local_model_routes(
     task_type: str,
 ) -> tuple[ModelResolvedDelegationBackend, ...]:
     """The customer's own local models, first tried first (OMN-21211).
 
-    Read from the same bifrost overlay the dispatch resolves every backend
+    One whose own last test failed is left out until a test passes
+    (OMN-26620 AC97). Read from the same bifrost overlay the dispatch resolves every backend
     through, in overlay order. A run on this machine tries them, in this order,
     before its ladder, and so before any key. Empty when none is declared or
     the overlay cannot be read; a run then starts on its ladder as before.
     """
+    return tuple(
+        route
+        for route in _declared_local_model_routes(task_type)
+        if not local_model_test_failed(route.endpoint_ref, route.model_id)
+    )
+
+
+def _declared_local_model_routes(
+    task_type: str,
+) -> tuple[ModelResolvedDelegationBackend, ...]:
+    """Every declared local model's route, tested or not, in overlay order."""
     try:
         backends = load_bifrost_backends()
     except (OSError, ValueError, ProtocolConfigurationError):
@@ -659,6 +735,7 @@ __all__: list[str] = [
     "ByokPinNotPermittedError",
     "house_provider_slug",
     "is_local_url_backend",
+    "local_model_test_failed",
     "local_url_backend_id",
     "model_budget_backend",
     "model_output_budget",
@@ -666,6 +743,7 @@ __all__: list[str] = [
     "next_registered_byok_route",
     "registered_local_model_routes",
     "resolve_pinned_byok_route",
+    "skipped_local_model_routes",
     "substitute_any_registered_byok_route",
     "substitute_local_byok_route",
     "with_byok_model",

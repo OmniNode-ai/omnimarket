@@ -191,6 +191,7 @@ from omnimarket.handlers.routing.local_byok_route import (
     registered_byok_tier_name,
     registered_local_model_routes,
     resolve_pinned_byok_route,
+    skipped_local_model_routes,
     substitute_any_registered_byok_route,
     substitute_local_byok_route,
     with_byok_model,
@@ -2453,6 +2454,12 @@ class LocalDelegationDispatchPort:
         if backend_id is None and model is None and probe_walk is None:
             selection = selected_model_routes(task_type)
         selected_ids = frozenset(route.backend_id for route in selection)
+        # OMN-26620 AC97: a local model that failed its last test answers no
+        # unpinned run, whichever way the run would have reached it.
+        local_skips: tuple[ModelResolvedDelegationBackend, ...] = ()
+        if backend_id is None and model is None and probe_walk is None:
+            local_skips = skipped_local_model_routes(task_type)
+        local_skip_ids = frozenset(route.backend_id for route in local_skips)
         # A selected key may answer on another rung's id (OMN-17373 credential
         # substitution); it is still the developer's own selected key.
         selected_refs = frozenset(
@@ -2460,6 +2467,8 @@ class LocalDelegationDispatchPort:
         )
 
         def is_selected(candidate: ModelResolvedDelegationBackend) -> bool:
+            if candidate.backend_id in local_skip_ids:
+                return False
             return not selected_ids or (
                 candidate.backend_id in selected_ids
                 or (
@@ -2468,7 +2477,7 @@ class LocalDelegationDispatchPort:
                 )
             )
 
-        if selected_ids:
+        if selection:
             if not is_selected(backend):
                 backend = selection[0]
             if not is_selected(ladder_entry):
@@ -2610,7 +2619,7 @@ class LocalDelegationDispatchPort:
         # ``_resolve_next_backend``'s docstring. Without this, two routing
         # tiers that declare the same concrete backend for a task type made
         # escalation a functional no-op (identical backend+model re-attempted).
-        excluded_backend_refs: set[str] = set()
+        excluded_backend_refs: set[str] = set(local_skip_ids)
         # OMN-21059: every (backend_id, model_id) of a customer key already
         # attempted in THIS dispatch, so the walk through a key's chosen models
         # ends with the list. ``excluded_backend_refs`` cannot say this: it names
@@ -2693,6 +2702,21 @@ class LocalDelegationDispatchPort:
             else None
         )
         route_skips: list[dict[str, object]] = []
+        # OMN-26620 AC97: the result names each local model left out, and why.
+        local_skip_rows: list[dict[str, object]] = [
+            {
+                "tier": _routing_tier_name(route),
+                "backend_id": route.backend_id,
+                "model_id": route.model_id,
+                "rule": "last_test_failed",
+                "reason": (
+                    f"local model {route.model_id} skipped: it failed its last "
+                    "test; it is used again when a test passes"
+                ),
+            }
+            for route in local_skips
+        ]
+        skipped_rungs.extend(local_skip_rows)
         # OMN-23180: the contract's smallest size band that may reach a paid
         # rung. A pin and a probe ladder decide the rung themselves, as above.
         band_rule_applies = pinned_backend_id is None and probe_walk is None
@@ -2780,6 +2804,50 @@ class LocalDelegationDispatchPort:
         config_swap_counts: dict[tuple[str, str], int] = {}
         swapped_configuration: ModelAttemptConfiguration | None = None
         swapped_key: tuple[str, str] | None = None
+        # With every selected model skipped there is nothing left to ask: an
+        # unselected rung does not stand in (OMN-23413 AC22).
+        if local_skips and not selection:
+            message = "; ".join(str(row["reason"]) for row in local_skip_rows)
+            self._project_refusal(
+                correlation_id=correlation_id,
+                task_type=task_type,
+                endpoint_ref=local_skips[0].endpoint_ref,
+                model_id=local_skips[0].model_id,
+                prompt=prompt,
+                source_session_id=source_session_id,
+                tenant_id=resolved_tenant_id,
+                failure_message=message,
+                attribution=attribution,
+                trace_id=trace_id,
+                queue_wait_ms=queue_wait_ms,
+                started_monotonic=dispatch_started,
+            )
+            run_steps.terminal(
+                succeeded=False,
+                backend_id=local_skips[0].backend_id,
+                model_id=local_skips[0].model_id,
+            )
+            return {
+                "status": "failed",
+                "content": "",
+                "delegated_to": local_skips[0].endpoint_ref,
+                "model_name": local_skips[0].model_id,
+                "quality_gate_passed": False,
+                "quality_score": 0.0,
+                "quality_gates_failed": [message],
+                "error_message": message,
+                "delegation_latency_ms": 0,
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "total_tokens": 0,
+                "correlation_id": str(correlation_id),
+                "escalation_count": 0,
+                "cost_usd": 0.0,
+                "attempts": attempts,
+                "skipped_rungs": list(skipped_rungs),
+                "provenance": None,
+            }
+
         while True:
             attempt_temperature, attempt_max_tokens = temperature, max_tokens
             if swapped_configuration is not None and swapped_key == (

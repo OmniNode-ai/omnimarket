@@ -161,7 +161,9 @@ async def test_model_t_tests_the_model_under_the_cursor() -> None:
         await pilot.press("down")
         await pilot.press("t")
         await settle(pilot, 16)
-        assert ("models", "test", "openrouter", "--json") in backend.calls
+        # OMN-26620 AC97: Models tests every model of the provider, one each.
+        asked = ("models", "test", "openrouter", "--each-model", "--json")
+        assert asked in backend.calls
 
 
 async def test_model_details_say_the_measured_answer_time_only() -> None:
