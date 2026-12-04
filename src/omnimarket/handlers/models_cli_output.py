@@ -30,9 +30,14 @@ def model_status_rows(lines: Iterable[str]) -> list[dict[str, Any]]:
     ]
 
 
+def connection_result(text: str) -> ModelEndpointConnectionResult:
+    """The saved connections and their per-model test results from one CLI read."""
+    return ModelEndpointConnectionResult.model_validate_json(text)
+
+
 def connection_rows(text: str) -> tuple[str, list[dict[str, Any]]]:
     """``onex models connections --json``: its status and its connections."""
-    result = ModelEndpointConnectionResult.model_validate_json(text)
+    result = connection_result(text)
     return result.status, [row.model_dump(mode="json") for row in result.connections]
 
 
@@ -41,4 +46,9 @@ def connection_backend_id(connection: dict[str, Any], model: str) -> str:
     return ModelEndpointConnection.model_validate(connection).backend_id(model)
 
 
-__all__: list[str] = ["connection_backend_id", "connection_rows", "model_status_rows"]
+__all__: list[str] = [
+    "connection_backend_id",
+    "connection_result",
+    "connection_rows",
+    "model_status_rows",
+]
