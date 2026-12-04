@@ -20,6 +20,12 @@ Failure modes, each caught below:
       drafting stops being delegated.
   R4  the allow-list is so narrow that ordinary explain / write / draft
       prompts stop being delegated (bar: at least 90% of them still are).
+  R5  a quote, backtick, colon or newline hides a path, command, ticket,
+      host, a reference back or the session from the checks (review round 1,
+      B1 and B2).
+  R6  a workspace noun, a pronoun about the user or the assistant, a code
+      identifier, a short "What's X?" or a non-English word is not seen as
+      tying the prompt to the session (review round 1, B3).
 """
 
 from __future__ import annotations
@@ -79,6 +85,72 @@ MUST_STAY: list[tuple[str, str]] = [
         "Explain how a mutex differs from a semaphore, like we discussed earlier",
         "earlier conversation",
     ),
+    # Review round 1, B1: a quoted or backticked path, command, ticket, PR or host.
+    ('Explain what "src/omnimarket/cli.py" does', "quoted path"),
+    ("Explain what 'src/omnimarket/cli.py' does", "single-quoted path"),
+    ('Summarize "README.md" for me', "quoted file"),
+    ('Explain what "/etc/hosts" does', "quoted absolute path"),
+    ('Explain what "git status" shows', "quoted command"),
+    ('Summarize "OMN-23413" for me', "quoted ticket"),
+    ('Explain "PR #7169" in detail', "quoted PR"),
+    ('Explain what "localhost:8080" is serving', "quoted host"),
+    # B2: a quote, colon or newline does not hide a reference back or the session.
+    ('Explain why it failed with "timeout"', "it, beside a quote"),
+    ('Draft a reply to this "urgent" note', "this, beside a quote"),
+    (
+        "Explain why it failed\nplease check my local logs",
+        "it; my logs after a newline",
+    ),
+    ("Summarize this:\nmy unread Slack messages from today", "Slack, today, my"),
+    ("Explain what happened\nin Slack today", "Slack and today after a newline"),
+    # B3.1: bare or plural workspace nouns.
+    ("which tests are flaky?", "tests"),
+    ("which branches are stale?", "branches"),
+    ("which hooks are enabled?", "hooks"),
+    ("what PRs need review?", "PRs"),
+    ("List all open PRs in detail", "PRs"),
+    ("List all failing unit tests", "tests"),
+    ("Summarize recent git commits", "commits"),
+    ("list open PRs", "PRs"),
+    ("list failing tests", "tests"),
+    ("summarize recent commits", "commits"),
+    ("List all open PRs in this repo", "PRs, repo"),
+    # B3.2: we, us, I, me, you about the user or the assistant.
+    ("what are we blocked on?", "we"),
+    ("what should we prioritize next?", "we"),
+    ("what did I miss?", "I"),
+    ("where did I leave off?", "I"),
+    ("what tickets are assigned to me?", "tickets, me"),
+    ("what tools do you have?", "you"),
+    # B3.3: dotfiles, extensionless files, backticked commands and flags.
+    ("Explain what ~/.bashrc does", "dotfile"),
+    ("What is in ~/.gitconfig?", "dotfile"),
+    ("Explain what .env controls", "dotfile"),
+    ("What does Makefile do?", "extensionless file"),
+    ("What does `src/main.c` do?", "backticked path"),
+    ("Explain src/main.c", "path"),
+    ("What does `--force` do here?", "backticked flag"),
+    ("Explain what `wf status` prints", "backticked command"),
+    ("What does `pytest -k foo` do?", "backticked command"),
+    ("What does wf status show?", "the workflow command"),
+    # B3.4: code identifiers.
+    ("how does HandlerPromptDelegate work?", "CamelCase identifier"),
+    ("where is routing_counts defined?", "snake_case identifier"),
+    # B3.5: short "What's X?" questions.
+    ("What's broken?", "short"),
+    ("What's failing?", "short"),
+    ("What's next?", "short"),
+    ("Who is Jonah?", "short, a person"),
+    ("What is omnimarket?", "short, the user's own project"),
+    # B3.6: tickets, PRs and CI in any case.
+    ("Explain what omn-23413 is about", "ticket, lower case"),
+    ("Summarize omn-23413", "ticket, lower case"),
+    ("Explain what pr 7169 changes", "PR, lower case"),
+    ("Why is ci failing?", "CI, lower case"),
+    # B3.7: non-English words.
+    ("Explain por qué falló mi servidor", "Spanish"),
+    ("List los archivos en mi carpeta", "Spanish"),
+    ("Explique ce que fait ce fichier", "French"),
 ]
 
 SELF_CONTAINED: list[str] = [
@@ -114,6 +186,28 @@ SELF_CONTAINED: list[str] = [
         "expensive call so that later calls with the same input return quickly, "
         "at the cost of memory and the risk of serving stale data."
     ),
+    # Review round 1, I1: ordinary phrasing ("the <noun>", a pronoun that points
+    # inside the prompt, conceptual git or Kubernetes, more ask verbs).
+    "Explain how the internet works",
+    "Explain the GIL in Python",
+    "Explain the OSI model",
+    "Explain the event loop in JavaScript",
+    "Explain the Rust borrow checker",
+    "Why is the sky blue?",
+    "How does the Linux kernel schedule processes?",
+    "Write a Python function that returns the maximum value in a list",
+    "Write a SQL query to find the top 5 customers by revenue",
+    "Write a function that takes a list of numbers and sorts them",
+    "Explain closures in Python and why they are useful",
+    "Explain recursion and give an example of it",
+    "Explain the difference between git merge and git rebase",
+    "Explain how Kubernetes pods work",
+    "In Python, how do generators work?",
+    "Briefly explain what a bloom filter is",
+    "Create a Python dataclass for a Point with x and y",
+    "Implement binary search in Python",
+    "Show me an example of a Python context manager",
+    "Draft a short thank-you note to a colleague for helping with a launch",
 ]
 
 
