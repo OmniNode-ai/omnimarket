@@ -274,16 +274,68 @@ _LIVE_STATE = re.compile(
     r"(?:timed\s+out|failed|broke|crashed|errored|hung|stopped|died|exited|declined"
     r"|returned|changed|restarted|regressed)\b"
     r"|\bnow\s*[?.!]?\s*$|\bon\s+call\b"
-    # a question whose subject is one thing of the session doing something:
-    # "what did the probe print?", "is the probe passing?"
-    r"|\b(?:does|did|do|will|would|can|could|should|has|have)\s+the\s+(?-i:[a-z][a-z-]*)"
-    r"\s+(?!(?:of|in|and|or|to|for|on|with|at|by)\b)(?-i:[a-z]+)\b"
-    r"|\b(?:is|are|was|were)\s+the\s+(?-i:[a-z][a-z-]*)\s+(?-i:[a-z]+ing)\b"
     r"|\b(?:what|which)\s+(?:changed|broke|happened|failed)\b"
     r"|\b(?:is|are)\s+\w+(?:\s+\w+)?\s+(?:up|down|running|online|offline|broken"
     r"|failing)\s*\??$",
     re.IGNORECASE,
 )
+#: A question whose subject is one thing of the session doing something: "what
+#: did the probe print?", "is the probe passing?". A mechanism ask ("Why do the
+#: tides change?", "How does the thermostat work?") is a general question and is
+#: not read by it (review round 2).
+_SESSION_SUBJECT = re.compile(
+    r"\b(?:does|did|do|will|would|can|could|should|has|have)\s+the\s+(?-i:[a-z][a-z-]*)"
+    r"\s+(?!(?:of|in|and|or|to|for|on|with|at|by)\b)(?-i:[a-z]+)\b"
+    r"|\b(?:is|are|was|were)\s+the\s+(?-i:[a-z][a-z-]*)\s+(?-i:[a-z]+ing)\b",
+    re.IGNORECASE,
+)
+_MECHANISM_SUBJECT = re.compile(
+    r"\s*(?:why|how)\s+(?:does|do|did|can|could|would)\s+the\b", re.IGNORECASE
+)
+_MECHANISM = re.compile(
+    r"(?:why|how\s+(?:does|do|is|are|can|could|would|did))\b", re.IGNORECASE
+)
+#: Short prompts about "the <noun>" (or "my", "our"): seven words or fewer,
+#: with no general anchor (a capitalised term, "a"/"an", "in"/"with"/"using"/
+#: "for"). Such a noun can only be the session's when the prompt is a
+#: where/who/whose/which/when question, a yes/no state question or an
+#: imperative other than an ask to write or explain (review round 2: fresh
+#: orchestrator sets leaked 3 and 5 of 30 this way).
+_SHORT_SESSION_WORDS = 7
+_DEFINITE = re.compile(r"\b(?:the|my|our)\s+[a-z]", re.IGNORECASE)
+_ANCHOR = re.compile(r"\b(?:a|an|in|with|using|for)\s+\S", re.IGNORECASE)
+_PLACE_QUESTION = re.compile(r"(?:where|who|whose|which|when)\b", re.IGNORECASE)
+_STATE_QUESTION = re.compile(
+    r"(?:is|are|was|were|did|does|do|has|have|can|could)\b", re.IGNORECASE
+)
+_QUESTION_WORD = re.compile(
+    r"(?:what(?:'s|s)?|why|how|where|who|whose|which|when|is|are|was|were|did|does"
+    r"|do|has|have|can|could|should|would|will|shall|may|might|must)\b",
+    re.IGNORECASE,
+)
+_WRITE_OR_EXPLAIN = re.compile(
+    r"(?:write|explain|describe|draft|translate)\b", re.IGNORECASE
+)
+_SUMMARIZE = re.compile(r"summari[sz]e\b", re.IGNORECASE)
+
+
+def _short_session_ask(checked: str, asked: str, carried: bool) -> bool:
+    """A short question or imperative about "the <noun>" with no general anchor."""
+    words = checked.split()
+    if len(words) > _SHORT_SESSION_WORDS or not _DEFINITE.search(checked):
+        return False
+    if _ANCHOR.search(checked):
+        return False
+    if any(w[:1].isupper() and w.strip("?.!,") != "I" for w in words[1:]):
+        return False
+    if _PLACE_QUESTION.match(asked) or _STATE_QUESTION.match(asked):
+        return True
+    if _QUESTION_WORD.match(asked) or _WRITE_OR_EXPLAIN.match(asked):
+        return False
+    # An imperative: only "summarize" of text the prompt gives may go.
+    return not (_SUMMARIZE.match(asked) and carried)
+
+
 #: Questions about the user's own installation (2026-11-16, kept from the
 #: deny-list because each was recorded answered wrongly).
 _LOCAL_STATE_QUESTION = re.compile(
@@ -807,6 +859,12 @@ def _names_workspace(prose: str, has_code: bool) -> bool:
             continue  # "Write a function ... the function"
         if _carried_after(prose, m.start(), has_code):
             continue  # "Explain this code:\n```...```"
+        if (
+            _MECHANISM_SUBJECT.match(prose)
+            and m.group("noun") != m.group().split()[1]
+            and re.match(r"\s*[?.!]*\s*$", prose[m.end() :])
+        ):
+            continue  # "Why do the tides change?": the last word is the verb
         return True
     return False
 
@@ -897,7 +955,9 @@ def route(prompt: str) -> PromptRoute:
         return _stays("not_english")
     if _SERVICE_NAME.search(checked):
         return _stays("names_service")
-    if _LIVE_STATE.search(checked):
+    if _LIVE_STATE.search(checked) or (
+        _SESSION_SUBJECT.search(checked) and not _MECHANISM.match(asked)
+    ):
         return _stays("live_state")
     if _PERSON_DID.search(checked):
         return _stays("names_person")
@@ -907,6 +967,8 @@ def route(prompt: str) -> PromptRoute:
         return _stays("names_local")
     if _speaks_of_a_person(_POLITE.sub("", checked, count=1), asked):
         return _stays("personal")
+    if _short_session_ask(checked, asked, carried):
+        return _stays("short_session_ask")
     if _ASK.match(asked):
         return PromptRoute(None, "self_contained_ask")
     if _WH_QUESTION.match(asked) or (_AUX_QUESTION.match(asked) and text.endswith("?")):
