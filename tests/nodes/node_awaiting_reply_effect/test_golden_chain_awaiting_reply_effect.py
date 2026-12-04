@@ -9,6 +9,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+import yaml
 from omnibase_core.enums.enum_workflow_result import EnumWorkflowResult
 
 import omnimarket.nodes.node_awaiting_reply_effect as node_package
@@ -54,3 +55,6 @@ async def test_golden_chain_awaiting_reply_effect_dry_run_over_the_bus(
     assert isinstance(result, ModelAwaitingReplySendResult)
     assert result.records[0].outcome is EnumSendOutcome.DRY_RUN
     assert result.sent_count == 0
+    assert result.dry_run is True
+    contract = yaml.safe_load((NODE_DIR / "contract.yaml").read_text())
+    assert contract["terminal_event"] == "onex.evt.omnimarket.awaiting-reply-sent.v1"
