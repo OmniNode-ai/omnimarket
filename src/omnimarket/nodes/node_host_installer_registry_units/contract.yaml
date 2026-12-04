@@ -73,7 +73,7 @@ externally_consumed_topics:
 # OMN-24612: the permission rows the broker permission coverage gate (OMN-24005) asks for the two answer topics this contract lists above.
 # The gate derives WRITE and DESCRIBE for every publish_topics entry (the render contract's derive_publish_operations) and accepts nothing
 # narrower, so a runtime that only provisions these topics still carries the WRITE row here; the answers themselves are written by the lab
-# host logins, whose rows sit in the overlays repository's scope broker_acls_repo_state_serve (declared there, applied by the operator).
+# host logins, whose rows sit in the broker_acls_repo_state_serve scope (declared and applied by the operator).
 # The runtime's CREATE right is not a row of this block: the topic provisioner holds it for the runtime principal. Follow-up: once the
 # repo-state contract declares its own event_bus publish topics, remove the two answer rows from this contract and this block.
 broker_acl_grants:
