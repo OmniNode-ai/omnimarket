@@ -28,6 +28,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import sys
 from contextlib import closing
 from pathlib import Path
 
@@ -271,16 +272,83 @@ def test_any_error_from_the_routing_write_never_breaks_the_prompt(
 def test_a_lone_surrogate_in_the_prompt_never_breaks_it(
     routing_store: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """L5: JSON may carry a lone surrogate; it cannot be UTF-8 encoded, so the
-    row is not written. The prompt stays with Claude (a character outside the
-    scripts the router reads), and nothing but the warning is printed."""
+    """L5, R2-I3: JSON may carry a lone surrogate. The prompt stays with
+    Claude, its row is still written (hashed with surrogatepass), and
+    nothing is printed."""
     cli = _Cli()
     result = _result(cli, "Explain how a mutex differs from a semaphore \ud800")
     assert result.outcome is EnumPromptDelegateOutcome.NOT_SELF_CONTAINED
     assert cli.calls == 0
+    (row,) = _rows(routing_store)
+    assert (row["route"], row["rule"]) == ("claude", "not_english")
     captured = capsys.readouterr()
-    assert captured.out == ""
-    assert "onex: routing log not written:" in captured.err
+    assert (captured.out, captured.err) == ("", "")
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Explain what this code does:\n```python\nx = '\ud800'\n```",
+        'Rewrite this sentence: "hello world \ud800"',
+    ],
+    ids=["in_a_code_fence", "in_quotes"],
+)
+def test_a_lone_surrogate_anywhere_keeps_the_prompt(
+    prompt: str, routing_store: Path
+) -> None:
+    """R2-I3: the check runs on the whole prompt before route(), so a fence
+    or a quotation cannot carry a lone surrogate to the model."""
+    cli = _Cli("never sent")
+    result = _result(cli, prompt)
+    assert result.outcome is EnumPromptDelegateOutcome.NOT_SELF_CONTAINED
+    assert cli.calls == 0
+    (row,) = _rows(routing_store)
+    assert (row["route"], row["rule"]) == ("claude", "not_english")
+
+
+def test_a_lone_surrogate_in_the_session_id_never_breaks_the_prompt(
+    routing_store: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """R2-I3: the session id is hashed for the history file and the row
+    with surrogatepass, so an answered prompt keeps its history and row."""
+    cli = _Cli("A mutex has an owner; a semaphore counts.")
+    request = ModelPromptDelegateRequest(
+        prompt="Explain how a mutex differs from a semaphore",
+        session_id="session-\udc80",
+    )
+    result = build_prompt_handler(cli).handle(request)
+    assert result.outcome is EnumPromptDelegateOutcome.ANSWERED
+    (row,) = _rows(routing_store)
+    assert (row["route"], row["outcome"]) == ("delegated", "answered")
+    assert capsys.readouterr().err == ""
+
+
+class _BrokenStderr:
+    def write(self, text: str) -> int:
+        raise BrokenPipeError("broken pipe")
+
+    def flush(self) -> None:
+        raise BrokenPipeError("broken pipe")
+
+
+def test_a_broken_stderr_never_breaks_the_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R2-I3: when the row cannot be written and stderr is gone too, the
+    warning is dropped and the prompt still gets its answer."""
+    from omnimarket.nodes.node_hook_delegate_effect.handlers import (
+        handler_prompt_delegate,
+    )
+
+    def refuse(**_: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(handler_prompt_delegate, "record_routing_decision", refuse)
+    monkeypatch.setattr(sys, "stderr", _BrokenStderr())
+    cli = _Cli("A mutex has an owner; a semaphore counts.")
+    result = _result(cli, "Explain how a mutex differs from a semaphore")
+    assert result.outcome is EnumPromptDelegateOutcome.ANSWERED
+    assert "A mutex has an owner; a semaphore counts." in _context(result)
 
 
 @pytest.mark.parametrize(
