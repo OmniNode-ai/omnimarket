@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -10,8 +10,8 @@ resolution-markers = [
 
 [manifest]
 overrides = [
-    { name = "omnibase-core", git = "https://github.com/OmniNode-ai/omnibase_core.git?tag=dev-20261129034636-6b3bad5d9476" },
-    { name = "omnibase-infra", git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261129072310-5e0a666bc857" },
+    { name = "omnibase-core", git = "https://github.com/OmniNode-ai/omnibase_core.git?tag=dev-20261203015923-01b6a16081b3" },
+    { name = "omnibase-infra", git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261203074800-84ddc711b304" },
     { name = "omnibase-spi", git = "https://github.com/OmniNode-ai/omnibase_spi.git?tag=dev-20261108170744-52946639a23a" },
 ]
 
@@ -3062,8 +3062,8 @@ wheels = [
 
 [[package]]
 name = "omnibase-core"
-version = "0.47.82.dev6+g6b3bad5d"
-source = { git = "https://github.com/OmniNode-ai/omnibase_core.git?tag=dev-20261129034636-6b3bad5d9476#6b3bad5d94763853c17b93c155378ca310fe4f55" }
+version = "0.47.85"
+source = { git = "https://github.com/OmniNode-ai/omnibase_core.git?tag=dev-20261203015923-01b6a16081b3#01b6a16081b3db2d544d4279117b6a03d6a1723f" }
 dependencies = [
     { name = "blake3" },
     { name = "click" },
@@ -3084,8 +3084,8 @@ dependencies = [
 
 [[package]]
 name = "omnibase-infra"
-version = "0.38.88"
-source = { git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261129072310-5e0a666bc857#5e0a666bc8574ae3420cc6d9070b7599d65f5852" }
+version = "0.38.92"
+source = { git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261203074800-84ddc711b304#84ddc711b3043d011a38ec473dc8b8c34cbf169e" }
 dependencies = [
     { name = "a2a-sdk" },
     { name = "aiofiles" },
@@ -3229,8 +3229,8 @@ requires-dist = [
     { name = "graphifyy", marker = "extra == 'dep-health'", specifier = "==0.8.2" },
     { name = "httpx", specifier = ">=0.27.0" },
     { name = "jsonschema", specifier = ">=4.18.0" },
-    { name = "omnibase-core", git = "https://github.com/OmniNode-ai/omnibase_core.git?tag=dev-20261129034636-6b3bad5d9476" },
-    { name = "omnibase-infra", git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261129072310-5e0a666bc857" },
+    { name = "omnibase-core", git = "https://github.com/OmniNode-ai/omnibase_core.git?tag=dev-20261203015923-01b6a16081b3" },
+    { name = "omnibase-infra", git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261203074800-84ddc711b304" },
     { name = "omnibase-spi", git = "https://github.com/OmniNode-ai/omnibase_spi.git?tag=dev-20261108170744-52946639a23a" },
     { name = "omninode-memory", git = "https://github.com/OmniNode-ai/omnimemory.git?tag=dev-20261202100933-83d95419c354" },
     { name = "packaging", specifier = ">=24.0" },
