@@ -472,7 +472,6 @@ tabs:
 # Every word the /config, /model and /delegation screens show; {name} parts
 # are filled in. The screens hold no sentence of their own (OMN-23413 AC27).
 words:
-  menu_title: Commands
   answered_in: "answered in {seconds} s"
   # /resume (OMN-26620 AC32).
   page_resume: Resume

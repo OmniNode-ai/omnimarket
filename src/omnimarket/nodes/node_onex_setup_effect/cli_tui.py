@@ -299,7 +299,6 @@ class _CommandMenu(OptionList):
         self._entries: list[ModelTuiCommand] = []
         #: The line under the rows, with the menu's lower edge.
         self.more = Static(id="palette-more")
-        self.border_title = _say("menu_title")
 
     def fill(self, entries: list[ModelTuiCommand]) -> None:
         # Emptied first: clearing moves the highlight, which redraws by entry.
@@ -353,9 +352,8 @@ class _CommandMenu(OptionList):
         """When the commands do not fit, one of the rows goes to the count."""
         rows = tui_design().palette.max_rows
         overflow = sum(self._row_heights()) > rows
-        # The upper edge is part of this widget's height.
-        self.styles.max_height = rows + (0 if overflow else 1)
-        self.more.styles.height = 2 if overflow else 1
+        self.styles.max_height = rows - (1 if overflow else 0)
+        self.more.styles.height = 1
         self.call_after_refresh(self._follow)
 
     def _follow(self) -> None:
@@ -371,7 +369,7 @@ class _CommandMenu(OptionList):
             below = sum(sum(heights[:at]) >= end for at in range(len(heights)))
             if below:
                 words = tui_design().palette.more.format(count=below)
-        self.more.update(Text(words))
+        self.more.update(Text(prefix(False) + words if words else ""))
 
 
 #: The widest line of /help's keys: narrower than any window onex is laid
@@ -6476,11 +6474,13 @@ class OnexTui(App[int]):
     OutputBlock.-answer { border: round $primary; padding: 0 1; margin-top: 1; }
     OutputBlock.-facts { border: round $success; padding: 0 1; margin: 1 0; }
     OutputBlock.-answer.-cursor, OutputBlock.-facts.-cursor { border: heavy $accent; padding: 0 1; }
-    /* The / menu (AC26, D+ page 08): a rounded panel titled Commands; its lower
-       edge carries the count line. No scrollbar: the count says there is more. */
-    #palette { height: auto; border: round $accent; border-bottom: none; border-title-color: $accent; border-title-style: bold; padding: 0; background: $surface; overflow-y: hidden; display: none; }
+    /* The / list (AC26) sits open under the prompt, with no title and no box;
+       the line under it counts the rest. No scrollbar: the count says there is
+       more. Its rows start where the prompt's text does. */
+    #palette { height: auto; border: none; padding: 0; background: $background; overflow-y: hidden; display: none; }
     #palette > .option-list--option { padding: 0; color: $muted; }
-    #palette-more { display: none; height: 1; border-left: round $accent; border-right: round $accent; border-bottom: round $accent; background: $surface; color: $muted; }
+    #palette-more { display: none; height: 1; padding: 0; background: $background; color: $muted; }
+    Screen.-roomy #palette, Screen.-roomy #palette-more { padding: 0 0 0 1; }
     #promptrow { height: 1; margin-top: 1; }
     #promptmark { width: 2; color: $primary; text-style: bold; }
     #prompt { border: none; height: 1; padding: 0; background: $background; }

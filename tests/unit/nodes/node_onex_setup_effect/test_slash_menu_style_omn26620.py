@@ -79,10 +79,9 @@ def _menu(app) -> tuple[int, int]:
 
 
 def _rows(app) -> list[list[Cell]]:
-    """The menu's rows, inside its side edges (AC26 replaced AC18's no-box rule:
-    D+ page 08 draws the menu as a rounded panel)."""
+    """The list's rows: it sits open, with no side edges (operator 2026-12-04)."""
     top, bottom = _menu(app)
-    return [row[1:-1] for row in screen_cells(app)[top:bottom]]
+    return list(screen_cells(app)[top:bottom])
 
 
 def _command_rows(app) -> dict[str, int]:
@@ -208,7 +207,7 @@ async def test_palette_more_line_no_scrollbar(
         assert not palette.show_vertical_scrollbar
         assert palette.scrollbar_size_vertical == 0
         rows = _rows(app)
-        said = _MORE.search(text_of(rows[-2]))
+        said = _MORE.search(text_of(rows[-1]))  # no box edge under it
         assert said, [text_of(r) for r in rows]
         assert int(said.group(1)) == total - len(_command_rows(app))
         for _ in range(total - 1):
