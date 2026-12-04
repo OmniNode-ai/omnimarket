@@ -14,7 +14,11 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from omnimarket.nodes.node_hook_delegate_effect.routing_log import Outcome, Route
+from omnimarket.nodes.node_hook_delegate_effect.routing_log import (
+    Outcome,
+    Route,
+    routing_counts,
+)
 from omnimarket.nodes.node_onex_setup_effect.cli_delegation import delegation_group
 from omnimarket.projection import sqlite_database
 
@@ -39,11 +43,17 @@ _DECISIONS: tuple[tuple[str, Route, str, str, Outcome | None], ...] = (
     (
         "Read yesterday's notes from /tmp/notes.",
         "claude",
-        "path",
+        "not_self_contained",
         "file_reference",
         None,
     ),
-    ("Do the same as last Tuesday.", "claude", "context", "prior_turn", None),
+    (
+        "Do the same as last Tuesday.",
+        "claude",
+        "not_self_contained",
+        "prior_turn",
+        None,
+    ),
 )
 
 
@@ -104,7 +114,8 @@ def test_log_counts_routes_reasons_outcomes_and_candidates(store: Path) -> None:
     assert result.exit_code == 0, result.output
     assert json.loads(result.output) == {
         "by_route": {"delegated": 2, "claude": 2},
-        "by_reason": {"self_contained": 2, "path": 1, "context": 1},
+        "by_reason": {"self_contained": 2, "not_self_contained": 2},
+        "by_rule": {"write": 1, "explain": 1, "file_reference": 1, "prior_turn": 1},
         "by_outcome": {"answered": 1, "returned_to_claude": 1},
         "misroute_candidates": 1,
     }
@@ -112,7 +123,10 @@ def test_log_counts_routes_reasons_outcomes_and_candidates(store: Path) -> None:
     assert plain.exit_code == 0, plain.output
     for count in (
         "delegated: 2",
-        "path: 1",
+        "not_self_contained: 2",
+        "Rule:",
+        "file_reference: 1",
+        "prior_turn: 1",
         "returned_to_claude: 1",
         "Misroute candidates: 1",
     ):
@@ -144,6 +158,12 @@ def test_declines_and_returns_are_both_misroute_candidates(store: Path) -> None:
         "returned_to_claude": 1,
     }
     assert counts["misroute_candidates"] == 2
+    assert routing_counts()["by_rule"] == {
+        "explain": 2,
+        "write": 1,
+        "file_reference": 1,
+        "prior_turn": 1,
+    }
 
 
 @pytest.mark.parametrize("legacy", [False, True], ids=["no-store", "pre-routing-store"])
@@ -157,6 +177,7 @@ def test_empty_log_can_be_read_before_first_decision(store: Path, legacy: bool) 
     assert json.loads(result.output) == {
         "by_route": {},
         "by_reason": {},
+        "by_rule": {},
         "by_outcome": {},
         "misroute_candidates": 0,
     }
