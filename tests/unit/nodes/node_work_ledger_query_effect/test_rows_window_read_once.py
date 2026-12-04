@@ -131,7 +131,9 @@ def _node(
     now: datetime = NOW,
 ) -> HandlerWorkLedgerQuery:
     cache = RowsWindowCache(
-        ModelRowsWindowCacheSettings(ttl_seconds=60, max_windows=max_windows),
+        ModelRowsWindowCacheSettings(
+            ttl_seconds=60, max_windows=max_windows, max_read_windows=max_windows
+        ),
         clock=clock if clock is not None else FakeClock(),
     )
     return HandlerWorkLedgerQuery(

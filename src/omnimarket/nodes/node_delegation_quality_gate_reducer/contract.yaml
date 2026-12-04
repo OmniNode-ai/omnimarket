@@ -408,6 +408,74 @@ claim_grounding:
     on_ungrounded: fail
     on_source_unavailable: skip_and_record
     max_reported: 25
+# OMN-26777 -- CAUSE GROUNDING.
+#
+# WHY THIS EXISTS. On 2026-11-29 a delegated question, "why yellow answer text",
+# was answered with a guess: a theme setting or code highlighting. The input held
+# no cause, the answer cited no identifier, and the gate passed it, so it was
+# shown as fact. The real cause is that the hook returns a delegated answer as a
+# blocked-prompt warning. Identifier, number and claim grounding each anchor on a
+# token the answer repeats from the input; an invented cause is a sentence about
+# none, so none of them can see it (OMN-19199 covers a state about an identifier,
+# not a reason).
+#
+# WHAT THIS DECLARES. The patterns that capture a cause the answer states
+# ("because ...", "due to ...", "the cause is ...", "probably ..."), the
+# disclosure markers that say the cause is not known or not given, the words
+# that carry no content, and how much of a cause the input must hold. A cause is
+# taken from the input when at least `min_grounded_fraction` of its content
+# words occur in the source. A statement that discloses the cause is unknown, or
+# marks it (unverified), states no cause. An ungrounded cause fails the response.
+# A class is armed by listing `check_name` among its heuristic checks in
+# task_class_contracts.v1.yaml; it is armed on `research`, the class the hook
+# sends a question under.
+#
+# WHAT IT DOES NOT CLAIM. It reads words. A cause worded outside these patterns
+# passes, a cause that restates the question's own words is read as held, and a
+# statement that discloses the cause is unknown and then names a guess passes.
+# The overlap bar is generous on purpose: a false refusal pushes a correct local
+# answer up a quota-limited ladder (the cost cited under claim_grounding).
+cause_grounding:
+  policy_version: "cause-grounding.v1"
+  check_name: "causes_grounded"
+  # The check runs only when the input asks for a cause. A prompt that asks to
+  # explain or design something is answered with reasoning ("because ...") that
+  # the input cannot hold word for word, and the research class directs that
+  # reasoning (methodical_analysis); refusing it would refuse the class. An input
+  # that does not ask is recorded skipped, never passed.
+  applies_when_source_matches:
+    - '\bwhy\b'
+    - '\b(?:what|which)\s+(?:is\s+)?(?:the\s+)?(?:cause|reason)\b'
+    - '\bhow\s+come\b'
+  cause_patterns:
+    - '\b(?:because(?:\s+of)?|due\s+to|owing\s+to|caused\s+by|result(?:s|ed)?\s+from|stems?\s+from)\s+(?P<cause>[^,.;\n]+)'
+    - '\b(?:the\s+)?(?:cause|reason|culprit|explanation)\s+(?:is|was|may\s+be|might\s+be|could\s+be)\s+(?:that\s+)?(?P<cause>[^,.;\n]+)'
+    - '\b(?:probably|likely|possibly|perhaps|maybe|presumably|most\s+likely)\s+(?:due\s+to\s+|because\s+of\s+|a\s+result\s+of\s+)?(?P<cause>[^,.;\n]+)'
+    - '\b(?:might|may|could)\s+be\s+(?:due\s+to\s+|because\s+of\s+|caused\s+by\s+)?(?P<cause>[^,.;\n]+)'
+  statement_split: '(?<=[.!?])\s+|[;\n]'
+  excluded_answer_spans:
+    - '```.*?(?:```|\Z)'
+  disclosure_markers:
+    - '\bunknown\b'
+    - '\bunclear\b'
+    - '\bnot\s+(?:known|stated|given|specified|clear)\b'
+    - '\b(?:does|do|did)\s+not\s+(?:say|state|give|specify|hold|contain|mention|show|tell|identify)\b'
+    - "\\b(?:doesn't|don't|didn't)\\s+(?:say|state|give|specify|hold|contain|mention|show|tell|identify)\\b"
+    - '\b(?:cannot|can\s*not|can''t)\s+(?:tell|say|determine|know|establish)\b'
+    - '\bno\s+(?:way\s+to\s+tell|information|evidence|record)\b'
+    - '\(\s*unverified\s*\)'
+    - '\[\s*unverified\s*\]'
+    - '\(\s*not\s+verified\s*\)'
+    - '\(\s*unconfirmed\s*\)'
+  stop_words: [that, this, with, from, have, has, been, were, was, are, the, and, for, not, but, you, your, its, it, they, them, their, there, then, than, which, what, when, while, also, into, some, such, only, will, would, could, should, may, might, can, does, did, being, each, other, those, these, because, due, owing, caused, result, results, resulted, probably, likely, possibly, perhaps, maybe, presumably, most, cause, reason]
+  min_word_length: 4
+  stem_length: 5
+  min_grounded_fraction: 0.5
+  failure_policy:
+    band: heuristic
+    on_ungrounded: fail
+    on_source_unavailable: skip_and_record
+    max_reported: 25
 # OPERATOR VOICE.
 #
 # WHY THIS EXISTS. Two drafts of one reply wrote an approval in the voice of the

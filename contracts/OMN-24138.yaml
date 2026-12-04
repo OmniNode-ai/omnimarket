@@ -66,3 +66,12 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24138 --kind test -- env PYTHONDONTWRITEBYTECODE=1
       uv run --frozen pytest tests/nodes/node_ticket_closer_scheduled_effect -q --no-cov
+- id: dod-omn24138-ticket-read-failure-unread
+  description: 'AC2: a ticket read that fails records its cause; when all or over half of a run''s ticket reads fail the candidate source reads as unread with ticket_read:<cause> and counts ticket_read_failed, while one failing read of five still examines four (the control).'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_ticket_closer_scheduled_effect/test_contract_candidate_source.py tests/nodes/node_ticket_closer_scheduled_effect/test_ticket_reader.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .

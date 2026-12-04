@@ -67,6 +67,14 @@ metadata:
   description: Read declared merged-change runners after dev runtime readiness and supervise publication.
   author: OmniNode Team
   created: '2026-11-17'
+# OMN-26424: the Temporal address and namespace this node reads from the environment, each with its default.
+env_dependencies:
+  - name: ONEX_TEMPORAL_ADDRESS
+    default: "127.0.0.1:7233"
+    description: Temporal frontend the runner-read workflow connects to.
+  - name: ONEX_TEMPORAL_NAMESPACE
+    default: default
+    description: Temporal namespace the runner-read workflow runs in.
 runner_read:
   address: 127.0.0.1:7233
   namespace: default
