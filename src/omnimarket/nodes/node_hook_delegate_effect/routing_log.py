@@ -80,5 +80,6 @@ def routing_counts() -> RoutingCounts:
         "by_route": dict(by_route),
         "by_reason": dict(by_reason),
         "by_outcome": dict(by_outcome),
-        "misroute_candidates": by_outcome["returned_to_claude"],
+        "misroute_candidates": by_outcome["declined"]
+        + by_outcome["returned_to_claude"],
     }
