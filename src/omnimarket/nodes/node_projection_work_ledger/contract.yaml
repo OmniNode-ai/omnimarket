@@ -211,9 +211,13 @@ chain_scenarios:
     - case_name: golden_claim_event_is_folded_into_state
       kind: GOLDEN
       input:
-        topic: onex.evt.omnimarket.work-ledger-claim.v1
+        topic: onex.evt.omnimarket.work-ledger-row-accepted.v1
         payload:
-          _topic: onex.evt.omnimarket.work-ledger-claim.v1
+          _topic: onex.evt.omnimarket.work-ledger-row-accepted.v1
+          ledger_id: rolling-work-ledger
+          row_id: a34195223f57aaea9c7fb920fafa8b7adadcdda7a6265ad8555e87a044c528df
+          source: bootstrap
+          legacy_ordinal: 1
           raw_row: "2026-09-28T10:00:00Z | CLAIM | lane=alpha | ticket=OMN-1 | est ~1 lane-hours; displaces x; (OMN-1) | work"
       expected_events:
         - topic: onex.evt.omnimarket.projection-work-ledger-applied.v1
