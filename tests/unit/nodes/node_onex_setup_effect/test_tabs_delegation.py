@@ -62,9 +62,13 @@ async def test_the_toggle_shows_the_state(size: tuple[int, int]) -> None:
 @pytest.mark.parametrize("size", sup.SIZES)
 async def test_one_line_explanation(size: tuple[int, int]) -> None:
     """D2."""
-    text = await _text(size)
-    # Review T1: what stays in Claude Code, as picture 04.
-    assert "Planning and review stay in Claude Code." in text
+    # AC76 wraps the explanation at the compact width.
+    app = sup.app()
+    async with app.run_test(size=size) as pilot:
+        await sup.open_tab(pilot, app, "delegation")
+        text = sup.screen_text(app)
+        about = " ".join(str(app.screen.query_one("#hooks-title").render()).split())
+    assert "Planning and review stay in Claude." in about
     for old in ("Delegation runs through one hook", "Claude Code is the fallback"):
         assert old not in text, (old, text)
 
@@ -144,5 +148,7 @@ async def test_no_raw_error_on_screen_when_saving_fails(
         await pilot.press("space")  # switches at once (D6)
         await sup.settle(pilot, 25)
         text = sup.screen_text(app)
+        note = str(app.screen.query_one("#dnote").render())
     sup.assert_no_raw(text, tmp_path)
-    assert "Could not change delegation. Run /doctor." in text, text
+    # AC66 gives a plain next action in the warning.
+    assert "Could not change delegation. Try the switch again." in note, note

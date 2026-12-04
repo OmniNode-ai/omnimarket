@@ -125,7 +125,8 @@ async def test_no_line_is_drawn_between_recent_tasks(theme: str) -> None:
         ]
         assert not [r for r in rows if "─" in r or "━" in r], rows
         tasks = [i for i, r in enumerate(rows) if ":" in r]
-        assert tasks[1] - tasks[0] == 2, rows
+        # AC76 lists recent tasks on consecutive rows.
+        assert tasks[1] - tasks[0] == 1, rows
 
 
 @pytest.mark.parametrize("theme", THEMES)

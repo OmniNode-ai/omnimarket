@@ -129,5 +129,6 @@ async def test_an_installed_claude_code_lets_save_add_the_plugin() -> None:
 async def test_a_check_that_could_not_run_does_not_block_save() -> None:
     """C5."""
     line, _, runner = await _tab(None, save=True)
-    assert "could not check Claude Code" in line
+    # AC66 describes the failure and gives one action.
+    assert "Claude Code could not be reached. Open Claude Code and try again." in line
     assert any(call[:2] == _ENABLE for call in runner.calls)

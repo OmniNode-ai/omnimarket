@@ -115,7 +115,8 @@ async def test_delegation_is_boxed_with_one_footer_row(size: tuple[int, int]) ->
     # Review R8: the "Claude Code" panel holds the one switch; no count of one.
     assert _row_with(rows, "─ Claude Code") is not None
     assert _row_with(rows, words["order_title"]) is None  # no models table
-    row = _row_with(rows, "space turn", "? more")
+    # AC76 uses the shared final hint.
+    row = _row_with(rows, "space turn", "esc back · ? keys")
     assert row is not None, "\n".join(rows)
     assert row == last, (row, last)
 

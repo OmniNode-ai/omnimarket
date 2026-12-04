@@ -27,7 +27,8 @@ _FOOTER = {
     # Review 2: the picture's own words on Config.
     "config": "k change key · t check · x remove · ? more",
     "model": "enter use first · t test · k key · x remove · ? more",
-    "delegation": "space turn off · ↑↓ move · esc back · ? more",
+    # AC76 uses the shared ending and names the actions available.
+    "delegation": "space turn off · esc back · ? keys",
     "dashboard": "s start · esc back · ? more",
 }
 

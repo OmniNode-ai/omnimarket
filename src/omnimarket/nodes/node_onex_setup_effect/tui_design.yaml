@@ -349,7 +349,7 @@ delegation:
   switched_off: "Claude Code delegation is off."
   not_switched: "Claude Code delegation was not switched {state}: {reason}"
   nothing_ticked: "Tick at least one model first: click it, or press Space on it."
-  no_models: "Add a model in the Config tab first: delegation needs at least one."
+  no_models: "No model can run tasks yet. Add a provider on the Providers tab."
   # OMN-23413, operator 2026-11-14: the switch's state is written out, and the
   # hook it installs is shown with whether Claude Code has it (one hook, 2026-11-17).
   glyph_on: "●"
@@ -400,7 +400,7 @@ delegation:
   hook_paused: paused
   # Save sends nothing from a state that was not read (review 2026-11-15).
   save_reading: "Delegation's state is still being read, so nothing was switched; switch again once it shows."
-  save_unread: "Delegation's state could not be read, so nothing was switched. Switch it on here, or run /delegation off to switch it off."
+  save_unread: "Delegation's state could not be read. Reopen this tab to try again."
   save_just_read: "Delegation's state was just read and is shown above; nothing was switched."
   # OMN-23413, operator 2026-11-13: Claude Code is the user's own install; the
   # tab detects it with setup's read-only check and says so, and never installs it.
@@ -629,8 +629,8 @@ words:
   deleg_last_resort: "If no model can do it, Claude Code does the task itself."
   deleg_tasks_handled: "{count} tasks handled"
   deleg_tasks_handled_one: "{count} task handled"
-  hint_delegation_tasks_on: "space turn off · enter open task · ↑↓ move · ? more"
-  hint_delegation_tasks_off: "space turn on · enter open task · ↑↓ move · ? more"
+  hint_delegation_tasks_on: "space turn off · enter open task · esc back · ? keys"
+  hint_delegation_tasks_off: "space turn on · enter open task · esc back · ? keys"
   dash_local: "Local"
   dash_on_this: "on this computer"
   dash_cloud: "Cloud"
@@ -657,8 +657,8 @@ words:
   keys_foot: "Type a task and press enter, or / to run a command."
   hint_add_models: "space tick · ctrl+s save · esc back · ? more"
   hint_model: "enter use first · t test · k key · x remove · ? more"
-  hint_delegation_on: "space turn off · ↑↓ move · esc back · ? more"
-  hint_delegation_off: "space turn on · ↑↓ move · esc back · ? more"
+  hint_delegation_on: "space turn off · esc back · ? keys"
+  hint_delegation_off: "space turn on · esc back · ? keys"
   hint_dashboard_running: "enter open in browser · s stop · ? more"
   hint_dashboard_stopped: "s start · esc back · ? more"
   hint_docker_stopped: "s start · esc back · ? more"
@@ -733,7 +733,7 @@ words:
   raw_text_pattern: '\[Errno|Traceback|\w+(Error|Exception)\b|(?:^|[\s(\x27"])(?:/[\w.\-]+){2,}|~/[\w.\-]+|\b[A-Za-z]:\\|\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b'
   problem_config: "Could not add the models. Run /doctor."
   problem_model: "Could not change the model. Run /doctor."
-  problem_delegation: "Could not change delegation. Run /doctor."
+  problem_delegation: "Could not change delegation. Try the switch again."
   problem_dashboard: "Could not start the dashboard. Run /doctor."
   problem_metering: "Could not read your usage. Run /doctor."
   problem_themes: "Could not change the theme."
@@ -855,7 +855,20 @@ words:
   tried_first: "Tried first: {mark} {model}"
   tried_first_auto: "Tried first: {mark} Auto picks per task"
   # Delegation tab (mockup page 6).
-  delegation_about: "Planning and review stay in Claude Code."
+  # OMN-26620 AC76 — the Delegation tab.
+  delegation_about: "Planning and review stay in Claude."
+  delegation_off_tip: "Turn it on to save on small tasks."
+  delegation_first: "Tasks try {model} first."
+  delegation_order_unknown: "First model not available."
+  delegation_models_link: "Models ▸"
+  delegation_recent_tasks: "Recent tasks"
+  delegation_done: "Done"
+  delegation_failed_task: "Failed"
+  delegation_cost: "Cost"
+  delegation_by_models: "{count} by your models"
+  delegation_by_claude: "{count} by Claude"
+  delegation_spent: "{amount} spent"
+  delegation_spent_unknown: "Spent: Not measured"
   turn_on: "Turn on"
   turn_off: "Turn off"
   # OMN-26688: the Delegation tab's one toggle.
@@ -980,15 +993,15 @@ words:
   setup_busy: "another setup is still running (it may be installing Claude Code); wait for it to finish, then save again"
   claude_checking: "Claude Code: checking…"
   claude_ready: "Claude Code: ready"
-  claude_ready_off: "Ready to connect. Press space to turn it on."
+  claude_ready_off: "Claude Code does every task itself."
   claude_connected: "Small, clear tasks go to your models."
   claude_no_model: "Not ready. Add a model in the Config tab first."
   claude_no_plugin: "Not ready. The ONEX plugin is missing from Claude Code; turn this off and on again."
-  claude_state_unread: "Not ready. Delegation's state could not be read. Run /doctor."
+  claude_state_unread: "Not ready. Delegation's state could not be read. Reopen this tab to try again."
   claude_installed: "Ready to connect. Turning it on adds the ONEX plugin and its hook."
-  claude_signed_out: "Not ready. Claude Code is not signed in: run claude to sign in, then turn this on."
+  claude_signed_out: "Claude Code is not signed in. Open Claude Code and sign in, then turn this on."
   claude_missing: "Not ready. Claude Code is not installed. Install it yourself from claude.com/claude-code, then turn this on."
-  claude_unknown: "Not ready. onex could not check Claude Code; turning this on tries again and says what it finds."
+  claude_unknown: "Not ready. Claude Code could not be reached. Open Claude Code and try again."
   # The card under an answer (operator's design, 2026-12-01).
   code_colours_dark: "monokai"
   code_colours_light: "xcode"

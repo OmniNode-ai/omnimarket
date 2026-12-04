@@ -135,7 +135,8 @@ async def test_every_page_uses_the_whole_width(
     [
         ("config", "#providers-panel", "#details-panel"),
         ("model", "#models-panel", "#model-details"),
-        ("delegation", "#today-panel", "#where-panel"),
+        # AC76 pairs Claude Code and Today above a full-width history.
+        ("delegation", "#claude-panel", "#today-panel"),
     ],
 )
 async def test_both_columns_reach_the_same_line(
@@ -148,7 +149,12 @@ async def test_both_columns_reach_the_same_line(
         await command(pilot, page)
         a, b = one(the_app, left).region, one(the_app, right).region
         assert a.bottom == b.bottom, (a, b)
-        assert a.bottom >= 40 - 2, a
+        bottom = (
+            one(the_app, "#recent-panel").region.bottom
+            if page == "delegation"
+            else a.bottom
+        )
+        assert bottom >= 40 - 2, bottom
 
 
 def _one_untested() -> ModelTuiSelection:
