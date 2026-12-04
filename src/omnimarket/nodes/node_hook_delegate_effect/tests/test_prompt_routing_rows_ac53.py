@@ -370,3 +370,95 @@ def test_a_vetoed_delegation_keeps_its_model_and_run_id(
         "Qwen3.8-27B",
         "run-vetoed-7",
     )
+
+
+# R2-I2. `onex delegate --json` prints `receipt.model_dump_json()`, one line
+# (omnibase_infra cli/cli_delegate.py `_render_receipt_for_person`). The
+# delegation terminal is the result itself (result_model ModelDelegateSkill...),
+# or, on a runtime summary, result.terminal_payload, the payload of the
+# envelope there, or result.handler_result (cli/delegate_human_output.py
+# `_terminal_of`). Attempts name their model `model_id` only.
+_ATTEMPTS = [
+    {"model_id": "local-small", "status": "failed"},
+    {"model_id": "Qwen3.8-27B", "status": "vetoed"},
+    {"model_id": "", "status": "skipped"},
+]
+_TERMINAL = {
+    "status": "failed",
+    "model_name": "",
+    "response": "I cannot verify the URLs.",
+    "quality_gate_passed": False,
+    "attempts": _ATTEMPTS,
+}
+_SKILL = "ModelDelegateSkillResponse"
+_SUMMARY = "ModelReceiptRuntimeSummary"
+
+
+def _receipt(result_model: str, result: dict[str, object]) -> dict[str, object]:
+    return {
+        "run_id": "run-r2-i2",
+        "status": "failed",
+        "exit_code": 1,
+        "result_model": result_model,
+        "result": result,
+    }
+
+
+_RECEIPTS = {
+    "empty_model_name_last_attempt": json.dumps(_receipt(_SKILL, _TERMINAL)),
+    "runtime_terminal_payload": json.dumps(
+        _receipt(_SUMMARY, {"workflow": "delegate", "terminal_payload": _TERMINAL})
+    ),
+    "dispatched_envelope_payload": json.dumps(
+        _receipt(
+            _SUMMARY,
+            {
+                "workflow": "delegate",
+                "terminal_payload": {
+                    "envelope_id": "8f3000b4-8a48-4b4e-baa5-3050211095a7",
+                    "payload": _TERMINAL,
+                },
+            },
+        )
+    ),
+    "runtime_handler_result": json.dumps(
+        _receipt(_SUMMARY, {"workflow": "delegate", "handler_result": _TERMINAL})
+    ),
+    "a_later_json_line_is_not_the_receipt": json.dumps(_receipt(_SKILL, _TERMINAL))
+    + "\n"
+    + json.dumps({"event": "done"}),
+}
+
+
+@pytest.mark.parametrize("stdout", list(_RECEIPTS.values()), ids=list(_RECEIPTS))
+def test_a_returned_run_names_the_last_model_that_answered(
+    stdout: str, routing_store: Path
+) -> None:
+    """R2-I2: empty names are skipped, the last attempt decides, and the
+    terminal is found where the receipt writer puts it."""
+    cli = _Ran(
+        ModelDelegateCliRun(
+            state=EnumDelegateCliState.EXITED, exit_code=1, stdout=stdout
+        )
+    )
+    result = _result(cli, "Explain how a mutex differs from a semaphore")
+    assert result.outcome is EnumPromptDelegateOutcome.NOT_ANSWERED
+    (row,) = _rows(routing_store)
+    assert (row["outcome"], row["model"], row["run_id"]) == (
+        "returned_to_claude",
+        "Qwen3.8-27B",
+        "run-r2-i2",
+    )
+
+
+def test_a_run_id_that_is_not_a_string_is_not_recorded(routing_store: Path) -> None:
+    """R2-I2: a malformed run_id is dropped, never stringified."""
+    bad = {**_receipt(_SKILL, _TERMINAL), "run_id": {"nested": 1}}
+    cli = _Ran(
+        ModelDelegateCliRun(
+            state=EnumDelegateCliState.EXITED, exit_code=1, stdout=json.dumps(bad)
+        )
+    )
+    _result(cli, "Explain how a mutex differs from a semaphore")
+    (row,) = _rows(routing_store)
+    assert (row["model"], row["run_id"]) == ("Qwen3.8-27B", None)
