@@ -39,3 +39,29 @@ dod_evidence:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26853 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_silent_failure_alarm_effect/test_controller_merges_omn26853.py -q --no-cov -n 0
         cwd: .
+  - id: dod-omn26853-ac2-rebound
+    description: "AC2 as the ticket now words it, re-bound: the hosted-runnable workspace-roots test holds a known-bad run (no declaration, refused naming each root and where it looked) and known-good runs (a root from the environment is never replaced; a declared root resolves). It exercises the forwarder's roots, not bus_opener.workspace_root, which omnimarket#7312 changes and this change does not; the binding is a draft until a second lane accepts it."
+    source: manual
+    binds_ac:
+      - AC2
+    ac_bindings:
+      - label: AC2
+        criterion_hash: 54cdb1a5a6bbcffa3bb585c16c03e7463916f932db40d54fa7c842492e58f160
+        proposed_by: lane=q-rebind7365-2040c
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_runtime_bus_forward_effect/test_forward_workspace_roots.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn26853-ac3-rebound
+    description: "AC3 as the ticket now words it, re-bound: the one post-merge landing-tick read cannot run on a hosted runner, so the hosted check pins the controller-merges alarm over the controller's own decisions (zero controller merges with merges deferred alarms and names the newest deferral; a merge in the hour is quiet), the signal that a controller admitting nothing is raised; the binding is a draft until a second lane accepts it."
+    source: manual
+    binds_ac:
+      - AC3
+    ac_bindings:
+      - label: AC3
+        criterion_hash: 641d4c432ada8bdfedb27f45c63e345aef2bfde95d7c94937662a50064cc74c9
+        proposed_by: lane=q-rebind7365-2040c
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_silent_failure_alarm_effect/test_controller_merges_omn26853.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
