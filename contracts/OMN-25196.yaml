@@ -1,7 +1,7 @@
 schema_version: 1.0.0
 ticket_id: OMN-25196
 title: 'Review findings 1 to 3 on omnimarket PR 6297 at the second review of head f4ae1ba6c3c8 are fixed or argued: AC4 binds to a Lab comment that names the head, AC3 and AC4 readings are per sending host at the head, and a non-mapping contract block or an empty overlay id exits 3'
-summary: 'The delivery CLI of the dev signing key refuses with exit 3 and no traceback when the node contract''s generated_keys or env_file_deliveries block is a list or a string (the contract loader raises ValueError for a block that is not a mapping) and when --overlay-id is empty (tested with is not None, so an empty id never selects the host env file store). AC4 of the OMN-25181 contract is bound to a check that a comment starting Lab: head= names HEAD and states the merge order against overlays#571; AC3 and AC4 of the OMN-24611 contract require one key check reading per sending host, h051 and h201, at HEAD, and the AC4 reading at HEAD, with tests that run those checks against packets that must fail.'
+summary: 'The delivery CLI of the dev signing key refuses with exit 3 and no traceback when the node contract''s generated_keys or env_file_deliveries block is a list or a string (the contract loader raises ValueError for a block that is not a mapping) and when --overlay-id is empty (tested with is not None, so an empty id never selects the host env file store). AC4 of the OMN-25181 contract is bound to a check that a comment starting Lab: head= names HEAD and states the merge order against overlay#571; AC3 and AC4 of the OMN-24611 contract require one key check reading per sending host, h051 and h201, at HEAD, and the AC4 reading at HEAD, with tests that run those checks against packets that must fail.'
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -16,7 +16,7 @@ requirements:
   - id: AC3
     statement: 'AC3: AC4 of contracts/OMN-25181.yaml is bound to a check that a Lab: head= comment names HEAD, and AC3 and AC4 of contracts/OMN-24611.yaml require one reading per sending host at HEAD with a 16 hex character check value -- falsifier: the contract checks, run against a packet with no Lab comment, a reading from one host only, or a reading at head d037540c300c, fail'
   - id: AC4
-    statement: 'AC4: a PR comment starting `Lab: head=<full head sha>` names the new head after the required suites ran on the lab (a whole-suite timeout rerun in named parts), and the comment states the merge order against overlays PR 571 -- falsifier: `onex scm pr-view OmniNode-ai/omnimarket#6297` shows a head that differs from the head named in the Lab: comment, or no Lab: comment'
+    statement: 'AC4: a PR comment starting `Lab: head=<full head sha>` names the new head after the required suites ran on the lab (a whole-suite timeout rerun in named parts), and the comment states the merge order against overlay PR 571 -- falsifier: `onex scm pr-view OmniNode-ai/omnimarket#6297` shows a head that differs from the head named in the Lab: comment, or no Lab: comment'
 evidence_requirements:
 - kind: tests
   description: 'The secret store node tests and the sender node tests at the new head.'
@@ -63,7 +63,7 @@ dod_evidence:
     check_value: uv run pytest tests/unit/nodes/node_secret_store_effect/test_contract_reading_checks_omn25196.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: ${OMNI_HOME}/omnimarket
 - id: dod-omn25196-ac4-lab-comment
-  description: 'The comment of the Lab head is read from the pull request comments, not from a grep of a contract. The check passes only when a comment that starts Lab head= names HEAD of this checkout (or, on a hosted merge checkout, its second parent, the pull request head) and states the merge order against overlays#571. It fails on every head until that comment is posted.'
+  description: 'The comment of the Lab head is read from the pull request comments, not from a grep of a contract. The check passes only when a comment that starts Lab head= names HEAD of this checkout (or, on a hosted merge checkout, its second parent, the pull request head) and states the merge order against overlay#571. It fails on every head until that comment is posted.'
   source: manual
   execution_scope: local_done_gate
   checks:
@@ -79,8 +79,8 @@ dod_evidence:
       hosted_merge_ref = ref.startswith("refs/pull/") and ref.endswith("/merge")
       heads = {h for h in (rev("HEAD"), rev("HEAD^2") if hosted_merge_ref else "") if h}
       named = [(re.match(r"Lab: head=([0-9a-f]{40})", b), b) for b in bodies]
-      ok = [b for m, b in named if m and m.group(1) in heads and "overlays#571" in b and re.search(r"merge order", b, re.I)]
-      assert ok, "no comment that starts Lab: head= and names HEAD with the merge order against overlays#571"
+      ok = [b for m, b in named if m and m.group(1) in heads and "overlay#571" in b and re.search(r"merge order", b, re.I)]
+      assert ok, "no comment that starts Lab: head= and names HEAD with the merge order against overlay#571"
       print("AC4 Lab comment: PASS")
       '
     cwd: ${OMNI_HOME}/omnimarket

@@ -16,7 +16,7 @@ requirements:
   - id: AC3
     statement: 'AC3: the delivery CLI built without an injected handler refuses with the typed exit 3 when a named overlay id loads as None, and a bad name or a malformed contract gives exit 3, not a traceback -- falsifier: `uv run pytest tests/unit/nodes/node_secret_store_effect -q -k cli` runs the real construction and fails when the refusal is removed'
   - id: AC4
-    statement: 'AC4: contract AC4 of contracts/OMN-24611.yaml is bound to the h051 and h201 reading, the overlay block verify_env_key is shown at the head of overlays PR 571 with the merge order stated, and a PR comment starting `Lab: head=<full head sha>` names the new head after the required suites ran on the lab (a whole-suite timeout rerun in named parts) -- falsifier: `onex scm pr-view OmniNode-ai/omnimarket#6297` shows a head that differs from the head named in the Lab: comment, or no Lab: comment'
+    statement: 'AC4: contract AC4 of contracts/OMN-24611.yaml is bound to the h051 and h201 reading, the overlay block verify_env_key is shown at the head of overlay PR 571 with the merge order stated, and a PR comment starting `Lab: head=<full head sha>` names the new head after the required suites ran on the lab (a whole-suite timeout rerun in named parts) -- falsifier: `onex scm pr-view OmniNode-ai/omnimarket#6297` shows a head that differs from the head named in the Lab: comment, or no Lab: comment'
 evidence_requirements:
 - kind: tests
   description: The secret store node tests and the sender node tests at the new head.
@@ -63,7 +63,7 @@ dod_evidence:
     check_value: uv run pytest tests/unit/nodes/node_secret_store_effect/test_contract_reading_checks_omn25196.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: ${OMNI_HOME}/omnimarket
 - id: dod-omn25181-ac4-binding
-  description: 'AC4 is bound to the pull request comments, not to a grep of another contract. The check passes only when a comment that starts `Lab: head=<40 hex>` names HEAD of this checkout (or, on a hosted merge checkout, its second parent, the pull request head) and states the merge order against overlays#571; with no Lab comment, or a Lab comment at an older head, it fails. It fails on every head until the Lab comment of that head is posted. The binding of AC4 and AC3 of the OMN-24611 contract to the per host readings is checked by the own checks of that contract.'
+  description: 'AC4 is bound to the pull request comments, not to a grep of another contract. The check passes only when a comment that starts `Lab: head=<40 hex>` names HEAD of this checkout (or, on a hosted merge checkout, its second parent, the pull request head) and states the merge order against overlay#571; with no Lab comment, or a Lab comment at an older head, it fails. It fails on every head until the Lab comment of that head is posted. The binding of AC4 and AC3 of the OMN-24611 contract to the per host readings is checked by the own checks of that contract.'
   source: manual
   execution_scope: local_done_gate
   checks:
@@ -79,8 +79,8 @@ dod_evidence:
       hosted_merge_ref = ref.startswith("refs/pull/") and ref.endswith("/merge")
       heads = {h for h in (rev("HEAD"), rev("HEAD^2") if hosted_merge_ref else "") if h}
       named = [(re.match(r"Lab: head=([0-9a-f]{40})", b), b) for b in bodies]
-      ok = [b for m, b in named if m and m.group(1) in heads and "overlays#571" in b and re.search(r"merge order", b, re.I)]
-      assert ok, "no comment that starts Lab: head= and names HEAD with the merge order against overlays#571"
+      ok = [b for m, b in named if m and m.group(1) in heads and "overlay#571" in b and re.search(r"merge order", b, re.I)]
+      assert ok, "no comment that starts Lab: head= and names HEAD with the merge order against overlay#571"
       print("AC4 Lab comment: PASS")
       '
     cwd: ${OMNI_HOME}/omnimarket

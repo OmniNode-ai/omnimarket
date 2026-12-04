@@ -161,7 +161,7 @@ def _noop_reading(head: str, before: str = _DIGEST, after: str = _DIGEST) -> str
 
 
 def _lab(
-    head: str, tail: str = "Merge order: omnimarket 6297 first, then overlays#571."
+    head: str, tail: str = "Merge order: omnimarket 6297 first, then overlay#571."
 ) -> str:
     return f"Lab: head={head} host h053, 4 suites passed.\n{tail}"
 
@@ -335,7 +335,7 @@ def test_lab_check_u2028_inside_the_lab_comment_itself_still_matches(
     comments = [
         _lab(
             checkout["head"],
-            tail="Merge order:\u2028omnimarket 6297 first, then overlays#571.",
+            tail="Merge order:\u2028omnimarket 6297 first, then overlay#571.",
         )
     ]
     assert _run(checkout, command, comments) == 0
