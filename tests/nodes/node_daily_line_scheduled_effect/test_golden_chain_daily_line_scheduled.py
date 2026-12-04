@@ -270,9 +270,9 @@ else:
 
 def runtime_environ(tmp_path: Path, *, with_home: bool) -> tuple[dict[str, str], Path]:
     """The overlay roots plus the deployment variables the default builder reads, over a stand-in bus."""
-    overlays = tmp_path / "overlays"
-    overlays.mkdir()
-    env = environ(overlays)
+    overlay_root = tmp_path / "overlay_root"
+    overlay_root.mkdir()
+    env = environ(overlay_root)
     script = tmp_path / "fake_bus.py"
     script.write_text(FAKE_BUS, encoding="utf-8")
     sink = tmp_path / "appended.txt"
