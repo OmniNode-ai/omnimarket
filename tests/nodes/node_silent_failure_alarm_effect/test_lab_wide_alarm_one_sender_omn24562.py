@@ -46,7 +46,14 @@ def _host(
             "$CHANNEL", str(channel)
         )
     )
-    return options.model_copy(update={"alert_lib": lib, "host_id": name, **declared})
+    return options.model_copy(
+        update={
+            "alert_lib": lib,
+            "host_id": name,
+            "dispatch_command": ("true",),
+            **declared,
+        }
+    )
 
 
 def _fire(options: ModelSilentFailureAlarmOptions, at) -> tuple[str, ...]:
