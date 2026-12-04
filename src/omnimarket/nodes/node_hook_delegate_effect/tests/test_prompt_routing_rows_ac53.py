@@ -234,11 +234,13 @@ def test_any_error_from_the_routing_write_never_breaks_the_prompt(
 def test_a_lone_surrogate_in_the_prompt_never_breaks_it(
     routing_store: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """L5: JSON may carry a lone surrogate; it cannot be UTF-8 encoded."""
-    cli = _Cli("A mutex has an owner; a semaphore counts.")
-    answered = _result(cli, "Explain how a mutex differs from a semaphore \ud800")
-    assert answered.outcome is EnumPromptDelegateOutcome.ANSWERED
-    assert "A mutex has an owner; a semaphore counts." in _context(answered)
+    """L5: JSON may carry a lone surrogate; it cannot be UTF-8 encoded, so the
+    row is not written. The prompt stays with Claude (a character outside the
+    scripts the router reads), and nothing but the warning is printed."""
+    cli = _Cli()
+    result = _result(cli, "Explain how a mutex differs from a semaphore \ud800")
+    assert result.outcome is EnumPromptDelegateOutcome.NOT_SELF_CONTAINED
+    assert cli.calls == 0
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "onex: routing log not written:" in captured.err

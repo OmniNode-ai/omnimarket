@@ -208,7 +208,12 @@ class HandlerHookDelegate:
         if declined is not None:
             return declined
         if ran.exit_code != 0:
-            return ModelHookDelegateResult(outcome=EnumHookDelegateOutcome.FAILED)
+            # A quality gate's veto exits non-zero with its receipt on stdout;
+            # keep who ran it, so the routing row can trace it (OMN-23413 B4).
+            model, run_id = read_run(ran.stdout)
+            return ModelHookDelegateResult(
+                outcome=EnumHookDelegateOutcome.FAILED, model=model, run_id=run_id
+            )
         return read_answer(ran.stdout)
 
 
@@ -295,6 +300,23 @@ def _model_of(doc: dict[str, Any]) -> str:
     return ""
 
 
+def read_run(stdout: str) -> tuple[str, str]:
+    """The model and run id of the last JSON receipt line, or empty strings."""
+    for line in reversed(stdout.splitlines()):
+        try:
+            doc = json.loads(line.strip())
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(doc, dict):
+            continue
+        receipt = doc.get("receipt")
+        run_id = doc.get("run_id") or (
+            receipt.get("run_id") if isinstance(receipt, dict) else ""
+        )
+        return _model_of(doc), str(run_id or "")
+    return "", ""
+
+
 def read_decline(stdout: str, token: str) -> ModelHookDelegateResult | None:
     """DECLINED when the model's reply declares ``token`` (OMN-23413 AC33).
 
@@ -379,4 +401,7 @@ def read_answer(stdout: str) -> ModelHookDelegateResult:
             run_id=run_id,
             correlation_id=correlation_id,
         )
-    return ModelHookDelegateResult(outcome=EnumHookDelegateOutcome.NO_ANSWER)
+    model, run_id = read_run(stdout)
+    return ModelHookDelegateResult(
+        outcome=EnumHookDelegateOutcome.NO_ANSWER, model=model, run_id=run_id
+    )

@@ -299,7 +299,7 @@ _PERSON_DID = re.compile(
     r"(?<!^)(?<![.!?]\s)\b[A-Z][a-z]+\s+(?:said|approved|asked|wants|wanted|wrote"
     r"|mentioned|thinks|replied|posted|sent|decided|needs|suggested|reviewed|merged"
     r"|pushed|assigned|requested|rejected|flagged|shared|meant)\b"
-    # "Jonah's quality note"; "Moore's law" and "Dijkstra's algorithm" are ideas
+    # "<Name>'s quality note"; "Moore's law" and "Dijkstra's algorithm" are ideas
     r"|(?<!^)\b[A-Z][a-z]+(?:'|\u2019)s\s+(?!(?:[\w-]+\s+)?(?:law|laws|algorithm"
     r"|theorem|principle|rule|razor|paradox|constant|equation|formula|method|number"
     r"|conjecture|lemma|identity|test|problem|dilemma|hierarchy|model|theory)\b)\w+"

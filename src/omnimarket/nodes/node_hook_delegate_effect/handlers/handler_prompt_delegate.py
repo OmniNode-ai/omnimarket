@@ -28,7 +28,6 @@ import hashlib
 import json
 import os
 import re
-import sqlite3
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -204,23 +203,30 @@ class HandlerPromptDelegate:
                     run_id=result.run_id or None,
                     outcome=outcome,
                 )
-        except (OSError, sqlite3.Error) as exc:
+        except Exception as exc:  # the log never breaks a prompt (I3)
             # stdout is the hook's answer to Claude Code; stderr is only logged.
-            sys.stderr.write(f"onex: routing log not written: {exc}\n")
+            # A lone surrogate, a damaged pricing manifest or a full disk alike
+            # are reported and the prompt goes on.
+            message = f"onex: routing log not written: {exc}\n"
+            sys.stderr.write(message.encode("utf-8", "backslashreplace").decode())
 
     def _decide(self, request: ModelPromptDelegateRequest) -> ModelPromptDelegateResult:
+        # The switch and the flag come first, so a paused or sensitive prompt is
+        # never classified and its row names why it stayed (OMN-23413 I4).
+        if not read_switches().prompts:
+            return self._pass(
+                request.session_id, EnumPromptDelegateOutcome.PAUSED, rule="paused"
+            )
+        if request.sensitive:
+            return self._pass(
+                request.session_id,
+                EnumPromptDelegateOutcome.SENSITIVE,
+                rule="sensitive",
+            )
         decided = route(request.prompt)
         if decided.outcome is not None:
             return self._pass(request.session_id, decided.outcome, rule=decided.rule)
         rule = decided.rule
-        if not read_switches().prompts:
-            return self._pass(
-                request.session_id, EnumPromptDelegateOutcome.PAUSED, rule=rule
-            )
-        if request.sensitive:
-            return self._pass(
-                request.session_id, EnumPromptDelegateOutcome.SENSITIVE, rule=rule
-            )
         result = self._delegate.delegate(self._hook_request(request))
         if result.outcome is EnumHookDelegateOutcome.DECLINED or (
             result.answered and _CANNOT.match(result.answer)
@@ -238,6 +244,8 @@ class HandlerPromptDelegate:
                 EnumPromptDelegateOutcome.NOT_ANSWERED,
                 rule=rule,
                 detail=str(result.outcome),
+                model=result.model,
+                run_id=result.run_id,
             )
         self._record(
             request.session_id,
