@@ -144,8 +144,9 @@ dod_evidence:
           probe_dir=$(mktemp -d);
           trap 'rm -rf -- "$probe_dir"' EXIT;
           printf '%s\n' '{"worktree":".","hook_plan":{"hooks":["lint"],"files":["src/check.py","tests/test check.py"]}}' > "$probe_dir/input.json";
-          uv sync --frozen;
-          .venv/bin/onex node node_codex_landing_compute --input "$probe_dir/input.json" --state-root "$probe_dir/state" --output receipt --timeout 30 > "$probe_dir/receipt.json";
+          uv run --frozen env -u OMNIBASE_PATH onex node node_codex_landing_compute \
+            --input "$probe_dir/input.json" --state-root "$probe_dir/state" \
+            --output receipt --timeout 30 > "$probe_dir/receipt.json";
           python3 - "$probe_dir/receipt.json" <<'PY'
           import json
           import sys
