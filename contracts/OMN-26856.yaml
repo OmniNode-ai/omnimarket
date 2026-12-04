@@ -53,9 +53,9 @@ dod_evidence:
     ac_bindings:
       - label: AC1
         criterion_hash: 96ee58c348775e85d73b6f9725bcdaa4375c42a2d9f1500adafdd2840ebd3e0d
-        proposed_by: lane=q-p0c13c14drift-2235c
-        accepted_by: lane=q-p0c13c14drift-2235c
-        accepted_at: "2026-12-03T22:45:00Z"
+        proposed_by: lane=q-gp26856-0700csnn
+        accepted_by: lane=q-gp26856-0700csnn
+        accepted_at: "2026-12-04T07:35:00Z"
     checks:
       - check_type: command
         check_value: ssh omni-201 'cat "$HOME/.local/state/omni/delegation-check-probe/last-run.json"'
@@ -68,9 +68,9 @@ dod_evidence:
     ac_bindings:
       - label: AC2
         criterion_hash: fae186e0929e4e9fb86a2c9c1e2c5f5aeea555113cb264f643714c693a6cfdf1
-        proposed_by: lane=q-p0c13c14drift-2235c
-        accepted_by: lane=q-p0c13c14drift-2235c
-        accepted_at: "2026-12-03T22:45:00Z"
+        proposed_by: lane=q-gp26856-0700csnn
+        accepted_by: lane=q-gp26856-0700csnn
+        accepted_at: "2026-12-04T07:35:00Z"
     checks:
       - check_type: command
         check_value: ssh omni-201 'journalctl -u onex-delegation-check-probe -n 200 --no-pager'
@@ -88,5 +88,5 @@ dod_evidence:
         label: "AC3"
         reason_kind: no_longer_applicable
         reason: "The live ticket OMN-26856 carries AC1 and AC2 only, so AC3 is no longer on it; omnimarket:dod-omn26856-c30-cause still runs its own checks."
-        retired_by: "q-p0c13c14drift-2235c"
-        retired_at: "2026-12-03T22:45:00Z"
+        retired_by: "q-gp26856-0700csnn"
+        retired_at: "2026-12-04T07:35:00Z"
