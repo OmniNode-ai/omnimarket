@@ -14,11 +14,11 @@ signing_key:
   secret_key: DEV_LAB_TEST_SIGNING_KEY
   algorithm: RS256
 token_folder: /shared/env
+# The origin of the gateway that minted the proof tenants' keys. A key is valid only there:
+# the hosted dev gateway has no row for it and answers 401. The real value is set in the private overlay.
+gateway_origin: https://gateway.example.invalid
 issuer: null
 tenants:
 - tenant_slug: cli-run-a
   tenant_id: 00000000-0000-0000-0000-000000000051
   secret_name: DEV_PROOF_TENANT_TOKEN_CLI_RUN_A
-- tenant_slug: cli-run-b
-  tenant_id: 00000000-0000-0000-0000-000000000201
-  secret_name: DEV_PROOF_TENANT_TOKEN_CLI_RUN_B
