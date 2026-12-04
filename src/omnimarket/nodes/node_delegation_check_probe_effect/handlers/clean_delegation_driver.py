@@ -199,8 +199,9 @@ def read_run(
     hops = [
         {
             "tier": _rung(a),
-            "backend": a.get("backend_ref") or a.get("backend"),
-            "model": a.get("model_used") or a.get("model"),
+            # The attempt record names its fields backend_id and model_id (read from a dev receipt, 2026-12-04).
+            "backend": a.get("backend_id") or a.get("backend_ref") or a.get("backend"),
+            "model": a.get("model_id") or a.get("model_used") or a.get("model"),
             "outcome": a.get("acceptance_decision"),
         }
         for a in attempts
