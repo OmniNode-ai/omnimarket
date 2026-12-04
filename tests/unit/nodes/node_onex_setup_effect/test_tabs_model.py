@@ -12,6 +12,8 @@ Failure modes this suite is written against (enumerated before the code):
   C4  a model that needs a key reads as READY or UNAVAILABLE in capitals.
   C5  d does not open the details of the row under the cursor.
   C6  a refused change shows the raw cause (errno, path, exception, env name).
+  C7  a paint that lands while the rows are drawn again leaves every column cut
+      to the width of its title until the next change.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from pathlib import Path
 
 import pytest
 
+from omnimarket.nodes.node_onex_setup_effect.cli_model_table import ModelTable
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import ModelTuiSelection
 from tests.unit.nodes.node_onex_setup_effect import tabs_redesign_support as sup
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import _Runner
@@ -98,6 +101,24 @@ async def test_rows_follow_the_delegation_order_with_the_first_marked(
         assert price in row, row
     for old in ("READY", "UNAVAILABLE", "▍"):
         assert old not in text, (old, text)
+
+
+@pytest.mark.parametrize("size", sup.SIZES)
+async def test_a_paint_during_a_redraw_leaves_no_column_cut(
+    size: tuple[int, int],
+) -> None:
+    """C7: the rows are drawn again, as on a resize, and the screen is painted
+    before the table has measured them."""
+    app = sup.app()
+    async with app.run_test(size=size) as pilot:
+        await sup.open_tab(pilot, app, "model")
+        app.screen.query_one(ModelTable)._redraw()
+        sup.screen_text(app)  # the paint, with nothing awaited since the redraw
+        await sup.settle(pilot)
+        text = sup.screen_text(app)
+    row = _line(text, "qwen3-27b")
+    for part in ("OpenRouter", "$0.10 / $0.30"):
+        assert part in row, (part, row)
 
 
 async def test_details_say_a_model_needs_a_key_in_words() -> None:

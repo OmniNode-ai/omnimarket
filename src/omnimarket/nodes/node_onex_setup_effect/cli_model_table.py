@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 import textwrap
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from decimal import Decimal
 from typing import cast
 from urllib.parse import urlparse
@@ -29,6 +29,7 @@ from textual.screen import ModalScreen
 from textual.strip import Strip
 from textual.widget import Widget
 from textual.widgets import DataTable, Input, Label, Select, Static
+from textual.widgets.data_table import RowKey
 
 from omnimarket.models.model_catalog_entry import ModelCatalogEntry
 from omnimarket.nodes.node_onex_setup_effect.cli_config_page import (
@@ -330,6 +331,14 @@ class _Rows(SelectTable):
                 )
                 return strip.adjust_cell_length(self.size.width, self.rich_style)
         return super().render_line(y)
+
+    def _update_dimensions(self, new_rows: Iterable[RowKey]) -> None:
+        """Draw again once the columns are measured. Textual 8 keys its drawn
+        cells without the column width, so a paint that landed before this
+        step would leave them cut to the old width (OMN-26620)."""
+        super()._update_dimensions(new_rows)
+        self._clear_caches()
+        self.refresh()
 
     def watch_cursor_coordinate(
         self, old_coordinate: Coordinate, new_coordinate: Coordinate
