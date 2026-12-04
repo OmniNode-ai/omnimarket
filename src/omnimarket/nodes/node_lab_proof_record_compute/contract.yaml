@@ -5,7 +5,8 @@
 name: node_lab_proof_record_compute
 contract_version: {major: 1, minor: 0, patch: 0}
 node_type: compute
-runtime_profiles: [main]
+lifecycle: experimental
+runtime_profiles: []
 node_version: {major: 1, minor: 0, patch: 0}
 description: >-
   Write and read the Lab proof record of a pull request. The record is omnibase_core's ModelDodReceipt (ticket_id, runner, commit_sha, probe_command, probe_stdout, run_timestamp, plus host, known_good and known_bad), dumped by the model itself as YAML in a fenced lab-proof block under a Lab: head= line. The write operation refuses a record with a missing or invalid field; the check operation loads the block back with the same model and answers whether a record names the head. Run on a host with python -m omnimarket.nodes.node_lab_proof_record_compute (write, post or check).
@@ -28,6 +29,11 @@ handler_routing:
         module: omnimarket.nodes.node_lab_proof_record_compute.handlers.handler_lab_proof_record
       input_model: omnimarket.nodes.node_lab_proof_record_compute.models.model_lab_proof_request.ModelLabProofRequest
       output_model: omnimarket.nodes.node_lab_proof_record_compute.models.model_lab_proof_request.ModelLabProofResult
+runtime_dispatch:
+  external_trigger: a lane or the landing controller runs the node module on a host to write, post or check a Lab proof record
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_lab_proof_record_compute write|post|check, run by a lane before it hands a pull request off and by the landing controller when it reads the Lab proof
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: compute
   purity: pure
