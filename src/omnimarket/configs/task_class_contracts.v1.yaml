@@ -2183,6 +2183,10 @@ task_classes:
       deterministic:
         - response_non_empty
       heuristic:
+        # OMN-23413 AC46 (review round 1, I5): reject-only refusal pre-filter. Like
+        # review before it, this prose class declared none, so a refusal ("I cannot
+        # verify the URLs", run 9687abf1) scored 1.0 here.
+        - no_refusal
         - structured_output
         - covers_dependencies
         # OMN-14220: local acceptance authority. structured_output/covers_dependencies
