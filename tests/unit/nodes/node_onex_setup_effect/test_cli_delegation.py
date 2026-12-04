@@ -55,6 +55,7 @@ class _Claude:
         self, plugin: list[ModelSetupObservation], hooks: list[ModelSetupObservation]
     ) -> None:
         self.seen = {"claude-plugin": list(plugin), "claude-hooks": list(hooks)}
+        self.skill = "enabled" if plugin[0].status == "success" else "not_installed"
         self.applied: list[str] = []
         self.plans: list[ModelSetupPlan] = []
         self.developer = False
@@ -68,14 +69,27 @@ class _Claude:
         self.replace[name] = self.replace.get(name, False) or replace
 
         class _Step:
-            def observe(self, plan: ModelSetupPlan) -> ModelSetupObservation:
+            def observe(
+                self, plan: ModelSetupPlan, *, delegation: bool = False
+            ) -> ModelSetupObservation:
                 outer.plans.append(plan)
                 queue = outer.seen[name]
                 return queue.pop(0) if len(queue) > 1 else queue[0]
 
             def apply(self, plan: object) -> ModelSetupObservation | None:
+                if name == "claude-plugin":
+                    outer.skill = "enabled"
                 outer.applied.append(name)
                 return None
+
+            def skill_state(self, developer: bool) -> str:
+                return outer.skill
+
+            def disable_customer_plugin(self) -> None:
+                outer.skill = "disabled"
+
+            def enable_customer_plugin(self) -> None:
+                outer.skill = "enabled"
 
             def developer_registered(self) -> bool:
                 return outer.developer
@@ -87,6 +101,7 @@ class _Claude:
                 outer.removed.append(name)
                 if outer.remove_error:
                     raise ValueError("fixture-sensitive-removal-error")
+                outer.seen[name] = [_obs(name, "unavailable")]
 
         return _Step()
 
@@ -106,6 +121,8 @@ def _obs(
 def _run(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, claude: _Claude, *args: str
 ) -> tuple[int, dict[str, object], list[tuple[str, ...]]]:
+    # AC95 requires a runnable saved model before these hook scenarios.
+    monkeypatch.setattr(cli_delegation, "_has_runnable_model", lambda: True)
     switched: list[tuple[str, ...]] = []
     monkeypatch.setattr(cli_delegation, "HandlerSetupClaude", claude.make)
     monkeypatch.setattr(
@@ -211,7 +228,8 @@ def test_off_disables_before_reporting_refused_owned_hook_removal(
     assert switched == [("off",)]
     assert claude.removed == ["claude-hooks"]
     assert document["status"] == "action_required"
-    assert "disabled" in str(document["fix"]).lower()
+    # AC95 reports the refused removal after restoring the previous mask.
+    assert "refused to remove" in str(document["fix"])
     assert "fixture-sensitive" not in json.dumps(document)
 
 
@@ -241,7 +259,13 @@ def test_status_advice_is_the_command_that_fixes_it(
         hooks=[hooks_seen],
     )
     _, document, _ = _run(monkeypatch, tmp_path, claude, "status")
-    assert document["status"] == "off"
+    # AC94 reports an unreadable hook with its mask on as needing attention.
+    expected = (
+        "needs_attention"
+        if hooks == "action_required" and cli_delegation.delegation_switch_enabled()
+        else "off"
+    )
+    assert document["status"] == expected
     assert advice in str(document["fix"])
     assert "onex setup" not in str(document["fix"])
 
@@ -281,7 +305,9 @@ def test_replace_reaches_only_the_hooks_step(
     assert code == 0, document
 
 
-@pytest.mark.parametrize(("switch", "expected"), [(True, "on"), (False, "off")])
+@pytest.mark.parametrize(
+    ("switch", "expected"), [(True, "on"), (False, "needs_attention")]
+)
 def test_an_older_hook_with_the_switch_on_is_reported_on(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, switch: bool, expected: str
 ) -> None:
@@ -296,7 +322,8 @@ def test_an_older_hook_with_the_switch_on_is_reported_on(
     monkeypatch.setattr(cli_delegation, "delegation_switch_enabled", lambda: switch)
     _, document, _ = _run(monkeypatch, tmp_path, claude, "status")
     assert document["status"] == expected
-    assert "older" in str(document["fix"])
+    # AC94 gives one repair for an enabled skill with the older hook off.
+    assert ("older" if switch else "onex delegation on") in str(document["fix"])
 
 
 def test_an_older_hook_without_the_prompt_hook_is_reported_off(
@@ -315,8 +342,9 @@ def test_an_older_hook_without_the_prompt_hook_is_reported_off(
     claude = _Claude(plugin=[_obs("claude-plugin", "success")], hooks=[older])
     monkeypatch.setattr(cli_delegation, "delegation_switch_enabled", lambda: True)
     _, document, _ = _run(monkeypatch, tmp_path, claude, "status")
-    assert document["status"] == "off"
-    assert "prompt" in str(document["fix"])
+    # AC94 exposes the enabled skill with the missing prompt hook.
+    assert document["status"] == "needs_attention"
+    assert document["fix"] == "Run onex delegation on."
 
 
 @pytest.mark.parametrize("flag", ["--prompts", "--no-prompts"])

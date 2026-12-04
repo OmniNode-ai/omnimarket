@@ -343,16 +343,17 @@ def test_a_failing_switch_is_reported_not_raised(tmp_path, monkeypatch, command)
     from click.testing import CliRunner
 
     monkeypatch.setattr(cli_delegation, "HandlerSetupClaude", claude.make)
+    # AC95 checks saved models before changing the hook.
+    monkeypatch.setattr(cli_delegation, "_has_runnable_model", lambda: True)
     monkeypatch.setattr(cli_delegation, "_switch", failing_switch)
     monkeypatch.setenv("HOME", str(tmp_path))
     result = CliRunner().invoke(cli_delegation.delegation_group, [command, "--json"])
     assert result.exception is None or isinstance(result.exception, SystemExit)
     assert result.exit_code == 1
     doc = json.loads(result.output.strip().splitlines()[-1])
-    verb = "enable" if command == "on" else "disable"
+    # AC95 gives a plain fix for either direction.
     assert doc["fix"] == (
-        f"onex hooks {verb} POST_SKILL_DELEGATION_ENFORCER failed; run it yourself "
-        f"to see why, then run onex delegation {command} again."
+        f"The automatic hook could not be turned {command}. Check the Claude Code hook settings and try again."
     )
 
 
@@ -365,5 +366,6 @@ def test_a_refused_off_leads_with_the_removals_fix(tmp_path, monkeypatch):
     claude.remove_error = True
     code, doc, switched = _run(monkeypatch, tmp_path, claude, "off")
     assert code == 1
-    assert switched == [("off",)]
-    assert "hook removal was refused" in str(doc["fix"])
+    # AC95 catches a signed-out account before any mutation.
+    assert switched == []
+    assert "Open Claude Code and sign in" in str(doc["fix"])

@@ -33,6 +33,9 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_setup_observation impo
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_plan import (
     ModelSetupPlan,
 )
+from omnimarket.nodes.node_onex_setup_effect.protocols.protocol_setup_step import (
+    SetupStepRefusedError,
+)
 from omnimarket.nodes.node_onex_setup_effect.setup_file_read import (
     _read,  # not handler_setup_environment: it imports the inference stack
 )
@@ -84,6 +87,13 @@ def _not_in_this_version(step: str) -> ModelSetupObservation:
     return ModelSetupObservation(
         step=step, status="action_required", fix=DELEGATION_NOT_IN_THIS_VERSION
     )
+
+
+# Installer diagnostics may include settings, paths or credentials. Only these
+# complete, static sentences are suitable for display to the operator.
+_INSTALLER_REFUSALS = (
+    "Delegation belongs to another Claude profile; uninstall that profile before changing it.",
+)
 
 
 class HandlerSetupClaude:
@@ -195,6 +205,7 @@ class HandlerSetupClaude:
         )
 
     def _run(self, argv: tuple[str, ...], *, network: bool = False) -> str:
+        installer = self.name == "claude-hooks" and argv[0] == "/bin/bash"
         result = None
         for attempt in range(3 if network else 1):
             result = self._commands.handle(
@@ -202,11 +213,16 @@ class HandlerSetupClaude:
                     argv=argv,
                     cwd=Path.home(),
                     environment=self._environment,
-                    timeout_seconds=180 if network else 10,
+                    timeout_seconds=180 if network or installer else 10,
                 )
             )
             if result.returncode == 0:
                 return result.stdout
+            if installer:
+                lines = result.stderr.splitlines() + result.stdout.splitlines()
+                for refusal in _INSTALLER_REFUSALS:
+                    if refusal in lines:
+                        raise SetupStepRefusedError(refusal)
             if network and attempt < 2:
                 time.sleep(5)
         raise RuntimeError(
@@ -245,6 +261,59 @@ class HandlerSetupClaude:
         """
         return bool(self._registrations().get("onex@omninode-tools-dev"))
 
+    def skill_state(self, developer: bool) -> str:
+        """Read the effective user plugin from Claude Code, including manual edits."""
+        wanted = "onex@omninode-tools-dev" if developer else "onex@omninode-tools"
+        rows = json.loads(self._run((str(self._binary), "plugin", "list", "--json")))
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise ValueError("Unreadable Claude Code plugin list")
+        flags = [
+            row.get("enabled")
+            for row in rows
+            if row.get("id") == wanted and row.get("scope") == "user"
+        ]
+        if not flags:
+            return "not_installed"
+        if len(flags) != 1 or not isinstance(flags[0], bool):
+            raise ValueError("Unreadable user plugin state")
+        return "enabled" if flags[0] else "disabled"
+
+    def enable_customer_plugin(self) -> None:
+        self._change_customer_plugin(True)
+
+    def disable_customer_plugin(self) -> None:
+        self._change_customer_plugin(False)
+
+    def _change_customer_plugin(self, enabled: bool) -> None:
+        if self.developer_registered():
+            raise ValueError("The developer plugin is managed separately")
+        verb = "enable" if enabled else "disable"
+        result = json.loads(
+            self._run(
+                (
+                    str(self._binary),
+                    "plugin",
+                    verb,
+                    "onex@omninode-tools",
+                    "--scope",
+                    "user",
+                    "--json",
+                )
+            )
+        )
+        expected = {
+            "command": verb,
+            "outcome": "ok",
+            "pluginId": "onex@omninode-tools",
+            "scope": "user",
+        }
+        if not isinstance(result, dict) or any(
+            result.get(key) != value for key, value in expected.items()
+        ):
+            raise ValueError("Claude Code refused the plugin change")
+        if self.skill_state(False) != ("enabled" if enabled else "disabled"):
+            raise ValueError("Claude Code did not apply the plugin change")
+
     def set_enabled(self, enabled: bool) -> None:
         """Toggle the single registered ONEX user profile through Claude's owner."""
         installed = self._registrations()
@@ -270,7 +339,9 @@ class HandlerSetupClaude:
             )
         )
 
-    def observe(self, plan: ModelSetupPlan) -> ModelSetupObservation:
+    def observe(
+        self, plan: ModelSetupPlan, *, delegation: bool = False
+    ) -> ModelSetupObservation:
         try:
             if self.name == "claude-hooks":
                 try:
@@ -344,7 +415,7 @@ class HandlerSetupClaude:
                 installed.get("onex@omninode-tools", []),
                 installed.get("onex@omninode-tools-dev", []),
             )
-            if customer and developer:
+            if customer and developer and not (delegation and plan.developer):
                 return ModelSetupObservation(
                     step=self.name,
                     status="action_required",

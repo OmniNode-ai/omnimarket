@@ -1022,6 +1022,21 @@ words:
   # Delegation tab (mockup page 6).
   # OMN-26620 AC76 — the Delegation tab.
   delegation_about: "Planning and review stay in Claude."
+  # AC91–AC96: customer delegate skill and automatic hook.
+  delegation_components: "onex plugin       {plugin}\nAutomatic hook    {hook}"
+  delegation_plugin_on: "on · /onex:delegate ready"
+  delegation_plugin_off: "off · /onex:delegate not available"
+  delegation_plugin_developer: "developer plugin, always on"
+  delegation_plugin_unknown: "unknown"
+  delegation_toast_customer_on: "Delegation is on: the onex plugin is enabled in Claude Code."
+  delegation_toast_customer_off: "Delegation is off: the onex plugin is disabled in Claude Code."
+  delegation_toast_developer_on: "Delegation is on: the automatic hook is on. The developer plugin stays on."
+  delegation_toast_developer_off: "Delegation is off: the automatic hook is off. The developer plugin stays on."
+  delegation_mixed: "Mixed"
+  delegation_attention: "Needs attention"
+  delegation_repair: "Turn delegation on to repair it."
+  delegation_repair_off: "Turn delegation off to repair it."
+  delegation_restart: "Restart Claude Code, or run /reload-plugins, to apply this."
   delegation_off_tip: "Turn it on to save on small tasks."
   delegation_first: "Tasks try {model} first."
   delegation_order_unknown: "First model not available."
