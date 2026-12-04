@@ -187,7 +187,6 @@ SCHEDULABLE_VERBS = (
     "container-restarts",
     "lab-pass-receipt",
     "stale-indeterminate",
-    "container-restarts",
     "alarm-digest",
 )
 
