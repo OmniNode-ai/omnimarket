@@ -18,9 +18,14 @@ class ModelTuiModelUse(BaseModel):
 
     model: str
     tasks: int
+    measured_tasks: int | None = None
     tokens: int | None = None
     spent_usd: Decimal | None = None
     saved_usd: Decimal | None = None
+
+    @property
+    def partially_measured(self) -> bool:
+        return self.measured_tasks is not None and self.measured_tasks < self.tasks
 
 
 class ModelTuiDay(BaseModel):

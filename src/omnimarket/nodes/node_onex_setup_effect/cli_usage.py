@@ -72,6 +72,7 @@ def _model_use(row: dict[str, Any]) -> ModelTuiModelUse:
     return ModelTuiModelUse(
         model=str(row.get("model") or ""),
         tasks=int(row.get("runs") or 0),
+        measured_tasks=row.get("runs_measured"),
         tokens=_count(row.get("tokens_in"), row.get("tokens_out")),
         spent_usd=_money(row.get("spend_usd")),
         saved_usd=_money(row.get("savings_usd")),
@@ -112,11 +113,10 @@ def _day(db: Path, tenant: str, day: date) -> ModelTuiDay:
 
 def _days(db: Path, today: date) -> tuple[ModelTuiDay, ...]:
     tenant = str(require_local_tenant_identity(db_path=db))
-    days = tuple(
+    return tuple(
         _day(db, tenant, today - timedelta(days=back))
         for back in range(DAYS - 1, -1, -1)
     )
-    return days if any(d.tasks for d in days) else ()
 
 
 def _today(db: Path, today: date) -> tuple[int, int]:
