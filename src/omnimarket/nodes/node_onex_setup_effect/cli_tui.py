@@ -9021,7 +9021,9 @@ class OnexTui(App[int]):
             return opening
         screen = self._build_tab(name, cached)
         fresh = time.monotonic() - self._read_at < tui_design().fresh_seconds
-        if cached is not None and (self._shown or not fresh):
+        # Models always reads again: a test can have failed since the setup was
+        # last read, and a failed model is never numbered (AC73, AC97).
+        if self._shown or not fresh or name == "model":
             self.call_after_refresh(self._refresh_tab, screen)
         self._shown = True
         return screen

@@ -17,6 +17,7 @@ from typing import cast
 from urllib.parse import urlparse
 
 from rich.cells import cell_len
+from rich.padding import Padding
 from rich.segment import Segment
 from rich.text import Text
 from textual import events, on
@@ -851,8 +852,8 @@ class ModelTable(Widget):
             words("_gap_line", "", "muted")
             words("_line", self._line, "muted")
         if self._skipped:
-            if rows.row_count:
-                words("_gap_head", "", "muted")
+            # Also under the column names, when no model stands above (AC79).
+            words("_gap_head", "", "muted")
             words("_head", tui_design().words["model_skipped"], "muted")
             words("_gap_rows", "", "muted")
             models(True)
@@ -1126,17 +1127,21 @@ class ProviderModelTable(ModelTable, inherit_bindings=False):
         if key in self.saved:
             status = _picker_status(entry)
         caps = [c.lower() for c, v in entry.capabilities.items() if v == "yes"]
-        cells: dict[str, Text | str] = {
+        cells: dict[str, Text | Padding | str] = {
             "pick": prefix(selected)
             + (
                 _table().tab_table.ticked
                 if key in self._ticked
                 else _table().tab_table.unticked
             ),
-            "model": Text(
-                entry.model_id,
-                style="" if selected else _colour("foreground"),
-                overflow="fold",
+            # One cell kept free, so a long id never touches its context (AC85).
+            "model": Padding(
+                Text(
+                    entry.model_id,
+                    style="" if selected else _colour("foreground"),
+                    overflow="fold",
+                ),
+                (0, 1, 0, 0),
             ),
             "context": picker_context(entry.context_tokens),
             "capabilities": Text(", ".join(caps), overflow="fold"),
@@ -1163,10 +1168,15 @@ class ProviderModelTable(ModelTable, inherit_bindings=False):
         words = tui_design().words
         # Reserve cells for the fixed columns; the remaining width wraps model ids.
         widths = {"pick": 6, "model": 0, "context": 10, "price_in": 11, "price_out": 12}
+        if compact:  # each still holds its sorted column name
+            widths.update(price_in=10, price_out=11)
         if not compact:
             widths["capabilities"] = 21
         widths["status"] = 13
-        widths["model"] = max(12, rows.size.width - 1 - sum(widths.values()))
+        # The scroll bar's cells are always left free, so the last column never
+        # goes behind it when the list grows (AC85).
+        bar = rows.styles.scrollbar_size_vertical
+        widths["model"] = max(12, rows.size.width - bar - sum(widths.values()))
         self._column_widths = widths
         self._price_digits = {
             key: max(
