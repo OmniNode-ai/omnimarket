@@ -12,6 +12,7 @@ Failure modes:
 from __future__ import annotations
 
 import contextlib
+import inspect
 import sqlite3
 import time
 from collections.abc import Iterator
@@ -97,15 +98,21 @@ def history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
         yield _history(path)
 
 
-def test_the_pinned_zone_is_given_back() -> None:
+def test_the_history_fixture_gives_the_zone_back(tmp_path: Path) -> None:
     """The zone the history fixture pins does not outlast it: a later test in
-    the same process reads its own local time."""
+    the same process reads its own local time. The fixture itself is run and
+    torn down here, as pytest does it: its teardown, then its monkeypatch's."""
     try:
-        with pytest.MonkeyPatch.context() as patch:
-            patch.setenv("TZ", "Asia/Kolkata")
+        with pytest.MonkeyPatch.context() as zone:
+            zone.setenv("TZ", "Asia/Kolkata")
             time.tzset()
-            with _utc_time():
-                assert time.timezone == 0
+            with pytest.MonkeyPatch.context() as patch:
+                made = inspect.unwrap(history)(tmp_path, patch)
+                if inspect.isgenerator(made):
+                    next(made)
+                assert time.timezone == 0, time.tzname
+                if inspect.isgenerator(made):
+                    assert next(made, None) is None
             assert time.timezone == -19800, time.tzname
     finally:
         time.tzset()
