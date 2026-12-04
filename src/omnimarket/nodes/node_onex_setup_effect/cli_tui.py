@@ -8059,6 +8059,12 @@ class OnexTui(App[int]):
             status.delegation or "",
             (_say("delegation_reading"), _style("muted", "italic")),
         )
+        # Tighten the gaps if that preserves the last model and cost on a narrow bar.
+        if self._last_run_short:
+            labels = f"{pill} {routing[0]}{delegation[0]}{self._last_run_short}"
+            gap_room = self.size.width - 2 - cell_len(labels)
+            if 4 <= gap_room < 2 * len(sep[0]):
+                sep = ("  ", sep[1])
         parts: list[tuple[str, str]] = [
             (f"{pill} ", _style("success" if on else "muted")),
             routing,
@@ -8068,12 +8074,12 @@ class OnexTui(App[int]):
         line = Text.assemble(*parts)
         # The last run whole, or without its run id, or not at all: never cut
         # mid-part. Its card above says it in full.
-        room = self.size.width - 2 - len(line.plain) - len(sep[0])
+        room = self.size.width - 2 - line.cell_len - len(sep[0])
         last = next(
             (
                 said
                 for said in (self._last_run, self._last_run_short)
-                if said and len(said) <= room
+                if said and cell_len(said) <= room
             ),
             "",
         )
@@ -8081,7 +8087,7 @@ class OnexTui(App[int]):
             line.append(sep[0], style=sep[1])
             line.append(last, style=_style("accent"))
         if self._active_task is None:  # while one runs, the live line says so
-            room = self.size.width - 2 - len(line.plain) - len(sep[0])
+            room = self.size.width - 2 - line.cell_len - len(sep[0])
             hint = KeyFooter().render("main", room)
             if hint.plain:
                 line.append(sep[0], style=sep[1])

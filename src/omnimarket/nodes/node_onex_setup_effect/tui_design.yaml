@@ -1114,9 +1114,9 @@ words:
   settings_sign_out_unconfirmed: The sign-in server did not confirm the sign-out. Check your connection before you sign in again.
   status_first: "{model} first"
   # Claude Code delegation in the status bar, as it is (OMN-23413).
-  delegation_off: "delegation off"
-  delegation_hook: "delegation on"
-  delegation_hook_paused: "delegation on · paused"
+  delegation_off: "Claude Code delegation off"
+  delegation_hook: "Claude Code delegation on"
+  delegation_hook_paused: "Claude Code delegation on · paused"
   delegation_reading: "Reading delegation status"
   delegation_unknown: "delegation status unknown"
   # The start screen's status block and first-launch tip (OMN-26620 AC2).
