@@ -142,8 +142,8 @@ _NODE = (
     Path(__file__).resolve().parents[4]
     / "src/omnimarket/nodes/node_lane_work_orchestrator"
 )
-_DEFAULTED = ("pool_snapshot_path", "brief_path")
-_STORE_ONLY = ("commit_sha", "start_overlay_path", "ledger_path")
+_DEFAULTED = ("pool_snapshot_path",)
+_STORE_ONLY = ("commit_sha", "start_overlay_path", "ledger_path", "brief_path")
 _SHA = re.compile(r"\b[0-9a-f]{40}\b")
 
 
@@ -181,7 +181,7 @@ def test_a_start_with_the_declared_defaults_and_the_sketch_sha_is_not_refused() 
         == TEST_WORKER_SETTINGS["ledger_path"]
     )
     brief = unit.argv[unit.argv.index("--brief") + 1]
-    assert brief == ready.worker_start.brief_path.format(workflow_id=rig.workflow_id)
+    assert brief.startswith(f"{TEST_WORKER_SETTINGS['brief_path']}/")
     assert "{" not in brief
 
 
