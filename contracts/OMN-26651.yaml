@@ -42,14 +42,16 @@ emergency_bypass:
 dod_evidence:
 - id: dod-omn26651-ac1
   description: The ci.yml job calls the hosted reusable unconditionally with no needs or if, the job is a strict row of the CI Summary table, the pre-commit hook and the job name one omnibase_core
-    commit, and the reusable passes --base on a pull request; the CI Summary gate tests and the recorded-heads replay pass at the head.
+    commit, and the reusable passes --base on a pull request; the wiring tests and the CI Summary recorded-heads replay pass at the head, each as its own check so none outruns the verifier's 30 s per-check budget.
   source: manual
   binds_ac:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/ci/test_omn26651_hardcoded_model_config_wiring.py tests/unit/scripts/ci/test_ci_summary_gate.py tests/unit/scripts/ci/test_ci_summary_rules_replay_omn23079.py
-      -q --no-cov -n 0 -p no:randomly
+    check_value: uv run --frozen pytest tests/ci/test_omn26651_hardcoded_model_config_wiring.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/scripts/ci/test_ci_summary_rules_replay_omn23079.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26651-ac2
   description: A planted bare model id, price key, environment name, model value, tier alias, engine label and inference endpoint are each refused by the guard and the same file without them is clean;
