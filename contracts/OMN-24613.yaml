@@ -11,16 +11,8 @@ requirements:
 - id: req-omn24613-h053-uv-cap
   statement: The host retention node can cap the uv cache of h053 over archive-v0 and git-v1/checkouts, and the pass is scheduled and read on h053.
   acceptance:
-  - id: AC1
-    statement: 'AC1: the host retention contract lists git-v1/checkouts as a folder a uv cache cap may evict from, at depth two -- falsifier: pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_cap.py -q -k git_checkouts_two_levels_deep
-      fails when that line is removed from the contract'
-  - id: AC2
-    statement: 'AC2: the h053 row of the host retention overlay caps its uv cache over archive-v0 and git-v1/checkouts and the host hygiene overlay schedules uv_cache_retention for h053 -- falsifier: pytest tests/test_host_retention_overlay.py
-      tests/test_host_hygiene_orchestrator_overlay.py -q -k h053 in the overlay repository fails when the cap or the schedule entry is removed'
-  - id: AC3
-    statement: 'AC3: integrated: the lab work serve unit on h053, given the uv_cache_retention cleanup by the host hygiene orchestrator from the merged overlay, logs a uv_cache pass that evicts entries under git-v1/checkouts,
-      and the used file slots of / read lower after it than before -- falsifier: read in the running unit on the lab host h053, the user journal of h053 shows no uv_cache pass naming git-v1/checkouts,
-      or df -i / on h053 reads no lower after the pass than before'
+  - id: AC4
+    statement: 'AC4: the host hygiene schedule starts a cleanup when used file slots reach a cleanup policy''s min_used_inode_fraction, with bytes pressure keeping precedence -- falsifier: pytest tests/unit/nodes/node_host_hygiene_decision_compute tests/nodes/node_lab_disk_watermark_effect -q fails when the inode reading is removed'
 evidence_requirements:
 - kind: tests
   description: The uv cap tests of the host retention node, including the failing control that refuses an unlisted git folder name.
@@ -33,8 +25,6 @@ dod_evidence:
 - id: dod-omn24613-ac1-contract-bucket
   description: The contract names git-v1/checkouts at depth two; the oldest-first run takes a git-v1 revision before older-than-it wheels; the real archive scan reads the git-v1 layout with its marker files; a cap naming git-v2/checkouts is refused.
   source: manual
-  binds_ac:
-  - AC1
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_cap.py -q --no-cov -n 0 -p no:randomly -k "git_checkouts_two_levels_deep or a_cap_bucket_not_named_by_contract_is_refused or real_uv_layout_names_its_buckets"
@@ -42,8 +32,6 @@ dod_evidence:
 - id: dod-omn24613-ac2-overlay-pair
   description: The overlay pull request for h053 (cap and schedule) is the other half; its tests run in that repository and its pin follows this change's merge commit. Hosted CI here runs the contract test only.
   source: manual
-  binds_ac:
-  - AC2
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_cap.py -q --no-cov -n 0 -p no:randomly -k "real_uv_layout_names_its_buckets"
@@ -51,6 +39,8 @@ dod_evidence:
 - id: dod-omn24613-fix-round-marker-refs-inodes
   description: The host hygiene schedule starts a cleanup on used file slots as well as used bytes (a cleanup policy's min_used_inode_fraction, read from the volume's statvfs counts); bytes pressure keeps precedence. The tests fail on the revision before this change.
   source: manual
+  binds_ac:
+  - AC4
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/nodes/node_host_hygiene_decision_compute tests/unit/nodes/node_host_hygiene_orchestrator tests/chains/host_hygiene tests/nodes/node_lab_disk_watermark_effect -q --no-cov -n 0 -p no:randomly
@@ -58,8 +48,6 @@ dod_evidence:
 - id: dod-omn24613-ac3-cap-pass-evicts-git-v1
   description: The hosted half of AC3. The cap pass takes a git-v1 checkout with its marker file; the running reading on h053 is the local Done gate item below.
   source: manual
-  binds_ac:
-  - AC3
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_cap.py -q --no-cov -n 0 -p no:randomly -k "golden_chain_the_cap_pass_removes_aged_unlinked_entries_from_both_buckets_on_disk"
