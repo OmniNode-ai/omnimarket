@@ -143,8 +143,9 @@ _BUS_LANE_CHECK = {
 def test_verifier_declares_the_workspace_root_to_a_lab_work_item(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """OMN-26771: no OMNIBASE_PATH in the parent; the declared fallback is OMNI_HOME."""
+    """OMN-26771: no OMNIBASE_PATH in the parent; the item runs with the directory it runs in as its root."""
     bin_dir = _fake_onex_expecting_workspace(tmp_path)
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
     monkeypatch.delenv("OMNIBASE_PATH", raising=False)
     monkeypatch.setenv("OMNI_HOME", str(tmp_path))
