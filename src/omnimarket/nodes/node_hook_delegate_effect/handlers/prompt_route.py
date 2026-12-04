@@ -31,6 +31,7 @@ logged and misroutes counted (AC53).
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import NamedTuple
 
 from omnimarket.nodes.node_hook_delegate_effect.models import EnumPromptDelegateOutcome
@@ -733,10 +734,14 @@ _MATERIAL_VERB = (
     r"|review)"
 )
 _MATERIAL_ASK = re.compile(_MATERIAL_VERB + r"\b", re.IGNORECASE)
+#: agy round 5 (R5-I1): "log lines" is gone; pasted logs are session material.
 _PLAIN_NOUN = (
     r"(?:code|text|sentences?|paragraphs?|emails?|messages?|snippets?|functions?"
-    r"|query|queries|lists?|tables?|log\s+lines?)"
+    r"|query|queries|lists?|tables?)"
 )
+#: The nouns a programming-language or format qualifier may precede (R5-B3):
+#: "this Ruby email" is a person's email, not code.
+_CODE_NOUN = r"(?:code|snippets?|functions?|query|queries)"
 #: The target is a closed list (agy round 4, R4-B2): a natural language, or a
 #: programming language or format, never any other word, so "from Jonah",
 #: "in Stripe" and "to Elena" keep the prompt with Claude.
@@ -753,11 +758,17 @@ _CODE_NAME = (
     r"|scala|haskell|lua|r|c|c\+\+|c#|bash|shell|powershell|sql"
     r"|json|yaml|toml|xml|csv|html|css|markdown)(?![\w+#])"
 )
-_TARGET = (
+#: A natural language is a target for any material; a programming language or
+#: format only for fenced code (agy round 5, R5-B3): "to Ruby" before a quoted
+#: email names a person.
+_PROSE_TARGET = (
+    rf"(?:into|in|to)\s+(?:(?:plain|simple)\s+)?{_NATURAL_LANGUAGE}(?![\w+#])"
+)
+_CODE_TARGET = (
     rf"(?:into|in|to)\s+(?:(?:plain|simple)\s+)?"
     rf"(?:{_NATURAL_LANGUAGE}(?![\w+#])|{_CODE_NAME})"
 )
-_NOUN_PHRASE = rf"(?:{_CODE_NAME}\s+)?{_PLAIN_NOUN}"
+_PROSE_NOUN = r"(?:text|sentences?|paragraphs?|emails?|messages?|lists?|tables?)"
 _DETERMINER = r"(?:this|these|the\s+following)"
 #: Amendment 23, form 4: the closed style targets.
 _HOW_MANY = r"(?:[1-9]|10|one|two|three|four|five|six|seven|eight|nine|ten)"
@@ -775,17 +786,46 @@ _AIM = (
     r"|to\s+be\s+recursive)"
 )
 _END = r"\s*[:.!]?"
-_INSTRUCTION = re.compile(
-    # Amendment 23, form 1: a bare determiner right before the colon.
-    rf"{_MATERIAL_VERB}\s+{_DETERMINER}{_END}"
-    rf"|{_MATERIAL_VERB}(?:\s+{_DETERMINER}\s+{_NOUN_PHRASE})?"
-    rf"(?:\s+(?:{_TARGET}|{_STYLE}))?{_END}"
-    rf"|refactor(?:\s+{_DETERMINER}\s+{_NOUN_PHRASE})?\s+{_AIM}{_END}"
-    # Amendment 23, form 3.
-    rf"|explain\s+(?:what\s+this\s+{_NOUN_PHRASE}\s+(?:does|computes|means)"
-    rf"|how\s+this\s+{_NOUN_PHRASE}\s+works)(?:\s+(?:{_TARGET}|{_STYLE}))?{_END}",
+#: A noun with the targets it may take: code nouns take a qualifier and any
+#: target, prose nouns only a natural language.
+_NOUN_WITH_TARGET = (
+    rf"(?:(?:{_CODE_NAME}\s+)?{_CODE_NOUN}(?:\s+(?:{_CODE_TARGET}|{_STYLE}))?"
+    rf"|{_PROSE_NOUN}(?:\s+(?:{_PROSE_TARGET}|{_STYLE}))?)"
+)
+_ANY_NOUN = rf"(?:(?:{_CODE_NAME}\s+)?{_CODE_NOUN}|{_PROSE_NOUN})"
+
+
+def _grammar(bare_target: str) -> re.Pattern[str]:
+    """The closed carries_material instruction (Amendments 22 and 23).
+    agy round 5: a bare verb ("Explain:") is not an instruction, it needs a
+    determiner, a target or a style (R5-B4); a programming language or format
+    goes only with a code noun, or with no noun before fenced code (R5-B3)."""
+    tail = rf"(?:\s+(?:{bare_target}|{_STYLE}))"
+    return re.compile(
+        # Amendment 23, form 1: a bare determiner right before the colon.
+        rf"{_MATERIAL_VERB}\s+{_DETERMINER}{_END}"
+        rf"|{_MATERIAL_VERB}(?:\s+{_DETERMINER}\s+{_NOUN_WITH_TARGET}|{tail}){_END}"
+        rf"|refactor(?:\s+{_DETERMINER}\s+{_ANY_NOUN})?\s+{_AIM}{_END}"
+        # Amendment 23, form 3.
+        rf"|explain\s+(?:what\s+this\s+{_ANY_NOUN}\s+(?:does|computes|means)"
+        rf"|how\s+this\s+{_ANY_NOUN}\s+works){tail}?{_END}",
+        re.IGNORECASE,
+    )
+
+
+#: With no noun, a code target needs fenced code ("Translate this to Go:");
+#: before any other material only a natural language.
+_INSTRUCTION_CODE = _grammar(_CODE_TARGET)
+_INSTRUCTION_PROSE = _grammar(_PROSE_TARGET)
+#: A quoted span in the instruction stands in as one placeholder (R5-B1): the
+#: span right after the verb ('Translate "..." into French') or at the end
+#: ('Proofread this sentence: "..."'), never anywhere else.
+_QUOTE_TOKEN = "\x00"
+_VERB_QUOTE = re.compile(
+    rf"{_MATERIAL_VERB}\s+{_QUOTE_TOKEN}(?:\s+(?:{_PROSE_TARGET}|{_STYLE}))?\s*[.!]?",
     re.IGNORECASE,
 )
+_ENDS_QUOTE = re.compile(rf"(.*?)\s*:?\s*{_QUOTE_TOKEN}\s*[.!]?", re.DOTALL)
 
 
 # --- words that are not English ----------------------------------------------
@@ -977,15 +1017,103 @@ _IMPERATIVE = re.compile(
 #: or after a timestamp.
 _LOG_LINE = re.compile(
     r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}"
-    r"|^[ \t]*(?:WARN(?:ING)?|ERROR|INFO|FATAL|DEBUG)\b",
+    r"|^[ \t]*(?:WARN(?:ING)?|ERROR|INFO|FATAL|DEBUG)\b"
+    # agy round 5 (R5-I1): any case before a colon, bracketed, or level=.
+    r"|^[ \t]*[\[<(]?(?i:warn(?:ing)?|error|err|info|fatal|critical|debug|trace)"
+    r"(?:[\]>)]|:)"
+    r"|(?i:\blevel=(?:warn(?:ing)?|error|info|fatal|critical|debug|trace)\b)",
     re.MULTILINE,
+)
+#: Where an instruction can start inside material: a line, or a sentence
+#: (agy round 5, R5-B4: "Notes are ready. Delete all stale billing records").
+_SENTENCE_START = re.compile(r"\n|(?<=[.!?;])\s+")
+#: Words before an instruction that do not change it: "please trigger",
+#: "kindly revoke", "and send to legal", a to-do marker before "check".
+_LEAD_WORDS = re.compile(
+    r"^[\s\"'\u201c\u2018]*(?:(?:please|kindly|immediately|now|first|then|also"
+    r"|just|todo|and|go\s+ahead\s+and)\b[,:]?\s*)+",
+    re.IGNORECASE,
+)
+#: Operations verbs the imperative list lacks (R5-B4).
+_OPS_VERB = re.compile(
+    r"[\s\"'\u201c\u2018]*(?:trigger|revoke|flush|reindex|bounce|drain|snapshot"
+    r"|prune|purge|invalidate|failover|reconcile|apply|backfill|rollback"
+    r"|roll\s+back|kick\s+off|approve|archive|escalate|compare|verify)\b",
+    re.IGNORECASE,
+)
+#: A question about something that already happened: "who approved deploying
+#: canary traffic?", "how many invoices failed settlement?" (R5-B4).
+_PAST_QUESTION = re.compile(
+    r"\b(?:who|what|why|when|where|which|how(?:\s+(?:many|much|long|often))?)\b"
+    r"[^?.!\n]*\b(?:\w+ed|did|was|were|has|have|had|went|broke|ran|sent|took"
+    r"|left)\b[^?.!\n]*\?",
+    re.IGNORECASE,
+)
+#: Capitalised words that are not names: days, months, languages.
+_NOT_A_NAME = frozenset(
+    [
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday",
+        "january",
+        "february",
+        "march",
+        "april",
+        "may",
+        "june",
+        "july",
+        "august",
+        "september",
+        "october",
+        "november",
+        "december",
+        "english",
+        "french",
+        "spanish",
+        "german",
+        "italian",
+        "portuguese",
+        "dutch",
+        "japanese",
+        "chinese",
+        "korean",
+        "russian",
+        "greek",
+        "latin",
+        "i",
+    ]
+)
+_MID_SENTENCE_CAPITAL = re.compile(
+    r"(?<![.!?:\"'\u201c\u2018(\-])(?<![.!?:]\s)(?<!^)\b[A-Z][a-z]+\b", re.MULTILINE
 )
 
 
+def _names_people(span: str) -> bool:
+    """Two different capitalised words inside a sentence are names: "Nadia and
+    Marcus met with Meridian legal" (agy round 5, R5-I2)."""
+    names = {
+        word.lower()
+        for word in _MID_SENTENCE_CAPITAL.findall(span)
+        if word.lower() not in _NOT_A_NAME
+    }
+    return len(names) >= 2
+
+
 def _commands(span: str) -> bool:
-    """Whether any line of the material, not only the first, is an
-    instruction (agy round 4, R4-B2)."""
-    return any(_IMPERATIVE.match(line) for line in span.split("\n") if line.strip())
+    """Whether any line or sentence of the material, not only the first, is an
+    instruction (agy rounds 4 and 5, R4-B2 and R5-B4)."""
+    for piece in _SENTENCE_START.split(span):
+        if not piece.strip():
+            continue
+        lead = _LEAD_WORDS.match(piece)
+        bare = piece[lead.end() :] if lead else piece
+        if _IMPERATIVE.match(piece) or _IMPERATIVE.match(bare) or _OPS_VERB.match(bare):
+            return True
+    return False
 
 
 def _marked(span: str) -> bool:
@@ -1002,37 +1130,93 @@ def _marked(span: str) -> bool:
         or _LOG_LINE.search(span)
         or _names_identifier(span)
         or _not_english(span)
+        # agy round 5 (R5-B4, R5-I2).
+        or _REFERS_BACK.search(span)
+        or _PAST_QUESTION.search(span)
+        or _names_people(span)
     )
+
+
+#: A code comment, the prose inside pasted code (agy round 5, R5-B5).
+_COMMENT = re.compile(r"(?:#|//|--|/\*|<!--)[ \t]*(.*)$", re.MULTILINE)
+#: A letter or sign from outside the Latin scripts, arrows, maths and emoji.
+_NON_LATIN = re.compile(
+    r"[^\x00-\u024f\u2000-\u206f\u20a0-\u20cf\u2190-\u22ff\u2500-\u257f"
+    r"\U0001f000-\U0001faff]"
+)
 
 
 def _fence_marked(text: str) -> bool:
-    """Pasted code is read only for a person, a time or live state; its
-    identifiers are the code's own."""
-    return any(
-        _SESSION_WORDS.search(code)
-        or _SERVICE_NAME.search(code)
-        or _LIVE_STATE.search(code)
-        or _LOG_LINE.search(code)
-        for code in _FENCE.findall(text)
-    )
+    """Pasted code is read for a person, a time or live state; its identifiers
+    are the code's own. Its comments are read as prose for a back-reference, a
+    colleague or an instruction, and the whole of it for another script (agy
+    round 5, R5-B5)."""
+    for code in _FENCE.findall(text):
+        if (
+            _SESSION_WORDS.search(code)
+            or _SERVICE_NAME.search(code)
+            or _LIVE_STATE.search(code)
+            or _LOG_LINE.search(code)
+            or _NON_LATIN.search(code)
+        ):
+            return True
+        for comment in _COMMENT.findall(code):
+            if (
+                _REFERS_BACK.search(comment)
+                or _PERSON_DID.search(comment)
+                or _commands(comment)
+                or _names_people(comment)
+            ):
+                return True
+    return False
 
 
-def _split_material(prose: str) -> tuple[str, list[str]]:
-    """The instruction part of a prompt and the material it carries: after the
-    first colon or new line, two or more lines or eight or more words; and
-    quoted spans. Fenced code was taken out before."""
-    instruction, spans = prose, []
-    mark = _MARK.search(prose)
+def _split_material(prose: str, split: bool) -> tuple[str, list[str], int, bool]:
+    """The instruction part of a prompt, the material it carries, how many
+    quoted spans stood in the instruction, and whether text was pasted after
+    it. Pasted: after the first colon or new line, two or more lines or eight
+    or more words (not when the material is fenced code, whose instruction is
+    all the prose before the fence). A quoted span in the instruction becomes
+    one placeholder, never a blank (agy round 5, R5-B1)."""
+    instruction, spans, pasted = prose, [], False
+    mark = _MARK.search(prose) if split else None
     if mark is not None:
         rest = prose[mark.end() :]
         lines = [line for line in rest.split("\n") if line.strip()]
         if len(lines) >= 2 or len(rest.split()) >= 8:
-            instruction, spans = prose[: mark.start()], [rest]
+            instruction, spans, pasted = prose[: mark.start()], [rest], True
     quoted = _QUOTED_MATERIAL.findall(instruction)
     if quoted:
-        instruction = _QUOTED_MATERIAL.sub(" ", instruction)
+        instruction = _QUOTED_MATERIAL.sub(_QUOTE_TOKEN, instruction)
         spans.extend(quoted)
-    return instruction, spans
+    return instruction, spans, len(quoted), pasted
+
+
+def _instruction_matches(
+    instruction: str, grammar: re.Pattern[str], quotes: int, other_material: bool
+) -> bool:
+    """Whether the instruction is carries_material's closed grammar, with at
+    most one quoted span right after the verb (and no other material) or at
+    the end (agy round 5, R5-B1)."""
+    if quotes == 0:
+        return bool(grammar.fullmatch(instruction))
+    if quotes > 1:
+        return False
+    if _VERB_QUOTE.fullmatch(instruction):
+        return not other_material
+    ends = _ENDS_QUOTE.fullmatch(instruction)
+    return ends is not None and bool(grammar.fullmatch(ends.group(1)))
+
+
+def _instruction_continues(span: str) -> bool:
+    """Whether material after the split still carries instruction (agy round
+    5): a line ending in a colon is a second instruction header, and a
+    back-reference outside quoted text points at the conversation, as in
+    "Rewrite this paragraph\\nfor the same audience as earlier:\\n...". Quoted
+    and fenced text is the material itself and is not read here."""
+    prose = _QUOTED_MATERIAL.sub(" ", _FENCE.sub(" ", span))
+    lines = [line.strip() for line in prose.split("\n") if line.strip()]
+    return any(line.endswith(":") for line in lines) or bool(_REFERS_BACK.search(prose))
 
 
 def _names_identifier(prose: str) -> bool:
@@ -1040,6 +1224,20 @@ def _names_identifier(prose: str) -> bool:
     if _SNAKE.search(prose):
         return True
     return any(m.group().lower() not in _KNOWN_CAMEL for m in _CAMEL.finditer(prose))
+
+
+#: A credential pasted anywhere in the prompt, fences and quotes included (agy
+#: round 5): a known token prefix, a private-key block, or a quoted literal
+#: assigned to a secret-named key. The local model never sees it.
+_SECRET = re.compile(
+    r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
+    r"|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}"
+    r"|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35})"
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+    r"|\b(?:password|passwd|pwd|secret|api_?key|access_?key|auth_?token|token)"
+    r"\s*[=:]\s*[\"'][^\s\"']{8,}[\"']",
+    re.IGNORECASE,
+)
 
 
 #: Past this many characters a prompt stays with Claude unread: every check
@@ -1051,7 +1249,16 @@ _LONGEST = 8_000
 _LONE_SURROGATE = re.compile(r"[\ud800-\udfff]")
 #: Invisible format characters split words and pass every word check (agy
 #: round 4, R4-B3): "the\u200b gateway" is not "the gateway" to a regex.
-_FORMAT_CHARACTER = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
+#: agy round 5 (R5-B6) adds the soft hyphen, the grapheme joiner, the other
+#: invisible fillers, and line breaks other than a new line: a bare carriage
+#: return, vertical tab, form feed, next line, line and paragraph separators,
+#: and NUL (the quote placeholder). Any other format (Cf) character is caught
+#: after the length check.
+_FORMAT_CHARACTER = re.compile(
+    r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u00ad\u034f\u061c\u115f"
+    r"\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\uffa0"
+    r"\x00\r\x0b\x0c\x85\u2028\u2029]"
+)
 
 
 def route(prompt: str) -> PromptRoute:
@@ -1059,7 +1266,8 @@ def route(prompt: str) -> PromptRoute:
     (Amendment 22); every other prompt stays with Claude (rule unrecognised).
     The cheap checks run first, then the carries_material instruction, then
     the long session scans, which only keep more prompts and name why."""
-    text = prompt.strip()
+    # A Windows line ending is a new line; any other carriage return is not.
+    text = prompt.replace("\r\n", "\n").strip()
     if not text:
         return PromptRoute(EnumPromptDelegateOutcome.EMPTY, "empty")
     if _LONE_SURROGATE.search(text):
@@ -1076,12 +1284,19 @@ def route(prompt: str) -> PromptRoute:
         return PromptRoute(EnumPromptDelegateOutcome.HAS_IMAGE, "image")
     if _CONTROL.match(text):
         return PromptRoute(EnumPromptDelegateOutcome.CONTROL, "control_word")
+    # Length before word count (agy round 5, R5-N1): 8,016 characters in three
+    # words is too long, not short.
+    if len(text) > _LONGEST:
+        return _stays("too_long")
     if len(text.split()) <= _SHORT_WORDS and not _DEFINITION.match(text):
         return PromptRoute(EnumPromptDelegateOutcome.CONTROL, "short")
     if _PERMISSION_REQUEST.match(text):
         return PromptRoute(EnumPromptDelegateOutcome.CONTROL, "permission")
-    if len(text) > _LONGEST:
-        return _stays("too_long")
+    if any(unicodedata.category(char) == "Cf" for char in text):
+        return _stays("format_character")
+    # A pasted credential, before every other check names a lesser reason.
+    if _SECRET.search(text):
+        return _stays("names_secret")
     # The machine: read everywhere, quoted, backticked and pasted text included.
     if _CLAUDE_TOOLS.search(text):
         return _stays("needs_tool")
@@ -1099,17 +1314,34 @@ def route(prompt: str) -> PromptRoute:
         return _stays("names_machine")
     # The session: the instruction part is read whole; carried material is
     # read for session markers before it is set aside.
+    # Fenced code is one closed fence that ends the prompt (agy round 5,
+    # R5-B2): text after it, a second fence or an unclosed one is not read.
+    fences = text.count("```")
+    has_fence = fences > 0
+    if has_fence and (fences != 2 or not text.endswith("```")):
+        return _stays("unrecognised")
     prose = _FENCE.sub(" ", text).strip()
     asked = _POLITE.sub("", _LEAD_IN.sub("", prose, count=1), count=1)
-    has_fence = bool(_FENCE.search(text))
     material_ask = bool(_MATERIAL_ASK.match(asked))
-    checked, spans = _split_material(prose) if material_ask else (prose, [])
+    checked, spans, quotes, pasted = (
+        _split_material(prose, split=not has_fence)
+        if material_ask
+        else (prose, [], 0, False)
+    )
     carried = material_ask and (has_fence or bool(spans))
     instruction = re.sub(r"\s+", " ", _POLITE.sub("", checked.strip(), count=1))
+    grammar = _INSTRUCTION_CODE if has_fence else _INSTRUCTION_PROSE
     # Only carries_material delegates (Amendment 22): a prompt that cannot
     # match it stays now, before the long session scans (agy round 4, R4-I1).
-    if not (carried and _INSTRUCTION.fullmatch(instruction.strip())):
+    if not (
+        carried
+        and _instruction_matches(
+            instruction.strip(), grammar, quotes, pasted or has_fence
+        )
+    ):
         return _stays("unrecognised")
+    if any(_instruction_continues(span) for span in spans):
+        return _stays("refers_back")
     if any(_marked(span) for span in spans) or (has_fence and _fence_marked(text)):
         return _stays("session_material")
     if _names_identifier(checked):
