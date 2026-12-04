@@ -418,7 +418,8 @@ async def test_test_and_remove_act_on_your_provider_and_remove_asks() -> None:
             "--each-model",
             "--json",
         ) in runner.calls
-        assert "qwen/qwen3.8-27b ready" in _text(screen.query_one("#note"))
+        # OMN-26620 AC64: a retest says it tested, not that a model was added.
+        assert "Tested every model of OpenRouter." in _text(screen.query_one("#note"))
         await pilot.press("x")
         await _settle(pilot)
         assert isinstance(app.screen, RemoveProviderScreen)
