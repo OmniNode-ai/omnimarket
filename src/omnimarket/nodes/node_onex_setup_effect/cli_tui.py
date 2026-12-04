@@ -1843,6 +1843,10 @@ class KeyScreen(ModalScreen[str | None]):
         self._list_models: ListModels = list_models or _list_and_remember_models
         self._url = url
         self._timer: Timer | None = None
+        #: The value whose check passed; only it can be saved (AC61, AC52).
+        self._passed: str | None = None
+        #: Enter came before the check ended: save when it passes.
+        self._save_when_passed = False
 
     def compose(self) -> ComposeResult:
         hosted = _hosted(self._provider)
@@ -1894,6 +1898,8 @@ class KeyScreen(ModalScreen[str | None]):
 
     def on_input_changed(self, event: Input.Changed) -> None:
         event.stop()
+        self._passed = None
+        self._save_when_passed = False
         self._mark(None, "")
         self._schedule()
 
@@ -1930,10 +1936,16 @@ class KeyScreen(ModalScreen[str | None]):
                 count, ok, rejected = len(found), bool(found), False
         except Exception as error:  # a listing that raised: say so, calmly
             _LOG.warning("key check: %r", error)
+            self._save_when_passed = False
             self._mark(None, _say("key_unchecked"))
             return
         if value != self._value():  # typed on meanwhile
             return
+        self._passed = value if ok else None
+        if ok and self._save_when_passed:
+            self.dismiss(value)
+            return
+        self._save_when_passed = False
         if ok:
             self._mark(
                 "key_valid" if _hosted(self._provider) else "url_valid",
@@ -1959,11 +1971,18 @@ class KeyScreen(ModalScreen[str | None]):
         self._save()
 
     def _save(self) -> None:
+        """Only a value whose check passed is kept: one not checked yet is
+        checked now and kept when it passes; one that failed stays here with
+        its reason, and nothing is saved (AC61, AC52)."""
         value = self._value()
         if not value:
             self._mark(None, _say("key_first", provider=_label(self._provider)))
             return
-        self.dismiss(value)
+        if value == self._passed:
+            self.dismiss(value)
+            return
+        self._save_when_passed = True
+        self.run_worker(self._read(value), exclusive=True, group="ks-check")
 
     def action_close(self) -> None:
         self.dismiss(None)
@@ -2091,7 +2110,6 @@ class ProvidersScreen(_TabbedScreen[None]):
     """
     BINDINGS = [
         Binding("escape", "cancel", "Back"),
-        Binding("ctrl+g", "guided_setup", _say("button_guided_setup"), priority=True),
         Binding("k", "change_key", show=False),
         Binding("t", "test", show=False),
         Binding("x,delete", "remove", show=False),
@@ -2502,9 +2520,6 @@ class ProvidersScreen(_TabbedScreen[None]):
             ),
             answered,
         )
-
-    def action_guided_setup(self) -> None:
-        self._run(OnexTui.guided_setup)
 
     def _first_read_shown(self) -> None:
         self._fill()
@@ -7571,19 +7586,6 @@ class OnexTui(App[int]):
                 return self._runner.in_terminal(argv)
         finally:
             signal.signal(signal.SIGINT, previous)
-
-    async def guided_setup(self) -> Text:
-        """Let the installed CLI collect choices, request consent and own the journal."""
-        code = self._in_terminal(("setup",))
-        if code:  # the screen says it did not finish; the code goes to the log
-            _LOG.warning("guided setup exited with code %s", code)
-        outcome = Text(
-            _say("guided_setup_exit", code=code) if code else _say("guided_setup_done"),
-            style=_style("error" if code else "success"),
-        )
-        self._toast(outcome, ok=not code)
-        await self._refresh_status()
-        return outcome
 
     async def _run(self, entry: ModelTuiCommand, argv: tuple[str, ...]) -> None:
         is_page = (

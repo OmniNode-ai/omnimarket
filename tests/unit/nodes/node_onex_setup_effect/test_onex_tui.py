@@ -1279,28 +1279,8 @@ async def test_setup_is_not_a_tui_command_config_is() -> None:
         assert not [call for call in runner.calls if call[0] == "setup"]
 
 
-@pytest.mark.parametrize("code", [0, 3])
-async def test_guided_setup_uses_the_cli_terminal_from_the_config_tab(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int
-) -> None:
-
-    class WorkspaceRunner(_Runner):
-        def in_terminal(self, argv: tuple[str, ...]) -> int:
-            assert Path.cwd() == tmp_path
-            super().in_terminal(argv)
-            return code
-
-    monkeypatch.chdir(tmp_path)
-    runner = WorkspaceRunner([])
-    app = _app(runner)
-    async with app.run_test(size=(80, 24)) as pilot:
-        await _type(pilot, "/config")
-        await pilot.press("enter", "ctrl+g")
-        await pilot.pause()
-        assert runner.terminal_calls == [("setup",)]
-        if code:  # said plainly, not as the exit code (verify pass 2026-11-26)
-            assert "did not finish" in str(app.screen.query_one("#note").render())
-        assert not [call for call in runner.calls if call[:2] == ("models", "add")]
+# The Config tab's guided-setup test went with Ctrl+G (AC61); see
+# test_add_provider_in_app_omn26620.
 
 
 async def test_save_stays_on_screen_with_a_long_list_and_ctrl_s_saves(

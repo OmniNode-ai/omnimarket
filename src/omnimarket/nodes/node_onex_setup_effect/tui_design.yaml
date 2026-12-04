@@ -954,11 +954,6 @@ words:
   status_unreadable: "Could not read the delegation status. Run /doctor."
   # Buttons on /config and /delegation.
   button_add: Add
-  button_guided_setup: Guided setup
-  guided_setup_pending: "Save or clear your pending model selections before starting guided setup."
-  # Said plainly: the exit code tells the user nothing (verify pass 2026-11-26).
-  guided_setup_exit: "Guided setup did not finish. Try it again."
-  guided_setup_done: "Guided setup finished."
   button_save: Save
   button_cancel: Cancel
   button_start: Start
@@ -1121,8 +1116,7 @@ keys:
       - ["k", "enter or change the key"]
       - ["t", "test the provider"]
       - ["x", "remove the provider"]
-      - ["a", "add a provider"]
-      - ["ctrl+g", "guided setup"]
+      - ["enter", "add the provider under the cursor"]
   - title: Model
     rows:
       - ["enter", "use this model first"]
