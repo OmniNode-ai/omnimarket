@@ -62,7 +62,7 @@ _HAS, _LACKS = {"prompt_hook": "installed"}, {"prompt_hook": "missing"}
     [
         (_OFF, {}, "ready", True, "Ready to connect. Press space to turn it on."),
         (_OFF, {}, "installed", True, "Ready to connect. Turning it on adds"),
-        (_ON, _HAS, "ready", True, "Connected. Your prompts go to your models first."),
+        (_ON, _HAS, "ready", True, "Small, clear tasks go to your models."),
         (_OFF, {}, "ready", False, "Not ready. Add a model in the Config tab first."),
         (
             _OFF,
@@ -98,7 +98,11 @@ async def test_every_state_says_ready_or_what_is_missing(
         await sup.settle(pilot)
         shown = _panel_words(app)
     assert said in shown, shown
-    states = [w for w in ("Ready to connect", "Connected.", "Not ready.") if w in shown]
+    states = [
+        w
+        for w in ("Ready to connect", "Small, clear tasks", "Not ready.")
+        if w in shown
+    ]
     assert len(states) == 1, states
     assert shown.count(states[0]) == 1, shown
 
@@ -109,7 +113,7 @@ async def test_a_missing_hook_is_not_called_connected() -> None:
     async with app.run_test(size=(140, 40)) as pilot:
         vars(app)["claude_code"] = _state("ready")
         await sup.open_tab(pilot, app, "delegation")
-        assert "Connected." not in sup.screen_text(app)
+        assert "Small, clear tasks" not in sup.screen_text(app)
         assert "not installed" in sup.screen_text(app)
 
 
@@ -139,7 +143,7 @@ async def test_the_message_follows_the_switch() -> None:
         assert isinstance(screen, cli_tui.DelegationScreen)
         screen.show_state("hook", dict(_HAS))
         await sup.settle(pilot)
-        assert "Connected." in sup.screen_text(app)
+        assert "Small, clear tasks" in sup.screen_text(app)
         screen.show_state("off", {})
         await sup.settle(pilot)
         assert "Ready to connect" in sup.screen_text(app)

@@ -63,7 +63,8 @@ async def test_the_toggle_shows_the_state(size: tuple[int, int]) -> None:
 async def test_one_line_explanation(size: tuple[int, int]) -> None:
     """D2."""
     text = await _text(size)
-    assert "Your agents. Your models. Your choice." in text
+    # Review T1: what stays in Claude Code, as picture 04.
+    assert "Planning and review stay in Claude Code." in text
     for old in ("Delegation runs through one hook", "Claude Code is the fallback"):
         assert old not in text, (old, text)
 

@@ -133,6 +133,8 @@ def usage(*, task_title: str | None = None) -> Any:
         for at, (clock, title, model, saved) in enumerate(RECENT)
     )
     return ModelTuiUsage(
+        # Delegation's order: a model not yet tested is not skipped.
+        order=(QWEN, AION3, GEMINI),
         days=tuple(days),
         recent=recent,
         handled_today=8,

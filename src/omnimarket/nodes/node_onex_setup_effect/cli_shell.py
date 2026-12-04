@@ -133,7 +133,9 @@ class Sidebar(Vertical):
             tone = state.tone or "muted"
             here = name == self._current
             # The open section's name row alone carries the selection tint.
+            # A name is drawn in the text colour; only the rail's icons stay muted.
             lead = style("foreground", "bold") if here else ""
+            named = lead or style("foreground")
             row = Text()
             row.append("  " + self._glyph(name), style=lead)
             if narrow:
@@ -142,7 +144,7 @@ class Sidebar(Vertical):
                     row.append(" ")
                     row.append(say("nav_dot"), style=style(tone))
             else:
-                row.append(" " + say(f"nav_{name}"), style=lead)
+                row.append(" " + say(f"nav_{name}"), style=named)
             if here:
                 row.pad_right(max(width - row.cell_len, 0))
                 row.stylize(self._tint().strip())

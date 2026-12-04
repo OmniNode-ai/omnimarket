@@ -4,10 +4,13 @@
 
 from __future__ import annotations
 
+import textwrap
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from rich.text import Text
+
+from omnimarket.nodes.node_onex_setup_effect.cli_dashboard_page import keys_line
 
 Say = Callable[..., str]
 Style = Callable[[str], str]
@@ -43,6 +46,8 @@ def model_state(model: GivenModel) -> tuple[str, str, str]:
     return ("\u25cb", "config_not_tested", "warning")
 
 
+#: The widest a fault sentence runs before it wraps in the Details.
+_FAULT_WIDTH = 40
 #: The cells a Details label takes, its value after them.
 _LABEL = 12
 
@@ -91,7 +96,10 @@ def details(
                 continue
             refused = model_state(model)[1] == "config_key_refused"
             name = "config_one_refuses" if refused else "config_one_fails"
-            line(("  " + say(name, model=model.name), "foreground"))
+            short = model.name.rsplit("/", 1)[-1]
+            # Wrapped here, so a long line keeps its indent.
+            for part in textwrap.wrap(say(name, model=short), width=_FAULT_WIDTH):
+                line(("  " + part, "foreground"))
             if model.reason:
                 line(("  " + model.reason, "muted"))
         line()
@@ -112,7 +120,8 @@ def details(
                 (say(word), "muted"),
             )
         line()
-        line((say("config_keys"), "muted"))
+        text.append_text(keys_line(say("config_keys"), say=say, style=style))
+        text.append("\n")
     target = label if hosted else address
     if target:
         line()

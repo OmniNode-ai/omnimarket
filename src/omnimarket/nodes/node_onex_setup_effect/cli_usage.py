@@ -21,7 +21,13 @@ from pathlib import Path
 from typing import Any
 
 from omnimarket.cli.cli_metering import check_row_current, read_served_row, row_payload
-from omnimarket.inference.local_byok_credential_adapter import local_model_tests_path
+from omnimarket.handlers import delegation_first_choice
+from omnimarket.handlers.routing.byok_provider_backends import BYOK_MODEL_UNRESOLVED
+from omnimarket.inference.local_byok_credential_adapter import (
+    LOCAL_CREDENTIAL_MODEL_TABLE,
+    LOCAL_CREDENTIAL_TABLE,
+    local_model_tests_path,
+)
 from omnimarket.local_deployment.tenant_identity import require_local_tenant_identity
 from omnimarket.nodes.node_metering_tenant_records_effect import read_tenant_records
 from omnimarket.nodes.node_onex_setup_effect.cli_history import read_history
@@ -187,6 +193,37 @@ def _dashboard_since(record: Path) -> datetime | None:
         return None
 
 
+def _key_table_ready(db: Path) -> bool:
+    """Whether reading the router's list would leave the store as it is. The
+    router creates and migrates its key tables on open; this page writes nothing."""
+    if not db.is_file():
+        return True
+    with closing(sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)) as conn:
+        columns = {
+            str(row[1])
+            for row in conn.execute(f"PRAGMA table_info({LOCAL_CREDENTIAL_TABLE})")
+        }
+        listed = conn.execute(
+            f"PRAGMA table_info({LOCAL_CREDENTIAL_MODEL_TABLE})"
+        ).fetchall()
+    return {"plan", "model", "model_chosen_by"} <= columns and bool(listed)
+
+
+def _delegation_order(db: Path) -> tuple[str, ...]:
+    """The selected models in the order delegation tries them, from the router's
+    own list, so the pages never rebuild its rules."""
+    if not _key_table_ready(db):
+        return ()
+    routes = delegation_first_choice.selected_model_routes(
+        "code_generation", db_path=db
+    )
+    return tuple(
+        route.model_id
+        for route in routes
+        if route.model_id and route.model_id != BYOK_MODEL_UNRESOLVED
+    )
+
+
 def read_usage(
     db_path: Path | None = None,
     *,
@@ -222,6 +259,10 @@ def read_usage(
         if dashboard_record is not None:
             found["dashboard_since"] = _dashboard_since(dashboard_record)
 
+    def order() -> None:
+        found["order"] = _delegation_order(db)
+
+    part("order", order)
     if db.is_file():
         part("history", history)
         part("today", counts)

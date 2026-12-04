@@ -109,6 +109,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_history import (
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_model_page import (
     ShownModel,
+    week_so_far,
     where_a_task_goes,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_model_page import (
@@ -1483,7 +1484,15 @@ class _TabbedScreen(ModalScreen[_ResultT]):
     def _note(self, text: Text | str, style: str = "muted") -> None:
         text = self._calm(text)
         line = text if isinstance(text, Text) else Text(text, style=_style(style))
-        self.query_one(self.NOTE, Static).update(line)
+        self._put_note(self.query_one(self.NOTE, Static), line)
+
+    #: Whether this page's note line gives up its row while it says nothing.
+    NOTE_FOLDS: ClassVar[bool] = False
+
+    def _put_note(self, widget: Static, line: Text | str) -> None:
+        widget.update(line)
+        if self.NOTE_FOLDS:
+            widget.display = bool(str(line))
 
     def _run(self, action: Callable[[OnexTui], Awaitable[Text | str | None]]) -> None:
         """Run an action while the tab stays open, then show how it went and
@@ -2073,10 +2082,10 @@ class ProvidersScreen(_TabbedScreen[None]):
     PROBLEM = "problem_config"
 
     CSS = """
-    ProvidersScreen.-shelled #form { layout: horizontal; padding: 1 1 1 1; }
+    ProvidersScreen.-shelled #form { layout: horizontal; padding: 1 0 1 1; }
     ProvidersScreen #providers-panel { width: 4fr; }
     ProvidersScreen #details-panel { width: 3fr; margin-left: 1; }
-    ProvidersScreen.-stacked #form { layout: vertical; padding: 0 1; }
+    ProvidersScreen.-stacked #form { layout: vertical; padding: 0 0 0 1; }
     ProvidersScreen.-stacked #providers-panel { width: 100%; height: 1fr; }
     ProvidersScreen.-stacked #details-panel { width: 100%; height: 11; margin-left: 0; }
     #provider-search { height: 1; border: none; padding: 0 2; background: $background; }
@@ -2111,13 +2120,14 @@ class ProvidersScreen(_TabbedScreen[None]):
     def compose(self) -> ComposeResult:
         with Horizontal(id="form"):
             with Panel(_say("config_providers"), id="providers-panel"):
+                # No prompt in it: the picture's blank row, until typed in.
                 yield Input(
-                    placeholder=_say("provider_search"),
                     id="provider-search",
                     select_on_focus=False,
                 )
                 yield _ProviderRows(
                     id="providers",
+                    classes="-name-bold",
                     cursor_type="row",
                     show_header=False,
                     cell_padding=0,
@@ -2187,7 +2197,6 @@ class ProvidersScreen(_TabbedScreen[None]):
     _names: dict[str, str]
 
     def _row_cells(self, key: str, selected: bool) -> list[object]:
-        del selected  # the tint alone marks the row (AC25)
         name_width, status_width, count_width = self._widths()
         name = self._names.get(key, "")
         status: Text = Text("")
@@ -2222,7 +2231,8 @@ class ProvidersScreen(_TabbedScreen[None]):
         else:
             word = "config_another" if key.startswith(_ANOTHER) else "config_not_added"
             status = Text(f"{_say('config_hollow')} {_say(word)}", style=muted)
-        label = Text(INDENT + name, style="" if mine else muted)
+        # The tint marks the row (AC25); only the provider's name is bold.
+        label = Text(INDENT + name, style="bold" if selected else "" if mine else muted)
         label.truncate(name_width - 1, overflow="ellipsis")
         status.truncate(status_width - 1, overflow="ellipsis")
         return [label, status, Text(f"{count:>{count_width - 1}} ", style=muted)]
@@ -3226,22 +3236,24 @@ class _RecentTasks(OptionList):
         super().action_cursor_up()
 
 
-def _fallback_chain(selection: ModelTuiSelection) -> list[str]:
-    """The model tried first and the next one delegation would try; none under
-    Auto, where the order is delegation's for each task."""
+def _fallback_chain(selection: ModelTuiSelection, order: Sequence[str]) -> list[str]:
+    """The model tried first and the next one delegation tries; none under Auto,
+    where the order is delegation's for each task.
+
+    ``order`` is delegation's own (``selected_model_routes``): a key whose last
+    test failed is not in it, a model not yet tested is. Unread, no next model
+    is named.
+    """
     first = selection.first
     if first is None:
         return []
-    following = next(
-        (
-            e.model_id
-            for e in selection.entries
-            if (e.provider, e.model_id) != first
-            and e.status not in ("failed", "unavailable")
-        ),
-        None,
-    )
-    names = [first[1], *([following] if following else [])]
+    chosen = first[1]
+    if not order:
+        names = [chosen]
+    elif chosen in order:
+        names = [chosen, *[m for m in order if m != chosen][:1]]
+    else:  # the chosen model is not routed: delegation starts without it
+        names = list(order[:2])
     return [name.rsplit("/", 1)[-1] for name in names]
 
 
@@ -3253,24 +3265,28 @@ class DelegationScreen(_TabbedScreen[None]):
     integration is in progress switches and is remembered, and sends nothing."""
 
     CSS = """
-    DelegationScreen.-shelled #deleg { layout: horizontal; padding: 1 1 1 1; }
+    DelegationScreen.-shelled #deleg { layout: horizontal; padding: 1 0 1 1; }
     DelegationScreen #dleft { width: 4fr; height: 1fr; }
     DelegationScreen #where-panel { width: 3fr; margin-left: 1; }
     DelegationScreen #claude-panel { height: auto; max-height: 100%; padding: 1 2; }
     DelegationScreen #today-panel { height: 1fr; margin-top: 1; padding: 1 0 0 0; }
-    DelegationScreen.-stacked #deleg { padding: 0 1; }
+    DelegationScreen.-stacked #deleg { padding: 0 0 0 1; }
     DelegationScreen.-stacked #dleft { width: 100%; }
     DelegationScreen.-stacked #where-panel { display: none; }
-    DelegationScreen.-stacked #claude-panel { padding: 0 2; }
+    DelegationScreen.-stacked #claude-panel { padding: 0 2 1 2; }
     DelegationScreen.-stacked #today-panel { margin-top: 0; padding: 0; }
     #dsingle { height: auto; }
     #dsays { width: 1fr; height: auto; margin-left: 3; }
     #today-sum { height: auto; padding: 0 2; }
     #recent-head { height: 1; margin-top: 1; padding: 0 2; color: $muted; text-style: bold; }
+    DelegationScreen.-shelled #recent { margin-top: 1; }
+    DelegationScreen.-stacked #recent { margin-top: 0; }
+    #where-path { height: 1fr; }
+    #where-week { height: auto; padding: 0 2 1 2; }
     #recent { height: 1fr; border: none; padding: 0; margin: 0 1; background: $background; scrollbar-size-vertical: 1; }
     #recent > .option-list--separator { color: $background; }
     DelegationScreen.-shelled:focus-within #where-panel { border: round $border; }
-    #where-text { height: auto; padding: 1 2; }
+    #where-text { height: auto; padding: 1 2 0 2; }
     #dhead { height: 1; }
     #dtitle { width: 1fr; text-style: bold; color: $foreground; }
     #dcount { width: auto; color: $muted; }
@@ -3291,6 +3307,7 @@ class DelegationScreen(_TabbedScreen[None]):
     """
     TAB = "delegation"
     NOTE = "#dnote"
+    NOTE_FOLDS = True
     #: No models table here (OMN-26688): the agents show while setup is read.
     BODY = ""
     PROBLEM = "problem_delegation"
@@ -3325,6 +3342,11 @@ class DelegationScreen(_TabbedScreen[None]):
         self._switching = False
         #: The agents in progress the user switched, as last saved (OMN-26688).
         self._agents = AgentStore.load()
+
+    def _order(self) -> Sequence[str]:
+        """Delegation's order as last read."""
+        app = self.app
+        return app.usage.order if isinstance(app, OnexTui) else ()
 
     def _single(self) -> bool:
         """Only Claude Code is listed: page 04's one switch and its words."""
@@ -3377,13 +3399,17 @@ class DelegationScreen(_TabbedScreen[None]):
                     )
                     legend.display = any(not a.live for a in self._listed())
                     yield legend
-                    yield Static("", id="dnote")
+                    note = Static("", id="dnote")
+                    note.display = False
+                    yield note
                 with Panel(_say("deleg_today"), id="today-panel"):
                     yield Static("", id="today-sum")
                     yield Static("", id="recent-head")
                     yield _RecentTasks(id="recent", classes=SELECT)
             with Panel(_say("deleg_where"), id="where-panel"):
-                yield Static("", id="where-text")
+                with Vertical(id="where-path"):
+                    yield Static("", id="where-text")
+                yield Static("", id="where-week")
 
     def _agent_rows(self) -> ComposeResult:
         for agent in self._listed():
@@ -3506,7 +3532,13 @@ class DelegationScreen(_TabbedScreen[None]):
         saved = [d.saved_usd for d in days]
         self.query_one("#where-text", Static).update(
             where_a_task_goes(
-                chain=_fallback_chain(self._selection),
+                chain=_fallback_chain(self._selection, self._order()),
+                say=_say,
+                style=_style,
+            )
+        )
+        self.query_one("#where-week", Static).update(
+            week_so_far(
                 tasks=sum(d.tasks for d in days) if days else None,
                 saved=[v for v in saved if v is not None]
                 if days and None not in saved
@@ -3551,8 +3583,9 @@ class DelegationScreen(_TabbedScreen[None]):
 
     def _empty_note(self) -> None:
         if not self._selection.entries:
-            self.query_one("#dnote", Static).update(
-                Text(tui_design().delegation.no_models, style=_style("warning"))
+            self._put_note(
+                self.query_one("#dnote", Static),
+                Text(tui_design().delegation.no_models, style=_style("warning")),
             )
 
     @staticmethod
@@ -3947,14 +3980,15 @@ class ModelPickScreen(_TabbedScreen[None]):
 
     TAB = "model"
     NOTE = "#pnote"
+    NOTE_FOLDS = True
     BODY = "#models"
     PROBLEM = "problem_model"
 
     CSS = """
-    ModelPickScreen.-shelled #pick { layout: horizontal; padding: 1 1 1 1; }
+    ModelPickScreen.-shelled #pick { layout: horizontal; padding: 1 0 1 1; }
     ModelPickScreen #models-panel { width: 4fr; height: auto; max-height: 100%; padding: 1 0; }
     ModelPickScreen #model-details { width: 3fr; margin-left: 1; }
-    ModelPickScreen.-stacked #pick { layout: vertical; padding: 0 1; }
+    ModelPickScreen.-stacked #pick { layout: vertical; padding: 0 0 0 1; }
     ModelPickScreen.-stacked #models-panel { width: 100%; max-height: 60%; padding: 0; }
     ModelPickScreen.-stacked #model-details { width: 100%; height: 1fr; margin-left: 0; }
     ModelPickScreen #models { height: auto; }
@@ -3993,6 +4027,11 @@ class ModelPickScreen(_TabbedScreen[None]):
         #: The row R was pressed on once; a second R on it removes the model.
         self._removing: str | None = None
 
+    def _order(self) -> Sequence[str]:
+        """Delegation's order as last read."""
+        app = self.app
+        return app.usage.order if isinstance(app, OnexTui) else ()
+
     def compose(self) -> ComposeResult:
         with Horizontal(id="pick"):
             with Panel(_say("model_models"), id="models-panel"):
@@ -4006,7 +4045,9 @@ class ModelPickScreen(_TabbedScreen[None]):
                 with Horizontal(id="add-row"):
                     yield Static(_say("model_add"), id="add-model")
                     yield Static(_say("model_keys_in_config"), id="keys-in-config")
-                yield Static("", id="pnote")
+                note = Static("", id="pnote")
+                note.display = False
+                yield note
             with (
                 Panel(_say("config_details"), id="model-details"),
                 VerticalScroll(id="model-scroll", can_focus=False),
@@ -4068,6 +4109,8 @@ class ModelPickScreen(_TabbedScreen[None]):
 
     def _show_selection(self) -> None:
         # No summary line here: the rows and the Details say it.
+        if isinstance(self.app, OnexTui):
+            self.app.read_usage_again()  # the order may have changed with it
         table = self.query_one("#models", ModelTable)
         table.set_first(self._first_key())
         table.set_entries(self._selection.entries)
@@ -4144,7 +4187,7 @@ class ModelPickScreen(_TabbedScreen[None]):
         shown.update(
             model_details(
                 self._shown_model(entry),
-                chain=_fallback_chain(self._selection),
+                chain=_fallback_chain(self._selection, self._order()),
                 saved=self._saved(entry.model_id),
                 say=_say,
                 style=_style,
@@ -4221,7 +4264,7 @@ class ModelPickScreen(_TabbedScreen[None]):
         """Moving to another row forgets a pending remove."""
         if self._removing is not None:
             self._removing = None
-            self.query_one("#pnote", Static).update("")
+            self._put_note(self.query_one("#pnote", Static), "")
         self._show_details()
 
     def outcome(self, line: Text | str) -> None:
@@ -4245,13 +4288,14 @@ class ModelPickScreen(_TabbedScreen[None]):
         named = _on_server(entry.model_id, entry.server_url)
         if self._removing != key:
             self._removing = key
-            self.query_one("#pnote", Static).update(
+            self._put_note(
+                self.query_one("#pnote", Static),
                 Text(
                     _say(
                         "remove_confirm", model=named, provider=_label(entry.provider)
                     ),
                     style=_style("warning", "bold"),
-                )
+                ),
             )
             return
         self._removing = None
@@ -4356,14 +4400,14 @@ class DashboardScreen(_TabbedScreen[None]):
     PROBLEM = "problem_dashboard"
 
     CSS = """
-    DashboardScreen.-shelled #board { padding: 1 1 1 1; }
+    DashboardScreen.-shelled #board { padding: 1 0 1 1; }
     #dash-top { height: auto; }
     /* Its keys act on this page, so it carries the accent. Not focused: a
        focused widget holds back keys typed right after Esc. */
     DashboardScreen #local-panel { width: 4fr; height: auto; padding: 1 2; border: round $accent; border-title-color: $accent; border-title-style: bold; }
     DashboardScreen #cloud-panel { width: 3fr; height: 10; margin-left: 1; padding: 1 2; }
     DashboardScreen #week-panel { height: 1fr; margin-top: 1; padding: 1 2; }
-    DashboardScreen.-stacked #board { padding: 0 1; }
+    DashboardScreen.-stacked #board { padding: 0 0 0 1; }
     DashboardScreen.-stacked #dash-top { layout: vertical; }
     DashboardScreen.-stacked #local-panel { width: 100%; padding: 0 2; }
     DashboardScreen.-stacked #cloud-panel { width: 100%; height: auto; margin: 0; padding: 0 2; }

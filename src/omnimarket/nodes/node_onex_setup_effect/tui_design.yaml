@@ -343,7 +343,7 @@ delegation:
     - [delegation, "on", --json]
   disable:
     - [delegation, "off", --json]
-  switched_on: "Claude Code delegation is on: every prompt goes to your model first."
+  switched_on: "Claude Code delegation is on: small, clear tasks go to your models."
   switched_off: "Claude Code delegation is off."
   not_switched: "Claude Code delegation was not switched {state}: {reason}"
   nothing_ticked: "Tick at least one model first: click it, or press Space on it."
@@ -779,7 +779,6 @@ words:
   step_of: "step {step} of 3"
   provider_box: Provider
   # Provider list: search, then set-up first and A-Z (operator 2026-11-26).
-  provider_search: "Type to search"
   provider_set_up: "{label} ✓"
   provider_not_set_up: "{label}"
   # Two lists (operator 2026-11-26: "Added provider should be in different
@@ -836,7 +835,7 @@ words:
   tried_first: "Tried first: {mark} {model}"
   tried_first_auto: "Tried first: {mark} Auto picks per task"
   # Delegation tab (mockup page 6).
-  delegation_about: "Your agents. Your models. Your choice."
+  delegation_about: "Planning and review stay in Claude Code."
   turn_on: "Turn on"
   turn_off: "Turn off"
   # OMN-26688: the Delegation tab's one toggle.
@@ -966,7 +965,7 @@ words:
   claude_checking: "Claude Code: checking…"
   claude_ready: "Claude Code: ready"
   claude_ready_off: "Ready to connect. Press space to turn it on."
-  claude_connected: "Connected. Your prompts go to your models first."
+  claude_connected: "Small, clear tasks go to your models."
   claude_no_model: "Not ready. Add a model in the Config tab first."
   claude_no_plugin: "Not ready. The ONEX plugin is missing from Claude Code; turn this off and on again."
   claude_state_unread: "Not ready. Delegation's state could not be read. Run /doctor."

@@ -54,6 +54,8 @@ class ModelTuiModelTest(BaseModel):
 class ModelTuiUsage(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
+    #: Model ids in the order delegation tries them; empty when not read.
+    order: tuple[str, ...] = ()
     days: tuple[ModelTuiDay, ...] = ()
     recent: tuple[ModelTuiTask, ...] = ()
     handled_today: int | None = None

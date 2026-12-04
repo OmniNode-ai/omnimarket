@@ -1,0 +1,271 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""Review 3 of the D+ pages against the pictures (OMN-26620).
+
+Failure modes, one group each:
+  T1  the Delegation panel promises every prompt goes to a model.
+  T2  the fallback shown is not the model delegation would try next.
+  T3  a right-hand panel stops short of the right edge.
+  T4  the 80x24 Models panel has a spare row.
+  T5  a Config Details line wraps to the panel's edge; a search prompt the
+      picture does not have.
+  T6  weight, alignment and colour differences.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
+    AION2,
+    AION3,
+    GEMINI,
+    QWEN,
+    app,
+    command,
+    offline,
+    one,
+    panels,
+    screen_lines,
+    screen_text,
+    start,
+    text_in,
+    usage,
+)
+from tests.unit.nodes.node_onex_setup_effect.selection_screen_support import (
+    all_in,
+    lines_of,
+    span_of,
+    text_of,
+    token,
+)
+
+__all__ = ["offline"]
+
+pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
+
+WIDE, NARROW = (140, 40), (80, 24)
+
+
+def _rows(the_app: Any, widget: Any) -> list[str]:
+    region = widget.region
+    return [
+        line[region.x : region.right]
+        for line in screen_lines(the_app)[region.y : region.bottom]
+    ]
+
+
+def _weights(the_app: Any, words: str, within: Any) -> list[bool]:
+    """Whether each cell of ``words``, as drawn inside ``within``, is bold."""
+    region = within.region
+    strips = the_app.screen._compositor.render_strips()
+    for y in range(region.y, region.bottom):
+        cells = [
+            (char, bool(segment.style and segment.style.bold))
+            for segment in strips[y]
+            for char in segment.text
+        ][region.x : region.right]
+        at = "".join(c for c, _ in cells).find(words)
+        if at >= 0:
+            return [bold for _, bold in cells[at : at + len(words)]]
+    raise AssertionError(f"{words!r} is not drawn:\n{screen_text(the_app)}")
+
+
+def _bold(the_app: Any, words: str, within: Any) -> bool:
+    return all(_weights(the_app, words, within))
+
+
+@pytest.mark.parametrize("size", [WIDE, NARROW])
+async def test_delegation_says_only_small_tasks_go_to_models(
+    size: tuple[int, int],
+) -> None:
+    """T1: OMN-23413, the hook decides and only self-contained tasks go out."""
+    the_app = app()
+    async with the_app.run_test(size=size) as pilot:
+        await start(pilot)
+        await command(pilot, "delegation")
+        panel = panels(the_app)["Claude Code"]
+        said = text_in(the_app, panel)
+        assert "Small, clear tasks go to your models." in said, said
+        assert "Planning and review stay in Claude Code." in said, said
+        assert "your models first" not in said, said
+        assert panel.region.height == (9 if size == WIDE else 6), panel.region
+
+
+async def _chain(size: tuple[int, int], order: tuple[str, ...]) -> str:
+    shown = usage().model_copy(update={"order": order})
+    the_app = app(reading=lambda: shown)
+    async with the_app.run_test(size=size) as pilot:
+        await start(pilot)
+        await command(pilot, "delegation")
+        return text_in(the_app, panels(the_app)["Where a task goes"])
+
+
+async def test_the_fallback_is_delegations_next_model() -> None:
+    """T2: the order delegation reports, not the table's."""
+    said = await _chain(WIDE, (QWEN, GEMINI))
+    assert "gemini-3-flash" in said, said
+    assert "aion-3.0" not in said, said
+
+
+async def test_no_fallback_when_delegation_has_no_next_model() -> None:
+    """T2: a key whose test failed is dropped whole; none of its models shows."""
+    said = await _chain(WIDE, (QWEN,))
+    assert "if it fails" not in said, said
+    for model in (AION2, AION3, GEMINI):
+        assert model.rsplit("/", 1)[-1] not in said, said
+
+
+def test_the_usage_reader_takes_delegations_own_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T2: the order comes from ``selected_model_routes``, never rebuilt."""
+    from omnimarket.handlers import delegation_first_choice
+    from omnimarket.nodes.node_onex_setup_effect.cli_usage import read_usage
+
+    routes = tuple(SimpleNamespace(model_id=m) for m in (QWEN, AION3, GEMINI))
+
+    def ordered(task_type: str, db_path: Path | None = None) -> tuple[Any, ...]:
+        del task_type, db_path
+        return routes
+
+    monkeypatch.setattr(delegation_first_choice, "selected_model_routes", ordered)
+    read = read_usage(tmp_path / "delegation.sqlite")
+    assert read.order == (QWEN, AION3, GEMINI)
+
+
+@pytest.mark.parametrize(
+    ("page", "size", "titles"),
+    [
+        ("config", WIDE, ("Details",)),
+        ("model", WIDE, ("Details",)),
+        ("delegation", WIDE, ("Where a task goes",)),
+        ("dashboard", WIDE, ("Cloud", "Last 7 days")),
+        ("model", NARROW, ("Models", "Details")),
+        ("delegation", NARROW, ("Claude Code", "Today")),
+    ],
+)
+async def test_panels_reach_the_right_edge(
+    page: str, size: tuple[int, int], titles: tuple[str, ...]
+) -> None:
+    """T3."""
+    the_app = app()
+    async with the_app.run_test(size=size) as pilot:
+        await start(pilot)
+        await command(pilot, page)
+        for title in titles:
+            region = panels(the_app)[title].region
+            assert region.right == size[0], (title, region)
+
+
+async def test_narrow_models_panel_has_no_spare_row() -> None:
+    """T4: picture 03-model-80x24."""
+    the_app = app()
+    async with the_app.run_test(size=NARROW) as pilot:
+        await start(pilot)
+        await command(pilot, "model")
+        models, details = panels(the_app)["Models"], panels(the_app)["Details"]
+        assert models.region.height == 7, _rows(the_app, models)
+        assert details.region.y == 8, details.region
+
+
+async def test_a_failing_model_is_named_on_its_own_line() -> None:
+    """T5."""
+    the_app = app()
+    async with the_app.run_test(size=WIDE) as pilot:
+        await start(pilot)
+        await command(pilot, "config")
+        rows = _rows(the_app, panels(the_app)["Details"])
+        assert any("not working: aion-2.0." in row for row in rows), rows
+        assert "Type to search" not in screen_text(the_app)
+
+
+async def test_typed_search_still_shows() -> None:
+    """T5: the row stays; what is typed appears in it."""
+    the_app = app()
+    async with the_app.run_test(size=WIDE) as pilot:
+        await start(pilot)
+        await command(pilot, "config")
+        await pilot.press("g", "r", "o")
+        for _ in range(6):
+            await pilot.pause()
+        assert "gro" in text_in(the_app, panels(the_app)["Providers"])
+
+
+async def test_config_bolds_the_name_and_the_keys() -> None:
+    """T6."""
+    the_app = app()
+    async with the_app.run_test(size=WIDE) as pilot:
+        await start(pilot)
+        await command(pilot, "config")
+        table = one(the_app, "#providers")
+        assert _bold(the_app, "OpenRouter", table)
+        assert not _bold(the_app, "key saved", table)
+        assert not _bold(the_app, "3 models", table)
+        details = panels(the_app)["Details"]
+        # The separator keeps "t check" apart from the end of "Last check".
+        for words, key in (("k change", 0), ("x remove", 0), ("\u00b7  t check", 3)):
+            drawn = _weights(the_app, words, details)
+            assert drawn[key], (words, drawn)  # the key
+            assert not any(drawn[key + 2 :]), (words, drawn)  # what it does
+
+
+async def test_config_lists_a_keys_models_as_the_model_page_does() -> None:
+    """T6: both pages use the selection's order."""
+    the_app = app()
+    async with the_app.run_test(size=WIDE) as pilot:
+        await start(pilot)
+        await command(pilot, "config")
+        config = text_in(the_app, panels(the_app)["Details"])
+        await pilot.press("tab")  # to the Model page
+        for _ in range(10):
+            await pilot.pause()
+        model = text_in(the_app, panels(the_app)["Models"])
+    names = (AION2, AION3, GEMINI)
+    for text in (config, model):
+        at = [text.index(name) for name in names]
+        assert at == sorted(at), text
+
+
+async def test_delegation_weights_and_places_as_the_picture() -> None:
+    """T6."""
+    the_app = app()
+    async with the_app.run_test(size=WIDE) as pilot:
+        await start(pilot)
+        await command(pilot, "delegation")
+        where = panels(the_app)["Where a task goes"]
+        assert _bold(the_app, "ONEX", where)
+        assert _bold(the_app, "$4.12 saved", where)
+        rows = _rows(the_app, where)
+        week = next(i for i, row in enumerate(rows) if "Last 7 days" in row)
+        assert week >= len(rows) - 8, (week, len(rows))
+
+
+@pytest.mark.parametrize("size", [WIDE, NARROW])
+async def test_recent_tasks_line_up_under_their_heading(size: tuple[int, int]) -> None:
+    """T6."""
+    the_app = app()
+    async with the_app.run_test(size=size) as pilot:
+        await start(pilot)
+        await command(pilot, "delegation")
+        rows = _rows(the_app, panels(the_app)["Today"])
+        head = next(i for i, row in enumerate(rows) if "RECENT" in row)
+        first = next(i for i, row in enumerate(rows) if "16:38" in row)
+        assert first - head == (2 if size == WIDE else 1), rows
+        assert rows[first].index("16:38") == rows[head].index("RECENT"), rows
+
+
+@pytest.mark.parametrize("theme", ["onex-dark", "onex-light"])
+async def test_sidebar_names_are_drawn_in_the_text_colour(theme: str) -> None:
+    """T6: the pictures draw every section name in the foreground colour."""
+    the_app = app()
+    async with the_app.run_test(size=WIDE) as pilot:
+        await start(pilot, theme)
+        await command(pilot, "config")
+        row = lines_of(the_app, one(the_app, "#nav-dashboard"))[0]
+        said = span_of(row, "Dashboard")
+        assert all_in(said, token(theme, "foreground")), (text_of(row), said)

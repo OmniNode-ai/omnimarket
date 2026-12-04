@@ -59,11 +59,24 @@ class Lines:
 
     def line(self, *parts: tuple[str, str]) -> None:
         for words, role in parts:
-            self.text.append(words, style=self._style(role))
+            style = (
+                f"bold {self._style('foreground')}"
+                if role == "strong"
+                else self._style(role)
+            )
+            self.text.append(words, style=style)
         self.text.append("\n")
 
 
-def box(panel: Lines, words: str, width: int, say: Say, edges: str) -> None:
+def box(
+    panel: Lines,
+    words: str,
+    width: int,
+    say: Say,
+    edges: str,
+    *,
+    strong: bool = False,
+) -> None:
     """``words`` centred in a box drawn with the six characters of ``edges``."""
     top_left, top_right, bottom_left, bottom_right, flat, side = list(say(edges))
     left = (width - cell_len(words)) // 2
@@ -72,7 +85,7 @@ def box(panel: Lines, words: str, width: int, say: Say, edges: str) -> None:
     panel.line((indent + top_left + flat * width + top_right, "muted"))
     panel.line(
         (indent + side, "muted"),
-        (" " * left + words + " " * right, "foreground"),
+        (" " * left + words + " " * right, "strong" if strong else "foreground"),
         (side, "muted"),
     )
     panel.line((indent + bottom_left + flat * width + bottom_right, "muted"))
@@ -190,16 +203,8 @@ def _status(model: ShownModel, say: Say) -> tuple[str, str, str]:
     return say("config_hollow"), say("model_status_listed"), "muted"
 
 
-def where_a_task_goes(
-    *,
-    chain: Sequence[str],
-    tasks: int | None,
-    saved: Sequence[Decimal] | None,
-    say: Say,
-    style: Style,
-) -> Text:
-    """The Delegation page's right panel (D+ page 04): the path a task takes
-    and what the last 7 days measured."""
+def where_a_task_goes(*, chain: Sequence[str], say: Say, style: Style) -> Text:
+    """The Delegation page's right panel (D+ page 04): the path a task takes."""
     panel = Lines(style)
     names = [say("deleg_claude_code"), say("deleg_onex"), *chain[:2]]
     width = max(_WHERE_BOX, max(cell_len(name) for name in names) + 4)
@@ -207,7 +212,7 @@ def where_a_task_goes(
     down = (under + say("model_down"), "muted")
     box(panel, names[0], width, say, "model_box")
     panel.line(down)
-    box(panel, names[1], width, say, "model_box_first")
+    box(panel, names[1], width, say, "model_box_first", strong=True)
     if chain:
         panel.line(down)
         box(panel, chain[0], width, say, "model_box")
@@ -220,14 +225,26 @@ def where_a_task_goes(
         box(panel, chain[1], width, say, "model_box")
     panel.line()
     panel.line((say("deleg_last_resort"), "muted"))
-    panel.line()
+    panel.text.rstrip()
+    return panel.text
+
+
+def week_so_far(
+    *,
+    tasks: int | None,
+    saved: Sequence[Decimal] | None,
+    say: Say,
+    style: Style,
+) -> Text:
+    """What the last 7 days measured, at the foot of that panel."""
+    panel = Lines(style)
     panel.line((say("model_seven_days"), "muted"))
     if tasks is None or saved is None:
         panel.line((say("config_not_measured"), "muted"))
     else:
         panel.line((say("deleg_tasks_handled", count=tasks), "foreground"))
         amount = say("model_saved", amount=f"${sum(saved, Decimal(0)):.2f}")
-        panel.line((amount, "foreground"))
+        panel.text.append(amount + "\n", f"bold {style('foreground')}")
         panel.line((sparkline(saved, say("spark_levels")), "secondary"))
     panel.text.rstrip()
     return panel.text

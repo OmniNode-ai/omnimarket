@@ -61,6 +61,7 @@ def selection_css() -> str:
     {selectors} {chosen}
     .{SELECT} > .option-list--option-hover, .{SELECT} > .datatable--hover {{ background: transparent; }}
     .{SELECT}:focus {{ background-tint: transparent; }}
+    .{SELECT}.-name-bold > .datatable--cursor, .{SELECT}.-name-bold:focus > .datatable--cursor {{ text-style: none; }}
     .agent-row.-current {chosen}
     CommandList > .option-list--option-highlighted, CommandList:focus > .option-list--option-highlighted {chosen}
     """
