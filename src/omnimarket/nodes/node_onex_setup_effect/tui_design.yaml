@@ -662,6 +662,8 @@ words:
   model_remove_question: "Remove {model} ({provider})? onex stops using it. The provider stays."
   model_remove_whole: "{model} is the only model of {provider}, so removing it also removes {provider} and its key."
   model_remove_last: "It is the only provider tasks can use, so onex can't run tasks until you add another."
+  # A server that came back, found when Models opens (AC97).
+  model_back_online: "{model} is back online."
   model_tested_key: "Key refused: change the key on the Providers tab."
   model_remove_refused: "{model} was not removed. Remove its provider on the Providers tab."
   model_none: "No models yet. Add a provider on the Providers tab, and its models show here."

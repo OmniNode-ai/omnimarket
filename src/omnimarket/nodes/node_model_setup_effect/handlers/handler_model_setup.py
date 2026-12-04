@@ -69,6 +69,7 @@ from omnimarket.handlers.routing.byok_provider_backends import (
 from omnimarket.handlers.routing.local_byok_route import (
     LOCAL_URL_BACKEND,
     is_local_url_backend,
+    local_model_test_failed,
     local_url_backend_id,
 )
 from omnimarket.inference.local_byok_credential_adapter import (
@@ -553,10 +554,16 @@ class HandlerModelSetup:
             if request.provider is not None
             else tuple(p for p in self._providers() if self.is_set_up(p))
         )
-        tests = (
-            tuple(r for p in providers for r in self._test_each(p))
-            if request.each_model
-            else tuple(self._test(p) for p in providers)
+        # OMN-26620 AC97: each local model is routed by its own test, so a test
+        # of Local runs them all; otherwise a skipped one could not come back.
+        tests = tuple(
+            result
+            for p in providers
+            for result in (
+                self._test_each(p)
+                if request.each_model or p == LOCAL_URL_PROVIDER
+                else (self._test(p),)
+            )
         )
         return ModelModelSetupResult(operation="test", tests=tests)
 
@@ -587,6 +594,19 @@ class HandlerModelSetup:
                 continue
             # A provider that names no model is routed by its backend alone.
             names = status.models or (self.backend_for(provider) or provider,)
+            if provider == LOCAL_URL_PROVIDER and status.local_models:
+                # OMN-26620 AC97: a local model that failed its test is not routed.
+                names = tuple(
+                    local.model
+                    for local in status.local_models
+                    if not local_model_test_failed(
+                        local.base_url,
+                        local.model,
+                        last_test=local.last_test.model_dump()
+                        if local.last_test
+                        else None,
+                    )
+                )
             ordered.extend((provider, name) for name in names)
         first = next(
             (
@@ -1235,6 +1255,20 @@ class HandlerModelSetup:
                     for e in local_entries
                 )
             )
+            # OMN-26620 AC97: nor does a local choice whose own test failed.
+            and not (
+                provider == LOCAL_URL_PROVIDER
+                and all(
+                    local_model_test_failed(
+                        str(e.get("endpoint_url")),
+                        choice[1],
+                        last_test=self._read_results().get(f"local:{e['backend_id']}"),
+                    )
+                    for e in local_entries
+                    if e.get("model_name") == choice[1]
+                    and (first_url is None or _entry_base(e) == first_url)
+                )
+            )
             and not (
                 provider != LOCAL_URL_PROVIDER and local_byok_key_test_failed(provider)
             )
@@ -1444,6 +1478,21 @@ class HandlerModelSetup:
                 backend_id=backend_id,
                 model=tested,
                 reason=reason,
+            )
+        if provider == LOCAL_URL_PROVIDER and result.status == "failed":
+            result = result.model_copy(
+                update={
+                    # Not rounded down: the re-check counts five minutes from it.
+                    "tested_at": datetime.now(UTC).isoformat(),
+                    "endpoint": next(
+                        (
+                            str(e.get("endpoint_url"))
+                            for e in self._local_url_entries()
+                            if e.get("backend_id") == backend_id
+                        ),
+                        None,
+                    ),
+                }
             )
         is_first_local = provider == LOCAL_URL_PROVIDER and (
             first or backend_id == self.backend_for_first_local()
