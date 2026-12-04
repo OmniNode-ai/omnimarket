@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
-from omnimarket.handlers.handler_ledger_claims import claim_lane
+from omnimarket.handlers.rules_ledger_claims import claim_lane
 from omnimarket.protocols.protocol_ledger_rows_reader import LedgerReadError
 
 
