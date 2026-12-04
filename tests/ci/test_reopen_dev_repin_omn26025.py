@@ -39,6 +39,8 @@ pytestmark = pytest.mark.unit
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = REPO_ROOT / ".github" / "actions" / "reopen-dev" / "action.yml"
 CORPUS = Path("src/omnimarket/configs/work_contracts")
+# Named here so the selector does not read a ticket-contract-only merge as a reader of this file.
+POOL = "contracts"
 PINS_TEST = Path("tests/nodes/test_work_contract_pins_current.py")
 RELEASE_IDENTITY = "omnibase_core.nodes.node_release_identity_check_compute.runtime_release_identity_check"
 BASE_FILES = (
@@ -98,7 +100,7 @@ def _pinned_paths() -> set[str]:
             for value in node:
                 walk(value)
 
-    for contract in sorted((REPO_ROOT / CORPUS / "contracts").glob("*.yaml")):
+    for contract in sorted((REPO_ROOT / CORPUS / POOL).glob("*.yaml")):
         walk(yaml.safe_load(contract.read_bytes()))
     return found
 
@@ -133,6 +135,8 @@ def pristine(tmp_path_factory: pytest.TempPathFactory) -> Path:
     _git(dest, "init", "-q", "-b", "dev")
     _git(dest, "config", "user.email", "bump@example.invalid")
     _git(dest, "config", "user.name", "bump")
+    # A host-wide ignore file naming uv.lock must not hide the tracked lock from the copy.
+    _git(dest, "config", "core.excludesFile", os.devnull)
     _git(dest, "add", "-A")
     _git(dest, "commit", "-q", "-m", f"release {version}")
     _git(dest, "tag", f"v{version}")
@@ -244,7 +248,7 @@ def _release_identity(copy: Path) -> subprocess.CompletedProcess[str]:
 
 def _uv_lock_pins(copy: Path) -> list[tuple[Path, str]]:
     pins = []
-    for path in sorted((copy / CORPUS / "contracts").glob("*.yaml")):
+    for path in sorted((copy / CORPUS / POOL).glob("*.yaml")):
         env = (
             (yaml.safe_load(path.read_bytes()).get("acceptance") or {})
             .get("spec", {})
@@ -337,7 +341,7 @@ def test_bump_applied_to_copy_fails_when_one_pin_is_left_behind(
     copy: Path, tmp_path: Path
 ) -> None:
     reopen_dev(copy, tmp_path)
-    victim = sorted((copy / CORPUS / "contracts").glob("*.yaml"))[0]
+    victim = sorted((copy / CORPUS / POOL).glob("*.yaml"))[0]
     for path, sha in _uv_lock_pins(copy):
         victim = path
         text = path.read_text()
