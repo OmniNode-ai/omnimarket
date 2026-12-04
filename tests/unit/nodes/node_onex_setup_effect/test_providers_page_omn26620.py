@@ -25,6 +25,7 @@ import json
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -289,9 +290,12 @@ async def test_last_test_updates(tmp_path: Path) -> None:
         assert "Last check" not in screen_text(the_app)
 
 
-async def test_details_as_the_picture() -> None:
+@patch("omnimarket.nodes.node_onex_setup_effect.cli_tui.datetime", wraps=datetime)
+async def test_details_as_the_picture(page_clock: Mock) -> None:
     """The mockup: titled by the provider, its facts, then its models; no
     keys line of its own, and one hint line for the page."""
+    # The picture's usage sample records the OpenRouter test on December 4.
+    page_clock.now.return_value = datetime(2026, 12, 4, 12)
     the_app = app()
     async with the_app.run_test(size=WIDE) as pilot:
         await start(pilot)
