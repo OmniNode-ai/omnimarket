@@ -3045,9 +3045,6 @@ entries:
   - path: src/omnimarket/nodes/node_lane_queue_start_decision_compute/models/model_lane_queue_start_decision.py
     family: N
     content_sha1: 1526da3faee804bd7ab0e5737c5fabc262011616
-  - path: src/omnimarket/nodes/node_lane_work_event_classify_compute/handlers/handler_lane_work_event_classify.py
-    family: L
-    content_sha1: 2b1db6475b95f14fcb4d2682ada863cb833cecd1
   - path: src/omnimarket/nodes/node_lane_work_orchestrator/overlay.example.yaml
     family: M
     content_sha1: 77c8f0d91e5be2d19686cd6cca16e62e74443322
