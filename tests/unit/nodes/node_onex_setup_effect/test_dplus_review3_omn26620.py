@@ -142,7 +142,7 @@ def test_the_usage_reader_takes_delegations_own_order(
 @pytest.mark.parametrize(
     ("page", "size", "titles"),
     [
-        ("config", WIDE, ("Details",)),
+        ("config", WIDE, ("OpenRouter",)),  # AC68: titled by the provider
         ("model", WIDE, ("Details",)),
         ("delegation", WIDE, ("Where a task goes",)),
         ("dashboard", WIDE, ("Cloud", "Last 7 days")),
@@ -181,8 +181,9 @@ async def test_a_failing_model_is_named_on_its_own_line() -> None:
     async with the_app.run_test(size=WIDE) as pilot:
         await start(pilot)
         await command(pilot, "config")
-        rows = _rows(the_app, panels(the_app)["Details"])
-        assert any("not working: aion-2.0." in row for row in rows), rows
+        # AC68: the Details are titled by the provider and name the model.
+        rows = _rows(the_app, panels(the_app)["OpenRouter"])
+        assert any("aion-2.0: " in row for row in rows), rows
         assert "Type to search" not in screen_text(the_app)
 
 
@@ -195,7 +196,8 @@ async def test_typed_search_still_shows() -> None:
         await pilot.press("g", "r", "o")
         for _ in range(6):
             await pilot.pause()
-        assert "gro" in text_in(the_app, panels(the_app)["Providers"])
+        # AC68: the list panel is "Your providers".
+        assert "gro" in text_in(the_app, panels(the_app)["Your providers"])
 
 
 async def test_config_bolds_the_name_and_the_keys() -> None:
@@ -206,15 +208,13 @@ async def test_config_bolds_the_name_and_the_keys() -> None:
         await command(pilot, "config")
         table = one(the_app, "#providers")
         assert _bold(the_app, "OpenRouter", table)
-        assert not _bold(the_app, "key saved", table)
+        # AC68: the status is Ready or what is wrong, never "key saved".
+        assert not _bold(the_app, "not working", table)
         assert not _bold(the_app, "3 models", table)
-        details = panels(the_app)["Details"]
-        # amendment 16 AC64: "t test"; the separator keeps it apart from the
-        # end of "Last test".
-        for words, key in (("t test  \u00b7", 0), ("k change", 0), ("x remove", 0)):
-            drawn = _weights(the_app, words, details)
-            assert drawn[key], (words, drawn)  # the key
-            assert not any(drawn[key + 2 :]), (words, drawn)  # what it does
+        # AC68: the Details' one key line is the fix for a failing model.
+        drawn = _weights(the_app, "t test again", panels(the_app)["OpenRouter"])
+        assert drawn[0], drawn  # the key
+        assert not any(drawn[2:]), drawn  # what it does
 
 
 async def test_config_lists_a_keys_models_as_the_model_page_does() -> None:
@@ -223,14 +223,18 @@ async def test_config_lists_a_keys_models_as_the_model_page_does() -> None:
     async with the_app.run_test(size=WIDE) as pilot:
         await start(pilot)
         await command(pilot, "config")
-        config = text_in(the_app, panels(the_app)["Details"])
+        config = text_in(the_app, panels(the_app)["OpenRouter"])
         await pilot.press("tab")  # to the Model page
         for _ in range(10):
             await pilot.pause()
         model = text_in(the_app, panels(the_app)["Models"])
     names = (AION2, AION3, GEMINI)
-    for text in (config, model):
-        at = [text.index(name) for name in names]
+    # AC68: the Providers Details leave out the maker's prefix, and name a
+    # failing model once more above the list.
+    short = [name.rsplit("/", 1)[-1] for name in names]
+    listed = config[config.index("Models") :]
+    for text, wanted in ((listed, short), (model, names)):
+        at = [text.index(name) for name in wanted]
         assert at == sorted(at), text
 
 

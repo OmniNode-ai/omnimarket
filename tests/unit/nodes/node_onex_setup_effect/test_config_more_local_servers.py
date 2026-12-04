@@ -3,12 +3,10 @@
 """/config adds any number of local model servers, not only the first.
 
 Failure modes:
-  L1  with one local server set up, Local Model is no longer offered again, so a second
-      server cannot be added, or its row says it is not added.
+  L1  with one local server set up, Local Model is listed twice (AC69).
   L2  picking it there offers the first server's address, or opens the first
       server's models, so the second address is never asked for.
   L3  the second address is not what the models are read from.
-  L4  Test or Remove on the add row acts on the server already set up.
   L5  a hosted provider with a key comes back as one to add (control).
   L6  Enter on your own server's row no longer opens it (control).
 """
@@ -102,27 +100,24 @@ async def _on(pilot: Any, app: OnexTui, row: str) -> ProvidersScreen:
     return screen
 
 
-async def _on_local(pilot: Any, app: OnexTui) -> ProvidersScreen:
-    """The row that adds another local server."""
-    return await _on(pilot, app, "add:local")
-
-
-async def test_local_model_stays_available_and_says_another_can_be_added() -> None:
-    """L1."""
+async def test_local_model_is_listed_once_with_its_status() -> None:
+    """L1. AC69: Local Model is listed once, with no row to add another."""
     app, _ = _app()
     async with app.run_test(size=(140, 40)) as pilot:
         screen = await _available(pilot, app)
-        assert "add another server" in _cells(screen, "add:local")[1]
-        assert "not added" in _cells(screen, "anthropic")[1]
-        assert "not tested" in _cells(screen, "local")[1]
+        assert "add:local" not in _rows(screen)
+        assert _rows(screen).count("local") == 1
+        assert "not tested" in _cells(screen, "local")[2]
+        assert _cells(screen, "anthropic")[1:] == ["", ""]
 
 
 async def test_a_second_server_is_asked_for_and_read_at_its_own_address() -> None:
-    """L2 and L3."""
+    """L2 and L3. AC69 offers this from Local Model's model window; the window
+    it opens is the same one, asked for here directly."""
     app, runner = _app()
     async with app.run_test(size=(140, 40)) as pilot:
-        await _on_local(pilot, app)
-        await pilot.press("enter")
+        screen = await _on(pilot, app, "local")
+        screen._ask_key("local", change=False)
         await _settle(pilot)
         assert isinstance(app.screen, KeyScreen)
         field = app.screen.query_one("#ks-field", Input)
@@ -140,19 +135,6 @@ async def test_a_second_server_is_asked_for_and_read_at_its_own_address() -> Non
             if c[:2] == ("models", "discover")
         }
         assert read == {_TWO}
-
-
-async def test_test_and_remove_do_nothing_on_the_add_row() -> None:
-    """L4."""
-    app, runner = _app()
-    async with app.run_test(size=(140, 40)) as pilot:
-        screen = await _on_local(pilot, app)
-        before = list(runner.calls)
-        for key in ("x", "t"):
-            await pilot.press(key)
-            await _settle(pilot)
-            assert app.screen is screen
-        assert runner.calls == before
 
 
 async def test_control_a_hosted_provider_set_up_is_still_not_offered_again() -> None:

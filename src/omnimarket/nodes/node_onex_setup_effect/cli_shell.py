@@ -130,8 +130,15 @@ class TabBar(Horizontal):
         words, role = self._account()
         rest = max(self.app.size.width - used, 0)
         # The account gives way before a tab name does: its dot alone is left.
+        # The account gives way before a tab name does, a whole word at a
+        # time: the first name or "signed out", then its dot alone.
         if words and len(words) + 1 > rest:
-            words = words.split()[0]
+            shorter = (
+                say("page_head_signed_out_short")
+                if words == say("page_head_signed_out")
+                else " ".join(words.split()[:2])
+            )
+            words = shorter if len(shorter) + 1 <= rest else words.split()[0]
         middle = Text(" " * max(rest - len(words) - 1, 0), no_wrap=True)
         middle.append(words, style=style(role))
         middle.append(" ")

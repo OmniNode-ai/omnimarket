@@ -220,8 +220,9 @@ async def test_config_lists_yours_then_the_ones_to_add() -> None:
         assert rows[:2] == ["openrouter", "ollama"]
         rest = {row.removeprefix("add:") for row in rows[2:]}
         assert rest - {"ollama"} == _offered() - {"openrouter", "ollama"}
-        assert "key saved" in _cells(screen, "openrouter")[1]
-        assert "not added" in _cells(screen, "anthropic")[1]
+        # AC68, AC69: status is the last column; an available row is a name only.
+        assert "Ready" in _cells(screen, "openrouter")[2]
+        assert _cells(screen, "anthropic")[1:] == ["", ""]
         assert not screen.query("#views")
         assert not screen.query("#found")
         assert not screen.query("RadioSet")
@@ -570,7 +571,8 @@ async def test_config_opened_before_the_setup_read_then_lists_yours() -> None:
     app, _ = _make(runner)
     async with app.run_test(size=(160, 40)) as pilot:
         screen = await _config(pilot, app)
-        assert "key saved" not in " ".join(_cells(screen, _rows(screen)[0]))
+        # AC68: the status word for a set-up provider is Ready.
+        assert "Ready" not in " ".join(_cells(screen, _rows(screen)[0]))
         runner.release.set()
         await _settle(pilot, 20)
         assert _rows(screen)[:2] == ["openrouter", "ollama"]

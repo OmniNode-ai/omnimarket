@@ -61,13 +61,14 @@ __all__ = ["offline"]
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 
-TABS = ("Config", "Models", "Delegation", "Dashboard", "Docker")
+# AC67 renamed the first tab from Config to Providers.
+TABS = ("Providers", "Models", "Delegation", "Dashboard", "Docker")
 #: Settings is a page with the row, and no tab of its own.
 PAGES = ("config", "model", "delegation", "dashboard", "docker", "settings")
 SIZES = [(140, 40), (80, 24)]
 THEMES = ("onex-dark", "onex-light")
 SUBTITLES = {
-    "config": "providers and keys",
+    "config": "keys, and the models they give",
     "model": "which model every task tries first",
     "delegation": "let Claude Code hand tasks to your models",
     "dashboard": "usage, cost and savings",
@@ -92,14 +93,19 @@ async def test_every_page_has_the_tab_row(page: str, size: tuple[int, int]) -> N
         await command(pilot, page)
         assert not list(the_app.screen.query("#sidebar"))
         top = _names(the_app)
-        assert top.lstrip(" \u2502").startswith("Config"), top
+        assert top.lstrip(" \u2502").startswith("Providers"), top
         at = [top.index(name) for name in TABS]
         assert at == sorted(at), top
-        assert top.endswith("● Sample Person"), top
+        # AC67: "Providers" is three cells wider than "Config", so at 80 columns
+        # the account is the first name.
+        account = "● Sample" if size[0] == 80 else "● Sample Person"
+        assert top.endswith(account), top
         assert len(top) <= size[0] - 1, top
         lines = screen_lines(the_app)
         assert not lines[3].strip(), lines[3]
-        assert lines[4].strip().startswith(page.title()), lines[4]
+        # AC67: the Config page is titled Providers.
+        title = "Providers" if page == "config" else page.title()
+        assert lines[4].strip().startswith(title), lines[4]
         if size[0] >= 100:
             assert SUBTITLES[page] in lines[4], lines[4]
 
@@ -192,7 +198,9 @@ async def test_signed_out_is_said(size: tuple[int, int]) -> None:
         await command(pilot, "model")
         if not list(the_app.screen.query("#tab-bar")):
             pytest.skip("the sign-in screen is up")
-        assert _names(the_app).endswith("○ not signed in"), _names(the_app)
+        # AC67: at 80 columns the longer tab leaves room for the short form.
+        said = "○ signed out" if size[0] == 80 else "○ not signed in"
+        assert _names(the_app).endswith(said), _names(the_app)
 
 
 async def test_a_tab_is_opened_by_a_click() -> None:
@@ -284,7 +292,7 @@ async def test_other_tabs_are_grey_boxes(theme: str) -> None:
         await command(pilot, "model")
         fill = token(theme, "tab_open_fill")
         for key, word in (
-            ("config", "Config"),
+            ("config", "Providers"),
             ("delegation", "Delegation"),
             ("docker", "Docker"),
         ):

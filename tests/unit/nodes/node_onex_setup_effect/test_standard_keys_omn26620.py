@@ -89,8 +89,9 @@ def test_hints_end_the_same() -> None:
         assert hint.endswith("esc back · ? keys"), (name, hint)
         for banned in ("? more", "check", "use first"):
             assert banned not in hint, (name, hint)
-    assert words["config_last_check"] == "Last test"
-    assert "check" not in words["config_keys"]
+    # The Providers page (AC68) reads "Last test" from the Models word.
+    assert words["model_last_test"] == "Last test"
+    assert "check" not in words["config_test_again"]
 
 
 def test_models_has_no_key_or_auto() -> None:

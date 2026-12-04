@@ -91,34 +91,36 @@ async def test_config_is_providers_and_details(theme: str) -> None:
         await start(pilot, theme)
         await command(pilot, "config")
         shown = panels(the_app)
-        assert list(shown) == ["Providers", "Details"], list(shown)
-        listed = text_in(the_app, shown["Providers"])
+        # AC68, AC69: new panel titles, a bare count, names only to add, and
+        # the Details of the approved Providers picture.
+        assert list(shown) == ["Your providers", "OpenRouter"], list(shown)
+        listed = text_in(the_app, shown["Your providers"])
         lines = [line.strip("│╭╮╰╯─ ") for line in listed.splitlines()]
-        assert "2 added" in listed.splitlines()[0], listed.splitlines()[0]
+        assert " 2 " in listed.splitlines()[0], listed.splitlines()[0]
         order = [
             next(i for i, line in enumerate(lines) if line.startswith(word))
             for word in ("OpenRouter", "Local", "AVAILABLE TO ADD")
         ]
         assert order == sorted(order), lines
-        assert "not added" in listed, listed
+        assert "not added" not in listed, listed
         assert "Configured" not in listed
         buttons = [
             b for b in the_app.screen.query(Button) if b.display and b.region.area
         ]
         assert not buttons, [str(b.label) for b in buttons]
-        said = " ".join(text_in(the_app, shown["Details"]).split())
+        said = " ".join(text_in(the_app, shown["OpenRouter"]).split())
         for word in (
-            "Key saved",
+            "1 of 3 not working",
             "Last test",  # amendment 16 AC64: never "check"
             "hidden",
-            "Models it gives",
-            GEMINI,
-            "not tested",
+            "Models",
+            GEMINI.rsplit("/", 1)[-1],
+            "Not tested",
             "Stored",
             "Sent to",
         ):
             assert word in said, (word, said)
-        assert shown["Details"].region.x >= shown["Providers"].region.right
+        assert shown["OpenRouter"].region.x >= shown["Your providers"].region.right
 
 
 @pytest.mark.parametrize("theme", THEMES)
