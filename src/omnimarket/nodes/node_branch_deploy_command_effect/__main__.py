@@ -26,9 +26,16 @@ import sys
 from collections.abc import Mapping
 from typing import Final, Never
 
+from omnibase_spi.protocols.storage import ProtocolOverlayStore
+
 from omnimarket.handlers.bus_binding.node_broker import (
     NodeBrokerResolutionError,
     resolve_dialable_broker,
+)
+from omnimarket.handlers.delegation_scenario_settings import SecretStoreSettingsReader
+from omnimarket.handlers.overlay_store.store_wiring import (
+    KIND_INPUT,
+    build_overlay_store,
 )
 from omnimarket.models.bus_binding.model_node_broker import ModelNodeBroker
 from omnimarket.nodes.node_branch_deploy_command_effect.adapters.adapter_signing_key_store import (
@@ -90,6 +97,16 @@ class _KafkaBus:
             await producer.stop()
 
 
+def _overlay_store(environ: Mapping[str, str]) -> ProtocolOverlayStore | None:
+    """The central settings store the process's bootstrap inputs name, or None when they name none (bootstrap mode)."""
+    if not environ.get(KIND_INPUT, "").strip():
+        return None
+    return build_overlay_store(
+        environ,
+        fetch_secrets=lambda names: {name: environ.get(name, "") for name in names},
+    )
+
+
 def build_handler(*, environ: Mapping[str, str]) -> HandlerBranchDeployCommand:
     """Keep the bus dial and the handler assembly overridable by hermetic CLI callers."""
     broker = resolve_dialable_broker(NODE_NAME, environ=environ)
@@ -106,6 +123,8 @@ def build_handler(*, environ: Mapping[str, str]) -> HandlerBranchDeployCommand:
         overlay=overlay,
         environ=environ,
         signing_key_reader=signing_key_reader,
+        settings_store=SecretStoreSettingsReader(),
+        overlay_store=_overlay_store(environ),
     )
 
 
