@@ -69,7 +69,7 @@ welcome:
     title: "Setup Guide"
     min_height: 40
     steps:
-      - {id: config, title: Config, text: "Add providers, keys and models."}
+      - {id: config, title: Providers, text: "Add providers, keys and models."}
       - {id: model, title: Model, text: "Pick the model tried first."}
       - {id: delegation, title: Delegation, text: "Turn Claude Code delegation on or off."}
       - {id: dashboard, title: Dashboard, text: "See usage, cost and savings."}
@@ -743,7 +743,7 @@ words:
   dash_per_day: "Saved per day ($)"
   chart_block: "█"
   keys_title: Keys
-  keys_foot: "Type a task and press enter, or / to run a command."
+  keys_foot: "esc back · ? keys"
   hint_add_models: "space tick · ctrl+s save · esc back · ? keys"
   hint_model: "enter make 1st · t test · x remove · esc back · ? keys"
   hint_delegation_on: "space turn off · esc back · ? keys"
@@ -772,7 +772,7 @@ words:
   model_title: "Choose the model every task tries first"
   model_now: "Now: {current}"
   cannot_be_first: "{model} cannot be tried first: {reason}"
-  nothing_set_up: "No model is set up yet. Open the Config tab (Shift+Tab) to connect one."
+  nothing_set_up: "No model is set up yet. Open the Providers tab (Shift+Tab) to connect one."
   tab_too_small: "This window is {width}×{height}. The tabs need at least {min_width}×{min_height}: make the window bigger, or press Esc to go back."
   help_keys: "/ commands · ↑↓ history · tab complete · ctrl+p palette · esc close · ctrl+c quit"
   task_no_model: "No model is set up yet, so there is nothing to delegate to. Run /config to add a provider key or a local server."
@@ -1146,7 +1146,7 @@ words:
   claude_ready: "Claude Code: ready"
   claude_ready_off: "Claude Code does every task itself."
   claude_connected: "Small, clear tasks go to your models."
-  claude_no_model: "Not ready. Add a model in the Config tab first."
+  claude_no_model: "Not ready. Add a model in the Providers tab first."
   claude_no_plugin: "Not ready. The ONEX plugin is missing from Claude Code; turn this off and on again."
   claude_state_unread: "Not ready. Delegation's state could not be read. Reopen this tab to try again."
   claude_installed: "Ready to connect. Turning it on adds the ONEX plugin and its hook."
@@ -1284,6 +1284,9 @@ keys:
       - ["t", "test the provider"]
       - ["k", "change the key"]
       - ["x", "remove the provider"]
+      # OMN-26620 AC67: the Details scroll while the keyboard stays on the list.
+      - ["pageup", "scroll the Details up"]
+      - ["pagedown", "scroll the Details down"]
   - title: Models
     rows:
       - ["enter", "make the model 1st"]

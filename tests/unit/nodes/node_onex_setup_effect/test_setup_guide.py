@@ -1,6 +1,6 @@
 """OMN-26620: the Setup Guide is a static welcome guide.
 
-Four boxes (Config, Model, Delegation, Dashboard) each say what the feature does. They show
+Four boxes (Providers, Model, Delegation, Dashboard) each say what the feature does. They show
 no live status: those tabs already report it. A click or the keys 1 to 4 on an empty prompt
 open the matching tab. The guide comes first, the diagram below it under its own heading, and
 both go away once something is submitted.
@@ -85,4 +85,6 @@ async def test_the_guide_arrows_are_still() -> None:
 async def test_the_boxes_show_no_step_numbers() -> None:
     """Operator feedback: the 1 to 4 come off the boxes; the keys still work."""
     text = await _screen(OnexTui(load_status=_ready), (140, 46))
-    assert not re.search(r"\b[1-4]\s{1,3}(Config|Model|Delegation|Dashboard)", text)
+    assert not re.search(
+        r"\b[1-4]\s{1,3}(Providers|Model|Delegation|Dashboard)", text
+    )  # AC67
