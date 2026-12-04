@@ -205,6 +205,20 @@ def test_gate_refuses_a_document_answer_that_misses_its_contract() -> None:
 # -- the bus-less port ---------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _no_host_overlay_store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Read no overlay the host the test runs on holds (OMN-26656).
+
+    The overlay resolver puts the host's own overlay store (under ``HOME``) and
+    the overlay roots the environment names ahead of the
+    test's fixture root, so a lab host's measured input ceilings shadowed the
+    fixture and the document test failed there while it passed on a bare runner.
+    """
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("OMNI_HOME", raising=False)
+    monkeypatch.delenv("OMNIBASE_PATH", raising=False)
+
+
 def _no_escalation(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         port_mod, "resolve_delegation_backend", lambda *_a, **_k: _LOCAL_BACKEND
