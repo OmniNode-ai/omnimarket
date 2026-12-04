@@ -4351,13 +4351,18 @@ class ModelPickScreen(_TabbedScreen[None]):
 _DOCKER_ACTIVE = {"running", "starting", "paused", "unhealthy"}
 
 
+class DockerPanel(Panel):
+    def on_mount(self) -> None:
+        self.styles.padding = tui_design().docker.panel_padding
+
+
 class DockerLogScreen(ModalScreen[None]):
     """The last start output, kept for this app session."""
 
     CSS = """
-    DockerLogScreen { align: center middle; background: $background 70%; }
-    #docker-log { width: 90%; max-width: 110; height: 80%; padding: 1 2; }
-    #docker-log-output { height: 1fr; margin-bottom: 1; }
+    DockerLogScreen { align: center top; padding-top: 1; background: $background; }
+    #docker-log { width: 90%; max-width: 110; height: 1fr; margin-bottom: 1; }
+    #docker-log-output { height: 1fr; }
     """
     BINDINGS = [
         Binding("escape", "close", show=False),
@@ -4369,10 +4374,12 @@ class DockerLogScreen(ModalScreen[None]):
         self.output = output
 
     def compose(self) -> ComposeResult:
-        with Panel(_say("docker_log_title"), id="docker-log"):
-            with VerticalScroll(id="docker-log-output"):
-                yield Static(Text(self.output or _say("docker_log_empty")))
-            yield Static(_tab_hint("docker_log_hint"))
+        with (
+            DockerPanel(_say("docker_log_title"), id="docker-log"),
+            VerticalScroll(id="docker-log-output"),
+        ):
+            yield Static(Text(self.output or _say("docker_log_empty")))
+        yield HintLine(_tab_hint("docker_log_hint"))
 
     def action_close(self) -> None:
         self.dismiss(None)
@@ -4391,7 +4398,6 @@ class DockerScreen(_TabbedScreen[None]):
 
     CSS = """
     DockerScreen.-shelled #dockerbox { padding: 1 0 1 1; layout: horizontal; }
-    #dockerbox Panel { padding: 1 2; }
     #docker-stack { width: 6fr; margin-right: 1; overflow-y: auto; }
     #docker-about { width: 5fr; }
     #xstate, #xnote, #docker-services, #docker-action { height: auto; }
@@ -4399,6 +4405,7 @@ class DockerScreen(_TabbedScreen[None]):
     """
     BINDINGS = [
         Binding("escape", "cancel", _say("button_cancel")),
+        Binding("r", "refresh_stack", show=False),
         Binding("s", "toggle_stack", _say("button_start"), show=False),
         Binding("enter", "show_log", _say("docker_log_title"), show=False),
     ]
@@ -4411,17 +4418,22 @@ class DockerScreen(_TabbedScreen[None]):
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="dockerbox"):
-            with Panel(tui_design().docker.title, id="docker-stack"):
+            with DockerPanel(tui_design().docker.title, id="docker-stack"):
                 yield Static("", id="xstate")
                 yield Static("", id="docker-services")
                 yield Static("", id="docker-action")
                 yield Static("", id="xnote")
-            with Panel(_say("docker_about_title"), id="docker-about"):
+            with DockerPanel(_say("docker_about_title"), id="docker-about"):
                 yield Static(Text(_say("docker_about")))
 
     def on_mount(self) -> None:
         self.query_one("#xnote").display = False
-        self.run_worker(self._read_state(), group="docker-state")
+        self.action_refresh_stack()
+
+    def action_refresh_stack(self) -> None:
+        if not self._busy:
+            self._note("")
+            self.run_worker(self._read_state(), group="docker-state", exclusive=True)
 
     async def _read_state(self) -> None:
         app = cast(OnexTui, self.app)
@@ -4429,12 +4441,20 @@ class DockerScreen(_TabbedScreen[None]):
         self._up = any(state in _DOCKER_ACTIVE for _, state in rows)
         self.show_hint()
         problem = app.docker_problem
-        head = _say("docker_running" if self._up else "docker_stopped")
-        if self._up and app.docker_since is not None:
-            head = _say("docker_running_since", time=f"{app.docker_since:%H:%M}")
+        states = {state for _, state in rows}
         if problem:
             head = _say("docker_problem", reason=_say(problem).replace(". ", ".\n", 1))
-        colour = "warning" if problem else "success" if self._up else "muted"
+            colour = "warning"
+        elif self._up and states.intersection({"paused", "unhealthy", "exited"}):
+            head, colour = _say("docker_impaired"), "warning"
+        elif "starting" in states:
+            head, colour = _say("docker_starting"), "warning"
+        elif "running" in states:
+            head, colour = _say("docker_running"), "success"
+            if app.docker_since is not None:
+                head = _say("docker_running_since", time=f"{app.docker_since:%H:%M}")
+        else:
+            head, colour = _say("docker_stopped"), "muted"
         self.query_one("#xstate", Static).update(
             Text(head, style=_style(colour, "bold"))
         )
@@ -8312,34 +8332,24 @@ class OnexTui(App[int]):
 
     async def docker_start(self) -> Text:
         """Start the shipped compose project and retain the last start output."""
-        words = tui_design().docker
-        stack = Path(__file__).parent / "stack"
-        argv = tuple(
-            part.format(
-                compose_file=stack / "compose.yaml",
-                topology_file=stack / "topology.yaml",
-            )
-            for part in words.start
+        from omnimarket.nodes.node_onboarding_clean_vm_walk_effect.handlers.receipt_redaction import (
+            redact,
         )
-        code, out, err = await self._runner.capture(argv)
-        if not code:
-            self.docker_log = out.strip() or words.started
-            return Text(words.started, style=_style("success"))
-        reason = self._docker_failure(out + "\n" + err, words.failed)
-        self.docker_log = reason
-        return Text(reason, style=_style("warning"))
+        from omnimarket.nodes.node_onex_setup_effect.cli_stack import start_stack
+
+        words = tui_design().docker
+        code, err, out = await start_stack()
+        output = "\n".join(part.strip() for part in (out, err) if part.strip())
+        note = self._docker_failure(code, err, words.failed) if code else words.started
+        self.docker_log = redact(Text.from_ansi(output).plain) if output else note
+        return Text(note, style=_style("warning" if code else "success"))
 
     @staticmethod
-    def _docker_failure(output: str, fallback: str) -> str:
-        heard = output.lower()
-        return next(
-            (
-                cause.say
-                for cause in tui_design().docker.causes
-                if any(phrase in heard for phrase in cause.match)
-            ),
-            fallback,
-        )
+    def _docker_failure(code: int, error: str, fallback: str) -> str:
+        from omnimarket.nodes.node_onex_setup_effect.cli_stack import engine_problem
+
+        problem = engine_problem(code, error)
+        return _say(f"docker_{problem}") if problem else fallback
 
     async def docker_state(self) -> tuple[tuple[str, str], ...]:
         """Read the service list, availability and start time together."""
@@ -8352,10 +8362,12 @@ class OnexTui(App[int]):
         found = report.get("stack")
         problem = report.get("problem")
         self.docker_problem = None
-        if problem == "unavailable" or (
-            code and self._docker_failure(out + "\n" + err, "")
-        ):
-            self.docker_problem = "docker_unavailable"
+        if code and not problem:
+            from omnimarket.nodes.node_onex_setup_effect.cli_stack import engine_problem
+
+            problem = engine_problem(code, err or out)
+        if problem in ("permission", "unavailable"):
+            self.docker_problem = f"docker_{problem}"
         elif code or problem or not isinstance(found, list):
             self.docker_problem = "docker_unreadable"
 
@@ -8377,7 +8389,7 @@ class OnexTui(App[int]):
         words = tui_design().docker
         code, out, err = await self._runner.capture(tuple(words.stop))
         if code:
-            reason = self._docker_failure(out + "\n" + err, _say("docker_stop_failed"))
+            reason = self._docker_failure(code, err or out, _say("docker_stop_failed"))
             return Text(reason, style=_style("warning"))
         return Text(words.stopped, style=_style("success"))
 

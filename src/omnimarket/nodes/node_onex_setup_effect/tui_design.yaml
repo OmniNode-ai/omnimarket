@@ -440,23 +440,19 @@ dashboard:
   could_not: "Could not {action} the dashboard. Run /doctor."
   could_not_read: "Could not read the dashboard. Run /doctor."
 
-# /docker (OMN-26689): the full self-hosted stack, for users who want more
-# features. Start runs the onex setup command below; a failure is read against
-# `causes` and one plain sentence is shown, never the raw output.
+# AC78 and AC79. The page and log use the same panel padding.
 docker:
   title: Self-hosted stack
-  # {compose_file} and {topology_file} are the files shipped in this package.
-  start: [setup, --path, docker, --no-interactive, --compose-file, "{compose_file}", --topology-file, "{topology_file}"]
+  panel_padding: [1, 2]
   status: [stack, status, --json]
   stop: [stack, stop]
   # AC78
   names: {postgres: Database, redpanda: Event bus}
   started: "The stack is starting."
   stopped: "The stack is stopped."
-  failed: "The stack did not start. Open Docker Desktop, then press s to retry."
-  causes:
-    - match: ["command not found", "no such file or directory", "was not found", "not installed", "docker not found", "docker daemon", "daemon is not running", "docker.sock", "dockerdesktop", "docker_engine"]
-      say: &docker_unavailable "Docker isn't running. Open Docker Desktop, or get it at docker.com, then press s."
+  failed: |-
+    The stack did not start.
+    Open Docker Desktop, then press s to retry.
 
 # /config, /model and /delegation are three tabs of one place: Tab and
 # Shift+Tab move between them, and a click on a tab opens it.
@@ -524,7 +520,10 @@ words:
     Needs Docker running.
   # AC78
   docker_problem: "● {reason}"
-  docker_unavailable: *docker_unavailable
+  docker_unavailable: "Docker isn't running. Open Docker Desktop, or get it at docker.com, then press s."
+  docker_permission: "Docker refused access. Ask for access to Docker, then press s."
+  docker_impaired: "● Not working: a service needs attention"
+  docker_starting: "○ Starting"
   docker_unreadable: "Couldn't read the stack. Open Docker Desktop, then press s to retry."
   docker_stop_failed: "The stack did not stop. Open Docker Desktop, then press s to retry."
   docker_running: "● Running"
@@ -1160,6 +1159,7 @@ keys:
     rows:
       - ["s", "start or stop the stack"]
       - ["enter", "show the last start log"]
+      - ["r", "refresh the stack status"]
       - ["r", "read the usage again"]
 
 # /theme registry (OMN-26620 AC5).

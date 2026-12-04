@@ -52,6 +52,40 @@ def _rows(text: str) -> list[dict[str, object]]:
     return [row for row in found if isinstance(row, dict)]
 
 
+def engine_problem(code: int, error: str) -> str | None:
+    """Distinguish an unreachable engine from denied access and project errors."""
+    message = error.lower()
+    if "permission denied" in message or "access is denied" in message:
+        return "permission"
+    if code == 127 or any(
+        phrase in message
+        for phrase in (
+            "cannot connect to the docker daemon",
+            "is the docker daemon running",
+            "daemon is not running",
+            "docker: command not found",
+            "docker not found",
+        )
+    ):
+        return "unavailable"
+    if "dial tcp" in message and "connection refused" in message:
+        return "unavailable"
+    if any(
+        endpoint in message
+        for endpoint in ("docker.sock", "dockerdesktop", "docker_engine")
+    ) and any(
+        failure in message
+        for failure in ("connection refused", "no such file", "cannot find the file")
+    ):
+        return "unavailable"
+    return None
+
+
+async def start_stack() -> tuple[int, str, str]:
+    """Start the same compose project as status and stop. Return code, stderr and stdout."""
+    return await run_compose([*compose_base_command(COMPOSE_FILE, None), "up", "-d"])
+
+
 @click.group("stack", help="The self-hosted stack that /docker starts.")
 @click.pass_context
 def stack_group(ctx: click.Context) -> None:
@@ -82,18 +116,7 @@ def status_command(json_output: bool) -> None:
     if json_output:
         report: dict[str, object] = {"stack": services}
         if code:
-            unavailable = code == 127 or any(
-                phrase in err.lower()
-                for phrase in (
-                    "cannot connect to the docker daemon",
-                    "is the docker daemon running",
-                    "daemon is not running",
-                    "docker.sock",
-                    "dockerdesktop",
-                    "docker_engine",
-                )
-            )
-            report["problem"] = "unavailable" if unavailable else "unreadable"
+            report["problem"] = engine_problem(code, err) or "unreadable"
         else:
             # Compose ps has a humanised uptime but no exact start time.
             ids = [

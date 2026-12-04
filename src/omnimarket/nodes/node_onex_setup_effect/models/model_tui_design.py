@@ -428,24 +428,13 @@ class ModelTuiDashboard(BaseModel):
     could_not_read: str
 
 
-class ModelTuiDockerCause(BaseModel):
-    """One reason Start cannot run: the phrases a failed run's output holds
-    (matched without case) and the plain sentence the tab shows instead."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    match: tuple[str, ...] = Field(min_length=1)
-    say: str = Field(min_length=1)
-
-
 class ModelTuiDocker(BaseModel):
-    """/docker (OMN-26689): the self-hosted stack's tab. The onex command Start
-    runs and every sentence are data here; the screen holds none of them."""
+    """The self-hosted stack's panel spacing, service labels and action messages."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     title: str
-    start: tuple[str, ...] = Field(min_length=1)
+    panel_padding: tuple[int, int]
     #: The stack's per-service state read, and the stop command (OMN-26689).
     status: tuple[str, ...] = Field(min_length=1)
     stop: tuple[str, ...] = Field(min_length=1)
@@ -453,9 +442,6 @@ class ModelTuiDocker(BaseModel):
     started: str
     stopped: str
     failed: str
-    #: Tried in order against a failed Start's output; the first match is shown
-    #: alone and the raw text never is.
-    causes: tuple[ModelTuiDockerCause, ...] = Field(min_length=1)
 
 
 class ModelTuiActivity(BaseModel):
