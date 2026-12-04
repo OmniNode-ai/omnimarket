@@ -5,6 +5,13 @@ summary: 'The capture silence watch''s unit on h201 ticked with two silence alar
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn24342-ac1-accepted-20261204t1345z:
+    - label: AC1
+      criterion_hash: 89b7557133be6f59b244fff520e5c24f1882935e22c82d985afc0cfcb4b1ab01
+      proposed_by: lane=dod-closeout-bind-2026-12-04T1345Z-c2
+      accepted_by: lane=dod-closeout-accept-2026-12-04T1345Z-c2
 requirements:
 - id: req-omn24342-broker-binding
   statement: The capture silence watch publishes its alarms, heartbeat and evaluation through the broker its overlay declares, so a due alarm reaches the bus and the tick exits 0 or 2 with every delivery published.
@@ -50,6 +57,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/test_capture_silence_watch_broker_binding.py tests/test_omn19975_capture_silence_watch.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn24342-ac1-accepted-20261204t1345z
+  description: 'AC1: a non-dry publish dials the declared broker with its security settings and ignores KAFKA_BROKERS; no declaration is exit 3 with every alarm unpublished; a dry run never resolves a broker.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_capture_silence_watch_broker_binding.py -k 'dials or no_declared or dry_run' -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn24342-integration-proof
   description: the binding test, the node tests and the golden chain run on a lab host at the pushed head; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check
