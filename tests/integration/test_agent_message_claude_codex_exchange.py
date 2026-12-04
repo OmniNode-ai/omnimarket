@@ -17,7 +17,6 @@ import os
 import sys
 import time
 import uuid
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -37,10 +36,13 @@ _POLL_SECONDS = 3.0
 
 
 def _server(lane: str) -> StdioServerParameters:
+    """The group the `agent-message` entry point names, run as `onex agent-message` runs it."""
     return StdioServerParameters(
-        command=str(Path(sys.executable).parent / "onex"),
+        command=sys.executable,
         args=[
-            "agent-message",
+            "-c",
+            "from omnimarket.nodes.node_agent_message_client_effect.cli import "
+            "agent_message_group; agent_message_group()",
             "serve-mcp",
             "--bus-lane",
             "dev",
