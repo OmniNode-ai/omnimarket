@@ -61,6 +61,7 @@ from textual.content import Content
 from textual.coordinate import Coordinate
 from textual.css.query import NoMatches
 from textual.screen import ModalScreen, Screen
+from textual.strip import Strip
 from textual.theme import Theme
 from textual.timer import Timer
 from textual.visual import VisualType
@@ -3234,6 +3235,15 @@ class _RecentTasks(OptionList):
             return
         super().action_cursor_up()
 
+    def render_line(self, y: int) -> Strip:
+        """A separator is the blank row between tasks. With nothing painted
+        behind, no colour hides its rule, so the rule is not drawn."""
+        strip = super().render_line(y)
+        marks = set(strip.text.strip())
+        if len(marks) == 1 and not next(iter(marks)).isalnum():
+            return Strip.blank(strip.cell_length, self.rich_style)
+        return strip
+
 
 def _fallback_chain(selection: ModelTuiSelection, order: Sequence[str]) -> list[str]:
     """The model tried first and the next one delegation tries; none under Auto,
@@ -3283,8 +3293,7 @@ class DelegationScreen(_TabbedScreen[None]):
     #where-path { height: 1fr; }
     #where-week { height: auto; padding: 0 2 1 2; }
     #recent { height: 1fr; border: none; padding: 0; margin: 0 1; background: $background; scrollbar-size-vertical: 1; }
-    #recent > .option-list--separator { color: $background; }
-    DelegationScreen.-shelled:focus-within #where-panel { border: round $border; }
+        DelegationScreen.-shelled:focus-within #where-panel { border: round $border; }
     #where-text { height: auto; padding: 1 2 0 2; }
     #dhead { height: 1; }
     #dtitle { width: 1fr; text-style: bold; color: $foreground; }
@@ -6041,6 +6050,9 @@ class SettingsScreen(ModalScreen[None]):
     #senvs Static { width: auto; margin-right: 1; }
     #senvs Button { width: auto; margin-right: 1; }
     #settings-theme { margin: 1 0; }
+    /* One filled line: the library's raised edges need a painted screen. */
+    #settings-theme, #senvs Button { height: 1; min-width: 10; border: none; padding: 0 1; background: $chip; color: $foreground; }
+    #settings-theme:focus, #senvs Button:focus { background: $select-tint; text-style: bold; }
     #snote { height: auto; }
     """
     BINDINGS = [

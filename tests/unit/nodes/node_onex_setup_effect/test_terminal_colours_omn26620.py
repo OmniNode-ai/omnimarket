@@ -7,6 +7,8 @@ Failure modes:
   TC2  a truecolour terminal reached over ssh is drawn in 16 colours.
   TC3  an ansi theme is turned into the library's own colours.
   TC4  a theme paints its own background over the terminal's.
+  TC5  lines meant to be invisible show over the terminal's background.
+  TC6  a button is drawn as a broken black box.
 """
 
 from __future__ import annotations
@@ -109,3 +111,31 @@ async def test_nothing_is_painted_behind_the_screen(page: str, theme: str) -> No
         cells = screen_cells(the_app)
         painted = {c.bg for c in (cells[1][-30], cells[-2][-30], cells[20][1])}
         assert painted == {"terminal"}, painted
+
+
+@pytest.mark.parametrize("theme", THEMES)
+async def test_no_line_is_drawn_between_recent_tasks(theme: str) -> None:
+    """TC5: with nothing painted, a separator in the background colour shows."""
+    the_app = app()
+    async with the_app.run_test(size=(140, 40)) as pilot:
+        await start(pilot, theme)
+        await command(pilot, "delegation")
+        rows = [
+            text_of(r) for r in lines_of(the_app, the_app.screen.query_one("#recent"))
+        ]
+        assert not [r for r in rows if "─" in r or "━" in r], rows
+        tasks = [i for i, r in enumerate(rows) if ":" in r]
+        assert tasks[1] - tasks[0] == 2, rows
+
+
+@pytest.mark.parametrize("theme", THEMES)
+async def test_the_theme_button_is_one_filled_line(theme: str) -> None:
+    """TC6: with nothing painted, the library's button edges show as a black box."""
+    the_app = app()
+    async with the_app.run_test(size=(140, 40)) as pilot:
+        await start(pilot, theme)
+        await command(pilot, "settings")
+        button = the_app.screen.query_one("#settings-theme")
+        assert button.region.height == 1, button.region
+        row = text_of(lines_of(the_app, button)[0])
+        assert row.strip() == "Change theme", row
