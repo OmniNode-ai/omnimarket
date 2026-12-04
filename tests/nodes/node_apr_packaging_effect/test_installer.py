@@ -87,8 +87,15 @@ def _write_synthetic_core(path: Path) -> Path:
         b"    else:\n"
         b"        print('synthetic core command')\n"
         b"    return 0\n"
+        b"cli.list_commands = lambda ctx: ['prototype']\n"
+        b"cli.get_command = lambda ctx, name: cli\n"
+    )
+    # The installer loads every listed command through click, as real core allows.
+    click = (
+        b"class Context:\n    def __init__(self, command, info_name):\n        pass\n"
     )
     files = {
+        "click/__init__.py": click,
         "omnibase_core/__init__.py": b'"""Synthetic test dependency."""\n',
         "omnibase_core/cli/__init__.py": b'"""Synthetic CLI."""\n',
         "omnibase_core/cli/cli_commands.py": module,
@@ -110,6 +117,16 @@ def _write_synthetic_core(path: Path) -> Path:
         for name, content in sorted(files.items()):
             archive.writestr(name, content)
     return path
+
+
+def _path_entries_without_launchers() -> list[str]:
+    """PATH without any onex already on it (the test venv's own, a developer's),
+    which the installer rightly refuses to install beside."""
+    return [
+        entry
+        for entry in os.environ.get("PATH", "").split(os.pathsep)
+        if not any((Path(entry) / name).exists() for name in ("onex", "omni-agent"))
+    ]
 
 
 class SlimInstallerIntegrationTests(unittest.TestCase):
@@ -246,6 +263,11 @@ class SlimInstallerIntegrationTests(unittest.TestCase):
     def _install_env(self, case_root: Path) -> dict[str, str]:
         uv = shutil.which("uv")
         assert uv is not None
+        # uv's own folder can hold an onex too (~/.local/bin), so link uv alone.
+        uv_only = case_root / "uv-only"
+        uv_only.mkdir(parents=True, exist_ok=True)
+        if not (uv_only / "uv").exists():
+            (uv_only / "uv").symlink_to(uv)
         env = os.environ.copy()
         env.update(
             {
@@ -261,7 +283,9 @@ class SlimInstallerIntegrationTests(unittest.TestCase):
                 "UV_OFFLINE": "1",
                 "UV_PYTHON_DOWNLOADS": "never",
                 "ONEX_INSTALL_FIND_LINKS": str(self.wheelhouse),
-                "PATH": f"{Path(uv).parent}{os.pathsep}{env.get('PATH', '')}",
+                "PATH": os.pathsep.join(
+                    [str(uv_only), *_path_entries_without_launchers()]
+                ),
                 "SHELL": "/bin/bash",
             }
         )
