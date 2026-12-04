@@ -15,7 +15,8 @@ class ModelCloneSyncUnitsRequest(BaseModel):
     ``unit`` names a declaration in this node's contract: ``canonical-clone-sync`` (launchd) or
     ``canonical-clone-sync-systemd`` (a systemd user timer). ``registry_root`` is the registry root the tick runs from and
     ``ledger_path`` the rolling ledger its converge rows go to and ``ledger_env`` the name of the environment
-    variable the tick reads that path from; none has a default.
+    variable the tick reads that path from; ``overlay_roots`` is the value of ``ONEX_SKILL_OVERLAY_ROOTS``, so the
+    installer names no overlay checkout. None has a default.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -26,6 +27,7 @@ class ModelCloneSyncUnitsRequest(BaseModel):
     registry_root: str
     ledger_path: str
     ledger_env: str
+    overlay_roots: str
     onex_state_dir: str | None = None
 
 

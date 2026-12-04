@@ -91,6 +91,7 @@ def agent_environment(
             str(template)
             .replace("{home}", request.home)
             .replace("{registry_root}", request.registry_root)
+            .replace("{overlay_roots}", request.overlay_roots)
         )
     return env
 

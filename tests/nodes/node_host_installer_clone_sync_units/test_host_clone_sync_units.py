@@ -56,6 +56,7 @@ def _request(
             "registry_root": str(root),
             "ledger_path": str(tmp_path / "ledger.md"),
             "ledger_env": LEDGER_ENV,
+            "overlay_roots": str(root / "overlay-checkout"),
         }
     )
 
@@ -68,7 +69,7 @@ def test_the_tick_reaches_the_lab_alarm_delivery_overlay_from_the_registry_root(
     request = _request(tmp_path, unit)
     result = HandlerCloneSyncUnits(Recorder()).handle(request)
     assert result.exit_code == 0, result.stderr
-    roots = f"{request.registry_root}/overlays/overlays"
+    roots = request.overlay_roots
     if unit.endswith("systemd"):
         service = result.rendered["onex-canonical-clone-sync.service"]
         assert f"ONEX_SKILL_OVERLAY_ROOTS={roots}" in service
@@ -200,10 +201,9 @@ def test_a_systemd_status_reads_the_journal(tmp_path: Path) -> None:
 
 def test_both_declared_units_name_the_overlay_root() -> None:
     for name, unit in load_units().items():
-        assert (
-            unit["environment"]["ONEX_SKILL_OVERLAY_ROOTS"]
-            == "{registry_root}/overlays/overlays"
-        ), name
+        assert unit["environment"]["ONEX_SKILL_OVERLAY_ROOTS"] == "{overlay_roots}", (
+            name
+        )
 
 
 def test_a_systemd_install_is_checked_with_list_timers(tmp_path: Path) -> None:

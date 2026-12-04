@@ -57,8 +57,8 @@ metadata:
 execution:
   deterministic: false
   side_effects: true
-# The unit declarations, moved from the private host installer contract. `environment` values have {home} and
-# {registry_root} filled at install; ONEX_SKILL_OVERLAY_ROOTS lets the tick find the lab alarm delivery overlay.
+# The unit declarations, moved from the private host installer contract. `environment` values have {home}, {registry_root} and
+# {overlay_roots} filled at install; ONEX_SKILL_OVERLAY_ROOTS lets the tick find the lab alarm delivery overlay.
 units:
   canonical-clone-sync:
     platform: launchd
@@ -72,7 +72,7 @@ units:
     engine: omniclaude/plugins/onex/hooks/lib/canonical_clone_sync.py
     state_directory: .onex_state/canonical-clone-sync
     environment:
-      ONEX_SKILL_OVERLAY_ROOTS: "{registry_root}/overlays/overlays"
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlay_roots}"
   canonical-clone-sync-systemd:
     platform: systemd
     unit_name: onex-canonical-clone-sync
@@ -85,7 +85,7 @@ units:
     state_directory: .onex_state/canonical-clone-sync
     timeout_seconds: 900
     environment:
-      ONEX_SKILL_OVERLAY_ROOTS: "{registry_root}/overlays/overlays"
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlay_roots}"
 # The broker grants the node's two topics need (coverage gate): the runtime login reads the command and writes the answer.
 broker_acl_grants:
 - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
