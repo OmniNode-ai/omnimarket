@@ -257,16 +257,27 @@ async def run_drill(
         if not writer.merged:
             result.failures.append("the landing tick merged nothing")
 
-        for event in _merge_events(writer):
+        merge_events = _merge_events(writer)
+        for event in merge_events:
             envelope = ModelEventEnvelope[dict[str, object]](
                 payload=event.model_dump(mode="json"),
                 event_type=event_type_for(topics.merged),
             )
             await bus.publish(topics.merged, event.repo.encode(), _bytes(envelope))
+        # Each merge starts a separate task. Stopping the host after the first
+        # command can cancel a later task before it publishes.
         try:
-            await wait_for(lambda: len(result.commands) >= 1, timeout=0.5)
+            await wait_for(
+                lambda: len(result.commands) >= len(merge_events), timeout=0.5
+            )
         except AssertionError:
-            result.failures.append("no redeploy-start command was published")
+            if not result.commands:
+                result.failures.append("no redeploy-start command was published")
+            else:
+                result.failures.append(
+                    f"observed {len(result.commands)} redeploy-start commands "
+                    f"for {len(merge_events)} merges before the timeout"
+                )
     except RuntimeStoppedError as exc:
         result.failures.append(f"redeploy trigger needs the runtime: {exc}")
     finally:
@@ -295,7 +306,24 @@ def _hosted_by_runtime(bus: Bus, runtime: DrillRuntime) -> RuntimeAttachedBus:
     return RuntimeAttachedBus(bus, runtime)
 
 
-def test_runtime_down_a_fix_lands_and_the_redeploy_trigger_fires() -> None:
+def test_runtime_down_a_fix_lands_and_the_redeploy_trigger_fires(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    start_topic = load_dev_merge_redeploy_topics().start_command
+    publish = Bus.publish
+    starts = 0
+
+    async def delay_second_start(
+        bus: Bus, topic: str, key: bytes | None, value: bytes, *args: Any, **kwargs: Any
+    ) -> None:
+        nonlocal starts
+        if topic == start_topic:
+            starts += 1
+            if starts == 2:
+                await asyncio.sleep(0.08)
+        await publish(bus, topic, key, value, *args, **kwargs)
+
+    monkeypatch.setattr(Bus, "publish", delay_second_start)
     result = asyncio.run(run_drill(_trigger_contract(), _served_by_lab_host))
 
     assert result.failures == []
