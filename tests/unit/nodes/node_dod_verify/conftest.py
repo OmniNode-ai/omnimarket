@@ -84,3 +84,11 @@ def _no_live_durable_gate(monkeypatch: pytest.MonkeyPatch) -> None:
     host's OCC clone; a suite that does not test the gate runs none of them.
     The repo-first suite restores the real method and injects its probes."""
     monkeypatch.setattr(EvidenceCollector, "run_durable_gate", lambda _self: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_inherited_clone_refresh(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``collect()`` setdefaults this for the local gate (OMN-26725), so one test
+    leaves it set in its worker and a later one sees a behind clone
+    fast-forwarded where it expects a refusal."""
+    monkeypatch.delenv("DOD_VERIFY_REFRESH_PRODUCT_CLONE", raising=False)
