@@ -149,7 +149,8 @@ def test_the_model_tab_points_to_the_config_tab() -> None:
     """F4."""
     words = cli_tui._say("nothing_set_up")
     assert "Type /config" not in words, words
-    assert "Config tab" in words, words
+    # AC67 renamed the Config tab to Providers.
+    assert "Providers tab" in words, words
 
 
 def test_the_cli_refusal_on_a_new_install_reads_as_never_used(tmp_path) -> None:

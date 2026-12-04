@@ -1283,7 +1283,7 @@ class KeysScreen(ModalScreen[None]):
 
     CSS = """
     KeysScreen { align: center middle; background: $background 70%; }
-    #keys-panel { width: 94; max-width: 100%; height: auto; max-height: 100%; border: round $accent; border-title-color: $accent; border-title-style: bold; padding: 1 3; background: $surface; overflow-y: auto; }
+    #keys-panel { width: 94; max-width: 100%; height: auto; max-height: 100%; border: round $accent; border-title-color: $accent; border-title-style: bold; padding: 1 2; background: $surface; overflow-y: auto; }
     #keys-columns { height: auto; layout: grid; grid-size: 2; grid-gutter: 1 2; grid-rows: auto; }
     KeysScreen.-narrow #keys-columns { grid-size: 1; }
     .keys-group { height: auto; }

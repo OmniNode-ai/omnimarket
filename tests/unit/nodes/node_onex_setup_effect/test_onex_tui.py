@@ -1101,7 +1101,8 @@ async def test_model_with_nothing_set_up_points_to_setup() -> None:
             await pilot.pause()
         note = str(app.screen.query_one("#pnote").render())
         assert cli_tui._say("nothing_set_up") in note, note
-        assert "Config tab" in note, note
+        # AC67 renamed the Config tab to Providers.
+        assert "Providers tab" in note, note
 
 
 async def test_clear_empties_the_output() -> None:

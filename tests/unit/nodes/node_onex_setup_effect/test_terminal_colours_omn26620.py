@@ -36,7 +36,8 @@ __all__ = ["offline"]
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 
 THEMES = ("onex-dark", "onex-light")
-STEPS = ("Config", "Model", "Delegation", "Dashboard")
+# AC67 renamed the Config tab to Providers.
+STEPS = ("Providers", "Model", "Delegation", "Dashboard")
 
 
 @pytest.mark.parametrize(
