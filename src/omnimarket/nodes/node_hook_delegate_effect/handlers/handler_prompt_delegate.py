@@ -30,7 +30,7 @@ import os
 import re
 import sys
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -159,6 +159,11 @@ def context_output(context: str) -> str:
     )
 
 
+def _has_lone_surrogate(text: str) -> bool:
+    """A UTF-16 surrogate code point, which JSON can carry and UTF-8 cannot."""
+    return any("\ud800" <= char <= "\udfff" for char in text)
+
+
 class HandlerPromptDelegate:
     """Delegates one prompt through HandlerHookDelegate and composes the hook output."""
 
@@ -208,7 +213,8 @@ class HandlerPromptDelegate:
             # A lone surrogate, a damaged pricing manifest or a full disk alike
             # are reported and the prompt goes on.
             message = f"onex: routing log not written: {exc}\n"
-            sys.stderr.write(message.encode("utf-8", "backslashreplace").decode())
+            with suppress(Exception):  # a closed stderr is ignored (R2-I3)
+                sys.stderr.write(message.encode("utf-8", "backslashreplace").decode())
 
     def _decide(self, request: ModelPromptDelegateRequest) -> ModelPromptDelegateResult:
         # The switch and the flag come first, so a paused or sensitive prompt is
@@ -222,6 +228,15 @@ class HandlerPromptDelegate:
                 request.session_id,
                 EnumPromptDelegateOutcome.SENSITIVE,
                 rule="sensitive",
+            )
+        if _has_lone_surrogate(request.prompt):
+            # Checked on the whole prompt, fences and quotes included, before
+            # route() sets any of it aside (R2-I3): text that cannot be
+            # encoded is not text the model can be given.
+            return self._pass(
+                request.session_id,
+                EnumPromptDelegateOutcome.NOT_SELF_CONTAINED,
+                rule="not_english",
             )
         decided = route(request.prompt)
         if decided.outcome is not None:
@@ -323,7 +338,9 @@ class HandlerPromptDelegate:
     @staticmethod
     def _history_file(session_id: str) -> Path:
         root = Path(os.environ.get("ONEX_STATE_DIR", str(Path.home() / ".onex_state")))
-        name = hashlib.sha256((session_id or "no-session").encode()).hexdigest()
+        name = hashlib.sha256(
+            (session_id or "no-session").encode("utf-8", "surrogatepass")
+        ).hexdigest()
         return root / "claude_prompt_history" / f"{name}.json"
 
     @classmethod

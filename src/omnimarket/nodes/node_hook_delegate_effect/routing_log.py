@@ -39,12 +39,16 @@ def record_routing_decision(
         {
             "decision_id": str(uuid4()),
             "recorded_at": datetime.now(UTC),
-            "session_sha256": hashlib.sha256(session_id.encode()).hexdigest(),
+            "session_sha256": hashlib.sha256(
+                session_id.encode("utf-8", "surrogatepass")
+            ).hexdigest(),
             "route": route,
             "reason_code": reason_code,
             "rule": rule,
             "prompt_length": len(prompt),
-            "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
+            "prompt_sha256": hashlib.sha256(
+                prompt.encode("utf-8", "surrogatepass")
+            ).hexdigest(),
             "model": model,
             "run_id": run_id,
             "outcome": outcome,
