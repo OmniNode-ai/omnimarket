@@ -25,6 +25,21 @@ requirements:
     acceptance:
       - id: AC3
         statement: "AC3: a harness call is judged by the skill's quality gate, climbs from glm-5.3-flash to glm-5.3 when the gate rejects a code-class answer, and writes one cost record per attempt, so a delegation_events row for it has attempts of 1 or more and a cost record -- falsifier: uv run pytest -k harness_handler_gate_escalation_cost in omnimarket fails, or a recorded harness attempt (fixture from a real dev row) yields no cost row"
+  - id: req-omn26219-dev-rows-take-harness-handler
+    statement: "20 real delegations on dev take the harness handler with a cost record and a terminal each."
+    acceptance:
+      - id: AC4
+        statement: "AC4: 20 real delegations read from dev delegation_events (read-only psql over ssh, window after the merged revision runs) take the harness handler, each with a cost record and a terminal -- falsifier: the query over backend_id like harness:% joined to the cost table returns fewer than 20 rows, or any of the 20 has no cost record"
+  - id: req-omn26219-dev-rows-accepted-fast
+    statement: "Over those rows the accepted rate, timeout causes and p50 meet the stated bars."
+    acceptance:
+      - id: AC5
+        statement: "AC5: over those 20 or more rows the accepted rate is at least 95 percent, no row ends in a timeout cause, and p50 is under 20 s -- falsifier: the same query shows an accepted rate under 95 percent, a timeout cause, or p50 of 20 s or more"
+  - id: req-omn26219-dev-runs-merged-revision
+    statement: "The dev runtime runs the merged revision of the change."
+    acceptance:
+      - id: AC6
+        statement: "AC6: the dev runtime runs the merged revision of the change (merged means running) -- falsifier: the installed revision read from the dev runtime on h201 differs from the merge sha, or the lab-proof-receipt for the head is not PASS"
 evidence_requirements:
   - kind: tests
     description: "Focused tests of the harness backend handler, its admission, its gate, escalation and cost records, and its process and bus seams."
@@ -106,3 +121,13 @@ dod_evidence:
       - check_type: test_passes
         check_value: >-
           uv run pytest tests/unit/delegation/test_harness_pin_injected_port_omn26219.py -q --no-cov -n 0 -p no:randomly
+  - id: dod-omn26219-live-dev-readback
+    description: "Local Done gate only, read after the merged revision runs on dev: the installed revision on the dev runtime is read and the harness rows of delegation_events are read read-only over ssh; hosted CI has no dev runtime. Binds AC4, AC5 and AC6. The check run here reads the deployed code: it fails on a dev runtime whose delegate skill handler holds no harness dispatch; the delegation_events rows (AC4, AC5) and the merge sha (AC6) are read from dev and written on the ticket."
+    source: manual
+    execution_scope: local_done_gate
+    binds_ac: [AC4, AC5, AC6]
+    checks:
+      - check_type: command
+        check_value: >-
+          bash -c 'docker exec "${RUNTIME_CONTAINER:-omninode-runtime}" python -c "import omnimarket.nodes.node_delegate_skill_orchestrator.handlers.handler_delegate_skill as m; assert hasattr(m, \"HarnessDelegationDispatch\")"'
+        cwd: .
