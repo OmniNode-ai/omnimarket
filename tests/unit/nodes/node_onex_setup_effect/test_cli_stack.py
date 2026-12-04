@@ -69,3 +69,41 @@ def test_status_with_docker_unavailable_lists_no_services(
     result = CliRunner().invoke(cli_stack.stack_group, ["status", "--json"])
     assert result.exit_code == 0
     assert json.loads(result.output)["stack"] == []
+
+
+def test_status_reads_actual_start_times_for_running_services(monkeypatch):
+    """AC78 uses the first running container's start, even after reopening the app."""
+
+    async def fake(cmd):
+        if cmd[-4:] == ["ps", "--all", "--format", "json"]:
+            return (
+                0,
+                "",
+                json.dumps(
+                    [
+                        {"ID": "abc", "Service": "postgres", "State": "running"},
+                        {
+                            "ID": "def",
+                            "Service": "redpanda",
+                            "State": "running",
+                            "Health": "unhealthy",
+                        },
+                    ]
+                ),
+            )
+        assert cmd == [
+            "docker",
+            "inspect",
+            "--format",
+            "{{.State.StartedAt}}",
+            "abc",
+            "def",
+        ]
+        return 0, "", "2026-12-04T10:05:00Z\n2026-12-04T10:04:00Z"
+
+    monkeypatch.setattr(cli_stack, "run_compose", fake)
+    result = CliRunner().invoke(cli_stack.stack_group, ["status", "--json"])
+    assert result.exit_code == 0, result.exception
+    report = json.loads(result.output)
+    assert report["started_at"] == "2026-12-04T10:04:00Z"
+    assert report["stack"][1] == {"name": "redpanda", "state": "unhealthy"}

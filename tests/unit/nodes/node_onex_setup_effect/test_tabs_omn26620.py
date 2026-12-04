@@ -71,7 +71,8 @@ SUBTITLES = {
     "model": "which model every task tries first",
     "delegation": "let Claude Code hand tasks to your models",
     "dashboard": "usage, cost and savings",
-    "docker": "optional: the full self-hosted stack",
+    # AC78 describes the optional stack in the page heading.
+    "docker": "optional: run the whole stack on this computer",
     "settings": "account, look and notifications",
 }
 #: The tab row's three lines: the boxes' tops, the names, the boxes' bottoms.

@@ -69,7 +69,6 @@ from textual.widgets import (
     Button,
     DataTable,
     Input,
-    Label,
     OptionList,
     RadioButton,
     RadioSet,
@@ -4349,83 +4348,171 @@ class ModelPickScreen(_TabbedScreen[None]):
         self._close()
 
 
+_DOCKER_ACTIVE = {"running", "starting", "paused", "unhealthy"}
+
+
+class DockerLogScreen(ModalScreen[None]):
+    """The last start output, kept for this app session."""
+
+    CSS = """
+    DockerLogScreen { align: center middle; background: $background 70%; }
+    #docker-log { width: 90%; max-width: 110; height: 80%; padding: 1 2; }
+    #docker-log-output { height: 1fr; margin-bottom: 1; }
+    """
+    BINDINGS = [
+        Binding("escape", "close", show=False),
+        Binding("question_mark", "keys", show=False),
+    ]
+
+    def __init__(self, output: str) -> None:
+        super().__init__()
+        self.output = output
+
+    def compose(self) -> ComposeResult:
+        with Panel(_say("docker_log_title"), id="docker-log"):
+            with VerticalScroll(id="docker-log-output"):
+                yield Static(Text(self.output or _say("docker_log_empty")))
+            yield Static(_tab_hint("docker_log_hint"))
+
+    def action_close(self) -> None:
+        self.dismiss(None)
+
+    def action_keys(self) -> None:
+        self.app.push_screen(KeysScreen())
+
+
 class DockerScreen(_TabbedScreen[None]):
-    """The full self-hosted stack: Start, and one plain sentence when Docker is
-    missing or stopped (OMN-26689)."""
+    """Read and control the optional self-hosted stack."""
 
     TAB = "docker"
     NOTE = "#xnote"
+    PROBLEM = "docker_unreadable"
+    NOTE_FOLDS = True
 
     CSS = """
-    DockerScreen { align: center middle; }
-    #dockerbox { width: 92%; max-width: 160; height: 92%; border: round $primary; padding: 0 2; background: $panel; }
-    #dockerbox .summary { height: 1; margin: 0 0 1 0; }
-    #xstate { height: auto; margin: 1 0; }
-    #xnote { height: auto; }
+    DockerScreen.-shelled #dockerbox { padding: 1 0 1 1; layout: horizontal; }
+    #dockerbox Panel { padding: 1 2; }
+    #docker-stack { width: 6fr; margin-right: 1; overflow-y: auto; }
+    #docker-about { width: 5fr; }
+    #xstate, #xnote, #docker-services, #docker-action { height: auto; }
+    #docker-services, #docker-action { margin-top: 1; }
     """
     BINDINGS = [
         Binding("escape", "cancel", _say("button_cancel")),
-        Binding("s", "start", _say("button_start"), show=False),
-        Binding("x", "stop", _say("button_stop"), show=False),
+        Binding("s", "toggle_stack", _say("button_start"), show=False),
+        Binding("enter", "show_log", _say("docker_log_title"), show=False),
     ]
 
     def __init__(self, selection: ModelTuiSelection) -> None:
         super().__init__()
         self._selection = selection
+        self._up = False
+        self._services: tuple[tuple[str, str], ...] = ()
 
     def compose(self) -> ComposeResult:
-        words = tui_design().docker
-        with Vertical(id="dockerbox"):
-            yield _summary(self._selection)
-            yield Label(Text(words.title, style=_style("primary", "bold")))
-            yield Static(Text(words.idle, style=_style("muted")), id="xstate")
-            yield Static("", id="xnote")
+        with Horizontal(id="dockerbox"):
+            with Panel(tui_design().docker.title, id="docker-stack"):
+                yield Static("", id="xstate")
+                yield Static("", id="docker-services")
+                yield Static("", id="docker-action")
+                yield Static("", id="xnote")
+            with Panel(_say("docker_about_title"), id="docker-about"):
+                yield Static(Text(_say("docker_about")))
 
     def on_mount(self) -> None:
-        self._read_state()
+        self.query_one("#xnote").display = False
+        self.run_worker(self._read_state(), group="docker-state")
 
-    def _read_state(self) -> None:
-        app = self.app
-        if not isinstance(app, OnexTui):
+    async def _read_state(self) -> None:
+        app = cast(OnexTui, self.app)
+        rows = await app.docker_state()
+        self._up = any(state in _DOCKER_ACTIVE for _, state in rows)
+        self.show_hint()
+        problem = app.docker_problem
+        head = _say("docker_running" if self._up else "docker_stopped")
+        if self._up and app.docker_since is not None:
+            head = _say("docker_running_since", time=f"{app.docker_since:%H:%M}")
+        if problem:
+            head = _say("docker_problem", reason=_say(problem).replace(". ", ".\n", 1))
+        colour = "warning" if problem else "success" if self._up else "muted"
+        self.query_one("#xstate", Static).update(
+            Text(head, style=_style(colour, "bold"))
+        )
+        services = self.query_one("#docker-services", Static)
+        services.display = not problem
+        self._services = rows
+        if not problem:
+            self.call_after_refresh(self._show_services)
+        self.query_one("#docker-action", Static).update(
+            _say("docker_stop_key" if self._up else "docker_start_key")
+        )
+
+    def on_resize(self) -> None:
+        self.call_after_refresh(self._show_services)
+
+    def _show_services(self) -> None:
+        services = self.query_one("#docker-services", Static)
+        if not services.display or not services.content_size.width:
             return
-
-        async def go() -> None:
-            self._show_state(await app.docker_state())
-
-        self.run_worker(go(), exclusive=True, group="docker-state")
-
-    #: Whether any service of the stack was last read running.
-    _up = False
+        names = tui_design().docker.names
+        states = dict.fromkeys(names, "exited")
+        states.update(self._services)
+        labelled = [
+            (names.get(name, name[:1].upper() + name[1:]), state)
+            for name, state in states.items()
+        ]
+        width = max(cell_len(name) for name, _ in labelled)
+        shown = Text()
+        for name, state in labelled:
+            key, colour = {
+                "running": ("docker_ready", "success"),
+                "exited": ("docker_stopped", "muted"),
+                "unhealthy": ("docker_unhealthy", "warning"),
+                "paused": ("docker_paused", "warning"),
+            }.get(state, ("docker_not_tested", "warning"))
+            status = _say(key)
+            if shown:
+                shown.append("\n")
+            if width + 2 + cell_len(status) > services.content_size.width:
+                shown.append(name + "\n")
+            else:
+                shown.append(name + " " * (width - cell_len(name) + 2))
+            shown.append(status, style=_style(colour))
+        services.update(shown)
 
     def hint_key(self) -> str:
         return "hint_docker_running" if self._up else "hint_docker_stopped"
 
-    def _show_state(self, rows: tuple[tuple[str, str], ...]) -> None:
-        words = tui_design().docker
-        self._up = any(state == "running" for _, state in rows)
-        self.show_hint()
-        if not rows:
-            self.query_one("#xstate", Static).update(
-                Text(words.idle, style=_style("muted"))
-            )
-            return
-        shown = Text()
-        for name, state in rows:
-            style = _style("success" if state == "running" else "warning", "bold")
-            shown.append(
-                words.service.format(name=name, state=state) + "\n", style=style
-            )
-        self.query_one("#xstate", Static).update(shown)
-
     def _show_selection(self) -> None:
-        super()._show_selection()
-        self._read_state()
+        """Redraw the services when the tab shell finishes refreshing."""
+        self.call_after_refresh(self._show_services)
 
-    def action_start(self) -> None:
-        self._run(lambda app: app.docker_start())
+    def action_toggle_stack(self) -> None:
+        if self._busy:
+            return
+        self._busy = True
 
-    def action_stop(self) -> None:
-        self._run(lambda app: app.docker_stop())
+        async def toggle() -> None:
+            app = cast(OnexTui, self.app)
+            try:
+                self.workers.cancel_group(self, "docker-state")
+                # The stack may have changed externally since this page opened.
+                await self._read_state()
+                if app.docker_problem:
+                    self._note("")
+                    return
+                result = await (app.docker_stop() if self._up else app.docker_start())
+                await self._read_state()
+                self._note(result)
+            except Exception as error:
+                self._problem(error)
+            finally:
+                self._busy = False
+
+        self.run_worker(toggle(), group="docker-action")
+
+    def action_show_log(self) -> None:
+        self.app.push_screen(DockerLogScreen(cast(OnexTui, self.app).docker_log))
 
     def action_cancel(self) -> None:
         self._close()
@@ -6660,6 +6747,9 @@ class OnexTui(App[int]):
         self._dashboard_warm: asyncio.Task[dict[str, object]] | None = None
         self._dashboard_last: dict[str, object] | None = None
         #: The stack's services as last read, for the sidebar.
+        self.docker_log = ""
+        self.docker_problem: str | None = None
+        self.docker_since: datetime | None = None
         self._stack_last: tuple[tuple[str, str], ...] | None = None
         self._sections_reading = False
         #: Whether a status read has landed this session. The OMN-26620 AC7
@@ -6870,7 +6960,7 @@ class OnexTui(App[int]):
                 shell_say("nav_running" if running else "nav_stopped")
             )
         if self._stack_last is not None:
-            up = any(state == "running" for _, state in self._stack_last)
+            up = any(state in _DOCKER_ACTIVE for _, state in self._stack_last)
             states["docker"] = SectionState(shell_say("nav_on" if up else "nav_off"))
         states["settings"] = SectionState(str(self.theme).removeprefix("onex-"))
         return states
@@ -8221,7 +8311,7 @@ class OnexTui(App[int]):
         return claude_code_state(_last_json_object(out))
 
     async def docker_start(self) -> Text:
-        """Start the full stack; a failure shows one plain cause, never raw output."""
+        """Start the shipped compose project and retain the last start output."""
         words = tui_design().docker
         stack = Path(__file__).parent / "stack"
         argv = tuple(
@@ -8232,28 +8322,48 @@ class OnexTui(App[int]):
             for part in words.start
         )
         code, out, err = await self._runner.capture(argv)
-        glyphs = tui_design().glyphs
-        ok = not code
-        if ok:
-            line = Text(f"{glyphs.done} {words.started}", style=_style("success"))
-        else:
-            heard = f"{out}\n{err}".lower()
-            reason = next(
-                (
-                    cause.say
-                    for cause in words.causes
-                    if any(phrase in heard for phrase in cause.match)
-                ),
-                words.failed,
-            )
-            line = Text(f"{glyphs.failed} {reason}", style=_style("error"))
-        self._toast(line, ok=ok)
-        return line
+        if not code:
+            self.docker_log = out.strip() or words.started
+            return Text(words.started, style=_style("success"))
+        reason = self._docker_failure(out + "\n" + err, words.failed)
+        self.docker_log = reason
+        return Text(reason, style=_style("warning"))
+
+    @staticmethod
+    def _docker_failure(output: str, fallback: str) -> str:
+        heard = output.lower()
+        return next(
+            (
+                cause.say
+                for cause in tui_design().docker.causes
+                if any(phrase in heard for phrase in cause.match)
+            ),
+            fallback,
+        )
 
     async def docker_state(self) -> tuple[tuple[str, str], ...]:
-        """`onex stack status --json`: each service's name and state."""
-        _, out, _ = await self._runner.capture(tuple(tui_design().docker.status))
-        found = (_last_json_object(out) or {}).get("stack")
+        """Read the service list, availability and start time together."""
+        words = tui_design().docker
+        try:
+            code, out, err = await self._runner.capture(tuple(words.status))
+        except OSError:
+            code, out, err = 1, "", ""
+        report = _last_json_object(out) or {}
+        found = report.get("stack")
+        problem = report.get("problem")
+        self.docker_problem = None
+        if problem == "unavailable" or (
+            code and self._docker_failure(out + "\n" + err, "")
+        ):
+            self.docker_problem = "docker_unavailable"
+        elif code or problem or not isinstance(found, list):
+            self.docker_problem = "docker_unreadable"
+
+        self.docker_since = None
+        started = report.get("started_at")
+        if isinstance(started, str):
+            with contextlib.suppress(ValueError, OverflowError):
+                self.docker_since = datetime.fromisoformat(started).astimezone()
         self._stack_last = tuple(
             (str(row["name"]), str(row["state"]))
             for row in (found if isinstance(found, list) else [])
@@ -8263,18 +8373,13 @@ class OnexTui(App[int]):
         return self._stack_last
 
     async def docker_stop(self) -> Text:
-        """Stop the stack; a failure shows the plain sentence, never raw output."""
+        """Stop the stack without replacing the last start log."""
         words = tui_design().docker
-        code, _, _ = await self._runner.capture(tuple(words.stop))
-        glyphs = tui_design().glyphs
-        ok = not code
-        line = Text(
-            f"{glyphs.done if ok else glyphs.failed} "
-            + (words.stopped if ok else words.failed),
-            style=_style("success" if ok else "error"),
-        )
-        self._toast(line, ok=ok)
-        return line
+        code, out, err = await self._runner.capture(tuple(words.stop))
+        if code:
+            reason = self._docker_failure(out + "\n" + err, _say("docker_stop_failed"))
+            return Text(reason, style=_style("warning"))
+        return Text(words.stopped, style=_style("success"))
 
     async def dashboard_state(self) -> dict[str, object]:
         """`onex dashboard status --json`: the dashboard's real state. The first
