@@ -514,7 +514,7 @@ class HandlerLabStackReaper:
     def _listing(self, request: ModelLabStackReaperRequest, end: float) -> str:
         done = self._docker(request, ["compose", "ls", "-a", "--format", "json"], end)
         if done.returncode:
-            raise ValueError(f"docker compose ls failed: {tail(done.stderr)}")
+            raise ValueError(f"compose project listing failed: {tail(done.stderr)}")
         # The reused name helper deliberately tolerates invalid JSON. Here invalid inventory
         # must refuse, rather than appear to prove that every project disappeared.
         data = json.loads(done.stdout)
@@ -524,7 +524,7 @@ class HandlerLabStackReaper:
             or not item["Name"]
             for item in data
         ):
-            raise ValueError("invalid docker compose inventory")
+            raise ValueError("invalid compose project inventory")
         return done.stdout
 
     def _protection(
