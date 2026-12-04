@@ -340,7 +340,12 @@ def decide_ticket(
             reason = ac.reason or "the binder found no honest check"
             unmet.append(_unmet(label, f"no check authored: {reason}", ac.amendment))
         elif ac.refused:
-            unmet.append(_unmet(label, refusal_reason(ac.refused)))
+            unmet.append(
+                _unmet(
+                    label,
+                    refusal_reason(ac.refused, ac.refused_branch or "dev"),
+                )
+            )
         elif not ac.accepted:
             reason = ac.reason or "no reason given"
             unmet.append(
