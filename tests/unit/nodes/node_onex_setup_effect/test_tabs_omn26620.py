@@ -2,30 +2,32 @@
 # SPDX-License-Identifier: MIT
 """Tabs across the top on every page, no sidebar (OMN-26620).
 
-Operator 2026-12-04, three times: tabs on top, not at the side.
+Operator 2026-12-04, three times: tabs on top, not at the side. Then, on the
+filled blue block: "very bad design and tab doesn't look like tab", and "remove
+dot from model tab it's bad" (amendment 10).
 
 Failure modes:
   TB1  a page still has a sidebar, or no tab row.
   TB2  the tab row loses a tab name or the account, or does not fit 80 columns.
-  TB3  a section needing attention has no dot, or a dot of the wrong colour.
+  TB3  a tab carries a dot or circle, of any colour (amendment 10: none).
   TB4  title, panels or hint line do not use the width the rail gave up.
   TB5  the title sits against the tab row, with no blank line.
   TB6  a two-panel page leaves one column stopping short of the other.
-  TB7  signed out is not said, or delegation off is not visible.
+  TB7  signed out is not said.
   TB8  a click on a tab does not open it.
-  TB9  the open tab looks like the list highlight, or its text is hard to read
-       (amendment 8: a filled #2563EB block, white text).
-  TB10 a healthy tab shows a green or empty circle (amendment 8: dots only
-       for not tested and not working).
+  TB9  the open tab reads as a button: it is not a box in the primary colour
+       whose bottom opens into the line under the row (amendment 10).
+  TB10 the line under the row is missing, short, or broken anywhere but under
+       the open tab; or another tab is boxed or not muted.
 """
 
 from __future__ import annotations
 
 import itertools
+import re
 from collections.abc import Callable
 
 import pytest
-from textual.color import Color
 
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     ModelTuiSelection,
@@ -48,13 +50,10 @@ from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
 )
 from tests.unit.nodes.node_onex_setup_effect.selection_screen_support import (
     all_in,
-    contrast,
     lines_of,
-    same_colour,
     span_of,
     text_of,
     token,
-    tokens,
 )
 
 __all__ = ["offline"]
@@ -74,10 +73,12 @@ SUBTITLES = {
     "docker": "optional: the full self-hosted stack",
     "settings": "account, look and notifications",
 }
+#: The tab row's three lines: the open box's top, the names, the line under them.
+BOX_TOP, NAMES, UNDER = 0, 1, 2
 
 
-def _top(the_app) -> str:
-    return screen_lines(the_app)[0].rstrip()
+def _names(the_app) -> str:
+    return screen_lines(the_app)[NAMES].rstrip()
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -89,21 +90,17 @@ async def test_every_page_has_the_tab_row(page: str, size: tuple[int, int]) -> N
         await start(pilot)
         await command(pilot, page)
         assert not list(the_app.screen.query("#sidebar"))
-        top = _top(the_app)
-        assert top.lstrip().startswith("Config"), top
+        top = _names(the_app)
+        assert top.lstrip(" \u2502").startswith("Config"), top
         at = [top.index(name) for name in TABS]
         assert at == sorted(at), top
-        if size[0] >= 100:
-            assert top.endswith("● Sample Person"), top
-        else:
-            assert top.endswith("●"), top
-            assert "Sample" not in top, top
+        assert top.endswith("● Sample Person"), top
         assert len(top) <= size[0] - 1, top
         lines = screen_lines(the_app)
-        assert not lines[1].strip(), lines[1]
-        assert lines[2].strip().startswith(page.title()), lines[2]
+        assert not lines[3].strip(), lines[3]
+        assert lines[4].strip().startswith(page.title()), lines[4]
         if size[0] >= 100:
-            assert SUBTITLES[page] in lines[2], lines[2]
+            assert SUBTITLES[page] in lines[4], lines[4]
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -118,7 +115,8 @@ async def test_every_page_uses_the_whole_width(
         await command(pilot, page)
         for selector in ("#page-title", "#hint"):
             line = text_in(the_app, one(the_app, selector)).split("\n")
-            shown = next(part for part in line if part.strip())
+            # The title shares its top rows with the tab row: its own line is the last.
+            shown = [part for part in line if part.strip()][-1]
             widget = one(the_app, selector).region
             assert widget.x + len(shown) - len(shown.lstrip()) <= 2, (selector, shown)
         edges = [
@@ -152,32 +150,36 @@ async def test_both_columns_reach_the_same_line(
         assert a.bottom >= 40 - 2, a
 
 
-@pytest.mark.parametrize("theme", THEMES)
-async def test_a_tab_needing_attention_has_a_dot(theme: str) -> None:
-    """TB3, amendment 8: a model not working gives Model a red dot; delegation
-    on is healthy and gives none."""
-    the_app = app()
+def _one_untested() -> ModelTuiSelection:
+    """One model not tested and none failing."""
+    return ModelTuiSelection(
+        entries=(
+            model_entry(QWEN, provider="local", url=LOCAL_URL),
+            model_entry(GEMINI, status="untested", price_in="0.08", price_out="0.30"),
+        ),
+        first=("local", QWEN),
+        first_url=LOCAL_URL,
+    )
+
+
+@pytest.mark.parametrize(
+    ("chosen", "delegation"),
+    [(_one_untested, "hook"), (selection, "hook"), (selection, "off")],
+)
+async def test_no_tab_has_a_dot(
+    chosen: Callable[[], ModelTuiSelection], delegation: str
+) -> None:
+    """TB3, amendment 10: a model not tested, one not working, delegation off:
+    no tab shows a dot or a circle."""
+    the_app = app(chosen=chosen, delegation=delegation)
     async with the_app.run_test(size=(140, 40)) as pilot:
-        await start(pilot, theme)
-        await command(pilot, "config")
-        row = lines_of(the_app, one(the_app, "#tab-model"))[0]
-        assert "Model ●" in text_of(row), text_of(row)
-        assert all_in(span_of(row, "●"), token(theme, "error")), row
-        healthy = text_of(lines_of(the_app, one(the_app, "#tab-delegation"))[0])
-        assert "●" not in healthy, healthy
-        assert "○" not in healthy, healthy
-
-
-@pytest.mark.parametrize("size", SIZES)
-async def test_delegation_off_has_no_dot(size: tuple[int, int]) -> None:
-    """TB7, amendment 8: delegation off is a choice, not a problem: no circle."""
-    the_app = app(delegation="off")
-    async with the_app.run_test(size=size) as pilot:
         await start(pilot)
-        await command(pilot, "model")
-        shown = text_of(lines_of(the_app, one(the_app, "#tab-delegation"))[0])
-        assert "○" not in shown, shown
-        assert "●" not in shown, shown
+        await command(pilot, "config")
+        for name in TABS:
+            for row in lines_of(the_app, one(the_app, f"#tab-{name.lower()}")):
+                shown = text_of(row)
+                assert "●" not in shown, (name, shown)
+                assert "○" not in shown, (name, shown)
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -189,8 +191,7 @@ async def test_signed_out_is_said(size: tuple[int, int]) -> None:
         await command(pilot, "model")
         if not list(the_app.screen.query("#tab-bar")):
             pytest.skip("the sign-in screen is up")
-        top = _top(the_app)
-        assert top.endswith("○ not signed in" if size[0] >= 100 else "○"), top
+        assert _names(the_app).endswith("○ not signed in"), _names(the_app)
 
 
 async def test_a_tab_is_opened_by_a_click() -> None:
@@ -214,7 +215,7 @@ async def test_tab_row_has_no_brand_or_settings(
     async with the_app.run_test(size=size) as pilot:
         await start(pilot)
         await command(pilot, page)
-        top = _top(the_app)
+        top = _names(the_app)
         assert "ONEX" not in top, top
         assert "Settings" not in top, top
         names = [w.id for w in the_app.screen.query(".dp-tab")]
@@ -222,22 +223,102 @@ async def test_tab_row_has_no_brand_or_settings(
 
 
 @pytest.mark.parametrize("size", SIZES)
-async def test_tab_gaps_at_least_three(size: tuple[int, int]) -> None:
-    """Amendment 7: spaced, with a cell either side of a label in its highlight."""
+@pytest.mark.parametrize("page", ["config", "model", "docker"])
+async def test_tab_gaps_at_least_three(page: str, size: tuple[int, int]) -> None:
+    """Amendment 7: spaced; three cells at least between one tab and the next,
+    counting the open tab's box as part of it."""
     the_app = app()
     async with the_app.run_test(size=size) as pilot:
         await start(pilot)
+        await command(pilot, page)
+        line = _names(the_app)
+        spans = []
+        for name in TABS:
+            start_at = line.index(name)
+            end = start_at + len(name)
+            if line[start_at - 2 : start_at] == "\u2502 ":
+                start_at -= 2
+            if line[end : end + 2] == " \u2502":
+                end += 2
+            spans.append((start_at, end))
+        for (_, end), (begin, _) in itertools.pairwise(spans):
+            assert begin - end >= 3, (line, end, begin)
+
+
+@pytest.mark.parametrize("theme", THEMES)
+@pytest.mark.parametrize("size", SIZES)
+async def test_open_tab_is_a_box_open_at_the_bottom(
+    theme: str, size: tuple[int, int]
+) -> None:
+    """TB9: the open tab's corners sit above and below its name, nothing closes
+    the box at the bottom, and box and name are in the primary colour."""
+    the_app = app()
+    async with the_app.run_test(size=size) as pilot:
+        await start(pilot, theme)
         await command(pilot, "model")
-        tabs = list(the_app.screen.query(".dp-tab"))
-        for left, right in itertools.pairwise(tabs):
-            gap = right.region.x - left.region.right
-            assert gap >= 3, (left.id, right.id, gap)
-        for tab in tabs:
-            line = text_of(lines_of(the_app, tab)[0])
-            assert line.startswith(" "), (tab.id, line)
-            assert line.endswith(" "), (tab.id, line)
-        assert tabs[-1].region.right < size[0], tabs[-1].region
-        assert all(t.region.width > 0 for t in tabs)
+        rows = lines_of(the_app, one(the_app, "#tab-model"))
+        top, middle, under = (text_of(row) for row in rows)
+        assert top.rstrip() == "\u256d" + "\u2500" * 7 + "\u256e", top
+        assert middle.startswith("\u2502 Model \u2502"), middle
+        assert under.startswith("\u256f" + " " * 7 + "\u2570"), under
+        primary = token(theme, "primary")
+        for row, glyphs in (
+            (rows[0], "\u256d\u256e\u2500"),
+            (rows[1], "\u2502"),
+            (rows[2], "\u256f\u2570"),
+        ):
+            edge = [cell for cell in row[:9] if cell.char in glyphs]
+            assert edge, row
+            assert all_in(edge, primary), (theme, edge)
+        assert all_in(span_of(rows[1], "Model"), primary), rows[1]
+
+
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize(("page", "box"), [("config", 8), ("settings", None)])
+async def test_line_under_the_tabs_spans_the_width(
+    page: str, box: int | None, size: tuple[int, int]
+) -> None:
+    """TB10: one line the full width, open only under the open tab; Settings has
+    no tab, so its line is whole."""
+    the_app = app()
+    async with the_app.run_test(size=size) as pilot:
+        await start(pilot)
+        await command(pilot, page)
+        under = screen_lines(the_app)[UNDER].rstrip()
+        assert len(under) == size[0], (len(under), under)
+        shape = "\u2500+" if box is None else f"\u2500\u256f {{{box}}}\u2570\u2500+"
+        assert re.fullmatch(shape, under), under
+        if box is None:
+            assert not screen_lines(the_app)[BOX_TOP].strip()
+
+
+@pytest.mark.parametrize("theme", THEMES)
+async def test_other_tabs_are_plain_muted_words(theme: str) -> None:
+    """TB10: a tab you are not on has no box and is drawn muted."""
+    the_app = app()
+    async with the_app.run_test(size=(140, 40)) as pilot:
+        await start(pilot, theme)
+        await command(pilot, "model")
+        for name in ("Config", "Delegation", "Dashboard", "Docker"):
+            rows = lines_of(the_app, one(the_app, f"#tab-{name.lower()}"))
+            assert not text_of(rows[0]).strip(), (name, text_of(rows[0]))
+            assert "\u2502" not in text_of(rows[1]), (name, text_of(rows[1]))
+            assert not text_of(rows[2]).strip("\u2500"), (name, text_of(rows[2]))
+            assert all_in(span_of(rows[1], name), token(theme, "muted")), name
+
+
+@pytest.mark.parametrize("page", PAGES)
+async def test_tab_row_fits_80(page: str) -> None:
+    """TB2: at 80x24 every name, the box and the account fit on the row."""
+    the_app = app()
+    async with the_app.run_test(size=(80, 24)) as pilot:
+        await start(pilot)
+        await command(pilot, page)
+        lines = screen_lines(the_app)
+        for row in (BOX_TOP, NAMES, UNDER):
+            assert len(lines[row].rstrip()) <= 80, lines[row]
+        assert all(name in lines[NAMES] for name in TABS), lines[NAMES]
+        assert "●" in lines[NAMES], lines[NAMES]
 
 
 async def test_settings_opens_from_slash_and_palette() -> None:
@@ -262,89 +343,3 @@ async def test_settings_opens_from_slash_and_palette() -> None:
         await pilot.press("enter")
         await settle(pilot, 20)
         assert type(the_app.screen).__name__ == "SettingsScreen", the_app.screen
-
-
-def _all_ready() -> ModelTuiSelection:
-    """Every model ready: no tab needs the person."""
-    return ModelTuiSelection(
-        entries=(
-            model_entry(QWEN, provider="local", url=LOCAL_URL),
-            model_entry(GEMINI, price_in="0.08", price_out="0.30"),
-        ),
-        first=("local", QWEN),
-        first_url=LOCAL_URL,
-    )
-
-
-def _one_untested() -> ModelTuiSelection:
-    """One model not tested and none failing: the Model tab is amber."""
-    return ModelTuiSelection(
-        entries=(
-            model_entry(QWEN, provider="local", url=LOCAL_URL),
-            model_entry(GEMINI, status="untested", price_in="0.08", price_out="0.30"),
-        ),
-        first=("local", QWEN),
-        first_url=LOCAL_URL,
-    )
-
-
-@pytest.mark.parametrize("theme", THEMES)
-@pytest.mark.parametrize("size", SIZES)
-async def test_open_tab_is_filled_accent(theme: str, size: tuple[int, int]) -> None:
-    """Amendment 8: the open tab is a solid #2563EB block with white text; the
-    others are plain muted text on the terminal's own ground."""
-    the_app = app(chosen=_all_ready)
-    async with the_app.run_test(size=size) as pilot:
-        await start(pilot, theme)
-        await command(pilot, "model")
-        open_row = lines_of(the_app, one(the_app, "#tab-model"))[0]
-        name = span_of(open_row, "Model")
-        assert all(same_colour(c.bg, "#2563eb") for c in name), name
-        assert all(same_colour(c.fg, "#ffffff") for c in name), name
-        assert same_colour(open_row[0].bg, "#2563eb"), open_row[0]
-        assert same_colour(open_row[-1].bg, "#2563eb"), open_row[-1]
-        for other in ("config", "delegation", "dashboard", "docker"):
-            row = lines_of(the_app, one(the_app, f"#tab-{other}"))[0]
-            assert not any(same_colour(c.bg, "#2563eb") for c in row), (other, row)
-            assert all_in(span_of(row, other.title()), token(theme, "muted")), other
-
-
-def test_open_tab_contrast() -> None:
-    """Amendment 8: white on the fill reads at least 4.5:1, in both themes."""
-    for theme in THEMES:
-        colours = tokens(theme)
-        ratio = contrast(
-            Color.parse(colours.tab_open_text).hex6.lower(),
-            Color.parse(colours.tab_open).hex6.lower(),
-        )
-        assert ratio >= 4.5, (theme, ratio)
-
-
-@pytest.mark.parametrize(
-    ("chosen", "delegation", "dot"),
-    [
-        (_all_ready, "hook", None),
-        (_one_untested, "hook", "warning"),
-        (selection, "off", "error"),
-    ],
-)
-async def test_tab_dots_only_for_attention(
-    chosen: Callable[[], ModelTuiSelection], delegation: str, dot: str | None
-) -> None:
-    """Amendment 8: all ready shows no dot anywhere; one model not tested shows an
-    amber dot on Model; one not working shows red. Delegation off and a running
-    dashboard never show one."""
-    the_app = app(chosen=chosen, delegation=delegation)
-    async with the_app.run_test(size=(140, 40)) as pilot:
-        await start(pilot)
-        await command(pilot, "config")
-        for name in ("config", "delegation", "dashboard", "docker"):
-            shown = text_of(lines_of(the_app, one(the_app, f"#tab-{name}"))[0])
-            assert "●" not in shown, (name, shown)
-            assert "○" not in shown, (name, shown)
-        row = lines_of(the_app, one(the_app, "#tab-model"))[0]
-        if dot is None:
-            assert "●" not in text_of(row), text_of(row)
-            assert "○" not in text_of(row), text_of(row)
-        else:
-            assert all_in(span_of(row, "●"), token("onex-dark", dot)), (dot, row)

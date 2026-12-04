@@ -1255,7 +1255,7 @@ def mount_shell(screen: Screen[Any], current: str) -> None:
     screen.mount(
         PageHead(_page_title(current), tui_design().words.get(f"about_{current}", "")),
         HintLine(_tab_hint(_hint_key(screen, current))),
-        TabBar(current, app.section_states, app.account_words, app.open_section),
+        TabBar(current, app.account_words, app.open_section),
         before=0,  # the last is drawn on top
     )
     app.read_sections()
@@ -4473,6 +4473,7 @@ class DashboardScreen(_TabbedScreen[None]):
         #: Whether the dashboard runs, once its state was read; ``None`` before.
         self._dash_running: bool | None = None
         self._state: Mapping[str, object] | None = None
+        self._note_said = False
 
     def compose(self) -> ComposeResult:
         words = tui_design().dashboard
@@ -4491,6 +4492,17 @@ class DashboardScreen(_TabbedScreen[None]):
             with Panel(_say("dash_week"), id="week-panel"), Horizontal():
                 yield Static("", id="week-figures")
                 yield Static("", id="week-chart")
+
+    def _put_note(self, widget: Static, line: Text | str) -> None:
+        super()._put_note(widget, line)
+        self._note_said = bool(str(line))
+        self._fold_note()
+
+    def _fold_note(self) -> None:
+        """Stacked, the taller tab row (amendment 10) leaves no row to keep
+        empty: a note saying nothing gives its row to the week chart."""
+        for note in self.query("#bnote"):
+            note.display = self._note_said or not self.has_class("-stacked")
 
     def on_mount(self) -> None:
         self._stack()
@@ -4522,6 +4534,7 @@ class DashboardScreen(_TabbedScreen[None]):
 
     def _stack(self) -> None:
         self.set_class(self.app.size.width < _STACK_WIDTH, "-stacked")
+        self._fold_note()
 
     def on_resize(self) -> None:
         super().on_resize()

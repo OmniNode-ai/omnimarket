@@ -17,27 +17,18 @@ import pytest
 from textual.widgets import Button
 
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
-    AION3,
-    QWEN,
-    THEMES,
     app,
     command,
-    model_entry,
     offline,
     one,
     panels,
     screen_text,
-    selection,
     settle,
     start,
     text_in,
 )
 from tests.unit.nodes.node_onex_setup_effect.selection_screen_support import (
-    all_in,
-    lines_of,
     screen_cells,
-    span_of,
-    token,
 )
 
 __all__ = ["offline"]
@@ -47,39 +38,8 @@ pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 PAGES = ("config", "model", "delegation", "dashboard", "docker", "settings")
 
 
-@pytest.mark.parametrize("theme", THEMES)
-async def test_not_working_is_red(theme: str) -> None:
-    """R3."""
-    the_app = app()
-    async with the_app.run_test(size=(140, 40)) as pilot:
-        await start(pilot, theme)
-        await command(pilot, "config")
-        rows = lines_of(the_app, one(the_app, "#tab-model"))
-        said = span_of(rows[0], "●")
-        assert all_in(said, token(theme, "error")), said
-
-
-@pytest.mark.parametrize("theme", THEMES)
-async def test_not_tested_is_amber(theme: str) -> None:
-    """R3: nothing failed, one model has no test."""
-
-    def untested():
-        return selection().model_copy(
-            update={
-                "entries": (
-                    model_entry(QWEN, provider="local", url="http://127.0.0.1:8000"),
-                    model_entry(AION3, status="untested"),
-                )
-            }
-        )
-
-    the_app = app(chosen=untested)
-    async with the_app.run_test(size=(140, 40)) as pilot:
-        await start(pilot, theme)
-        await command(pilot, "config")
-        rows = lines_of(the_app, one(the_app, "#tab-model"))
-        said = span_of(rows[0], "●")
-        assert all_in(said, token(theme, "warning")), said
+# R3's red and amber tab dots were removed by amendment 10: no tab carries a
+# dot; test_tabs_omn26620.test_no_tab_has_a_dot proves it.
 
 
 @pytest.mark.parametrize("size", [(140, 40), (80, 24)])
@@ -124,13 +84,4 @@ async def test_question_mark_lists_every_key_and_escape_closes(page: str) -> Non
         assert type(the_app.screen) is before, type(the_app.screen)
 
 
-@pytest.mark.parametrize("theme", THEMES)
-async def test_narrow_tab_dot_keeps_its_colour_when_open(theme: str) -> None:
-    """S3: not working is red on the open tab too."""
-    the_app = app()
-    async with the_app.run_test(size=(80, 24)) as pilot:
-        await start(pilot, theme)
-        await command(pilot, "model")
-        row = lines_of(the_app, one(the_app, "#tab-model"))[0]
-        dot = span_of(row, "●")
-        assert all_in(dot, token(theme, "error")), dot
+# S3 (a dot keeps its colour on the open tab) went with amendment 10's no-dot rule.

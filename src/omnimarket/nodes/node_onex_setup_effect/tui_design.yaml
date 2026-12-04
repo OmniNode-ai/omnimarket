@@ -28,8 +28,6 @@ theme:
   chip: "#252A35"
   toggle_on: "#1F3A2B"
   toggle_off: "#353A44"
-  tab_open: "#2563EB"
-  tab_open_text: "#FFFFFF"
   route_cheap: "#22D3EE"
   route_fallback: "#F472B6"
 
@@ -490,7 +488,6 @@ words:
   problem_resume: "Could not read your past tasks. Run /doctor."
   # The D+ shell (OMN-26620 AC22): the sidebar and the page title line.
   nav_dot_off: "○"
-  nav_dot: "●"
   nav_config: Config
   nav_model: Model
   nav_delegation: Delegation
@@ -1170,8 +1167,6 @@ themes:
     chip: "#F4F5F8"
     toggle_on: "#C7E8D1"
     toggle_off: "#D5D8E0"
-    tab_open: "#2563EB"
-    tab_open_text: "#FFFFFF"
     route_cheap: "#0E7490"
     route_fallback: "#BE185D"
 

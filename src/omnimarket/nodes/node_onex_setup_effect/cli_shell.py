@@ -10,7 +10,7 @@ nobody has read shows no dot.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from rich.segment import Segment
@@ -52,30 +52,31 @@ def say(name: str, **parts: object) -> str:
 
 
 class TabBar(Horizontal):
-    """The sections in one row across the top, the account at its right.
+    """The sections across the top, the account at the right (amendment 10).
 
-    The open tab is a filled block; a tab whose page needs you carries an amber
-    or red dot, and a healthy one none (amendment 8). The full wording is in
-    its page.
+    The open tab is a box with rounded top corners in the primary colour; its
+    bottom is left open where it meets the line under the row, so the page hangs
+    from it like a tab. The others are plain muted words. No tab carries a dot:
+    a page's state is shown inside the page.
     """
 
     DEFAULT_CSS = """
-    TabBar { dock: top; height: 1; padding: 0 1; }
-    /* Spaced, not packed: three cells between one highlight and the next. */
-    TabBar .dp-tab { width: auto; height: 1; margin-right: 3; color: $foreground; }
-    TabBar #tab-who { width: 1fr; height: 1; text-align: right; }
+    TabBar { dock: top; height: 3; }
+    TabBar .dp-tab { width: auto; height: 3; }
+    TabBar #tab-who { width: 1fr; height: 3; }
     """
+
+    #: Cells between one tab and the next.
+    GAP = 3
 
     def __init__(
         self,
         current: str,
-        states: Callable[[], Mapping[str, SectionState]],
         account: Callable[[], tuple[str, str]],
         open_section: Callable[[str], None],
     ) -> None:
         super().__init__(id="tab-bar")
         self._current = current
-        self._states = states
         self._account = account
         self._open = open_section
 
@@ -98,43 +99,51 @@ class TabBar(Horizontal):
     def on_resize(self) -> None:
         self.show()
 
-    @staticmethod
-    def _dot(state: SectionState) -> tuple[str, str] | None:
-        """The dot after a name and its colour, only when the page needs you:
-        amber when something is not tested, red when something is not working."""
-        if state.tone in ("warning", "error"):
-            return say("nav_dot"), state.tone
-        return None
-
     def show(self) -> None:
-        """Draw every tab from what was last read."""
+        """Draw the three lines: the box's top, the names, the line under them."""
         if not self.query("#tab-who"):
             return
-        states = self._states()
-        used = 2 + 3 * len(SECTIONS)  # the row's edges and the gaps
-        for name in SECTIONS:
-            here = name == self._current
-            lead = (
-                f"{style('tab_open_text', 'bold')} on {style('tab_open')}"
-                if here
-                else style("muted")
+        edge, line = style("primary"), style("border")
+        used = 0
+        for at, name in enumerate(SECTIONS):
+            word = say(f"nav_{name}")
+            top, middle, under = (Text(no_wrap=True) for _ in range(3))
+            if at == 0:  # the line starts one cell before the first tab
+                top.append(" ")
+                middle.append(" ")
+                under.append("\u2500", style=line)
+            if name == self._current:
+                inside = len(word) + 2
+                top.append("\u256d" + "\u2500" * inside + "\u256e", style=edge)
+                middle.append("\u2502 ", style=edge)
+                middle.append(word, style=style("primary", "bold"))
+                middle.append(" \u2502", style=edge)
+                under.append("\u256f", style=edge)
+                under.append(" " * inside)
+                under.append("\u2570", style=edge)
+            else:
+                top.append(" " * len(word))
+                middle.append(word, style=style("muted"))
+                under.append("\u2500" * len(word), style=line)
+            top.append(" " * self.GAP)
+            middle.append(" " * self.GAP)
+            under.append("\u2500" * self.GAP, style=line)
+            used += middle.cell_len
+            self.query_one(f"#tab-{name}", Static).update(
+                Text("\n", no_wrap=True).join((top, middle, under))
             )
-            tab = Text(" " + say(f"nav_{name}"), style=lead, no_wrap=True)
-            dot = self._dot(states.get(name, SectionState()))
-            if dot:
-                tab.append(" ")
-                tab.append(dot[0], style=style(dot[1]))
-            tab.append(" ")
-            if here:
-                tab.stylize(f"on {style('tab_open')}")
-            used += tab.cell_len
-            self.query_one(f"#tab-{name}", Static).update(tab)
         words, role = self._account()
+        rest = max(self.app.size.width - used, 0)
         # The account gives way before a tab name does: its dot alone is left.
-        if words and used + len(words) + 1 > self.app.size.width:
+        if words and len(words) + 1 > rest:
             words = words.split()[0]
+        top, middle, under = (Text(no_wrap=True) for _ in range(3))
+        middle.append(" " * max(rest - len(words) - 1, 0))
+        middle.append(words, style=style(role))
+        middle.append(" ")
+        under.append("\u2500" * rest, style=line)
         self.query_one("#tab-who", Static).update(
-            Text(words, style=style(role), no_wrap=True)
+            Text("\n", no_wrap=True).join((top, middle, under))
         )
 
 
@@ -142,9 +151,9 @@ class PageHead(Static):
     """The page's title and what it is for."""
 
     DEFAULT_CSS = """
-    /* Docked rows share the top edge: the padding is where the tabs are drawn,
-       with one blank line under them. */
-    PageHead { dock: top; height: 3; padding: 2 1 0 1; text-wrap: nowrap; text-overflow: ellipsis; }
+    /* Docked rows share the top edge: the padding is where the three lines
+       of tabs are drawn, with one blank line under them (amendment 10). */
+    PageHead { dock: top; height: 5; padding: 4 1 0 1; text-wrap: nowrap; text-overflow: ellipsis; }
     """
 
     def __init__(self, title: str, about: str) -> None:
