@@ -31,6 +31,7 @@ from tests.unit.cli.test_local_recheck_omn26620 import (
     _check,
     _declare,
     _record,
+    _routed,
     _Server,
     fake,
     state,
@@ -103,15 +104,20 @@ def test_one_silent_server_costs_one_timeout(state: Path, fake: _Server) -> None
     assert fake.asked == ["/v1/models"]
 
 
-def test_one_answer_settles_every_model_on_the_server(
-    state: Path, fake: _Server
+@pytest.mark.parametrize("listed", [[_A, _B], [_B]])
+def test_a_sibling_in_its_cooldown_is_left_alone(
+    state: Path, fake: _Server, listed: list[str]
 ) -> None:
-    """R2: also one that failed a minute ago."""
+    """R2, as re-checked: the 5 minutes are each model's own. One answer for the
+    due model does not settle one that failed 65 seconds ago on that server."""
+    fake.models = listed
     _declare(state, fake.base, failed_at=_STALE)
-    _fail(state, "local-url-2", _NOW - timedelta(minutes=1))
-    assert _check(_NOW) == [(_A, True), (_B, True)]
+    _fail(state, "local-url-2", _NOW - timedelta(seconds=65))
+    sibling = _record(state, "local-url-2")
+    assert _check(_NOW) == [(_A, _A in listed)]
     assert fake.asked == ["/v1/models"]
-    assert _record(state, "local-url-2")["status"] == "passed"
+    assert _record(state, "local-url-2") == sibling
+    assert _routed() == ([_A] if _A in listed else [])
 
 
 def test_two_callers_at_once_ask_once(

@@ -631,14 +631,14 @@ type _Claim = tuple[str, str, dict[str, object]]
 def _claim_due(
     path: Path, backends: Sequence[Mapping[str, object]], asked_at: datetime
 ) -> dict[str, list[_Claim]]:
-    """The failed models of each server with one due, claimed by this caller.
+    """The failed models due to be asked about, by server, claimed by this caller.
 
     Their time is moved to now before anyone is asked, so another caller finds
-    nothing due. One answer settles every failed model on a server, so they are
-    claimed together.
+    nothing due. The five minutes are each model's own: one that failed since
+    stays as it is, though its server is asked for another.
     """
     records = _test_records(path)
-    failed: dict[str, list[tuple[str, str, dict[str, object]]]] = {}
+    claimed: dict[str, list[_Claim]] = {}
     for backend in backends:
         backend_id = backend.get("backend_id")
         endpoint = str(backend.get("endpoint_url") or "")
@@ -647,20 +647,16 @@ def _claim_due(
             continue
         key = f"local:{backend_id}"
         record = records.get(key)
-        if isinstance(record, dict) and local_model_test_failed(
-            endpoint, model_id, last_test=record
+        if (
+            isinstance(record, dict)
+            and local_model_test_failed(endpoint, model_id, last_test=record)
+            and _due(record, asked_at)
         ):
-            failed.setdefault(_server_base(endpoint), []).append(
-                (key, model_id, record)
-            )
-    claimed: dict[str, list[_Claim]] = {}
-    for base, models in failed.items():
-        if not any(_due(record, asked_at) for _, _, record in models):
-            continue
-        for key, model_id, record in models:
             claim = {**record, "tested_at": asked_at.isoformat()}
             _write_record(path, key, claim)
-            claimed.setdefault(base, []).append((key, model_id, claim))
+            claimed.setdefault(_server_base(endpoint), []).append(
+                (key, model_id, claim)
+            )
     return claimed
 
 
@@ -670,7 +666,8 @@ def recheck_failed_local_models(
     """Ask again about each local model that failed over five minutes ago
     (OMN-26620 AC97 point 7), so a server that came back is used by itself.
 
-    Each server is asked once, with one limit for its whole answer. A listed
+    Each server is asked once, with one limit for its whole answer, for all of
+    its models that are due. A listed
     model is recorded as passed; otherwise the new failure time stands, so a
     dead server is asked at most once every five minutes. A test recorded while
     the server was being asked is never overwritten.
