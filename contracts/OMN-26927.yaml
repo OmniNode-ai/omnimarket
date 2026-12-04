@@ -1,0 +1,45 @@
+schema_version: 1.0.0
+ticket_id: OMN-26927
+title: The ticket closer's Done write finishes inside the runtime verifier's time limit
+summary: The dod_verify evidence collector runs a test_passes or pytest command check once per run and records its outcome for every item that binds the same command, so a contract of many identical checks no longer pays the test run once per criterion.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn26927-shared-command-runs-once
+    statement: One command shared by many evidence items runs once per collector run, and a failing shared command fails every item.
+    acceptance:
+      - id: AC3
+        statement: "AC3: a ticket whose proof fails is still not moved to Done -- falsifier: a ticket with a failed proof item reads Done after a closer run"
+evidence_requirements:
+  - kind: tests
+    description: The memoisation tests fail at origin/dev (23 runs) and pass at the pushed head (1 run).
+    command: uv run pytest tests/unit/nodes/node_dod_verify/test_omn_26927_shared_command_check_memoised.py -q --no-cov -p no:cacheprovider
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn26927-shared-command-runs-once
+    description: "23 items binding one test_passes command run it once and each reports VERIFIED with its own evidence row; distinct commands and plain command checks still run every time."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_dod_verify/test_omn_26927_shared_command_check_memoised.py -q --no-cov -p no:cacheprovider -k "runs_once or not_memoised or distinct"
+        cwd: .
+  - id: dod-omn26927-failing-shared-command-fails-all
+    description: "AC3: a failing shared command fails all 23 items that bind it."
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_dod_verify/test_omn_26927_shared_command_check_memoised.py -q --no-cov -p no:cacheprovider -k "failing_shared_command"
+        cwd: .
+  - id: dod-omn26927-integration-proof
+    description: "Run the memoisation tests on a lab host at the pushed head: 23 items sharing one test_passes command run it once and a failing shared command fails all 23. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26927 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn_26927_shared_command_check_memoised.py -q --no-cov
+        cwd: "${OMNI_HOME}/omnimarket"
