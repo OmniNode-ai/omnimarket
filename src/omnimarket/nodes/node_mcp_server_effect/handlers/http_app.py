@@ -20,6 +20,7 @@ narrowed by the caller's grant. A call is admitted on the same rule by
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import importlib
@@ -144,10 +145,14 @@ def _split(raw: str | None) -> list[str]:
     return [part.strip() for part in (raw or "").split(",") if part.strip()]
 
 
-def create_mounted_app(
+def build_mounted_app(
     *, environ: Mapping[str, str] | None = None, reader: Any | None = None
 ) -> ASGIApp:
-    """The runtime's no-argument factory; the keyword arguments exist for tests only."""
+    """Build the transport's app now; the keyword arguments exist for tests only.
+
+    The imports below are the slow part (the MCP SDK and infra's transport), so this
+    runs off the event loop, from ``create_mounted_app``'s lifespan startup.
+    """
     from mcp import types as mcp_types
     from mcp.server.transport_security import TransportSecuritySettings
 
@@ -218,3 +223,25 @@ def create_mounted_app(
         ),
     )
     return app
+
+
+def create_mounted_app(
+    *, environ: Mapping[str, str] | None = None, reader: Any | None = None
+) -> ASGIApp:
+    """The runtime's no-argument factory: an ASGI app that builds the real one lazily.
+
+    The runtime calls this on its event loop at boot, and importing the MCP SDK there held
+    the loop past the boot check's bound. The real app is built in a worker thread on the
+    lifespan startup, so a build failure still fails the mount's startup.
+    """
+    built: ASGIApp | None = None
+
+    async def serve(scope: Any, receive: Any, send: Any) -> None:
+        nonlocal built
+        if built is None:
+            built = await asyncio.to_thread(
+                build_mounted_app, environ=environ, reader=reader
+            )
+        await built(scope, receive, send)
+
+    return serve

@@ -165,7 +165,7 @@ def test_the_mount_factory_builds_against_the_infra_the_runtime_ships() -> None:
     modules and core's tool-entry model by name, exactly as the runtime image does.
     """
     mount = http_app.packaged_contract_value(http_app.PACKAGE, "config", "mount")
-    app = http_app.create_mounted_app(
+    app = http_app.build_mounted_app(
         environ={
             mount["credentials_env"]: _credentials(),
             mount["allowed_hosts_env"]: "localhost",
@@ -173,3 +173,29 @@ def test_the_mount_factory_builds_against_the_infra_the_runtime_ships() -> None:
         reader=_Reader(),
     )
     assert callable(app)
+
+
+async def test_the_runtime_factory_builds_off_the_event_loop_on_lifespan_startup() -> (
+    None
+):
+    mount = http_app.packaged_contract_value(http_app.PACKAGE, "config", "mount")
+    app = http_app.create_mounted_app(
+        environ={
+            mount["credentials_env"]: _credentials(),
+            mount["allowed_hosts_env"]: "localhost",
+        },
+        reader=_Reader(),
+    )
+    inbox: list[dict[str, str]] = [{"type": "lifespan.startup"}]
+    sent: list[dict[str, str]] = []
+
+    async def receive() -> dict[str, str]:
+        if inbox:
+            return inbox.pop(0)
+        return {"type": "lifespan.shutdown"}
+
+    async def send(message: dict[str, str]) -> None:
+        sent.append(message)
+
+    await app({"type": "lifespan", "state": {}}, receive, send)
+    assert next(m["type"] for m in sent) == "lifespan.startup.complete"
