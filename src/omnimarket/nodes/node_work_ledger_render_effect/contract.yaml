@@ -33,6 +33,9 @@ descriptor:
   runtime_profiles: [effects]
 runtime_dispatch:
   external_trigger: true
+  on_demand:
+    command: the host process that owns the rendered ledger file builds the render consumer in process and feeds it the accepted-row topic
+    owner: OmniNode Platform Team
 # The row topics are subscribed by the host process that owns the file, not by a shared
 # runtime, so they are declared under `subscriptions` and `event_bus` carries only what the
 # node publishes.
