@@ -502,7 +502,8 @@ async def test_the_models_screen_is_one_providers_models_only() -> None:
         await _wait(pilot)
         await pilot.press("space")  # the list has the keyboard once it loads
         await _settle(pilot, 3)
-        assert "1 ticked" in _text(app.screen.query_one("#basket"))
+        # Amendment 17 names the newly ticked models in the footer.
+        assert "1 newly ticked" in _text(app.screen.query_one("#basket"))
         await pilot.press("ctrl+s")
         await _settle(pilot, 20)
         assert isinstance(app.screen, ModelPickScreen)
