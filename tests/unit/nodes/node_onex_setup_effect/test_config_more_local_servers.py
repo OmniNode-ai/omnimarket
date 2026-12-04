@@ -121,7 +121,14 @@ async def test_a_second_server_is_asked_for_and_read_at_its_own_address() -> Non
     """L2 and L3."""
     app, runner = _app()
     async with app.run_test(size=(140, 40)) as pilot:
-        await _on_local(pilot, app)
+        # AC71 puts another server at the end of the existing provider's model window.
+        await _on(pilot, app, "local")
+        await pilot.press("enter")
+        await _wait(pilot)
+        rows = app.screen.query_one("#mt-rows")
+        assert list(rows.rows)[-1].value == "another-server"
+        rows.move_cursor(row=rows.row_count - 1)
+        rows.focus()
         await pilot.press("enter")
         await _settle(pilot)
         assert isinstance(app.screen, KeyScreen)
@@ -139,7 +146,7 @@ async def test_a_second_server_is_asked_for_and_read_at_its_own_address() -> Non
             for c in runner.calls
             if c[:2] == ("models", "discover")
         }
-        assert read == {_TWO}
+        assert read == {_ONE, _TWO}
 
 
 async def test_test_and_remove_do_nothing_on_the_add_row() -> None:

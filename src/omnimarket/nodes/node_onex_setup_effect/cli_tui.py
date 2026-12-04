@@ -60,6 +60,7 @@ from textual.containers import Container, Horizontal, Vertical, VerticalScroll
 from textual.content import Content
 from textual.coordinate import Coordinate
 from textual.css.query import NoMatches
+from textual.message import Message
 from textual.screen import ModalScreen, Screen
 from textual.strip import Strip
 from textual.theme import Theme
@@ -220,6 +221,10 @@ def _preload() -> None:
     """Import the slow modules off the event loop, so the first tab never waits."""
     for module in (_CATALOG, _ROWS, _LOCAL):
         _lazy(module)
+
+
+def _list_for_window(provider: str, api_key: str) -> ModelByokModelListing:
+    return _lazy(_CATALOG).list_byok_models(provider, api_key)
 
 
 def _list_and_remember_models(provider: str, api_key: str) -> ModelByokModelListing:
@@ -1364,7 +1369,8 @@ class _TabbedScreen(ModalScreen[_ResultT]):
 
     def on_mount(self) -> None:
         # Runs after the tab's own on_mount (Textual calls each class's).
-        mount_shell(self, self.TAB)
+        if self.TAB:
+            mount_shell(self, self.TAB)
         if self.reading and self.BODY:
             self.query_one(self.BODY).loading = True
         self.mount(Static("", id="too-small"))
@@ -1828,6 +1834,7 @@ class KeyScreen(ModalScreen[str | None]):
     CSS = """
     KeyScreen { align: center middle; background: $background 60%; }
     #ks-box { width: 78; max-width: 94%; height: auto; border: round $primary; border-title-color: $primary; border-title-style: bold; padding: 1 2; background: $panel; }
+    #ks-rail { height: 1; margin-bottom: 1; }
     #ks-host, #ks-hint { height: auto; color: $text-muted; }
     #ks-box .-empty { display: none; }
     #ks-row { height: 3; margin-top: 1; border: round $border; border-title-color: $text-muted; }
@@ -1838,7 +1845,13 @@ class KeyScreen(ModalScreen[str | None]):
     #ks-buttons { height: 1; margin-top: 1; align-horizontal: right; }
     #ks-buttons Button { height: 1; min-width: 10; border: none; margin: 0 0 0 2; }
     """
-    BINDINGS = [Binding("escape", "close", show=False)]
+    BINDINGS = [
+        Binding("escape", "close", show=False),
+        Binding("question_mark", "keys", show=False),
+    ]
+
+    def action_keys(self) -> None:
+        self.app.push_screen(KeysScreen())
 
     def __init__(
         self,
@@ -1853,7 +1866,7 @@ class KeyScreen(ModalScreen[str | None]):
         self._provider = provider
         self._change = change
         self._runner = runner
-        self._list_models: ListModels = list_models or _list_and_remember_models
+        self._list_models: ListModels = list_models or _list_for_window
         self._url = url
         self._timer: Timer | None = None
         #: The value whose check passed; only it can be saved (AC61, AC52).
@@ -1863,7 +1876,10 @@ class KeyScreen(ModalScreen[str | None]):
 
     def compose(self) -> ComposeResult:
         hosted = _hosted(self._provider)
+        yield HintLine(_tab_hint("add_key_hint"))
         with Vertical(id="ks-box"):
+            if not self._change:
+                yield Static(_say("add_rail"), id="ks-rail")
             host = _key_host(self._provider) if hosted else None
             yield Static(
                 _say("card_host", host=host) if host else "",
@@ -1885,7 +1901,7 @@ class KeyScreen(ModalScreen[str | None]):
             with Horizontal(id="ks-buttons"):
                 yield Button(_say("button_cancel"), id="ks-cancel")
                 yield Button(
-                    _say("button_save" if self._change else "button_continue"),
+                    _say("button_save" if self._change else "add_test_button"),
                     variant="primary",
                     id="ks-save",
                 )
@@ -1900,7 +1916,7 @@ class KeyScreen(ModalScreen[str | None]):
         )
         self.query_one("#ks-box").border_title = _say(title, provider=label)
         self.query_one("#ks-row").border_title = _say(
-            "key_box" if hosted else "url_box"
+            "key_box" if hosted else "add_address"
         )
         self.query_one("#ks-field", Input).focus()
         if not hosted and self._url:
@@ -1931,7 +1947,7 @@ class KeyScreen(ModalScreen[str | None]):
 
     async def _read(self, value: str) -> None:
         """Read the model list with what was typed: the key works, or why not (T4)."""
-        self._mark(None, _say("key_checking"))
+        self._mark(None, _say("add_testing"))
         try:
             if _hosted(self._provider):
                 listing = await asyncio.to_thread(
@@ -1940,17 +1956,17 @@ class KeyScreen(ModalScreen[str | None]):
                 count = len(listing.models)
                 ok = listing.outcome == "listed"
                 rejected = listing.outcome == "rejected"
-                message = listing.message
             else:
-                _, out, err = await self._runner.capture(
+                code, out, _ = await self._runner.capture(
                     ("models", "discover", "--url", value, "--json")
                 )
-                message, found = _discovered_models(out or err)
-                count, ok, rejected = len(found), bool(found), False
-        except Exception as error:  # a listing that raised: say so, calmly
-            _LOG.warning("key check: %r", error)
-            self._save_when_passed = False
-            self._mark(None, _say("key_unchecked"))
+                _, found = _discovered_models(out)
+                count, ok, rejected = len(found), not code and bool(found), False
+        except Exception:
+            if self.is_mounted and value == self._value():
+                self._save_when_passed = False
+                self._passed = None
+                self._mark("add_not_tested", _say("add_retry"))
             return
         if value != self._value():  # typed on meanwhile
             return
@@ -1966,9 +1982,11 @@ class KeyScreen(ModalScreen[str | None]):
                 _say("models_available", count=count),
             )
         elif rejected:
-            self._mark("key_rejected", message or "")
+            self._mark(
+                "add_refused", _say("add_bad_key", provider=_label(self._provider))
+            )
         else:
-            self._mark(None, message or _say("none_found"))
+            self._mark("add_not_tested", _say("add_retry"))
 
     def _mark(self, word: str | None, said: str) -> None:
         with contextlib.suppress(NoMatches):
@@ -1978,7 +1996,16 @@ class KeyScreen(ModalScreen[str | None]):
             else:
                 colour = "success" if word in ("key_valid", "url_valid") else "warning"
                 mark.update(Text(_say(word), style=_style(colour)))
-            self.query_one("#ks-check", Static).update(said)
+            if not self._change:
+                self.query_one("#ks-save", Button).label = _say(
+                    "add_choose_models" if self._passed else "add_test_button"
+                )
+            problem = word in ("add_refused", "add_not_tested")
+            self.query_one("#ks-check", Static).update(
+                Text(said, style=_style("warning" if problem else "muted"))
+            )
+            for rail in self.query("#ks-rail").results(Static):
+                rail.update(_say("add_rail_done" if self._passed else "add_rail"))
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         event.stop()
@@ -2144,7 +2171,7 @@ class ProvidersScreen(_TabbedScreen[None]):
         super().__init__()
         self._runner = runner
         self._selection = selection or ModelTuiSelection()
-        self._list_models: ListModels = list_models or _list_and_remember_models
+        self._list_models: ListModels = list_models or _list_for_window
         self._read_server: ReadServer = read_server or _default_read_server
         # Where keys are kept and how each one shows (AC62), read when the page opens.
         self._stored_here = True
@@ -2487,7 +2514,6 @@ class ProvidersScreen(_TabbedScreen[None]):
     ) -> None:
         app = self.app
         if isinstance(app, OnexTui):
-            app.tab_pending = "model"
             app.run_worker(
                 app.open_add_models(provider, url=url, key=key),
                 exclusive=True,
@@ -2638,24 +2664,7 @@ class SetupScreen(_TabbedScreen[None]):
                 yield Static("", id="cfg-title")
                 yield Static("", id="cfg-step")
             choices = list(_picker())
-            first = self._first(choices)
-            with Horizontal(id="state"):
-                yield Choice(
-                    [(e.label, e.provider) for e in choices], first, id="provider"
-                )
-                yield Input(
-                    value=(
-                        self._start_key.get_secret_value()
-                        if self._start_key and first == self._start
-                        else ""
-                    ),
-                    password=True,
-                    id="key",
-                )
-                yield Input(
-                    value=self._start_url or self._stored_url(first) or "", id="url"
-                )
-                yield Static("", id="keymark")
+            yield from self._state(choices)
             yield Static("", id="note")
             yield ModelTable(
                 selectable=True,
@@ -2667,6 +2676,24 @@ class SetupScreen(_TabbedScreen[None]):
             yield Static(
                 line, id="basket", classes="-empty" if self._is_empty(line) else ""
             )
+
+    def _state(self, choices: list[ModelSetupPickerProvider]) -> ComposeResult:
+        first = self._first(choices)
+        with Horizontal(id="state"):
+            yield Choice([(e.label, e.provider) for e in choices], first, id="provider")
+            yield Input(
+                value=(
+                    self._start_key.get_secret_value()
+                    if self._start_key and first == self._start
+                    else ""
+                ),
+                password=True,
+                id="key",
+            )
+            yield Input(
+                value=self._start_url or self._stored_url(first) or "", id="url"
+            )
+            yield Static("", id="keymark")
 
     def _first(self, choices: list[ModelSetupPickerProvider]) -> str:
         """The provider asked for; else the first of yours with a saved key,
@@ -2914,7 +2941,7 @@ class SetupScreen(_TabbedScreen[None]):
             accepted = listing.outcome == "listed"
             rejected = listing.outcome == "rejected"
         else:
-            (_, out, err), index = await asyncio.gather(
+            (code, out, err), index = await asyncio.gather(
                 self._runner.capture(
                     ("models", "discover", "--url", self._value("url"), "--json")
                 ),
@@ -2928,10 +2955,20 @@ class SetupScreen(_TabbedScreen[None]):
                 _server_entry(provider, model, index, said.get(model))
                 for model in found
             ]
-            accepted, rejected = bool(found), False
+            accepted, rejected = not code and bool(found), False
         if self._source() != wanted:  # the key, URL or provider changed meanwhile
             return
         entries = [self._as_stored(e, wanted[1]) for e in entries]
+        self._accepted = accepted
+        if isinstance(self, ProviderModelsScreen) and not accepted:
+            self._show_rows([])
+            self._note(
+                _say("add_bad_key", provider=_label(provider))
+                if rejected
+                else _say("add_retry"),
+                "warning",
+            )
+            return
         table = self.query_one("#found", ModelTable)
         # A late answer for the list already shown keeps the ticks made meanwhile.
         if self._listed != wanted or table.entries != tuple(entries):
@@ -2952,6 +2989,8 @@ class SetupScreen(_TabbedScreen[None]):
             say = _say("models_found_one")
         else:
             say = _say("models_found", count=len(entries))
+        if isinstance(self, ProviderModelsScreen):
+            say = self.header_text(len(entries))
         note.update(say)
         self._show_step()
 
@@ -3085,6 +3124,303 @@ class SetupScreen(_TabbedScreen[None]):
             self._note(_say("still_working"), "warning")
             return
         self._leave("config")
+
+
+class ProviderModelTable(ModelTable):
+    """One provider's rows, with a final action for a local server."""
+
+    class AnotherServer(Message):
+        pass
+
+    def __init__(self, *, local: bool) -> None:
+        super().__init__(selectable=True, id="found", layout="found")
+        self.local = local
+
+    def _redraw(self) -> None:
+        super()._redraw()
+        if self.local:
+            self.query_one("#mt-rows", DataTable).add_row(
+                "", Text(_say("add_another_server")), key="another-server"
+            )
+
+    @on(DataTable.RowSelected, "#mt-rows")
+    def _another(self, event: DataTable.RowSelected) -> None:
+        if event.row_key.value == "another-server":
+            event.stop()
+            self.post_message(self.AnotherServer())
+
+
+class ProviderModelsScreen(SetupScreen):
+    """The models step over Providers. All edits are staged until Save."""
+
+    TAB = ""
+    HINT = "add_tick_hint"
+    CSS = (
+        SetupScreen.CSS
+        + """
+    ProviderModelsScreen { align: center middle; background: $background 60%; }
+    ProviderModelsScreen #form { width: 78; max-width: 94%; height: 80%; max-height: 28; padding: 1 2; }
+    ProviderModelsScreen #cfg-title { height: 1; margin-bottom: 1; }
+    ProviderModelsScreen #note { padding: 0; height: auto; }
+    ProviderModelsScreen #basket { height: auto; }
+    #picker-buttons { align-horizontal: right; height: 1; margin-top: 1; }
+    #picker-buttons Button { height: 1; min-width: 10; border: none; margin-left: 1; }
+    """
+    )
+    BINDINGS = [Binding("k", "change_key", show=False)]
+
+    _accepted = False
+    _shown_key: str = ""
+
+    def compose(self) -> ComposeResult:
+        provider = self._start
+        assert provider is not None
+        yield HintLine(_tab_hint(self.HINT))
+        with Vertical(id="form") as box:
+            box.border_title = _say("key_add_title", provider=_label(provider))
+            yield Static(_say("add_rail"), id="cfg-title")
+            yield from self._state(
+                [ModelSetupPickerProvider(provider=provider, label=_label(provider))]
+            )
+            yield Static("", id="note")
+            yield ProviderModelTable(local=not _hosted(provider))
+            yield Static("", id="basket")
+            with Horizontal(id="picker-buttons"):
+                yield Button(_say("button_cancel"), id="picker-cancel")
+                yield Button(_say("button_save"), id="picker-save", variant="primary")
+
+    def action_tab(self, step: int) -> None:
+        self.focus_next() if step > 0 else self.focus_previous()
+
+    def action_cancel(self) -> None:
+        self._close()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        if event.button.id == "picker-save":
+            self.action_save()
+        else:
+            self.action_cancel()
+
+    def _original(self) -> dict[str, ModelCatalogEntry]:
+        provider = self._provider()
+        url = _base(self._value("url")) if not _hosted(provider) else None
+        return {
+            entry.model_id: entry
+            for entry in self._selection.entries
+            if entry.provider == provider
+            and (not url or _base(entry.server_url or "") == url)
+        }
+
+    async def _key_for(self, provider: str) -> str:
+        value = await super()._key_for(provider)
+        self._shown_key = cli_config_page.key_hint(value) if value else ""
+        return value
+
+    def header_text(self, count: int) -> str:
+        if self._has_saved_key(self._provider()) and self._shown_key:
+            return _say("add_saved_key", key=self._shown_key)
+        return _say(
+            "add_key_works" if _hosted(self._provider()) else "add_server_works",
+            count=count,
+        )
+
+    def _show_title(self) -> None:
+        self.query_one("#cfg-title", Static).update(
+            _say("add_rail_done" if self._accepted else "add_rail")
+        )
+
+    def _paint_basket(self) -> None:
+        count = len(self.query_one("#found", ModelTable).ticked)
+        self.query_one("#basket", Static).update(_say("add_ticks", count=count))
+
+    def _show_step(self) -> None:
+        self._paint_basket()
+
+    def _show_rows(self, entries: list[ModelCatalogEntry]) -> None:
+        table = self.query_one("#found", ModelTable)
+        original = self._original()
+        by_id = {entry.model_id: entry for entry in entries}
+        for model, entry in original.items():
+            by_id.setdefault(model, entry)
+        table.set_entries(list(by_id.values()))
+        table.set_ticked([entry_key(by_id[model]) for model in original])
+        table.display = bool(by_id) or not _hosted(self._provider())
+        self._paint_basket()
+        self._show_title()
+
+    def on_mount(self) -> None:
+        self._show_rows([])
+        self.call_after_refresh(self._show_initial)
+
+    def _show_initial(self) -> None:
+        table = self.query_one("#found", ModelTable)
+        table.display = bool(table.entries) or not _hosted(self._provider())
+
+    def _problem(self, error: BaseException) -> None:
+        self._accepted = False
+        self._listed = None
+        self._note(_say("add_retry"), "warning")
+
+    def action_change_key(self) -> None:
+        if (
+            _hosted(self._provider())
+            and not isinstance(self.focused, Input)
+            and not self._busy
+        ):
+            self._ask_source()
+
+    @on(ProviderModelTable.AnotherServer)
+    def _ask_source(self) -> None:
+        if self._busy:
+            return
+        hosted = _hosted(self._provider())
+
+        def answered(value: str | None) -> None:
+            if value:
+                self._accepted = False
+                self._listed = None
+                self.query_one("#key" if hosted else "#url", Input).value = value
+                self._show_rows([])
+                self._schedule_find()
+
+        self.app.push_screen(
+            KeyScreen(
+                self._provider(),
+                change=False,
+                runner=self._runner,
+                list_models=self._list_models,
+            ),
+            answered,
+        )
+
+    def action_save(self) -> None:
+        if self._busy or not self._accepted or self._listed != self._source():
+            return
+        original = self._original()
+        chosen = tuple(
+            entry.model_id for entry in self.query_one("#found", ModelTable).ticked
+        )
+        added = tuple(model for model in chosen if model not in original)
+        removed = tuple(model for model in original if model not in chosen)
+        if not added and not removed and not (chosen and self._value("key")):
+            self.action_cancel()
+            return
+        ready = {entry_key(e) for e in self._selection.entries if e.status == "ready"}
+        last = bool(ready) and ready.issubset({entry_key(original[m]) for m in removed})
+
+        def save(confirmed: bool | None) -> None:
+            if confirmed:
+                self._busy = True
+                self.run_worker(self._save_changes(chosen, added, removed, last))
+
+        if last:
+            self.app.push_screen(
+                RemoveProviderScreen(_say("add_last_ready"), last=True), save
+            )
+        else:
+            save(True)
+
+    async def _save_changes(
+        self,
+        chosen: tuple[str, ...],
+        added: tuple[str, ...],
+        removed: tuple[str, ...],
+        last: bool,
+    ) -> None:
+        """Add before removing, so replacing the sole model can keep its key."""
+        app = self.app
+        assert isinstance(app, OnexTui)
+        provider = self._provider()
+        url = None if _hosted(provider) else self._value("url")
+        key = self._value("key")
+        models = chosen if key else added
+        failures: list[str] = []
+        try:
+            if models:
+                choice = ModelTuiSetupChoice(
+                    provider=provider,
+                    url=url,
+                    models=models,
+                    key=SecretStr(key) if key else None,
+                )
+                argv = choice.models_argv()
+                if argv[:2] == ("models", "add"):
+                    argv += ("--json",)
+                self._note(_say("add_testing"))
+                code, out, _ = await self._runner.capture(
+                    argv, stdin=key + "\n" if key else None
+                )
+                tested = {
+                    str(row["model"]): row.get("status")
+                    for row in _json_rows(out)
+                    if row.get("model") and row.get("status")
+                }
+                if code and not tested:
+                    self._note(_say("add_save_retry"), "warning")
+                    return
+                failures.extend(m for m, status in tested.items() if status != "passed")
+                if not url:
+                    # models add tests the first model. add-model only edits the list.
+                    remaining = [
+                        m for m in (models[1:] if key else models) if m not in tested
+                    ]
+                    failures.extend(await self._test_models(provider, remaining))
+            # Replacing a key writes the exact chosen list in one operation.
+            if removed and not (key and chosen):
+                flags = ("--url", url) if url else ()
+                if chosen or url:
+                    flags += tuple(part for m in removed for part in ("--model", m))
+                if last:
+                    flags += ("--allow-last",)
+                code, _, _ = await self._runner.capture(
+                    ("models", "remove", provider, *flags)
+                )
+                if code:
+                    self._note(_say("add_save_retry"), "warning")
+                    self._accepted = False
+                    return
+            await app.load_selection()
+            app.refresh_status_soon()
+            app.read_usage_again()
+            if failures:
+                app.notify(
+                    _say("add_failed_test", model=", ".join(failures)),
+                    severity="warning",
+                )
+            self.dismiss(None)
+            if models and not failures:
+                app.run_worker(app.switch_tab("model"), group="tabs", exclusive=True)
+        except Exception:
+            self._accepted = False
+            self._note(_say("add_save_retry"), "warning")
+        finally:
+            self._busy = False
+
+    async def _test_models(self, provider: str, models: list[str]) -> list[str]:
+        from omnimarket.handlers.routing.byok_provider_backends import (
+            resolve_byok_provider_backend,
+        )
+
+        backend = resolve_byok_provider_backend(provider)
+        if backend is None:
+            return models
+        failed = []
+        for model in models:
+            code, _, _ = await self._runner.capture(
+                (
+                    "delegate",
+                    "--backend-id",
+                    backend.backend_id,
+                    "--model",
+                    model,
+                    "--json",
+                    _say("add_test_prompt"),
+                )
+            )
+            if code:
+                failed.append(model)
+        return failed
 
 
 def _json_rows(text: str) -> list[dict[str, object]]:
@@ -7781,7 +8117,10 @@ class OnexTui(App[int]):
         """The Model tab's add-models screen on ``provider``, in place of the open
         tab: its models are read there, with ``key``, its saved key or ``url``
         (operator 2026-11-26: "when we add api key models fetch in model tab")."""
-        screen = SetupScreen(
+        parent = self.screen
+        window = provider is not None
+        screen_type = ProviderModelsScreen if window else SetupScreen
+        screen = screen_type(
             self._runner,
             self._list_models,
             self._load_index,
@@ -7799,7 +8138,16 @@ class OnexTui(App[int]):
             )
         if self.gated():
             return  # signed out meanwhile: nothing takes the sign-in's place
-        if len(self.screen_stack) < 2:
+        if window:
+            await self.push_screen(
+                screen,
+                lambda _: (
+                    parent.refresh_selection()
+                    if isinstance(parent, ProvidersScreen) and parent.is_mounted
+                    else None
+                ),
+            )
+        elif len(self.screen_stack) < 2:
             await self.push_screen(screen)
         else:
             await self.switch_screen(screen)
