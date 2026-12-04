@@ -328,14 +328,15 @@ model_table:
           - {key: price_in, title: "In $/1M"}
           - {key: price_out, title: "Out $/1M"}
           - {key: capabilities, title: Capabilities}
-      # The Model page (review R6): the context and each price are in Details.
+      # The Models page (OMN-26620 AC73): delegation's order, status last.
       page:
-        header: false
+        header: true
         columns:
+          - {key: rank, title: "#"}
           - {key: model_first, title: Model}
           - {key: provider_name, title: Provider}
-          - {key: dot, title: Status}
-          - {key: price_pair, title: Price}
+          - {key: price_pair, title: "Price / 1M"}
+          - {key: state, title: Status}
 
 # /delegation: one switch, the prompt hook; subagents always run on Claude (OMN-23413).
 delegation:
@@ -515,7 +516,7 @@ words:
   page_head_signed_out_short: "○ signed out"
   # What each page is for, said once beside its title.
   about_config: "keys, and the models they give"
-  about_model: which model every task tries first
+  about_model: the order tasks try
   about_delegation: let Claude Code hand tasks to your models
   about_dashboard: "usage, cost and savings"
   about_docker: "optional: the full self-hosted stack"
@@ -578,11 +579,11 @@ words:
   model_models_note: "{state} · {count}"
   model_first: "first"
   model_dot: "●"
-  model_price_local: "$0 local"
+  model_price_local: "$0"
   model_price_local_long: "$0, runs on this computer"
   model_price_local_long_host: "$0, runs on {host}"
   model_price_local_long_hosts: "$0, runs on {count} computers"
-  model_price_pair: "{input}/{output}"
+  model_price_pair: "{input} / {output}"
   model_price_long: "{input} in, {output} out per 1M tokens"
   model_status_ready: "Ready."
   model_status_answered: "Ready — it {answered}."
@@ -608,6 +609,52 @@ words:
   model_saved: "{amount} saved"
   spark_levels: "▁▂▃▄▅▆▇█"
   model_key_local: "{provider} has no key to change."
+  # The Models page (OMN-26620 AC73): delegation's real order.
+  models_order: "Order"
+  model_row_ready: "Ready"
+  model_row_untested: "Not tested"
+  model_row_failed: "Not working"
+  model_row_refused: "Key refused"
+  model_skipped: "SKIPPED: NOT WORKING"
+  model_line_pick: "1 is your pick."
+  model_line_pick_two: "1 is your pick. 2 is delegation's own order."
+  model_line_pick_three: "1 is your pick. 2 and 3 are delegation's own order."
+  model_line_pick_more: "1 is your pick. 2 to {last} are delegation's own order."
+  model_line_auto: "No pick yet: this is delegation's own order."
+  model_line_pick_skipped: "Your pick is not working: this is delegation's own order."
+  # Only a Ready model can be 1st (AC74).
+  model_test_first: "Test {model} first: press t. Only a Ready model can be 1st."
+  model_failing_first: "{model} is not working, so it cannot be 1st. Press t to test it again."
+  # Test, remove, the Details and the empty page (AC75).
+  model_testing: "Testing {provider}: this tests every model of {provider}, which can take a minute…"
+  model_tested_every: "Tested every model of {provider}."
+  model_not_tested_now: "{provider} could not be tested. Press t to try again."
+  model_remove_title: "Remove model"
+  model_remove_question: "Remove {model} ({provider})? onex stops using it. The provider stays."
+  model_only_one: "{model} is the only model of {provider}. To remove it, remove {provider} on the Providers tab."
+  model_remove_refused: "{model} was not removed. Remove its provider on the Providers tab."
+  model_none: "No models yet. Add a provider on the Providers tab, and its models show here."
+  model_your_pick: "your pick"
+  model_not_working_why: "Not working: {reason}"
+  model_why_key: "key refused"
+  model_why_no_key: "no key"
+  model_why_credit: "no credit left"
+  model_why_busy: "provider busy"
+  model_why_missing: "model not found"
+  model_why_silent: "no answer"
+  model_why_other: "last test failed"
+  model_press_test: "Press t to test it again."
+  model_provider: "Provider"
+  model_address: "Address"
+  model_never_tested: "Not tested"
+  model_price_here: "$0, this computer"
+  model_price_here_host: "$0, on {host}"
+  model_price_here_hosts: "$0, on {count} computers"
+  model_price_each: "{input} / {output}\n           per 1M tokens"
+  model_then_one: "If 1 fails, Claude Code does it."
+  model_then_two: "If 1 fails, 2 is tried.\nIf none can, Claude Code does it."
+  model_then_three: "If 1 fails, 2 is tried, then 3.\nIf none can, Claude Code does it."
+  model_then_none: "Claude Code does the task."
   switch_knob: "████"
   deleg_claude_code: "Claude Code"
   deleg_onex: "ONEX"
@@ -1152,8 +1199,8 @@ keys:
       - ["x", "remove the provider"]
   - title: Models
     rows:
-      - ["enter", "make this model 1st"]
-      - ["t", "test the model's provider"]
+      - ["enter", "make the model 1st"]
+      - ["t", "test its provider"]
       - ["x", "remove the model"]
       - ["d", "model details"]
   - title: Delegation and Dashboard

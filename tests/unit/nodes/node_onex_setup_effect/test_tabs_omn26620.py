@@ -69,7 +69,7 @@ SIZES = [(140, 40), (80, 24)]
 THEMES = ("onex-dark", "onex-light")
 SUBTITLES = {
     "config": "keys, and the models they give",
-    "model": "which model every task tries first",
+    "model": "the order tasks try",  # AC73
     "delegation": "let Claude Code hand tasks to your models",
     "dashboard": "usage, cost and savings",
     "docker": "optional: the full self-hosted stack",

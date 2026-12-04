@@ -122,11 +122,9 @@ def test_summary_preserves_distinct_positive_server_counts(
 
 
 async def test_model_names_auto_once() -> None:
-    """L4."""
+    """L4. AC75: there is no Auto button or "Tried first" line to repeat it."""
     app = _app(_Runner([], by_command=_selected_rows(connection=False)))
     async with app.run_test(size=(120, 36)) as pilot:
         await _open(pilot, "/model")
-        label = tui_design().model_table.auto_label
-        said = _shown(app.screen.query_one("#pnow"))
-        assert " ".join(said.split()).count(label) <= 1
+        assert not app.screen.query("#pnow")
         assert not app.screen.query("#auto")

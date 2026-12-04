@@ -55,6 +55,10 @@ async def test_a_server_elsewhere_is_named(page: str, size: tuple[int, int]) -> 
     async with the_app.run_test(size=size) as pilot:
         await start(pilot)
         await command(pilot, page)
+        if page == "model" and size == (80, 24):  # AC65: Details are below
+            await pilot.press("down")
+            for _ in range(8):
+                await pilot.pause()
         said = _said(the_app)
         assert "this computer" not in said, said
         assert "on 203.0.113.36" in said, said
@@ -71,7 +75,9 @@ async def test_a_loopback_server_is_on_this_computer(page: str, url: str) -> Non
     async with the_app.run_test(size=(140, 40)) as pilot:
         await start(pilot)
         await command(pilot, page)
-        assert "on this computer" in _said(the_app), _said(the_app)
+        # AC73: the Models price reads "$0, this computer".
+        words = "$0, this computer" if page == "model" else "on this computer"
+        assert words in _said(the_app), _said(the_app)
 
 
 async def test_two_machines_are_not_called_one() -> None:

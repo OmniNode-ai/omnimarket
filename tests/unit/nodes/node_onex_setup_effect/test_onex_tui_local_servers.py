@@ -145,7 +145,10 @@ async def test_config_and_delegation_open_with_two_servers_of_one_model() -> Non
 
 async def test_picking_the_second_server_sends_its_url() -> None:
     """FM11."""
-    runner = _Runner([], by_command={("models", "list"): _rows()})
+    # AC74: only a Ready model can be 1st, so this copy has passed its test.
+    rows = json.loads(_rows())
+    rows["local_models"][2]["last_test"] = rows["last_test"]
+    runner = _Runner([], by_command={("models", "list"): json.dumps(rows)})
     app = _app(runner)
     async with app.run_test(size=(160, 40)) as pilot:
         await _open(pilot, "/model")
@@ -166,10 +169,12 @@ async def test_the_now_line_names_the_server_tried_first() -> None:
     app = _app(runner)
     async with app.run_test(size=(160, 40)) as pilot:
         await _open(pilot, "/model")
-        now = str(app.screen.query_one("#pnow", Static).render())
-        assert _MODEL in now
-        assert "llama.test:8000" in now
-        assert "vllm.test" not in now
+        # AC73: the pick is row 1; the "Tried first" line went.
+        grid = app.screen.query_one("#models").query_one(DataTable)
+        row = [str(cell) for cell in grid.get_row_at(0)]
+        assert row[0] == "1", row
+        assert "llama.test:8000" in row[1], row
+        assert "vllm.test" not in row[1], row
 
 
 # The screens must say only what is true (OMN-23413, operator 2026-11-13):
@@ -399,12 +404,13 @@ async def test_one_x_asks_and_a_second_removes_only_that_servers_copy() -> None:
     app = _app(runner)
     async with app.run_test(size=(170, 46)) as pilot:
         await _remove_ready(pilot, app, _LLAMA)
+        # AC75: x asks once, in a window; r is no longer a key here.
         await pilot.press("x")
         await pilot.pause()
         assert not [c for c in runner.calls if c[:2] == ("models", "remove")]
-        note = str(app.screen.query_one("#pnote", Static).render())
-        assert f"{_MODEL} on llama.test:8000" in note
-        await pilot.press("x")
+        asked = str(app.screen.query_one("#rm-question", Static).render())
+        assert f"{_MODEL} on llama.test:8000" in asked
+        await pilot.click("#rm-yes")
         for _ in range(6):
             await pilot.pause()
         removes = [c for c in runner.calls if c[:2] == ("models", "remove")]
@@ -472,18 +478,6 @@ async def test_choosing_a_first_model_keeps_model_open_and_shows_the_outcome() -
         assert "is now tried first" in str(app.screen.query_one("#pnote").render())
 
 
-async def test_o_no_longer_clears_the_first_model() -> None:
-    """W2; amendment 16 AC63: o (Auto) is gone."""
-    runner = _Runner([], by_command={("models", "list"): _rows(first_url=_LLAMA)})
-    app = _app(runner)
-    async with app.run_test(size=(170, 46)) as pilot:
-        await _open(pilot, "/model")
-        await pilot.press("o")
-        await _settle(pilot)
-        assert isinstance(app.screen, ModelPickScreen)
-        assert not [c for c in runner.calls if c[:2] == ("models", "first")]
-
-
 async def test_a_confirmed_remove_keeps_model_open_and_shows_the_outcome() -> None:
     """W3."""
     runner = _Runner([], by_command={("models", "list"): _rows()})
@@ -492,7 +486,7 @@ async def test_a_confirmed_remove_keeps_model_open_and_shows_the_outcome() -> No
         await _remove_ready(pilot, app, _LLAMA)
         await pilot.press("x")
         await pilot.pause()
-        await pilot.press("x")
+        await pilot.click("#rm-yes")
         await _settle(pilot)
         assert isinstance(app.screen, ModelPickScreen)
         assert "removed" in str(app.screen.query_one("#pnote").render())
@@ -739,6 +733,12 @@ async def test_a_failed_start_read_does_not_stop_the_first_tab() -> None:
 #   G5  a server /config cannot reach must say so, not show an empty table.
 
 
+def _page_words(table) -> list[str]:
+    """The lines the Models list draws across itself."""
+    spans = table.query_one(DataTable).spans
+    return [line.plain for lines in spans.values() for line in lines]
+
+
 class _SlowFirst(_Runner):
     """`models first` takes a while, as a real CLI call does."""
 
@@ -758,7 +758,7 @@ async def test_escape_while_an_action_runs_keeps_the_tab_until_it_finishes() -> 
     app = _app(runner)
     async with app.run_test(size=(170, 46)) as pilot:
         await _open(pilot, "/model")
-        await pilot.press("enter")  # the slow action (o is gone, AC63 amendment 16)
+        await pilot.press("enter")  # make it 1st: `o` went (AC75)
         await pilot.pause()
         await pilot.press("escape")
         await pilot.pause()
@@ -766,9 +766,9 @@ async def test_escape_while_an_action_runs_keeps_the_tab_until_it_finishes() -> 
         assert "still working" in str(app.screen.query_one("#pnote").render())
         for _ in range(100):  # wait for the outcome, not a fixed time
             await pilot.pause(0.05)
-            if "is now tried first" in str(app.screen.query_one("#pnote").render()):
+            if "tried first" in str(app.screen.query_one("#pnote").render()):
                 break
-        assert "is now tried first" in str(app.screen.query_one("#pnote").render())
+        assert "tried first" in str(app.screen.query_one("#pnote").render())
         await pilot.press("escape")
         await pilot.pause()
         assert len(app.screen_stack) == 1
@@ -780,7 +780,7 @@ async def test_a_tab_switch_while_an_action_runs_waits_for_it() -> None:
     app = _app(runner)
     async with app.run_test(size=(170, 46)) as pilot:
         await _open(pilot, "/model")
-        await pilot.press("enter")  # the slow action (o is gone, AC63 amendment 16)
+        await pilot.press("enter")  # make it 1st: `o` went (AC75)
         await pilot.pause()
         await pilot.press("tab")
         await pilot.pause()
@@ -824,15 +824,17 @@ async def test_removing_the_model_tried_first_shows_auto_again() -> None:
     app = _app(runner)
     async with app.run_test(size=(170, 46)) as pilot:
         await _remove_ready(pilot, app, _LLAMA)
-        assert "llama.test:8000" in str(app.screen.query_one("#pnow").render())
+        grid = app.screen.query_one("#models").query_one(DataTable)
+        assert "llama.test:8000" in str(grid.get_row_at(0)[1])
         await pilot.press("x")
         await pilot.pause()
-        await pilot.press("x")
+        await pilot.click("#rm-yes")
         await _settle(pilot, 12)
-        now = str(app.screen.query_one("#pnow").render())
-        assert "Auto" in now
-        assert "llama.test" not in now
-        assert app.screen.query_one("#models").query_one(DataTable).row_count == 2
+        table = app.screen.query_one("#models")
+        assert len(table.entries) == 2
+        assert _LLAMA not in [e.server_url for e in table.entries]
+        # AC73: with the pick gone, nothing claims to be it.
+        assert "is your pick" not in " ".join(_page_words(table))
 
 
 async def test_a_refused_remove_shows_the_reason_and_keeps_the_tab() -> None:
@@ -844,11 +846,13 @@ async def test_a_refused_remove_shows_the_reason_and_keeps_the_tab() -> None:
         await _remove_ready(pilot, app, _LLAMA)
         await pilot.press("x")
         await pilot.pause()
-        await pilot.press("x")
+        await pilot.click("#rm-yes")
         await _settle(pilot, 12)
         assert isinstance(app.screen, ModelPickScreen)
-        assert reason in str(app.screen.query_one("#pnote").render())
-        assert app.screen.query_one("#models").query_one(DataTable).row_count == 3
+        note = str(app.screen.query_one("#pnote").render())
+        assert "was not removed" in note
+        assert reason not in note
+        assert len(app.screen.query_one("#models").entries) == 3
 
 
 async def test_config_says_when_a_server_cannot_be_read() -> None:
@@ -943,12 +947,11 @@ async def test_a_failed_remove_pops_up_failed_with_the_reason(
         await _remove_ready(pilot, app, _LLAMA)
         await pilot.press("x")
         await pilot.pause()
-        await pilot.press("x")
+        await pilot.click("#rm-yes")
         await _settle(pilot, 12)
-        failed = [t for t in toasts if t[0] == "Failed"]
-        assert failed
-        assert failed[-1][1] == "error"
-        assert reason in failed[-1][2]
+        # AC66: said on the page in amber; the CLI's words stay in the log.
+        assert not [t for t in toasts if t[0] == "Failed"], toasts
+        assert not any(reason in t[2] for t in toasts), toasts
 
 
 async def test_a_failed_save_keeps_the_chosen_models_for_a_retry() -> None:

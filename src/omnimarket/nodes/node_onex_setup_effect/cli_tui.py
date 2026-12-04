@@ -29,7 +29,6 @@ import unicodedata
 from collections import Counter, deque
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from datetime import datetime
-from decimal import Decimal
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, TypeVar, cast
@@ -58,10 +57,17 @@ from textual.app import (
 )
 from textual.binding import Binding, BindingType
 from textual.color import Color
-from textual.containers import Container, Horizontal, Vertical, VerticalScroll
+from textual.containers import (
+    Container,
+    Horizontal,
+    ScrollableContainer,
+    Vertical,
+    VerticalScroll,
+)
 from textual.content import Content
 from textual.coordinate import Coordinate
 from textual.css.query import NoMatches
+from textual.geometry import Region
 from textual.message import Message
 from textual.screen import ModalScreen, Screen
 from textual.strip import Strip
@@ -113,7 +119,6 @@ from omnimarket.nodes.node_onex_setup_effect.cli_delegation_page import (
 from omnimarket.nodes.node_onex_setup_effect.cli_history import (
     HistoryUnreadableError,
     PastTask,
-    answered_words,
     read_history,
     search,
 )
@@ -130,6 +135,8 @@ from omnimarket.nodes.node_onex_setup_effect.cli_model_table import (
     context_words,
     entry_key,
     price_pair,
+    row_status,
+    short_name,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_selection import (
     INDENT,
@@ -4390,10 +4397,46 @@ class DelegationScreen(_TabbedScreen[None]):
         self._close()
 
 
+class RemoveModelScreen(ModalScreen[bool]):
+    """The one question before a model is removed (OMN-26620 AC75); Cancel
+    holds the keyboard, so Enter on a slip keeps the model."""
+
+    CSS = """
+    RemoveModelScreen { align: center middle; background: $background 60%; }
+    RemoveModelScreen #rm-box { width: 60; max-width: 100%; height: auto; border: round $warning; border-title-color: $warning; border-title-style: bold; padding: 1 2; background: $panel; }
+    RemoveModelScreen #rm-question { height: auto; }
+    RemoveModelScreen #rm-buttons { height: 1; margin-top: 1; align-horizontal: right; }
+    RemoveModelScreen #rm-buttons Button { height: 1; min-width: 10; border: none; margin: 0 0 0 2; }
+    """
+    BINDINGS = [Binding("escape", "keep", show=False)]
+
+    def __init__(self, question: str) -> None:
+        super().__init__()
+        self._question = question
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="rm-box"):
+            yield Static(self._question, id="rm-question")
+            with Horizontal(id="rm-buttons"):
+                yield Button(_say("button_cancel"), id="rm-cancel")
+                yield Button(_say("button_remove"), id="rm-yes")
+
+    def on_mount(self) -> None:
+        self.query_one("#rm-box").border_title = _say("model_remove_title")
+        self.query_one("#rm-cancel", Button).focus()
+
+    def action_keep(self) -> None:
+        self.dismiss(False)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.dismiss(event.button.id == "rm-yes")
+
+
 class ModelPickScreen(_TabbedScreen[None]):
-    """/model (AC26, D+ page 03): your models, the one tried first, and the
-    Details of the one the cursor is on. Enter tries it first, T tests it, X
-    removes it (AC63)."""
+    """/model (OMN-26620 AC73-AC75): your models in the order delegation tries
+    them, the failing ones skipped, and the Details of the one under the cursor.
+    Enter makes a Ready model 1st, T tests its provider, X removes it."""
 
     TAB = "model"
     NOTE = "#pnote"
@@ -4401,21 +4444,24 @@ class ModelPickScreen(_TabbedScreen[None]):
     BODY = "#models"
     PROBLEM = "problem_model"
 
+    # Space (AC79): a blank row and two columns inside each panel (the table's
+    # own cell padding is one of the two), one column or row between panels.
     CSS = """
-    ModelPickScreen.-shelled #pick { layout: horizontal; padding: 1 0 1 1; }
-    ModelPickScreen #models-panel { width: 4fr; height: 1fr; padding: 1 0; }
-    ModelPickScreen #model-details { width: 3fr; margin-left: 1; }
-    ModelPickScreen.-stacked #pick { layout: vertical; padding: 0 0 0 1; }
-    ModelPickScreen.-stacked #models-panel { width: 100%; height: auto; max-height: 60%; padding: 0; }
-    ModelPickScreen.-stacked #model-details { width: 100%; height: 1fr; margin-left: 0; }
-    ModelPickScreen #models { height: auto; }
-    ModelPickScreen #models DataTable { height: auto; max-height: 16; background: transparent; scrollbar-size-horizontal: 0; scrollbar-size-vertical: 1; }
-    ModelPickScreen.-stacked #models DataTable { max-height: 7; }
-    #pnow { height: auto; padding: 0 1; color: $muted; }
-    #pnote { color: $muted; height: auto; padding: 0 1; }
+    ModelPickScreen.-shelled #pick { layout: horizontal; padding: 1 0 1 1; overflow: hidden hidden; }
+    ModelPickScreen #models-panel { width: 1fr; height: 1fr; padding: 1 1; }
+    ModelPickScreen #model-details { width: 39; margin-left: 1; padding: 1 2; }
+    ModelPickScreen.-stacked #pick { layout: vertical; overflow: hidden auto; scrollbar-size-vertical: 0; }
+    ModelPickScreen.-stacked #models-panel { width: 100%; height: auto; }
+    ModelPickScreen.-stacked #model-details { width: 100%; height: auto; margin: 1 0 0 0; }
+    ModelPickScreen #models { height: 1fr; }
+    ModelPickScreen #models DataTable { height: 1fr; background: transparent; scrollbar-size-horizontal: 0; scrollbar-size-vertical: 1; }
+    ModelPickScreen.-stacked #models, ModelPickScreen.-stacked #models DataTable { height: auto; }
+    #pnote { color: $muted; height: auto; padding: 0 1; margin-top: 1; }
+    ModelPickScreen.-empty #pnote { margin-top: 0; }
+    ModelPickScreen.-empty #models, ModelPickScreen.-empty #model-details { display: none; }
     #model-scroll { height: 1fr; scrollbar-size-vertical: 1; }
-    #model-text { height: auto; padding: 1 2 0 2; }
-    ModelPickScreen.-stacked #model-text { padding: 0 2; }
+    #model-text { height: auto; }
+    ModelPickScreen.-stacked #model-scroll { height: auto; }
     """
     BINDINGS = [
         Binding("escape", "cancel", _say("button_cancel")),
@@ -4434,8 +4480,8 @@ class ModelPickScreen(_TabbedScreen[None]):
         self._selection = selection
         self._runner = runner
         self._list_models: ListModels = list_models or _list_and_remember_models
-        #: The row R was pressed on once; a second R on it removes the model.
-        self._removing: str | None = None
+        #: How many models are numbered in the list as drawn.
+        self._numbered = 0
 
     def _order(self) -> Sequence[str]:
         """Delegation's order as last read."""
@@ -4443,41 +4489,88 @@ class ModelPickScreen(_TabbedScreen[None]):
         return app.usage.order if isinstance(app, OnexTui) else ()
 
     def compose(self) -> ComposeResult:
-        with Horizontal(id="pick"):
-            with Panel(_say("model_models"), id="models-panel"):
+        with ScrollableContainer(id="pick", can_focus=False):
+            with Panel(_say("models_order"), id="models-panel"):
                 yield ModelTable(
                     selectable=False,
                     provider_labels={e.provider: e.label for e in _picker()},
                     id="models",
                     layout="page",
                 )
-                yield Static(self._now(), id="pnow")
                 note = Static("", id="pnote")
                 note.display = False
                 yield note
             with (
-                Panel(_say("config_details"), id="model-details"),
+                Panel("", id="model-details"),
                 VerticalScroll(id="model-scroll", can_focus=False),
             ):
                 yield Static("", id="model-text")
 
-    def _first_key(self) -> str | None:
-        """The table key of the model tried first, when one is chosen."""
+    def _pick(self) -> ModelCatalogEntry | None:
+        """The entry chosen to be tried first; a choice kept without its
+        server's address names the first server that runs the model."""
         first = self._selection.first
         if first is None:
             return None
-        key = f"{first[0]}\t{first[1]}"
-        return (
-            f"{key}\t{self._selection.first_url}" if self._selection.first_url else key
+        url = self._selection.first_url
+        return next(
+            (
+                e
+                for e in self._selection.entries
+                if (e.provider, e.model_id) == first
+                and (not url or e.server_url == url)
+            ),
+            None,
+        )
+
+    def _ordered(
+        self,
+    ) -> tuple[
+        list[ModelCatalogEntry], list[ModelCatalogEntry], list[ModelCatalogEntry]
+    ]:
+        """(numbered, working but unnumbered, skipped as not working).
+
+        The numbers are the pick, then delegation's own order
+        (``selected_model_routes``). Nothing delegation does not name is
+        numbered, so an unread order numbers only the pick (AC73).
+        """
+        entries = self._selection.entries
+        failed = [e for e in entries if e.status in ("failed", "unavailable")]
+        rest = [e for e in entries if e not in failed]
+        order = list(self._order())
+        numbered: list[ModelCatalogEntry] = []
+        pick = self._pick()
+        if pick in rest and (not order or pick.model_id in order):
+            numbered.append(pick)
+            rest.remove(pick)
+            if order:
+                order.remove(pick.model_id)
+        for model_id in order:
+            found = next((e for e in rest if e.model_id == model_id), None)
+            if found is not None:
+                numbered.append(found)
+                rest.remove(found)
+        return numbered, rest, failed
+
+    def _order_line(self, numbered: Sequence[ModelCatalogEntry]) -> str:
+        """Whose order the numbers are, in one line (AC73)."""
+        if not numbered:
+            return ""
+        if self._selection.first is None:
+            return _say("model_line_auto")
+        if numbered[0] != self._pick():
+            return _say("model_line_pick_skipped")
+        names = {1: "model_line_pick", 2: "model_line_pick_two"}
+        names[3] = "model_line_pick_three"
+        return _say(
+            names.get(len(numbered), "model_line_pick_more"), last=len(numbered)
         )
 
     def on_mount(self) -> None:
         table = self.query_one("#models", ModelTable)
         self._stack()
-        table.set_first(self._first_key())
-        table.set_entries(self._selection.entries)
-        table.query_one("DataTable").focus()
         self._show_page()
+        table.query_one("DataTable").focus()
         if not self.reading:
             self._empty_note()
 
@@ -4496,64 +4589,33 @@ class ModelPickScreen(_TabbedScreen[None]):
         self._empty_note()
 
     def _empty_note(self) -> None:
-        if self._kept_outcome is not None:  # a save's outcome says more
-            return
-        if not self._selection.entries:
-            self._note(_say("nothing_set_up"), "warning")
-
-    def _now(self) -> Text:
-        first = self._selection.first
-        mark = _say("model_glyph")
-        if first is None:
-            line = _say("tried_first_auto", mark=mark)
-        else:
-            line = _say(
-                "tried_first",
-                mark=mark,
-                model=_on_server(first[1], self._selection.first_url),
-            )
-        return Text(line)
+        """With no models the page says where they come from, and draws no
+        empty table or Details (AC75)."""
+        empty = not self._selection.entries
+        self.set_class(empty, "-empty")
+        if empty and self._kept_outcome is None:  # a save's outcome says more
+            self._note(_say("model_none"))
 
     def _show_selection(self) -> None:
         # No summary line here: the rows and the Details say it.
         if isinstance(self.app, OnexTui):
             self.app.read_usage_again()  # the order may have changed with it
-        table = self.query_one("#models", ModelTable)
-        table.set_first(self._first_key())
-        table.set_entries(self._selection.entries)
         self._show_page()
+        self._empty_note()
 
     def _show_page(self) -> None:
-        now = self.query_one("#pnow", Static)
-        now.update(self._now())
-        # The row marked "first" says it; Auto has no row to mark.
-        now.display = self._selection.first is None and bool(self._selection.entries)
-        panel = self.query_one("#models-panel", Panel)
-        note = str(len(self._selection.entries))
-        app = self.app
-        state = app.section_states().get("model") if isinstance(app, OnexTui) else None
-        if state is not None and state.tone:  # "1 not working", said in words
-            note = _say("model_models_note", state=state.word, count=note)
-        panel.set_note(note)
+        numbered, rest, failed = self._ordered()
+        self._numbered = len(numbered)
+        self.query_one("#models", ModelTable).set_page(
+            [*numbered, *rest, *failed],
+            ranks={entry_key(e): n for n, e in enumerate(numbered, start=1)},
+            skipped={entry_key(e) for e in failed},
+            line=self._order_line(numbered),
+        )
         self._show_details()
 
     def usage_read(self) -> None:
-        self._show_details()
-
-    def _saved(self, model: str) -> list[Decimal] | None:
-        """What the model saved each measured day; None when a day with tasks
-        has no figure."""
-        app = self.app
-        days = app.usage.days if isinstance(app, OnexTui) else ()
-        saved: list[Decimal] = []
-        for day in days:
-            if day.tasks and day.saved_usd is None:
-                return None
-            uses = [u.saved_usd for u in day.by_model if u.model == model]
-            if any(value is None for value in uses):
-                return None
-            saved.append(sum((v for v in uses if v is not None), Decimal(0)))
-        return saved or None
+        self._show_page()  # the order is read with the usage
 
     def _shown_model(self, entry: ModelCatalogEntry) -> ShownModel:
         app = self.app
@@ -4561,12 +4623,12 @@ class ModelPickScreen(_TabbedScreen[None]):
         test = tests.get(f"{entry.provider}\t{entry.model_id}")
         price_in, price_out = entry.input_usd_per_million, entry.output_usd_per_million
         if entry.deployment == "local":
-            price = where_words([entry.server_url], "model_price_local_long", _say)
+            price = where_words([entry.server_url], "model_price_here", _say)
         elif price_in is None or price_out is None:
             price = price_pair(entry)
         else:
             price = _say(
-                "model_price_long",
+                "model_price_each",
                 input=f"${price_in:.2f}",
                 output=f"${price_out:.2f}",
             )
@@ -4575,17 +4637,36 @@ class ModelPickScreen(_TabbedScreen[None]):
             if entry.context_tokens
             else None
         )
+        dot, state, role = row_status(entry)
+        tested = test.tested_at if test else None
+        if tested is None and entry.status != "untested":
+            # Tested, with no record of this model's own: its provider's.
+            seen = app.usage.tested_at if isinstance(app, OnexTui) else {}
+            tested = seen.get(entry.provider)
+        last = _when_words(tested)
+        if last is None and entry.status != "untested":
+            last = _say("config_not_measured")
         return ShownModel(
-            name=entry.model_id,
+            name=short_name(entry, self._selection.entries),
             provider=entry.provider_label or _label(entry.provider),
             server=urlparse(entry.server_url).netloc if entry.server_url else None,
             status=entry.status,
             reason=entry.status_reason,
-            answered=answered_words(test.duration_ms) if test else "",
-            last_test=_when_words(test.tested_at) if test else None,
+            dot=dot,
+            state=state,
+            role=role,
+            your_pick=entry == self._pick(),
+            last_test=last,
             context=context,
             price=price,
         )
+
+    def _then(self) -> str:
+        """What is tried when 1 fails; "" while the order is not read."""
+        if not self._order():
+            return ""
+        names = ("model_then_none", "model_then_one", "model_then_two")
+        return _say(names[self._numbered] if self._numbered < 3 else "model_then_three")
 
     def _show_details(self) -> None:
         if not self.query("#model-text"):
@@ -4596,40 +4677,44 @@ class ModelPickScreen(_TabbedScreen[None]):
         if entry is None:
             shown.update("")
             return
-        shown.update(
-            model_details(
-                self._shown_model(entry),
-                chain=_fallback_chain(self._selection, self._order()),
-                saved=self._saved(entry.model_id),
-                say=_say,
-                style=_style,
-                compact=self.has_class("-stacked"),
-            )
-        )
+        model = self._shown_model(entry)
+        self.query_one("#model-details", Panel).border_title = model.name
+        shown.update(model_details(model, then=self._then(), say=_say, style=_style))
 
     def action_test(self) -> None:
-        """One real task to the provider of the model under the cursor."""
+        """One real task to each model of the provider under the cursor."""
         entry = self.query_one("#models", ModelTable).current()
-        if entry is None:
+        if self._busy or entry is None:
             return
-        provider = entry.provider
-        self._note(_say("testing_provider", provider=_label(provider)))
-        self._run(lambda app: app.test_provider(provider))
+        provider, label = entry.provider, _label(entry.provider)
+
+        async def tested(app: OnexTui) -> Text:
+            outcome = await app.test_provider(provider)
+            not_run = _say("test_failed", provider=label, reason="").strip()
+            if not_run in outcome.plain:  # nothing was tested: say so
+                return Text(
+                    _say("model_not_tested_now", provider=label),
+                    style=_style("warning"),
+                )
+            return Text(
+                _say("model_tested_every", provider=label), style=_style("muted")
+            )
+
+        self._run(tested)
+        self._note(_say("model_testing", provider=label))
 
     @on(ModelTable.Chosen)
     def _chosen(self, event: ModelTable.Chosen) -> None:
+        """Enter: only a Ready model can be 1st (AC74)."""
         entry = event.entry
-        if entry.status in ("failed", "unavailable"):
-            reason = (
-                entry.status_reason
-                or tui_design().model_table.status[entry.status].text
+        if entry.status != "ready":
+            word = (
+                "model_failing_first"
+                if entry.status in ("failed", "unavailable")
+                else "model_test_first"
             )
-            self._note(
-                Text(
-                    _say("cannot_be_first", model=entry.model_id, reason=reason),
-                    style=_style("warning"),
-                )
-            )
+            name = short_name(entry, self._selection.entries)
+            self._note(_say(word, model=name), "warning")
             return
         picked = (entry.provider, entry.model_id, entry.server_url or "")
         self._run(lambda app: app.apply_model(picked))
@@ -4639,11 +4724,30 @@ class ModelPickScreen(_TabbedScreen[None]):
 
     @on(DataTable.RowHighlighted)
     def _moved(self) -> None:
-        """Moving to another row forgets a pending remove."""
-        if self._removing is not None:
-            self._removing = None
-            self._put_note(self.query_one("#pnote", Static), "")
         self._show_details()
+        if self.has_class("-stacked"):
+            self.call_after_refresh(self._keep_row_in_view)
+
+    def _keep_row_in_view(self) -> None:
+        """On a short window the page scrolls, so it follows the cursor."""
+        found = list(self.query("#mt-rows").results(DataTable))
+        if not found:
+            return
+        rows, page = found[0], self.query_one("#pick", ScrollableContainer)
+        if rows.cursor_row <= 0:
+            page.scroll_home(animate=False)
+            return
+        row = rows.ordered_rows[rows.cursor_row]
+        above = sum(r.height for r in rows.ordered_rows[: rows.cursor_row])
+        top = rows.virtual_region.y + rows.header_height + above
+        page.scroll_to_region(
+            Region(0, top - page.region.y + int(page.scroll_y), 1, row.height),
+            animate=False,
+        )
+
+    def past_last_row(self) -> None:
+        """Down on the last model of a short window shows the Details below."""
+        self.query_one("#pick", ScrollableContainer).scroll_end(animate=False)
 
     def outcome(self, line: Text | str) -> None:
         """A save's outcome, from the add-models screen it came from; it
@@ -4654,26 +4758,35 @@ class ModelPickScreen(_TabbedScreen[None]):
     _kept_outcome: Text | str | None = None
 
     def action_remove(self) -> None:
-        """R asks; R again on the same row removes that model (from that server)."""
-        entry = self.query_one("#models", ModelTable).current()
-        if entry is None:
+        """X asks once, Cancel or Remove (AC75)."""
+        table = self.query_one("#models", ModelTable)
+        entry = table.current()
+        if self._busy or entry is None:
             return
-        key = entry_key(entry)
-        named = _on_server(entry.model_id, entry.server_url)
-        if self._removing != key:
-            self._removing = key
-            self._put_note(
-                self.query_one("#pnote", Static),
-                Text(
-                    _say(
-                        "remove_confirm", model=named, provider=_label(entry.provider)
-                    ),
-                    style=_style("warning", "bold"),
-                ),
-            )
+        name = short_name(entry, self._selection.entries)
+        label = _label(entry.provider)
+        kept = [
+            e
+            for e in self._selection.entries
+            if e.provider == entry.provider and not e.server_url
+        ]
+        if not entry.server_url and _hosted(entry.provider) and len(kept) == 1:
+            # The CLI keeps no key without a model: say what can be done.
+            self._note(_say("model_only_one", model=name, provider=label), "warning")
             return
-        self._removing = None
-        self._run(lambda app: app.remove_model(entry))
+
+        def answered(yes: bool | None) -> None:
+            if yes:
+                self._run(lambda app: app.remove_model(entry))
+            else:
+                table.focus_rows()
+
+        self.app.push_screen(
+            RemoveModelScreen(
+                _say("model_remove_question", model=name, provider=label)
+            ),
+            answered,
+        )
 
     def action_cancel(self) -> None:
         self._close()
@@ -8693,21 +8806,19 @@ class OnexTui(App[int]):
         code, out, err = await self._runner.capture(argv)
         glyphs = tui_design().glyphs
         named = _on_server(entry.model_id, entry.server_url)
-        outcome = (
-            Text(
-                f"{glyphs.done} "
-                + _say("removed", model=named, provider=_label(entry.provider)),
-                style=_style("success"),
+        if code:
+            # AC75: amber and one fix; the CLI's words go to the log.
+            _LOG.warning("model not removed: %s", _last_line(out, err))
+            return Text(
+                _say("model_remove_refused", model=named), style=_style("warning")
             )
-            if not code
-            else Text(
-                f"{glyphs.failed} "
-                + _say("remove_failed", model=named, reason=_last_line(out, err)),
-                style=_style("error"),
-            )
+        outcome = Text(
+            f"{glyphs.done} "
+            + _say("removed", model=named, provider=_label(entry.provider)),
+            style=_style("success"),
         )
         await self._refresh_status()
-        self._toast(outcome, ok=not code)
+        self._toast(outcome, ok=True)
         return outcome
 
     async def apply_model(self, picked: tuple[str, str, str]) -> Text | str:

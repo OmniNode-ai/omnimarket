@@ -103,8 +103,8 @@ async def test_model_hint_is_the_bottom_row(size: tuple[int, int]) -> None:
     row = _row_with(rows, tui_design().words["hint_model"])
     assert row is not None, "\n".join(rows)
     assert row == last, (row, last)
-    # Review R6: the panel is "Models".
-    assert _row_with(rows, "─ Models") is not None
+    # AC73: the panel is "Order".
+    assert _row_with(rows, "─ Order") is not None
 
 
 @pytest.mark.parametrize("size", _SIZES)

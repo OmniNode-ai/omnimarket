@@ -9,12 +9,14 @@ screens pass entries and read selections; none of them formats a model row.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import textwrap
+from collections.abc import Collection, Mapping, Sequence
 from decimal import Decimal
 from typing import cast
 from urllib.parse import urlparse
 
 from rich.cells import cell_len
+from rich.segment import Segment
 from rich.text import Text
 from textual import events, on
 from textual.app import ComposeResult
@@ -23,10 +25,15 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.coordinate import Coordinate
 from textual.message import Message
 from textual.screen import ModalScreen
+from textual.strip import Strip
 from textual.widget import Widget
 from textual.widgets import DataTable, Input, Label, Static
 
 from omnimarket.models.model_catalog_entry import ModelCatalogEntry
+from omnimarket.nodes.node_onex_setup_effect.cli_config_page import (
+    GivenModel,
+    model_state,
+)
 from omnimarket.nodes.node_onex_setup_effect.cli_selection import (
     SelectTable,
     prefix,
@@ -181,15 +188,34 @@ def deployment_text(entry: ModelCatalogEntry) -> Text:
     return Text(word.text, style=_colour(word.colour))
 
 
-def _dot(entry: ModelCatalogEntry) -> tuple[str, str]:
-    """The status dot of the Model page: its glyph and colour role."""
+def row_status(entry: ModelCatalogEntry) -> tuple[str, str, str]:
+    """The Models page's dot, word and colour role for a model (AC73)."""
     words = tui_design().words
     if entry.status == "ready":
-        return words["model_dot"], "success"
-    if entry.status in ("failed", "unavailable"):
-        return words["model_dot"], "error"
-    role = "warning" if entry.status == "untested" else "muted"
-    return words["config_hollow"], role
+        word, role = "model_row_ready", "success"
+    elif entry.status in ("failed", "unavailable"):
+        said = model_state(
+            GivenModel(entry.model_id, entry.status, entry.status_reason)
+        )[1]
+        refused = said == "config_key_refused"
+        word = "model_row_refused" if refused else "model_row_failed"
+        role = "error"
+    else:
+        word, role = "model_row_untested", "warning"
+    return words["model_dot"], words[word], role
+
+
+def short_name(entry: ModelCatalogEntry, entries: Sequence[ModelCatalogEntry]) -> str:
+    """The model's name without its maker's prefix, unless two models would
+    then read the same; its server where the list holds more than one."""
+    name = entry.model_id.rsplit("/", 1)[-1]
+    alike = {e.model_id for e in entries if e.model_id.rsplit("/", 1)[-1] == name}
+    if len(alike) > 1:
+        name = entry.model_id
+    if entry.server_url and len({e.server_url for e in entries if e.server_url}) > 1:
+        host = urlparse(entry.server_url).netloc or entry.server_url
+        return tui_design().words["model_on_server"].format(model=name, server=host)
+    return name
 
 
 def price_pair(entry: ModelCatalogEntry) -> str:
@@ -247,17 +273,80 @@ def bar_line(*, shown: int, total: int, filter: str, sort: str) -> str:
     return line.format(shown=shown, total=total, filter=filter, sort=sort)
 
 
+#: Rows of the Models page that are words, not a model: the cursor steps over
+#: them. No provider's name starts with the mark.
+_WORDS_ROW = "_"
+
+
 class _Rows(SelectTable):
     """A row is chosen by one click, not by clicking it a second time."""
+
+    #: The words of each such row, one text per line, drawn across the table.
+    spans: Mapping[str, Sequence[Text]] = {}
+
+    def _is_words(self, row: int) -> bool:
+        key = self.coordinate_to_cell_key(Coordinate(row, 0)).row_key.value
+        return str(key).startswith(_WORDS_ROW)
+
+    def model_row(self, start: int, step: int) -> int | None:
+        row = start + step
+        while 0 <= row < self.row_count:
+            if not self._is_words(row):
+                return row
+            row += step
+        return None
+
+    def render_line(self, y: int) -> Strip:
+        head = self.header_height if self.show_header else 0
+        if self.spans and y >= head:
+            try:
+                row_key, line = self._get_offsets(y + int(self.scroll_offset.y))
+            except LookupError:
+                return super().render_line(y)
+            said = self.spans.get(str(row_key.value))
+            if said is not None:
+                words = said[line] if line < len(said) else Text()
+                strip = Strip(
+                    [
+                        Segment(s.text, self.rich_style + (s.style or None))
+                        for s in words.render(self.app.console)
+                        if s.text != "\n"
+                    ]
+                )
+                return strip.adjust_cell_length(self.size.width, self.rich_style)
+        return super().render_line(y)
+
+    def watch_cursor_coordinate(
+        self, old_coordinate: Coordinate, new_coordinate: Coordinate
+    ) -> None:
+        super().watch_cursor_coordinate(old_coordinate, new_coordinate)
+        row = new_coordinate.row
+        if row < self.row_count and self._is_words(row):
+            step = 1 if row >= old_coordinate.row else -1
+            to = self.model_row(row, step)
+            if to is None:
+                to = self.model_row(row, -step)
+            if to is not None:
+                self.move_cursor(row=to)
+
+    def action_cursor_down(self) -> None:
+        to = self.model_row(self.cursor_row, 1)
+        if to is not None:
+            self.move_cursor(row=to)
+            return
+        past = getattr(self.screen, "past_last_row", None)
+        if callable(past):
+            past()
 
     def action_cursor_up(self) -> None:
         """Up on the first row moves to the field above, so the keyboard is
         never held in the list (a real terminal on 2026-11-26: with a server's
         models loaded, the providers above could not be reached)."""
-        if self.cursor_row <= 0:
+        to = self.model_row(self.cursor_row, -1)
+        if to is None:
             self.screen.focus_previous()
             return
-        super().action_cursor_up()
+        self.move_cursor(row=to)
 
     async def _on_click(self, event: events.Click) -> None:
         # Textual also runs DataTable's own click handler after this one, and it
@@ -285,24 +374,6 @@ def _cut_middle(name: Text, room: int) -> Text:
     if tail:
         cut.append_text(name[len(plain) - tail :])
     return cut
-
-
-def _cut_end(name: Text, room: int) -> Text:
-    """``name`` cut at its end with "…", the word "first" kept after it; a name
-    that carries its server is cut in the middle, so the server still shows."""
-    words = tui_design().words
-    first = " " + words["model_first"]
-    marked = name.plain.endswith(first)
-    base = name[: len(name.plain) - len(first)] if marked else name.copy()
-    left = room - (len(first) if marked else 0)
-    if words["model_on_server"].format(model="", server="") in base.plain:
-        base = _cut_middle(base, left)
-    else:
-        base.truncate(left - 1, overflow="crop")
-        base.append("…", style=_colour("muted"))
-    if marked:
-        base.append(first, style=_colour("muted"))
-    return base
 
 
 #: A model name is never cut shorter than this: past it, the table scrolls.
@@ -366,6 +437,11 @@ class ModelTable(Widget):
         self._digits = 1
         #: The row tried first, drawn with the first marker (the Model tab).
         self._first: str | None = None
+        #: The Models page (AC73): each row's number in delegation's order, the
+        #: rows skipped as not working, and the line under the numbered ones.
+        self._ranks: Mapping[str, int] = {}
+        self._skipped: Collection[str] = ()
+        self._line = ""
         self._selectable = selectable
         self._labels = provider_labels or {}
         self._entries: tuple[ModelCatalogEntry, ...] = ()
@@ -416,7 +492,10 @@ class ModelTable(Widget):
         return entry.provider_label or self._labels.get(entry.provider, entry.provider)
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
-        """Space ticks only where rows can be ticked; elsewhere the screen has it."""
+        """Space ticks only where rows can be ticked; elsewhere the screen has it.
+        The Models page keeps delegation's order, so nothing filters or sorts it."""
+        if self._layout == "page" and action in ("filter", "sort", "search"):
+            return False
         return not (action == "tick" and not self._selectable)
 
     # -- data -------------------------------------------------------------
@@ -427,6 +506,22 @@ class ModelTable(Widget):
         self._ticked = [key for key in self._ticked if key in present]
         if self.is_mounted:
             self._redraw()
+
+    def set_page(
+        self,
+        entries: Sequence[ModelCatalogEntry],
+        *,
+        ranks: Mapping[str, int],
+        skipped: Collection[str],
+        line: str,
+    ) -> None:
+        """The Models page's rows, already in the order to draw them."""
+        self._ranks, self._skipped, self._line = ranks, skipped, line
+        self.set_entries(entries)
+
+    def row_of(self, key: str) -> int | None:
+        rows = self.query_one("#mt-rows", DataTable)
+        return rows.get_row_index(key) if key in rows.rows else None
 
     def set_ticked(self, keys: Sequence[str]) -> None:
         self._ticked = list(dict.fromkeys(keys))
@@ -508,16 +603,23 @@ class ModelTable(Widget):
                 )
                 _say_expired(marked, entry)
                 cells.append(marked)
+            elif key == "rank":
+                rank = self._ranks.get(entry_key(entry))
+                cells.append(Text(str(rank or ""), style=_colour("muted")))
             elif key == "model_first":
-                cells.append(self._page_name(entry, name_style))
+                cells.append(Text(short_name(entry, self._entries), style=name_style))
             elif key == "provider_name":
                 muted = name_style and _colour("muted")
                 named = Text(self._label(entry), style=muted)
-                _say_expired(named, entry)
+                if self._layout == "page" and entry.provider_list_expired:
+                    # On a line of its own, so the columns keep their places.
+                    named.append("\n" + _table().listing_expired, _colour("warning"))
+                else:
+                    _say_expired(named, entry)
                 cells.append(named)
-            elif key == "dot":
-                glyph, role = _dot(entry)
-                cells.append(Text(glyph, style=_colour(role)))
+            elif key == "state":
+                glyph, said, role = row_status(entry)
+                cells.append(Text(f"{glyph} {said}", style=_colour(role)))
             elif key == "price_pair":
                 cells.append(Text(price_pair(entry), style=_colour("muted")))
             elif key == "context":
@@ -548,17 +650,6 @@ class ModelTable(Widget):
         if cells and self._layout != "page":
             cells[0] = Text.assemble(prefix(selected), cast(Text, cells[0]))
         return cells
-
-    def _page_name(self, entry: ModelCatalogEntry, name_style: str) -> Text:
-        """The name, its server where the list holds more than one server, and
-        the word for the one tried first."""
-        servers = {e.server_url for e in self._entries if e.server_url}
-        named = Text.assemble(
-            (_named(entry) if len(servers) > 1 else entry.model_id, name_style)
-        )
-        if entry_key(entry) == self._first:
-            named.append(" " + tui_design().words["model_first"], _colour("muted"))
-        return named
 
     def _row_cells(self, key: str, selected: bool) -> list[object] | None:
         """One row drawn again, as the selection moves to it or off it."""
@@ -633,44 +724,30 @@ class ModelTable(Widget):
         )
         room = max(width - others - pad, _NAME_FLOOR)
         self._name_cut = (named[0], room)
-        if self._layout == "page":
-            longest = max(cell_len(str(cells[named[0]])) for cells in built)
-            prices = max(cell_len(str(cells[-1])) for cells in built)
-            self._price_room = prices + max(room - longest, 0)
         self._cut_names(built)
 
     #: The name column and the cells it has, once the names have been fitted.
     _name_cut: tuple[int, int] | None = None
 
-    #: The cells the price column has, its prices drawn against the right edge.
-    _price_room = 0
-
-    def _align_prices(self, built: list[list[object]]) -> None:
-        for cells in built:
-            price = cells[-1]
-            if self._price_room and isinstance(price, Text):
-                price.pad_left(max(self._price_room - price.cell_len, 0))
-
     def _cut_names(self, built: list[list[object]]) -> None:
-        if self._layout == "page":
-            self._align_prices(built)
         if self._name_cut is None:
             return
         column, room = self._name_cut
         for cells in built:
             name = cells[column]
-            if isinstance(name, Text) and name.cell_len > room:
-                cells[column] = (
-                    _cut_end(name, room)
-                    if self._layout == "page"
-                    else _cut_middle(name, room)
-                )
+            if not isinstance(name, Text) or name.cell_len <= room:
+                continue
+            if self._layout == "page":  # onto its own lines, never "…" (AC79)
+                folded = Text("\n".join(textwrap.wrap(name.plain, width=room)))
+                folded.style = name.style
+                cells[column] = folded
+            else:
+                cells[column] = _cut_middle(name, room)
 
     def _redraw(self) -> None:
         rows = self.query_one("#mt-rows", _Rows)
         keep = self.current()
         self._name_cut = None
-        self._price_room = 0
         rows.clear()
         if self._layout is not None:
             # DataTable.clear keeps each column's widest cell: start from the
@@ -684,8 +761,11 @@ class ModelTable(Widget):
             for position, entry in enumerate(visible, start=1)
         ]
         self._fit_names(rows, built)
-        for entry, cells in zip(visible, built, strict=True):
-            rows.add_row(*cells, key=entry_key(entry))
+        if self._layout == "page":
+            self._add_page_rows(rows, visible, built)
+        else:
+            for entry, cells in zip(visible, built, strict=True):
+                rows.add_row(*cells, key=entry_key(entry))
         words = _table()
         ticked = (
             words.bar_ticked.format(count=len(self._ticked)) if self._selectable else ""
@@ -703,10 +783,53 @@ class ModelTable(Widget):
             )
         )
         if keep is not None and keep in visible:
-            rows.move_cursor(row=visible.index(keep))
+            rows.move_cursor(row=rows.get_row_index(entry_key(keep)))
         rows.mark_selection()
         if self._ruled():
             self.call_after_refresh(self._fit_head)
+
+    def _add_page_rows(
+        self,
+        rows: _Rows,
+        visible: Sequence[ModelCatalogEntry],
+        built: Sequence[list[object]],
+    ) -> None:
+        """The ordered models, the line that says whose order it is, then the
+        skipped ones under their heading, a blank row each side (AC73, AC79)."""
+        spans: dict[str, Sequence[Text]] = {}
+        rows.spans = spans
+        width = rows.scrollable_content_region.width or 60
+        blank = [""] * len(rows.columns)
+
+        def words(key: str, said: str, role: str) -> None:
+            pad = " " * rows.cell_padding
+            lines = textwrap.wrap(said, width=max(width - len(pad), 20)) or [""]
+            spans[key] = [Text(pad + line, style=_colour(role)) for line in lines]
+            rows.add_row(*blank, key=key, height=len(lines))
+
+        def models(skipped: bool) -> None:
+            for entry, cells in zip(visible, built, strict=True):
+                key = entry_key(entry)
+                if (key in self._skipped) is skipped:
+                    tall = max(
+                        c.plain.count("\n") + 1 for c in cells if isinstance(c, Text)
+                    )
+                    rows.add_row(*cells, key=key, height=tall)
+
+        models(False)
+        if rows.row_count and self._line:
+            words("_gap_line", "", "muted")
+            words("_line", self._line, "muted")
+        if self._skipped:
+            if rows.row_count:
+                words("_gap_head", "", "muted")
+            words("_head", tui_design().words["model_skipped"], "muted")
+            words("_gap_rows", "", "muted")
+            models(True)
+        # The cursor starts on a model, not on the words above the skipped ones.
+        first = rows.model_row(-1, 1)
+        if first is not None:
+            rows.move_cursor(row=first)
 
     def _ruled(self) -> bool:
         return (

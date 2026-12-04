@@ -143,10 +143,10 @@ def test_the_usage_reader_takes_delegations_own_order(
     ("page", "size", "titles"),
     [
         ("config", WIDE, ("OpenRouter",)),  # AC68: titled by the provider
-        ("model", WIDE, ("Details",)),
+        ("model", WIDE, (QWEN,)),  # AC73: named for its model
         ("delegation", WIDE, ("Where a task goes",)),
         ("dashboard", WIDE, ("Cloud", "Last 7 days")),
-        ("model", NARROW, ("Models", "Details")),
+        ("model", NARROW, ("Order", QWEN)),
         ("delegation", NARROW, ("Claude Code", "Today")),
     ],
 )
@@ -169,10 +169,11 @@ async def test_narrow_models_panel_has_no_spare_row() -> None:
     async with the_app.run_test(size=NARROW) as pilot:
         await start(pilot)
         await command(pilot, "model")
-        models, details = panels(the_app)["Models"], panels(the_app)["Details"]
-        # Four models and the border: the add row went with amendment 14.
-        assert models.region.height == 6, _rows(the_app, models)
-        assert details.region.y == models.region.bottom, details.region
+        models, details = panels(the_app)["Order"], panels(the_app)[QWEN]
+        # AC73, AC79: four models, the titles, the line, the group heading with
+        # its blank rows, and the space inside the border.
+        assert models.region.height == 14, _rows(the_app, models)
+        assert details.region.y == models.region.bottom + 1, details.region
 
 
 async def test_a_failing_model_is_named_on_its_own_line() -> None:
@@ -225,17 +226,20 @@ async def test_config_lists_a_keys_models_as_the_model_page_does() -> None:
         await command(pilot, "config")
         config = text_in(the_app, panels(the_app)["OpenRouter"])
         await pilot.press("tab")  # to the Model page
-        for _ in range(10):
-            await pilot.pause()
-        model = text_in(the_app, panels(the_app)["Models"])
-    names = (AION2, AION3, GEMINI)
+        for _ in range(100):  # wait for the page, not a fixed time
+            await pilot.pause(0.05)
+            shown = panels(the_app).get("Order")
+            model = text_in(the_app, shown) if shown is not None else ""
+            if "gemini-3-flash" in model:
+                break
     # AC68: the Providers Details leave out the maker's prefix, and name a
     # failing model once more above the list.
-    short = [name.rsplit("/", 1)[-1] for name in names]
     listed = config[config.index("Models") :]
-    for text, wanted in ((listed, short), (model, names)):
-        at = [text.index(name) for name in wanted]
-        assert at == sorted(at), text
+    at = [listed.index(n.rsplit("/", 1)[-1]) for n in (AION2, AION3, GEMINI)]
+    assert at == sorted(at), config
+    # AC73: Models is delegation's order, the failing one skipped to the end.
+    at = [model.index(name.rsplit("/", 1)[-1]) for name in (AION3, GEMINI, AION2)]
+    assert at == sorted(at), model
 
 
 async def test_delegation_weights_and_places_as_the_picture() -> None:

@@ -62,8 +62,9 @@ async def test_model_80x24_is_two_panels_with_full_names(theme: str) -> None:
         await start(pilot, theme)
         await command(pilot, "model")
         shown = panels(the_app)
-        assert list(shown)[:2] == ["Models", "Details"], list(shown)
-        models, details = shown["Models"], shown["Details"]
+        # AC73: the list is "Order"; the Details are named for their model.
+        assert list(shown)[:2] == ["Order", QWEN], list(shown)
+        models, details = shown["Order"], shown[QWEN]
         assert details.region.y >= models.region.bottom, (models.region, details.region)
         listed = text_in(the_app, models)
         for name, provider in (
@@ -72,14 +73,16 @@ async def test_model_80x24_is_two_panels_with_full_names(theme: str) -> None:
             (AION3, "OpenRouter"),
             (GEMINI, "OpenRouter"),
         ):
+            name = name.rsplit("/", 1)[-1]  # AC73: without the maker's prefix
             row = next((r for r in listed.splitlines() if name in r), "")
             assert provider in row, (name, listed)
             assert "…" not in row, row
-        assert "4" in listed.splitlines()[0], listed.splitlines()[0]
         for gone in ("Context", "In $/1M", "Out $/1M"):
             assert gone not in listed, (gone, listed)
-        said = " ".join(text_in(the_app, details).split())
-        for word in ("Ready", "Last test", "Context", "Price", "if it fails", "7 days"):
+        # AC65: at 80x24 the Details are below the list, reached by scrolling.
+        said = " ".join(str(the_app.screen.query_one("#model-text").render()).split())
+        # AC75: one sentence replaced the diagram and the 7 days.
+        for word in ("Ready", "Last test", "Context", "Price", "If 1 fails"):
             assert word in said, (word, said)
 
 
@@ -161,19 +164,6 @@ async def test_model_t_tests_the_model_under_the_cursor() -> None:
         assert ("models", "test", "openrouter", "--json") in backend.calls
 
 
-async def test_model_k_does_nothing() -> None:
-    """amendment 16 AC63: keys are changed on Providers only."""
-    the_app = app()
-    async with the_app.run_test(size=(140, 40)) as pilot:
-        await start(pilot)
-        await command(pilot, "model")
-        screen = the_app.screen
-        await pilot.press("down")  # a hosted provider's model
-        await pilot.press("k")
-        await settle(pilot)
-        assert the_app.screen is screen
-
-
 async def test_model_details_say_the_measured_answer_time_only() -> None:
     """R6 and AC33: a time is shown only for a test that recorded one."""
     when = datetime(2026, 12, 4, 9, 12, tzinfo=UTC)
@@ -189,8 +179,10 @@ async def test_model_details_say_the_measured_answer_time_only() -> None:
         async with the_app.run_test(size=(140, 40)) as pilot:
             await start(pilot)
             await command(pilot, "model")
-            said = " ".join(text_in(the_app, panels(the_app)["Details"]).split())
-            assert ("answered in 1.2 s" in said) is shown, said
+            said = " ".join(text_in(the_app, panels(the_app)[QWEN]).split())
+            # AC64, AC73: the status is "Ready"; the date is the test's own.
+            assert "answered in" not in said, said
+            assert ("Not measured" not in said.split("Provider")[0]) is shown, said
             assert "Ready" in said, said
 
 

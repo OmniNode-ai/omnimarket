@@ -169,7 +169,16 @@ async def _found(pilot, app) -> _Selected:
 
 async def _pick(pilot, app) -> _Selected:
     await _tab(pilot, app, "/model", ModelPickScreen)
-    return _table_row(app, "#mt-rows", "qwen/qwen3.8-27b")
+    # AC73: the list names a model without its maker's prefix, and the failed
+    # one is under "Skipped", so the cursor is moved to it.
+    grid = app.screen.query_one("#mt-rows", DataTable)
+    grid.move_cursor(
+        row=next(
+            i for i, key in enumerate(grid.rows) if "qwen/qwen3.8-27b" in str(key.value)
+        )
+    )
+    await settle(pilot)
+    return _table_row(app, "#mt-rows", "qwen3.8-27b")
 
 
 async def _theme_picker(pilot, app) -> _Selected:

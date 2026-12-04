@@ -116,11 +116,13 @@ async def test_a_stopped_dashboard_has_no_empty_address_row() -> None:
 async def test_an_80_column_model_tab_still_shows_each_status() -> None:
     """E4. Review R6: a dot and the price, both in full, on every row."""
     rows = await _tab_rows("/model", (80, 24), long=True)
-    listed = [r for r in rows if "OpenRouter" in r]
+    # AC73: the list's rows; the Details below name the provider too.
+    listed = [r for r in rows if "OpenRouter" in r and "Provider" not in r]
     assert listed, "\n".join(rows)
     for row in listed:
         assert any(dot in row for dot in "●○"), row
-        assert "$" in row or row.rstrip(" │").endswith("-"), row
+        # AC73: the price is before the status, which is the last column.
+        assert "$" in row or " - " in row, row
 
 
 async def test_an_80_column_model_tab_has_no_stray_scrollbar_glyph() -> None:
@@ -169,7 +171,9 @@ async def test_an_80_column_model_tab_keeps_two_servers_apart() -> None:
         for _ in range(8):
             await pilot.pause(0.05)
         grid = app.screen.query_one("#models").query_one(DataTable)
-        names = [str(grid.get_row_at(i)[0]) for i in range(grid.row_count)]
+        # AC73: the name is the second column; rows of words hold none.
+        names = [str(grid.get_row_at(i)[1]) for i in range(grid.row_count)]
+        names = [name for name in names if name]
         shown = [
             "".join(segment.text for segment in strip)
             for strip in app.screen._compositor.render_strips()
