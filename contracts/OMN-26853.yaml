@@ -6,6 +6,14 @@ summary: "A declared or recorded controller branch hold ending within hold_lapse
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+requirements:
+  - id: req-omn26853-hold-lapse-alarm
+    statement: The running-vs-merged alarm names a controller branch hold before it lapses.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a declared or recorded controller branch hold ending within hold_lapse_warn_minutes (default 90) returns a MISSING finding naming the extension and the landing path -- falsifier: uv run pytest on the hold-lapse test module, whose 45-minute-out cases fail at the merge base and pass at the head"
+      - id: AC2
+        statement: "AC2: a hold with more time left, exactly 90 minutes out, or already passed raises no lapse finding -- falsifier: uv run pytest on the same module, whose cases for those three holds return no lapse finding"
 evidence_requirements:
   - kind: "tests"
     description: "The hold-lapse tests of the running-vs-merged alarm pass."
@@ -17,10 +25,11 @@ emergency_bypass:
 dod_evidence:
   - id: "dod-omn26853-hold-lapse"
     description: "A branch hold ending within 90 minutes is a running-vs-merged finding naming the extension and the landing path; a hold with more time left, exactly 90 minutes out, or already passed raises no lapse finding."
-    source: generated
+    source: manual
+    binds_ac: [AC1, AC2]
     checks:
       - check_type: test_passes
-        check_value: "uv run pytest tests/nodes/node_silent_failure_alarm_compute/test_running_vs_merged_hold_lapse.py -q"
+        check_value: "uv run pytest tests/nodes/node_silent_failure_alarm_compute/test_running_vs_merged_hold_lapse.py -q --no-cov -n 0 -p no:cacheprovider"
         cwd: .
   - id: "dod-omn26853-integration-proof"
     description: >-
@@ -31,3 +40,11 @@ dod_evidence:
       - check_type: "command"
         check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-26853 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_silent_failure_alarm_compute -q --no-cov -n 0 -p no:randomly -k running_vs_merged"
         cwd: "."
+  - id: "dod-omn26853-trigger-declared"
+    description: "node_silent_failure_alarm_compute declares its caller, the silent-failure alarm effect handler, so the node trigger declaration check passes for it."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: "uv run pytest tests/unit/contracts/test_silent_failure_alarm_compute_declares_trigger.py -q --no-cov -n 0 -p no:cacheprovider"
+        cwd: .
