@@ -1,0 +1,187 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""The controller-merges alarm reads the landing controller's own decisions (OMN-26950).
+
+On 2026-12-04 the controller merged nothing from 14:22Z to 18:50Z because its loaded launchd plist
+still exported a variable the template had dropped. The zero-merge watch counted every merge in the
+PR watcher state, a person's included, so nothing alarmed. The alarm below reads only the
+controller's own decisions.jsonl rows of kind=merge: zero outcome=merged in 60 minutes while a merge
+is deferred fires and names the newest deferral; a merge in the hour is the known good.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from omnimarket.models.silent_failure_alarm import (
+    ModelControllerMergesRequest,
+    ModelDrainerObservation,
+)
+from omnimarket.nodes.node_silent_failure_alarm_compute import (
+    HandlerControllerMergesAlarm,
+)
+from omnimarket.nodes.node_silent_failure_alarm_effect.handlers.handler_silent_failure_alarm import (
+    ControllerDecisionsUnreadableError,
+    HandlerSilentFailureAlarm,
+)
+from omnimarket.nodes.node_silent_failure_alarm_effect.models import (
+    ModelSilentFailureAlarmOptions,
+    ModelSilentFailureAlarmRequest,
+    ModelSilentFailureAlarmResult,
+)
+from tests.nodes.node_silent_failure_alarm_compute.test_golden_chain_silent_failure_alarm_compute import (
+    HOST_NOW,
+    Watch,
+    world,
+)
+
+pytestmark = pytest.mark.unit
+
+
+def _stamp(at: datetime) -> str:
+    return at.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _options(tmp_path: Path) -> ModelSilentFailureAlarmOptions:
+    options = world(tmp_path).model_copy(update={"min_merges_per_hour": 1})
+    assert options.watcher_state is not None
+    # A person's merges keep the watcher's own count up: the throughput alarm stays quiet.
+    options.watcher_state.write_text(
+        json.dumps(
+            {
+                "last_tick": _stamp(HOST_NOW),
+                "prs": {"omnimarket#1": {"facts": {"state": "OPEN", "draft": False}}},
+                "merges": {
+                    f"omnimarket#{900 + n}": {
+                        "merged_at": _stamp(HOST_NOW - timedelta(minutes=5 + n))
+                    }
+                    for n in range(8)
+                },
+            }
+        )
+    )
+    return options
+
+
+def _decisions(
+    options: ModelSilentFailureAlarmOptions, rows: list[tuple[int, str, str]]
+) -> None:
+    """(minutes before now, outcome, detail) as kind=merge rows of the controller's decisions.jsonl."""
+    body = "".join(
+        json.dumps(
+            {
+                "ts": _stamp(HOST_NOW - timedelta(minutes=ago)),
+                "kind": "merge",
+                "subject": "omnimarket#1",
+                "outcome": outcome,
+                "detail": detail,
+            }
+        )
+        + "\n"
+        for ago, outcome, detail in rows
+    )
+    (options.controller_state_dir / "decisions.jsonl").write_text(
+        body, encoding="utf-8"
+    )
+
+
+def _tick(options: ModelSilentFailureAlarmOptions) -> ModelSilentFailureAlarmResult:
+    watches = {
+        host: Watch(
+            ModelDrainerObservation(job_state="not-running", status_readable=False)
+        )
+        for host in options.host_aliases
+    }
+    return HandlerSilentFailureAlarm(options, host_watches=watches).handle(
+        ModelSilentFailureAlarmRequest(now=HOST_NOW, apply=False)
+    )
+
+
+def test_controller_merges_alarm_zero_merges_with_deferrals_names_the_newest_deferral(
+    tmp_path: Path,
+) -> None:
+    """Known bad: the watcher counts 8 merges, the controller's own decisions hold none."""
+    options = _options(tmp_path)
+    _decisions(
+        options,
+        [
+            (50, "deferred", "older detail"),
+            (5, "deferred", "goal rule unread; admission refused"),
+        ],
+    )
+    result = _tick(options)
+    assert "controller-merges" in result.alarms, result.summary
+    assert "controller_merges=ZERO" in result.summary
+    (row,) = [r for r in result.rows if "class=controller-merges" in r]
+    assert "merged 0 in the last 60 minutes with 2 merge decisions deferred" in row
+    assert "goal rule unread; admission refused" in row
+    assert "older detail" not in row
+
+
+def test_controller_merges_alarm_quiet_after_a_controller_merge_in_the_hour(
+    tmp_path: Path,
+) -> None:
+    """Known good: the same deferrals, one merge by the controller 40 minutes ago."""
+    options = _options(tmp_path)
+    _decisions(options, [(40, "merged", ""), (5, "deferred", "waiting on ci")])
+    result = _tick(options)
+    assert "controller-merges" not in result.alarms
+    assert "controller_merges=MERGING" in result.summary
+
+
+def test_controller_merges_alarm_ignores_a_merge_older_than_the_window(
+    tmp_path: Path,
+) -> None:
+    options = _options(tmp_path)
+    _decisions(options, [(61, "merged", ""), (5, "deferred", "waiting on ci")])
+    assert "controller-merges" in _tick(options).alarms
+
+
+def test_controller_merges_alarm_quiet_without_deferral_or_decisions_file(
+    tmp_path: Path,
+) -> None:
+    options = _options(tmp_path)
+    _decisions(options, [(5, "skipped", "")])
+    assert "controller-merges" not in _tick(options).alarms
+    (options.controller_state_dir / "decisions.jsonl").unlink()
+    assert "controller-merges" not in _tick(options).alarms
+
+
+def test_controller_merges_alarm_unreadable_count_is_unknown_in_the_decision() -> None:
+    now = HOST_NOW
+    result = HandlerControllerMergesAlarm().handle(
+        ModelControllerMergesRequest(now=now)
+    )
+    assert result.alarm
+    assert result.state == "UNKNOWN"
+    off = ModelControllerMergesRequest(
+        now=now, merged_in_window=0, deferred_in_window=9, window_minutes=0
+    )
+    assert not HandlerControllerMergesAlarm().handle(off).alarm
+
+
+def test_controller_merges_alarm_reports_the_controller_merge_and_not_a_persons(
+    tmp_path: Path,
+) -> None:
+    """AC1: the watcher state holds 8 merges by people; only a decisions.jsonl row counts."""
+    options = _options(tmp_path)
+    _decisions(options, [])
+    persons_only = _tick(options)
+    assert "controller_merged=0 " in persons_only.summary, persons_only.summary
+    _decisions(options, [(5, "merged", "")])
+    controller_made = _tick(options)
+    assert "controller_merged=1 " in controller_made.summary, controller_made.summary
+
+
+def test_controller_merges_alarm_unreadable_decisions_raise_a_typed_error(
+    tmp_path: Path,
+) -> None:
+    """AC2: a decisions source that cannot be read is an error, never zero merges."""
+    options = _options(tmp_path)
+    (options.controller_state_dir / "decisions.jsonl").mkdir()
+    with pytest.raises(ControllerDecisionsUnreadableError):
+        _tick(options)
