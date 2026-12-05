@@ -15,6 +15,7 @@ Failure modes, each caught below:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 
@@ -642,7 +643,8 @@ async def test_a_server_that_did_not_answer_is_asked_again() -> None:
         await _open(pilot, "/model")
         await pilot.press("tab")
         await _settle(pilot, 20)
-        assert asked.count(_VLLM) == 2
+        # AC73: the first Models open reads again, so one more than the tabs.
+        assert asked.count(_VLLM) == 3
 
 
 # Measured on the real app 2026-11-13T04:01Z: the first /model showed nothing
@@ -684,14 +686,33 @@ async def test_the_setup_is_read_at_start_so_the_first_tab_opens_at_once() -> No
 
 async def test_a_tab_opened_during_the_start_read_shares_that_read() -> None:
     """K5."""
-    runner = _Slow([], by_command={("models", "list"): _rows()})
+    # Held until the tab is open: typing can outlast any fixed delay, and a read
+    # that has already landed is read again (AC73).
+    gate = asyncio.Event()
+    asked: list[tuple[str, ...]] = []
+
+    class _Held(_Runner):
+        async def capture(
+            self, argv: tuple[str, ...], stdin: str | None = None
+        ) -> tuple[int, str, str]:
+            if argv[:2] == ("models", "list"):
+                asked.append(argv)
+                await gate.wait()
+            return await super().capture(argv, stdin)
+
+    runner = _Held([], by_command={("models", "list"): _rows()})
     app = _app(runner)
+    # The sidebar makes a read of its own while the setup is unknown; this is
+    # about the tab's.
+    app.read_sections = lambda: None  # type: ignore[method-assign]
     async with app.run_test(size=(170, 46)) as pilot:
         await _type(pilot, "/model")
         await pilot.press("enter")
-        await _settle(pilot, 20)
+        await _settle(pilot)
         assert isinstance(app.screen, ModelPickScreen)
-        assert runner.calls.count(("models", "list", "--json")) == 1
+        gate.set()
+        await _settle(pilot, 20)
+        assert len(asked) == 1
 
 
 async def test_every_tab_after_the_first_reads_the_setup_again() -> None:
@@ -709,7 +730,8 @@ async def test_every_tab_after_the_first_reads_the_setup_again() -> None:
             await pilot.press("tab")
             await _settle(pilot, 20)
             reads.append(runner.calls.count(("models", "list", "--json")))
-        assert reads == [1, 2, 3, 4]
+        # AC73: Models reads again even straight after the start read.
+        assert reads == [2, 3, 4, 5]
 
 
 async def test_a_failed_start_read_does_not_stop_the_first_tab() -> None:

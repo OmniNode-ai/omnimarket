@@ -3791,6 +3791,8 @@ class ModelTuiSelection(BaseModel):
     #: Providers whose every model comes from a named connection.
     only_connected: tuple[str, ...] = ()
     complete: bool = True
+    #: The version of the saved test records this was read from (AC73, AC97).
+    tests_stamp: tuple[int, int, int] | None = None
 
     @property
     def first_entry(self) -> ModelCatalogEntry | None:
@@ -5040,6 +5042,23 @@ def _recheck_local() -> Sequence[LocalModelRecheck]:
     return recheck_failed_local_models()
 
 
+#: How often an open Models page looks at the saved test records, in seconds.
+_TESTS_POLL_S = 2.0
+
+
+def _tests_stamp() -> tuple[int, int, int] | None:
+    """Which version of the saved test records is on disk; None with no file."""
+    from omnimarket.inference.local_byok_credential_adapter import (
+        local_model_tests_path,
+    )
+
+    try:
+        found = local_model_tests_path().stat()
+    except OSError:
+        return None
+    return found.st_mtime_ns, found.st_size, found.st_ino
+
+
 class ModelPickScreen(_TabbedScreen[None]):
     """/model (OMN-26620 AC73-AC75): your models in the order delegation tries
     them, the failing ones skipped, and the Details of the one under the cursor.
@@ -5092,6 +5111,8 @@ class ModelPickScreen(_TabbedScreen[None]):
         self._list_models: ListModels = list_models or _list_and_remember_models
         #: How many models are numbered in the list as drawn.
         self._numbered = 0
+        #: The records version a read was last asked for, so one change is one read.
+        self._asked_stamp: tuple[int, int, int] | None = None
 
     def _order(self) -> Sequence[str]:
         """Delegation's order as last read."""
@@ -5187,6 +5208,18 @@ class ModelPickScreen(_TabbedScreen[None]):
         if not self.reading:
             self._empty_note()
         self.run_worker(self._recheck(), exclusive=True, group="recheck")
+        self.set_interval(_TESTS_POLL_S, self._watch_tests)
+
+    def _watch_tests(self) -> None:
+        """A test saved since the shown setup was read: read and draw it again,
+        as on opening (AC73, AC97). An action or the first read does its own."""
+        if self.reading or self._busy or self.app.screen is not self:
+            return
+        stamp = _tests_stamp()
+        if stamp in (self._selection.tests_stamp, self._asked_stamp):
+            return
+        self._asked_stamp = stamp
+        self.refresh_selection()
 
     async def _recheck(self) -> None:
         """Opening the page asks about failed local models again, by routing's
@@ -9090,7 +9123,9 @@ class OnexTui(App[int]):
             return opening
         screen = self._build_tab(name, cached)
         fresh = time.monotonic() - self._read_at < tui_design().fresh_seconds
-        if cached is not None and (self._shown or not fresh):
+        # Models always reads again: a test can have failed since the setup was
+        # last read, and a failed model is never numbered (AC73, AC97).
+        if self._shown or not fresh or name == "model":
             self.call_after_refresh(self._refresh_tab, screen)
         self._shown = True
         return screen
@@ -9621,6 +9656,8 @@ class OnexTui(App[int]):
 
     async def load_selection(self) -> ModelTuiSelection:
         """The selected models, read through the CLI's own JSON (no second engine)."""
+        # Taken before the read, so a record saved during it is seen as newer.
+        tests_stamp = await asyncio.to_thread(_tests_stamp)
         (list_code, listed, _), (connection_code, connected, _) = await asyncio.gather(
             self._runner.capture(("models", "list", "--json")),
             self._runner.capture(("models", "connections", "--json")),
@@ -9677,7 +9714,7 @@ class OnexTui(App[int]):
             index,
             servers,
             tests=proofs,
-        ).model_copy(update={"complete": complete})
+        ).model_copy(update={"complete": complete, "tests_stamp": tests_stamp})
         self._read_at = time.monotonic()
         return self._selection
 
