@@ -490,50 +490,56 @@ async def test_plugin_states_on_delegation(machine, size, scenario, monkeypatch)
         def words():
             return " ".join(screen_text(made).replace("│", " ").split())
 
-        def panel_words():
+        async def panel_words(selector):
+            # At 80x24 the summary scrolls while Recent tasks stays in view.
             panel = made.screen.query_one("#claude-panel")
-            return " ".join(text_in(made, panel).replace("│", " ").split())
-
-        def component_words():
-            return " ".join(
-                text_in(made, made.screen.query_one("#deleg-components")).split()
-            )
+            widget = panel.query_one(selector)
+            if widget.styles.dock != "bottom":
+                panel.scroll_to_widget(widget, animate=False, top=True)
+                await pilot.pause()
+            return " ".join(text_in(made, widget).split())
 
         off = "onex plugin off · /onex:delegate not available"
         on = "onex plugin on · /onex:delegate ready"
         developer = "onex plugin developer plugin, always on"
         if scenario == "no_models":
-            assert "Needs attention" in panel_words()
-            assert "Turn delegation off to repair it." in panel_words()
+            assert "Needs attention" in await panel_words("#dsays-head")
+            assert "Turn delegation off to repair it." in await panel_words(
+                "#claude-off"
+            )
             assert "space turn off" in words()
             await pilot.press("space")
             await settle(pilot, 18)
-            assert off in component_words()
-            assert "Automatic hook off" in component_words()
+            assert off in await panel_words("#deleg-components")
+            assert "Automatic hook off" in await panel_words("#deleg-components")
             assert machine.plugins() == {CUSTOMER: False}
             return
-        assert (developer if dev else off) in component_words()
+        assert (developer if dev else off) in await panel_words("#deleg-components")
         if half:
-            assert "Automatic hook on" in component_words()
-            assert "Needs attention" in words()
+            assert "Automatic hook on" in await panel_words("#deleg-components")
+            assert "Needs attention" in await panel_words("#dsays-head")
             await pilot.press("space")
             await settle(pilot, 18)
-            assert "try again" in panel_words().lower()
+            assert "try again" in (await panel_words("#dnote")).lower()
             assert not machine.hook
             return
-        assert "Automatic hook off" in component_words()
-        assert "Claude Code does every task itself." in panel_words()
+        assert "Automatic hook off" in await panel_words("#deleg-components")
+        assert "Claude Code does every task itself." in await panel_words("#claude-off")
         await pilot.press("space")
         await settle(pilot, 18)
         if scenario == "refusal":
-            assert PROFILE_REFUSAL in panel_words()
+            assert PROFILE_REFUSAL in await panel_words("#dnote")
             assert not machine.plugins()[CUSTOMER]
             return
-        assert (developer if dev else on) in component_words()
-        assert "Automatic hook on" in component_words()
-        assert "Small, clear tasks go to your models." in panel_words()
-        assert "Planning and review stay in Claude." in panel_words()
-        assert RESTART in panel_words()
+        assert (developer if dev else on) in await panel_words("#deleg-components")
+        assert "Automatic hook on" in await panel_words("#deleg-components")
+        assert "Small, clear tasks go to your models." in await panel_words(
+            "#claude-off"
+        )
+        assert "Planning and review stay in Claude." in await panel_words(
+            "#hooks-title"
+        )
+        assert RESTART in await panel_words("#dnote")
         if not dev:
             assert (
                 "✓ Delegation is on: the onex plugin is enabled in Claude Code."
@@ -541,8 +547,8 @@ async def test_plugin_states_on_delegation(machine, size, scenario, monkeypatch)
             )
         await pilot.press("space")
         await settle(pilot, 18)
-        assert (developer if dev else off) in component_words()
-        assert "Automatic hook off" in component_words()
+        assert (developer if dev else off) in await panel_words("#deleg-components")
+        assert "Automatic hook off" in await panel_words("#deleg-components")
         if not dev:
             assert (
                 "✓ Delegation is off: the onex plugin is disabled in Claude Code."

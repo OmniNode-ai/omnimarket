@@ -6,9 +6,13 @@ Failure modes:
   D1  Claude Code names a stale pick or gives no way to reach Models.
   D2  a task loses its outcome, or savings appear as its cost.
   D3  routing and seven-day figures squeeze Today and recent tasks.
+  D4  the restart note squeezes out the scrollable task list at 80x24.
+  D5  Today loses its one-line share bar at 80x24.
 """
 
 from __future__ import annotations
+
+import json
 
 import pytest
 
@@ -26,6 +30,9 @@ from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     start,
     text_in,
     usage,
+)
+from tests.unit.nodes.node_onex_setup_effect.test_delegation_guard_omn26620 import (
+    _Store,
 )
 
 __all__ = ["offline"]
@@ -136,3 +143,66 @@ async def test_no_seven_days_on_delegation(size: tuple[int, int]) -> None:
         for card in cards.values():
             assert card.styles.padding == (1, 2, 1, 2)
         assert screen_lines(the_app)[-1].rstrip().endswith("esc back · ? keys")
+
+
+async def test_compact_recent_tasks_scroll_after_switching(monkeypatch):
+    restart = "Restart Claude Code, or run /reload-plugins, to apply this."
+    store = _Store(selection().entries, enabled=True)
+    for state, skill in (("on", "enabled"), ("off", "disabled")):
+        store._by_command[("delegation", state)] = json.dumps(
+            {"status": state, "skill": skill, "restart_note": restart}
+        )
+    the_app = store.make_app()
+    load_status = the_app._load_status
+
+    async def current_status():
+        status = await load_status()
+        return status.model_copy(
+            update={
+                "hooks": {
+                    **status.hooks,
+                    "skill": "enabled" if store.enabled else "disabled",
+                    "automatic_hook": "on" if store.enabled else "off",
+                }
+            }
+        )
+
+    the_app._load_status = current_status
+    # Keep transient toasts out of the compositor sample.
+    monkeypatch.setattr(the_app, "notify", lambda *_a, **_kw: None)
+    async with the_app.run_test(size=(80, 24)) as pilot:
+        await start(pilot)
+        await command(pilot, "delegation")
+        for state in ("open", "off", "on"):
+            if state != "open":
+                await pilot.press("space")
+                await settle(pilot, 18)
+                assert store.enabled is (state == "on")
+                assert restart == " ".join(
+                    text_in(the_app, the_app.screen.query_one("#dnote")).split()
+                )
+            frame = screen_text(the_app)
+            assert "Recent tasks" in frame
+            assert usage().recent[0].title in frame, frame
+        await pilot.press("pagedown", "pagedown", "pagedown")
+        await settle(pilot)
+        assert "Models ▸" in screen_text(the_app), screen_text(the_app)
+        assert the_app.screen.query_one("#dsays").scroll_y > 0
+        await pilot.press("pageup", "down", "end")
+        await settle(pilot)
+        assert usage().recent[-1].title in screen_text(the_app)
+        assert the_app.screen.query_one("#recent").scroll_y > 0
+
+
+async def test_compact_today_draws_one_share_bar():
+    the_app = app()
+    async with the_app.run_test(size=(80, 24)) as pilot:
+        await start(pilot)
+        await command(pilot, "delegation")
+        summary = the_app.screen.query_one("#today-sum")
+        width = summary.content_size.width
+        filled = round(width * 8 / 13)
+        lines = text_in(the_app, summary).splitlines()
+        assert [line.strip() for line in lines if "━" in line] == [
+            "━" * filled + "─" * (width - filled)
+        ]

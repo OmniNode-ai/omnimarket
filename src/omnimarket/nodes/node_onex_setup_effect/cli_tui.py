@@ -4052,8 +4052,31 @@ class _ModelsLink(Static, can_focus=True):
     BINDINGS = [Binding("enter", "screen.open_models", show=False)]
 
 
+class _ClaudePanel(Panel):
+    """Page through the words beside the switch with the switch focused: the
+    switch, the note and the first-model line stay where they are."""
+
+    BINDINGS = [
+        Binding("pageup", "page_words(-1)", show=False),
+        Binding("pagedown", "page_words(1)", show=False),
+    ]
+
+    def action_page_words(self, step: int) -> None:
+        for words in self.query("#dsays"):
+            if step < 0:
+                words.scroll_page_up(animate=False)
+            else:
+                words.scroll_page_down(animate=False)
+
+
 class _RecentTasks(OptionList):
     """The recent tasks; Up on the first one goes back to the switch."""
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
+        """No paging a list with no rows or no height: Textual raises KeyError."""
+        if action in ("page_up", "page_down"):
+            return bool(self.option_count and self.scrollable_content_region.height)
+        return True
 
     def action_cursor_up(self) -> None:
         if not self.highlighted:
@@ -4108,6 +4131,9 @@ class DelegationScreen(_TabbedScreen[None]):
     DelegationScreen.-stacked #deleg-route { margin-top: 0; }
     DelegationScreen.-stacked #deleg { grid-columns: 7fr 3fr; padding: 1 0; }
     DelegationScreen.-stacked #dsays { margin-left: 1; }
+    /* A short window with history: see _fit_tasks. */
+    DelegationScreen.-fitted #dsays { overflow-y: auto; scrollbar-size-vertical: 1; }
+    DelegationScreen.-fitted #deleg-route { margin-top: 0; }
     #dhead { height: 1; }
     #dtitle { width: 1fr; text-style: bold; color: $foreground; }
     #dcount { width: auto; color: $muted; }
@@ -4178,7 +4204,7 @@ class DelegationScreen(_TabbedScreen[None]):
         words = tui_design().delegation
         single = self._single()
         with Container(id="deleg"):
-            with Panel(_say("deleg_claude_code"), id="claude-panel"):
+            with _ClaudePanel(_say("deleg_claude_code"), id="claude-panel"):
                 with Horizontal(id="dhead"):
                     yield Static(Text(words.title), id="dtitle")
                     yield Static(self._count_text(), id="dcount")
@@ -4310,6 +4336,72 @@ class DelegationScreen(_TabbedScreen[None]):
         self._show_turn()
         self._show_tasks()
 
+    #: Task lines Recent tasks keeps on a short window, and the lines of its
+    #: panel around them.
+    _TASK_LINES: ClassVar[int] = 2
+    _PANEL_LINES: ClassVar[int] = 4
+
+    def _put_note(self, widget: Static, line: Text | str) -> None:
+        super()._put_note(widget, line)
+        self.call_after_refresh(self._fit_tasks)
+
+    @_when_built
+    def _fit_tasks(self) -> None:
+        """On a short window give the words beside the switch only what Recent
+        tasks, the note and the first-model line leave: the switch is three
+        lines and is always drawn. With room for all of it, nothing changes."""
+        if not self.query("#recent"):
+            return  # a fit landing as the tab is taken down
+        grid = self.query_one("#deleg")
+        says = self.query("#dsays")
+        fitted = self.has_class("-short") and self.has_class("-has-tasks")
+        self.set_class(fitted and bool(says), "-fitted")
+        spacing = tui_design().spacing
+        panels = list(grid.query("#claude-panel, #today-panel"))
+        if not (fitted and says and grid.size.height):
+            for widget in [*says, *panels, *grid.query("#dsingle")]:
+                widget.styles.max_height = None
+            grid.styles.padding = None
+            grid.styles.grid_gutter_horizontal = spacing.row_gap
+            return
+        note = self.query_one("#dnote")
+        note_lines = note.outer_size.height if note.display else 0
+        route_lines = self.query_one("#deleg-route").outer_size.height or 1
+        switch_lines = self.query_one("#dturn").outer_size.height or 3
+        needed = switch_lines + note_lines + route_lines
+        top = bottom = 1  # the grid's own padding
+        gap = spacing.row_gap
+        height = grid.outer_size.height
+
+        def room(tasks: int) -> int:
+            """Lines inside the Claude Code panel."""
+            recent = self._PANEL_LINES + tasks
+            return height - top - bottom - gap - recent - self._PANEL_LINES
+
+        # Before any word scrolls out of sight, give up the blank line under
+        # the title. The line above the hint and the gap between the panels go
+        # only if the switch and the note would not fit with them.
+        words = max(switch_lines, *(box.virtual_size.height for box in says))
+        if room(self._TASK_LINES) < note_lines + route_lines + words:
+            top = 0
+        if room(self._TASK_LINES) < needed:
+            top = bottom = 0
+            if room(self._TASK_LINES) < needed:
+                gap = 0
+        tasks = self._TASK_LINES
+        while tasks > 1 and room(tasks) < needed:
+            tasks -= 1
+        lines = max(switch_lines, room(tasks) - note_lines - route_lines)
+        for widget in [*says, *grid.query("#dsingle")]:
+            widget.styles.max_height = lines
+        for panel in panels:
+            panel.styles.max_height = max(needed, room(tasks)) + self._PANEL_LINES
+        grid.styles.padding = None
+        if not (top and bottom):
+            left = 0 if self.has_class("-stacked") else 1
+            grid.styles.padding = (top, 0, bottom, left)
+        grid.styles.grid_gutter_horizontal = gap
+
     def on_resize(self) -> None:
         super().on_resize()
         self._stack()
@@ -4332,6 +4424,8 @@ class DelegationScreen(_TabbedScreen[None]):
         app = self.app
         if not isinstance(app, OnexTui) or not self.query("#recent"):
             return
+        self.set_class(bool(app.usage.recent), "-has-tasks")
+        self.call_after_refresh(self._fit_tasks)
         self._show_first()
         self._show_today(app.usage)
         self._show_recent(app.usage)
@@ -4353,7 +4447,7 @@ class DelegationScreen(_TabbedScreen[None]):
                 ),
             ]
             self._append_pair(text, counts, width)
-            if handled + kept and width and not self.has_class("-stacked"):
+            if handled + kept and width:
                 filled = round(width * handled / (handled + kept))
                 text.append("\n")
                 text.append(_say("deleg_bar_filled") * filled, _style("accent"))
