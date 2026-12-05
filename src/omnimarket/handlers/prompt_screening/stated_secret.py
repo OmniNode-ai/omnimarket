@@ -48,26 +48,37 @@ _SET_BEFORE = re.compile(
     _FLAGS,
 )
 _TO = re.compile(_OWNER + r"[ \t]{1,4}to[ \t]{1,4}", _FLAGS)
+# Algorithms by their real sizes: "rs1234" is not one.
+_ALGORITHM_NAMES = (
+    r"(?:aes-?(?:128|192|256)(?:-?(?:gcm|cbc|ctr|ccm))?|rsa-?(?:2048|3072|4096)"
+    r"|sha-?(?:1|224|256|384|512)|hmac-?sha-?(?:1|256|384|512)|(?:hs|rs|es|ps)-?(?:256|384|512)"
+    r"|ed(?:25519|448)|ecdsa-?p?(?:256|384|521)|chacha20(?:-?poly1305)?"
+    r"|argon2(?:id|i|d)?|pbkdf2|md5|base64)"
+)
 # "16-characters", "SHA256-hashed": a description of a secret, not one.
 _DESCRIPTION = re.compile(
     r"\d{1,4}-(?:characters?|chars?|digits?|letters?|bits?|bytes?)(?:-long)?"
-    r"|[a-z]{2,8}-?\d{1,5}(?:-(?:gcm|cbc))?-(?:signed|encrypted|hashed|based|encoded)",
+    rf"|{_ALGORITHM_NAMES}-(?:signed|encrypted|hashed|based|encoded)",
     _FLAGS,
 )
 # A bare algorithm name after "key" or "token".
-_ALGORITHM = re.compile(
-    r"(?:aes|rsa|sha|hs|rs|es|ps|ed|ecdsa|hmac)-?\d{1,5}(?:-?(?:gcm|cbc))?", _FLAGS
+_ALGORITHM = re.compile(_ALGORITHM_NAMES, _FLAGS)
+# "Change your password to prevent attacks": a purpose, when more words follow.
+_PURPOSE_VERBS = frozenset(
+    """avoid block comply deter ensure enhance improve keep maintain meet
+    prevent protect reduce secure stay stop strengthen""".split()  # noqa: SIM905
 )
+_MORE_WORDS = re.compile(r"[ \t]{1,4}[a-z]", _FLAGS)
 # "The password is 123", but not "8 characters" or "8 to 64".
 _NUMBER_VALUE = re.compile(
-    r"\d{1,12}(?!\w|\.\d)(?!\s{0,3}(?:to\s{1,3}\d|(?:digits?|characters?|chars?|letters?"
+    r"\d+(?!\w|\.\d)(?!\s{0,3}(?:to\s{1,3}\d|(?:digits?|characters?|chars?|letters?"
     r"|numbers?|words?|bytes?|bits?|days?|or\s{1,3}(?:more|fewer|less|longer))\b))",
     _FLAGS,
 )
 _QUOTED = re.compile(r"([\"'`])([^\"'`\n]{3,80})\1")
 _TOKEN = re.compile(r"[^\s,;\"'`<>()\[\]{}]{1,200}")
 _PIN_VALUE = re.compile(
-    r"\d(?:[ -]?\d){2,11}(?!\w|\.\d)"
+    r"\d(?:[ -]?\d){2,}(?!\w|\.\d)"
     r"(?!\s{0,3}(?:digits?|characters?|chars?|numbers?)\b)",
     _FLAGS,
 )
@@ -136,7 +147,8 @@ _NOT_A_VALUE |= frozenset(
     really reasonable reconfigured redacted regain rejected removed required
     reusing reused revoked rotated salted sensitive shared sign simple
     something stored typically unavailable unchanged unlock unused updated
-    usually valid very visible well working""".split()  # noqa: SIM905
+    usually valid very visible well working auto defined generated
+    insensitive self specific user verified""".split()  # noqa: SIM905
 )
 # "is salted with", "is required to": a verb, though not in the list above.
 _VERB_FORM = re.compile(r"[a-z]{3,}(?:ed|ing)$")
@@ -168,8 +180,12 @@ def _word_value(value: str, *, passphrase: bool = False, rest: str = "") -> bool
     # "The passphrase is correct horse battery staple."
     if passphrase and parts == ["correct"]:
         return True
-    # "auto-generated", "case-sensitive"
-    if len(parts) > 1 and (_VERB_FORM.search(parts[-1]) or parts[-1] in _NOT_A_VALUE):
+    # "auto-generated", "case-sensitive": every part before the last is ordinary.
+    if (
+        len(parts) > 1
+        and all(part in _NOT_A_VALUE for part in parts[:-1])
+        and _VERB_FORM.search(parts[-1])
+    ):
         return False
     if _VERB_FORM.search(value.lower()) and _BEFORE_PREPOSITION.match(rest):
         return False
@@ -193,10 +209,12 @@ def _login_value(value: str) -> bool:
 
 def _after_noun(text: str, noun: re.Match[str]) -> bool:
     link = _LINK.match(text, noun.end())
+    set_to = False
     if link is None and _SET_BEFORE.search(
         text, max(0, noun.start() - 48), noun.start()
     ):
         link = _TO.match(text, noun.end())
+        set_to = link is not None
     if link is None:
         return False
     start = link.end()
@@ -209,6 +227,12 @@ def _after_noun(text: str, noun: re.Match[str]) -> bool:
     if token is None:
         return False
     value = token[0].rstrip(".:!?")
+    if (
+        set_to
+        and value.lower() in _PURPOSE_VERBS
+        and _MORE_WORDS.match(text, start + len(token[0]))
+    ):
+        return False
     if noun["word"]:
         if value.isdigit():
             return _NUMBER_VALUE.match(text, start) is not None
