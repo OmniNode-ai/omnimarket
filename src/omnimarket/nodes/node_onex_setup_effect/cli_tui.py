@@ -603,9 +603,15 @@ def _delegation_read(
     document = _last_json_object(text)
     status = document.get("status") if document is not None else None
     state = _delegation_state(status if isinstance(status, str) else None)
+    # A missing Claude Code is said whatever the status is.
+    missing: dict[str, str] = (
+        {"claude_code": "not_installed"}
+        if claude_code_state(document)[0] == "not_installed"
+        else {}
+    )
     if code or document is None or state == "unknown":
         why = _say("exit_code", code=code) if code else _say("status_no_line")
-        return ("unknown", {}, f"{why}: {_last_line(text, '')}")
+        return ("unknown", missing, f"{why}: {_last_line(text, '')}")
     hooks = _with_switches(_hook_presence(document), document)
     for part, allowed in (
         ("skill", ("enabled", "disabled", "not_installed", "unknown")),
@@ -615,9 +621,7 @@ def _delegation_read(
         value = document.get(part)
         if isinstance(value, str) and value in allowed:
             hooks[part] = value
-    if state == "needs_attention":
-        hooks["claude_code"] = claude_code_state(document)[0]
-    return state, hooks, None
+    return state, {**hooks, **missing}, None
 
 
 def _with_switches(
@@ -6209,10 +6213,8 @@ def header_renderable(model: str | None, width: int) -> Text:
     return text
 
 
-def _home_attention(status: ModelTuiStatus) -> str:
-    if status.hooks.get("claude_code") == "not_installed":
-        return _say("home_claude_missing")
-    return _say("home_delegation_attention")
+def _claude_missing(status: ModelTuiStatus) -> bool:
+    return status.hooks.get("claude_code") == "not_installed"
 
 
 def summary_renderable(status: ModelTuiStatus | None) -> Text:
@@ -6226,9 +6228,9 @@ def summary_renderable(status: ModelTuiStatus | None) -> Text:
     on = status.delegation == "hook"
     unknown = status.delegation == "unknown"
     first = Text(no_wrap=True, overflow="crop")
-    if status.delegation == "needs_attention":
+    if _claude_missing(status):
         first.append(
-            f"{glyphs.dot_off} {_home_attention(status)}", style=_style("warning")
+            f"{glyphs.dot_off} {_say('home_claude_missing')}", style=_style("warning")
         )
     elif status.delegation is None:
         first.append(
@@ -8394,12 +8396,13 @@ class OnexTui(App[int]):
         delegation = {
             "hook": (_say(delegating), _style("success", "bold")),
             "off": (_say("delegation_off"), _style("muted")),
-            "needs_attention": (_home_attention(status), _style("warning")),
             "unknown": (_say("delegation_unknown"), _style("warning")),
         }.get(
             status.delegation or "",
             (_say("delegation_reading"), _style("muted", "italic")),
         )
+        if _claude_missing(status):
+            delegation = (_say("home_claude_missing"), _style("warning"))
         if status.models is None and status.model is None:
             routing = (
                 (_say("status_unread_bar"), _style("warning"))

@@ -1127,7 +1127,6 @@ words:
   home_models_saved_one: "{count} model saved"
   home_no_runnable: "No models can run · /model"
   home_claude_missing: "Claude Code is not installed"
-  home_delegation_attention: "Check Claude Code delegation in /delegation"
   status_first: "{model} first"
   # Claude Code delegation in the status bar, as it is (OMN-23413).
   delegation_off: "Claude Code delegation off"

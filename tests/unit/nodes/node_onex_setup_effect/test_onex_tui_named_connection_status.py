@@ -212,9 +212,10 @@ async def test_home_skips_failed_first_and_counts_only_ready_models(
     ).plain
 
 
+@pytest.mark.parametrize("status", ["off", "on", "unknown"])
 @pytest.mark.parametrize("size", [(80, 24), (120, 34)])
 async def test_home_names_missing_claude_after_the_read(
-    monkeypatch: pytest.MonkeyPatch, size: tuple[int, int]
+    monkeypatch: pytest.MonkeyPatch, size: tuple[int, int], status: str
 ) -> None:
     """A completed CLI read with Claude absent must replace Reading in both views."""
     runner = _StoredModelsCli(
@@ -223,10 +224,10 @@ async def test_home_names_missing_claude_after_the_read(
         0,
         delegation_output=json.dumps(
             {
-                "status": "needs_attention",
+                "status": status,
+                "plugin": "off",
                 "claude_code": "not_installed",
                 "skill": "unknown",
-                "automatic_hook": "unknown",
                 "observations": [],
             }
         ),

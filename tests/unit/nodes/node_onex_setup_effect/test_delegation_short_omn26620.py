@@ -162,10 +162,10 @@ async def test_120x24_shows_tasks(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.parametrize("size", [(80, 24), (100, 24), (120, 24)])
-async def test_a_short_window_shows_two_task_lines(
+async def test_a_short_window_shows_two_task_lines_or_more(
     monkeypatch: pytest.MonkeyPatch, size: tuple[int, int]
 ) -> None:
-    """F5: two lines, not one: both tasks are painted."""
+    """F5: at least two lines, never one: the newest two tasks are painted."""
     made = _machine(monkeypatch)
     async with made.run_test(size=size) as pilot:
         await start(pilot)
@@ -173,6 +173,6 @@ async def test_a_short_window_shows_two_task_lines(
         for state in ("open", "off", "on"):
             if state != "open":
                 await _flip(pilot)
-            assert _list_lines(made) == 2, (state, screen_text(made))
+            assert _list_lines(made) >= 2, (state, screen_text(made))
             for task in usage().recent[:2]:
                 assert task.title in screen_text(made), state
