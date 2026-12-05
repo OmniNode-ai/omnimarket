@@ -22,8 +22,8 @@ from textual.widgets import DataTable, Static
 from omnimarket.cli.cli_metering import metering_command
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
+    DashboardScreen,
     DelegationScreen,
-    MeteringScreen,
     ModelPickScreen,
     ModelTuiStatus,
     OnexTui,
@@ -176,7 +176,10 @@ async def test_metering_on_a_new_install_says_no_usage_yet(tmp_path) -> None:
         await _type(pilot, "/metering")
         await pilot.press("enter")
         await _settle(pilot, 8)
-        assert isinstance(app.screen, MeteringScreen)
-        note = " ".join(str(app.screen.query_one("#mnote", Static).render()).split())
+        # AC48: /metering is no longer listed; it opens the Dashboard's Usage panel.
+        assert isinstance(app.screen, DashboardScreen)
+        note = " ".join(
+            str(app.screen.query_one("#usage-note", Static).render()).split()
+        )
     assert cli_tui._say("problem_metering") not in note, note
     assert cli_tui._say("metering_empty") in note, note

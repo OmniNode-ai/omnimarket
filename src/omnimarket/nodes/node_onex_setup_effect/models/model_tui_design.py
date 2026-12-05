@@ -650,17 +650,7 @@ class ModelTuiDoctorPage(BaseModel):
 class ModelTuiMeteringPage(BaseModel):
     model_config = ConfigDict(frozen=True, extra="allow")
 
-    title: str = Field(min_length=1)
-    tasks: str = Field(min_length=1)
-    tokens: str = Field(min_length=1)
-    cost: str = Field(min_length=1)
-    model: str = Field(min_length=1)
-    #: Ends a model name cut to fit its column.
-    ellipsis: str = Field(min_length=1)
-    saved: str = Field(min_length=1)
     unmeasured: str = Field(min_length=1)
-    savings_line: str = Field(min_length=1)
-    period: str = Field(min_length=1)
 
 
 class ModelTuiMessages(BaseModel):

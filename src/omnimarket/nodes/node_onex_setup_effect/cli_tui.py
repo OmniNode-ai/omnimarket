@@ -185,9 +185,7 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command impor
     HandlerOnexCommand,
 )
 from omnimarket.nodes.node_onex_setup_effect.metering_page import (
-    MeteringPage,
     parse_metering,
-    render_metering_page,
 )
 from omnimarket.nodes.node_onex_setup_effect.model_readiness import models_that_can_run
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
@@ -5998,7 +5996,7 @@ class DashboardScreen(_TabbedScreen[None]):
     #dash-top { height: auto; }
     DashboardScreen #local-panel { width: 3fr; border: round $accent; border-title-color: $accent; border-title-style: bold; }
     DashboardScreen #cloud-panel { width: 1fr; margin-left: 1; height: 6; }
-    DashboardScreen #week-panel, DashboardScreen #by-model { margin-top: 1; }
+    DashboardScreen #week-panel, DashboardScreen #usage-panel, DashboardScreen #by-model { margin-top: 1; }
     DashboardScreen #week-panel { height: 1fr; min-height: 13; }
     DashboardScreen #week-panel.-unavailable { min-height: 7; }
     #week-panel.-unavailable #usage-problem { height: 1fr; }
@@ -6010,6 +6008,7 @@ class DashboardScreen(_TabbedScreen[None]):
     DashboardScreen.-stacked #week-figures { width: 2fr; }
     DashboardScreen.-stacked #week-chart { width: 3fr; }
     #csoon { height: auto; color: $muted; }
+    #usage-totals, #usage-models, #usage-note { height: auto; }
     #usage-problem { height: auto; color: $warning; }
     #week-explanation { height: auto; color: $muted; }
     """
@@ -6033,6 +6032,10 @@ class DashboardScreen(_TabbedScreen[None]):
         self._dash_running: bool | None = None
         self._state: Mapping[str, object] | None = None
         self._note_said = False
+        #: Set by /metering: the Usage panel takes the keyboard (AC48).
+        self.focus_usage = False
+        #: What `onex metering` last answered: reading, empty, failed or figures.
+        self._metering: Any = "reading"
 
     def compose(self) -> ComposeResult:
         words = tui_design().dashboard
@@ -6056,6 +6059,10 @@ class DashboardScreen(_TabbedScreen[None]):
                 yield Static(_say("dash_modelled"), id="week-explanation")
             with Panel(_say("dash_models"), id="by-model"):
                 yield Static("", id="model-figures")
+            with Panel(_say("dash_usage"), id="usage-panel"):
+                yield Static("", id="usage-totals")
+                yield Static("", id="usage-models")
+                yield Static("", id="usage-note")
 
     async def action_scroll_body(self, action: str) -> None:
         await self.app.run_action(action, self.query_one("#board"))
@@ -6074,6 +6081,10 @@ class DashboardScreen(_TabbedScreen[None]):
         self._stack()
         self._show_week()
         self._read_state(cached=True)
+        # Focusable only for /metering: /dashboard opens with nothing focused.
+        self.query_one("#usage-panel").can_focus = self.focus_usage
+        self._show_metering()
+        self._read_metering()
         self.app.theme_changed_signal.subscribe(self, lambda _theme: self._redraw())
         # A start from here or from a terminal may be upgrading the store.
         self.set_interval(_UPDATE_POLL_S, self._watch_update)
@@ -6116,6 +6127,96 @@ class DashboardScreen(_TabbedScreen[None]):
 
     def _redraw(self) -> None:
         self.usage_read()
+        self._show_metering()
+
+    def _read_metering(self) -> None:
+        """The figures of `onex metering --json`, so both views agree (AC48)."""
+        app = self.app
+        if not isinstance(app, OnexTui):
+            return
+
+        async def go() -> None:
+            found: Any = "failed"
+            try:
+                code, out, err = await asyncio.wait_for(
+                    app.capture_command(("metering", "--json")), 20
+                )
+                if code:
+                    if metering_never_used(f"{out}\n{err}"):
+                        found = "empty"
+                else:
+                    summary = parse_metering(out or err)
+                    if summary is not None:
+                        found = summary
+                        if not summary.tasks and not summary.models:
+                            found = "empty"
+            except Exception as error:  # a read is a convenience; say it plainly
+                _LOG.warning("the usage read failed: %r", error)
+            self._metering = found
+            with contextlib.suppress(NoMatches):
+                self._show_metering()
+                self.call_after_refresh(self._focus_usage)
+
+        _: Worker[None] = self.run_worker(go, exclusive=True, group="usage-metering")
+
+    def _focus_usage(self) -> None:
+        if self.focus_usage:
+            for panel in self.query("#usage-panel"):
+                panel.focus(scroll_visible=False)
+                panel.scroll_visible(animate=False, force=True)
+
+    @_when_built
+    def _show_metering(self) -> None:
+        totals = self.query_one("#usage-totals", Static)
+        models = self.query_one("#usage-models", Static)
+        note = self.query_one("#usage-note", Static)
+        found = self._metering
+        totals.display = models.display = not isinstance(found, str)
+        if isinstance(found, str):
+            key, role = {
+                "reading": ("metering_reading", "muted"),
+                "empty": ("metering_empty", "muted"),
+                "failed": ("problem_metering", "warning"),
+            }[found]
+            note.update(Text(_say(key), style=_style(role)))
+            return
+        totals.update(
+            Text(
+                _say(
+                    "usage_totals",
+                    tasks=f"{found.tasks:,}",
+                    tokens=found.tokens,
+                    cost=found.cost,
+                    saved=found.saved,
+                ),
+                style=_style("foreground", "bold"),
+            )
+        )
+        table = Table(
+            box=None,
+            expand=True,
+            pad_edge=False,
+            padding=(0, 1),
+            header_style=_style("muted", "bold"),
+        )
+        # A long model name folds onto its own line; nothing is cut (AC79).
+        table.add_column(_say("metering_col_model"), ratio=1, overflow="fold")
+        for head in ("tasks", "tokens", "cost"):
+            table.add_column(
+                _say(f"metering_col_{head}"), justify="right", no_wrap=True
+            )
+        table.add_column(_say("usage_col_saved"), justify="right", no_wrap=True)
+        for name, runs, tokens, cost, saved in found.models:
+            table.add_row(
+                Text(name, _style("foreground", "bold")),
+                Text(f"{runs:,}", _style("foreground")),
+                Text(tokens, _style("info")),
+                Text(cost, _style("foreground" if cost[:1] == "$" else "muted")),
+                Text(saved, _style("success" if saved[:1] == "$" else "muted")),
+            )
+        models.display = bool(found.models)
+        models.update(table)
+        note.update(Text(_say("metering_note"), style=_style("muted")))
 
     @_when_built
     def usage_read(self) -> None:
@@ -6178,6 +6279,7 @@ class DashboardScreen(_TabbedScreen[None]):
     def action_refresh(self) -> None:
         self._note("")
         self._read_state()
+        self._read_metering()
         if isinstance(self.app, OnexTui):
             self.app.read_usage_again()
 
@@ -7550,159 +7652,6 @@ def _bar(fraction: float, width: int) -> str:
     whole = int(cells)
     part = draw.bar_eighths[int((cells - whole) * 8)] if whole < width else ""
     return (draw.bar_full * whole + part).ljust(width)
-
-
-class MeteringScreen(_TabbedScreen[None]):
-    """/metering as a full screen: four colourful cards and a by-model box (OMN-26620)."""
-
-    TAB = "metering"
-    NOTE = "#mnote"
-
-    def action_tab(self, step: int) -> None:
-        """Not one of the tabs: Tab and Shift+Tab move between this screen's parts."""
-        if step > 0:
-            self.focus_next()
-        else:
-            self.focus_previous()
-
-    PROBLEM = "problem_metering"
-
-    CSS = """
-    MeteringScreen { align: center middle; }
-    #mboard { width: 92%; max-width: 160; height: 92%; border: round $primary; padding: 0 2; background: $panel; }
-    #mboard .summary { display: none; }
-    #mhead { height: 1; }
-    #mtitle { width: 1fr; text-style: bold; color: $primary; }
-    #mperiod { width: auto; color: $text-muted; }
-    #mcards { height: 5; margin: 1 0; }
-    .mcard { width: 1fr; height: 5; border: round $border; padding: 0 1; margin-right: 1; }
-    .mcard.-tasks { border: round $primary; }
-    .mcard.-tokens { border: round $route-cheap; }
-    .mcard.-cost { border: round $accent; }
-    .mcard.-saved { border: round $success; }
-    #mmodels { height: auto; max-height: 100%; border: round $border; padding: 0 1; }
-    #mnote { height: 1; margin-top: 1; }
-    """
-    BINDINGS = [
-        Binding("escape", "cancel", _say("button_cancel")),
-        Binding("r", "refresh", "Refresh", show=False),
-    ]
-
-    #: The role of each card's number.
-    _ROLES = {
-        "tasks": "primary",
-        "tokens": "info",
-        "cost": "foreground",
-        "saved": "success",
-    }
-
-    def __init__(self, selection: ModelTuiSelection) -> None:
-        super().__init__()
-        self._selection = selection
-
-    def compose(self) -> ComposeResult:
-        with Vertical(id="mboard"):
-            yield _summary(self._selection)
-            with Horizontal(id="mhead"):
-                yield Static(Text(_say("metering_title")), id="mtitle")
-                yield Static("", id="mperiod")
-            with Horizontal(id="mcards"):
-                for kind in self._ROLES:
-                    yield Static("", id=f"mcard-{kind}", classes=f"mcard -{kind}")
-            yield Static("", id="mmodels")
-            yield Static("", id="mnote")
-
-    def on_mount(self) -> None:
-        self.query_one("#mmodels", Static).border_title = _say("metering_models_title")
-        self._read()
-
-    def action_cancel(self) -> None:
-        self._close()
-
-    def action_refresh(self) -> None:
-        self._read()
-
-    def _read(self) -> None:
-        app = self.app
-        if not isinstance(app, OnexTui):
-            return
-        self._note(_say("metering_reading"))
-
-        async def go() -> None:
-            summary = None
-            try:
-                code, out, err = await asyncio.wait_for(
-                    app.capture_command(("metering", "--json")), 20
-                )
-                summary = parse_metering(out or err) if code == 0 else None
-                never = code != 0 and metering_never_used(f"{out}\n{err}")
-            except Exception as error:  # a read is a convenience; say it plainly
-                _LOG.warning("the usage read failed: %r", error)
-                never = False
-            with contextlib.suppress(NoMatches):
-                self._show(summary, never_used=never)
-
-        self.run_worker(go(), exclusive=True, group="metering-read")
-
-    def _show(self, summary: Any, *, never_used: bool = False) -> None:
-        for kind in self._ROLES:
-            self.query_one(f"#mcard-{kind}", Static).update("")
-        self.query_one("#mmodels", Static).update("")
-        self.query_one("#mperiod", Static).update("")
-        empty = never_used or (
-            summary is not None and not summary.tasks and not summary.models
-        )
-        # Nothing to count: no empty cards and box, one plain sentence.
-        self.query_one("#mcards").display = not empty
-        self.query_one("#mmodels").display = not empty
-        if empty:
-            self._note(Text(_say("metering_empty"), style=_style("muted")))
-            return
-        if summary is None:
-            self._note(Text(_say("problem_metering"), style=_style("warning")))
-            return
-        if not summary.tasks and not summary.models:
-            self._note(Text(_say("metering_empty"), style=_style("muted")))
-            return
-        self.query_one("#mperiod", Static).update(Text(summary.period))
-        values = {
-            "tasks": f"{summary.tasks:,}",
-            "tokens": summary.tokens,
-            "cost": summary.cost,
-            "saved": summary.saved,
-        }
-        for kind, role in self._ROLES.items():
-            card = Text()
-            card.append(_say(f"metering_card_{kind}") + "\n", _style("muted"))
-            card.append(values[kind], _style(role, "bold"))
-            self.query_one(f"#mcard-{kind}", Static).update(card)
-        top = max((row[1] for row in summary.models), default=1) or 1
-        # A real table: the columns line up under their headings and shrink with
-        # the terminal (the model name gives way first), never wrapping a row.
-        table = Table(
-            box=None,
-            expand=True,
-            pad_edge=False,
-            padding=(0, 1),
-            header_style=_style("muted", "bold"),
-        )
-        table.add_column(
-            _say("metering_col_model"), ratio=1, no_wrap=True, overflow="ellipsis"
-        )
-        table.add_column(_say("metering_col_tasks"), justify="right", no_wrap=True)
-        table.add_column("", width=16, no_wrap=True)
-        table.add_column(_say("metering_col_tokens"), justify="right", no_wrap=True)
-        table.add_column(_say("metering_col_cost"), justify="right", no_wrap=True)
-        for name, runs, tokens, cost in summary.models:
-            table.add_row(
-                Text(name, _style("foreground", "bold")),
-                Text(f"{runs:,}", _style("foreground")),
-                Text(_bar(runs / top, 16), _style("primary")),
-                Text(tokens, _style("info")),
-                Text(cost, _style("success" if cost[:1] == "$" else "muted")),
-            )
-        self.query_one("#mmodels", Static).update(table)
-        self._note(Text(_say("metering_note"), style=_style("muted")))
 
 
 class SettingsScreen(ModalScreen[None]):
@@ -9304,9 +9253,7 @@ class OnexTui(App[int]):
             signal.signal(signal.SIGINT, previous)
 
     async def _run(self, entry: ModelTuiCommand, argv: tuple[str, ...]) -> None:
-        is_page = (
-            entry.path in (("doctor",), ("metering",)) and not entry.needs_terminal
-        )
+        is_page = entry.path == ("doctor",) and not entry.needs_terminal
         if not is_page:  # a page is the answer; the command echo is noise
             echo = _say("command_echo", command=shlex.join(argv))
             self._write(Text(echo, style=_style("muted")))
@@ -9346,10 +9293,7 @@ class OnexTui(App[int]):
                 raw_output = "\n".join(collected)
             # leave room for the output's padding so a title row never wraps
             width = max((getattr(self.size, "width", 0) or 0) - 6, 74)
-            if entry.path == ("doctor",):
-                parsed = DoctorPage.parse(raw_output)
-            else:
-                parsed = MeteringPage.parse(raw_output)
+            parsed = DoctorPage.parse(raw_output)
             if parsed is None:
                 if collected:
                     for line in collected:
@@ -9360,12 +9304,7 @@ class OnexTui(App[int]):
                 if code:
                     self._write(_say("exit_code", code=code))
                 return
-            if entry.path == ("doctor",):
-                lines = render_doctor_page(text=raw_output, raw=raw_output, width=width)
-            else:
-                lines = render_metering_page(
-                    text=raw_output, raw=raw_output, width=width
-                )
+            lines = render_doctor_page(text=raw_output, raw=raw_output, width=width)
             if raw_output.strip():
                 _LOG.warning("raw page output hidden: %s", raw_output)
             for line in lines:
@@ -9389,7 +9328,7 @@ class OnexTui(App[int]):
     async def tab_screen(self, name: str) -> Screen[object]:
         """The /config, /model or /delegation screen. After the first read it
         opens at once from the setup as last read, then refreshes it."""
-        if name in ("metering", "themes"):  # they need no model read
+        if name == "themes":  # it needs no model read
             return self._build_tab(name, self._selection or ModelTuiSelection())
         cached = self._selection
         if cached is None:
@@ -9459,8 +9398,6 @@ class OnexTui(App[int]):
             return cast(Screen[object], DashboardScreen(selection))
         if name == "docker":
             return cast(Screen[object], DockerScreen(selection))
-        if name == "metering":
-            return cast(Screen[object], MeteringScreen(selection))
         if name == "themes":
             return cast(Screen[object], ThemeScreen(selection))
         if name == "resume":
@@ -9617,6 +9554,10 @@ class OnexTui(App[int]):
             self.gate_notice = "logout_unconfirmed"
 
     async def _shortcut(self, action: str) -> None:
+        # /metering is the Dashboard with its Usage panel focused (AC48).
+        usage_wanted = action == "metering"
+        if usage_wanted:
+            action = "dashboard"
         if action == "dashboard" and self.must_sign_in():
             # AC10: signed out, the dashboard opens nothing and says what to do.
             self._write(Text(_say("dashboard_signed_out"), style=_style("warning")))
@@ -9634,12 +9575,13 @@ class OnexTui(App[int]):
         elif action == "clear":
             self.query_one("#output", OutputPane).clear()
         elif action in {spec.id for spec in tui_design().tabs} | {
-            "metering",
             "themes",
             "resume",
         }:
             # A tab stays open until Esc; its actions run while it is open.
             screen = await self.tab_screen(action)
+            if usage_wanted and isinstance(screen, DashboardScreen):
+                screen.focus_usage = True
             if not self.gated():
                 await self.push_screen(screen)
 

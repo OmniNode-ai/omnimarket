@@ -41,7 +41,7 @@ _TABS = (
     "delegation",
     "dashboard",
     "docker",
-    "metering",
+    # AC48: /metering is no longer listed; it opens the Dashboard's Usage panel.
     "themes",
     "resume",
 )

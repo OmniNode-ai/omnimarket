@@ -35,7 +35,7 @@ _SET = {
     "dashboard": ("▦", "", "b"),
     "docker": ("⬡", "", "k"),
     "doctor": ("✚", "", "+"),
-    "metering": ("≋", "", "$"),
+    # AC48: /metering is no longer listed; it opens the Dashboard's Usage panel.
     "resume": ("↺", "\uf1da", "r"),  # AC32
     "settings": ("≣", "", "s"),
     "theme": ("◐", "", "t"),
@@ -64,7 +64,8 @@ def _icons(field: str) -> dict[str, str]:
 def test_every_customer_command_has_icon_in_each_mode(mode: str) -> None:
     """CI1."""
     names = _names()
-    assert len(names) == 15  # AC32 added /resume
+    # AC48: /metering is no longer listed; it opens the Dashboard's Usage panel.
+    assert len(names) == 14
     icons = _icons(_MODES[mode])
     assert set(icons) == set(names), set(names) - set(icons)
     column = list(_MODES).index(mode)
@@ -108,7 +109,8 @@ async def test_palette_names_aligned(
         await pilot.press("slash")
         await settle(pilot)
         palette = app.query_one("#palette", OptionList)
-        assert palette.option_count == 15
+        # AC48: /metering is no longer listed; it opens the Dashboard's Usage panel.
+        assert palette.option_count == 14
         columns: dict[str, int] = {}
         for at in range(palette.option_count):
             option = palette.get_option_at_index(at)

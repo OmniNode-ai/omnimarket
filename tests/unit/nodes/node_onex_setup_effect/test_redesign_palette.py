@@ -66,7 +66,8 @@ async def test_slash_lists_the_nine_commands_with_icons_and_hints(
         assert palette.display
         rows = _rows(palette)
         # The eleven on dev plus /settings, /login and /logout (OMN-25070).
-        assert len(rows) == len(design.customer_commands) == 15  # AC32
+        # AC48: /metering is no longer listed; it opens the Dashboard's Usage panel.
+        assert len(rows) == len(design.customer_commands) == 14
         for row, path in zip(rows, design.customer_commands, strict=True):
             name = path[0]
             assert f"/{name}" in row, (name, row)

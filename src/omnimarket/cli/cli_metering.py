@@ -385,6 +385,8 @@ def metering_command(
 ) -> None:
     """Read this install's own delegation metering and savings.
 
+    The same figures are on /dashboard in the onex app, in its Usage panel.
+
     Every figure is the stored metering row the end of each `onex delegate`
     refreshes. A run that recorded no measurement is counted as unknown, never
     as a zero, and a savings figure is never printed without the counterfactual

@@ -110,7 +110,8 @@ async def test_saved_sentence_whole(size: tuple[int, int]) -> None:
         assert cloud.width * 2 < local.width
         week = panels(the_app)["Last 7 days"]
         if size == (80, 24):
-            await pilot.press("pagedown")
+            # AC48 made the page longer, so scroll to the panel, not by a page.
+            the_app.screen.query_one("#week-panel").scroll_visible(animate=False)
         await settle(pilot)
         said = text_in(the_app, week)
         assert "█" in said
@@ -118,7 +119,7 @@ async def test_saved_sentence_whole(size: tuple[int, int]) -> None:
         assert said.index(SAVED) > said.rindex("█")
         assert screen_lines(the_app)[-1].rstrip().endswith("esc back · ? keys")
         if size == (80, 24):
-            await pilot.press("end")
+            the_app.screen.query_one("#by-model").scroll_visible(animate=False)
             await settle(pilot)
         assert "Qwen3.8-27B" in text_in(the_app, panels(the_app)["By model"])
 
@@ -275,7 +276,10 @@ async def test_unreadable_week_footer_spacing(size: tuple[int, int]) -> None:
     async with the_app.run_test(size=size) as pilot:
         await start(pilot)
         await command(pilot, "dashboard")
-        panel = panels(the_app)["Last 7 days"]
+        # AC48: the Usage panel is now the page's last panel.
+        await pilot.press("end")
+        await settle(pilot)
+        panel = panels(the_app)["Usage"]
         rows = screen_lines(the_app)
         assert "╰" in rows[-3]
         assert panel.region.bottom == size[1] - 2

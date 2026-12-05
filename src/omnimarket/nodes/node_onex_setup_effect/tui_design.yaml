@@ -87,7 +87,8 @@ shortcuts:
   - {path: [delegation], action: delegation, help: Turn delegation on or off for Claude Code.}
   - {path: [dashboard], action: dashboard, help: "Start, open or stop the local dashboard."}
   - {path: [docker], action: docker, help: "Start the full self-hosted stack with Docker."}
-  - {path: [metering], action: metering, help: "See your usage, cost and modelled savings."}
+  # Typed only, not listed: opens the Dashboard at its Usage panel (AC48).
+  - {path: [metering], action: metering, help: "See your usage on the Dashboard."}
   - {path: [resume], action: resume, help: "Go back to a past task and read its answer."}
   - {path: [settings], action: settings, help: "See your account, environment, dashboard and theme."}
   - {path: [theme], action: themes, help: Pick a colour theme with a live preview.}
@@ -107,7 +108,6 @@ customer_commands:
   - [dashboard]
   - [docker]
   - [doctor]
-  - [metering]
   - [resume]
   - [settings]
   - [theme]
@@ -502,7 +502,6 @@ words:
   nav_running: running
   nav_stopped: stopped
   page_themes: Theme
-  page_metering: Metering
   page_doctor: Doctor
   page_head_account: "● {who}"
   page_head_signed_in: "signed in"
@@ -553,7 +552,6 @@ words:
   docker_log_empty: "No start output yet."
   docker_log_hint: "esc back · ? keys"
   about_settings: "account, look and notifications"
-  about_metering: "usage, cost and savings"
   about_themes: "move to preview, enter to keep"
   about_resume: go back to a past task
   # Each page's one hint line (AC29), each part's first word its key; every one
@@ -746,6 +744,10 @@ words:
   dash_cloud: "Cloud"
   dash_cloud_about: "The same figures for all your computers, from any browser."
   dash_week: "Last 7 days"
+  # AC48: the Usage panel, the figures of `onex metering`.
+  dash_usage: "Usage"
+  usage_totals: "All time: {tasks} tasks · {tokens} tokens · cost {cost} · saved {saved}"
+  usage_col_saved: "Saved"
   dash_since_today: "since {time}"
   dash_since: "since {when}"
   dash_address: "Address"
@@ -774,7 +776,6 @@ words:
   hint_docker_stopped: "s start · enter show log · esc back · ? keys"
   hint_docker_running: "s stop · enter show log · esc back · ? keys"
   hint_settings: "esc back · ? keys"
-  hint_metering: "r refresh · esc back · ? keys"
   hint_themes: "enter keep · ↑↓ preview · esc back · ? keys"
   hint_resume: "enter open · esc back · ? keys"
   config_title: "Models for delegation: provider, key or URL, then models"
@@ -849,14 +850,8 @@ words:
   problem_dashboard: "The dashboard couldn't finish that action. Press r to refresh."
   problem_metering: "Could not read your usage. Run /doctor."
   problem_themes: "Could not change the theme."
-  metering_title: "Usage and cost"
   metering_reading: "reading your usage…"
   metering_empty: "No usage yet. Your first delegated task shows here."
-  metering_card_tasks: "Tasks"
-  metering_card_tokens: "Tokens"
-  metering_card_cost: "Cost"
-  metering_card_saved: "Saved ≈ (modelled)"
-  metering_models_title: "By model"
   metering_col_model: "Model"
   metering_col_tasks: "Tasks"
   metering_col_tokens: "Tokens"
@@ -1360,12 +1355,11 @@ keys:
       - ["s", "start or stop the dashboard"]
       - ["r", "refresh the dashboard figures"]
       - ["enter", "open the dashboard in a browser"]
-  - title: Docker and Metering
+  - title: Docker
     rows:
       - ["s", "start or stop the stack"]
       - ["enter", "show the last start log"]
       - ["r", "refresh the stack status"]
-      - ["r", "read the usage again"]
 
 # /theme registry (OMN-26620 AC5).
 themes:
@@ -1463,10 +1457,6 @@ icons:
       nerd: "\uf0f1"
       fallback: "✚"
       ascii: "+"
-    cmd_metering:
-      nerd: "\uf080"
-      fallback: "≋"
-      ascii: "$"
     cmd_resume:
       nerd: "\uf1da"
       fallback: "↺"
@@ -1520,7 +1510,7 @@ palette:
   more: "↓ {count} more"
   themes_title: Themes
   themes_help: Pick a colour theme
-  icon_commands: [config, model, delegation, dashboard, docker, doctor, metering, resume, settings, theme, login, logout, clear, help, quit]
+  icon_commands: [config, model, delegation, dashboard, docker, doctor, resume, settings, theme, login, logout, clear, help, quit]
   hints:
     config: providers, keys and models
     model: pick the model to try first
@@ -1528,7 +1518,6 @@ palette:
     dashboard: open the local dashboard
     docker: start the self-hosted stack
     doctor: check your setup
-    metering: usage and cost
     resume: go back to a past task
     settings: account, environment and theme
     theme: pick a colour theme
@@ -1582,19 +1571,9 @@ doctor_page:
   # A row that needs attention never shows no reason at all.
   fallback: "Run onex doctor in a terminal for the details."
 
-# /metering page (OMN-26620 pages worker).
+# The figures of the Usage panel (OMN-26620 AC48).
 metering_page:
-  title: "Usage and cost"
-  tasks: "Tasks"
-  tokens: "Tokens"
-  cost: "Cost"
-  model: "Model"
-  # Ends a model name cut to fit its column.
-  ellipsis: "…"
-  saved: "Saved ≈ {amount} (modelled)"
   unmeasured: "not measured"
-  savings_line: "Savings are modelled, not billed."
-  period: "{period}"
 
 # Plain messages for customer-visible errors (OMN-26620 AC9).
 messages:

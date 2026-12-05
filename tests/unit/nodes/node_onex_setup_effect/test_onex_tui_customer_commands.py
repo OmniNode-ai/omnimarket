@@ -45,7 +45,7 @@ _CUSTOMER = [
     "/dashboard",
     "/docker",
     "/doctor",
-    "/metering",
+    # AC48: /metering is no longer listed; it opens the Dashboard's Usage panel.
     # OMN-25070: a person's sign-in, in the places its spec names.
     "/resume",
     "/settings",
