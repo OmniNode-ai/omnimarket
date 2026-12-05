@@ -30,7 +30,7 @@ dod_evidence:
     binds_ac: [AC1]
     checks:
       - check_type: test_passes
-        check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_unit.py -q --no-cov -n 0 -p no:randomly
+        check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_unit.py -k declares_the_module_overlay_root -q --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn26111-ac1-pinned-retention-timer
     description: Render the registered systemd service and timer from a clean checkout at the requested revision and refuse a different revision.

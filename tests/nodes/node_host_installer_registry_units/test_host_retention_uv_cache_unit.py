@@ -42,7 +42,9 @@ def linux_python(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def test_golden_the_unit_declares_its_module_overlay_root_and_host_input() -> None:
+def test_registry_units_contract_declares_the_module_overlay_root_and_host_input() -> (
+    None
+):
     unit = load_units()[UNIT]
     assert unit["platform"] == "systemd"
     assert unit["module"] == MODULE
