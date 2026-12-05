@@ -1195,7 +1195,7 @@ def test_the_standing_declaration_is_found_under_an_overlay_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     declaration = (
-        tmp_path / "overlays/node_lab_stack_reaper_effect/standing_stacks.yaml"
+        tmp_path / "skill_roots/node_lab_stack_reaper_effect/standing_stacks.yaml"
     )
     declaration.parent.mkdir(parents=True)
     declaration.write_text(
@@ -1205,7 +1205,7 @@ def test_the_standing_declaration_is_found_under_an_overlay_root(
     monkeypatch.delenv(reaper.STANDING_STACKS_ENV, raising=False)
     monkeypatch.setenv(
         reaper.OVERLAY_ROOTS_ENV,
-        f"{tmp_path / 'missing'}{os.pathsep}{tmp_path / 'overlays'}",
+        f"{tmp_path / 'missing'}{os.pathsep}{tmp_path / 'skill_roots'}",
     )
     assert reaper.standing_projects() == {"rooted-stack"}
 
