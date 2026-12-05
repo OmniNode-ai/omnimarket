@@ -40,6 +40,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/ci/test_omn20426_contract_binding.py::test_every_criterion_is_bound_to_an_existing_test -q --no-cov
     cwd: .
+- id: dod-omn23327-ac1-binding-accepted
+  description: Runs the reading that requires the accepted binding of AC1 under context.ac_binding_provenance to carry the hash of the criterion statement as the contract declares it, and every test_passes check to use the plain pytest shape. It fails at the merge base, where the contract holds no accepted binding.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omn23327_contract_acceptance.py -q --no-cov
+    cwd: .
 context:
   ac_binding_provenance:
     dod-omn23327-contract-added:
