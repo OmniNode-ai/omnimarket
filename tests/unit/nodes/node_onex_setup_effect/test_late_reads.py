@@ -53,6 +53,8 @@ async def _config_on_local(pilot: Pilot[int], app: OnexTui) -> SetupScreen:
     assert isinstance(screen, SetupScreen)
     screen.query_one("#provider").value = "local"
     await pilot.pause()
+    screen.query_one("#url").value = "http://vllm.test:8000"
+    await pilot.pause()
     return screen
 
 
