@@ -149,20 +149,23 @@ async def test_a_title_cannot_inject_terminal_codes(
 
 async def test_notifications_switch_off(monkeypatch: pytest.MonkeyPatch) -> None:
     """Settings has the switch; off writes nothing, and it stays off next start."""
-    for expected in ("on", "off"):
+    for expected in ("On", "Off"):
         the_app = _app()
         async with the_app.run_test(size=(80, 24)) as pilot:
             await sup.start(pilot)
             await sup.command(pilot, "settings")
             row = sup.one(the_app, "#snotify")
             assert row.region.height == 1, "the notifications row is not shown"
-            assert expected in sup.text_in(the_app, row).lower()
-            if expected == "on":
+            # The exact words: "Notifications" itself holds the letters "on".
+            words = sup.text_in(the_app, row).split()
+            assert words == ["Notifications", expected], words
+            if expected == "On":
                 button = the_app.screen.query_one("#settings-notify", Button)
                 assert button.region.height == 1, "the switch is not shown"
                 button.press()
                 await sup.settle(pilot)
-                assert "off" in sup.text_in(the_app, row).lower()
+                words = sup.text_in(the_app, row).split()
+                assert words == ["Notifications", "Off"], words
 
     out = await _run_task(fail=True, focused=False, monkeypatch=monkeypatch)
     assert out == ""

@@ -383,7 +383,8 @@ async def test_u_does_nothing_after_eight_seconds(
     now = [1000.0]
     async with the_app.run_test(size=(120, 34), notifications=True) as pilot:
         await sup.start(pilot)
-        monkeypatch.setattr(cli_tui.time, "monotonic", lambda: now[0])
+        # Only the undo window's clock: asyncio and Textual keep their own.
+        monkeypatch.setattr(cli_tui, "_now", lambda: now[0])
         await _remove(the_app, pilot)
         assert the_app.can_undo()
         now[0] += 8.1

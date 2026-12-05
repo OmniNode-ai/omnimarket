@@ -1280,6 +1280,11 @@ def _server_entry(
 _ResultT = TypeVar("_ResultT")
 
 
+def _now() -> float:
+    """The clock of the undo window, its own so a test can move it alone."""
+    return time.monotonic()
+
+
 def _notify_after_seconds() -> float:
     return tui_design().feedback.notify_after_seconds
 
@@ -8958,7 +8963,7 @@ class OnexTui(App[int]):
         driver.flush()
 
     def can_undo(self) -> bool:
-        return self._undo is not None and time.monotonic() < self._undo[1]
+        return self._undo is not None and _now() < self._undo[1]
 
     async def _before_removal(
         self, provider: str, entries: Sequence[ModelCatalogEntry]
@@ -8992,7 +8997,7 @@ class OnexTui(App[int]):
         except Exception:
             _LOG.warning("the removal cannot be undone", exc_info=True)
             return False
-        until = time.monotonic() + tui_design().feedback.undo_seconds
+        until = _now() + tui_design().feedback.undo_seconds
         self._undo = (snapshot, until, what, self.delegation_on)
         return True
 
