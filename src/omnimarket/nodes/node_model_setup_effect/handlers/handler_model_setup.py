@@ -51,6 +51,7 @@ from omnimarket.handlers.delegation_model_scope import (
     read_model_scope,
     write_model_scope,
 )
+from omnimarket.handlers.model_failure_words import plain_failure
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     load_node_overlay,
@@ -175,6 +176,11 @@ class ModelSetupRefusedError(Exception):
 class LocalModelUrlRefusedError(ModelSetupRefusedError):
     """``add_local`` refused the URL: not a complete http(s) URL, or no
     OpenAI-compatible models or chat answer from it. Nothing was written."""
+
+    def __init__(self, message: str, detail: str | None = None) -> None:
+        super().__init__(message)
+        #: The raw cause, shown only with --verbose (OMN-26620 AC51).
+        self.detail = detail
 
 
 def local_base_url(url: str) -> str:
@@ -858,24 +864,34 @@ class HandlerModelSetup:
             )
             for entry in named
         )
-        failed = next((r for r in results if r.status != "passed"), None)
-        if models_reason is not None and failed is not None:
+        # OMN-26620 AC52: a model that does not pass its first test is not saved.
+        # A throttled test is no verdict (OMN-21464), unless the server also
+        # listed no models and so nothing shows it is a model server at all.
+        refused = ("failed",) if models_reason is None else ("failed", "throttled")
+        failed = next((r for r in results if r.status in refused), None)
+        if failed is not None:
             self._restore_overlay(text if existed else None)
             with _proof_lock(self._results_path()):
                 results_now = self._read_results()
+                ids = [str(e["backend_id"]) for e in named]
                 for key in (
                     LOCAL_URL_PROVIDER,
-                    *(f"local:{e['backend_id']}" for e in named),
+                    *(f"local:{i}" for i in ids),
+                    *(f"tried:{LOCAL_URL_PROVIDER}:{i}" for i in ids),
                 ):
                     if key in earlier_results:
                         results_now[key] = earlier_results[key]
                     else:
                         results_now.pop(key, None)
                 self._write_results(results_now)
+        if failed is not None and models_reason is not None:
+            said = plain_failure(
+                failed.reason, label="Local Model", local=True, endpoint=endpoint
+            )
             raise LocalModelUrlRefusedError(
                 f"{base} does not answer an OpenAI-compatible models or chat "
-                f"request ({models_reason}; chat, by one delegation pinned to "
-                f"it: {failed.reason}). Nothing was changed"
+                f"request: {said}. Nothing was changed",
+                detail=f"GET /v1/models: {models_reason}; chat: {failed.reason}",
             )
         return ModelModelSetupResult(
             operation="add_local", models=models, tests=results
@@ -1180,17 +1196,32 @@ class HandlerModelSetup:
             temporary.replace(path)
         return result
 
-    def _forget(self, provider: ModelProvider) -> None:
+    def provider_results(self, provider: str) -> dict[str, object]:
+        """``provider``'s recorded tests, to be put back if an add is not kept."""
+        of_models = (f"model:{provider}:", f"tried:{provider}:")
+        return {
+            key: value
+            for key, value in self._read_results().items()
+            if key == provider or key.startswith(of_models)
+        }
+
+    def put_provider_results(self, provider: str, saved: dict[str, object]) -> None:
         with _proof_lock(self._results_path()):
-            results = self._read_results()
-            of_models = (f"model:{provider}:", f"tried:{provider}:")
-            kept = {
-                key: value
-                for key, value in results.items()
-                if key != provider and not key.startswith(of_models)
-            }
-            if len(kept) != len(results):
-                self._write_results(kept)
+            self._forget_unlocked(provider, saved)
+
+    def _forget_unlocked(self, provider: str, put: dict[str, object]) -> None:
+        results = self._read_results()
+        of_models = (f"model:{provider}:", f"tried:{provider}:")
+        kept = {
+            key: value
+            for key, value in results.items()
+            if key != provider and not key.startswith(of_models)
+        } | put
+        if kept != results:
+            self._write_results(kept)
+
+    def _forget(self, provider: ModelProvider) -> None:
+        self.put_provider_results(provider, {})
 
     def _status(
         self,

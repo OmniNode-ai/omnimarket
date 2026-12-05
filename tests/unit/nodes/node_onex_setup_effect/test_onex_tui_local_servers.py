@@ -1057,7 +1057,7 @@ def _results(*rows: tuple[str, str, str | None]) -> str:
     )
 
 
-async def test_a_stored_model_whose_test_failed_is_reported_as_added() -> None:
+async def test_an_add_whose_test_failed_is_reported_as_not_saved() -> None:
     """Z1, Z2."""
     found = json.dumps({"status": "ready", "models": ["gemma3:1b", "qwen3.5:0.8b"]})
     added = _results(
@@ -1094,14 +1094,15 @@ async def test_a_stored_model_whose_test_failed_is_reported_as_added() -> None:
         await pilot.press("ctrl+s")
         await _settle(pilot)
         note = str(screen.query_one("#note").render())
-        assert "gemma3:1b ready" in note
+        # OMN-26620 AC52: a failed add saves nothing, so no model reads as added.
         assert (
-            "qwen3.5:0.8b was added, but its test failed: the response was cut off"
-            in note
+            "Nothing was saved: qwen3.5:0.8b did not pass its test: "
+            "the response was cut off" in " ".join(note.split())
         )
-        assert "were not added" not in note
-        # Stored, so not chosen again for a retry.
-        assert "Selected:" not in str(screen.query_one("#basket").render())
+        assert "gemma3:1b ready" not in note
+        assert "was added" not in note
+        # Not stored, so still chosen for a retry.
+        assert "qwen3.5:0.8b" in str(screen.query_one("#basket").render())
         # Z2: the tab said what it was doing, model by model.
         assert any("each is tested with one real delegation" in s for s in seen)
         assert any("1 of 2 tested" in s for s in seen)

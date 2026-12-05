@@ -269,3 +269,18 @@ async def test_empty_key_step_has_one_blank_row_before_buttons(size):
         field = made.screen.query_one("#ks-row")
         buttons = made.screen.query_one("#ks-buttons")
         assert buttons.region.y - field.region.bottom == 1
+
+
+async def test_a_failed_replacement_removes_nothing():
+    """AC52: the add saved nothing, so the model it was to replace stays."""
+    made, backend = _app()
+    failed = '{"provider": "local", "status": "failed", "model": "new", "reason": "x"}'
+    backend._by_command[("models", "add")] = failed
+    async with made.run_test() as pilot:
+        await _enter(pilot, made, "local")
+        window = made.screen
+        await window._save_changes((), ("new",), ("local-model",), False)
+        await settle(pilot)
+        assert [c[:2] for c in _changes(backend)] == [("models", "add")]
+        assert made.screen is window
+        assert "new did not pass its test" in " ".join(screen_text(made).split())

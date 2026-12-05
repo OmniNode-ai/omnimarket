@@ -1113,6 +1113,21 @@ def plain_reason(raw: str, limit: int) -> str:
     return text + tui_design().drawing.ellipsis if cut and text else text
 
 
+def _not_saved(
+    argv: tuple[str, ...], rows: Sequence[Mapping[str, object]]
+) -> str | None:
+    """AC52: the line for a ``models add`` that saved nothing, else ``None``."""
+    if argv[:2] != ("models", "add"):
+        return None
+    row = next((r for r in rows if r.get("status") == "failed"), None)
+    if row is None:
+        return None
+    reason = plain_reason(str(row.get("reason") or ""), tui_design().reason_chars)
+    return _say(
+        "model_not_saved", model=str(row.get("model")), reason=reason or "failed"
+    )
+
+
 def _tested_line(provider: str, result: Mapping[str, object]) -> Text:
     """One model's test result as one line: ready, busy, or stored but failing."""
     glyphs = tui_design().glyphs
@@ -3686,6 +3701,11 @@ class ProviderModelsScreen(SetupScreen):
                 code, out, _ = await self._runner.capture(
                     argv, stdin=key + "\n" if key else None
                 )
+                refused = _not_saved(argv, _json_rows(out))
+                if refused:  # nothing was added, so nothing is removed either
+                    self._note(refused, "warning")
+                    self._accepted = False
+                    return
                 tested = {
                     str(row["model"]): row.get("status")
                     for row in _json_rows(out)
@@ -9482,7 +9502,12 @@ class OnexTui(App[int]):
                     )
                 )
             code = await self._runner.stream(argv, hear, stdin=stdin)
-            if results or not code:
+            refused = _not_saved(argv, results)
+            if refused:
+                all_ok = False
+                refused_any = True
+                lines.append(Text(f"{glyphs.failed} {refused}", style=_style("error")))
+            elif results or not code:
                 lines += [_tested_line(provider, row) for row in results]
                 if not results:  # add-model: no per-model results to read
                     lines.append(

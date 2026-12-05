@@ -59,7 +59,12 @@ from omnimarket.handlers.models_list_edit_commands import (
 )
 from omnimarket.handlers.models_list_ladder import ladder_option, model_json
 from omnimarket.handlers.models_only_command import MODEL_COMMANDS, listed, models_text
-from omnimarket.handlers.models_test_output import NOT_ROUTED, show_model_test
+from omnimarket.handlers.models_test_output import (
+    NOT_ROUTED,
+    model_test_words,
+    show_detail,
+    show_model_test,
+)
 from omnimarket.handlers.routing.byok_model_discovery import (
     describe_discovery_refusal,
     discover_byok_model_sync,
@@ -812,6 +817,10 @@ _LABEL_WIDTH = provider_labels.LABEL_WIDTH
 _LOCAL_HOW = model_keys.LOCAL_HOW
 _NOT_ROUTED = NOT_ROUTED
 _show_model_test = show_model_test
+_show_detail = show_detail
+model_verbose = click.option(
+    "--verbose", is_flag=True, help="Also show the raw cause of a failed test."
+)
 
 
 def _model_handler() -> HandlerModelSetup:
@@ -886,14 +895,18 @@ models_group = ModelsGroup(
     ),
 )
 @model_json
+@model_verbose
 def add_model(
     provider: str,
     model_options: tuple[str, ...],
     url: str | None,
     needs_key: bool,
     as_json: bool,
+    verbose: bool,
 ) -> None:
     """Store PROVIDER's key, then test it with one delegation pinned to it.
+
+    Nothing is saved when the test fails.
 
     PROVIDER is gemini, openai, openrouter, reflection, anthropic, zai, local,
     openai_compatible or the id of an OpenAI-API provider on the models.dev
@@ -937,10 +950,15 @@ def add_model(
                 )
             )
         except ModelSetupRefusedError as refusal:
+            if verbose:
+                _show_detail(getattr(refusal, "detail", None), verbose)
             raise click.ClickException(str(refusal)) from None
         # The add ran one pinned test delegation per named model already.
+        saved = all(result.status != "failed" for result in added.tests)
         for result in added.tests:
-            _show_model_test(result, as_json)
+            _show_model_test(result, as_json, verbose=verbose, saved=saved)
+        if not saved and not as_json:
+            click.echo("Nothing was saved. Fix it, then add it again.")
         if any(result.status != "passed" for result in added.tests):
             sys.exit(1)
         return
@@ -954,7 +972,10 @@ def add_model(
         )
     except model_keys.ModelKeyRefusedError as refusal:
         raise _refused(refusal) from None
-    _show_model_test(result, as_json)
+    saved = result.status != "failed"
+    _show_model_test(result, as_json, verbose=verbose, saved=saved)
+    if not saved and not as_json:
+        click.echo("Nothing was saved. Fix it, then add it again.")
     if result.status != "passed":
         sys.exit(1)
 
@@ -966,8 +987,13 @@ def add_model(
 )
 @click.option("--model", default=None, help="Test this saved hosted model.")
 @model_json
+@model_verbose
 def test_models(
-    provider: str | None, each_model: bool, as_json: bool, model: str | None
+    provider: str | None,
+    each_model: bool,
+    as_json: bool,
+    model: str | None,
+    verbose: bool,
 ) -> None:
     """Test PROVIDER, or every set-up provider, with one pinned delegation each."""
     request = ModelModelSetupRequest(
@@ -985,7 +1011,7 @@ def test_models(
             "no model is set up. Add one with: onex models add <provider>"
         )
     for result in tests:
-        _show_model_test(result, as_json)
+        _show_model_test(result, as_json, verbose=verbose)
     if any(result.status != "passed" for result in tests):
         sys.exit(1)
 
@@ -993,7 +1019,8 @@ def test_models(
 @models_group.command("list")
 @ladder_option
 @model_json
-def list_models(as_json: bool) -> None:
+@model_verbose
+def list_models(as_json: bool, verbose: bool) -> None:
     """Each provider: set up or not, and its last test result."""
     rows = listed(as_json)  # OMN-21267: the rule in force first
     if not as_json:
@@ -1020,11 +1047,13 @@ def list_models(as_json: bool) -> None:
             failed_on = f" on {last.model}" if last.model else ""
             click.echo(
                 f"{label} set up, last test FAILED {last.tested_at}{failed_on}: "
-                f"{last.reason}{models}"
+                f"{model_test_words(last)}{models}"
             )
+            _show_detail(last.reason, verbose)
             # A keyed provider; a keyless Local Model has none.
-            if resolve_byok_provider_backend(row.provider) is not None:
-                click.echo(f"  {_NOT_ROUTED} Run: onex models test {row.provider}")
+            keyed = resolve_byok_provider_backend(row.provider) is not None
+            routed = f"{_NOT_ROUTED} " if keyed else ""
+            click.echo(f"  {routed}Run: onex models test {row.provider}")
 
 
 @models_group.command("default-model")
