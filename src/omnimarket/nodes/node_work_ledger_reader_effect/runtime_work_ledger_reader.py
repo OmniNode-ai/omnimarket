@@ -15,7 +15,10 @@ import os
 import sys
 import tempfile
 from collections.abc import Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
+
+from pydantic import ValidationError
 
 from omnimarket.nodes.node_work_ledger_reader_effect.adapters import (
     InMemoryEventSink,
@@ -73,6 +76,13 @@ def write_bounded_lines(
         sys.stdout.write(dest.read_text(encoding="utf-8"))
 
 
+def _aware_timestamp(text: str) -> datetime:
+    value = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    if value.tzinfo is None:
+        raise argparse.ArgumentTypeError(f"{text!r} names no zone (use ...Z)")
+    return value
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -90,6 +100,17 @@ def main(
     parser.add_argument("--parity", action="store_true")
     parser.add_argument("--window-hours", type=int)
     parser.add_argument(
+        "--since",
+        type=_aware_timestamp,
+        help="a rows read only: the history range start (ISO 8601 with a zone), "
+        "reaching past the 720 hour window; replaces --window-hours",
+    )
+    parser.add_argument(
+        "--until",
+        type=_aware_timestamp,
+        help="a rows read only: the history range end (needs --since); open means now",
+    )
+    parser.add_argument(
         "--kind",
         action="append",
         default=[],
@@ -106,6 +127,26 @@ def main(
         help="a rows read only: a case-insensitive text the row's first line holds",
     )
     args = parser.parse_args(argv)
+    try:
+        request = ModelReaderRequest(
+            reader=args.reader,
+            query=EnumReaderQuery(args.query),
+            lane=args.lane,
+            ticket=args.ticket,
+            read_parity=args.parity,
+            window_hours=args.window_hours,
+            since=args.since,
+            until=args.until,
+            kinds=tuple(args.kind),
+            lanes=tuple(args.row_lane),
+            term=args.term,
+        )
+    except ValidationError as exc:
+        reason = "; ".join(e["msg"] for e in exc.errors())
+        if args.window_hours is not None and args.window_hours > 24 * 30:
+            reason += "; a window past 720 hours is read with --since"
+        sys.stderr.write(f"READER refused reason=bad-request detail={reason}\n")
+        return 2
     env = os.environ if environ is None else environ
     overlay = load_overlay(env)
     handler = HandlerWorkLedgerReader(
@@ -113,19 +154,7 @@ def main(
         point_read if point_read is not None else build_point_read(overlay.route, env),
         build_sink(overlay, env),
     )
-    result = handler.handle(
-        ModelReaderRequest(
-            reader=args.reader,
-            query=EnumReaderQuery(args.query),
-            lane=args.lane,
-            ticket=args.ticket,
-            read_parity=args.parity,
-            window_hours=args.window_hours,
-            kinds=tuple(args.kind),
-            lanes=tuple(args.row_lane),
-            term=args.term,
-        )
-    )
+    result = handler.handle(request)
     write_bounded_lines(
         result.lines,
         detail_settings
