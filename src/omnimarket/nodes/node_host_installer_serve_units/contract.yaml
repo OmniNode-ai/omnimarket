@@ -69,6 +69,17 @@ unit:
   path: "{home}/.local/bin:/usr/local/bin:/usr/bin:/bin"
   serve_python: omnimarket/.venv/bin/python
   serve_cwd: omnimarket
+  # The launchd path of a macOS host (OMN-19998): a property list per serve unit, its environment the rendered environment
+  # file's lines, since launchd has no EnvironmentFile. The clone refresh stays a systemd unit.
+  launchd:
+    agents_directory: Library/LaunchAgents
+    # The label is the prefix, a dot and the unit name without its `.service` and this leading word: the serve of a macOS host
+    # already runs under a label without that word, so the declared unit installs over it, never beside it.
+    label_prefix: ai.omninode
+    label_strip_prefix: onex-
+    throttle_interval: 15
+    path: "{home}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+    command: 'cd "$OMNIBASE_PATH/omnimarket" && exec .venv/bin/python -m omnimarket.lab_work.cli serve --bus-lane "$LAB_WORK_BUS_LANE" --host-name "$LAB_WORK_HOST_NAME" --rank-penalty "$LAB_WORK_RANK_PENALTY" ${LAB_WORK_MAX_UNITS:+--max-units "$LAB_WORK_MAX_UNITS"} --work-root "$LAB_WORK_ROOT"'
   templates:
     serve: templates/serve.service.tmpl
     clone_refresh: templates/clone-refresh.service.tmpl

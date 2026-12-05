@@ -1,0 +1,143 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: "1.0.0"
+ticket_id: OMN-26594
+title: "Five merged gateway terminal, roll gate and metering changes are each read SEEN RUNNING or NOT RUNNING on dev, with one evidence line each"
+summary: The read found the gateway workflow terminal writer running on dev while the runtime dropped its decision event on every delivery, because the contract declared a terminal topic but no published event; the contract now declares it, so the runtime registers a result applier and publishes the decision.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn26594-seen-running-reads
+    statement: Each of the five merged changes has one verdict, and a verdict that finds a defect in our code is fixed failure-first.
+    acceptance:
+      - id: AC1
+        statement: "AC1: each merge named above has one verdict, SEEN RUNNING or NOT RUNNING, with the evidence line (log line, row or command output) quoted beside it -- falsifier: grep the lane report for one verdict line per merge each followed by a non-empty evidence line returns fewer lines than merges today"
+      - id: AC2
+        statement: "AC2: every SEEN RUNNING verdict names the log, database or journal read that holds its line, and every NOT RUNNING verdict names the declared caller that was invoked and the missing piece with its fix -- falsifier: the report's verdict table read for a row with an empty source or fix cell"
+      - id: AC3
+        statement: "AC3: the verdicts are sent to orchestrator-31d9-swarm by one ledger MSG -- falsifier: grep the rolling ledger for a MSG row from proof5-1-1400 to=orchestrator-31d9-swarm returns zero rows today"
+evidence_requirements:
+  - kind: tests
+    description: The runtime-wiring test of the writer's contract, which fails when the contract leaves the decision event undeclared.
+    command: uv run pytest tests/nodes/node_gateway_workflow_terminal_effect -q --no-cov
+  - kind: tests
+    description: The projection's BYOK pricing logs the source and read time of each price it books; the tests fail when the line is absent.
+    command: uv run pytest tests/unit/nodes/node_projection_delegation/test_byok_price_source_line_omn26594.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn26594-ac1
+    description: "The verdict for the gateway terminal writer rests on a defect this change fixes: the runtime registered no result applier for the writer, so its decision event was dropped. The wiring test fails before the contract change and passes after it."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_gateway_workflow_terminal_effect/test_applied_event_reaches_bus.py -q --no-cov
+        cwd: .
+  - id: dod-omn26594-ac2
+    description: "The fix for the one defect the read found is the writer contract's published event, terminal event, publish topic and broker grant; the node's own tests still pass."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_gateway_workflow_terminal_effect -q --no-cov
+        cwd: .
+  - id: dod-omn26594-ac3
+    description: "AC3 is proved by the lane's MSG row to orchestrator-31d9-swarm at terminal, out of this change's reach; the check here is the wiring test the verdict rests on."
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_gateway_workflow_terminal_effect/test_applied_event_reaches_bus.py -k decision -q --no-cov
+        cwd: .
+  - id: dod-omn26594-integration-proof
+    description: "The local Done gate runs this unbound check on a lab host at the pushed head. It runs the writer node's tests and the checks for the proof launcher and its declared wait."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: >-
+          uv run --frozen onex lab-work run --bus-lane dev
+          --omnibase-path "${OMNI_HOME:?}" --repo OmniNode-ai/omnimarket
+          --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26594
+          --kind test --timeout 600 --
+          uv run --frozen pytest tests/nodes/node_gateway_workflow_terminal_effect
+          tests/test_omn26594_lab_proof_item_runnable.py -q --no-cov -n 0
+        cwd: .
+  - id: dod-omn26594-price-source-line
+    description: "The read of omnimarket#6594 found no dev log or row naming the source that priced a BYOK call (catalogue, model registry or models.dev with its read time), so the models.dev leg could not be told from the catalogue leg that wins first. The projection's BYOK pricing now logs one INFO line per priced call with the source and read time; the tests fail on dev without it."
+    source: manual
+    binds_ac: [AC1, AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_projection_delegation/test_byok_price_source_line_omn26594.py -q --no-cov
+        cwd: .
+  - id: dod-omn26594-tenant-mirror-backfill
+    description: "The BYOK priced line never ran for cli-run-a because the dev tenant_registry_mirror has no row for it: the tenant was made outside node_tenant_provision_effect, so no TENANT_CREATED outbox row exists and the mirror projection never receives it. The provision node now queues the missing TENANT_CREATED row for an existing tenant once and a second run writes nothing; the test fails without the change."
+    source: manual
+    binds_ac: [AC1, AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_tenant_provision_effect/test_provision_postgres.py -k existing_tenant_with_no_created_event -q --no-cov
+        cwd: .
+  - id: dod-omn26594-lab-proof-runnable
+    description: "The integration-proof item named an env prefix on both sides of the double dash and no bus lane, so the lab host or the Done gate refused it before the writer tests ran; the test reads every lab-work command in this contract and fails on the contract where the prefix is present."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/test_omn26594_lab_proof_item_runnable.py -q --no-cov -n 0 -p no:cacheprovider
+        cwd: .
+  - id: dod-omn26594-gateway-model-import-weight
+    description: "The composed-runtime boot of omnimarket#7125 went red with a 1.07 s event-loop hold in a module import (the stack ended in the gateway models importing the credential publisher). The two review gateway models took one host-name pattern from the 804-line credential publisher module; they now take it from the model module that defines it, so importing them no longer loads the publisher. The test fails on dev's imports and passes with this change; it does not claim to remove a disk-stall hold."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_claude_review_gateway_effect/test_models_import_weight_omn26594.py -q --no-cov -n 0 -p no:cacheprovider
+        cwd: .
+  - id: dod-omn26594-review-gateway-trigger-declared
+    description: "Node Trigger Declaration Check went red on omnimarket#7147 because the PR changes models of node_claude_review_gateway_effect, whose contract declared no trigger. The contract now declares runtime_dispatch.on_demand naming the onex models review-gateway command and its owner; the test runs the check on the real contract and fails without the declaration."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_claude_review_gateway_effect/test_contract_declares_trigger_omn26594.py -q --no-cov -n 0 -p no:cacheprovider
+        cwd: .
+  - id: dod-omn26594-lab-proof-opens-with-uv
+    description: "The local Done gate (onex skill dod_verify --execution-audience local_done_gate, lab host h051, 2026-11-29) refused dod-omn26594-integration-proof with INVALID_CHECK_VALUE_NOT_A_COMMAND because bare onex did not resolve on its PATH. The test checks that the item uses the project-installed CLI through uv run --frozen."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/test_omn26594_lab_proof_item_runnable.py -k "launches_through_uv_run_onex or uv_launcher_preserves_the_declared_timeout" -q --no-cov -n 0 -p no:cacheprovider
+        cwd: .
+  - id: dod-omn26594-lab-proof-declares-its-wait
+    description: "The local Done gate (lab host h051, 2026-11-29) killed dod-omn26594-integration-proof at its 30 s per-check budget with no verdict. The test checks that the verifier reads the declared 600 s wait through the uv launcher and adds time for the receipt."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/test_omn26594_lab_proof_item_runnable.py -k declares_its_wait -q --no-cov -n 0 -p no:cacheprovider
+        cwd: .
+  - id: dod-omn26594-gate-path-launcher
+    description: "The focused tests exercise the project-installed onex launcher, the declared integration-proof budget, and commands that do not qualify for it. The hosted runner can run them without a lab bus."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_omn26594_lab_proof_item_runnable.py -q --no-cov -n 0 -p no:cacheprovider
+        cwd: .
+  - id: dod-omn26594-hosted-deploy-check
+    description: "Read the verifier module at the checked-out revision and check that it carries the uv run launcher pattern. This probe needs no lab bus."
+    source: manual
+    checks:
+      - check_type: command
+        check_value: >-
+          bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_dod_verify/services/integration_proof_budget.py?ref=$(git rev-parse HEAD)"
+          --jq .content | base64 -d | grep -F "uv\s+run\s+" > /dev/null'
+        cwd: .
