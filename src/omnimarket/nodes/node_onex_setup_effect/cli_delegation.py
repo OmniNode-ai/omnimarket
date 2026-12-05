@@ -23,6 +23,7 @@ from pathlib import Path
 import click
 from omnibase_core.cli.cli_user_config import user_config_path
 
+from omnimarket.handlers.delegation_hook_history import move_old_prompt_history
 from omnimarket.handlers.delegation_hook_switch import delegation_switch_enabled
 from omnimarket.nodes.node_hook_delegate_effect.handlers.handler_hook_delegate import (
     read_switches,
@@ -446,6 +447,11 @@ def _change_locked(on: bool, json_output: bool, prompts: bool, replace: bool) ->
         if not plan.developer:
             fix = "The old delegation setup could not be removed. Open Claude Code and review its plugins and hook settings."
             migrated = step.remove_legacy_delegation()
+            if on:
+                # The old hook is retired, so nothing writes its folder now
+                # (AC102). Every "on" looks: an earlier "off" may have retired
+                # it. "off" moves nothing.
+                move_old_prompt_history()
     except Exception as error:
         if isinstance(error, SetupStepRefusedError):
             fix = str(error)

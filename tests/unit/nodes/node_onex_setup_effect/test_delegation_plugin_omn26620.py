@@ -7,12 +7,17 @@ migration without losing history, rollback, and the exact CLI and page text.
 The fake Claude program records every call and persists its user registry.
 """
 
+import hashlib
 import json
 import os
+from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
 
+from omnimarket.nodes.node_hook_delegate_effect.cli_claude_hook import (
+    delegation_hook_command,
+)
 from omnimarket.nodes.node_model_setup_effect.connection_storage import (
     register_named_connection,
 )
@@ -876,3 +881,125 @@ async def test_plugin_states_on_delegation(machine, size, scenario, monkeypatch)
             )
         else:
             assert all("plugin is disabled" not in message for message in messages)
+
+
+# OMN-26620 AC102: the old shell hook kept unseen exchanges where onex-paths.sh
+# put its state; `onex delegation-hook` reads ONEX_STATE_DIR, else ~/.onex_state.
+_SESSION_ID = "554aaf99-session"
+_SESSION_FILE = (
+    f"claude_prompt_history/{hashlib.sha256(_SESSION_ID.encode()).hexdigest()}.json"
+)
+
+
+def _exchanges(*ids: str) -> list[dict[str, str]]:
+    return [
+        {"run_id": i, "model": "m", "prompt": f"p-{i}", "answer": f"old-answer-{i}"}
+        for i in ids
+    ]
+
+
+def _pending(folder: Path, text: str) -> Path:
+    path = folder / _SESSION_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
+
+
+@pytest.fixture
+def state_env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
+    for name in ("ONEX_STATE_DIR", "XDG_STATE_HOME", "OMNI" + "_HOME"):
+        monkeypatch.delenv(name, raising=False)
+    return monkeypatch
+
+
+def _hook_says(machine) -> str:
+    """The context `onex delegation-hook` hands Claude for the next prompt."""
+    event = {
+        "hook_event_name": "UserPromptSubmit",
+        "session_id": _SESSION_ID,
+        "prompt": "yes",
+    }
+    done = CliRunner().invoke(delegation_hook_command, input=json.dumps(event))
+    assert done.exit_code == 0, done.output
+    return done.stdout
+
+
+@pytest.mark.parametrize("where", ["default", "xdg", "workspace"])
+def test_on_hands_the_old_hooks_exchange_to_the_new_hook_once(
+    machine, state_env, tmp_path, where
+):
+    state_env.chdir(tmp_path)
+    folder = machine.root / ".local/state/omniclaude"
+    if where == "xdg":
+        state_env.setenv("XDG_STATE_HOME", str(tmp_path / "x"))
+        folder = tmp_path / "x/omniclaude"
+    if where == "workspace":
+        state_env.setenv("OMNI" + "_HOME", str(tmp_path / "w"))
+        folder = tmp_path / "w/.onex_state"
+    old = _pending(folder, json.dumps(_exchanges("1")))
+    machine.configure({CUSTOMER: False, LEGACY: True})
+    code, doc = machine.run("on")
+    assert code == 0, doc.get("fix")
+    assert not old.exists()
+    assert "old-answer-1" in _hook_says(machine)
+    assert "old-answer-1" not in _hook_says(machine)
+    assert machine.run("on")[0] == 0
+    assert "old-answer-1" not in _hook_says(machine)
+
+
+def test_an_exchange_left_by_an_earlier_off_moves_on_the_next_on(machine, state_env):
+    old = _pending(
+        machine.root / ".local/state/omniclaude", json.dumps(_exchanges("1"))
+    )
+    machine.configure({CUSTOMER: True, LEGACY: True})
+    assert machine.run("off")[0] == 0
+    assert old.exists()  # switching off moves nothing
+    assert not (machine.root / ".onex_state" / _SESSION_FILE).exists()
+    assert machine.run("on")[0] == 0
+    assert not old.exists()
+    new = machine.root / ".onex_state" / _SESSION_FILE
+    assert json.loads(new.read_text()) == _exchanges("1")
+
+
+def test_moving_keeps_what_the_new_folder_holds(machine, state_env, tmp_path):
+    state_env.setenv("ONEX_STATE_DIR", str(tmp_path / "state"))
+    old = _pending(
+        machine.root / ".local/state/omniclaude", json.dumps(_exchanges("1", "2"))
+    )
+    new = _pending(tmp_path / "state", json.dumps(_exchanges("2", "3")))
+    machine.configure({CUSTOMER: True, LEGACY: True})
+    assert machine.run("on")[0] == 0
+    assert json.loads(new.read_text()) == _exchanges("1", "2", "3")
+    assert not old.exists()
+
+
+@pytest.mark.parametrize("broken", ["old", "new"])
+def test_an_unreadable_history_is_left_as_it_is(machine, state_env, broken):
+    good = json.dumps(_exchanges("1"))
+    old = _pending(
+        machine.root / ".local/state/omniclaude", "{" if broken == "old" else good
+    )
+    new = _pending(machine.root / ".onex_state", "{" if broken == "new" else good)
+    before = (old.read_text(), new.read_text())
+    machine.configure({CUSTOMER: True, LEGACY: True})
+    assert machine.run("on")[0] == 0
+    assert (old.read_text(), new.read_text()) == before
+
+
+def test_a_history_that_cannot_move_never_fails_the_switch(machine, state_env):
+    _pending(machine.root / ".local/state/omniclaude", json.dumps(_exchanges("1")))
+    (machine.root / ".onex_state").write_text("a file where the folder goes")
+    machine.configure({CUSTOMER: True, LEGACY: True})
+    code, doc = machine.run("on")
+    assert code == 0, doc.get("fix")
+    assert machine.plugins() == {CUSTOMER: True}
+
+
+def test_a_refused_migration_leaves_the_old_exchanges(machine, state_env):
+    old = _pending(
+        machine.root / ".local/state/omniclaude", json.dumps(_exchanges("1"))
+    )
+    (machine.root / "settings.json").write_text("{")
+    machine.configure({CUSTOMER: True, LEGACY: True})
+    assert machine.run("on")[0] == 1
+    assert old.exists()
