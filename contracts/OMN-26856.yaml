@@ -42,7 +42,6 @@ dod_evidence:
     description: "AC1: the two overlay rows validate in the dev settings store. Hosted CI cannot reach the dev store, so only the local Done gate runs this check; it binds no acceptance criterion; the hosted shape test bound to AC1 is dod-omn26856-retire-ac3."
     source: manual
     execution_scope: local_done_gate
-    binds_ac: []
     checks:
       - check_type: command
         check_value: ssh omni-201 'cat "$HOME/.local/state/omni/delegation-check-probe/last-run.json"'
@@ -51,7 +50,6 @@ dod_evidence:
     description: "AC2: the hourly probe run on omni-201 after the change no longer cites chain_tenant or serving_tier_is_chain_pick. Read-only readback of the last run; local Done gate only, it binds no acceptance criterion; the hosted shape test bound to AC2 is dod-omn26856-retire-ac3."
     source: manual
     execution_scope: local_done_gate
-    binds_ac: []
     checks:
       - check_type: command
         check_value: ssh omni-201 'journalctl -u onex-delegation-check-probe -n 200 --no-pager'
