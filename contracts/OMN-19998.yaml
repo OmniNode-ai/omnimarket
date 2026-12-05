@@ -1677,3 +1677,27 @@ dod_evidence:
         reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
         retired_by: q-auto7134-1441
         retired_at: '2026-12-04T15:20:00Z'
+  - id: dod-omn19998-ac1-landing-claim-hold-refusals
+    description: AC1 is bound to the claim registry and the merge hold marker tests in this repository. A PR holding a registry claim or a hold marker is refused by the claim and hold handlers. The controller's own rule table test, tests/test_landing_rules.py, lives outside this repository and is not run here.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_pr_claim_registry_effect.py tests/test_merge_hold_marker_omn15483.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-ac2-hash-mismatch-refusal
+    description: AC2 is bound to the lane dispatch contract test that refuses a hand-edited dispatch with DISPATCH-HASH-MISMATCH. The controller's LOCKED and G-ACT-MISSING refusals are tested by tests/test_landing_controller.py outside this repository and are not run here.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/test_lane_dispatch_contract.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-ac3-landing-tick-bounds
+    description: AC3 is bound to the landing tick bounds golden chain, which compares a landing tick's phase durations with its target and names the slowest phases. The launchctl list reading and the receipt log age on the controller host are not run by hosted verification.
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_landing_tick_bounds_compute -q --no-cov -n 0 -p no:randomly
+        cwd: .
