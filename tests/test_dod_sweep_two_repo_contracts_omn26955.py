@@ -184,3 +184,27 @@ def test_ac3_default_ignores_other_repositories_under_omni_home(
 
     assert result.status == "failed"
     assert result.contract_exists is False
+
+
+def test_ac3_both_options_off_ignore_other_repositories_under_omni_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    primary = tmp_path / "primary"
+    (primary / "contracts").mkdir(parents=True)
+    _write_contract(home / "omnidash", {"dod-ac3": ["AC3"]})
+    monkeypatch.setenv("OMNI_HOME", str(home))
+
+    result = HandlerDodSweepOrchestrator().handle(
+        ModelDodSweepOrchestratorRequest(
+            scope=_TICKET,
+            contract_root=str(primary),
+            evidence_root=str(tmp_path / "evidence"),
+            enabled_checks=("contract_exists", "receipt_exists"),
+            contract_roots=(),
+            registry_contract_roots=False,
+        )
+    )
+
+    assert result.status == "failed"
+    assert result.contract_exists is False
