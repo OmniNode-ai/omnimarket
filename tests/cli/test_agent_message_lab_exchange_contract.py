@@ -31,8 +31,9 @@ def _ac3_lab_item() -> dict[str, Any]:
     items = [
         i
         for i in contract["dod_evidence"]
-        if "AC3" in i.get("binds_ac", [])
+        if i["id"] == "dod-omn26583-ac3-lab-exchange"
         and i.get("execution_scope") == "local_done_gate"
+        and not i.get("binds_ac")
     ]
     assert len(items) == 1, items
     return items[0]
