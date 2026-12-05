@@ -218,8 +218,15 @@ def _command(operation: str) -> click.Command:
         )(decorated)
     if operation == "transition":
         decorated = click.option("--state", required=True)(decorated)
-    return click.command(operation)(decorated)
+    return click.command(operation, help=_HELP[operation])(decorated)
 
+
+_HELP: dict[str, str] = {
+    "create": "Create a ticket.",
+    "read": "Read one ticket.",
+    "comment": "Add a comment to a ticket.",
+    "transition": "Move a ticket to another state.",
+}
 
 for _operation in ("create", "read", "comment", "transition"):
     ticket_group.add_command(_command(_operation))

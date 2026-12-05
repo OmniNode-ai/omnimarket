@@ -1220,6 +1220,7 @@ def _refused_command(verb_name: str, handled_by: str) -> click.Command:
     @click.command(
         verb_name,
         hidden=True,
+        help=f"Not served here; it is done by {handled_by}.",
         context_settings={"ignore_unknown_options": True, "allow_extra_args": True},
     )
     def command() -> None:

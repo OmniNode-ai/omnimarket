@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Every customer command and subcommand has a help line (OMN-26620 AC53)."""
+"""Every onex command and subcommand has a help line (OMN-26620 AC53)."""
 
 from __future__ import annotations
 
@@ -9,49 +9,41 @@ from importlib.metadata import entry_points
 import click
 import pytest
 from click.testing import CliRunner
+from omnibase_core.cli.cli_commands import cli
 
 from omnimarket.nodes.node_onex_setup_effect.cli_plugins import plugins_group
 
 pytestmark = pytest.mark.unit
 
-#: The command groups this package gives a customer.
-_CUSTOMER = [
-    "cloud",
-    "dashboard",
-    "delegation",
-    "local",
-    "login",
-    "logout",
-    "metering",
-    "models",
-    "plugins",
-    "secret",
-    "settings",
-    "setup",
-    "stack",
-    "tenant",
-    "tui",
-    "update",
-]
 
-
-def _without_help(command: click.Command, path: str) -> list[str]:
-    missing = [] if command.get_short_help_str().strip() else [path]
+def _walk(command: click.Command, path: str) -> dict[str, click.Command]:
+    """``command`` and everything under it, hidden commands included."""
+    found = {path: command}
     if isinstance(command, click.Group):
         context = click.Context(command)
         for name in command.list_commands(context):
             sub = command.get_command(context, name)
-            if sub is not None and not sub.hidden:
-                missing += _without_help(sub, f"{path} {name}")
-    return missing
+            assert sub is not None, f"{path} {name} is listed but does not load"
+            found |= _walk(sub, f"{path} {name}")
+    return found
 
 
-def test_every_subcommand_has_help() -> None:
-    commands = {entry.name: entry for entry in entry_points(group="onex.cli")}
+def test_every_subcommand_has_help(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Without the operator switch the root lists only the customer groups.
+    monkeypatch.setenv("ONEX_CLI_SHOW_ALL_COMMANDS", "1")
+
+    found = _walk(cli, "onex")
+
+    # The walk reached everything installed packages and the root itself register.
+    registered = {entry.name for entry in entry_points(group="onex.cli")}
+    registered |= set(cli.commands)
+    registered |= {"config", "doctor", "init", "install"}
+    assert {f"onex {name}" for name in registered} <= set(found)
+
     missing = [
         path
-        for name in _CUSTOMER
-        for path in _without_help(commands[name].load(), name)
+        for path, command in found.items()
+        if not command.get_short_help_str().strip()
     ]
     assert missing == []
 
