@@ -53,3 +53,30 @@ dod_evidence:
           .claude_scratch/reports/q-tkt26779-1356-h202-*.md; test "$#" -eq 3 && test -f "$1" && test -f "$2" && test -f "$3" &&
           test -z "$(grep -L 'NOT REMOTELY OBSERVABLE' "$1" "$2" "$3")"
         cwd: "${OMNI_HOME}"
+  - id: "dod-omn26779-hosted-binding-ac1"
+    description: >-
+      AC1, hosted source-artifact readback: this contract carries the local Done gate item that reads one report per host for h053, h051
+      and h202 and greps each for the Product, CPU, Memory, PCIe and Power suppl headings. Hosted CI holds no copy of the reports, so this
+      reads the committed contract; it does not claim the reports exist. The merge base has no contract file, so the readback fails there.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "command"
+        check_value: >-
+          set -eu; f=contracts/OMN-26779.yaml; test -f "$f"; grep -q 'id: "dod-omn26779-one-report-per-host"' "$f";
+          for h in h053 h051 h202; do grep -q "q-tkt26779-1356-$h-" "$f"; done;
+          for w in Product CPU Memory PCIe "Power suppl"; do grep -q "grep -q \"$w\"" "$f"; done
+        cwd: "."
+  - id: "dod-omn26779-hosted-binding-ac2"
+    description: >-
+      AC2, hosted source-artifact readback: this contract carries the local Done gate item whose command lists with grep -L any of the three
+      reports that lacks NOT REMOTELY OBSERVABLE. It reads the committed contract only; the reports themselves are read by the local gate.
+      The merge base has no contract file, so the readback fails there.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "command"
+        check_value: >-
+          set -eu; f=contracts/OMN-26779.yaml; test -f "$f"; grep -q 'id: "dod-omn26779-observed-vs-not-observable"' "$f";
+          grep -q "grep -L 'NOT REMOTELY OBSERVABLE'" "$f"
+        cwd: "."
