@@ -51,8 +51,7 @@ dod_evidence:
   description: 'The memory pilot node tests at the pushed head: stage two ruling question set frozen (a changed question breaks the freeze), 12 questions with known answers that score right and wrong ones that score wrong, the daily run names Graphiti as its candidate from the overlay and closes it, and a Cognee overlay never builds Graphiti. At the merge base the stage two directory and the Graphiti selection do not exist, so the file fails there.'
   source: manual
   binds_ac:
-  - AC5
-  - AC6
+  - AC1
   checks:
   - check_type: test_passes
     check_value: 'uv run --frozen pytest tests/nodes/node_memory_pilot_effect -q --no-cov -p no:randomly'
@@ -65,16 +64,3 @@ dod_evidence:
   - check_type: command
     check_value: 'sh -c ''printf "%s" "{\"query\":\"rows\",\"since\":\"2026-11-16T18:34:00Z\",\"until\":\"2099-01-01T00:00:00Z\",\"kinds\":[\"STATUS\"],\"limit\":50,\"lane\":\"pilot-measurement\"}" | onex ledger query --stdin | grep -q "src=pilot-measurement"'''
     cwd: .
-  supersedes_ac_binding:
-  - item: dod-omn23619-memory-pilot-stage2-tests
-    label: AC5
-    reason_kind: no_longer_applicable
-    reason: 'The live ticket OMN-23619 carries AC1 to AC4 only, so AC5 is no longer on it; omnimarket:dod-omn23619-memory-pilot-stage2-tests still runs its own checks.'
-    retired_by: q-auto6384-0227
-    retired_at: '2026-12-04T03:20:00Z'
-  - item: dod-omn23619-memory-pilot-stage2-tests
-    label: AC6
-    reason_kind: no_longer_applicable
-    reason: 'The live ticket OMN-23619 carries AC1 to AC4 only, so AC6 is no longer on it; omnimarket:dod-omn23619-memory-pilot-stage2-tests still runs its own checks.'
-    retired_by: q-auto6384-0227
-    retired_at: '2026-12-04T03:20:00Z'
