@@ -6,6 +6,20 @@ summary: "A controller branch hold whose expiry is within hold_lapse_warn_minute
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn26951-hold-names:
+      - label: AC1
+        criterion_hash: 3704a4dac4f688b3902667d3b1fc11b07a1e52cc25b8eb4dcc7b8755872bc62a
+        proposed_by: lane=q-repoint2-0745c
+        accepted_by: lane=q-prio7377-1240c
+        accepted_at: "2026-12-05T12:07:58Z"
+    dod-omn26951-hold-not-expiring:
+      - label: AC2
+        criterion_hash: f500ba092a91c5d6e4bf15a270223d6213a8ce399183c1a9091729bb6b130008
+        proposed_by: lane=q-repoint2-0745c
+        accepted_by: lane=q-prio7377-1240c
+        accepted_at: "2026-12-05T12:07:58Z"
 requirements:
   - id: req-omn26951-hold-names
     statement: The running-vs-merged alarm names a controller branch hold before it lapses.
@@ -27,12 +41,6 @@ dod_evidence:
     description: "AC1: a controller branch hold ending within the warning window makes the alarm name the hold and its expiry."
     source: manual
     binds_ac: [AC1]
-    ac_bindings:
-      - label: "AC1"
-        criterion_hash: "3704a4dac4f688b3902667d3b1fc11b07a1e52cc25b8eb4dcc7b8755872bc62a"
-        proposed_by: "lane=q-repoint2-0745c"
-        accepted_by: "lane=q-prio7377-1240c"
-        accepted_at: "2026-12-05T12:07:58Z"
     checks:
       - check_type: test_passes
         check_value: "uv run pytest tests/nodes/node_silent_failure_alarm_compute -k running_vs_merged_hold_names -q --no-cov -n 0 -p no:cacheprovider"
@@ -41,12 +49,6 @@ dod_evidence:
     description: "AC2: a hold already lapsed or far from expiry is not named as expiring."
     source: manual
     binds_ac: [AC2]
-    ac_bindings:
-      - label: "AC2"
-        criterion_hash: "f500ba092a91c5d6e4bf15a270223d6213a8ce399183c1a9091729bb6b130008"
-        proposed_by: "lane=q-repoint2-0745c"
-        accepted_by: "lane=q-prio7377-1240c"
-        accepted_at: "2026-12-05T12:07:58Z"
     checks:
       - check_type: test_passes
         check_value: "uv run pytest tests/nodes/node_silent_failure_alarm_compute -k running_vs_merged_hold_not_expiring -q --no-cov -n 0 -p no:cacheprovider"
