@@ -295,3 +295,17 @@ def test_real_http_fake_provider_401_then_200_names_the_second_key() -> None:
     assert [a.key_name for a in result.key_failover_attempts] == [KEY_A, KEY_B]
     assert synthetic_a not in repr(result)
     assert synthetic_b not in repr(result)
+
+
+def test_refusal_log_line_carries_no_key_reference(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    provider = FakeProvider({KEY_A: 401})
+    handler = _handler(monkeypatch, provider, Pool(KEY_A, KEY_B), Clock())
+
+    with caplog.at_level("WARNING", logger=failover_module.logger.name):
+        _run(handler, KEY_A)
+
+    lines = [r.getMessage() for r in caplog.records]
+    assert lines, "a refused key must still be logged"
+    assert all(KEY_A not in line and KEY_B not in line for line in lines)
