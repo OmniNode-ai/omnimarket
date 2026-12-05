@@ -110,7 +110,7 @@ def test_a_store_reader_wins_over_a_pinned_overlay_file(
 ) -> None:
     other = tmp_path / "responders.yaml"
     other.write_text(
-        yaml.safe_dump({"schema_version": 1, "responders": [{"tier": "claude_api"}]})
+        yaml.safe_dump({"schema_version": 1, "responders": [{"tier": "claude"}]})
     )
     monkeypatch.setenv(tick.RESPONDERS_FILE_ENV, str(other))
     runs = _run(
@@ -126,7 +126,7 @@ def test_an_overlay_chain_is_named_overlay_not_store(
 ) -> None:
     other = tmp_path / "responders.yaml"
     other.write_text(
-        yaml.safe_dump({"schema_version": 1, "responders": [{"tier": "claude_api"}]})
+        yaml.safe_dump({"schema_version": 1, "responders": [{"tier": "claude"}]})
     )
     monkeypatch.setenv(tick.RESPONDERS_FILE_ENV, str(other))
     runs = _run(tmp_path, monkeypatch)
@@ -134,7 +134,7 @@ def test_an_overlay_chain_is_named_overlay_not_store(
         assert run["chain_source"]["source"] == "overlay"
         assert run["chain_source"]["loaded_at"] is None
         assert str(other) not in json.dumps(run)
-        assert run["chain_source"]["rows"] == [{"tier": "claude_api", "base_url": None}]
+        assert run["chain_source"]["rows"] == [{"tier": "claude", "base_url": None}]
 
 
 def test_no_row_at_all_leaves_the_source_unnamed(

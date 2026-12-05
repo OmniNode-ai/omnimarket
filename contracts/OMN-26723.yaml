@@ -11,6 +11,19 @@ summary: >-
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn26723-board-reads-the-bus:
+      - label: "AC1"
+        criterion_hash: "485d1d3aef58f3887c817000492729a9e1ba3466237117e78570a1663bdc859e"
+        proposed_by: "lane=dod-closeout-bind-2026-12-01T1945Z-c0"
+        accepted_by: "lane=dod-closeout-accept-2026-12-01T1945Z-c0"
+        accepted_at: "2026-12-01T20:18:46Z"
+      - label: "AC2"
+        criterion_hash: "5317cb683b1df5e6161ac7624e96d72dda9c4841be1a21210a558f01841f5302"
+        proposed_by: "lane=dod-closeout-bind-2026-12-01T1945Z-c0"
+        accepted_by: "lane=dod-closeout-accept-2026-12-01T1945Z-c0"
+        accepted_at: "2026-12-01T20:18:46Z"
 requirements:
   - id: "req-omn26723-board-reads-scheduled-runs"
     statement: >-
@@ -22,9 +35,9 @@ requirements:
       - id: "AC2"
         statement: >-
           AC2: a check with no scheduled-run reading newer than two hours shows unread -- falsifier: the two-hour test fails on dev, where an old reading reads stale
-      - id: "AC4"
+      - id: "AC3"
         statement: >-
-          AC4: the probe tick prints one line per check with the check id, the verdict and the correlation id, and a NOT PUBLISHED line to stderr for a refused publish -- falsifier: the probe-check-lines test fails on dev, where the tick prints no per-check line
+          AC3: the published board after the change shows the same verdicts as the newest scheduled run -- falsifier: one board publish compared with the scheduled run it read
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -58,10 +71,66 @@ dod_evidence:
   - id: "dod-omn26723-probe-check-lines"
     description: >-
       The probe tick prints one line per check with the check id, the verdict and the correlation id the run went on the bus under,
-      and writes a NOT PUBLISHED line to stderr for a check the bus refused. The test file is new on this pull request.
+      and writes a NOT PUBLISHED line to stderr for a check the bus refused. The test file is new on this pull request. Bound to AC1, the criterion whose gateway_leg history line the tick writes; the same command also runs the gateway-probe-before-deadline test of merged fix #7114, so the must-fail control at the merge base with that fix reverted has a test that fails.
     source: "manual"
-    binds_ac: ["AC4"]
+    binds_ac: ["AC1"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/nodes/node_delegation_check_probe_effect/test_tick_check_lines.py -q --no-cov -p no:randomly"
+        check_value: "uv run pytest tests/nodes/node_delegation_check_probe_effect/test_tick_check_lines.py tests/nodes/node_beta_board_effect/test_scheduled_run_reading.py::test_a_spent_stage_deadline_never_starves_a_scheduled_run_probe -q --no-cov -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26723-board-reads-the-bus"
+    description: >-
+      AC1 and AC2 from the bus: the board reads every probe naming a check from the newest scheduled run event on the topic its
+      contract names (one read, no file path, no host), one scheduled run of ten passes reads ten of ten, a reading over two hours old
+      or a topic that cannot be read is unread, and no handler holds the topic as a constant. The tests are new or rewritten on this pull request.
+    source: "manual"
+    binds_ac: ["AC1", "AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_beta_board_effect/test_scheduled_run_reading.py tests/nodes/node_beta_board_effect/test_gateway_leg_reading.py tests/nodes/node_beta_board_effect/test_check_result_bus_decode.py -q --no-cov -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26723-gateway-probe-outside-deadline"
+    description: >-
+      AC1: a probe naming a gateway check is read from the bus before the deadline-bound workflow probes, so a stage deadline spent on
+      workflow probes leaves C16 and C30 reading the newest scheduled run, never unread. The test is new on this pull request.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_beta_board_effect/test_scheduled_run_reading.py -k spent_stage_deadline -q --no-cov -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26723-board-equals-scheduled-run"
+    description: >-
+      AC3: with a mixed scheduled run on the bus (two checks failing, eight passing) and a stale cloud failure for every check, the board
+      shows each of the ten checks the verdict of the scheduled run. The test is new on this pull request.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_beta_board_effect/test_scheduled_run_reading.py -k newest_scheduled_run -q --no-cov -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26723-deployment-reads-all-ten-checks"
+    description: >-
+      AC3: the deployment settings the board loads declare each of the ten checks (C11 to C17, C28 to C30) as a probe read from its
+      scheduled run (gateway_check, a two hour bound at most), so the board verdicts equal the newest scheduled run's. The lab readback of
+      one board build against the scheduled run is on the Lab line of the settings change's pull request.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          uv run python -c "from omnimarket.nodes.node_beta_board_effect.handlers.handler_beta_board import load_runtime;
+          o = load_runtime().overlay; ten = {'C11','C12','C13','C14','C15','C16','C17','C28','C29','C30'};
+          p = {x.gateway_check: x.max_age_seconds for x in o.probes if x.gateway_check};
+          assert ten <= set(p) and all(v <= 7200 for v in p.values()), sorted(ten - set(p))"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26723-two-hour-bound-unread"
+    description: >-
+      AC2: a scheduled-run reading older than two hours reads unread on the board, never a stale verdict, and a reading inside the
+      bound still reads its verdict. Run as its own receipt beside the combined reading item; the same command also runs the gateway-probe-before-deadline test of merged fix #7114, so the must-fail control at the merge base with that fix reverted has a test that fails.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_beta_board_effect/test_scheduled_run_reading.py::test_a_reading_older_than_two_hours_is_unread tests/nodes/node_beta_board_effect/test_scheduled_run_reading.py::test_a_spent_stage_deadline_never_starves_a_scheduled_run_probe -q --no-cov -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"

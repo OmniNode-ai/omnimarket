@@ -470,6 +470,36 @@ def test_projection_freshness_alert_effect_tables_list_it_as_reader() -> None:
         ), name
 
 
+def test_c30_probe_effect_is_listed_as_delegation_events_reader() -> None:
+    node = "node_c30_claude_code_plugin_probe_effect"
+    checked_in = json.loads(
+        (
+            REPO_ROOT / "docs" / "evidence" / "OMN-15423-relation-inventory.json"
+        ).read_text()
+    )
+    events = next(
+        row
+        for row in checked_in["relations"]
+        if row["kind"] == "table" and row["name"] == "delegation_events"
+    )
+    assert node in events["readers"]
+
+
+def test_overlay_drift_effect_is_listed_as_overlay_store_reader() -> None:
+    node = "node_overlay_drift_effect"
+    checked_in = json.loads(
+        (
+            REPO_ROOT / "docs" / "evidence" / "OMN-15423-relation-inventory.json"
+        ).read_text()
+    )
+    store = next(
+        row
+        for row in checked_in["relations"]
+        if row["kind"] == "table" and row["name"] == "overlay_store"
+    )
+    assert node in store["readers"]
+
+
 def test_runtime_activity_is_not_inferred_from_checked_in_dsn_keys() -> None:
     payload = _load_generator().build_inventory()
     runtime = payload["runtime_evidence"]
@@ -676,7 +706,8 @@ def test_retained_live_census_gap_fails_closed() -> None:
     # +1 for OMN-25103's floor_integration_rows, declared and created by node_projection_floor_integration = 141.
     # +1 for OMN-25103's floor_integration_pass, the held-pass marker, declared and created in the same PR = 142.
     # +4 for OMN-26635's overlay_store_revision, _write, _provenance and _audit, declared and created in the same PR = 146.
-    assert census["source_created_tables"] == 146
+    # +1 for OMN-26708's lane_work_workflow, declared and created by node_projection_lane_work = 147.
+    assert census["source_created_tables"] == 147
     # 63 as of OMN-15631 (rebased onto OMN-16316/OMN-16293): 59 as of
     # OMN-16146, +2 for OMN-16293's two omnibase_infra#2818 catalog
     # declarations (savings_injection_signals, savings_validator_catch_signals)
@@ -875,7 +906,8 @@ def test_retained_live_census_gap_fails_closed() -> None:
     # +1 for OMN-25103's floor_integration_rows, declared with its CREATE in the same change = 154.
     # +1 for OMN-25103's floor_integration_pass, declared with its CREATE in the same change = 155.
     # +4 for OMN-26635's overlay_store_revision, _write, _provenance and _audit = 159.
-    assert census["source_declared_tables"] == 159
+    # +1 for OMN-26708's lane_work_workflow, declared with its CREATE in the same change = 160.
+    assert census["source_declared_tables"] == 160
     # 27 as of OMN-15631. This figure is arithmetic, not an observation:
     # the generator computes max(0, 86 - source_created_tables), so each
     # newly source-created table (tenant_inference_credentials, then

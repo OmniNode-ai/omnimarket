@@ -14,6 +14,11 @@ repository variable of a workflow expression, and an image build argument.
 A name is declared when it is a whole string value of any overlay document (the way overlays name the
 variables a node reads) or a line ``<scope> NAME=value`` of the ``declared_settings`` register, or it begins
 with a prefix the register lists under ``platform_env_prefixes`` (the runner's own variables).
+
+An environment variable read inside a node is also declared when that node's own ``contract.yaml`` declares it with a
+default: an ``env_dependencies`` entry (``name``) or a ``config`` entry (``env_var``) that carries a ``default``. Only the
+reading node's own contract counts; another node's contract, an entry with no default and every other kind of read stay
+undeclared.
 """
 
 from __future__ import annotations
@@ -51,6 +56,49 @@ _WORKFLOW_VAR = re.compile(rf"\$\{{\{{\s*vars\.({_NAME})")
 _BUILD_ARG = re.compile(rf"^\s*ARG\s+({_NAME})")
 _ENTRY = re.compile(rf"^\S+ ({_NAME})=")
 _TOKEN = re.compile(r"^[A-Z][A-Z0-9_]{1,}$")
+
+
+_NODE_DIR = re.compile(r"^(src/[^/]+/nodes/[^/]+)/")
+
+
+def node_directory(path: str) -> str | None:
+    """The node directory a file belongs to (``src/<package>/nodes/<node>``), or None outside a node."""
+    match = _NODE_DIR.match(path)
+    return match.group(1) if match else None
+
+
+def _contract_entries(contract: Any) -> Iterator[tuple[str, Any]]:
+    """The (env name, entry) pairs of the two places a contract declares an environment setting."""
+    if not isinstance(contract, dict):
+        return
+    dependencies = contract.get("env_dependencies")
+    if isinstance(dependencies, dict):
+        for name, entry in dependencies.items():
+            yield str(name), entry
+    elif isinstance(dependencies, list):
+        for entry in dependencies:
+            if isinstance(entry, dict) and isinstance(entry.get("name"), str):
+                yield entry["name"], entry
+    config = contract.get("config")
+    if isinstance(config, dict):
+        for entry in config.values():
+            if isinstance(entry, dict) and isinstance(entry.get("env_var"), str):
+                yield entry["env_var"], entry
+
+
+def contract_declares(contract: Any, name: str) -> bool:
+    """Whether the contract declares the env setting ``name`` together with a default."""
+    return any(
+        declared == name and isinstance(entry, dict) and "default" in entry
+        for declared, entry in _contract_entries(contract)
+    )
+
+
+def _declared_by_contract(read: ModelRead, contracts: dict[str, Any]) -> bool:
+    if read.kind is not EnumReadKind.ENV:
+        return False
+    node = node_directory(read.path)
+    return node is not None and contract_declares(contracts.get(node), read.name)
 
 
 def _in_scope(path: str) -> bool:
@@ -161,7 +209,9 @@ class HandlerUndeclaredReadCheck:
         undeclared = tuple(
             read
             for read in reads
-            if read.name not in names and not read.name.startswith(prefixes)
+            if read.name not in names
+            and not read.name.startswith(prefixes)
+            and not _declared_by_contract(read, request.contract_documents)
         )
         return ModelUndeclaredReadCheckResult(
             reads=tuple(reads),
@@ -170,4 +220,10 @@ class HandlerUndeclaredReadCheck:
         )
 
 
-__all__ = ["HandlerUndeclaredReadCheck", "added_lines", "declared_names"]
+__all__ = [
+    "HandlerUndeclaredReadCheck",
+    "added_lines",
+    "contract_declares",
+    "declared_names",
+    "node_directory",
+]
