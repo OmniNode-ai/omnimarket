@@ -48,7 +48,7 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/chain/test_landing_bus_start_failure.py -q --no-cov --tb=line -k test_bus_start_failure_stops_the_bus
-    cwd: ${OMNI_HOME}/omnimarket
+    cwd: .
 context:
   ac_binding_provenance:
     dod-omn23195-ac1-accepted-20261128t2145z:
