@@ -12,6 +12,7 @@ two files, and it changes nothing else.
 from __future__ import annotations
 
 import re
+import shlex
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -25,12 +26,14 @@ from omnimarket.handlers.rules_unit_roots import (
 )
 from omnimarket.nodes.node_reading_writer_effect.overlay import (
     NODE_NAME,
+    ModelCommandLedgerReadRoute,
     ModelReadingOverlay,
 )
 
 NODE_MODULE = f"omnimarket.nodes.{NODE_NAME}"
 CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract.yaml"
 OVERLAY_ROOTS_ENV = "ONEX_SKILL_OVERLAY_ROOTS"
+CLI_SURFACE_SWITCH = "ONEX_CLI_SHOW_ALL_COMMANDS"
 _SAFE_PATH = re.compile(r"^[A-Za-z0-9_@+=:,./~-]+$")
 
 Runner = Callable[[Sequence[str]], "subprocess.CompletedProcess[str]"]
@@ -101,6 +104,29 @@ def _quote(value: str) -> str:
     return f'"{escaped}"'
 
 
+def _runs_onex(command: str) -> bool:
+    """True when the command's program is ``onex``: its venv hides the internal groups (``ledger``) without the switch."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return False
+    return bool(words) and Path(words[0]).name == "onex"
+
+
+def _surface_switch(overlay: ModelReadingOverlay) -> dict[str, str]:
+    """The switch that shows the internal command groups, when the read or the append command runs ``onex`` (OMN-26578).
+
+    The omnibase_core in the venv such a command names lists and resolves INTERNAL groups, ``ledger`` among them,
+    only when ``ONEX_CLI_SHOW_ALL_COMMANDS`` is on; without it the read exits 2 with ``No such command 'ledger'``.
+    """
+    names = [overlay.ledger_append.command_env]
+    if isinstance(overlay.ledger_read, ModelCommandLedgerReadRoute):
+        names.append(overlay.ledger_read.command_env)
+    if any(_runs_onex(overlay.unit_environment.get(name, "")) for name in names):
+        return {CLI_SURFACE_SWITCH: "1"}
+    return {}
+
+
 def render_units(
     schedule: ModelReadingSchedule,
     overlay: ModelReadingOverlay,
@@ -120,6 +146,7 @@ def render_units(
         "OMNI_HOME": root,
         OVERLAY_ROOTS_ENV: _safe(overlay_root, "overlay root"),
         "PATH": f"{user_home}/.local/bin:/usr/local/bin:/usr/bin:/bin",
+        **_surface_switch(overlay),
         **overlay.unit_environment,
     }
     cadence = schedule.cadence
