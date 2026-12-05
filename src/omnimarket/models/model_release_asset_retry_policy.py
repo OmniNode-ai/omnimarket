@@ -8,7 +8,9 @@ the schedule, and with it the attempt count, lives in one place.
 
 from __future__ import annotations
 
+import urllib.parse
 from pathlib import Path
+from uuid import uuid4
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
@@ -43,3 +45,11 @@ def load_release_asset_retry_policy(
     """Read the policy; a missing file or key raises, with no fallback."""
     raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     return ModelReleaseAssetRetryPolicy.model_validate(raw["release_asset_retry"])
+
+
+def with_fresh_cache_key(url: str) -> str:
+    """The same URL with a unique query key, so the edge cannot replay a cached expired redirect."""
+    origin = urllib.parse.urlsplit(url)
+    key = f"onex_asset_refresh={uuid4().hex}"
+    query = f"{origin.query}&{key}" if origin.query else key
+    return origin._replace(query=query).geturl()
