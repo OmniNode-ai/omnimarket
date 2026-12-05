@@ -41,13 +41,13 @@ dod_evidence:
     check_value: 'grep -q ''dev-roll-window-decision'' src/omnimarket/nodes/node_dev_roll_window_gate_effect/handlers/handler_dev_roll_window_tick_publish.py'
     cwd: .
 - id: dod-omn26953-no-ledger-edit
-  description: The change adds its own test file and the repository carries no integration-ledger file, so the lane edited none; the test file makes the check fail on the base.
+  description: The repository carries no integration-ledger file, so the lane edited none; the check also needs the handler source line this change adds, because the merge-base control lays the test side over the base and a test-file guard passed there, so the check fails on the base only through source.
   source: manual
   binds_ac:
   - AC2
   checks:
   - check_type: command
-    check_value: 'test -f tests/unit/nodes/node_projection_delegation/test_byok_endpoint_fallback_omn26953.py && test -z "$(git ls-files | grep -i integration-ledger)"'
+    check_value: 'grep -q ''BYOK call not priced'' src/omnimarket/nodes/node_projection_delegation/handlers/byok_actual_cost.py && test -z "$(git ls-files | grep -i integration-ledger)"'
     cwd: .
 - id: dod-omn26953-hosted-deploy-check
   description: 'Deploy check the hosted runner can run: the BYOK handler names its unpriced reason line. This binds no criterion.'
