@@ -123,7 +123,7 @@ def _summary_mapping(payload: Mapping[str, Any]) -> Mapping[str, Any]:
 
 @dataclass(frozen=True)
 class MeteringSummary:
-    """What the Usage panel shows: the totals as words, and one row per model:
+    """What the By model panel shows: the totals as words, and one row per model:
     name, tasks, tokens, cost and savings."""
 
     period: str
@@ -137,7 +137,7 @@ class MeteringSummary:
 def parse_metering(payload: Any) -> MeteringSummary | None:
     """The totals and per-model rows of an ``onex metering`` answer, or None when it is not one.
 
-    A figure that was not measured reads "not measured", never 0."""
+    A figure that was not measured reads "Not measured", never 0."""
     report = _coerce(payload)
     if report is None:
         return None
@@ -163,13 +163,18 @@ def parse_metering(payload: Any) -> MeteringSummary | None:
             )
         except (TypeError, ValueError):
             tokens = 0
+        measured = row.get("runs_measured")
+        # A money figure that covers only some of the model's runs is marked.
+        mark = "*" if isinstance(measured, int) and 0 < measured < runs else ""
+        spent = _money(row.get("spend_usd", row.get("cost")), unmeasured)
+        saved = _money(row.get("savings_usd"), unmeasured)
         rows.append(
             (
                 str(row.get("model", "")).strip(),
                 runs,
                 _compact_tokens(tokens),
-                _money(row.get("spend_usd", row.get("cost")), unmeasured),
-                _money(row.get("savings_usd"), unmeasured),
+                spent + mark if spent != unmeasured else spent,
+                saved + mark if saved != unmeasured else saved,
             )
         )
     return MeteringSummary(

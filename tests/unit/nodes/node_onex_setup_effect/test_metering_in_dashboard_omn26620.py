@@ -111,11 +111,12 @@ async def test_dashboard_usage_panel_matches_metering_reader(tmp_path: Path) -> 
         await start(pilot)
         await command(pilot, "dashboard")
         shown = panels(the_app)
-        assert shown["Usage"].region.y >= shown["Last 7 days"].region.bottom
-        said = _flat(text_in(the_app, shown["Usage"]))
+        # One table now, under the mockup's "By model" title (Dashboard review).
+        assert shown["By model"].region.y >= shown["Last 7 days"].region.bottom
+        said = _flat(text_in(the_app, shown["By model"]))
         assert (
             f"All time: {row['runs_total']:,} tasks · {figures.tokens} tokens · "
-            f"cost {figures.cost} · saved {figures.saved}" in said
+            f"spent {figures.cost} · saved {figures.saved}" in said
         )
         for model in row["by_model"]:
             assert model["model"] in said
@@ -133,8 +134,8 @@ async def test_an_unmeasured_figure_never_reads_as_zero() -> None:
         await command(pilot, "dashboard")
         await pilot.press("end")
         await settle(pilot)
-        said = _flat(text_in(the_app, panels(the_app)["Usage"]))
-        assert "cost not measured · saved not measured" in said
+        said = _flat(text_in(the_app, panels(the_app)["By model"]))
+        assert "spent Not measured · saved Not measured" in said
         assert "$0.00" not in said
 
 
@@ -151,14 +152,14 @@ async def test_usage_panel_says_empty_or_unreadable(
     async with the_app.run_test(size=(120, 34)) as pilot:
         await start(pilot)
         await command(pilot, "metering")
-        said = _flat(text_in(the_app, panels(the_app)["Usage"]))
+        said = _flat(text_in(the_app, panels(the_app)["By model"]))
         assert words in said
         assert "Traceback" not in said
         backend.fail = ()
         backend._by_command[("metering", "--json")] = json.dumps(REPORT)
         await pilot.press("r")
         await settle(pilot)
-        assert "300 tasks" in _flat(text_in(the_app, panels(the_app)["Usage"]))
+        assert "300 tasks" in _flat(text_in(the_app, panels(the_app)["By model"]))
 
 
 @pytest.mark.parametrize("size", [(80, 24), (160, 48)])
@@ -170,7 +171,7 @@ async def test_typed_metering_opens_dashboard_usage(size: tuple[int, int]) -> No
         await command(pilot, "metering")
         screen = the_app.screen
         assert type(screen).__name__ == "DashboardScreen"
-        panel = screen.query_one("#usage-panel")
+        panel = screen.query_one("#by-model")
         assert screen.focused is panel
         board = screen.query_one("#board").region
         assert panel.region.y >= board.y
@@ -183,7 +184,7 @@ async def test_typed_metering_opens_dashboard_usage(size: tuple[int, int]) -> No
         assert "10.2k tokens" in flat
         assert "$0.30" in flat
         assert "$2.25" in flat
-        assert "not measured" in flat
+        assert "Not measured" in flat
         # A long model name folds: every part of it stays on screen.
         assert "long-name:free" in flat.replace(" ", "")
         await pilot.press("escape")
@@ -197,7 +198,7 @@ async def test_dashboard_alone_does_not_focus_usage() -> None:
     async with the_app.run_test(size=(160, 48)) as pilot:
         await start(pilot)
         await command(pilot, "dashboard")
-        assert the_app.screen.focused is not the_app.screen.query_one("#usage-panel")
+        assert the_app.screen.focused is not the_app.screen.query_one("#by-model")
         assert "Usage and cost" not in screen_text(the_app)
 
 

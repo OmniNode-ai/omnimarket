@@ -116,7 +116,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_config_page import (
 from omnimarket.nodes.node_onex_setup_effect.cli_dashboard_page import (
     bar_chart,
     keys_line,
-    model_figures,
+    unmeasured_words,
     week_figures,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_delegation_page import (
@@ -132,6 +132,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_feedback import (
 from omnimarket.nodes.node_onex_setup_effect.cli_history import (
     HistoryUnreadableError,
     PastTask,
+    history_path,
     read_history,
     search,
 )
@@ -4249,6 +4250,24 @@ def _fallback_chain(selection: ModelTuiSelection, order: Sequence[str]) -> list[
     return [name.rsplit("/", 1)[-1] for name in names]
 
 
+class _HistoryWatch:
+    """Calls the page back when the history file changes (OMN-26620).
+
+    The timer is the page's own, so it stops when the page closes.
+    """
+
+    def __init__(self, screen: Widget, changed: Callable[[], None]) -> None:
+        self._seen = _history_stamp()
+        self._changed = changed
+        screen.set_interval(_HISTORY_POLL_S, self._look)
+
+    def _look(self) -> None:
+        stamp = _history_stamp()
+        if stamp != self._seen:
+            self._seen = stamp
+            self._changed()
+
+
 class DelegationScreen(_TabbedScreen[None]):
     """The agents onex delegates from, each with its own switch (OMN-26688,
     operator 2026-11-26: a picture of an agent list, "do like this", and no
@@ -4471,6 +4490,7 @@ class DelegationScreen(_TabbedScreen[None]):
         self._show_turn()
         self._show_tasks()
         self.run_worker(self._check_claude(), group="claude", exclusive=True)
+        _HistoryWatch(self, self._history_changed)
         # What is out of sight is known only once it is laid out, which can be
         # after the focus and the reads that drew the key line.
         self.screen_layout_refresh_signal.subscribe(
@@ -4485,6 +4505,10 @@ class DelegationScreen(_TabbedScreen[None]):
     def _redraw(self) -> None:
         self._show_turn()
         self._show_tasks()
+
+    def _history_changed(self) -> None:
+        if isinstance(self.app, OnexTui):
+            self.app.read_usage_again()
 
     #: Task lines Recent tasks keeps where the window allows, the lines of its
     #: panel around them, and the note lines worth giving up a task line for.
@@ -6132,6 +6156,24 @@ class DockerScreen(_TabbedScreen[None]):
         self._close()
 
 
+#: How often an open Delegation or Dashboard page looks at the history file.
+_HISTORY_POLL_S = 2.0
+
+
+def _history_stamp() -> tuple[tuple[int, int] | None, ...]:
+    """When and how large the history and its write-ahead log were last written."""
+    store = history_path()
+    stamps: list[tuple[int, int] | None] = []
+    for path in (store, store.with_name(f"{store.name}-wal")):
+        try:
+            found = path.stat()
+        except OSError:
+            stamps.append(None)
+        else:
+            stamps.append((found.st_mtime_ns, found.st_size))
+    return tuple(stamps)
+
+
 #: How often the Dashboard page looks for a store update in progress.
 _UPDATE_POLL_S = 0.4
 
@@ -6156,9 +6198,12 @@ class DashboardScreen(_TabbedScreen[None]):
     #dash-top { height: auto; }
     DashboardScreen #local-panel { width: 3fr; border: round $accent; border-title-color: $accent; border-title-style: bold; }
     DashboardScreen #cloud-panel { width: 1fr; margin-left: 1; height: 6; }
-    DashboardScreen #week-panel, DashboardScreen #usage-panel, DashboardScreen #by-model { margin-top: 1; }
+    DashboardScreen #week-panel, DashboardScreen #by-model { margin-top: 1; }
     DashboardScreen #week-panel { height: 1fr; min-height: 13; }
     DashboardScreen #week-panel.-unavailable { min-height: 7; }
+    DashboardScreen #week-panel.-uncharted { height: auto; min-height: 0; }
+    #week-panel.-uncharted #week-row { height: auto; }
+    #week-panel.-uncharted #week-figures { width: 1fr; }
     #week-panel.-unavailable #usage-problem { height: 1fr; }
     DashboardScreen #week-panel.-measured { min-height: 12; }
     #week-row { height: 7; }
@@ -6218,8 +6263,6 @@ class DashboardScreen(_TabbedScreen[None]):
                 yield Static("", id="usage-problem")
                 yield Static(_say("dash_modelled"), id="week-explanation")
             with Panel(_say("dash_models"), id="by-model"):
-                yield Static("", id="model-figures")
-            with Panel(_say("dash_usage"), id="usage-panel"):
                 yield Static("", id="usage-totals")
                 yield Static("", id="usage-models")
                 yield Static("", id="usage-note")
@@ -6242,12 +6285,13 @@ class DashboardScreen(_TabbedScreen[None]):
         self._show_week()
         self._read_state(cached=True)
         # Focusable only for /metering: /dashboard opens with nothing focused.
-        self.query_one("#usage-panel").can_focus = self.focus_usage
+        self.query_one("#by-model").can_focus = self.focus_usage
         self._show_metering()
         self._read_metering()
         self.app.theme_changed_signal.subscribe(self, lambda _theme: self._redraw())
         # A start from here or from a terminal may be upgrading the store.
         self.set_interval(_UPDATE_POLL_S, self._watch_update)
+        _HistoryWatch(self, self._history_changed)
 
     #: Whether the note line is the one saying the data is being updated.
     _saying_update = False
@@ -6289,6 +6333,12 @@ class DashboardScreen(_TabbedScreen[None]):
         self.usage_read()
         self._show_metering()
 
+    def _history_changed(self) -> None:
+        """A task landed: the week, and the by-model figures, are read again."""
+        self._read_metering()
+        if isinstance(self.app, OnexTui):
+            self.app.read_usage_again()
+
     def _read_metering(self) -> None:
         """The figures of `onex metering --json`, so both views agree (AC48)."""
         app = self.app
@@ -6321,7 +6371,7 @@ class DashboardScreen(_TabbedScreen[None]):
 
     def _focus_usage(self) -> None:
         if self.focus_usage:
-            for panel in self.query("#usage-panel"):
+            for panel in self.query("#by-model"):
                 panel.focus(scroll_visible=False)
                 panel.scroll_visible(animate=False, force=True)
 
@@ -6331,6 +6381,7 @@ class DashboardScreen(_TabbedScreen[None]):
         models = self.query_one("#usage-models", Static)
         note = self.query_one("#usage-note", Static)
         found = self._metering
+        self._show_by_model()
         totals.display = models.display = not isinstance(found, str)
         if isinstance(found, str):
             key, role = {
@@ -6365,7 +6416,7 @@ class DashboardScreen(_TabbedScreen[None]):
             table.add_column(
                 _say(f"metering_col_{head}"), justify="right", no_wrap=True
             )
-        table.add_column(_say("usage_col_saved"), justify="right", no_wrap=True)
+        table.add_column(_say("metering_col_saved"), justify="right", no_wrap=True)
         for name, runs, tokens, cost, saved in found.models:
             table.add_row(
                 Text(name, _style("foreground", "bold")),
@@ -6376,7 +6427,21 @@ class DashboardScreen(_TabbedScreen[None]):
             )
         models.display = bool(found.models)
         models.update(table)
-        note.update(Text(_say("metering_note"), style=_style("muted")))
+        said = _say("metering_note")
+        if any("*" in cell for row in found.models for cell in row[3:]):
+            said = f"{_say('metering_partial')}\n{said}"
+        note.update(Text(said, style=_style("muted")))
+
+    def _show_by_model(self) -> None:
+        """No empty panel beside an unreadable week, unless it has figures or
+        /metering asked for it (AC77)."""
+        app = self.app
+        if isinstance(app, OnexTui):
+            self.query_one("#by-model").display = (
+                bool(app.usage.days)
+                or self.focus_usage
+                or not isinstance(self._metering, str)
+            )
 
     @_when_built
     def usage_read(self) -> None:
@@ -6392,7 +6457,7 @@ class DashboardScreen(_TabbedScreen[None]):
             return
         days = app.usage.days
         self.query_one("#week-row").display = bool(days)
-        self.query_one("#by-model").display = bool(days)
+        self._show_by_model()
         problem = self.query_one("#usage-problem", Static)
         missing = any(d.saved_usd is None or d.spent_usd is None for d in days)
         missing = missing or any(
@@ -6403,6 +6468,9 @@ class DashboardScreen(_TabbedScreen[None]):
         week = self.query_one("#week-panel")
         week.set_class(not days, "-unavailable")
         week.set_class(bool(days) and not missing, "-measured")
+        charted = all(day.saved_usd is not None for day in days)
+        week.set_class(bool(days) and not charted, "-uncharted")
+        self.query_one("#week-chart").display = charted
         problem.display = not days or missing
         if not days:
             key = (
@@ -6413,14 +6481,13 @@ class DashboardScreen(_TabbedScreen[None]):
             problem.update(Text(_say(key), style=_style("warning")))
             return
         if missing:
-            problem.update(Text(_say("dash_incomplete"), style=_style("warning")))
+            problem.update(
+                Text(unmeasured_words(days, say=_say), style=_style("warning"))
+            )
         self.query_one("#week-figures", Static).update(
             week_figures(
                 days, say=_say, style=_style, compact=self.has_class("-stacked")
             )
-        )
-        self.query_one("#model-figures", Static).update(
-            model_figures(days, say=_say, style=_style)
         )
         self.call_after_refresh(self._draw_chart)
 

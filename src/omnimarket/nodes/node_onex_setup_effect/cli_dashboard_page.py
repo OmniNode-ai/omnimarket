@@ -12,12 +12,10 @@ from collections.abc import Callable, Sequence
 from decimal import Decimal
 
 from rich.cells import cell_len
-from rich.table import Table
 from rich.text import Text
 
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import (
     ModelTuiDay,
-    ModelTuiModelUse,
 )
 
 Say = Callable[..., str]
@@ -95,48 +93,16 @@ def week_figures(
     return text
 
 
-def model_figures(
-    days: Sequence[ModelTuiDay], *, say: Say, style: Style
-) -> Table | Text:
-    """Group the daily breakdown by model, preserving unknown amounts."""
-    measured: dict[str, list[ModelTuiModelUse]] = {}
-    for day in days:
-        if day.tasks != sum(row.tasks for row in day.by_model):
-            return Text(say("dash_no_breakdown"), style("warning"))
-        for row in day.by_model:
-            if not row.model:
-                return Text(say("dash_no_breakdown"), style("warning"))
-            measured.setdefault(row.model, []).append(row)
-    if not measured:
-        return Text(say("dash_quiet_week"), style("muted"))
-    table = Table.grid(padding=(0, 2))
-    for _ in range(4):
-        table.add_column(overflow="fold")
-    for model, rows in measured.items():
-        count = sum(row.tasks for row in rows)
-        tasks = Text(
-            say(
-                "dash_tasks_short_one" if count == 1 else "dash_tasks_short",
-                count=count,
-            )
-        )
-        if any(row.partially_measured for row in rows):
-            counts = [
-                row.measured_tasks for row in rows if row.measured_tasks is not None
-            ]
-            coverage = (
-                say("dash_coverage", measured=sum(counts), count=count)
-                if len(counts) == len(rows)
-                else say("dash_partial_costs")
-            )
-            tasks.append("\n" + coverage, style("warning"))
-        table.add_row(
-            Text(model),
-            tasks,
-            say("dash_spent", amount=_amount([row.spent_usd for row in rows], say)),
-            say("dash_saved", amount=_amount([row.saved_usd for row in rows], say)),
-        )
-    return table
+def unmeasured_words(days: Sequence[ModelTuiDay], *, say: Say) -> str:
+    """Why some costs of these days are unmeasured, from what each day records."""
+    reasons = [
+        say(f"dash_why_{name}_one" if count == 1 else f"dash_why_{name}", count=count)
+        for name in ("unknown_spend", "unknown_tokens", "untotalled")
+        if (count := sum(getattr(day, name) for day in days))
+    ]
+    if not reasons:
+        return say("dash_incomplete")
+    return say("dash_incomplete_why", reasons="; ".join(reasons))
 
 
 def _value(value: Decimal) -> str:

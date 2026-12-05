@@ -37,6 +37,11 @@ class ModelTuiDay(BaseModel):
     spent_usd: Decimal | None = None
     saved_usd: Decimal | None = None
     by_model: tuple[ModelTuiModelUse, ...] = ()
+    #: Why a cost is unmeasured (OMN-26620): runs with no known price, runs with
+    #: no token count, and runs no stored row has totalled.
+    unknown_spend: int = 0
+    unknown_tokens: int = 0
+    untotalled: int = 0
 
 
 class ModelTuiTask(BaseModel):

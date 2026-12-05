@@ -106,11 +106,14 @@ def _day(db: Path, tenant: str, day: date) -> ModelTuiDay:
         first = datetime.combine(day, time.min, tzinfo=UTC)
         runs = read_tenant_records(tenant, db, first, first + timedelta(days=1))
         if runs:
-            return ModelTuiDay(day=day, tasks=len(runs))
+            return ModelTuiDay(day=day, tasks=len(runs), untotalled=len(runs))
         return ModelTuiDay(
             day=day, tasks=0, tokens=0, spent_usd=Decimal(0), saved_usd=Decimal(0)
         )
-    payload = row_payload(row)
+    return _stored_day(day, row_payload(row))
+
+
+def _stored_day(day: date, payload: dict[str, Any]) -> ModelTuiDay:
     return ModelTuiDay(
         day=day,
         tasks=int(payload.get("runs_total") or 0),
@@ -118,6 +121,8 @@ def _day(db: Path, tenant: str, day: date) -> ModelTuiDay:
         spent_usd=_money(payload.get("spend_usd")),
         saved_usd=_money(payload.get("savings_usd")),
         by_model=tuple(_model_use(m) for m in payload.get("by_model") or ()),
+        unknown_spend=int(payload.get("runs_unknown_spend") or 0),
+        unknown_tokens=int(payload.get("runs_unknown_tokens") or 0),
     )
 
 

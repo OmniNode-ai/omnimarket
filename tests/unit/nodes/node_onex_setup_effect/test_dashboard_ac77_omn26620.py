@@ -14,6 +14,7 @@ Failure modes:
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -21,7 +22,6 @@ from pathlib import Path
 import pytest
 
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import (
-    ModelTuiModelUse,
     ModelTuiUsage,
 )
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
@@ -54,44 +54,46 @@ pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 SAVED = "Saved = what Claude would have cost, minus what your models cost."
 
 
+def _metering(*rows: tuple[str, int, int, str | None, str | None]) -> Backend:
+    """`onex metering --json` with these rows: model, runs, measured, spent, saved."""
+    report = {
+        "runs_total": sum(row[1] for row in rows),
+        "by_model": [
+            {
+                "model": model,
+                "runs": runs,
+                "runs_measured": measured,
+                "spend_usd": spent,
+                "savings_usd": saved,
+            }
+            for model, runs, measured, spent, saved in rows
+        ],
+    }
+    return Backend(by_command={**replies(), ("metering", "--json"): json.dumps(report)})
+
+
 async def test_dashboard_by_model() -> None:
-    """D1. Two days of the same model count once, including measured zero."""
-    first = ModelTuiModelUse(
-        model="model-one", tasks=3, spent_usd=Decimal(0), saved_usd=Decimal(".30")
-    )
-    second = ModelTuiModelUse(
-        model="model-two", tasks=2, spent_usd=Decimal(".20"), saved_usd=Decimal(".40")
-    )
-    shown = usage()
-    days = tuple(
-        day.model_copy(update={"by_model": (first, second), "tasks": 5})
-        for day in shown.days[:2]
-    )
-    shown = shown.model_copy(update={"days": days})
-    the_app = app(reading=lambda: shown)
+    """D1. One row a model with tasks, spent and saved; `r` reads again."""
+    # The one table reads `onex metering`, as AC48 asks (Dashboard review).
+    two = ("model-two", 4, 4, "0.40", "0.80")
+    backend = _metering(("model-one", 6, 6, "0", "0.60"), two)
+    the_app = app(backend)
     async with the_app.run_test(size=(120, 34)) as pilot:
         await start(pilot)
         await command(pilot, "dashboard")
         assert "By model" in panels(the_app)
         rows = screen_lines(the_app)
         one = next(row for row in rows if "model-one" in row)
-        two = next(row for row in rows if "model-two" in row)
-        assert "model-one 6 tasks $0.00 spent $0.60 saved" in " ".join(one.split())
-        assert "model-two 4 tasks $0.40 spent $0.80 saved" in " ".join(two.split())
-        assert one.index("$0.00") == two.index("$0.40")
-        shown = shown.model_copy(update={"days": days[:1]})
+        other = next(row for row in rows if "model-two" in row)
+        assert "model-one 6 0 $0.00 $0.60" in " ".join(one.split())
+        assert "model-two 4 0 $0.40 $0.80" in " ".join(other.split())
+        assert one.index("$0.00") == other.index("$0.40")
+        backend._by_command[("metering", "--json")] = _metering(
+            ("model-one", 3, 3, "0", None), two
+        )._by_command[("metering", "--json")]
         await pilot.press("r")
         await settle(pilot)
-        assert "model-one 3 tasks $0.00 spent $0.30 saved" in " ".join(
-            screen_text(the_app).split()
-        )
-
-        unknown = first.model_copy(update={"saved_usd": None})
-        partial = days[0].model_copy(update={"by_model": (unknown, second)})
-        shown = shown.model_copy(update={"days": (partial,)})
-        await pilot.press("r")
-        await settle(pilot)
-        assert "model-one 3 tasks $0.00 spent Not measured saved" in " ".join(
+        assert "model-one 3 0 $0.00 Not measured" in " ".join(
             screen_text(the_app).split()
         )
 
@@ -99,7 +101,7 @@ async def test_dashboard_by_model() -> None:
 @pytest.mark.parametrize("size", [(120, 34), (80, 24)])
 async def test_saved_sentence_whole(size: tuple[int, int]) -> None:
     """D2. Both cards share a row and the entire sentence follows the chart."""
-    the_app = app()
+    the_app = app(_metering(("Qwen3.8-27B", 42, 42, "0", "4.12")))
     async with the_app.run_test(size=size) as pilot:
         await start(pilot)
         await command(pilot, "dashboard")
@@ -151,38 +153,28 @@ async def test_dashboard_unreadable_says_why(
 
 async def test_partial_model_costs_show_coverage() -> None:
     """R1. A nonzero amount can cover fewer tasks than the model handled."""
-    from omnimarket.nodes.node_onex_setup_effect.cli_usage import _model_use
-
-    model = _model_use(
-        {
-            "model": "local-model",
-            "runs": 2,
-            "runs_measured": 1,
-            "spend_usd": "0.20",
-            "savings_usd": "0.80",
-        }
+    # Coverage is a mark and one line, not a row under each model.
+    day = usage().days[0].model_copy(update={"spent_usd": None})
+    the_app = app(
+        _metering(("local-model", 2, 1, "0.20", "0.80")),
+        reading=lambda: ModelTuiUsage(days=(day,)),
     )
-    day = (
-        usage()
-        .days[0]
-        .model_copy(
-            update={
-                "tasks": 2,
-                "spent_usd": model.spent_usd,
-                "saved_usd": model.saved_usd,
-                "by_model": (model,),
-            }
-        )
-    )
-    the_app = app(reading=lambda: ModelTuiUsage(days=(day,)))
     async with the_app.run_test(size=(120, 34)) as pilot:
         await start(pilot)
         await command(pilot, "dashboard")
+        the_app.screen.query_one("#by-model").scroll_visible(animate=False)
+        await settle(pilot)
         body = text_in(the_app, panels(the_app)["By model"])
-        assert "1 of 2 measured" in body
-        assert "$0.20 spent" in body
-        assert "$0.80 saved" in body
-        assert "Press r to refresh" in text_in(the_app, panels(the_app)["Last 7 days"])
+        assert "$0.20*" in body
+        assert "$0.80*" in body
+        assert "only the tasks whose cost was measured" in " ".join(
+            body.replace("│", " ").split()
+        )
+        the_app.screen.query_one("#week-panel").scroll_visible(animate=False)
+        await settle(pilot)
+        week = text_in(the_app, panels(the_app)["Last 7 days"])
+        assert "Some costs are not measured." in week
+        assert "Press r" not in week
 
 
 async def test_failed_refresh_replaces_stale_usage() -> None:
@@ -227,7 +219,6 @@ async def test_readable_quiet_week_shows_zero_tasks(tmp_path: Path) -> None:
         await start(pilot)
         await command(pilot, "dashboard")
         assert "0 tasks" in text_in(the_app, panels(the_app)["Last 7 days"])
-        assert "No tasks" in text_in(the_app, panels(the_app)["By model"])
         assert "Press r to refresh" not in screen_text(the_app)
 
 
@@ -276,10 +267,10 @@ async def test_unreadable_week_footer_spacing(size: tuple[int, int]) -> None:
     async with the_app.run_test(size=size) as pilot:
         await start(pilot)
         await command(pilot, "dashboard")
-        # AC48: the Usage panel is now the page's last panel.
+        # With no readable week the week panel is the page's last panel again.
         await pilot.press("end")
         await settle(pilot)
-        panel = panels(the_app)["Usage"]
+        panel = panels(the_app)["Last 7 days"]
         rows = screen_lines(the_app)
         assert "╰" in rows[-3]
         assert panel.region.bottom == size[1] - 2

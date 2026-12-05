@@ -742,12 +742,16 @@ words:
   hint_delegation_tasks_off: "space turn on · enter open task · esc back · ? keys"
   # AC77: measured dashboard figures and recovery actions.
   dash_models: "By model"
-  dash_coverage: "{measured} of {count} measured"
-  dash_partial_costs: "Partly measured"
-  dash_quiet_week: "No tasks were delegated in the last 7 days."
   dash_best_summary: "Best day {day} {amount}"
-  dash_no_breakdown: "The usage record has no complete model breakdown. Press r to refresh."
-  dash_incomplete: "Some costs haven't been measured. Press r to refresh."
+  # OMN-26620 Dashboard review: say why a cost is unmeasured; a refresh measures nothing.
+  dash_incomplete: "Some costs are not measured."
+  dash_incomplete_why: "Some costs are not measured: {reasons}."
+  dash_why_unknown_spend: "{count} tasks ran on a model with no known price"
+  dash_why_unknown_spend_one: "1 task ran on a model with no known price"
+  dash_why_unknown_tokens: "{count} tasks reported no token count"
+  dash_why_unknown_tokens_one: "1 task reported no token count"
+  dash_why_untotalled: "{count} tasks are not totalled yet"
+  dash_why_untotalled_one: "1 task is not totalled yet"
   dash_usage_stopped: "● Your usage couldn't be read: the local dashboard is stopped. Press s to start it."
   dash_usage_missing: "● Your usage couldn't be read: no daily figures are available. Press r to refresh."
   dash_status_missing: "Press r to refresh."
@@ -761,9 +765,7 @@ words:
   dash_cloud_about: "The same figures for all your computers, from any browser."
   dash_week: "Last 7 days"
   # AC48: the Usage panel, the figures of `onex metering`.
-  dash_usage: "Usage"
-  usage_totals: "All time: {tasks} tasks · {tokens} tokens · cost {cost} · saved {saved}"
-  usage_col_saved: "Saved"
+  usage_totals: "All time: {tasks} tasks · {tokens} tokens · spent {cost} · saved {saved}"
   dash_since_today: "since {time}"
   dash_since: "since {when}"
   dash_address: "Address"
@@ -908,7 +910,10 @@ words:
   metering_col_model: "Model"
   metering_col_tasks: "Tasks"
   metering_col_tokens: "Tokens"
-  metering_col_cost: "Cost"
+  metering_col_cost: "Spent"
+  # OMN-26620 AC48 AC77: the one by-model table.
+  metering_col_saved: "Saved"
+  metering_partial: "* counts only the tasks whose cost was measured."
   metering_note: "Savings are modelled, not billed."
   themes_title: "Themes"
   themes_list_title: "Pick a theme"
@@ -1627,7 +1632,7 @@ doctor_page:
 
 # The figures of the Usage panel (OMN-26620 AC48).
 metering_page:
-  unmeasured: "not measured"
+  unmeasured: "Not measured"
 
 # Plain messages for customer-visible errors (OMN-26620 AC9).
 messages:
