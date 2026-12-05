@@ -43,3 +43,22 @@ def test_handle_runs_plan_then_launch_with_the_plan_answer_on_stdin() -> None:
     assert isinstance(result, ModelLabFillRunResult)
     assert calls == [(("plan", "--x"), ""), (("launch",), "PLAN-ANSWER")]
     assert (result.plan_output, result.launch_output) == ("PLAN-ANSWER", "LAUNCHED")
+
+
+def test_direct_run_verb_drives_the_handler_with_the_plan_environment() -> None:
+    from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lab_fill_temporal import (
+        load_config,
+        run_once,
+    )
+
+    seen: list[tuple[tuple[str, ...], str, dict[str, str]]] = []
+
+    def runner(argv: tuple[str, ...], stdin: str, env: dict[str, str]) -> str:
+        seen.append((argv, stdin, env))
+        return "PLAN-ANSWER" if "--plan" in argv else "LAUNCHED"
+
+    result = run_once(load_config(), registry_root="/reg", runner=runner)
+    assert [s[1] for s in seen] == ["", "PLAN-ANSWER"]
+    assert seen[0][2] == seen[1][2]
+    assert any("/reg" in v for v in seen[0][2].values())
+    assert (result.plan_output, result.launch_output) == ("PLAN-ANSWER", "LAUNCHED")

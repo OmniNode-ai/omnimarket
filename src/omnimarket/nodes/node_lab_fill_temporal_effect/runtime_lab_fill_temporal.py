@@ -21,7 +21,13 @@ import yaml
 if TYPE_CHECKING:
     from temporalio.client import Client
 
+from omnimarket.nodes.node_lab_fill_temporal_effect.handlers.handler_lab_fill_run import (
+    HandlerLabFillRun,
+    StepRunner,
+    run_step,
+)
 from omnimarket.nodes.node_lab_fill_temporal_effect.models import (
+    ModelLabFillRunResult,
     ModelLabFillTemporalPlan,
 )
 from omnimarket.nodes.node_lab_fill_temporal_effect.models.lab_fill_bounds import (
@@ -53,6 +59,18 @@ def build_plan(
             for key, value in cast(dict[str, object], cfg["step_environment"]).items()
         },
     )
+
+
+def run_once(
+    cfg: dict[str, object], *, registry_root: str, runner: StepRunner = run_step
+) -> ModelLabFillRunResult:
+    plan = build_plan(
+        cfg,
+        task_queue=str(cfg["task_queue"]),
+        python=sys.executable,
+        registry_root=registry_root,
+    )
+    return HandlerLabFillRun(runner=runner).handle(plan)
 
 
 async def _client(target: str, namespace: str) -> Client:
@@ -135,7 +153,7 @@ def main(argv: list[str] | None = None) -> int:
     cfg = load_config()
     ap = argparse.ArgumentParser(prog="node_lab_fill_temporal_effect")
     sub = ap.add_subparsers(dest="verb", required=True)
-    for verb in ("worker", "schedule", "read"):
+    for verb in ("worker", "schedule", "read", "run"):
         p = sub.add_parser(verb)
         p.add_argument("--target-host", default=str(cfg["target_host"]))
         p.add_argument("--namespace", default="default")
@@ -143,6 +161,12 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--workflow-id", default=None)
         p.add_argument("--registry-root", default="")
     args = ap.parse_args(argv)
+    if args.verb == "run":
+        if not args.registry_root:
+            ap.error("run needs --registry-root")
+        result = run_once(cfg, registry_root=args.registry_root)
+        sys.stdout.write(result.launch_output + "\n")
+        return 0
     if args.verb == "worker":
         asyncio.run(run_worker(args.target_host, args.namespace, args.task_queue))
         return 0

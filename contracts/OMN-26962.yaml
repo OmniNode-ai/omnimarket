@@ -3,6 +3,19 @@ ticket_id: OMN-26962
 title: The lab fill runs as a Temporal workflow on the lab Temporal server
 summary: 'node_lab_fill_temporal_effect: a Temporal workflow whose plan and launch steps are activities (the lab-fill tick in plan mode, then the tick entry), a schedule that declares an execution timeout, activities that declare schedule-to-start and start-to-close timeouts, and a lab-fill queue the lab Temporal worker serves. This change delivers AC1 only.'
 is_seam_ticket: false
+context:
+  ac_binding_provenance:
+    dod-omn26962-ac2-ac3-accepted-20261205t2200z:
+    - label: AC2
+      criterion_hash: 321c33445063a0766f9fd2f1c9d94c7020f662c3b02ba60dc266111e580242bd
+      proposed_by: lane=q-gp26962-1215c
+      accepted_by: lane=orchestrator-31d9-swarm
+      accepted_at: '2026-12-05T22:05:00Z'
+    - label: AC3
+      criterion_hash: f6941717781b98903e39abe934579ff5dc54b87ef4bd44417c27a9c1ab81b550
+      proposed_by: lane=q-gp26962-1215c
+      accepted_by: lane=orchestrator-31d9-swarm
+      accepted_at: '2026-12-05T22:05:00Z'
 interface_change: false
 interfaces_touched: []
 requirements:
@@ -11,6 +24,10 @@ requirements:
   acceptance:
   - id: AC1
     statement: 'AC1: a Temporal workflow runs node_lab_fill_orchestrator''s plan and launch steps as activities on a schedule, with execution and schedule-to-start timeouts declared -- falsifier: a pytest case on the Temporal time-skipping test server that runs one scheduled fill and asserts the plan and launch activities ran and the run ended inside its timeout'
+  - id: AC2
+    statement: "AC2: the workflow and its schedule are registered by the lab Temporal worker on h051 and one scheduled run completes there -- falsifier: the worker's poller list read on h051 names the lab fill queue, and the run's history read shows it completed"
+  - id: AC3
+    statement: "AC3: the lab-fill-tick-systemd unit is retired only after AC2 holds, and omnimarket#6291 is closed or rebased so it no longer deletes the fill -- falsifier: systemctl list-timers on the lab host shows no lab-fill tick and the Temporal schedule shows its next run"
 evidence_requirements:
 - kind: tests
   description: The lab fill workflow tests pass at the pushed head.
@@ -53,4 +70,14 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_handler_lab_fill_run.py tests/test_market_node_runtime_dogfood.py::test_market_node_runtime_dogfood_inventory_classifies_all_entry_points -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn26962-ac2-ac3-accepted-20261205t2200z
+  description: 'AC2 and AC3 accepted bindings. The live ticket gained AC2 (registration and one scheduled run on h051) and AC3 (retire lab-fill-tick-systemd, omnimarket#6291 closed or rebased) after the contract was written; each now has a record under context.ac_binding_provenance pinned to its criterion hash. This hosted shape test only proves the pins match the contract''s criteria; the h051 poller read, the run history and the list-timers read are live reads still to be made after this change merges, so this change delivers AC1 only.'
+  source: manual
+  binds_ac:
+  - AC2
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omn26962_ac_bindings.py -q --no-cov
     cwd: .
