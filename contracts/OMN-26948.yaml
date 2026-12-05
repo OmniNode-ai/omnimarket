@@ -10,9 +10,9 @@ requirements:
     statement: A store root that is absent or not a directory is skipped and reported, and the retention unit exits 0 when nothing else failed.
     acceptance:
       - id: AC1
-        statement: "AC1: a store root that is absent or not a directory is skipped and reported, and the unit exits 0 when nothing else failed -- falsifier: uv run pytest tests/nodes/node_temp_retention_effect/test_temp_retention.py -k exits -q --no-cov"
+        statement: "AC1: a store root that is absent or not a directory is skipped and reported, and the unit exits 0 when nothing else failed -- falsifier: unit test in omnimarket tests for runtime_temp_retention with a refused-only result expecting exit 0"
       - id: AC2
-        statement: "AC2: one run of onex-temp-retention.service on h053 after the fix is installed ends exit 0, and the reading with its time is recorded on both integration ledger lines -- falsifier: journalctl --user -u onex-temp-retention.service on h053 shows a Finished line newer than the fix merge"
+        statement: "AC2: one run of onex-temp-retention.service on h053 after the fix is installed ends exit 0, and the reading with its time is recorded on both integration ledger lines -- falsifier: journalctl --user -u onex-temp-retention.service on h053 shows a Finished line newer than the fix merge and the ledger lines carry that time"
 evidence_requirements:
   - kind: tests
     description: The temp retention node tests.
