@@ -890,8 +890,17 @@ async def test_plugin_states_on_delegation(machine, size, scenario, monkeypatch)
         def plugin_line():
             return str(made.screen.query_one("#deleg-components").render())
 
-        on = "onex plugin  on"
-        off = "onex plugin  off"
+        on = "onex plugin enabled"
+        off = "onex plugin disabled"
+        on_words = ("Delegation is on", on, "Now you can delegate from Claude Code.")
+        tip = "Turn it on to delegate from Claude Code."
+        gone = (
+            "Small, clear tasks go to your models.",
+            "Claude Code does every task itself.",
+            "Planning and review stay in Claude.",
+            "Turn it on to save on small tasks.",
+            "onex plugin  o",
+        )
         assert "Automatic hook" not in words()
         assert "Needs attention" not in words()
         assert "Mixed" not in words()
@@ -904,7 +913,12 @@ async def test_plugin_states_on_delegation(machine, size, scenario, monkeypatch)
             assert machine.plugins() == {CUSTOMER: False}
             return
         assert plugin_line() == (on if dev else off)
-        assert "Claude Code does every task itself." in await panel_words()
+        said = await panel_words()
+        assert "Delegation is off" in said, said
+        # A developer's plugin stays on while delegation is off: no tip then.
+        assert plugin_line() in said, said
+        assert (tip in said) is not dev, said
+        assert not [line for line in gone if line in said], said
         await pilot.press("space")
         await settle(pilot, 18)
         if half:
@@ -912,8 +926,10 @@ async def test_plugin_states_on_delegation(machine, size, scenario, monkeypatch)
             assert plugin_line() == off
             return
         assert plugin_line() == on
-        assert "Small, clear tasks go to your models." in await panel_words()
-        assert "Planning and review stay in Claude." in await panel_words()
+        said = await panel_words()
+        assert all(line in said for line in on_words), said
+        assert tip not in said, said
+        assert not [line for line in gone if line in said], said
         assert RESTART in await panel_words()
         if not dev:
             assert (
@@ -930,6 +946,11 @@ async def test_plugin_states_on_delegation(machine, size, scenario, monkeypatch)
             )
         else:
             assert all("plugin is disabled" not in message for message in messages)
+        said = await panel_words()
+        assert "Delegation is off" in said, said
+        assert plugin_line() in said, said
+        assert (tip in said) is not dev, said
+        assert not [line for line in gone if line in said], said
 
 
 # OMN-26620 AC102: the old shell hook kept unseen exchanges where onex-paths.sh

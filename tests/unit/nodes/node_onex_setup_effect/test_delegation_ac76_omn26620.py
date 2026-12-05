@@ -163,6 +163,8 @@ async def test_compact_recent_tasks_scroll_after_switching(monkeypatch):
                     **status.hooks,
                     "skill": "enabled" if store.enabled else "disabled",
                     "automatic_hook": "on" if store.enabled else "off",
+                    # As the real status reads: the panel's plugin line.
+                    "plugin": "on" if store.enabled else "off",
                 }
             }
         )

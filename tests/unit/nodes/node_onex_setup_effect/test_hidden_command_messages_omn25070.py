@@ -356,9 +356,8 @@ async def test_h3_the_tab_says_this_version_has_none_not_ready_to_connect(
         ready_visible = app.screen.query_one("#claude-off").display
     assert claude_visible
     assert _NOT_IN_THIS_VERSION in " ".join(shown.split())
-    assert not ready_visible or not any(
-        tui_design().words[w] in shown for w in ("claude_ready_off", "claude_installed")
-    )
+    assert not ready_visible or tui_design().words["claude_installed"] not in shown
+    assert "Claude Code does every task itself." not in shown
 
 
 # H4 -------------------------------------------------------------------------

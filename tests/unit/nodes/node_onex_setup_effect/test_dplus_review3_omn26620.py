@@ -81,7 +81,7 @@ def _bold(the_app: Any, words: str, within: Any) -> bool:
 
 
 @pytest.mark.parametrize("size", [WIDE, NARROW])
-async def test_delegation_says_only_small_tasks_go_to_models(
+async def test_delegation_says_what_turning_it_on_does(
     size: tuple[int, int],
 ) -> None:
     """T1: OMN-23413, the hook decides and only self-contained tasks go out."""
@@ -97,8 +97,10 @@ async def test_delegation_says_only_small_tasks_go_to_models(
             await pilot.press("pagedown")
             await pilot.pause()
             said += " " + " ".join(text_in(the_app, one(the_app, "#dsays")).split())
-        assert "Small, clear tasks go to your models." in said, said
-        assert "Planning and review stay in Claude." in said, said
+        assert "Delegation is on" in said, said
+        assert "Now you can delegate from Claude Code." in said, said
+        assert "Small, clear tasks go to your models." not in said, said
+        assert "Planning and review stay in Claude." not in said, said
         assert "your models first" not in said, said
         assert panel.region.bottom == panels(the_app)["Today"].region.bottom
 

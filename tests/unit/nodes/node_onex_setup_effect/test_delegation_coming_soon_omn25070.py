@@ -61,9 +61,9 @@ _HAS, _LACKS = {"prompt_hook": "installed"}, {"prompt_hook": "missing"}
     ("delegation", "hooks", "claude", "models", "said"),
     [
         # AC76 explains what Claude does while delegation is off.
-        (_OFF, {}, "ready", True, "Claude Code does every task itself."),
+        (_OFF, {}, "ready", True, "Turn it on to delegate from Claude Code."),
         (_OFF, {}, "installed", True, "Ready to connect. Turning it on adds"),
-        (_ON, _HAS, "ready", True, "Small, clear tasks go to your models."),
+        (_ON, _HAS, "ready", True, "Now you can delegate from Claude Code."),
         (
             _OFF,
             {},
@@ -122,16 +122,21 @@ async def test_every_state_says_ready_or_what_is_missing(
         w
         for w in (
             "Ready to connect",
-            "Claude Code does every task",
-            "Small, clear tasks",
             "Not ready.",
             "No model can run",
             "Claude Code is not signed in",
         )
         if w in shown
     ]
-    assert len(states) == 1, states
-    assert shown.count(states[0]) == 1, shown
+    # Ready says no more than the switch and its explanation do.
+    ready = said in (
+        "Now you can delegate from Claude Code.",
+        "Turn it on to delegate from Claude Code.",
+    )
+    assert len(states) == (0 if ready else 1), states
+    assert all(shown.count(state) == 1 for state in states), shown
+    assert "Claude Code does every task itself." not in shown, shown
+    assert "Small, clear tasks" not in shown, shown
 
 
 async def test_a_missing_hook_is_not_called_connected() -> None:
@@ -170,10 +175,15 @@ async def test_the_message_follows_the_switch() -> None:
         assert isinstance(screen, cli_tui.DelegationScreen)
         screen.show_state("hook", dict(_HAS))
         await sup.settle(pilot)
-        assert "Small, clear tasks" in sup.screen_text(app)
+        said = _panel_words(app)
+        assert "Now you can delegate from Claude Code." in said, said
+        assert "Small, clear tasks" not in said, said
         screen.show_state("off", {})
         await sup.settle(pilot)
-        assert "Claude Code does every task itself." in sup.screen_text(app)
+        said = _panel_words(app)
+        assert "Turn it on to delegate from Claude Code." in said, said
+        assert "Now you can delegate from Claude Code." not in said, said
+        assert "Claude Code does every task itself." not in said, said
 
 
 def _panel_words(app: cli_tui.OnexTui) -> str:
@@ -241,4 +251,5 @@ async def test_switching_on_does_not_call_the_plugin_it_installed_missing() -> N
         shown = _panel_words(app)
     assert installed["done"], shown
     assert "missing from Claude Code" not in shown, shown
-    assert "Small, clear tasks" in shown, shown
+    assert "Now you can delegate from Claude Code." in shown, shown
+    assert "Small, clear tasks" not in shown, shown

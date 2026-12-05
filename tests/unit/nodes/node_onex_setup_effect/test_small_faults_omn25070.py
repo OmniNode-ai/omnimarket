@@ -73,7 +73,8 @@ def test_f1_control_once_read_none_is_said() -> None:
 @pytest.mark.parametrize(
     ("hook", "reading", "found"),
     [
-        ("installed", False, "claude_connected"),
+        # A read, installed hook needs no line: the panel says enabled.
+        ("installed", False, None),
         (None, False, "claude_state_unread"),
         ("unknown", False, "claude_state_unread"),
         (None, True, None),

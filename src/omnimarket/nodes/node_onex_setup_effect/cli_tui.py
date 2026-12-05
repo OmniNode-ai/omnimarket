@@ -4447,7 +4447,7 @@ class DelegationScreen(_TabbedScreen[None]):
             classes="agent-note",
         )
         ready = Static(
-            Text(_say("claude_ready_off"), style=_style("muted")),
+            "",
             id="claude-off",
             classes="agent-note",
         )
@@ -4857,6 +4857,8 @@ class DelegationScreen(_TabbedScreen[None]):
         widget = self.query_one("#claude", Static)
         widget.update(shown)
         widget.display = absent or state not in ("ready", "installed")
+        if self.query("#dsays"):  # what is said beside the switch depends on it
+            self._show_says(*self._claude_look())
         self._say_claude_once()
         self._show_ready()
         self.call_after_refresh(self._fit_tasks)
@@ -4877,18 +4879,19 @@ class DelegationScreen(_TabbedScreen[None]):
             return None  # the model warning is already shown below the switch
         plugin = self._claude_state == "ready"
         if not self.any_on():
-            return "claude_ready_off" if plugin else "claude_installed", "info"
+            # Off with the plugin ready says nothing more than the switch does.
+            return None if plugin else ("claude_installed", "info")
         if any(self._hook_problem(h.key) for h in tui_design().delegation.hooks):
             return None
         if not plugin:
             return "claude_no_plugin", "warning"
         if self._hooks.get("plugin") == "on":
-            return "claude_connected", "success"
+            return None  # the panel already says the plugin is enabled
         # Connected is said only of a hook that was read and is there.
         hooks = tui_design().delegation.hooks
         if self._enabled and any(self._hooks.get(h.key) != "installed" for h in hooks):
             return None if self.reading else ("claude_state_unread", "warning")
-        return "claude_connected", "success"
+        return None  # the panel already says the plugin is enabled
 
     def _show_ready(self) -> None:
         line = self.query_one("#claude-off", Static)
@@ -5132,7 +5135,15 @@ class DelegationScreen(_TabbedScreen[None]):
         plugin = self._hooks.get("plugin")
         components.display = plugin in ("on", "off")
         if components.display:
-            components.update(Text(_say("delegation_components", plugin=plugin)))
+            components.update(
+                Text(
+                    _say(
+                        "delegation_plugin_on"
+                        if plugin == "on"
+                        else "delegation_plugin_off"
+                    )
+                )
+            )
         self._show_says(on, word)
         self._show_ready()
         self._show_agents()
@@ -5154,7 +5165,16 @@ class DelegationScreen(_TabbedScreen[None]):
         about = self.query_one("#hooks-title", Static)
         about.display = (
             on is not None
-            and (on or "skill" not in self._hooks)
+            # Off, the tip is for a plugin that is off; a developer's stays on.
+            # Without Claude Code there is nothing to turn on: only how to get it.
+            and (
+                on
+                or "skill" not in self._hooks
+                or (
+                    self._hooks.get("plugin") == "off"
+                    and self._claude_state != "not_installed"
+                )
+            )
             and bool(models_that_can_run(self._selection.entries))
         )
         if on is not None:

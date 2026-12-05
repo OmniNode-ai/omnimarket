@@ -68,8 +68,13 @@ async def test_one_line_explanation(size: tuple[int, int]) -> None:
         await sup.open_tab(pilot, app, "delegation")
         text = sup.screen_text(app)
         about = " ".join(str(app.screen.query_one("#hooks-title").render()).split())
-    assert "Planning and review stay in Claude." in about
-    for old in ("Delegation runs through one hook", "Claude Code is the fallback"):
+    assert about == "Now you can delegate from Claude Code."
+    for old in (
+        "Delegation runs through one hook",
+        "Claude Code is the fallback",
+        "Planning and review stay in Claude.",
+        "Small, clear tasks",
+    ):
         assert old not in text, (old, text)
 
 
