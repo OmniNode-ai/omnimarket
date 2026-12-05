@@ -15,6 +15,7 @@ import copy
 import re
 from datetime import timedelta
 from pathlib import Path
+from typing import cast
 
 from omnimarket.nodes.node_beta_board_effect.handlers.adapter_beta_board_sources import (
     refresh_probes,
@@ -30,6 +31,7 @@ from omnimarket.nodes.node_beta_board_effect.models.model_beta_board import (
     ModelBetaBoardOverlay,
 )
 from omnimarket.nodes.node_delegation_check_probe_effect.models.model_delegation_check_probe import (
+    CheckId,
     EnumCheckVerdict,
     ModelCheckClause,
     ModelDelegationCheckResult,
@@ -82,7 +84,7 @@ def _scheduled(check: str, minutes: int) -> ModelDelegationCheckResult:
     at = NOW - timedelta(minutes=minutes)
     return ModelDelegationCheckResult(
         correlation_id="c",
-        check_id=check,  # type: ignore[arg-type]
+        check_id=cast(CheckId, check),
         run_id=f"{check.lower()}-{at.strftime('%Y%m%dT%H%M%SZ')}-9347bbd8",
         created_at=at,
         finished_at=at,
