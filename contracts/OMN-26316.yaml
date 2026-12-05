@@ -135,6 +135,14 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_throughput_goal_check_compute -q --no-cov -p no:randomly
     cwd: .
+- id: dod-omn26316-closer-run-budget
+  description: 'The scheduled ticket closer ends a run between candidates once the overlay run_budget_seconds is spent, defers the rest and reports deferred in the status line, so a run stays under the runtime dispatch deadline; with no budget every candidate is examined and a budget the run stays inside defers nothing. It binds none of the four acceptance criteria of the ticket: it removes the abandoned runtime-tick dispatch the dev runtime health read as degraded on 2026-12-05.'
+  source: manual
+  binds_ac: []
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_ticket_closer_scheduled_effect/test_run_budget.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn26316-deleted-criteria-retired
   description: 'The ticket carries AC1 to AC4 only; AC5 to AC8 were deleted from it. This item carries the typed retirement of every binding to them, and its test checks that the contract retires exactly those.'
   source: manual

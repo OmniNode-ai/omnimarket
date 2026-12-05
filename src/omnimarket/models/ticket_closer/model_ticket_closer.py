@@ -83,6 +83,14 @@ class ModelTicketCloserScheduleOverlay(BaseModel):
             "keeps the in-memory defaults."
         ),
     )
+    run_budget_seconds: float | None = Field(
+        default=None,
+        gt=0,
+        description=(
+            "How long one run examines candidates before it defers the rest to the next "
+            "run, kept under the runtime's dispatch deadline; None examines every candidate."
+        ),
+    )
 
 
 class ModelCloserCandidate(BaseModel):
@@ -150,6 +158,8 @@ class ModelTicketCloserResult(BaseModel):
     outcomes: tuple[ModelCloserTicketOutcome, ...]
     # Why the reading was unread when candidates_read is False; empty on a read run.
     unread_reason: str = ""
+    # Candidates left unexamined because the overlay's run budget was spent; the next run reads them again.
+    deferred: int = 0
     # The one-line report of the run, present on every run including a refused or unread one.
     status_line: str = ""
 
@@ -159,6 +169,7 @@ def closer_status_line(
     candidates_read: bool,
     outcomes: Sequence[ModelCloserTicketOutcome],
     unread_reason: str,
+    deferred: int = 0,
 ) -> str:
     """The one STATUS line one closer run publishes: what it read and how every outcome counts."""
     counts = {
@@ -178,6 +189,7 @@ def closer_status_line(
         f"held={counts[EnumCloserAction.HELD]} "
         f"verify_not_run={counts[EnumCloserAction.VERIFY_NOT_RUN]} "
         f"write_refused={counts[EnumCloserAction.WRITE_REFUSED]} unread={unread}"
+        f"{f' deferred={deferred}' if deferred else ''}"
     )
 
 
