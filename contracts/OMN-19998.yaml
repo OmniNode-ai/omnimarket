@@ -351,6 +351,11 @@ requirements:
     acceptance:
       - id: AC150
         statement: 'AC150: an ssh exit 255 or runner timeout is retried up to three attempts and the later answer is returned, a failure of the remote command and a missing ssh binary are attempted once, and the marks mirror read survives one dropped connection -- falsifier: uv run --frozen pytest tests/nodes/node_claude_token_pool_effect/test_ssh_transport_retry.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-venv-built-aside
+    statement: The installer's start check rebuilds a project's venv beside the live one and swaps it in, so no reader sees a half-written package.
+    acceptance:
+      - id: AC151
+        statement: 'AC151: a reader loop over the swap never sees the module missing, a failed sync leaves the live venv untouched and leaves no sibling, a venv that matches the lock is not rebuilt, and the install probe runs with --no-sync after the aside build -- falsifier: uv run --frozen pytest tests/handlers/test_venv_build_aside_omn19998.py tests/nodes/node_host_installer_registry_units/test_start_check_builds_environment_aside_omn19998.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -388,6 +393,9 @@ evidence_requirements:
   - kind: tests
     description: The host reconcile handler runs against a fixture workspace; an installed textual 0.89.1 under a declared floor surfaces as UNHEALTHY and 8.2.8 does not.
     command: uv run --frozen pytest tests/test_host_reconcile_venv_floor_effect.py -q --no-cov -n 0 -p no:randomly
+  - kind: tests
+    description: The aside build and swap run against a reader loop and a failing sync, and the installer start check calls uv sync only into a sibling directory.
+    command: uv run --frozen pytest tests/handlers/test_venv_build_aside_omn19998.py tests/nodes/node_host_installer_registry_units/test_start_check_builds_environment_aside_omn19998.py -q --no-cov -n 0 -p no:randomly
 emergency_bypass:
   enabled: false
   justification: ''
@@ -1342,4 +1350,13 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_claude_token_pool_effect/test_ssh_transport_retry.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+
+  - id: dod-omn19998-venv-built-aside
+    description: The installer start check builds the project venv in a sibling directory with uv sync and swaps it in with one exchange, then probes with --no-sync; a reader loop never sees the module missing, a failed sync leaves the live venv untouched, an unchanged lock is not rebuilt. At the base the new tests fail (no aside builder; the start check runs uv run --frozen, which syncs in place).
+    source: manual
+    binds_ac: [AC151]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/handlers/test_venv_build_aside_omn19998.py tests/nodes/node_host_installer_registry_units/test_start_check_builds_environment_aside_omn19998.py -q --no-cov -n 0 -p no:randomly
         cwd: .
