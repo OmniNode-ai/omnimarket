@@ -119,7 +119,7 @@ class HandlerSetupDashboard:
         fd, name = tempfile.mkstemp(prefix=".dashboard-", dir=self._home)
         temporary = Path(name)
         try:
-            with os.fdopen(fd, "w") as target:
+            with os.fdopen(fd, "w", encoding="utf-8") as target:
                 target.write(value.model_dump_json() + "\n")
                 target.flush()
                 os.fsync(target.fileno())
@@ -326,7 +326,7 @@ class HandlerSetupDashboard:
                 os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                 0o600,
             )
-            with os.fdopen(token_fd, "w") as token_file:
+            with os.fdopen(token_fd, "w", encoding="utf-8") as token_file:
                 token_file.write(token)
             environment = os.environ.copy()
             for name in tuple(environment):

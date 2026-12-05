@@ -2,14 +2,19 @@
 # SPDX-License-Identifier: MIT
 """onex starts and draws its pages under the C locale (OMN-26620 AC38).
 
-Failure mode:
+Failure modes:
   L1  a file onex reads (the design file first) is decoded with the locale's
       encoding, so LC_ALL=C with PYTHONUTF8=0 ends the TUI with
       UnicodeDecodeError before anything is drawn (audit of c9008873).
+  L2  a file onex writes is encoded with the locale's encoding, so restoring a
+      Claude Code settings backup that holds non-ASCII text (a name, a path)
+      ends with UnicodeEncodeError and leaves no settings file (review of
+      walkfix, 2026-12-05).
 """
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -76,3 +81,50 @@ def test_starts_under_c_locale(tmp_path: Path) -> None:
     assert "Traceback" not in done.stderr, done.stderr[-3000:]
     assert done.returncode == 0, done.stderr[-3000:]
     assert "DREW EVERY PAGE" in done.stdout, done.stdout[-2000:]
+
+
+_RESTORE = """
+import json, sys
+from pathlib import Path
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_claude import (
+    HandlerSetupClaude,
+)
+
+root = Path(sys.argv[1])
+said = HandlerSetupClaude.rollback_hook_registration(root / "manifest.json")
+print(said.startswith("restored missing"))
+"""
+
+
+def test_restoring_a_backup_under_c_locale(tmp_path: Path) -> None:
+    """L2. The settings file is missing and its backup holds "é" and "→": the
+    restore under LC_ALL=C writes it back byte for byte."""
+    backup = tmp_path / "settings.backup.json"
+    backup.write_text('{"note": "Zoë → résumé"}\n', encoding="utf-8")
+    settings = tmp_path / "claude" / "settings.json"
+    (tmp_path / "manifest.json").write_text(
+        json.dumps({"settings_backup": str(backup), "claude_settings": str(settings)}),
+        encoding="utf-8",
+    )
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("LC_", "LANG", "PYTHONUTF8", "PYTHONIOENCODING"))
+    }
+    env.update(LC_ALL="C", LANG="C", PYTHONUTF8="0", HOME=str(tmp_path))
+    import omnimarket
+
+    env["PYTHONPATH"] = str(Path(omnimarket.__file__).resolve().parents[1])
+    done = subprocess.run(
+        [sys.executable, "-X", "utf8=0", "-c", _RESTORE, str(tmp_path)],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert done.stdout.strip() == "True", done.stdout
+    assert settings.read_bytes() == backup.read_bytes()
