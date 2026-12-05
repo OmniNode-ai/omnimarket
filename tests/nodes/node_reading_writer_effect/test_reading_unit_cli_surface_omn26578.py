@@ -35,7 +35,10 @@ from omnimarket.nodes.node_reading_writer_effect.handlers.schedule import (
     render_units,
 )
 from omnimarket.nodes.node_reading_writer_effect.overlay import ModelReadingOverlay
-from omnimarket.nodes.node_reading_writer_effect.protocols import ModelLedgerQuery
+from omnimarket.nodes.node_reading_writer_effect.protocols import (
+    ModelLedgerQuery,
+    ModelLedgerRead,
+)
 from tests.nodes.node_reading_writer_effect.reading_support import (
     RUN_AT,
     START,
@@ -181,7 +184,7 @@ def test_a_window_whose_pieces_read_appends_no_friction_row() -> None:
 
 def test_a_window_with_one_failing_piece_appends_no_friction_row() -> None:
     class OneLaneFails(InMemoryLedger):
-        def read(self, query: ModelLedgerQuery):  # type: ignore[no-untyped-def]
+        def read(self, query: ModelLedgerQuery) -> ModelLedgerRead:
             if query.lane == "work-ledger-parity":
                 self.read_error = "read-command-exit-2"
                 try:
