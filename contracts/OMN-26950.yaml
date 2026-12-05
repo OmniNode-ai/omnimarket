@@ -27,10 +27,6 @@ dod_evidence:
   source: manual
   binds_ac:
   - AC1
-  ac_bindings:
-  - label: AC1
-    criterion_hash: b643f8744638cd97883a6d8a11730c9968fdd69dd739782203ed7929f99ecea6
-    proposed_by: lane=q-repoint1-0745c
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_silent_failure_alarm_effect/test_controller_merges_alarm_omn26950.py -k controller_merges_alarm -q --no-cov -n 0 -p no:randomly
@@ -40,10 +36,6 @@ dod_evidence:
   source: manual
   binds_ac:
   - AC2
-  ac_bindings:
-  - label: AC2
-    criterion_hash: 5f670ef2b0da34fed650e54648229c0c3ae2beae6422bf78174eedb6a897cfc4
-    proposed_by: lane=q-repoint1-0745c
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_silent_failure_alarm_effect/test_controller_merges_alarm_omn26950.py -k controller_merges_alarm_unreadable -q --no-cov -n 0 -p no:randomly
