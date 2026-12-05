@@ -75,3 +75,56 @@ def test_control_a_dropped_label_is_reported() -> None:
     assert pins is not None
     found = compare_criteria(pins, "OMN-26678", body)[0]
     assert [f"{d.kind.value}:{d.label}" for d in found] == ["deleted:AC3"]
+
+
+def test_local_done_gate_items_bind_no_criterion() -> None:
+    """The hosted dod-verify cannot run a local Done gate control, so it refuses
+    ("the control could not run, a control that did not run is not a pass") any
+    item that both carries that scope and binds a criterion label."""
+    contract = yaml.safe_load((_ROOT / "contracts" / "OMN-25856.yaml").read_text())
+    bound = [
+        item["id"]
+        for item in contract["dod_evidence"]
+        if item.get("execution_scope") == "local_done_gate" and item.get("binds_ac")
+    ]
+    assert bound == []
+
+
+def _ac5_local_read_defects(contract: dict) -> list[str]:
+    items = {item["id"]: item for item in contract["dod_evidence"]}
+    item = items.get("dod-omn25856-ac5-6335-merged")
+    if item is None:
+        return ["the local Done gate read of omnimarket 6335 is absent"]
+    defects = []
+    if item.get("execution_scope") != "local_done_gate":
+        defects.append("the 6335 read is not scoped to the local Done gate")
+    command = " ".join(c.get("check_value", "") for c in item["checks"])
+    if "OmniNode-ai/omnimarket#6335" not in command or "MERGED" not in command:
+        defects.append("the 6335 read does not require the MERGED state")
+    return defects
+
+
+def test_ac5_is_read_at_the_local_gate_and_bound_by_this_hosted_shape_test() -> None:
+    contract = yaml.safe_load((_ROOT / "contracts" / "OMN-25856.yaml").read_text())
+    assert _ac5_local_read_defects(contract) == []
+    bound = {
+        item["id"]
+        for item in contract["dod_evidence"]
+        if "AC5" in item.get("binds_ac", [])
+        and item.get("execution_scope") != "local_done_gate"
+        and all(c["check_type"] == "test_passes" for c in item["checks"])
+    }
+    assert bound == {"dod-omn25856-ac5-hosted-shape"}
+
+
+def test_control_a_missing_or_misscoped_6335_read_is_found() -> None:
+    assert _ac5_local_read_defects({"dod_evidence": []}) != []
+    planted = {
+        "dod_evidence": [
+            {
+                "id": "dod-omn25856-ac5-6335-merged",
+                "checks": [{"check_value": "true"}],
+            }
+        ]
+    }
+    assert len(_ac5_local_read_defects(planted)) == 2
