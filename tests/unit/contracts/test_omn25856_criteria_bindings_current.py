@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 
-"""OMN-25856: three ticket contracts read current against their tickets' criteria.
+"""OMN-25856: the closer contracts retire obsolete acceptance bindings.
 
 The hourly closer reported criteria drift on OMN-26121, OMN-26678 and OMN-25912:
 a contract bound criteria the live ticket no longer carries. Each fixture is the
@@ -75,3 +75,21 @@ def test_control_a_dropped_label_is_reported() -> None:
     assert pins is not None
     found = compare_criteria(pins, "OMN-26678", body)[0]
     assert [f"{d.kind.value}:{d.label}" for d in found] == ["deleted:AC3"]
+
+
+def test_goal_contract_retires_deleted_criteria() -> None:
+    drift = _drift("OMN-25856")
+    assert [finding for finding in drift if finding.startswith("deleted:")] == []
+
+
+def test_goal_contract_retires_legacy_evidence_of_reused_labels() -> None:
+    contract = yaml.safe_load((_ROOT / "contracts/OMN-25856.yaml").read_text())
+    retirements = resolve_retirements(contract["dod_evidence"])
+    assert not retirements.refused
+    assert {
+        ("dod-omn25856-ac1-no-orphan-after-timeout", "AC1"),
+        ("dod-omn25856-inkling-priced-local", "AC2"),
+        ("dod-omn25856-ac2-start-command-budget", "AC3"),
+        ("dod-omn25856-gateway-named-tests-not-run-outcome", "AC6"),
+        ("dod-omn25856-named-tests-exit-4-5-not-run", "AC6"),
+    } <= retirements.pairs

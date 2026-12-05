@@ -2304,7 +2304,7 @@ repos:
         entry: uv run --frozen pytest tests/unit/contracts/test_omn25856_criteria_bindings_current.py -q --no-cov -n 0 -p no:randomly
         language: system
         pass_filenames: false
-        files: ^(contracts/OMN-(25912|26121|26678)\.yaml$|src/omnimarket/nodes/node_dod_verify/|tests/unit/contracts/(test_omn25856_criteria_bindings_current\.py$|fixtures_omn25856/)|\.pre-commit-config\.yaml$|\.github/workflows/ci\.yml$)
+        files: ^(contracts/OMN-(25856|25912|26121|26678)\.yaml$|src/omnimarket/nodes/node_dod_verify/|tests/unit/contracts/(test_omn25856_criteria_bindings_current\.py$|fixtures_omn25856/)|\.pre-commit-config\.yaml$|\.github/workflows/ci\.yml$)
         stages: [pre-commit]
 
       - id: work-ledger-principal-auth
