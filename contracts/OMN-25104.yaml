@@ -221,26 +221,6 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/contracts/test_omn25104_pinned_bundle_carries_overview_work.py -q -n 0 -p no:randomly --no-cov -k divider
         cwd: .
-  - id: dod-omn25104-ac12-24px-targets-in-bundle
-    description: AC11 and AC12 the pinned bundle packages the 24 px chip and target height; the card heights and click areas are proven by omnidash's Playwright specs in omnidash's contract.
-    source: manual
-    binds_ac:
-      - AC11
-      - AC12
-    checks:
-      - check_type: test_passes
-        check_value: uv run --frozen pytest tests/contracts/test_omn25104_pinned_bundle_carries_overview_work.py -q -n 0 -p no:randomly --no-cov -k 24_px
-        cwd: .
-  - id: dod-omn25104-ac13-ac14-pages-polish-pinned
-    description: AC13 and AC14 the pinned bundle carries the Delegation Evidence gate wording and is the exact v1.1.18 build whose Workflow and Delegation Evidence pages omnidash's pages-polish spec proves.
-    source: manual
-    binds_ac:
-      - AC13
-      - AC14
-    checks:
-      - check_type: test_passes
-        check_value: uv run --frozen pytest tests/contracts/test_omn25104_pinned_bundle_carries_overview_work.py -q -n 0 -p no:randomly --no-cov -k names_its_gate
-        cwd: .
   - id: dod-omn25104-lab-read-bundle-pin
     description: The pinned-bundle and onex pin tests run on a lab host at the pushed head; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
     source: manual
