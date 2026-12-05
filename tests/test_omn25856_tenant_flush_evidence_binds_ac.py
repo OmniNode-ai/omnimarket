@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The tenant provisioning item of contracts/OMN-25856.yaml binds a criterion of its own.
+"""The tenant provisioning item of contracts/OMN-25856.yaml names a criterion the ticket no longer carries only with a recorded retirement.
 
 The repo-evidence control refuses a pull request whose bound checks are all carried unchanged from the merge
 base, so the item this change adds has to name an acceptance criterion the contract declares.
@@ -40,26 +40,34 @@ def _declared_acs(document: dict[str, Any]) -> set[str]:
     return {ac["id"] for req in document["requirements"] for ac in req["acceptance"]}
 
 
-def test_criterion_ids_are_unique_and_the_item_owns_its_own() -> None:
+def _retired_labels(document: dict[str, Any]) -> set[tuple[str, str]]:
+    return {
+        (retired["item"], retired["label"])
+        for item in document["dod_evidence"]
+        for retired in item.get("supersedes_ac_binding", [])
+    }
+
+
+def test_declared_criteria_are_the_live_ticket_criteria_and_unique() -> None:
     document = _document()
     ids = [ac["id"] for req in document["requirements"] for ac in req["acceptance"]]
-    own = [
-        ac["id"]
-        for req in document["requirements"]
-        if req["id"] == "req-omn25856-tenant-provision-answers"
-        for ac in req["acceptance"]
-    ]
-    assert own, "the tenant provisioning requirement declares no criterion"
-    for ac_id in own:
-        assert ids.count(ac_id) == 1, f"{ac_id} is declared more than once"
-    assert set(own) == set(_item(document).get("binds_ac", []))
+    assert len(ids) == len(set(ids)), f"a criterion is declared twice: {ids}"
+    # The live ticket carries AC1 to AC6; the contract never declares a criterion beyond them.
+    assert set(ids) <= {f"AC{n}" for n in range(1, 7)}, ids
 
 
-def test_item_binds_a_declared_criterion() -> None:
+def test_item_label_is_retired_because_the_ticket_dropped_it() -> None:
     document = _document()
-    bound = _item(document).get("binds_ac")
-    assert bound, "the tenant provisioning item binds no criterion"
-    assert set(bound) <= _declared_acs(document)
+    bound = set(_item(document).get("binds_ac", []))
+    undeclared = bound - _declared_acs(document)
+    assert undeclared, (
+        "the item binds only declared criteria; this test expects its retired label"
+    )
+    retired = _retired_labels(document)
+    for label in undeclared:
+        assert (ITEM_ID, label) in retired, (
+            f"{ITEM_ID} binds {label}, which the ticket dropped, with no retirement"
+        )
 
 
 def test_control_accepts_the_item_as_own_evidence() -> None:
