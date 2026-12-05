@@ -34,6 +34,9 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: Direct Python invocation with a typed request.
+  on_demand:
+    command: uv run onex node node_clone_parity_compute --input <request.json> --output result
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: compute
   purity: pure
