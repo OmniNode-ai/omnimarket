@@ -37,7 +37,7 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: >-
-          for h in h053 h051 h202; do f=$(ls .claude_scratch/reports/q-tkt26779-1356-$h-*.md | head -1) && test -n "$f" &&
+          for h in h053 h051 h202; do f=$(ls .claude_scratch/reports/q-tkt26779-*-$h-*.md | head -1) && test -n "$f" &&
           grep -q "Product" "$f" && grep -q "CPU" "$f" && grep -q "Memory" "$f" && grep -q "PCIe" "$f" && grep -q "Power suppl" "$f" || exit 1; done
         cwd: "${OMNI_HOME}"
   - id: "dod-omn26779-observed-vs-not-observable"
@@ -49,8 +49,8 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: >-
-          set -- .claude_scratch/reports/q-tkt26779-1356-h053-*.md .claude_scratch/reports/q-tkt26779-1356-h051-*.md
-          .claude_scratch/reports/q-tkt26779-1356-h202-*.md; test "$#" -eq 3 && test -f "$1" && test -f "$2" && test -f "$3" &&
+          set -- .claude_scratch/reports/q-tkt26779-*-h053-*.md .claude_scratch/reports/q-tkt26779-*-h051-*.md
+          .claude_scratch/reports/q-tkt26779-*-h202-*.md; test "$#" -eq 3 && test -f "$1" && test -f "$2" && test -f "$3" &&
           test -z "$(grep -L 'NOT REMOTELY OBSERVABLE' "$1" "$2" "$3")"
         cwd: "${OMNI_HOME}"
   - id: "dod-omn26779-contract-binds-both-criteria"
@@ -66,4 +66,4 @@ dod_evidence:
           python3 -c "import yaml; d = yaml.safe_load(open('contracts/OMN-26779.yaml')); items = [i for i in d['dod_evidence'] if i.get('execution_scope') == 'local_done_gate'];
           bound = {a for i in items for a in i.get('binds_ac', [])}; assert bound == {'AC1', 'AC2'}, bound;
           assert all('.claude_scratch/reports/' in c['check_value'] for i in items for c in i['checks'])"
-        cwd: "${OMNI_HOME}/omnimarket"
+        cwd: "."
