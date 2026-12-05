@@ -99,6 +99,15 @@ _INSTALLER_REFUSALS = (
 
 
 _LEGACY_PLUGIN = "onex-delegation@onex-delegation-local"
+#: Ways Claude Code is signed in without an account file.
+_SIGN_IN_VARIABLES = (
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+)
 #: The exact line the customer plugin's hooks.json runs (OMN-26620 option A).
 #: A line that only mentions the command is not the hook.
 _CUSTOMER_HOOK = (
@@ -272,10 +281,52 @@ class HandlerSetupClaude:
         """
         return bool(self._registrations().get("onex@omninode-tools-dev"))
 
-    def skill_state(self, developer: bool) -> str:
-        """Read the effective user plugin from Claude Code, including manual edits."""
+    def skill_state(self, developer: bool, *, read_only: bool = False) -> str:
+        """Read the effective user plugin from Claude Code, including manual edits.
+
+        ``read_only`` reads the files Claude Code keeps instead of running it:
+        every run of ``claude`` writes to the user's home (OMN-26620 AC58).
+        """
         wanted = "onex@omninode-tools-dev" if developer else "onex@omninode-tools"
+        if read_only:
+            return self._recorded_plugin_state(wanted)
         return self._plugin_state(wanted)
+
+    def _settings(self) -> dict[str, object]:
+        raw = _read(self._claude / "settings.json")
+        data = json.loads(raw) if raw is not None else {}
+        if not isinstance(data, dict):
+            raise ValueError("Unreadable Claude Code settings")
+        return data
+
+    def _recorded_plugin_state(self, wanted: str) -> str:
+        """A registered plugin is on only when the user settings say so."""
+        if not self._registrations().get(wanted):
+            return "not_installed"
+        enabled = self._settings().get("enabledPlugins", {})
+        if not isinstance(enabled, dict) or not isinstance(
+            enabled.get(wanted, False), bool
+        ):
+            raise ValueError("Unreadable user plugin state")
+        return "enabled" if enabled.get(wanted, False) else "disabled"
+
+    def _recorded_sign_in(self) -> bool:
+        """Whether Claude Code has an account or key on record; no value is kept."""
+        if any(os.environ.get(name) for name in _SIGN_IN_VARIABLES):
+            return True
+        inside = "CLAUDE_CONFIG_DIR" in os.environ or (
+            "CLAUDE_CONFIG_DIR" in self._environment
+        )
+        account = (self._claude if inside else Path.home()) / ".claude.json"
+        for path, keys in (
+            (account, ("oauthAccount", "primaryApiKey")),
+            (self._claude / ".credentials.json", ("claudeAiOauth",)),
+        ):
+            raw = _read(path)
+            data = json.loads(raw) if raw is not None else {}
+            if isinstance(data, dict) and any(data.get(key) for key in keys):
+                return True
+        return bool(self._settings().get("apiKeyHelper"))
 
     def _plugin_state(self, wanted: str) -> str:
         rows = json.loads(self._run((str(self._binary), "plugin", "list", "--json")))
@@ -464,7 +515,11 @@ class HandlerSetupClaude:
         )
 
     def observe(
-        self, plan: ModelSetupPlan, *, delegation: bool = False
+        self,
+        plan: ModelSetupPlan,
+        *,
+        delegation: bool = False,
+        read_only: bool = False,
     ) -> ModelSetupObservation:
         try:
             if self.name == "claude-hooks":
@@ -519,15 +574,19 @@ class HandlerSetupClaude:
             # OMN-23413: signing in is the user's step, so it is reported before
             # the plugin that setup adds itself; the /delegation tab then says
             # "not signed in" before a Save rather than after it.
-            auth = self._commands.handle(
-                ModelSetupCommandRequest(
-                    argv=(str(self._binary), "auth", "status", "--json"),
-                    timeout_seconds=10,
-                    environment=self._environment,
+            if read_only:
+                signed_in = self._recorded_sign_in()
+            else:
+                auth = self._commands.handle(
+                    ModelSetupCommandRequest(
+                        argv=(str(self._binary), "auth", "status", "--json"),
+                        timeout_seconds=10,
+                        environment=self._environment,
+                    )
                 )
-            )
-            status = json.loads(auth.stdout)
-            if not isinstance(status, dict) or status.get("loggedIn") is not True:
+                status = json.loads(auth.stdout)
+                signed_in = isinstance(status, dict) and status.get("loggedIn") is True
+            if not signed_in:
                 return ModelSetupObservation(
                     step=self.name,
                     status="action_required",

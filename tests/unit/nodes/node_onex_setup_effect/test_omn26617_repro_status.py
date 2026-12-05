@@ -35,14 +35,14 @@ class _Step:
         self._observation = observation
 
     def observe(
-        self, plan: object, *, delegation: bool = False
+        self, plan: object, *, delegation: bool = False, read_only: bool = False
     ) -> ModelSetupObservation:
         return self._observation
 
     def apply(self, plan: object) -> ModelSetupObservation | None:
         return None
 
-    def skill_state(self, developer: bool) -> str:
+    def skill_state(self, developer: bool, *, read_only: bool = False) -> str:
         return "disabled"
 
     def enable_customer_plugin(self) -> None:

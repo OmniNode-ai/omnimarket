@@ -103,14 +103,14 @@ class _Step:
         self._observation = observation
 
     def observe(
-        self, plan: object, *, delegation: bool = False
+        self, plan: object, *, delegation: bool = False, read_only: bool = False
     ) -> ModelSetupObservation:
         return self._observation
 
     def apply(self, plan: object) -> ModelSetupObservation | None:
         raise RuntimeError("secret-bearing failure text")
 
-    def skill_state(self, developer: bool) -> str:
+    def skill_state(self, developer: bool, *, read_only: bool = False) -> str:
         return "disabled"
 
     def enable_customer_plugin(self) -> None:
@@ -206,7 +206,7 @@ def test_h1_a_failed_step_and_a_failed_switch_give_the_reference_steps(
     plugin = ModelSetupObservation(step="claude-plugin", status="success")
     hooks = ModelSetupObservation(step="claude-hooks", status="unavailable")
     _delegation(monkeypatch, tmp_path, plugin, hooks)
-    monkeypatch.setattr(_Step, "skill_state", lambda *_: "not_installed")
+    monkeypatch.setattr(_Step, "skill_state", lambda *_, **__: "not_installed")
     _delegation(
         monkeypatch,
         tmp_path,

@@ -55,6 +55,15 @@ args = sys.argv[1:]
 with (root/'calls').open('a') as log:
     print(json.dumps(args), file=log)
 state = json.loads((root/'state').read_text())
+def record():
+    # Real Claude Code keeps enabled plugins and the account in these files.
+    path = root/'settings.json'
+    try:
+        settings = json.loads(path.read_text()) if path.exists() else {}
+    except ValueError:
+        return
+    settings['enabledPlugins'] = state['plugins']
+    path.write_text(json.dumps(settings))
 customer = 'onex@omninode-tools'
 if args == ['auth', 'status', '--json']:
     print(json.dumps({'loggedIn': state.get('signed_in',True)}))
@@ -100,6 +109,7 @@ elif args == ['plugin','uninstall','onex-delegation@onex-delegation-local','--sc
     registry.write_text(json.dumps(data))
     if state.get('partial_uninstall'):
         (root/'state').write_text(json.dumps(state))
+        record()
         sys.exit(1)
     print('ok')
 elif args[:2] in (['plugin','enable'],['plugin','disable']) and args[2:] == [customer,'--scope','user','--json']:
@@ -116,6 +126,8 @@ elif args[:2] in (['plugin','enable'],['plugin','disable']) and args[2:] == [cus
 else:
     sys.exit(2)
 (root/'state').write_text(json.dumps(state))
+if args[:1] == ['plugin'] and args[1] != 'list':
+    record()
 """
 
 
@@ -170,6 +182,17 @@ class Environment:
 
     def configure(self, plugins, **flags):
         (self.root / "state").write_text(json.dumps({"plugins": plugins, **flags}))
+        # As the stand-in claude does: merged, and a broken file is left alone.
+        path = self.root / "settings.json"
+        try:
+            settings = json.loads(path.read_text()) if path.exists() else {}
+            path.write_text(json.dumps({**settings, "enabledPlugins": plugins}))
+        except ValueError:
+            pass
+        signed_in = flags.get("signed_in", True)
+        (self.root / ".claude.json").write_text(
+            json.dumps({"oauthAccount": {"accountUuid": "test"}} if signed_in else {})
+        )
         (self.root / "plugins/installed_plugins.json").write_text(
             json.dumps(
                 {
@@ -352,7 +375,7 @@ def test_status_reads_plugin_enabled_flag(machine, enabled, hook):
     state = "on" if enabled else "off"
     assert doc["status"] == state
     assert doc["skill"] == ("enabled" if enabled else "disabled")
-    assert ["plugin", "list", "--json"] in machine.calls()
+    assert machine.calls() == []  # AC58: running claude writes to the home
     assert not doc.get("restart_note")
     assert (
         CliRunner().invoke(cli.delegation_group, ["status"]).output
@@ -396,7 +419,9 @@ def test_legacy_plugin_and_rows_are_removed_once(machine, action):
     settings.write_text(json.dumps(before))
     assert machine.run(action)[0] == 0
     assert machine.plugins() == {CUSTOMER: action == "on"}
-    assert json.loads(settings.read_text()) == keep
+    kept = json.loads(settings.read_text())
+    kept.pop("enabledPlugins")  # Claude Code's own record of the switch
+    assert kept == keep
     stamp = settings.stat().st_mtime_ns
     assert machine.run(action)[0] == 0
     assert (
@@ -672,7 +697,7 @@ def test_signed_out_status_reads_components_independently(machine, list_availabl
     machine.configure({CUSTOMER: True}, signed_in=False)
     machine.hook = machine.mask = True
     if not list_available:
-        (machine.root / "list-unreadable").touch()
+        (machine.root / "settings.json").write_text('{"enabledPlugins": []}')
     code, doc = machine.run("status")
     assert code == 0
     assert doc["claude_code"] == "signed_out"
@@ -680,7 +705,7 @@ def test_signed_out_status_reads_components_independently(machine, list_availabl
     assert doc["skill"] == ("enabled" if list_available else "unknown")
     assert doc["status"] == ("on" if list_available else "unknown")
     assert "sign in" in doc["fix"].lower()
-    assert ["plugin", "list", "--json"] in machine.calls()
+    assert machine.calls() == []
 
 
 def test_enabled_plugin_without_models_can_still_be_turned_off(tmp_path, monkeypatch):
