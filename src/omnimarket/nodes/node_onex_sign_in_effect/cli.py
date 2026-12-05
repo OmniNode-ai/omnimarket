@@ -84,6 +84,7 @@ _REPLACED_BY_LOGIN: Final = frozenset(
     }
 )
 _RUN_LOGIN: Final[str] = "Not signed in. Run onex login first."
+_NEXT_SIGN_IN: Final[str] = "Run onex login to sign in."
 
 
 def _plain(exc: ModelOnexError) -> str:
@@ -103,6 +104,10 @@ def _http() -> httpx.Client:
     return open_sign_in_client()
 
 
+def _named(environments: Mapping[str, ModelSignInEnvironment]) -> str:
+    return ", ".join(environments[n].explained_name for n in sorted(environments))
+
+
 def _current_environment(store: StoreSignInSession) -> ModelSignInEnvironment:
     try:
         default, environments = load_sign_in_environments()
@@ -112,7 +117,7 @@ def _current_environment(store: StoreSignInSession) -> ModelSignInEnvironment:
     if chosen not in environments:
         raise click.ClickException(
             f"the chosen environment {chosen!r} is not available; onex can sign "
-            f"in to: {', '.join(sorted(environments))}. Run onex settings "
+            f"in to: {_named(environments)}. Run onex settings "
             f"--environment {default}."
         )
     return environments[chosen]
@@ -312,7 +317,7 @@ def login_command(
             else:
                 if fresh is not None:
                     click.echo(
-                        f"Already signed in to {environment.name} as {fresh.email}. "
+                        f"Already signed in to {environment.display_name} as {fresh.email}. "
                         "Run onex logout first to sign in as someone else."
                     )
                     return
@@ -324,7 +329,9 @@ def login_command(
             if with_code:
                 session = _code_sign_in(service, open_pages=can_open)
             elif can_open:
-                click.echo(f"Opening your browser to sign in to {environment.name}...")
+                click.echo(
+                    f"Opening your browser to sign in to {environment.display_name}..."
+                )
                 session = service.sign_in_with_browser(
                     open_browser=webbrowser.open, timeout_seconds=timeout_seconds
                 )
@@ -333,7 +340,7 @@ def login_command(
             if session is None:
                 device = service.start_device_sign_in()
                 click.echo(
-                    f"To sign in to {environment.name}, open "
+                    f"To sign in to {environment.display_name}, open "
                     f"{device.verification_uri} and enter the code {device.user_code}"
                 )
                 click.echo(f"Or open {device.verification_uri_complete}")
@@ -360,7 +367,7 @@ def login_command(
         )
     ):
         _revoke_replaced(environment, existing)
-    click.echo(f"Signed in to {environment.name} as {session.email}.")
+    click.echo(f"Signed in to {environment.display_name} as {session.email}.")
 
 
 def _say_kept(kept: Path | None) -> None:
@@ -445,17 +452,17 @@ def logout_command() -> None:
                 store.clear(environment.name)
         except ModelOnexError as exc:
             raise click.ClickException(_plain(exc)) from exc
-        click.echo(f"Signed out of {environment.name} on this machine.")
+        click.echo(f"Signed out of {environment.display_name} on this machine.")
         _warn_server_sign_out_unconfirmed(_plain(unreadable))
         return
     if session is None:
-        click.echo(f"Not signed in to {environment.name}.")
+        click.echo(f"Not signed in to {environment.display_name}. {_NEXT_SIGN_IN}")
         return
     try:
         reason = _sign_out(store, environment, session)
     except ModelOnexError as exc:
         raise click.ClickException(_plain(exc)) from exc
-    click.echo(f"Signed out of {environment.name} ({session.email}).")
+    click.echo(f"Signed out of {environment.display_name} ({session.email}).")
     if reason is not None:
         _warn_server_sign_out_unconfirmed(reason)
 
@@ -467,6 +474,7 @@ def _settings_lines(
         "signed_in": session is not None,
         "account": session.email if session is not None else None,
         "environment": environment.name,
+        "environment_label": environment.label,
         "dashboard": environment.dashboard,
         "gateway": environment.gateway,
         # What --environment can switch to: the environments the file ships.
@@ -508,7 +516,7 @@ def _settings_view(
         if new_environment not in environments:
             raise click.ClickException(
                 f"{new_environment} is not available yet; onex can sign in to: "
-                f"{', '.join(sorted(environments))}."
+                f"{_named(environments)}."
             )
         try:
             old_session = store.load(environment.name)
@@ -518,7 +526,9 @@ def _settings_view(
                 store.clear(environment.name)
         if old_session is not None:
             reason = _sign_out(store, environment, old_session)
-            say(f"Signed out of {environment.name} ({old_session.email}) first.")
+            say(
+                f"Signed out of {environment.display_name} ({old_session.email}) first."
+            )
             if reason is not None:
                 say(f"The server-side sign-out could not be confirmed: {reason}")
         store.choose_environment(new_environment)
@@ -536,7 +546,10 @@ def _settings_view(
     "new_environment",
     type=click.Choice(_ENVIRONMENT_CHOICES),
     default=None,
-    help="Switch environment; signs you out of the current one first.",
+    help=(
+        "Switch environment (dev is the OmniNode development service); "
+        "signs you out of the current one first."
+    ),
 )
 @click.option("--json", "as_json", is_flag=True, default=False, help="Print JSON.")
 def settings_command(new_environment: str | None, as_json: bool) -> None:
@@ -549,5 +562,9 @@ def settings_command(new_environment: str | None, as_json: bool) -> None:
         click.echo(json.dumps(lines, sort_keys=True))
         return
     click.echo(f"Account:      {lines['account'] or 'Not signed in'}")
-    click.echo(f"Environment:  {lines['environment']}")
+    label = lines["environment_label"]
+    meaning = f" ({label})" if label else ""
+    click.echo(f"Environment:  {lines['environment']}{meaning}")
     click.echo(f"Dashboard:    {lines['dashboard']}")
+    if not lines["signed_in"]:
+        click.echo(_NEXT_SIGN_IN)

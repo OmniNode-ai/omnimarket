@@ -1701,7 +1701,7 @@ _SIGN_IN_WAIT_LINE = "Waiting for sign-in to complete..."
 # What `settings_view` says during a switch: the first is shown as written, the
 # second ends in the server's raw reason and gets plain words instead.
 _SIGNED_OUT_LINE = re.compile(
-    r"Signed out of [\w.-]+"
+    r"Signed out of [\w. -]+?"
     r" (\([^\s()]+@[^\s()]+\) first|on this machine; it is not available)\."
 )
 _UNCONFIRMED_LINE = "The server-side sign-out could not be confirmed:"
@@ -7781,11 +7781,15 @@ class SettingsScreen(ModalScreen[None]):
     async def _show(self, view: Mapping[str, object], said: list[str]) -> None:
         account = view.get("account") or _say("header_signed_out")
         current = str(view.get("environment") or "")
+        label = view.get("environment_label")
         self.query_one("#saccount", Static).update(
             _say("settings_account", account=account)
         )
         self.query_one("#senvironment", Static).update(
-            _say("settings_environment", environment=current)
+            _say(
+                "settings_environment",
+                environment=f"{current} ({label})" if label else current,
+            )
         )
         self.query_one("#sdashboard", Static).update(
             _say("settings_dashboard", dashboard=view.get("dashboard") or "")

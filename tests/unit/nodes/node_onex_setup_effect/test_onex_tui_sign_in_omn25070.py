@@ -500,3 +500,21 @@ async def test_a_blocked_click_on_the_dashboard_keeps_the_open_tab_selected() ->
         await app.workers.wait_for_complete()
         await pilot.pause()
         assert app.screen.query_one("#tab-delegation").has_class("-open")
+
+
+async def test_settings_says_what_the_environment_is(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = "the OmniNode development service"
+    monkeypatch.setattr(
+        cli_tui,
+        "settings_view",
+        lambda _env, _say: {**_view(account=_EMAIL), "environment_label": service},
+    )
+    app = _app(_Runner([]), _Account(_EMAIL))
+    async with app.run_test() as pilot:
+        await _type(pilot, "/settings")
+        await pilot.press("enter")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert f"dev ({service})" in app.screen.shown_text()
