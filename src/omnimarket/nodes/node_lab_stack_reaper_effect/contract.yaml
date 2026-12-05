@@ -36,6 +36,20 @@ event_bus:
 
 runtime_dispatch:
   external_trigger: Scheduled local timer running python -m omnimarket.nodes.node_lab_stack_reaper_effect; no bus command topic.
+  # A scheduled local timer or an operator runs one pass from the module entry point; nothing on the bus starts this node.
+  on_demand:
+    command: python -m omnimarket.nodes.node_lab_stack_reaper_effect, run by the scheduled local timer or by an operator
+    owner: OmniNode Platform Team
+
+env_dependencies:
+  ONEX_LAB_STACK_LEASE_DIR:
+    required: false
+    default: ""
+    description: "The directory holding one lease store per docker daemon. Empty: ~/.omninode/lab-stack-leases."
+  ONEX_LANE_MANIFEST:
+    required: false
+    default: ""
+    description: "The lane census file the ledger-host snapshot reads. Empty: the request's census path, then the workspace config root's lane census; a scheduled pass with no census refuses before Docker effects."
 
 handler_routing:
   routing_strategy: operation_match
