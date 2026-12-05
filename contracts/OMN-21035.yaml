@@ -30,11 +30,11 @@ dod_evidence:
     binds_ac:
       - AC1
   - id: dod-omn21035-ac3-accepted-20261204t0945z
-    description: 'AC3: an observe-mode dry-run start calls none of the acting sub-handlers (closeout, rsd_fill, classify, dispatch), dispatches zero tickets and publishes only phase-transition events. Re-run by the accepting lane at omnimarket origin/dev 40956b3433: 1 passed. The test file is absent at the parent of the implementing merge 886690e966.'
+    description: 'AC3: an observe-mode dry-run start dispatches no build, fills no ticket and writes nothing to Linear or GitHub, and a test refuses the opposite. The bound test closes every socket connect and subprocess spawn for an observe dry-run start, requires zero calls to the close-out, ticket-fill, classify and dispatch sub-handlers, and runs a full-mode control that reaches them. The test directory is absent at the merge base, so the command exits nonzero there.'
     source: manual
     checks:
       - check_type: test_passes
-        check_value: uv run pytest tests/unit/nodes/node_build_loop_orchestrator/test_observe_dry_run_start.py::test_start_route_dispatch_emits_phase_events_and_one_result_and_acts_on_nothing -q --no-cov
+        check_value: uv run pytest tests/nodes/node_build_loop_orchestrator -q -k observe --no-cov
         cwd: .
     binds_ac:
       - AC3
