@@ -109,7 +109,8 @@ def _slice_contract(*delivered: dict[str, str]) -> dict[str, Any]:
 
 
 def _items(contract: dict[str, Any]) -> list[Any]:
-    return contract["dod_evidence"]
+    items: list[Any] = contract["dod_evidence"]
+    return items
 
 
 def _drift(contract: dict[str, Any], labels: tuple[str, ...]) -> tuple[Any, ...]:
@@ -200,7 +201,7 @@ def test_ac3_a_malformed_delivered_by_entry_binds_nothing(
 
 
 def test_ac3_done_write_refuses_an_unbound_criterion_even_with_delivered_by() -> None:
-    contract = _repo_contract(["AC1"])
+    contract: dict[str, Any] = _repo_contract(["AC1"])
     contract["dod_evidence"][0]["delivered_by"] = [_delivered("AC9", _CHANGE_2)]
     verdict = _evaluate(contract, lambda _change: True)
     assert verdict.outcome is EnumRepoEvidenceOutcome.REFUSED
@@ -222,9 +223,9 @@ def _evaluate(contract: dict[str, object], merged: Any) -> Any:
     )
 
 
-def _delivering_contract() -> dict[str, object]:
-    contract = deepcopy(_repo_contract(["AC1"]))
-    contract["dod_evidence"][0]["delivered_by"] = [_delivered("AC2", _CHANGE_2)]  # type: ignore[index]
+def _delivering_contract() -> dict[str, Any]:
+    contract: dict[str, Any] = deepcopy(_repo_contract(["AC1"]))
+    contract["dod_evidence"][0]["delivered_by"] = [_delivered("AC2", _CHANGE_2)]
     return contract
 
 
@@ -262,7 +263,7 @@ def test_ac2_done_write_refuses_with_no_merge_reader() -> None:
 
 def test_ac2_one_open_change_among_merged_ones_refuses() -> None:
     contract = _delivering_contract()
-    contract["dod_evidence"][0]["delivered_by"].append(_delivered("AC1", _CHANGE_3))  # type: ignore[index]
+    contract["dod_evidence"][0]["delivered_by"].append(_delivered("AC1", _CHANGE_3))
     verdict = _evaluate(contract, lambda change: change == _CHANGE_2)
     assert verdict.outcome is EnumRepoEvidenceOutcome.REFUSED
     assert _CHANGE_3 in verdict.detail
