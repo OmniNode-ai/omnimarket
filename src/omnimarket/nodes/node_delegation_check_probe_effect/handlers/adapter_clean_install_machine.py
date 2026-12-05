@@ -236,6 +236,20 @@ def observation_from_driver(
     )
 
 
+def _tool_python_version(root: Path, package: str | None) -> str:
+    """The ``version_info`` the install's own ``pyvenv.cfg`` records, or empty when it cannot be read."""
+    cfg = root / "tool" / (package or "") / "pyvenv.cfg"
+    try:
+        lines = cfg.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return ""
+    for line in lines:
+        key, sep, value = line.partition("=")
+        if sep and key.strip() == "version_info":
+            return value.strip()
+    return ""
+
+
 class CleanInstallCustomerMachine:
     def __init__(
         self,
@@ -495,6 +509,20 @@ class CleanInstallCustomerMachine:
                     install_rc=install.rc,
                     parameter_findings=(
                         f"floor|the install exited {install.rc}: {install.stderr.strip()[-300:]}",
+                    ),
+                )
+            if not (root / "bin" / "onex").exists():
+                # The line exited 0 but linked no onex: the guide installs a package that declares no launcher. That is the
+                # product's install line, named once, never three clauses read off a driver that could not start onex.
+                return ModelSurfaceObservation(
+                    guides_lead_with_local=leads,
+                    install_rc=install.rc,
+                    install_linked_onex=False,
+                    install_interpreter_matches=interpreter_matches(
+                        usable, _tool_python_version(root, usable.package)
+                    ),
+                    parameter_findings=(
+                        f"floor|the install put no onex on PATH: `{usable.package}` installed with rc 0 but declares no onex launcher",
                     ),
                 )
             python = root / "tool" / (usable.package or "") / "bin" / "python"
