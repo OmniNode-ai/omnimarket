@@ -52,5 +52,5 @@ dod_evidence:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/contracts/test_model_call_inventory.py -q --no-cov -n 0 -p no:randomly -k test_control_a_file_with_no_row_is_refused
+    check_value: uv run pytest tests/unit/contracts/test_model_call_inventory.py -q --no-cov -n 0 -p no:randomly -k test_the_five_files_dev_added_each_have_a_classified_row
     cwd: .

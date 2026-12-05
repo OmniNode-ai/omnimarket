@@ -146,6 +146,22 @@ def test_every_real_direct_call_names_scope_and_callers_that_exist() -> None:
     assert problems == []
 
 
+DEV_ADDED_FILES = (
+    "src/omnimarket/handlers/routing/byok_catalog_providers.py",
+    "src/omnimarket/handlers/routing/vllm_input_token_meter.py",
+    "src/omnimarket/nodes/node_c30_claude_code_plugin_probe_effect/handlers/probe_c30.py",
+    "src/omnimarket/nodes/node_delegation_check_probe_effect/handlers/clean_dashboard_driver.py",
+    "src/omnimarket/nodes/node_delegation_check_probe_effect/handlers/clean_delegation_driver.py",
+)
+
+
+def test_the_five_files_dev_added_each_have_a_classified_row() -> None:
+    rows = {r["path"]: r for r in _load(INVENTORY)["rows"]}
+    missing = [f for f in DEV_ADDED_FILES if f not in rows]
+    assert missing == []
+    assert all(rows[f]["class"] in CLASSES for f in DEV_ADDED_FILES)
+
+
 def test_scan_finds_the_forty_files_the_inventory_covers() -> None:
     assert len(_source_files_naming_the_route()) == _load(INVENTORY)["counts"]["files"]
 
