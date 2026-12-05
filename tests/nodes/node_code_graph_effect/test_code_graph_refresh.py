@@ -265,7 +265,7 @@ def test_the_refresh_schedule_renders_the_refresh_verb_and_ten_minute_timer(
     result = scheduler.install(
         "example-host",
         omni_root=tmp_path / "root",
-        overlay_root=tmp_path / "overlays",
+        overlay_root=tmp_path / "config_layers",
         dry_run=True,
     )
     assert result.exit_code == 0, result.stderr
@@ -395,7 +395,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
     clones = tmp_path / "clones"
     make_clone(clones, "example_core", CORE)
     make_clone(clones, "example_app", APP)
-    roots = tmp_path / "overlays"
+    roots = tmp_path / "config_layers"
     document = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
     document["graph_backend"] = "git"
     target = roots / "node_code_graph_effect" / "overlay.yaml"
@@ -941,7 +941,7 @@ def test_every_writing_unit_renders_the_one_state_directory_variable(
         result = scheduler.install(
             "example-host",
             omni_root=root,
-            overlay_root=tmp_path / "overlays",
+            overlay_root=tmp_path / "config_layers",
             dry_run=True,
         )
         assert result.exit_code == 0, result.stderr
