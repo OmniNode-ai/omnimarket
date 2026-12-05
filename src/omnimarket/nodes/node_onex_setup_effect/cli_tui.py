@@ -77,6 +77,7 @@ from textual.containers import (
 from textual.content import Content
 from textual.coordinate import Coordinate
 from textual.css.query import NoMatches
+from textual.notifications import Notification, SeverityLevel
 from textual.screen import ModalScreen, Screen
 from textual.theme import Theme
 from textual.timer import Timer
@@ -120,6 +121,13 @@ from omnimarket.nodes.node_onex_setup_effect.cli_dashboard_page import (
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_delegation_page import (
     switch_box,
+)
+from omnimarket.nodes.node_onex_setup_effect.cli_feedback import (
+    NotificationStore,
+    RemovalUndo,
+    SlowJob,
+    ToastStack,
+    terminal_notification,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_history import (
     HistoryUnreadableError,
@@ -207,6 +215,7 @@ from omnimarket.nodes.node_onex_setup_effect.plain_messages import (
 
 if TYPE_CHECKING:
     from omnimarket.handlers.model_catalog import ModelsDevIndex
+    from omnimarket.handlers.model_removal_undo import ModelRemovalSnapshot
     from omnimarket.handlers.routing.byok_model_listing import (
         ModelByokListedModel,
         ModelByokModelListing,
@@ -1271,6 +1280,25 @@ def _server_entry(
 _ResultT = TypeVar("_ResultT")
 
 
+def _notify_after_seconds() -> float:
+    return tui_design().feedback.notify_after_seconds
+
+
+def _slow_job(
+    screen: Screen[Any], label: str, spot: Callable[[], Static | None]
+) -> SlowJob:
+    """The spinner and job chip of what runs on ``screen`` from now (AC27)."""
+    design = tui_design()
+    return SlowJob(
+        screen,
+        _say(label),
+        spot=spot,
+        frames=_spinner_frames(),
+        frame_seconds=design.activity.frame_seconds,
+        after=design.feedback.slow_seconds,
+    )
+
+
 def _tab_hint(name: str) -> Text:
     """A tab's one footer line: each part's first word is its key, in bold."""
     return _hint_text(_say(name))
@@ -1640,7 +1668,22 @@ class _TabbedScreen(ModalScreen[_ResultT]):
         if self.NOTE_FOLDS:
             widget.display = bool(str(line))
 
-    def _run(self, action: Callable[[OnexTui], Awaitable[Text | str | None]]) -> None:
+    def _note_widget(self) -> Static | None:
+        found = self.query(self.NOTE)
+        return found.first(Static) if found else None
+
+    def action_undo_removal(self) -> None:
+        """u, for as long as the last removal can be undone (AC27)."""
+        app = self.app
+        if isinstance(app, OnexTui) and app.can_undo():
+            self._run(lambda app: app.undo_removal())
+
+    def _run(
+        self,
+        action: Callable[[OnexTui], Awaitable[Text | str | None]],
+        *,
+        job: str = "job_working",
+    ) -> None:
         """Run an action while the tab stays open, then show how it went and
         what is set up now (OMN-23413: only Esc closes a tab)."""
         app = self.app
@@ -1650,15 +1693,19 @@ class _TabbedScreen(ModalScreen[_ResultT]):
         self._note(_say("working"))
 
         async def go() -> None:
+            slow = _slow_job(self, job, self._note_widget)
             try:
                 outcome = await action(app)
                 self._selection = await app.load_selection()
                 self._show_selection()
+                slow.stop()
                 if outcome is not None:
                     self._note(outcome)
             except Exception as error:
+                slow.stop()
                 self._problem(error)
             finally:
+                slow.stop()
                 self._busy = False
 
         self.run_worker(go(), exclusive=True, group="tab-action")
@@ -1881,6 +1928,7 @@ class SignInScreen(Screen[None]):
             return
         app = cast(OnexTui, self.app)
         app.sign_command_worked("login")
+        app.toast(_say("signed_in_toast"), "success")
         app.show_account(signed_in_account())
         app.refresh_status_soon()
         self.again = False
@@ -2359,6 +2407,7 @@ class ProvidersScreen(_TabbedScreen[None]):
     #details { height: auto; padding: 0 2; }
     """
     BINDINGS = [
+        Binding("u", "undo_removal", show=False),
         Binding("escape", "cancel", "Back"),
         Binding("k", "change_key", show=False),
         Binding("t", "test", show=False),
@@ -2715,6 +2764,9 @@ class ProvidersScreen(_TabbedScreen[None]):
             return
         if char in ("k", "r", "t", "x", "?"):
             return
+        app = self.app
+        if char == "u" and isinstance(app, OnexTui) and app.can_undo():
+            return  # undoes the removal; any other time it starts a search
         search.focus()
         search.value += char
         search.cursor_position = len(search.value)
@@ -2803,7 +2855,9 @@ class ProvidersScreen(_TabbedScreen[None]):
         if not provider or not self._is_yours(provider):
             return
         self._note(_say("testing_provider", provider=_label(provider)))
-        self._run(lambda app: app.test_provider(provider, every=True))
+        self._run(
+            lambda app: app.test_provider(provider, every=True), job="job_testing"
+        )
 
     def action_remove(self) -> None:
         provider = self.current()
@@ -2835,7 +2889,7 @@ class ProvidersScreen(_TabbedScreen[None]):
 
         def answered(remove: bool | None) -> None:
             if remove:
-                self._run(remove_confirmed)
+                self._run(remove_confirmed, job="job_removing")
             else:
                 self.query_one("#providers").focus()
 
@@ -3661,7 +3715,15 @@ class ProviderModelsScreen(SetupScreen):
             self._close()
             return
         self._busy = True
-        self.run_worker(self._prepare_save(added, removed))
+        slow = _slow_job(self, "job_saving", self._note_widget)
+
+        async def save_slowly() -> None:
+            try:
+                await self._prepare_save(added, removed)
+            finally:
+                slow.stop()
+
+        self.run_worker(save_slowly())
 
     async def _prepare_save(
         self,
@@ -3797,6 +3859,9 @@ class ProviderModelsScreen(SetupScreen):
                     _say("add_failed_test", model=", ".join(failures)),
                     severity="warning",
                 )
+            if not failures:
+                changed = ", ".join((*models, *removed)) or self._provider()
+                app.toast(_say("key_saved", models=changed), "success")
             self.dismiss(None)
             if models and not failures:
                 app.run_worker(app.switch_tab("model"), group="tabs", exclusive=True)
@@ -5299,6 +5364,7 @@ class ModelPickScreen(_TabbedScreen[None]):
     ModelPickScreen.-stacked #model-scroll { height: auto; }
     """
     BINDINGS = [
+        Binding("u", "undo_removal", show=False),
         Binding("escape", "cancel", _say("button_cancel")),
         Binding("t", "test", show=False),
         Binding("x,delete", "remove", show=False),
@@ -5577,7 +5643,7 @@ class ModelPickScreen(_TabbedScreen[None]):
             return
         provider, label = entry.provider, _label(entry.provider)
 
-        self._run(lambda app: app.test_models_of(provider))
+        self._run(lambda app: app.test_models_of(provider), job="job_testing")
         self._note(_say("model_testing", provider=label))
 
     @on(ModelTable.Chosen)
@@ -5690,7 +5756,7 @@ class ModelPickScreen(_TabbedScreen[None]):
 
         def answered(yes: bool | None) -> None:
             if yes:
-                self._run(remove)
+                self._run(remove, job="job_removing")
             else:
                 table.focus_rows()
 
@@ -5857,7 +5923,8 @@ class DockerScreen(_TabbedScreen[None]):
     DockerScreen.-shelled #dockerbox { padding: 1 0 1 1; layout: horizontal; }
     #docker-stack { width: 6fr; margin-right: 1; overflow-y: auto; }
     #docker-about { width: 5fr; }
-    #xstate, #xnote, #docker-services, #docker-action { height: auto; }
+    #xstate, #xnote, #docker-services, #docker-action, #docker-steps { height: auto; }
+    #docker-steps Static { height: 1; }
     #docker-services, #docker-action { margin-top: 1; }
     """
     BINDINGS = [
@@ -5877,6 +5944,9 @@ class DockerScreen(_TabbedScreen[None]):
         with Horizontal(id="dockerbox"):
             with DockerPanel(tui_design().docker.title, id="docker-stack"):
                 yield Static("", id="xstate")
+                with Vertical(id="docker-steps"):
+                    for at in range(3):
+                        yield Static("", id=f"docker-step-{at}")
                 yield Static("", id="docker-services")
                 yield Static("", id="docker-action")
                 yield Static("", id="xnote")
@@ -5885,6 +5955,7 @@ class DockerScreen(_TabbedScreen[None]):
 
     def on_mount(self) -> None:
         self.query_one("#xnote").display = False
+        self.query_one("#docker-steps").display = False
         self.action_refresh_stack()
 
     def action_refresh_stack(self) -> None:
@@ -5985,8 +6056,20 @@ class DockerScreen(_TabbedScreen[None]):
                 # Stopping asks first (AC40); Cancel holds the keyboard.
                 if self._up and not await app.push_screen_wait(StopStackScreen()):
                     return
-                result = await (app.docker_stop() if self._up else app.docker_start())
-                await self._read_state()
+                stopping = self._up
+                self._note("")
+                slow = self._step(1, stopping=stopping)
+                try:
+                    result = await (
+                        app.docker_stop() if stopping else app.docker_start()
+                    )
+                    slow.stop()
+                    slow = self._step(2, stopping=stopping)
+                    await self._read_state()
+                finally:
+                    slow.stop()
+                    with contextlib.suppress(NoMatches):
+                        self.query_one("#docker-steps").display = False
                 self._note(result)
             except Exception as error:
                 self._problem(error)
@@ -5994,6 +6077,24 @@ class DockerScreen(_TabbedScreen[None]):
                 self._busy = False
 
         self.run_worker(toggle(), group="docker-action")
+
+    def _step(self, current: int, *, stopping: bool) -> SlowJob:
+        """The start or stop as a list of steps, the ``current`` one running."""
+        verb = "stop" if stopping else "start"
+        names = ("check", verb, "read")
+        glyphs = tui_design().glyphs
+        for at, name in enumerate(names):
+            words = _say(f"docker_step_{name}")
+            if at != current:
+                mark = glyphs.done if at < current else glyphs.unchanged
+                words = f"{mark} {words}"
+            self.query_one(f"#docker-step-{at}", Static).update(words)
+        self.query_one("#docker-steps").display = True
+        return _slow_job(
+            self,
+            f"job_docker_{verb}",
+            lambda: self.query_one(f"#docker-step-{current}", Static),
+        )
 
     def action_show_log(self) -> None:
         self.app.push_screen(DockerLogScreen(cast(OnexTui, self.app).docker_log))
@@ -7699,9 +7800,10 @@ class SettingsScreen(ModalScreen[None]):
     #senvs Static { width: auto; margin-right: 1; }
     #senvs Button { width: auto; margin-right: 1; }
     #settings-theme { margin: 1 0; }
+    #settings-notify { margin-bottom: 1; }
     /* One filled line: the library's raised edges need a painted screen. */
-    #settings-theme, #senvs Button { height: 1; min-width: 10; border: none; padding: 0 1; background: $chip; color: $foreground; }
-    #settings-theme:focus, #senvs Button:focus { background: $select-tint; text-style: bold; }
+    #settings-theme, #settings-notify, #senvs Button { height: 1; min-width: 10; border: none; padding: 0 1; background: $chip; color: $foreground; }
+    #settings-theme:focus, #settings-notify:focus, #senvs Button:focus { background: $select-tint; text-style: bold; }
     #snote { height: auto; }
     """
     BINDINGS = [
@@ -7724,11 +7826,26 @@ class SettingsScreen(ModalScreen[None]):
             yield Static("", id="sdashboard", classes="srow")
             yield Static("", id="stheme", classes="srow")
             yield Button(_say("settings_theme_button"), id="settings-theme")
+            yield Static("", id="snotify", classes="srow")
+            yield Button("", id="settings-notify")
             yield Static("", id="snote")
 
     def on_mount(self) -> None:
         mount_shell(self, "settings")
+        self._show_notifications()
         self.run_worker(self._read(None), exclusive=True, group="settings")
+
+    def _show_notifications(self) -> None:
+        """The desktop notification switch (AC28): this machine's own, so it
+        shows whether or not the account can be read."""
+        on = cast("OnexTui", self.app).desktop_notifications
+        state = _say(f"settings_notifications_{'on' if on else 'off'}")
+        self.query_one("#snotify", Static).update(
+            _say("settings_notifications", state=state)
+        )
+        self.query_one("#settings-notify", Button).label = _say(
+            f"settings_notifications_turn_{'off' if on else 'on'}"
+        )
 
     def shown_text(self) -> str:
         """What the person can read on this screen, for the tests and the log."""
@@ -7798,7 +7915,15 @@ class SettingsScreen(ModalScreen[None]):
 
     async def on_button_pressed(self, event: Button.Pressed) -> None:
         button = event.button.id or ""
-        if button == "settings-theme":
+        if button == "settings-notify":
+            app = cast("OnexTui", self.app)
+            wanted = not app.desktop_notifications
+            if NotificationStore.save(wanted):
+                app.desktop_notifications = wanted
+                self._show_notifications()
+            else:
+                app.toast(_say("settings_notifications_unsaved"), "error")
+        elif button == "settings-theme":
             await cast("OnexTui", self.app).open_tab("themes")
         elif button.startswith("env-"):
             self.run_worker(
@@ -8119,6 +8244,7 @@ class OnexTui(App[int]):
     TITLE = "onex"
     CSS = """
     Screen { layout: vertical; }
+    ToastRack { dock: top; align: right top; margin-bottom: 0; margin-top: 1; }
     /* A tab covers the main screen: the welcome behind must not show at its edges
        (Textual leaves a modal screen transparent in ANSI colour). */
     _TabbedScreen { background: $background; }
@@ -8127,7 +8253,7 @@ class OnexTui(App[int]):
     #too-small { display: none; width: 100%; height: auto; padding: 1 2; text-align: center; }
     _TabbedScreen.-small > * { display: none; }
     _TabbedScreen.-small > #too-small { display: block; }
-    Screen { layers: default who; }
+    Screen { layers: default who job; }
     #who { layer: who; dock: right; width: auto; height: 1; padding: 0 1; background: $background; }
     #header { height: 2; padding: 0 1; margin-top: 1; }
     #welcome { display: none; height: auto; margin-top: 1; }
@@ -8253,6 +8379,29 @@ class OnexTui(App[int]):
         self._list_models = list_models
         self._load_status = load_status or globals()["load_status"]
         self._status = StatusStore.load()
+        design = tui_design()
+        self._toasts = ToastStack(
+            self,
+            most=design.feedback.max_toasts,
+            seconds={
+                "success": design.feedback.success_seconds,
+                "info": design.feedback.info_seconds,
+                "warning": design.feedback.warning_seconds,
+            },
+            glyphs={
+                "success": design.glyphs.done,
+                "info": design.glyphs.info,
+                "warning": design.glyphs.warning,
+                "error": design.glyphs.error,
+            },
+            strip=(design.glyphs.done, design.glyphs.failed),
+        )
+        #: Settings' switch for desktop notifications (AC28).
+        self.desktop_notifications = NotificationStore.load()
+        #: What reads and restores a removal; the real CLI's own stores only.
+        self.removal_undo = RemovalUndo() if runner is None else None
+        #: The last removal: what was read, until when, what, delegation then.
+        self._undo: tuple[ModelRemovalSnapshot, float, str, bool] | None = None
         self._last_run = ""
         #: The last run without its run id, for a narrow window.
         self._last_run_short = ""
@@ -8665,6 +8814,8 @@ class OnexTui(App[int]):
         if not isinstance(event, events.Key) or event.is_forwarded:
             await super().on_event(event)
             return
+        if event.key == "escape" and self._toasts.dismiss_errors():
+            return  # an error stays until Esc, and that Esc only clears it
         replay = event in self._replays
         if replay:
             self._replays.remove(event)
@@ -8723,14 +8874,154 @@ class OnexTui(App[int]):
         """The main screen: its log and status bar, even while a tab is open."""
         return cast(Screen[object], self.screen_stack[0])
 
-    def _toast(self, line: Text | str, *, ok: bool) -> None:
-        """A pop-up over whatever is open: green Done or red Failed, with the line."""
+    def toast(
+        self,
+        words: str,
+        kind: str,
+        *,
+        title: str = "",
+        seconds: float | None = None,
+    ) -> None:
+        """One toast at the top right, of ``kind`` success, info, warning or
+        error (AC27)."""
+        severity: SeverityLevel = "information"
+        if kind == "warning" or kind == "error":
+            severity = "warning" if kind == "warning" else "error"
         self.notify(
-            line.plain if isinstance(line, Text) else line,
-            title=_say("toast_done" if ok else "toast_failed"),
-            severity="information" if ok else "error",
-            timeout=tui_design().toast_seconds,
+            words,
+            title=title,
+            severity=severity,
+            timeout=seconds,
+            markup=False,
+            kind=kind,
         )
+
+    def notify(
+        self,
+        message: str,
+        *,
+        title: str = "",
+        severity: SeverityLevel = "information",
+        timeout: float | None = None,
+        markup: bool = True,
+        kind: str = "",
+    ) -> None:
+        """Every pop-up, Textual's own too, keeps AC27's times and its limit.
+        ``timeout`` counts only with ``kind``: otherwise the severity sets it."""
+        seconds = timeout if kind else None
+        kind = kind or {"information": "info"}.get(severity, severity)
+        self._toasts.add(message, kind, title=title, seconds=seconds, markup=markup)
+
+    def _refresh_notifications(self) -> None:
+        super()._refresh_notifications()
+        self.call_after_refresh(self._toasts.mark)
+
+    def _unnotify(self, notification: Notification, refresh: bool = True) -> None:
+        super()._unnotify(notification, refresh)
+        self.call_later(self._toasts.release)
+
+    def clear_notifications(self) -> None:
+        self._toasts.forget()
+        super().clear_notifications()
+
+    def _toast(self, line: Text | str, *, ok: bool, fix: str = "") -> None:
+        """How an action ended, over whatever is open; a failure says its fix."""
+        words = line.plain if isinstance(line, Text) else line
+        if fix and not ok:
+            words = f"{words}\n{_say(fix)}"
+        self.toast(
+            words,
+            "success" if ok else "error",
+            title=_say("toast_done" if ok else "toast_failed"),
+        )
+
+    def _warn(self, line: Text) -> Text:
+        """A problem the page says in amber, said in a toast too."""
+        self.toast(line.plain, "warning")
+        return line
+
+    def _notify_desktop(self, what: str, *, ok: bool, started: float) -> None:
+        """Tell a window nobody is looking at that a long job ended (AC28)."""
+        driver = self._driver
+        if (
+            driver is None
+            or self.app_focus
+            or not self.desktop_notifications
+            or time.monotonic() - started < _notify_after_seconds()
+        ):
+            return
+        body = _say("notify_done" if ok else "notify_failed", what=what)
+        for sequence in terminal_notification(
+            _say("notify_title"), body, failed=not ok
+        ):
+            driver.write(sequence)
+        driver.flush()
+
+    def can_undo(self) -> bool:
+        return self._undo is not None and time.monotonic() < self._undo[1]
+
+    async def _before_removal(
+        self, provider: str, entries: Sequence[ModelCatalogEntry]
+    ) -> ModelRemovalSnapshot | None:
+        """Read what a removal can change; None when it cannot be undone."""
+        undo = self.removal_undo
+        if undo is None:
+            return None
+        connections = tuple(
+            dict.fromkeys(e.connection_id for e in entries if e.connection_id)
+        )
+        keyed = not entries or any(not e.connection_id for e in entries)
+        names = (provider,) if keyed and _hosted(provider) else ()
+        try:
+            return await asyncio.to_thread(undo.take, names, connections)
+        except Exception:
+            _LOG.warning("the removal cannot be undone", exc_info=True)
+            return None
+
+    async def _keep_for_undo(
+        self,
+        snapshot: ModelRemovalSnapshot | None,
+        what: str,
+    ) -> bool:
+        undo = self.removal_undo
+        self._undo = None
+        if snapshot is None or undo is None:
+            return False
+        try:
+            await asyncio.to_thread(undo.seal, snapshot)
+        except Exception:
+            _LOG.warning("the removal cannot be undone", exc_info=True)
+            return False
+        until = time.monotonic() + tui_design().feedback.undo_seconds
+        self._undo = (snapshot, until, what, self.delegation_on)
+        return True
+
+    async def undo_removal(self) -> Text | None:
+        """Put the last removal back as it was (AC27)."""
+        undo = self.removal_undo
+        if self._undo is None or undo is None or not self.can_undo():
+            self.toast(_say("undo_nothing"), "info")
+            return None
+        snapshot, _, what, delegated = self._undo
+        self._undo = None
+        try:
+            done = await asyncio.to_thread(undo.put_back, snapshot)
+            problem = "undo_changed"
+        except Exception:
+            _LOG.warning("the removal was not undone", exc_info=True)
+            done, problem = False, "undo_failed"
+        await self._refresh_status()
+        if not done:
+            self.toast(_say(problem), "error")
+            return Text(_say(problem), style=_style("warning"))
+        if delegated and not self.delegation_on:
+            await self.apply_delegation(
+                ModelTuiDelegationChoice(
+                    on=True, commands=tui_design().delegation.enable
+                )
+            )
+        self.toast(_say("undo_done", what=what), "success")
+        return Text(_say("undo_done", what=what), style=_style("success"))
 
     def _emit(self, line: str) -> None:
         """A streamed command's output line, into the main log."""
@@ -9562,18 +9853,21 @@ class OnexTui(App[int]):
             if self.sign_command_failed(command):
                 words += "_again"
             self._write(Text(_say(words), style=_style("warning")))
+            self.toast(_say(words), "error")
         else:
             self.sign_command_worked(command)
-            self._say_unconfirmed_logout(said)
+            if not self._say_unconfirmed_logout(said):
+                done = "signed_in_toast" if command == "login" else "signed_out_toast"
+                self.toast(_say(done), "success")
         self.refresh_status_soon()
         self.sync_gate()
 
-    def _say_unconfirmed_logout(self, said: Iterable[str]) -> None:
+    def _say_unconfirmed_logout(self, said: Iterable[str]) -> bool:
         """Say that the server did not confirm a sign-out, where it will be read:
         the log, and the sign-in screen that covers it (OMN-25070 AC9)."""
         line = next((x for x in said if x.startswith(_UNCONFIRMED_LOGOUT_LINE)), "")
         if not line:
-            return
+            return False
         _LOG.debug("onex logout: %s", line)
         self._finish_welcome()
         self._write(Text(_say("logout_unconfirmed"), style=_style("warning")))
@@ -9582,6 +9876,8 @@ class OnexTui(App[int]):
             gates[-1].say(_say("logout_unconfirmed"))
         else:
             self.gate_notice = "logout_unconfirmed"
+        self.toast(_say("logout_unconfirmed"), "warning")
+        return True
 
     async def _shortcut(self, action: str) -> None:
         # /metering is the Dashboard with its Usage panel focused (AC48).
@@ -9726,7 +10022,7 @@ class OnexTui(App[int]):
         if not lines:
             return None
         outcome = Text("\n").join(lines)
-        self._toast(outcome, ok=all_ok)
+        self._toast(outcome, ok=all_ok, fix="fix_test")
         return outcome
 
     async def test_provider(self, provider: str, *, every: bool = False) -> Text:
@@ -9771,14 +10067,29 @@ class OnexTui(App[int]):
             )
             ok = False
         await self._refresh_status()
-        self._toast(outcome, ok=ok)
+        self._toast(outcome, ok=ok, fix="fix_test")
         return outcome
 
     @property
     def delegation_on(self) -> bool:
         return self._status.delegation == "hook"
 
-    async def _finish_removal(self, outcome: Text, *, removed: bool, ok: bool) -> Text:
+    def _say_removal(self, outcome: Text, *, ok: bool, undoable: bool) -> None:
+        if not (ok and undoable):
+            self._toast(outcome, ok=ok, fix="fix_doctor")
+            return
+        seconds = tui_design().feedback.undo_seconds
+        hint = _say("undo_hint", seconds=f"{seconds:g}")
+        self.toast(
+            f"{outcome.plain}\n{hint}",
+            "success",
+            title=_say("toast_done"),
+            seconds=seconds,
+        )
+
+    async def _finish_removal(
+        self, outcome: Text, *, removed: bool, ok: bool, undoable: bool = False
+    ) -> Text:
         if removed and self.delegation_on:
             # Check the actual remainder even if another session changed the selection.
             remaining = await self.load_selection()
@@ -9791,9 +10102,11 @@ class OnexTui(App[int]):
                         on=False, commands=tui_design().delegation.disable
                     )
                 )
+                if undoable:
+                    self._say_removal(outcome, ok=ok, undoable=True)
                 return Text.assemble(outcome, "\n", switched) if switched else outcome
         await self._refresh_status()
-        self._toast(outcome, ok=ok)
+        self._say_removal(outcome, ok=ok, undoable=undoable)
         return outcome
 
     async def test_models_of(self, provider: str) -> Text:
@@ -9809,15 +10122,20 @@ class OnexTui(App[int]):
             _LOG.warning("model test: %s", failed or _last_line(out, err))
         await self._refresh_status()
         if not results:
-            return Text(
-                _say("model_not_tested_now", provider=label), style=_style("warning")
+            return self._warn(
+                Text(
+                    _say("model_not_tested_now", provider=label),
+                    style=_style("warning"),
+                )
             )
         done = _say("model_tested_every", provider=label)
         if any(why(str(r.get("reason"))) == "model_why_key" for r in failed):
-            return Text(f"{done} {_say('model_tested_key')}", style=_style("warning"))
+            return self._warn(
+                Text(f"{done} {_say('model_tested_key')}", style=_style("warning"))
+            )
         if failed:  # amber on the page, never a red pop-up
             said = _say("model_tested_some", count=len(failed))
-            return Text(f"{done} {said}", style=_style("warning"))
+            return self._warn(Text(f"{done} {said}", style=_style("warning")))
         self._toast(done, ok=True)
         return Text(done, style=_style("muted"))
 
@@ -9831,8 +10149,11 @@ class OnexTui(App[int]):
             _LOG.warning("model test: %s", failed or raw)
         await self._refresh_status()
         if not results:
-            return Text(
-                _say("model_not_tested_now", provider=label), style=_style("warning")
+            return self._warn(
+                Text(
+                    _say("model_not_tested_now", provider=label),
+                    style=_style("warning"),
+                )
             )
         done = _say("model_tested_every", provider=label)
         if any(
@@ -9841,10 +10162,12 @@ class OnexTui(App[int]):
             is None
             for r in failed
         ):
-            return Text(f"{done} {_say('model_tested_key')}", style=_style("warning"))
+            return self._warn(
+                Text(f"{done} {_say('model_tested_key')}", style=_style("warning"))
+            )
         if failed:  # amber on the page, never a red pop-up
             said = _say("model_tested_some", count=len(failed))
-            return Text(f"{done} {said}", style=_style("warning"))
+            return self._warn(Text(f"{done} {said}", style=_style("warning")))
         self._toast(done, ok=True)
         return Text(done, style=_style("muted"))
 
@@ -9879,6 +10202,7 @@ class OnexTui(App[int]):
             ("models", "remove-connection", owner, "--yes", "--json")
             for owner in owners
         )
+        snapshot = await self._before_removal(provider, entries)
         any_removed = False
         code, out, err = 0, "", ""
         for command in commands:
@@ -9891,7 +10215,7 @@ class OnexTui(App[int]):
             outcome = Text(
                 _say("remove_last_retry", provider=label), style=_style("warning")
             )
-            return outcome  # said on the page in amber; no red pop-up
+            return self._warn(outcome)  # amber, never a red pop-up
         if code == 0:
             self.last_refused = None
             outcome = Text(
@@ -9909,7 +10233,10 @@ class OnexTui(App[int]):
                 ),
                 style=_style("error"),
             )
-        return await self._finish_removal(outcome, removed=any_removed, ok=code == 0)
+        undoable = code == 0 and await self._keep_for_undo(snapshot, label)
+        return await self._finish_removal(
+            outcome, removed=any_removed, ok=code == 0, undoable=undoable
+        )
 
     async def load_selection(self) -> ModelTuiSelection:
         """The selected models, read through the CLI's own JSON (no second engine)."""
@@ -10043,7 +10370,7 @@ class OnexTui(App[int]):
             outcome = Text(f"{glyphs.done} {done}", style=_style("success"))
         await self._refresh_status()  # the open tab shows the state just read
         if outcome is not None:
-            self._toast(outcome, ok=not failed)
+            self._toast(outcome, ok=not failed, fix="fix_doctor")
         if (
             not failed
             and "skill" in document
@@ -10081,10 +10408,13 @@ class OnexTui(App[int]):
         from omnimarket.nodes.node_onex_setup_effect.cli_stack import start_stack
 
         words = tui_design().docker
+        started = time.monotonic()
         code, err, out = await start_stack()
         output = "\n".join(part.strip() for part in (out, err) if part.strip())
         note = self._docker_failure(code, err, words.failed) if code else words.started
         self.docker_log = redact(Text.from_ansi(output).plain) if output else note
+        self._toast(note, ok=not code, fix="fix_doctor")
+        self._notify_desktop(_say("notify_docker_start"), ok=not code, started=started)
         return Text(note, style=_style("warning" if code else "success"))
 
     @staticmethod
@@ -10130,10 +10460,14 @@ class OnexTui(App[int]):
     async def docker_stop(self) -> Text:
         """Stop the stack without replacing the last start log."""
         words = tui_design().docker
+        started = time.monotonic()
         code, out, err = await self._runner.capture(tuple(words.stop))
+        self._notify_desktop(_say("notify_docker_stop"), ok=not code, started=started)
         if code:
             reason = self._docker_failure(code, err or out, _say("docker_stop_failed"))
+            self._toast(reason, ok=False)
             return Text(reason, style=_style("warning"))
+        self._toast(words.stopped, ok=True)
         return Text(words.stopped, style=_style("success"))
 
     async def dashboard_state(self) -> dict[str, object]:
@@ -10165,6 +10499,7 @@ class OnexTui(App[int]):
         """Start, open or stop the dashboard; the outcome is returned and pops up."""
         words = tui_design().dashboard
         argv = {"start": words.start, "open": words.open, "stop": words.stop}[name]
+        started = time.monotonic()
         code, out, err = await self._runner.capture(tuple(argv))
         document = _last_json_object(out) or {}
         evidence = document.get("evidence")
@@ -10190,7 +10525,11 @@ class OnexTui(App[int]):
                 f"{glyphs.failed} " + words.failed.format(action=name, reason=reason),
                 style=_style("error"),
             )
-        self._toast(line, ok=ok)
+        self._toast(line, ok=ok, fix="fix_doctor")
+        if name != "open":
+            self._notify_desktop(
+                _say(f"notify_dashboard_{name}"), ok=ok, started=started
+            )
         return line
 
     async def remove_model(
@@ -10218,6 +10557,7 @@ class OnexTui(App[int]):
                 "--yes",
                 "--json",
             )
+        snapshot = await self._before_removal(entry.provider, (entry,))
         code, out, err = await self._runner.capture(argv)
         glyphs = tui_design().glyphs
         named = _on_server(entry.model_id, entry.server_url)
@@ -10228,19 +10568,24 @@ class OnexTui(App[int]):
             await self._refresh_status()
             if whole and not last and _LAST_REFUSAL in (err or out or ""):
                 self.last_refused = entry.provider
-                return Text(
-                    _say("remove_last_retry", provider=_label(entry.provider)),
-                    style=_style("warning"),
+                return self._warn(
+                    Text(
+                        _say("remove_last_retry", provider=_label(entry.provider)),
+                        style=_style("warning"),
+                    )
                 )
-            return Text(
-                _say("model_remove_refused", model=named), style=_style("warning")
+            return self._warn(
+                Text(_say("model_remove_refused", model=named), style=_style("warning"))
             )
         outcome = Text(
             f"{glyphs.done} "
             + _say("removed", model=named, provider=_label(entry.provider)),
             style=_style("success"),
         )
-        return await self._finish_removal(outcome, removed=code == 0, ok=code == 0)
+        undoable = await self._keep_for_undo(snapshot, named)
+        return await self._finish_removal(
+            outcome, removed=True, ok=True, undoable=undoable
+        )
 
     async def apply_model(self, picked: tuple[str, str, str]) -> Text | str:
         """Make a model first, or Auto; the outcome goes to the log and is returned."""
@@ -10263,9 +10608,11 @@ class OnexTui(App[int]):
         if code:
             # AC66: amber and one fix; the CLI's words go to the log.
             _LOG.warning("first model not changed: %s", _last_line(out, err))
-            return Text(
-                _say("model_first_refused", model=model.rsplit("/", 1)[-1]),
-                style=_style("warning"),
+            return self._warn(
+                Text(
+                    _say("model_first_refused", model=model.rsplit("/", 1)[-1]),
+                    style=_style("warning"),
+                )
             )
         outcome = Text(f"{glyphs.done} {chosen}", style=_style("success"))
         await self._refresh_status()
@@ -10274,6 +10621,8 @@ class OnexTui(App[int]):
 
     async def _delegate(self, task: str) -> None:
         self._write(task_echo_renderable(task), kind="user")
+        started = time.monotonic()
+        title = task.strip().splitlines()[0] if task.strip() else ""
         code, out, err = await self._runner.capture(("delegate", task, "--json"))
         document = _last_json_object(out)
         result = document.get("result") if document else None
@@ -10289,7 +10638,14 @@ class OnexTui(App[int]):
                 )
             )
             self._write(Text(_say("exit_code", code=code), style=_style("muted")))
+            said = plain_reason(_printable(reason), tui_design().reason_chars)
+            self.toast(
+                _say("task_failed_toast", reason=said or _say("no_answer")), "error"
+            )
+            self._notify_desktop(title, ok=False, started=started)
             return
+        self.toast(_say("task_done"), "success")
+        self._notify_desktop(title, ok=True, started=started)
         metrics = result.get("metrics")
         metrics = metrics if isinstance(metrics, dict) else {}
         named = str(result.get("model_name") or "")

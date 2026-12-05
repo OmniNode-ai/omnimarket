@@ -1,0 +1,316 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# Textual has no public way to limit or take down a toast: its own collection of
+# notifications is read and written here, and nowhere else.
+# ruff: noqa: SLF001
+"""How the app says what an action came to (OMN-26620 AC27, AC28).
+
+Toasts, the spinner and job chip of a slow action, and the desktop
+notification written to the terminal. Times and glyphs are passed in, from
+``tui_design.yaml``.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from rich.cells import cell_len
+from textual.app import App
+from textual.css.query import NoMatches
+from textual.notifications import Notification, SeverityLevel
+from textual.screen import Screen
+from textual.timer import Timer
+from textual.widgets import Static
+from textual.widgets._toast import Toast
+
+from omnimarket.nodes.node_onex_setup_effect.cli_shell import HintLine
+
+if TYPE_CHECKING:
+    from omnimarket.handlers.model_removal_undo import ModelRemovalSnapshot
+
+_LOG = logging.getLogger(__name__)
+
+#: A toast's kind and the severity Textual draws it with.
+_SEVERITY: Mapping[str, SeverityLevel] = {
+    "success": "information",
+    "info": "information",
+    "warning": "warning",
+    "error": "error",
+}
+#: An error stays until Esc: far longer than any session.
+_UNTIL_ESC = 365 * 24 * 3600.0
+
+
+class ToastStack:
+    """At most ``most`` toasts; a new one pushes out the oldest that is not an
+    error. Errors are never pushed out: with only errors shown, what comes next
+    waits for one to be cleared."""
+
+    def __init__(
+        self,
+        app: App[Any],
+        *,
+        most: int,
+        seconds: Mapping[str, float],
+        glyphs: Mapping[str, str],
+        strip: Sequence[str],
+    ) -> None:
+        self._app = app
+        self._most = most
+        self._seconds = seconds
+        self._glyphs = glyphs
+        self._strip = tuple(strip)
+        self._kinds: dict[str, str] = {}
+        self._shown: list[Notification] = []
+        self._waiting: list[tuple[Notification, str]] = []
+
+    def add(
+        self,
+        words: str,
+        kind: str,
+        *,
+        title: str = "",
+        seconds: float | None = None,
+        markup: bool = False,
+    ) -> None:
+        for glyph in (*self._strip, self._glyphs[kind]):
+            words = words.removeprefix(f"{glyph} ")
+        if seconds is None:
+            seconds = self._seconds.get(kind, _UNTIL_ESC)
+        note = Notification(
+            f"{self._glyphs[kind]} {words}",
+            title,
+            _SEVERITY[kind],
+            seconds,
+            markup=markup,
+        )
+        self._kinds[note.identity] = kind
+        self._show(note, kind)
+
+    def _live(self) -> list[Notification]:
+        self._shown = [
+            n
+            for n in self._shown
+            if n in self._app._notifications and not n.has_expired
+        ]
+        return self._shown
+
+    def _show(self, note: Notification, kind: str) -> None:
+        shown = self._live()
+        if len(shown) >= self._most:
+            oldest = next(
+                (n for n in shown if self._kinds.get(n.identity) != "error"), None
+            )
+            if oldest is None:
+                self._waiting.append((note, kind))
+                return
+            shown.remove(oldest)
+            self._app._unnotify(oldest, refresh=False)
+        shown.append(note)
+        self._app._notifications.add(note)
+        self._app._refresh_notifications()
+
+    def mark(self, tries: int = 20) -> None:
+        """Give each drawn toast the classes that say what it is. Textual mounts
+        a toast some refreshes after it is raised, so look again until it has."""
+        marked = set()
+        for toast in self._app.screen.query(Toast):
+            kind = self._kinds.get(toast._notification.identity)
+            if kind:
+                toast.add_class("dp-toast", f"-{kind}")
+                marked.add(toast._notification.identity)
+        if tries and any(n.identity not in marked for n in self._live()):
+            self._app.call_after_refresh(self.mark, tries - 1)
+
+    def release(self) -> None:
+        """Show what waited for room."""
+        while self._waiting and len(self._live()) < self._most:
+            note, kind = self._waiting.pop(0)
+            note.raised_at = Notification(note.message).raised_at
+            self._show(note, kind)
+
+    def forget(self) -> None:
+        self._shown.clear()
+        self._waiting.clear()
+
+    def dismiss_errors(self) -> bool:
+        """Esc: clear the errors on screen. False when there was none."""
+        errors = [n for n in self._live() if self._kinds.get(n.identity) == "error"]
+        for note in errors:
+            self._shown.remove(note)
+            self._app._unnotify(note, refresh=False)
+        if errors:
+            self._app._refresh_notifications()
+            self.release()
+        return bool(errors)
+
+
+class SlowJob:
+    """A job over ``after`` seconds: a spinner where it happens and a chip at
+    the right of the hint line, until :meth:`stop`."""
+
+    def __init__(
+        self,
+        screen: Screen[Any],
+        label: str,
+        *,
+        spot: Callable[[], Static | None],
+        frames: Sequence[str],
+        frame_seconds: float,
+        after: float,
+    ) -> None:
+        self._screen = screen
+        self._label = label
+        self._spot = spot
+        self._frames = tuple(frames)
+        self._frame_seconds = frame_seconds
+        self._at = 0
+        self._chip: Static | None = None
+        self._ticker: Timer | None = None
+        self._wait: Timer | None = screen.set_timer(after, self._start)
+
+    def _start(self) -> None:
+        if not self._screen.is_attached:
+            return
+        self._chip = Static("", id="job-chip", markup=False)
+        self._chip.styles.position = "absolute"
+        self._chip.styles.layer = "job"
+        self._chip.styles.height = 1
+        self._chip.styles.width = cell_len(self._label) + 3
+        self._screen.mount(self._chip)
+        self._place()
+        self._tick()
+        self._ticker = self._screen.set_interval(self._frame_seconds, self._tick)
+
+    def _place(self) -> None:
+        if self._chip is None:
+            return
+        width = cell_len(self._label) + 3
+        try:
+            hint = self._screen.query_one(HintLine)
+        except NoMatches:
+            self._chip.styles.offset = (
+                max(0, self._screen.size.width - width),
+                max(0, self._screen.size.height - 1),
+            )
+            return
+        # The keys end before the chip rather than run under it.
+        hint.styles.padding = (0, width + 1, 0, 1)
+        region = hint.region
+        self._chip.styles.offset = (max(0, region.right - width), region.y)
+
+    def _bare(self, text: str) -> str:
+        for frame in self._frames:
+            text = text.removeprefix(f"{frame} ")
+        return text
+
+    def _tick(self) -> None:
+        frame = self._frames[self._at % len(self._frames)]
+        self._at += 1
+        if self._chip is not None:
+            self._place()
+            self._chip.update(f"{frame} {self._label}")
+        spot = self._spot()
+        if spot is not None and spot.is_attached and spot.display:
+            words = self._bare(str(spot.render()))
+            if words:
+                spot.update(f"{frame} {words}")
+
+    def stop(self) -> None:
+        for timer in (self._wait, self._ticker):
+            if timer is not None:
+                timer.stop()
+        self._wait = self._ticker = None
+        if self._chip is None:
+            return
+        self._chip.remove()
+        self._chip = None
+        if not self._screen.is_attached:
+            return
+        for hint in self._screen.query(HintLine):
+            hint.styles.padding = (0, 1)
+        spot = self._spot()
+        if spot is not None and spot.is_attached:
+            words = str(spot.render())
+            if words != self._bare(words):
+                spot.update(self._bare(words))
+
+
+class RemovalUndo:
+    """The stores' own undo, loaded at the first removal: it brings in the
+    inference stack, which the app's start leaves out."""
+
+    def take(
+        self, names: Sequence[str], connection_ids: Sequence[str]
+    ) -> ModelRemovalSnapshot:
+        from omnimarket.handlers import model_removal_undo
+
+        return model_removal_undo.take(names, connection_ids)
+
+    def seal(self, snapshot: ModelRemovalSnapshot) -> None:
+        from omnimarket.handlers import model_removal_undo
+
+        model_removal_undo.seal(snapshot)
+
+    def put_back(self, snapshot: ModelRemovalSnapshot) -> bool:
+        from omnimarket.handlers import model_removal_undo
+
+        return model_removal_undo.put_back(snapshot)
+
+
+def _clean(words: str, limit: int) -> str:
+    """Text that cannot end the escape it is written inside, or start another."""
+    kept = "".join(c if c.isprintable() else " " for c in words).replace(";", ",")
+    kept = " ".join(kept.split())
+    return kept if len(kept) <= limit else kept[: limit - 1] + "…"
+
+
+def terminal_notification(title: str, body: str, *, failed: bool) -> tuple[str, ...]:
+    """OSC 777 and OSC 9, each ended by ST so that a bell is only ever the
+    failure's own."""
+    title, body = _clean(title, 40), _clean(body, 120)
+    written = (
+        f"\x1b]777;notify;{title};{body}\x1b\\",
+        f"\x1b]9;{title}: {body}\x1b\\",
+    )
+    return (*written, "\a") if failed else written
+
+
+class NotificationStore:
+    """Settings' desktop notification switch, kept for the next start."""
+
+    @staticmethod
+    def _path() -> Path:
+        return Path.home() / ".config" / "onex" / "tui-notifications.json"
+
+    @classmethod
+    def load(cls) -> bool:
+        try:
+            saved = json.loads(cls._path().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return True
+        return not (isinstance(saved, dict) and saved.get("desktop") is False)
+
+    @classmethod
+    def save(cls, on: bool) -> bool:
+        path = cls._path()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"desktop": on}), encoding="utf-8")
+        except OSError:
+            _LOG.warning("could not save the notification switch", exc_info=True)
+            return False
+        return True
+
+
+__all__ = [
+    "NotificationStore",
+    "RemovalUndo",
+    "SlowJob",
+    "ToastStack",
+    "terminal_notification",
+]

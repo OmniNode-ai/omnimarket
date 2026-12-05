@@ -119,7 +119,7 @@ async def test_a_passed_test_pops_up_done() -> None:
         await pilot.press("t")
         await settle(pilot, 20)
         said = _popups(the_app, "information")
-        assert said == ["Tested every model of OpenRouter."], said
+        assert said == ["✓ Tested every model of OpenRouter."], said
 
 
 async def test_a_refused_make_first_is_plain() -> None:
@@ -232,6 +232,7 @@ async def test_the_keys_list_names_the_page_as_it_is() -> None:
         ("enter", "make this model 1st"),
         ("t", "test the model's provider"),
         ("x", "remove the model"),
+        ("u", "undo a removal, for 8 s"),
         ("d", "model details"),
         ("pgdn pgup", "details below, list above"),
     )

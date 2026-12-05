@@ -144,6 +144,10 @@ glyphs:
   dot_off: "○"
   prompt: "❯"
   cancelled: "⊘"
+  # Toast glyphs; a success uses ``done``.
+  info: "ℹ"
+  warning: "!"
+  error: "✕"
 
 # Lines, boxes and bars the screens draw with (OMN-26620 AC8).
 drawing:
@@ -193,8 +197,20 @@ activity:
   flow: ["Your task", "ONEX", "{model}"]
   flow_auto: "best model"
   flow_gap: 6
-# A Done or Failed pop-up after an action stays this long.
+# Still read by the Dashboard page's pop-up; its kind sets the real time.
 toast_seconds: 6
+# How an action says what it came to (AC27, AC28). An error toast stays
+# until Esc; the others stay these many seconds.
+feedback:
+  success_seconds: 3
+  info_seconds: 5
+  warning_seconds: 8
+  undo_seconds: 8
+  max_toasts: 3
+  # A job running longer than this shows a spinner and a job chip.
+  slow_seconds: 0.4
+  # A task or job longer than this notifies a window not looked at.
+  notify_after_seconds: 10
 # A test's failure reason is cut to this many characters on screen.
 reason_chars: 160
 # A setup read this recent, and not shown yet, opens a tab without reading it
@@ -829,6 +845,43 @@ words:
   model_not_saved: "Nothing was saved: {model} did not pass its test: {reason}"
   # A tab stays open while its action runs, then shows how it went.
   working: "working…"
+  # Toasts, the job chip and its steps (AC27).
+  job_working: "working"
+  job_testing: "testing"
+  job_saving: "saving"
+  job_removing: "removing"
+  job_docker_start: "starting"
+  job_docker_stop: "stopping"
+  docker_step_check: "Check Docker"
+  docker_step_start: "Start the services"
+  docker_step_stop: "Stop the services"
+  docker_step_read: "Read their state"
+  undo_hint: "Press u within {seconds} s to undo."
+  undo_done: "{what} put back"
+  undo_nothing: "Nothing to undo."
+  undo_changed: "Not undone: the setup changed since. Add it again on Providers."
+  undo_failed: "Not undone. Add it again on Providers."
+  task_done: "Task done"
+  task_failed_toast: "The task failed: {reason}. Check Models, then run it again."
+  signed_in_toast: "Signed in"
+  signed_out_toast: "Signed out"
+  key_saved: "Saved: {models}"
+  fix_test: "Check the key on Providers, then test again."
+  fix_doctor: "Check onex doctor, then try again."
+  # Desktop notifications (AC28).
+  notify_title: "onex"
+  notify_done: "Done: {what}"
+  notify_failed: "Failed: {what}"
+  notify_docker_start: "Docker start"
+  notify_docker_stop: "Docker stop"
+  notify_dashboard_start: "Dashboard start"
+  notify_dashboard_stop: "Dashboard stop"
+  settings_notifications: "Notifications  {state}"
+  settings_notifications_on: "On"
+  settings_notifications_off: "Off"
+  settings_notifications_turn_on: "Turn notifications on"
+  settings_notifications_turn_off: "Turn notifications off"
+  settings_notifications_unsaved: "The switch could not be saved. Choose it again to retry."
   # Pop-up titles after an action.
   toast_done: Done
   toast_failed: Failed
@@ -1337,6 +1390,7 @@ keys:
       - ["k", "change the key"]
       - ["t", "test its models"]
       - ["x", "remove the provider"]
+      - ["u", "undo a removal, for 8 s"]
       - ["r", "refresh"]
       - ["enter", "open its models, or add it"]
       # OMN-26620 AC67: the Details scroll while the keyboard stays on the list.
@@ -1347,6 +1401,7 @@ keys:
       - ["enter", "make this model 1st"]
       - ["t", "test the model's provider"]
       - ["x", "remove the model"]
+      - ["u", "undo a removal, for 8 s"]
       - ["d", "model details"]
       - ["pgdn pgup", "details below, list above"]
   - title: Delegation and Dashboard

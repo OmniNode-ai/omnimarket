@@ -175,6 +175,23 @@ class ModelTuiGlyphs(BaseModel):
     dot_off: str = Field(min_length=1)
     prompt: str = Field(min_length=1)
     cancelled: str = "⊘"
+    info: str = Field(min_length=1)
+    warning: str = Field(min_length=1)
+    error: str = Field(min_length=1)
+
+
+class ModelTuiFeedback(BaseModel):
+    """How long toasts stay, and when a job counts as slow (AC27, AC28)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    success_seconds: float = Field(gt=0)
+    info_seconds: float = Field(gt=0)
+    warning_seconds: float = Field(gt=0)
+    undo_seconds: float = Field(gt=0)
+    max_toasts: int = Field(ge=1)
+    slow_seconds: float = Field(gt=0)
+    notify_after_seconds: float = Field(ge=0)
 
 
 class ModelTuiDrawing(BaseModel):
@@ -794,8 +811,9 @@ class ModelTuiDesign(BaseModel):
     prompt_placeholder: str
     help: str
     auto_find_seconds: float = Field(gt=0)
-    #: How long a Done or Failed pop-up stays on screen.
+    #: Passed by the Dashboard page; ``feedback`` holds the times used.
     toast_seconds: float = Field(gt=0)
+    feedback: ModelTuiFeedback
     #: A failure reason longer than this is cut on screen.
     reason_chars: int = Field(ge=20)
     #: A setup read this recent, and not shown yet, opens a tab as it is.
