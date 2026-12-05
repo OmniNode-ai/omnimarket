@@ -723,7 +723,7 @@ words:
   deleg_space_on: "space turns it on"
   deleg_handled: "handled by your models"
   deleg_kept: "kept by Claude"
-  deleg_saved_unknown: "saved: Not measured"
+  deleg_saved_unknown: "Saved: Not measured"
   deleg_bar_filled: "━"
   deleg_bar_empty: "─"
   deleg_your_models: "your models"
