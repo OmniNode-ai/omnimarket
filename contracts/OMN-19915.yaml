@@ -127,3 +127,10 @@ dod_evidence:
     reason: 'DoD3 was deleted from the live OMN-19915 ticket (read 2026-12-04T08:26:18Z), which now carries AC1 to AC3; its check keeps running under its own item'
     retired_by: q-auto6954-0826
     retired_at: '2026-12-04T09:10:00Z'
+- id: dod-omn19915-c30-c31-rebased-head-tests
+  description: The C30 and C31 declared-broker delivery tests and the unit bus-environment test pass on the branch rebased onto the current dev head, where the prior head failed one hosted test shard on a base 41 commits behind.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_c30_claude_code_plugin_probe_effect/test_probe_delivery_declared_broker.py tests/nodes/node_c31_local_dashboard_parity_probe_effect/test_probe_delivery_declared_broker.py tests/nodes/node_host_installer_registry_units/test_c30_c31_probe_bus_env.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
