@@ -4340,17 +4340,25 @@ class DelegationScreen(_TabbedScreen[None]):
         route_lines = self.query_one("#deleg-route").outer_size.height or 1
         switch_lines = self.query_one("#dturn").outer_size.height or 3
         needed = switch_lines + note_lines + route_lines
-        inset = 2  # the grid's own padding, above and below
+        top = bottom = 1  # the grid's own padding
         gap = spacing.row_gap
         height = grid.outer_size.height
 
         def room(tasks: int) -> int:
             """Lines inside the Claude Code panel."""
             recent = self._PANEL_LINES + tasks
-            return height - inset - gap - recent - self._PANEL_LINES
+            return height - top - bottom - gap - recent - self._PANEL_LINES
 
+        # Before any word scrolls out of sight, give up the blank line under
+        # the title. The line above the hint and the gap between the panels go
+        # only if the switch and the note would not fit with them.
+        words = max(switch_lines, *(box.virtual_size.height for box in says))
+        if room(self._TASK_LINES) < note_lines + route_lines + words:
+            top = 0
         if room(self._TASK_LINES) < needed:
-            inset = gap = 0
+            top = bottom = 0
+            if room(self._TASK_LINES) < needed:
+                gap = 0
         tasks = self._TASK_LINES
         while tasks > 1 and room(tasks) < needed:
             tasks -= 1
@@ -4359,7 +4367,10 @@ class DelegationScreen(_TabbedScreen[None]):
             widget.styles.max_height = lines
         for panel in panels:
             panel.styles.max_height = max(needed, room(tasks)) + self._PANEL_LINES
-        grid.styles.padding = None if inset else (0, 0)
+        grid.styles.padding = None
+        if not (top and bottom):
+            left = 0 if self.has_class("-stacked") else 1
+            grid.styles.padding = (top, 0, bottom, left)
         grid.styles.grid_gutter_horizontal = gap
 
     def on_resize(self) -> None:
