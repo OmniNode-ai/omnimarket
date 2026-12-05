@@ -395,7 +395,7 @@ def _cut_middle(name: Text, room: int) -> Text:
         cut.truncate(room, overflow="ellipsis")
         return cut
     cut = name[:head]
-    cut.append(tui_design().words["ellipsis"], style=_colour("muted"))
+    cut.append(tui_design().words["deleg_cut"], style=_colour("muted"))
     if tail:
         cut.append_text(name[len(plain) - tail :])
     return cut
