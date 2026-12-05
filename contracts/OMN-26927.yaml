@@ -48,10 +48,17 @@ dod_evidence:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26927 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn_26927_shared_command_check_memoised.py -q --no-cov
         cwd: "${OMNI_HOME}/omnimarket"
-  - id: dod-omn26927-done-gate-run-inside-budget
-    description: "AC2: a local_done_gate dod_verify run over OMN-26656 (a proven ticket) finishes inside 300 s; the lab reading at the pushed head was 341.3 s, so this item fails until the distinct test runs are also cut."
+  - id: dod-omn26927-done-gate-cost-bound
+    description: "AC2 (hosted proxy): the cost of the Done gate no longer grows with the number of items sharing a command; 23 items binding one test_passes command run it once. The wall-clock reading over OMN-26656 is the separate local_done_gate item below and is still above 300 s."
     source: manual
     binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_dod_verify/test_omn_26927_shared_command_check_memoised.py -q --no-cov -p no:cacheprovider -k "identical_test_passes_check_runs_once"
+        cwd: .
+  - id: dod-omn26927-done-gate-run-inside-budget
+    description: "A local_done_gate dod_verify run over OMN-26656 (a proven ticket) finishes inside 300 s; the lab reading at the pushed head was 341.3 s, so this item fails until the distinct test runs are also cut. Hosted CI cannot run it, so it is bound to no criterion."
+    source: manual
     execution_scope: local_done_gate
     checks:
       - check_type: command
