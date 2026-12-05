@@ -10,6 +10,8 @@ Re-parsing the contract YAML each time cost about 7 ms per command, enough for t
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 import yaml
 
@@ -30,10 +32,10 @@ def test_repeated_resolutions_parse_the_contract_once(
     parse_calls = 0
     real_safe_load = yaml.safe_load
 
-    def counting_safe_load(stream: object) -> object:
+    def counting_safe_load(stream: Any) -> Any:
         nonlocal parse_calls
         parse_calls += 1
-        return real_safe_load(stream)  # type: ignore[arg-type]
+        return real_safe_load(stream)
 
     monkeypatch.setattr(module.yaml, "safe_load", counting_safe_load)
     cache_clear = getattr(module, "_parsed_contract_config", None)
