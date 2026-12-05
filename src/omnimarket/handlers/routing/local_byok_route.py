@@ -49,7 +49,6 @@ Related:
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import json
 import logging
 import os
@@ -616,6 +615,8 @@ def _listed_models(base: str) -> frozenset[str]:
 @contextlib.contextmanager
 def _records_locked(path: Path) -> Iterator[None]:
     """One caller at a time reads and rewrites the records, across processes."""
+    import fcntl
+
     descriptor = os.open(path.with_suffix(".lock"), os.O_RDWR | os.O_CREAT, 0o600)
     try:
         fcntl.flock(descriptor, fcntl.LOCK_EX)
