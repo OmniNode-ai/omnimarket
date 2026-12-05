@@ -36,6 +36,12 @@ def _entries(path: Path) -> list[Any] | None:
     return entries if isinstance(entries, list) else None
 
 
+def _run_id(entry: object) -> str:
+    """The id that makes two entries the same exchange; "" when there is none."""
+    value = entry.get("run_id") if isinstance(entry, dict) else None
+    return value if isinstance(value, str) else ""
+
+
 def _move(source: Path, kept: Path) -> bool:
     """Move one session's file; False when there was nothing it could move."""
     kept.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -49,19 +55,8 @@ def _move(source: Path, kept: Path) -> bool:
         if earlier is None or there is None:  # left as it is
             return False
         if earlier:
-            seen = {e.get("run_id") for e in there if isinstance(e, dict)}
-            added = [
-                e
-                for e in earlier
-                if e not in there
-                and not (
-                    isinstance(e, dict)
-                    # Only a real run id can mark two entries as the same one.
-                    and isinstance(e.get("run_id"), str)
-                    and e["run_id"]
-                    and e["run_id"] in seen
-                )
-            ]
+            seen = {_run_id(e) for e in there} - {""}
+            added = [e for e in earlier if e not in there and _run_id(e) not in seen]
             temporary = kept.with_suffix(".tmp")
             temporary.write_text(json.dumps(added + there))
             temporary.replace(kept)
