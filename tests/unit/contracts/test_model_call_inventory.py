@@ -162,6 +162,25 @@ def test_the_five_files_dev_added_each_have_a_classified_row() -> None:
     assert all(rows[f]["class"] in CLASSES for f in DEV_ADDED_FILES)
 
 
+def test_ac2_no_real_direct_call_is_on_a_customer_path() -> None:
+    rows = _load(INVENTORY)["rows"]
+    real = [r for r in rows if r["class"] == "real_direct_call"]
+    assert real, "the committed inventory lists no real direct call"
+    on_customer_path = [r["path"] for r in real if r.get("scope") != "internal"]
+    assert on_customer_path == []
+
+
+def test_ac3_real_direct_calls_are_on_the_baseline_and_the_ci_gate_runs() -> None:
+    rows = _load(INVENTORY)["rows"]
+    real = {r["path"] for r in rows if r["class"] == "real_direct_call"}
+    assert real, "the committed inventory lists no real direct call"
+    assert real <= _baseline_paths()
+    workflow = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(
+        encoding="utf-8"
+    )
+    assert "Direct Model Call Gate (OMN-20287)" in workflow
+
+
 def test_scan_finds_the_forty_files_the_inventory_covers() -> None:
     assert len(_source_files_naming_the_route()) == _load(INVENTORY)["counts"]["files"]
 
