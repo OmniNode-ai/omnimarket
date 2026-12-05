@@ -91,6 +91,10 @@ def scan_publish_parity(root: Path) -> list[ModelPublishParityFinding]:
         exempt = {str(raw.get("terminal_event"))} | _routed_result_topics(raw, source)
         if _FAILURE_CAUSE_EVIDENCE.search(source):
             exempt |= _failure_terminals(raw)
+        # A topic listed only so boot provisioning creates it is not a publish claim.
+        provisioning_only = raw.get("provisioning_only_publish_topics") or []
+        if isinstance(provisioning_only, list):
+            exempt |= {str(topic) for topic in provisioning_only}
         candidates = sorted({str(topic) for topic in declared} - exempt)
         if candidates and not _PUBLISH_EVIDENCE.search(source):
             findings.append(
