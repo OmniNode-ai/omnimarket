@@ -39,19 +39,6 @@ dod_evidence:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26853 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_silent_failure_alarm_effect/test_controller_merges_omn26853.py -q --no-cov -n 0
         cwd: .
-  - id: dod-omn26853-ac2-rebound
-    description: "AC2 as the ticket now words it, re-bound: the hosted-runnable workspace-roots test holds a known-bad run (no declaration, refused naming each root and where it looked) and known-good runs (a root from the environment is never replaced; a declared root resolves). It exercises the forwarder's roots, not bus_opener.workspace_root, which omnimarket#7312 changes and this change does not; the binding is a draft until a second lane accepts it."
-    source: manual
-    binds_ac:
-      - AC2
-    ac_bindings:
-      - label: AC2
-        criterion_hash: 54cdb1a5a6bbcffa3bb585c16c03e7463916f932db40d54fa7c842492e58f160
-        proposed_by: lane=q-rebind7365-2040c
-    checks:
-      - check_type: test_passes
-        check_value: uv run --frozen pytest tests/unit/nodes/node_runtime_bus_forward_effect/test_forward_workspace_roots.py -q --no-cov -n 0 -p no:randomly
-        cwd: .
   - id: dod-omn26853-ac3-rebound
     description: "AC3 as the ticket now words it, re-bound: the one post-merge landing-tick read cannot run on a hosted runner, so the hosted check pins the controller-merges alarm over the controller's own decisions (zero controller merges with merges deferred alarms and names the newest deferral; a merge in the hour is quiet), the signal that a controller admitting nothing is raised; the binding is a draft until a second lane accepts it."
     source: manual
@@ -65,18 +52,12 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_silent_failure_alarm_effect/test_controller_merges_omn26853.py -q --no-cov -n 0 -p no:randomly
         cwd: .
-  - id: dod-omn26853-ac2-ac3-accepted-20261204t2345z
-    description: "AC2 and AC3 re-bound bindings, accepted by a second lane: lane q-ev7365-2330c did not author dod-omn26853-ac2-rebound or dod-omn26853-ac3-rebound, reran their bound checks at this change (test_forward_workspace_roots.py and test_controller_merges_omn26853.py, 14 tests with the trigger declaration test, all passed) and accepts the two bindings the author proposed, over the same criterion hashes."
+  - id: dod-omn26853-ac3-accepted-20261204t2345z
+    description: "AC3 re-bound binding, accepted by a second lane: lane q-ev7365-2330c did not author dod-omn26853-ac3-rebound, reran its bound check at this change (test_controller_merges_omn26853.py, all passed) and accepts the binding the author proposed, over the same criterion hash. The AC2 re-bound item bound a forwarder test that already passes on the merge base, so the always-pass control refused it and it is withdrawn: this change does not deliver AC2."
     source: manual
     binds_ac:
-      - AC2
       - AC3
     ac_bindings:
-      - label: AC2
-        criterion_hash: 54cdb1a5a6bbcffa3bb585c16c03e7463916f932db40d54fa7c842492e58f160
-        proposed_by: lane=q-rebind7365-2040c
-        accepted_by: lane=q-ev7365-2330c
-        accepted_at: '2026-12-04T23:33:24Z'
       - label: AC3
         criterion_hash: 641d4c432ada8bdfedb27f45c63e345aef2bfde95d7c94937662a50064cc74c9
         proposed_by: lane=q-rebind7365-2040c
@@ -84,5 +65,12 @@ dod_evidence:
         accepted_at: '2026-12-04T23:33:24Z'
     checks:
       - check_type: test_passes
-        check_value: uv run --frozen pytest tests/unit/nodes/node_runtime_bus_forward_effect/test_forward_workspace_roots.py tests/nodes/node_silent_failure_alarm_effect/test_controller_merges_omn26853.py -q --no-cov -n 0 -p no:randomly
+        check_value: uv run --frozen pytest tests/nodes/node_silent_failure_alarm_effect/test_controller_merges_omn26853.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn26853-contract-binds-only-own-evidence
+    description: "The ticket contract binds no test that already passes on the merge base: the always-pass control refused the AC2 re-bound item, and this test reads the contract and fails if any item binds the base-passing forwarder test again."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_omn26853_contract_binds_only_own_evidence.py -q --no-cov -n 0 -p no:randomly
         cwd: .
