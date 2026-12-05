@@ -135,42 +135,18 @@ entries:
   - path: benchmarks/delegation_ladder/bundles/tiered/TR-m08.json
     family: M
     content_sha1: f283954e151afacaf813f7bd7004023a887233ce
-  - path: benchmarks/delegation_ladder/bundles_hard/H3-01.json
-    family: E
-    content_sha1: 6fbcc68c447ea65e6634ca24d3af2f5be97a9fdc
   - path: benchmarks/delegation_ladder/bundles_hard/H3-04.json
     family: M
-    content_sha1: f759281eba7f990d3a8b0b07278fb3169a8a02e9
-  - path: benchmarks/delegation_ladder/bundles_hard/H3-05.json
-    family: M
-    content_sha1: e55ef9ea846fa8f7ca53be7e5ad690c0664d3cd1
+    content_sha1: 8d2589458c10e3b602f670a741fa6c70891e3496
   - path: benchmarks/delegation_ladder/bundles_hard/H3-07.json
     family: M
-    content_sha1: 0a813024105c0092b5118e808824a0a256663add
-  - path: benchmarks/delegation_ladder/bundles_hard/H3-08.json
-    family: E
-    content_sha1: 2bd16df3f8fae9804eedac3b21141f5f83354570
+    content_sha1: c9aaf3901fe7b76797b95aaf299f1fa087d9ef33
   - path: benchmarks/delegation_ladder/bundles_hard/H3-08.json
     family: M
-    content_sha1: 2bd16df3f8fae9804eedac3b21141f5f83354570
+    content_sha1: 74dd487511a39751c6e9e59cbc428ae28c0e74c2
   - path: benchmarks/delegation_ladder/bundles_hard/H3-10.json
     family: M
-    content_sha1: 13c78e3c95f0ed6abc14651281e9702ada20dc0d
-  - path: benchmarks/delegation_ladder/bundles_hard/H6-01.json
-    family: E
-    content_sha1: d29434da03249af583c471035566bfcbd403b2c5
-  - path: benchmarks/delegation_ladder/bundles_hard/H6-05.json
-    family: M
-    content_sha1: 8e51dd30a3527e61ab9325b56e455ca0eda4ddcc
-  - path: benchmarks/delegation_ladder/bundles_hard/H6-06.json
-    family: M
-    content_sha1: 4a837200e7951c55eef3c83e0bd714c1c548f8d7
-  - path: benchmarks/delegation_ladder/bundles_hard/H6-08.json
-    family: E
-    content_sha1: bfc428b27ff67e41038318e466c7692c3a1ecca1
-  - path: benchmarks/delegation_ladder/bundles_hard/H6-08.json
-    family: M
-    content_sha1: bfc428b27ff67e41038318e466c7692c3a1ecca1
+    content_sha1: d5e4b67b7e40807ba6a6498ea7caaf66ed1ee6d6
   - path: benchmarks/delegation_ladder/fixtures/ledger_rows_snapshot.txt
     family: M
     content_sha1: c1652203b088f1d4d4911e8049e2477034a20d7d

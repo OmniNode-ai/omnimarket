@@ -97,7 +97,7 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/unit/test_pricing_model_bindings_in_overlay_omn26651.py tests/nodes/node_hook_install_emission_compute/test_tool_declared_by_request_omn26651.py tests/nodes/node_lab_daemon_sync_effect/test_lab_daemon_sync_trigger_declared_omn26651.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26651-guard-clean-after-dev-and-golden
-  description: With dev merged again, the model setup test stub names a neutral served model so the guard reads no new finding in that test, and the workflow action reference golden lists the new local call to the hosted guard reusable so the burn-down characterization test passes.
+  description: With dev merged again, the model setup test stub names a neutral served model so the guard reads no new finding in that test, and the workflow action reference golden lists the new local call to the hosted guard reusable so the burn-down characterization test passes; the first freeze of the baseline is refreshed against the merged tree, where dev rewrote five benchmark bundle lines, and it only loses entries (twelve out, four re-keyed in).
   source: manual
   binds_ac:
   - AC1
