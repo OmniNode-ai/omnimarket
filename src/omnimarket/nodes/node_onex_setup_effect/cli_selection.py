@@ -67,7 +67,9 @@ def selection_css() -> str:
     """
 
 
-def _marked(label: str, selected: bool) -> Text:
+def _marked(label: str | Text, selected: bool) -> Text:
+    if isinstance(label, Text):  # a styled row keeps its colours
+        return Text.assemble(prefix(selected), label)
     return Text(f"{prefix(selected)}{label}")
 
 
@@ -75,7 +77,7 @@ class SelectList(OptionList):
     """A list of plain labels with the marker in front of the highlighted one."""
 
     def __init__(
-        self, labels: Mapping[str, str] | None = None, *, id: str | None = None
+        self, labels: Mapping[str, str | Text] | None = None, *, id: str | None = None
     ) -> None:
         self._labels = dict(labels or {})
         super().__init__(*self._marked_options(), id=id, classes=SELECT)
@@ -85,7 +87,7 @@ class SelectList(OptionList):
             Option(_marked(label, False), id=key) for key, label in self._labels.items()
         ]
 
-    def set_labels(self, labels: Mapping[str, str]) -> None:
+    def set_labels(self, labels: Mapping[str, str | Text]) -> None:
         # Emptied first: clearing moves the highlight, which redraws by label.
         self._labels = {}
         self.clear_options()

@@ -84,8 +84,20 @@ def customer_rows(db: sqlite3.Connection) -> str:
     return "data_source is not 'experiment'" if "data_source" in columns else "1"
 
 
-def returned_to_claude(cause: str | None, caller: str | None) -> bool:
-    """Recognize a Claude return, including the legacy unattributed hook records."""
+def caller_lane_column(db: sqlite3.Connection) -> str:
+    """SQL projection of the run's lane, for ledgers that predate it."""
+    columns = {row[1] for row in db.execute("PRAGMA table_info(delegation_events)")}
+    return "caller_lane" if "caller_lane" in columns else "NULL"
+
+
+def returned_to_claude(
+    cause: str | None, caller: str | None, lane: str | None = None
+) -> bool:
+    """Recognize a Claude return, including the legacy unattributed hook records.
+    Any failed run from a Claude Code session (lane ``session:<id>``) went back to
+    Claude, which answered it: a refused answer included (2026-12-05)."""
+    if cause and str(lane or "").startswith("session:"):
+        return True
     source = str(caller or "").casefold().replace("_", "-")
     return cause == "returned_to_caller" and source in (
         "",
@@ -103,10 +115,12 @@ def read_history(path: Path | None = None) -> tuple[PastTask, ...]:
     try:
         with closing(sqlite3.connect(f"{store.as_uri()}?mode=ro", uri=True)) as db:
             cost, caller = optional_event_columns(db)
+            lane = caller_lane_column(db)
             rows = db.execute(
                 "select created_at, prompt_text, response_text, model_name,"
                 " terminal_failure_cause, modelled_savings_usd, savings_measurement"
-                f", {cost}, {caller} from delegation_events where coalesce(prompt_text, '') != ''"
+                f", {cost}, {caller}, {lane} from delegation_events"
+                " where coalesce(prompt_text, '') != ''"
                 f" and {customer_rows(db)} order by created_at desc limit ?",
                 (LIMIT,),
             ).fetchall()
@@ -120,12 +134,12 @@ def read_history(path: Path | None = None) -> tuple[PastTask, ...]:
             model=str(model or ""),
             ok=not cause,
             cost_usd=cost,
-            returned_to_claude=returned_to_claude(cause, caller),
+            returned_to_claude=returned_to_claude(cause, caller, lane),
             saved_usd=float(saved)
             if saved is not None and measurement == "measured"
             else None,
         )
-        for at, prompt, answer, model, cause, saved, measurement, cost, caller in rows
+        for at, prompt, answer, model, cause, saved, measurement, cost, caller, lane in rows
     )
 
 

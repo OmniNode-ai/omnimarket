@@ -1381,7 +1381,11 @@ def mount_shell(screen: Screen[Any], current: str) -> None:
     screen.mount(
         PageHead(_page_title(current), tui_design().words.get(f"about_{current}", "")),
         HintLine(_tab_hint(_hint_key(screen, current))),
-        TabBar(current, app.account_words, app.open_section),
+        TabBar(
+            getattr(screen, "SHELL_TAB", "") or current,
+            app.account_words,
+            app.open_section,
+        ),
         before=0,  # the last is drawn on top
     )
     app.read_sections()
@@ -8154,9 +8158,9 @@ class ThemeScreen(_TabbedScreen[None]):
         self._close()
 
 
-def _task_row(task: PastTask, width: int) -> str:
+def _task_row(task: PastTask, width: int) -> Text:
     """One past task in ``width`` cells: when, its first line, and, with room,
-    its model and saving."""
+    its model and saving. The mark is green when done, red when not."""
     when = (
         task.at.astimezone().strftime(_say("resume_when")) if task.at else ""
     ).ljust(12)
@@ -8169,7 +8173,14 @@ def _task_row(task: PastTask, width: int) -> str:
     title = task.title
     if cell_len(title) > room:
         title = set_cell_size(title, room - 1).rstrip() + _say("resume_cut")
-    return f"{when}  {set_cell_size(title, room)}  {tail}"
+    colour = _style("success" if task.ok else "error")
+    row = Text(f"{when}  {set_cell_size(title, room)}  ")
+    if wide:
+        row.append(f"{set_cell_size(task.model, 24)}  ")
+    row.append(mark, colour)
+    if wide:
+        row.append(f"  {saved:>7}")
+    return row
 
 
 class ResumeScreen(_TabbedScreen[None]):
@@ -8187,6 +8198,8 @@ class ResumeScreen(_TabbedScreen[None]):
     #rnote { height: auto; margin-top: 1; }
     """
     TAB = "resume"
+    #: Past tasks are Delegation's history: its tab shows as open (2026-12-05).
+    SHELL_TAB = "delegation"
     NOTE = "#rnote"
     NOTE_FOLDS = True
     PROBLEM = "problem_resume"
@@ -8307,9 +8320,16 @@ class ResumeScreen(_TabbedScreen[None]):
             + "\n\n",
             _style("muted"),
         )
-        text.append(task.asked + "\n\n", _style("foreground", "bold"))
-        text.append(task.answer.strip() or _say("resume_no_answer"))
-        self.query_one("#resume-text", Static).update(text)
+        text.append(task.asked + "\n", _style("foreground", "bold"))
+        answer = task.answer.strip()
+        self.query_one("#resume-text", Static).update(
+            Group(
+                text,
+                AnswerMarkdown(_printable(answer), code_theme=_code_colours())
+                if answer
+                else Text("\n" + _say("resume_no_answer")),
+            )
+        )
         self.query_one("#resume-search").display = False
         self.query_one("#resume-list").display = False
         card = self.query_one("#resume-card", VerticalScroll)
@@ -9178,7 +9198,10 @@ class OnexTui(App[int]):
         pool = [
             by_path[path] for path in tui_design().customer_commands if path in by_path
         ]
-        return [e for e in pool if all(word in " ".join(e.path) for word in words)]
+        found = [e for e in pool if all(word in " ".join(e.path) for word in words)]
+        # Stable: the design's order stays within each group (2026-12-05, "/de").
+        first = words[0] if words else ""
+        return sorted(found, key=lambda e: not " ".join(e.path).startswith(first))
 
     def on_input_changed(self, event: Input.Changed) -> None:
         if event.input.id != "prompt":  # #key and #url bubble up from a tab
