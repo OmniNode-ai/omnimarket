@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_agent_performance_review_form_effect
+version: 0.1.0
+description: Native local performance review form effect
+omnibase_core_compat: '>=0.47.28,<0.48.0'
+entry_points:
+  onex.nodes:
+    node_agent_performance_review_form_effect: omnimarket.nodes.node_agent_performance_review_form_effect
+capabilities:
+  standalone: true
+  full_runtime: true
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  side_effect_class: filesystem_write
+dependencies:
+- click
+- fastapi
+- omnibase-infra
+- omnibase-spi
+- starlette
+- uvicorn
+authors:
+- OmniNode Team
+license: MIT
+tags: [effect, agent-performance-review]
+node_role: effect
+pack: delegation
+display_name: Agent Performance Review Form Effect

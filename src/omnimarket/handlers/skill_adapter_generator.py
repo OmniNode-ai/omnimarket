@@ -7,18 +7,11 @@ filters to nodes with node_role=orchestrator, and generates:
   - adapters/cursor/{slug}.mdc
   - adapters/codex/skills/{slug}/SKILL.md
 
-Usage:
-    python scripts/generate_adapters.py
-    python scripts/generate_adapters.py --dry-run
-    python scripts/generate_adapters.py --node node_ticket_pipeline
-    python scripts/generate_adapters.py --output-dir /path/to/output
-    python scripts/generate_adapters.py --canonical-codex-skills --check
+Command line entry: omnimarket.nodes.node_agent_performance_review_form_effect.runtime_generate_skill_adapters
 """
 
 from __future__ import annotations
 
-import argparse
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -29,14 +22,19 @@ from omnimarket.adapters.codex.topics import (
     TOPIC_CODEX_PATTERN_B_DISPATCH_COMMAND,
     TOPIC_CODEX_PATTERN_B_DISPATCH_COMPLETED,
 )
+from omnimarket.nodes.node_agent_performance_review_form_effect import skill_generation
 
-NODES_DIR = Path(__file__).resolve().parent.parent / "src" / "omnimarket" / "nodes"
-ADAPTERS_DIR = (
-    Path(__file__).resolve().parent.parent / "src" / "omnimarket" / "adapters"
-)
+APR_NODES = skill_generation.APR_NODES
+APR_SKILL = skill_generation.APR_SKILL
+render_shared_mcp_skill = skill_generation.render_shared_mcp_skill
+_upsert_runtime_truth_block = skill_generation.upsert_runtime_truth_block
 
-RUNTIME_TRUTH_BEGIN = "<!-- BEGIN GENERATED CODEX RUNTIME TRUTH: do not edit -->"
-RUNTIME_TRUTH_END = "<!-- END GENERATED CODEX RUNTIME TRUTH -->"
+MARKET_PACKAGE = Path(__file__).resolve().parents[1]
+NODES_DIR = MARKET_PACKAGE / "nodes"
+ADAPTERS_DIR = MARKET_PACKAGE / "adapters"
+
+RUNTIME_TRUTH_BEGIN = skill_generation.RUNTIME_TRUTH_BEGIN
+RUNTIME_TRUTH_END = skill_generation.RUNTIME_TRUTH_END
 NATIVE_PR_LIFECYCLE_COMMAND = "pr_lifecycle_orchestrator"
 CONTRACTS_MANIFEST_ROOT = Path("src/omnimarket/nodes")
 
@@ -159,17 +157,18 @@ def _render_runtime_truth_block(
     route = transport_route or (
         "native_contract" if node_alias == NATIVE_PR_LIFECYCLE_COMMAND else "pattern_b"
     )
-    if route not in {"pattern_b", "native_contract"}:
-        raise ValueError(f"Unsupported Codex adapter transport route: {route!r}")
-    if route == "native_contract":
-        transport = f"""- **Route:** native target-node contract route (the adapter selects
+    transports = {
+        "native_contract": f"""- **Route:** native target-node contract route (the adapter selects
   the node contract command and terminal topics for this command).
 - **Adapter transport command topic:** `{contract_command_topic}`
-- **Adapter transport response topic:** `{contract_terminal_topic}`"""
-    else:
-        transport = f"""- **Route:** generic Pattern-B adapter transport.
+- **Adapter transport response topic:** `{contract_terminal_topic}`""",
+        "pattern_b": f"""- **Route:** generic Pattern-B adapter transport.
 - **Adapter transport command topic:** `{TOPIC_CODEX_PATTERN_B_DISPATCH_COMMAND}`
-- **Adapter transport response topic:** `{TOPIC_CODEX_PATTERN_B_DISPATCH_COMPLETED}`"""
+- **Adapter transport response topic:** `{TOPIC_CODEX_PATTERN_B_DISPATCH_COMPLETED}`""",
+    }
+    transport = transports.get(route)
+    if transport is None:
+        raise ValueError(f"Unsupported Codex adapter transport route: {route!r}")
 
     return f"""{RUNTIME_TRUTH_BEGIN}
 ## Runtime truth (generator-owned)
@@ -273,40 +272,18 @@ def _validate_codex_skill_specs(
     return resolved
 
 
-def _upsert_runtime_truth_block(content: str, block: str) -> str:
-    """Replace only generator-owned truth, preserving hand-authored skill prose."""
-    if RUNTIME_TRUTH_BEGIN in content or RUNTIME_TRUTH_END in content:
-        if (
-            content.count(RUNTIME_TRUTH_BEGIN) != 1
-            or content.count(RUNTIME_TRUTH_END) != 1
-        ):
-            raise ValueError(
-                "skill has malformed generator-owned runtime-truth markers"
-            )
-        start = content.index(RUNTIME_TRUTH_BEGIN)
-        end = content.index(RUNTIME_TRUTH_END, start) + len(RUNTIME_TRUTH_END)
-        # Keep the existing separator after the end marker.  Adding a new
-        # newline here would make every idempotent run grow the file by one
-        # blank line, especially for complete files rendered by this module.
-        return content[:start] + block.rstrip("\n") + content[end:]
-    insertion = content.find("## Arguments")
-    if insertion < 0:
-        raise ValueError("skill has no ## Arguments insertion point")
-    return content[:insertion] + block + "\n" + content[insertion:]
-
-
 def _render_canonical_codex_skill(
     spec: CodexSkillSpec, contract: dict[str, Any]
 ) -> str:
     """Render a complete canonical skill when the destination does not exist."""
-    inputs = contract.get("inputs") if isinstance(contract.get("inputs"), dict) else {}
+    inputs = contract.get("inputs")
     return _render_instructions_md(
         node_name=spec.node_name,
         node_alias=spec.command_name,
         slug=spec.slug,
         display_name=spec.slug.replace("-", " ").title(),
         description=str(contract.get("description", f"OmniMarket {spec.command_name}")),
-        entry_flags=_derive_entry_flags(inputs),
+        entry_flags=_derive_entry_flags(inputs if isinstance(inputs, dict) else {}),
         command_topic=_get_command_topic(contract),
         completion_topic=_get_completion_topic(contract),
         timeout_ms=_get_timeout_ms(contract),
@@ -323,10 +300,15 @@ def generate_canonical_codex_skills(
     dry_run: bool = False,
     check: bool = False,
     preserve_existing: bool = True,
+    shared_mcp_skills: dict[str, str] | None = None,
 ) -> tuple[Path, ...]:
     """Generate/check exactly the manifest's canonical ``<slug>/SKILL.md`` paths."""
     resolved = _validate_codex_skill_specs(specs, contracts_root)
     expected_paths = {output_dir / spec.slug / "SKILL.md" for spec, _, _ in resolved}
+    shared_outputs = skill_generation.shared_skill_outputs(
+        output_dir, shared_mcp_skills
+    )
+    expected_paths.update(shared_outputs)
     existing_paths = set(output_dir.rglob("SKILL.md")) if output_dir.exists() else set()
     extras = existing_paths - expected_paths
     if extras:
@@ -357,6 +339,11 @@ def generate_canonical_codex_skills(
             if not dry_run and not check:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(desired)
+    drift.extend(
+        skill_generation.reconcile_shared_skills(
+            shared_outputs, dry_run=dry_run, check=check
+        )
+    )
     if check and drift:
         raise RuntimeError(
             "Codex skill runtime-truth drift detected: "
@@ -367,7 +354,8 @@ def generate_canonical_codex_skills(
 
 def _get_command_topic(contract: dict[str, Any]) -> str:
     try:
-        return contract["event_bus"]["subscribe_topics"][0]
+        topic = contract["event_bus"]["subscribe_topics"][0]
+        return topic if isinstance(topic, str) else "UNKNOWN_COMMAND_TOPIC"
     except (KeyError, IndexError, TypeError):
         return "UNKNOWN_COMMAND_TOPIC"
 
@@ -376,10 +364,11 @@ def _get_completion_topic(contract: dict[str, Any]) -> str:
     try:
         # Prefer the terminal_event topic if declared, otherwise last publish topic
         terminal = contract.get("terminal_event")
-        if terminal:
+        if isinstance(terminal, str) and terminal:
             return terminal
         topics = contract["event_bus"]["publish_topics"]
-        return topics[-1]
+        topic = topics[-1]
+        return topic if isinstance(topic, str) else "UNKNOWN_COMPLETION_TOPIC"
     except (KeyError, IndexError, TypeError):
         return "UNKNOWN_COMPLETION_TOPIC"
 
@@ -860,11 +849,9 @@ def generate_adapters_for_node(
     display_name = metadata.get("display_name") or slug.replace("-", " ").title()
     description = metadata.get("description", f"OmniMarket {display_name} node")
     pack = metadata.get("pack", "omnimarket")
-    contract_inputs = (
-        contract.get("inputs") if isinstance(contract.get("inputs"), dict) else {}
-    )
+    contract_inputs = contract.get("inputs")
     entry_flags: dict[str, str] = metadata.get("entry_flags") or _derive_entry_flags(
-        contract_inputs
+        contract_inputs if isinstance(contract_inputs, dict) else {}
     )
     tags: list[str] = metadata.get("tags") or []
     node_alias = str(contract.get("name", "")).strip() or node_name
@@ -918,92 +905,3 @@ def generate_adapters_for_node(
         "mdc": mdc_path,
         "instructions_md": instructions_path,
     }
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        description="Generate multi-host adapter files for orchestrator nodes."
-    )
-    parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Log actions without writing files",
-    )
-    parser.add_argument(
-        "--node",
-        metavar="NODE_NAME",
-        default=None,
-        help="Generate adapters for a single named node only (e.g. node_ticket_pipeline)",
-    )
-    parser.add_argument(
-        "--output-dir",
-        metavar="DIR",
-        default=str(ADAPTERS_DIR),
-        help=f"Output directory for generated adapters (default: {ADAPTERS_DIR})",
-    )
-    parser.add_argument(
-        "--canonical-codex-skills",
-        action="store_true",
-        help="Generate/check the exact manifest-backed Codex skill paths only",
-    )
-    parser.add_argument(
-        "--check",
-        action="store_true",
-        help="Fail when canonical Codex skill output would change",
-    )
-    args = parser.parse_args(argv)
-
-    if args.canonical_codex_skills:
-        output_dir = (
-            Path(args.output_dir) / "codex" / "skills"
-            if args.output_dir == str(ADAPTERS_DIR)
-            else Path(args.output_dir)
-        )
-        try:
-            paths = generate_canonical_codex_skills(
-                output_dir,
-                dry_run=args.dry_run,
-                check=args.check,
-            )
-        except (FileNotFoundError, RuntimeError, ValueError) as exc:
-            print(f"Canonical Codex skill generation failed: {exc}", file=sys.stderr)
-            return 1
-        prefix = "[DRY RUN] " if args.dry_run else ""
-        action = "Checked" if args.check else "Generated"
-        print(
-            f"{prefix}{action} {len(paths)} canonical Codex skill paths in {output_dir}"
-        )
-        return 0
-
-    output_dir = Path(args.output_dir)
-    nodes = discover_orchestrator_nodes(NODES_DIR, filter_node=args.node)
-
-    if not nodes:
-        print(
-            "No orchestrator nodes found"
-            + (f" matching '{args.node}'" if args.node else "")
-            + ". Add node_role: orchestrator to a node's metadata.yaml to generate adapters."
-        )
-        return 0
-
-    prefix = "[DRY RUN] " if args.dry_run else ""
-    generated = 0
-    for node_dir, metadata, contract in nodes:
-        paths = generate_adapters_for_node(
-            node_dir=node_dir,
-            metadata=metadata,
-            contract=contract,
-            output_dir=output_dir,
-            dry_run=args.dry_run,
-        )
-        print(f"{prefix}Generated adapters for {node_dir.name}:")
-        for kind, path in paths.items():
-            print(f"  {kind}: {path}")
-        generated += 1
-
-    print(f"\n{prefix}Total: {generated} node(s) processed.")
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

@@ -13,7 +13,9 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SOURCE_ROOT = REPO_ROOT / "src" / "omnimarket" / "adapters" / "codex" / "skills"
 PLUGIN_ROOT = REPO_ROOT / "plugins" / "onex" / "skills"
-GENERATOR_PATH = REPO_ROOT / "scripts" / "generate_adapters.py"
+GENERATOR_PATH = (
+    REPO_ROOT / "src" / "omnimarket" / "handlers" / "skill_adapter_generator.py"
+)
 
 EXPECTED_SKILLS = {
     "adversarial-pipeline": (
@@ -126,10 +128,10 @@ def test_omn_12325_skills_do_not_contain_direct_bypass_commands() -> None:
 def test_all_fourteen_skill_pairs_share_generator_owned_truth() -> None:
     assert {path.parent.name for path in SOURCE_ROOT.glob("*/SKILL.md")} == set(
         EXPECTED_SKILLS
-    )
+    ) | {"agent-performance-review"}
     assert {path.parent.name for path in PLUGIN_ROOT.glob("*/SKILL.md")} == set(
         EXPECTED_SKILLS
-    )
+    ) | {"agent-performance-review"}
 
     for slug, (node_name, command_name) in EXPECTED_SKILLS.items():
         source = SOURCE_ROOT / slug / "SKILL.md"

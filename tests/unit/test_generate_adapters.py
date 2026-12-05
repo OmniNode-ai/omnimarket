@@ -1,4 +1,4 @@
-"""Unit tests for scripts/generate_adapters.py."""
+"""Unit tests for omnimarket.handlers.skill_adapter_generator."""
 
 from __future__ import annotations
 
@@ -12,8 +12,16 @@ from pathlib import Path
 import pytest
 import yaml
 
+from omnimarket.nodes.node_agent_performance_review_form_effect.runtime_generate_skill_adapters import (
+    main,
+)
+
 _SCRIPT_PATH = (
-    Path(__file__).resolve().parent.parent.parent / "scripts" / "generate_adapters.py"
+    Path(__file__).resolve().parent.parent.parent
+    / "src"
+    / "omnimarket"
+    / "handlers"
+    / "skill_adapter_generator.py"
 )
 
 spec = importlib.util.spec_from_file_location("generate_adapters", _SCRIPT_PATH)
@@ -32,7 +40,6 @@ _build_contract_inputs_table = _mod._build_contract_inputs_table
 _get_command_topic = _mod._get_command_topic
 _get_completion_topic = _mod._get_completion_topic
 _get_timeout_ms = _mod._get_timeout_ms
-main = _mod.main
 
 
 # ---------------------------------------------------------------------------
@@ -449,14 +456,7 @@ class TestMainCLI:
         nodes_dir.mkdir()
         _write_node(nodes_dir, "node_compute", _COMPUTE_METADATA, _CONTRACT)
 
-        import generate_adapters as _ga
-
-        original = _ga.NODES_DIR
-        _ga.NODES_DIR = nodes_dir
-        try:
-            rc = main(["--dry-run"])
-        finally:
-            _ga.NODES_DIR = original
+        rc = main(["--dry-run"], nodes_dir=nodes_dir)
 
         assert rc == 0
         captured = capsys.readouterr()
@@ -468,14 +468,7 @@ class TestMainCLI:
         _write_node(nodes_dir, "node_orch", _ORCHESTRATOR_METADATA, _CONTRACT)
         output_dir = tmp_path / "out"
 
-        import generate_adapters as _ga
-
-        original = _ga.NODES_DIR
-        _ga.NODES_DIR = nodes_dir
-        try:
-            rc = main(["--output-dir", str(output_dir)])
-        finally:
-            _ga.NODES_DIR = original
+        rc = main(["--output-dir", str(output_dir)], nodes_dir=nodes_dir)
 
         assert rc == 0
         assert (output_dir / "claude_code" / "orch_SKILL.md").exists()
@@ -488,14 +481,7 @@ class TestMainCLI:
         _write_node(nodes_dir, "node_orch", _ORCHESTRATOR_METADATA, _CONTRACT)
         output_dir = tmp_path / "out"
 
-        import generate_adapters as _ga
-
-        original = _ga.NODES_DIR
-        _ga.NODES_DIR = nodes_dir
-        try:
-            rc = main(["--dry-run", "--output-dir", str(output_dir)])
-        finally:
-            _ga.NODES_DIR = original
+        rc = main(["--dry-run", "--output-dir", str(output_dir)], nodes_dir=nodes_dir)
 
         assert rc == 0
         assert not output_dir.exists()
