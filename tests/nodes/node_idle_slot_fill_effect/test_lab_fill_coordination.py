@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 
@@ -191,12 +191,15 @@ def test_lab_fill_coordination_claim_lock_adapter_is_chosen_by_overlay(
         resolve_claim_lock(_env(tmp_path, "nonesuch"))
 
 
-def _receipt(verdicts: dict[str, str]) -> ModelLocalDoneGateReceipt:
+_Verdict = Literal["VERIFIED", "FAILED", "SKIPPED", "NON_PROBATIVE"]
+
+
+def _receipt(verdicts: dict[str, _Verdict]) -> ModelLocalDoneGateReceipt:
     return ModelLocalDoneGateReceipt(
         ticket_id="OMN-1",
         contract_sha=SHA,
         items=tuple(
-            ModelLocalDoneGateItemVerdict(item_id=k, verdict=v)  # type: ignore[arg-type]
+            ModelLocalDoneGateItemVerdict(item_id=k, verdict=v)
             for k, v in verdicts.items()
         ),
         host="h",

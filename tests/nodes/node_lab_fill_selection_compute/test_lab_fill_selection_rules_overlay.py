@@ -44,12 +44,21 @@ def _deployment(**rules: object) -> ModelLabFillDeployment:
     ).deployment()
 
 
-def _cand(ticket: str, **kw: object) -> ModelLabFillCandidateInput:
+def _cand(
+    ticket: str,
+    *,
+    key: str = "",
+    claim_holder: str = "",
+    last_placed_at: str = "",
+    done_gate: str = "",
+) -> ModelLabFillCandidateInput:
     return ModelLabFillCandidateInput(
-        key=kw.pop("key", ticket),
+        key=key or ticket,
         kind="ticket",
         ticket=ticket,
-        **kw,  # type: ignore[arg-type]
+        claim_holder=claim_holder,
+        last_placed_at=last_placed_at,
+        done_gate=done_gate,
     )
 
 
