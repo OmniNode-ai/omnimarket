@@ -23,7 +23,6 @@ delegation resolves it at the effect boundary, as every delegation does.
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import re
@@ -195,6 +194,8 @@ def local_base_url(url: str) -> str:
 @contextmanager
 def _proof_lock(path: Path) -> Iterator[None]:
     """Keep concurrent model tests from replacing one another's saved verdicts."""
+    import fcntl
+
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
