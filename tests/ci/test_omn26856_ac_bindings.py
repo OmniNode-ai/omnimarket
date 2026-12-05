@@ -1,10 +1,12 @@
-"""The contract of OMN-26856 pins the live criteria AC1 and AC2 and retires the gone AC3."""
+"""The contract of OMN-26856 states the live criteria AC1 and AC2 verbatim and retires the gone AC3."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 import yaml
+
+from omnimarket.occ_contract_pin import criterion_hash
 
 CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "OMN-26856.yaml"
 LIVE_HASHES = {
@@ -17,11 +19,11 @@ def _items(contract: dict) -> list[dict]:
     return list(contract["dod_evidence"])
 
 
-def _pins(contract: dict) -> dict[str, str]:
+def _stated_hashes(contract: dict) -> dict[str, str]:
     return {
-        rec["label"]: rec["criterion_hash"]
-        for item in _items(contract)
-        for rec in item.get("ac_bindings", [])
+        ac["id"]: criterion_hash(ac["statement"])
+        for requirement in contract["requirements"]
+        for ac in requirement["acceptance"]
     }
 
 
@@ -39,23 +41,31 @@ def _unretired_gone_bindings(contract: dict) -> list[tuple[str, str]]:
     ]
 
 
-def test_each_live_criterion_has_a_binding_at_its_live_hash() -> None:
-    assert _pins(yaml.safe_load(CONTRACT.read_text())) == LIVE_HASHES
+def test_each_live_criterion_is_stated_at_its_live_hash() -> None:
+    assert _stated_hashes(yaml.safe_load(CONTRACT.read_text())) == LIVE_HASHES
 
 
-def test_each_binding_record_names_who_proposed_and_accepted() -> None:
+def test_a_reworded_criterion_is_found() -> None:
+    planted = {
+        "requirements": [{"acceptance": [{"id": "AC1", "statement": "AC1: reworded"}]}]
+    }
+    assert _stated_hashes(planted)["AC1"] != LIVE_HASHES["AC1"]
+
+
+def test_no_item_carries_ac_bindings_or_an_empty_binds_ac() -> None:
+    for item in _items(yaml.safe_load(CONTRACT.read_text())):
+        assert "ac_bindings" not in item, item["id"]
+        assert item.get("binds_ac", ["x"]) != [], item["id"]
+
+
+def test_each_live_criterion_is_bound_by_a_test_passes_item() -> None:
     contract = yaml.safe_load(CONTRACT.read_text())
-    records = [r for i in _items(contract) for r in i.get("ac_bindings", [])]
-    assert records
-    for rec in records:
-        assert rec["proposed_by"], rec
-        assert rec["accepted_by"], rec
-
-
-def test_no_binding_is_accepted_by_the_lane_that_proposed_it() -> None:
-    contract = yaml.safe_load(CONTRACT.read_text())
-    records = [r for i in _items(contract) for r in i.get("ac_bindings", [])]
-    assert [r for r in records if r["accepted_by"] == r["proposed_by"]] == []
+    for label in LIVE_HASHES:
+        assert any(
+            label in item.get("binds_ac", [])
+            and any(c["check_type"] == "test_passes" for c in item["checks"])
+            for item in _items(contract)
+        ), label
 
 
 def test_the_gone_criterion_binding_is_retired() -> None:
