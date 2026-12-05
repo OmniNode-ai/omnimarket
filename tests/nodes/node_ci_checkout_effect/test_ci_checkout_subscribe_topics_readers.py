@@ -89,7 +89,10 @@ def test_subscribe_topics_readers_topic_provisioning_still_provisions_the_comman
 
 
 @pytest.mark.asyncio
-async def test_runtime_boot_provisions_checkout_command(contract_path: Path) -> None:
+async def test_runtime_boot_provisions_checkout_command(
+    contract_path: Path, contract: dict[str, Any]
+) -> None:
+    assert contract["event_bus"]["subscribe_topics"] == []
     manifest = discover_contracts_from_paths([contract_path])
     assert not manifest.errors, manifest.errors
     (discovered,) = manifest.contracts
