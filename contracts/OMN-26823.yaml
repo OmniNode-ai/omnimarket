@@ -55,6 +55,17 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_lane_work_orchestrator/test_worker_brief_chain.py tests/nodes/node_lane_work_worker_brief_write_effect -k 'removed or refused or digest or written' -q --no-cov -n 0 -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26823-overlay-without-worker-start-loads"
+    description: >-
+      The orchestrator's overlay model loads the overlays-main document, which holds no worker_start, and a start against
+      a document without it is refused with worker_start_unset and no worker; this is what Overlay Main Load reads on the
+      pull request. The tests are new on this pull request.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_lane_work_orchestrator/test_overlay_document.py -k 'worker_start' -q --no-cov -n 0 -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
   - id: "dod-omn26823-ready-and-handed-off"
     description: >-
       The pull request is ready and handed off: the ready pull request, the head-specific Lab comment and the handoff MSG
