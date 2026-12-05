@@ -25,6 +25,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from omnibase_core.enums.enum_workflow_result import EnumWorkflowResult
 from omnibase_core.event_bus.event_bus_inmemory import EventBusInmemory
 from omnibase_infra.runtime.auto_wiring.discovery import discover_contracts_from_paths
 from omnibase_infra.runtime.auto_wiring.handler_wiring import _make_dispatch_callback
@@ -35,6 +36,7 @@ from omnimarket.nodes.node_build_loop_orchestrator.handlers.handler_build_loop_o
 from omnimarket.nodes.node_build_loop_orchestrator.models.model_orchestrator_result import (
     ModelOrchestratorResult,
 )
+from tests.runtime_local_compat import RuntimeLocal
 
 _CONTRACT_PATH = (
     Path(__file__).resolve().parents[3]
@@ -147,3 +149,30 @@ async def test_observe_control_full_start_reaches_the_acting_sub_handlers(
     acting, _events = await _run_start(_payload(uuid4(), mode="full", dry_run=False))
 
     assert sum(h.calls for h in acting.values()) > 0
+
+
+@pytest.mark.unit
+def test_observe_dry_run_start_through_runtime_local_writes_nothing(
+    closed_outbound: _OutboundAttempts, tmp_path: Path
+) -> None:
+    """The start command as the runtime binds it ends COMPLETED and leaves no process.
+
+    This is the seam that dropped the command on the lab: RuntimeLocal binds the
+    handler's start model by the parameter name ``request``. With that binding
+    reverted the run does not complete, so this test fails there.
+    """
+    input_path = tmp_path / "start.json"
+    input_path.write_text(
+        json.dumps(_payload(uuid4(), mode="observe", dry_run=True), default=str)
+    )
+
+    runtime = RuntimeLocal(
+        workflow_path=_CONTRACT_PATH,
+        state_root=tmp_path / "state",
+        input_path=input_path,
+        timeout=60,
+    )
+    result = runtime.run()
+
+    assert result == EnumWorkflowResult.COMPLETED, result
+    assert closed_outbound.attempts == [], json.dumps(closed_outbound.attempts)
