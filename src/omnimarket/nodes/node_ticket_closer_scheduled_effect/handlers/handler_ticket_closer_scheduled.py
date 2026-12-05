@@ -15,7 +15,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 
 from omnibase_infra.runtime.models.model_runtime_tick import ModelRuntimeTick
@@ -107,6 +108,7 @@ class HandlerTicketCloserScheduled:
         verifier: ProtocolCloserVerifier | None = None,
         writer: ProtocolTicketDoneWriter | None = None,
         environ: Mapping[str, str] | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._schedule = schedule
         self._source: ProtocolCloserCandidateSource = source or UnreadCloserCandidates()
@@ -117,6 +119,7 @@ class HandlerTicketCloserScheduled:
         )
         self._bound: CloserParts | None = None
         self._environ = environ
+        self._clock = clock
         self._last_run: datetime | None = None
         self._running = False
         self._refusals = ScheduledOverlayRefusalLatch(SCHEDULE_OVERLAY_ID)
@@ -248,7 +251,23 @@ class HandlerTicketCloserScheduled:
             _LOG.info("%s", result.status_line)
             return result
         outcomes: list[ModelCloserTicketOutcome] = []
-        for candidate in candidates[: schedule.max_candidates_per_run]:
+        batch = candidates[: schedule.max_candidates_per_run]
+        started = self._clock()
+        deferred = 0
+        for index, candidate in enumerate(batch):
+            # A run past the runtime's dispatch deadline is abandoned and reads the runtime as degraded, so the
+            # overlay's budget ends the run between candidates; the next run reads the deferred ones again.
+            if (
+                schedule.run_budget_seconds is not None
+                and self._clock() - started >= schedule.run_budget_seconds
+            ):
+                deferred = len(batch) - index
+                _LOG.warning(
+                    "ticket-closer run budget %ss spent, deferred=%s",
+                    schedule.run_budget_seconds,
+                    deferred,
+                )
+                break
             try:
                 reading = verifier.verify(
                     candidate.ticket_id, schedule.execution_audience
@@ -347,10 +366,12 @@ class HandlerTicketCloserScheduled:
                 if outcome.action is EnumCloserAction.FLIPPED_DONE
             ),
             outcomes=tuple(outcomes),
+            deferred=deferred,
             status_line=closer_status_line(
                 candidates_read=True,
                 outcomes=outcomes,
                 unread_reason="",
+                deferred=deferred,
             ),
         )
         _LOG.info("%s", result.status_line)
