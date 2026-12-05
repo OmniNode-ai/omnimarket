@@ -127,7 +127,8 @@ def test_both_platform_units_are_declared_for_the_refill_tick(unit: str) -> None
     assert declared["entry_file"] == ENTRY
     assert declared["probe_argv"] == ["--probe"]
     assert declared["schedule"]["start_interval"] == 3600
-    assert "ONEX_SKILL_OVERLAY_ROOTS" in declared["environment"]
+    donor = load_units()[declared["environment_from"]]
+    assert "ONEX_SKILL_OVERLAY_ROOTS" in donor["environment"]
     assert "--live" not in json.dumps(declared)
 
 
@@ -147,7 +148,7 @@ def test_the_systemd_unit_renders_the_module_with_the_overlay_roots(
             unit="claude-pool-refill-tick-systemd",
             project_path=str(branch),
             expected_revision=revision,
-            path_overrides={"ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "overlays")},
+            path_overrides={"ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "roots")},
         )
     )
     assert result.status == "success", result.stderr

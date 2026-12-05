@@ -2691,11 +2691,8 @@ units:
     environment_path_overrides:
       - ONEX_SKILL_OVERLAY_ROOTS
     environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
-    environment:
-      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}:{marketplace_root}/plugins/onex-overlays/overlays"
-      OMNIBASE_PATH: "{registry_root}"
-      ONEX_STATE_DIR: "{registry_root}/.onex_state"
-      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+    # The roots variable and the rest of the environment are the rotation tick's, declared once on that unit.
+    environment_from: claude-pool-rotation-tick-systemd
     evidence_file: .local/state/omni/claude-pool-refill-tick/last-run.json
     state_directory: .onex_state/claude-pool-refill-tick
   claude-pool-refill-tick:
@@ -2722,11 +2719,8 @@ units:
     environment_path_overrides:
       - ONEX_SKILL_OVERLAY_ROOTS
     environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
-    environment:
-      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}:{marketplace_root}/plugins/onex-overlays/overlays"
-      OMNIBASE_PATH: "{registry_root}"
-      ONEX_STATE_DIR: "{registry_root}/.onex_state"
-      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+    # The roots variable and the rest of the environment are the rotation tick's, declared once on that unit.
+    environment_from: claude-pool-rotation-tick
     evidence_file: .local/state/omni/claude-pool-refill-tick/last-run.json
     state_directory: .onex_state/claude-pool-refill-tick
     log_directory: .local/state/omni/claude-pool-refill-tick

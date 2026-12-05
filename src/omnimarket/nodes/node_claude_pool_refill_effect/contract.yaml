@@ -50,6 +50,8 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: The onex-claude-pool-refill console script (runtime_claude_pool_refill) on the launching host, or python -m omnimarket.nodes.node_claude_pool_refill_effect.
+  host_unit:
+    unit: claude-pool-refill-tick-systemd
 descriptor:
   node_archetype: effect
   purity: effectful

@@ -1,7 +1,7 @@
 schema_version: 1.0.0
 ticket_id: OMN-24943
 title: Make the Claude pool refill read run where it belongs, as a declared host unit
-summary: The pool refill command (onex-claude-pool-refill) reads each host's pool with the overlay roots, but no declared scheduled unit ran it, so the integration pass read it as having no declared runner. This change adds a registry module tick main for the refill (read-only, the dry run) and declares it as a systemd unit and a launchd unit in the host installer registry units contract, installed with onex-host-install-units. Not in this change - a pool-mutating refill pass, any overlays runner line, and the Mac rotation tick unit.
+summary: The pool refill command (onex-claude-pool-refill) reads each host's pool with the overlay roots, but no declared scheduled unit ran it, so the integration pass read it as having no declared runner. This change adds a registry module tick main for the refill (read-only, the dry run) and declares it as a systemd unit and a launchd unit in the host installer registry units contract, installed with onex-host-install-units. Not in this change - a pool-mutating refill pass, any runner line for the pool overlay, and the Mac rotation tick unit.
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
