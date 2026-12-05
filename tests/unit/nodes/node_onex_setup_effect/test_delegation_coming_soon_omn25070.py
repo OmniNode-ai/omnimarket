@@ -210,3 +210,35 @@ async def test_the_message_agrees_with_the_note_when_there_is_no_model() -> None
     assert "Ready to connect" not in shown
     # AC76 names the fix once in the no-model warning.
     assert shown.count("No model can run tasks yet.") == 1
+
+
+async def test_switching_on_does_not_call_the_plugin_it_installed_missing() -> None:
+    """R5 (AC94): the first switch on installs the plugin, so Claude Code reads
+    ready only afterwards. The page then said "Not ready. The ONEX plugin is
+    missing" while `claude plugin list` showed it enabled (real run of
+    c9008873, 2 of 2 fresh homes)."""
+    from rich.text import Text
+
+    app = sup.app(delegation=_OFF)
+    installed = {"done": False}
+
+    async def claude() -> tuple[str, str]:
+        return ("ready" if installed["done"] else "installed"), ""
+
+    async def apply(choice: object) -> Text:
+        installed["done"] = True
+        app.screen.show_state("hook", dict(_HAS))
+        return Text("on")
+
+    async with app.run_test(size=(140, 40)) as pilot:
+        vars(app)["claude_code"] = claude
+        vars(app)["apply_delegation"] = apply
+        await sup.open_tab(pilot, app, "delegation")
+        screen = app.screen
+        assert isinstance(screen, cli_tui.DelegationScreen)
+        await screen._switch(app)
+        await sup.settle(pilot)
+        shown = _panel_words(app)
+    assert installed["done"], shown
+    assert "missing from Claude Code" not in shown, shown
+    assert "Small, clear tasks" in shown, shown

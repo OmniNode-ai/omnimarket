@@ -4744,11 +4744,16 @@ class DelegationScreen(_TabbedScreen[None]):
         """Apply the flip; afterwards the toggle shows the state as read, so a
         switch that failed or was refused shows the state it stayed in."""
         try:
-            return await self._save(app)
+            outcome = await self._save(app)
         finally:
             self._switching = False
             self._sync_switches()
             self._show_turn()
+        # Switching on installs the plugin, so Claude Code reads ready only now:
+        # read it again, or the line under the switch calls the plugin missing.
+        with contextlib.suppress(NoMatches):  # the user left this tab meanwhile
+            await self._check_claude()
+        return outcome
 
     def _sync_switches(self) -> None:
         """Each switch to the state as last read."""
