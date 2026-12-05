@@ -4384,6 +4384,11 @@ class DelegationScreen(_TabbedScreen[None]):
         self._show_turn()
         self._show_tasks()
         self.run_worker(self._check_claude(), group="claude", exclusive=True)
+        # What is out of sight is known only once it is laid out, which can be
+        # after the focus and the reads that drew the key line.
+        self.screen_layout_refresh_signal.subscribe(
+            self, lambda _screen: self._laid_out()
+        )
         # The switches are drawn in the theme's colours: a new theme redraws them.
         self.app.theme_changed_signal.subscribe(self, lambda _theme: self._redraw())
         self.query_one("#dturn", ToggleSwitch).focus(scroll_visible=False)
@@ -4488,8 +4493,10 @@ class DelegationScreen(_TabbedScreen[None]):
             head.display = True
         self.call_after_refresh(self.show_hint)
 
-    @_when_built
-    def show_hint(self) -> None:
+    #: The key line's words as last drawn.
+    _hint_said: str = ""
+
+    def _hint_sentence(self) -> str:
         """The key line, with how to read what is out of sight (W9): Page Down
         pages the words and the note while the keyboard is in their panel."""
         sentence = _say(self.hint_key())
@@ -4506,8 +4513,18 @@ class DelegationScreen(_TabbedScreen[None]):
             parts = sentence.split(separator)
             parts.insert(-2, _say("hint_more"))
             sentence = separator.join(parts)
+        return sentence
+
+    @_when_built
+    def show_hint(self) -> None:
+        self._hint_said = self._hint_sentence()
         for line in self.query(HintLine):
-            line.update(_hint_text(sentence))
+            line.update(_hint_text(self._hint_said))
+
+    def _laid_out(self) -> None:
+        """Draw the key line again if the layout changed what it should say."""
+        if self.query("#dturn") and self._hint_sentence() != self._hint_said:
+            self.show_hint()
 
     def on_resize(self) -> None:
         super().on_resize()
