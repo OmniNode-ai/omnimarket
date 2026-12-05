@@ -51,6 +51,14 @@ class MorningToolRefusalError(RuntimeError):
     """The tool refused the call; nothing was changed."""
 
 
+class MorningToolFactMissingError(MorningToolRefusalError):
+    """The tool refused because an overlay fact it needs is not declared; no default."""
+
+    def __init__(self, fact: str, why: str) -> None:
+        super().__init__(f"{fact} is not declared by the deployment overlay: {why}")
+        self.fact = fact
+
+
 class ModelNoInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
