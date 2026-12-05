@@ -64,6 +64,14 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/ci/test_clean_install_probe_omn26025.py -q --no-cov -p no:randomly -k clean_install_probe
         cwd: .
+  - id: dod-omn26025-ac3-probe-ordered-before-tag
+    description: "The release workflow orders the clean-install probe ahead of the tag step, and a failing probe stops the job before the tag step."
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_clean_install_probe_omn26025.py -q --no-cov -p no:randomly -k clean_install_probe_before_tag
+        cwd: .
   - id: dod-omn26025-ac4-dev-armed-row
     description: "The row is built at 31 minutes with an owner and not at 29 or 30, and not once dev is ahead of the tag."
     source: manual
