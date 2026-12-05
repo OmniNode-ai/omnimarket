@@ -20,6 +20,10 @@ from typing import Any
 import pytest
 import yaml
 
+from tests.unit.nodes.node_host_reading_effect import (
+    test_join_j2_receipt_detail_omn24036 as j2_receipt_detail,
+)
+
 pytestmark = pytest.mark.unit
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -74,3 +78,15 @@ def test_test_passes_checks_use_the_plain_pytest_shape() -> None:
             assert "--frozen" not in parts
             assert parts[3].startswith("tests/")
             assert (REPO_ROOT / parts[3].split("::")[0]).is_file()
+
+
+def test_ac1_failure_text_ends_with_the_receipts_own_reason() -> None:
+    """Runs the J2 product path, so reverting the merged fix turns it red.
+
+    The contract-only checks above read the contract and never reach the judge,
+    so they pass with the fix reverted. This one drives a pool host that answers
+    ``infra_error`` with its own reason through the J2 handler, and a host that
+    answers with no reason through the same handler.
+    """
+    j2_receipt_detail.test_error_a_host_receipt_detail_reaches_the_failure_text()
+    j2_receipt_detail.test_golden_a_completed_receipt_with_no_detail_keeps_todays_text()

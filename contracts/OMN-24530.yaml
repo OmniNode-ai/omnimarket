@@ -41,7 +41,7 @@ dod_evidence:
     check_value: uv run pytest tests/unit/nodes/node_host_reading_effect/test_join_j2_receipt_detail_omn24036.py tests/unit/nodes/node_host_reading_effect/test_join_j2.py -q --no-cov
     cwd: .
 - id: dod-omn24530-ac1-accepted-20261205t1545z
-  description: AC1 accepted binding. The AC1 acceptance record is keyed to this item and pins the criterion hash, and the contract acceptance test for it reads red at the merge base, where this item is absent.
+  description: AC1 accepted binding. The AC1 acceptance record is keyed to this item and pins the criterion hash, and the acceptance test also drives the join J2 handler, so it fails with the merged fix 865a9a44 reverted.
   source: manual
   binds_ac:
   - AC1
