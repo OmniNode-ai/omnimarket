@@ -1043,3 +1043,15 @@ def test_an_empty_state_dir_means_the_default_for_move_and_hook(
     assert not (tmp_path / "claude_prompt_history").exists()
     assert not (machine.root / "claude_prompt_history").exists()
     assert not (machine.root / "claude_hook_turns").exists()
+
+
+def test_a_new_entry_whose_run_id_is_a_list_keeps_both(machine, state_env):
+    older = [{"run_id": "1", "answer": "a-old"}]
+    newer = [{"run_id": ["x"], "answer": "a-new"}]
+    old = _pending(machine.root / ".local/state/omniclaude", json.dumps(older))
+    new = _pending(machine.root / ".onex_state", json.dumps(newer))
+    machine.configure({CUSTOMER: True, LEGACY: True})
+    code, doc = machine.run("on")
+    assert code == 0, doc.get("fix")
+    assert json.loads(new.read_text()) == older + newer
+    assert not old.exists()
