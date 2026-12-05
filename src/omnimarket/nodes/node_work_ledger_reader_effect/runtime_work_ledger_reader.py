@@ -15,6 +15,7 @@ import os
 import sys
 import tempfile
 from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
 from omnimarket.nodes.node_work_ledger_reader_effect.adapters import (
@@ -73,6 +74,16 @@ def write_bounded_lines(
         sys.stdout.write(dest.read_text(encoding="utf-8"))
 
 
+def _utc_instant(text: str) -> datetime:
+    """A ``--since`` value: a UTC instant such as 2026-09-30T15:01:08Z."""
+    try:
+        return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a UTC instant (YYYY-MM-DDTHH:MM:SSZ)"
+        ) from exc
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -89,6 +100,12 @@ def main(
     parser.add_argument("--ticket")
     parser.add_argument("--parity", action="store_true")
     parser.add_argument("--window-hours", type=int)
+    parser.add_argument(
+        "--since",
+        type=_utc_instant,
+        help="a rows read only: rows from this UTC instant (YYYY-MM-DDTHH:MM:SSZ) on, at any age; "
+        "replaces --window-hours, which is capped at 720 hours",
+    )
     parser.add_argument(
         "--kind",
         action="append",
@@ -121,6 +138,7 @@ def main(
             ticket=args.ticket,
             read_parity=args.parity,
             window_hours=args.window_hours,
+            since=args.since,
             kinds=tuple(args.kind),
             lanes=tuple(args.row_lane),
             term=args.term,
