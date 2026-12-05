@@ -126,10 +126,10 @@ def _has_runnable_model() -> bool:
 
 
 def _observe_skill(
-    plan: ModelSetupPlan, *, read_signed_out: bool = False
+    plan: ModelSetupPlan, *, read_signed_out: bool = False, read_only: bool = False
 ) -> ModelSetupObservation:
     step = HandlerSetupClaude(name="claude-plugin")
-    plugin = step.observe(plan, delegation=True)
+    plugin = step.observe(plan, delegation=True, read_only=read_only)
     auth = plugin.evidence.get("claude_code")
     if auth == "signed_out":
         if not read_signed_out:
@@ -137,7 +137,7 @@ def _observe_skill(
     elif auth or plugin.status not in ("success", "unavailable"):
         return plugin
     try:
-        skill = step.skill_state(plan.developer)
+        skill = step.skill_state(plan.developer, read_only=read_only)
         if plugin.status == "success" and skill == "not_installed":
             raise ValueError("Registered user plugin missing from list")
     except (OSError, RuntimeError, ValueError):
@@ -251,7 +251,7 @@ def delegation_group(ctx: click.Context) -> None:
 def status_command(json_output: bool) -> None:
     """Whether Claude Code is there and delegation is on; changes nothing."""
     plan = _plan()
-    plugin = _observe_skill(plan, read_signed_out=True)
+    plugin = _observe_skill(plan, read_signed_out=True, read_only=True)
     status = _plugin_word(plugin)
     if plan.developer and status == "on":
         hooks = HandlerSetupClaude(name="claude-hooks").observe(plan)

@@ -22,6 +22,11 @@ COMPOSE_FILE = Path(__file__).parent / "stack" / "compose.yaml"
 
 _STARTING = {"created", "restarting", "starting"}
 _EXITED = {"exited", "dead", "removing"}
+_PROBLEM_WORDS = {
+    "unavailable": "Docker is not running or not installed.",
+    "permission": "Docker refused access. Check your permission to use Docker.",
+    "unreadable": "The stack could not be read. Run docker compose version to check Docker.",
+}
 
 
 def _state(row: dict[str, object]) -> str:
@@ -136,6 +141,13 @@ def status_command(json_output: bool) -> None:
         return
     for service in services:
         click.echo(f"{service['name']}  {service['state']}")
+    # OMN-26620 AC57: nothing to list is said, never an empty answer.
+    if code:
+        click.echo(_PROBLEM_WORDS[engine_problem(code, err) or "unreadable"])
+    elif not services:
+        click.echo(
+            "The self-hosted stack has no services yet. Start it from /docker in onex."
+        )
 
 
 @stack_group.command("stop")

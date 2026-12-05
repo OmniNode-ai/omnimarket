@@ -327,6 +327,12 @@ def run_pinned_delegation(
                 "--backend-id",
                 backend_id,
                 *model_args,
+                # OMN-26620 AC56: a model check is not the customer's run, so it
+                # is typed synthetic and no measured figure counts it.
+                "--traffic-class",
+                "synthetic",
+                "--source-surface",
+                "model_check",
                 _TEST_PROMPT,
             ],
             capture_output=True,

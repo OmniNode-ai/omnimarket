@@ -68,6 +68,12 @@ def optional_event_columns(db: sqlite3.Connection) -> tuple[str, str]:
     return cost, caller
 
 
+def customer_rows(db: sqlite3.Connection) -> str:
+    """SQL condition that leaves out model checks and probes (OMN-26620 AC56)."""
+    columns = {row[1] for row in db.execute("PRAGMA table_info(delegation_events)")}
+    return "data_source is not 'experiment'" if "data_source" in columns else "1"
+
+
 def returned_to_claude(cause: str | None, caller: str | None) -> bool:
     """Recognize a Claude return, including the legacy unattributed hook records."""
     source = str(caller or "").casefold().replace("_", "-")
@@ -91,7 +97,7 @@ def read_history(path: Path | None = None) -> tuple[PastTask, ...]:
                 "select created_at, prompt_text, response_text, model_name,"
                 " terminal_failure_cause, modelled_savings_usd, savings_measurement"
                 f", {cost}, {caller} from delegation_events where coalesce(prompt_text, '') != ''"
-                " order by created_at desc limit ?",
+                f" and {customer_rows(db)} order by created_at desc limit ?",
                 (LIMIT,),
             ).fetchall()
     except sqlite3.Error as error:

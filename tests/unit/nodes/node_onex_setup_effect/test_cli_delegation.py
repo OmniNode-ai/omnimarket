@@ -64,7 +64,11 @@ class _Claude:
 
         class _Step:
             def observe(
-                self, plan: ModelSetupPlan, *, delegation: bool = False
+                self,
+                plan: ModelSetupPlan,
+                *,
+                delegation: bool = False,
+                read_only: bool = False,
             ) -> ModelSetupObservation:
                 outer.plans.append(plan)
                 queue = outer.seen[name]
@@ -76,7 +80,7 @@ class _Claude:
                 outer.applied.append(name)
                 return None
 
-            def skill_state(self, developer: bool) -> str:
+            def skill_state(self, developer: bool, *, read_only: bool = False) -> str:
                 return outer.skill
 
             def undo_customer_install(self) -> None:

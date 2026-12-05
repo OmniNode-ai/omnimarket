@@ -3759,6 +3759,7 @@ class LocalDelegationDispatchPort:
                     prompt=prompt,
                     source_session_id=source_session_id,
                     attribution=attribution,
+                    provenance=provenance,
                     tenant_id=resolved_tenant_id,
                     quality_passed=False,
                     failure_message=transport_failure_message,
@@ -4280,6 +4281,7 @@ class LocalDelegationDispatchPort:
                     prompt=prompt,
                     source_session_id=source_session_id,
                     attribution=attribution,
+                    provenance=provenance,
                     tenant_id=resolved_tenant_id,
                     quality_passed=True,
                     failure_message="",
@@ -4632,6 +4634,7 @@ class LocalDelegationDispatchPort:
                     prompt=prompt,
                     source_session_id=source_session_id,
                     attribution=attribution,
+                    provenance=provenance,
                     tenant_id=resolved_tenant_id,
                     quality_passed=False,
                     failure_message=gate_failure_message,
@@ -6359,6 +6362,7 @@ class LocalDelegationDispatchPort:
         trace_id: UUID | None = None,
         queue_wait_ms: int | None = None,
         started_monotonic: float | None = None,
+        provenance: ModelDelegationProvenance | None = None,
     ) -> None:
         """Materialize a delegation_events row via the canonical projection.
 
@@ -6490,6 +6494,10 @@ class LocalDelegationDispatchPort:
         for key, value in (attribution or {}).items():
             if key in _EVIDENCE_ATTRIBUTION_KEYS and value:
                 payload[key] = value
+        # OMN-26620 AC56: the projection types a synthetic run (a model check,
+        # a probe) as experiment from this; without it the run counts as real.
+        if provenance is not None:
+            payload["provenance"] = provenance.model_dump(mode="json")
         # OMN-19448: accepted runs mirror the runtime's completed/usable pair.
         # OMN-19448: failed runs need gate-branch evidence this payload lacks.
         if quality_passed:
