@@ -371,6 +371,9 @@ class HandlerPromptDelegate:
                 entries = json.loads(path.read_text())
                 if not isinstance(entries, list):
                     entries = []
+                # Only objects are exchanges: anything else in a damaged or
+                # foreign file is skipped, so it cannot hold up the rest.
+                entries = [entry for entry in entries if isinstance(entry, dict)]
             except (OSError, ValueError):
                 entries = []
             yield path, entries
