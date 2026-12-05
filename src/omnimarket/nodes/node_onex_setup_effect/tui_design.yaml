@@ -824,6 +824,8 @@ words:
   model_ready: "{model} ready ({provider})"
   model_test_failed: "{model} was added, but its test failed: {reason}"
   model_busy: "{model} was added; the provider was busy, so test it later: {reason}"
+  # AC52: an add whose test fails saves nothing.
+  model_not_saved: "Nothing was saved: {model} did not pass its test: {reason}"
   # A tab stays open while its action runs, then shows how it went.
   working: "working…"
   # Pop-up titles after an action.

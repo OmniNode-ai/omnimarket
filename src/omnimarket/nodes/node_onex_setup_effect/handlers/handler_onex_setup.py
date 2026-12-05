@@ -45,6 +45,7 @@ from omnibase_infra.handlers.handler_workspace_config_root_resolve import (
 )
 from pydantic import SecretStr, ValidationError
 
+from omnimarket.handlers.model_failure_words import plain_failure
 from omnimarket.handlers.routing.byok_provider_backends import (
     customer_provider_catalogue,
 )
@@ -576,7 +577,16 @@ def prove_model(request: ModelOnexSetupRequest) -> ModelOnexSetupReceipt:
             else "check that the server is up at --url and runs that model",
         ) from None
     if result is None or result.status != "passed":
-        reason = (result.reason if result is not None else None) or "no delegation ran"
+        reason = (
+            plain_failure(
+                result.reason,
+                label=provider,
+                local=provider in KEYLESS_PROVIDERS,
+                endpoint=result.endpoint,
+            )
+            if result is not None and result.reason
+            else "no delegation ran"
+        )
         throttled = result is not None and result.status == "throttled"
         raise StepFailedError(
             "model",

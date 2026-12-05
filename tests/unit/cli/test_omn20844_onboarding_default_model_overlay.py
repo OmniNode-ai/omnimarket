@@ -18,6 +18,7 @@ model list is a stub and no network is touched.
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 from typing import Any
 
@@ -217,17 +218,38 @@ def test_reading_the_default_stores_nothing(
     assert resolve_local_byok_credential_models("openrouter") == ()
 
 
+def _tests_pass(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, model: str) -> None:
+    """The pinned test answers on ``model``; a failed add would save nothing."""
+
+    def run(backend_id: str, model_named: str | None = None) -> tuple[int, str, str]:
+        receipt = tmp_path / model.replace("/", "-") / "receipt.json"
+        receipt.parent.mkdir(exist_ok=True)
+        receipt.write_text(
+            json.dumps({"status": "success", "backend_id": backend_id, "model": model})
+        )
+        return 0, "", f"receipt: {receipt}"
+
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_model_setup_effect.handlers."
+        "handler_model_setup.run_pinned_delegation",
+        run,
+    )
+
+
 def test_the_overlay_default_reaches_the_registration_and_the_documented_command_changes_it(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     _declare(monkeypatch, tmp_path, _DEFAULT)
     default = _models("default-model", "openrouter").output.strip()
+    # OMN-26620 AC52: only a model whose test passes is saved.
+    _tests_pass(monkeypatch, tmp_path, _DEFAULT)
 
     first = _models("add", "openrouter", "--model", default, stdin=f"{_KEY}\n")
     assert "BYOK_MODEL_NOT_CHOSEN" not in first.output
     assert resolve_local_byok_credential_models("openrouter") == (_DEFAULT,)
 
     # The one documented command: a different model replaces the stored one.
+    _tests_pass(monkeypatch, tmp_path, _OTHER)
     changed = _models("add", "openrouter", "--model", _OTHER, stdin=f"{_KEY}\n")
     assert "BYOK_MODEL_NOT_CHOSEN" not in changed.output
     assert resolve_local_byok_credential_models("openrouter") == (_OTHER,)

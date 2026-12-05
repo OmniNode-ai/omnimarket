@@ -414,8 +414,11 @@ def test_list_reorder_and_remove_handle_the_endpoint(
 ) -> None:
     # A failed test keeps the key stored but leaves it not the last usable
     # model, so the whole-key removal below is not refused for that reason.
+    # OMN-26620 AC52: a failed add saves nothing, so the add passes and the
+    # later test is the one that fails.
+    assert _add(server, _FIRST, _SECOND).exit_code == 0
     delegations.fail = True
-    _add(server, _FIRST, _SECOND)
+    assert _models("test", _PROVIDER, key=None).exit_code == 1
     assert _stored_key() == _KEY
 
     listed = _models("list", key=None)

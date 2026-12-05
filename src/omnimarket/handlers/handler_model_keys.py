@@ -32,6 +32,7 @@ from typing import Any, Literal
 
 from pydantic import SecretStr, ValidationError
 
+from omnimarket.handlers import model_key_snapshot
 from omnimarket.handlers import openai_compatible_endpoint as endpoints
 from omnimarket.handlers.model_provider_labels import MODEL_LABELS
 from omnimarket.handlers.routing import byok_catalog_providers as catalog
@@ -549,6 +550,7 @@ def store_key(
     model_option: str | None = None,
     ask_model: AskModel | None = None,
     echo: Echo = _quiet,
+    receipt: bool = True,
 ) -> ModelLocalSecretResult:
     """Store ``value`` under ``secret_ref`` and register a provider key's route.
 
@@ -594,7 +596,8 @@ def store_key(
         )
     except LocalSecretStoreRefusedError as refusal:
         raise ModelKeyRefusedError(str(refusal)) from None
-    echo(f"Stored {secret_ref} in {store.db_path} (owner-only).")
+    if receipt:
+        echo(f"Stored {secret_ref} in {store.db_path} (owner-only).")
     if provider is not None and catalog.is_keyed(provider, PROVIDERS):
         # OMN-21259: a new key starts untested; the old key's failed test
         # must not keep it out of routing.
@@ -602,7 +605,7 @@ def store_key(
             ModelModelSetupRequest(operation="forget", provider=provider)
         )
     route_ref = result.route_ref
-    if provider is not None and route_ref is not None:
+    if receipt and provider is not None and route_ref is not None:
         details = [
             f"plan: {plan}" if plan is not None else None,
             f"model: {model}" if model is not None else None,
@@ -705,7 +708,8 @@ def add_key(
     A stored key is replaced, with ``models`` as its ordered list.
     Each model is checked against this key's provider list first.
     Without a model, a terminal is asked (``ask_model``); others refused.
-    The test is recorded and returned, passed or failed; the key stays.
+    The test is returned. A key that fails it is not saved: what was there
+    before is put back (OMN-26620 AC52).
     """
     catalog.refuse_turned_off(provider, ModelKeyRefusedError)  # OMN-26688
     # Credentials-page updates an earlier change could not apply go first, in order.
@@ -714,35 +718,59 @@ def add_key(
         raise ModelKeyRefusedError("a model is named twice. Nothing was stored.")
     plan = resolve_local_byok_credential_plan(provider)
     # OMN-21263: a generic endpoint's key is checked and stored with its URL.
-    with model_membership_lock():
-        with endpoints.registering_endpoint(provider, url, ModelKeyRefusedError):
-            for extra in models[1:]:
-                check_chosen_model(provider, plan, key, extra, echo)
-            store_key(
-                f"llm.{provider}.api_key",
-                key,
-                force=True,
-                model_option=models[0] if models else None,
-                ask_model=ask_model,
-                echo=echo,
-            )
-        handler = model_handler()
-        if len(models) > 1:
-            try:
-                listed = handler.handle(
-                    ModelModelSetupRequest(
-                        operation="add_models",
-                        provider=provider,
-                        models=tuple(models[1:]),
-                    )
+    handler = model_handler()
+    store_path = LocalByokCredentialStore().db_path
+    kept = False
+    before: model_key_snapshot.ModelKeySnapshot | None = None
+    try:
+        with model_membership_lock():
+            before = model_key_snapshot.take(provider, handler)
+            with endpoints.registering_endpoint(provider, url, ModelKeyRefusedError):
+                for extra in models[1:]:
+                    check_chosen_model(provider, plan, key, extra, echo)
+                store_key(
+                    f"llm.{provider}.api_key",
+                    key,
+                    force=True,
+                    model_option=models[0] if models else None,
+                    ask_model=ask_model,
+                    echo=echo,
+                    receipt=False,
                 )
-            except ModelSetupRefusedError as refusal:
-                raise ModelKeyRefusedError(f"{refusal}. Nothing was changed.") from None
-            label = MODEL_LABELS[provider]
-            echo(f"Your {label} models, first tried first: {', '.join(listed.models)}")
-    (result,) = handler.handle(
-        ModelModelSetupRequest(operation="test", provider=provider)
-    ).tests
+            if len(models) > 1:
+                try:
+                    listed = handler.handle(
+                        ModelModelSetupRequest(
+                            operation="add_models",
+                            provider=provider,
+                            models=tuple(models[1:]),
+                        )
+                    )
+                except ModelSetupRefusedError as refusal:
+                    raise ModelKeyRefusedError(
+                        f"{refusal}. Nothing was changed."
+                    ) from None
+                label = MODEL_LABELS[provider]
+                echo(
+                    f"Your {label} models, first tried first: "
+                    f"{', '.join(listed.models)}"
+                )
+        (result,) = handler.handle(
+            ModelModelSetupRequest(operation="test", provider=provider)
+        ).tests
+        # A throttled test is no verdict on the key (OMN-21464), so it is kept.
+        kept = result.status in ("passed", "throttled")
+    finally:
+        # Also on a refusal or Ctrl-C part way: nothing untested stays behind.
+        if not kept and before is not None:
+            with model_membership_lock():
+                model_key_snapshot.put_back(
+                    before,
+                    handler,
+                    lambda changed: fold_credential_events(changed, store_path),
+                )
+    if kept:
+        echo(f"Saved your {MODEL_LABELS.get(provider, provider)} key.")
     return result
 
 
