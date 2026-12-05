@@ -16,7 +16,9 @@ Rule
 ----
 For every ``src/omnimarket/nodes/*/contract.yaml``: each declared publish topic
 that is NOT the contract's ``terminal_event`` requires evidence of a publish or
-emit call somewhere in that node package's Python. ``terminal_event`` is exempt
+emit call somewhere in that node package's Python. A topic in
+``provisioning_only_publish_topics`` that is also in ``externally_consumed_topics`` is exempt too
+(OMN-24070): it is listed only so boot provisioning creates it. ``terminal_event`` is exempt
 because the runtime publishes it on the handler's behalf. So is a topic ``published_events`` routes a result class
 the node defines to, and a declared failure terminal (``runtime_dispatch.terminal_events.failure``) when the node's
 Python carries ``terminal_failure_cause``: the runtime's failure-terminal guard
@@ -88,7 +90,11 @@ def scan_publish_parity(root: Path) -> list[ModelPublishParityFinding]:
             continue
         node_dir = contract_path.parent
         source = _node_source(node_dir)
-        exempt = {str(raw.get("terminal_event"))} | _routed_result_topics(raw, source)
+        exempt = (
+            {str(raw.get("terminal_event"))}
+            | _routed_result_topics(raw, source)
+            | _provisioning_only_topics(raw)
+        )
         if _FAILURE_CAUSE_EVIDENCE.search(source):
             exempt |= _failure_terminals(raw)
         candidates = sorted({str(topic) for topic in declared} - exempt)
@@ -100,6 +106,20 @@ def scan_publish_parity(root: Path) -> list[ModelPublishParityFinding]:
                 )
             )
     return findings
+
+
+def _provisioning_only_topics(raw: dict[str, object]) -> set[str]:
+    """Topics listed only so boot provisioning creates them (OMN-24070).
+
+    Exempt only when the contract also declares the topic ``externally_consumed_topics``:
+    an outside caller publishes to or reads it, so the node has no publish call to make.
+    The declaration alone exempts nothing.
+    """
+    listed = raw.get("provisioning_only_publish_topics")
+    external = raw.get("externally_consumed_topics")
+    if not isinstance(listed, list) or not isinstance(external, list):
+        return set()
+    return {str(t) for t in listed} & {str(t) for t in external}
 
 
 def _failure_terminals(raw: dict[str, object]) -> set[str]:

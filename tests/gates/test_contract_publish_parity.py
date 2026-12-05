@@ -279,3 +279,74 @@ def test_published_events_class_the_node_never_defines_is_still_an_offender(
             undeclared_topics=("onex.evt.omnimarket.example-read-completed.v1",),
         )
     ]
+
+
+def _provisioning_only_node(
+    tmp_path: Path, provisioning_only: list[str], externally_consumed: list[str]
+) -> None:
+    node_dir = tmp_path / "node_example_effect"
+    (node_dir / "handlers").mkdir(parents=True)
+    (node_dir / "handlers" / "handler_example.py").write_text(
+        "class HandlerExample:\n    pass\n", encoding="utf-8"
+    )
+    lines = [
+        "name: node_example_effect",
+        "terminal_event: onex.evt.omnimarket.example-completed.v1",
+        "event_bus:",
+        "  publish_topics:",
+        "    - onex.evt.omnimarket.example-completed.v1",
+        "    - onex.cmd.omnimarket.example-requested.v1",
+        "externally_consumed_topics:",
+        *[f"  - {t}" for t in externally_consumed],
+        "provisioning_only_publish_topics:",
+        *[f"  - {t}" for t in provisioning_only],
+        "",
+    ]
+    (node_dir / "contract.yaml").write_text("\n".join(lines), encoding="utf-8")
+
+
+@pytest.mark.unit
+def test_provisioning_only_topic_that_is_externally_consumed_is_exempt(
+    tmp_path: Path,
+) -> None:
+    """OMN-24070: a topic listed only so boot provisioning creates it, and that an outside
+    caller consumes or publishes to, needs no publish call in the node."""
+    topic = "onex.cmd.omnimarket.example-requested.v1"
+    _provisioning_only_node(tmp_path, [topic], [topic])
+
+    assert scan_publish_parity(tmp_path) == []
+
+
+@pytest.mark.unit
+def test_provisioning_only_topic_not_externally_consumed_is_still_an_offender(
+    tmp_path: Path,
+) -> None:
+    """Negative control: the declaration alone exempts nothing; the topic must also be
+    declared externally consumed."""
+    topic = "onex.cmd.omnimarket.example-requested.v1"
+    _provisioning_only_node(tmp_path, [topic], [])
+
+    assert scan_publish_parity(tmp_path) == [
+        ModelPublishParityFinding(
+            node="node_example_effect", undeclared_topics=(topic,)
+        )
+    ]
+
+
+@pytest.mark.unit
+def test_unlisted_publish_topic_stays_an_offender_beside_a_provisioning_only_one(
+    tmp_path: Path,
+) -> None:
+    """Negative control: the exemption covers the listed topic only."""
+    _provisioning_only_node(
+        tmp_path,
+        ["onex.evt.omnimarket.example-completed.v1"],
+        ["onex.evt.omnimarket.example-completed.v1"],
+    )
+
+    assert scan_publish_parity(tmp_path) == [
+        ModelPublishParityFinding(
+            node="node_example_effect",
+            undeclared_topics=("onex.cmd.omnimarket.example-requested.v1",),
+        )
+    ]
