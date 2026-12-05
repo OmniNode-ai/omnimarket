@@ -1321,7 +1321,7 @@ def test_check_reports_the_live_holder_and_leaves_its_lock(
     result = handler(RecordingEvaluator(), RecordingPublisher()).handle(
         command(root, "check")
     )
-    assert result.exit_code == 0
+    assert result.exit_code == 4
     assert (lock / "holder").read_text() == holder
     assert any(
         f"held by pid {os.getpid()}" in line and "does not take it" in line

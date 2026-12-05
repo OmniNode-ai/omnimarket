@@ -415,14 +415,35 @@ class _ReconcilePass:
         return lines[:split], [n for n in lines[split + 1 :] if n != "omnimarket"]
 
     def report_holder(self) -> None:
-        """A check mutates nothing, so it never takes the lock; it only names who holds it."""
+        """A check never takes the lock. A live holder is a repair in flight, so it stops (4)."""
         if not self.lock.is_dir():
             return
         fields = read_holder(self.lock)
-        self.say(
-            f"lock {self.lock} is held by pid {fields.get('pid') or '<unrecorded>'} "
-            f"on {fields.get('host') or '<unrecorded>'} since "
-            f"{fields.get('started_at') or '<unrecorded>'}; this check does not take it"
+        pid, host = fields.get("pid", ""), fields.get("host", "")
+        started = fields.get("started_at") or "<unrecorded>"
+        try:
+            holder_path = self.lock / "holder"
+            age: float | None = (
+                time.time()
+                - (holder_path if holder_path.is_file() else self.lock).stat().st_mtime
+            )
+        except OSError:
+            age = None
+        if not pid or not host or host != self.host:
+            reclaimable = age is not None and age > self.request.lock_stale_s
+        else:
+            reclaimable = age is not None and not _live(pid)
+        if reclaimable:
+            self.say(
+                f"lock {self.lock} is stale (pid {pid or '<unrecorded>'} on "
+                f"{host or '<unrecorded>'} since {started}); this check does not take it"
+            )
+            return
+        raise ReconcileStopError(
+            4,
+            f"another reconcile-host is running ({self.lock}); nothing to do. this run "
+            f"reconciled NOTHING; held by pid {pid or '<unrecorded>'} on "
+            f"{host or '<unrecorded>'} since {started}; this check does not take it",
         )
 
     def acquire(self) -> None:
