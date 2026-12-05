@@ -15,15 +15,18 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from weakref import WeakKeyDictionary
 
 from rich.cells import cell_len
 from textual.app import App
-from textual.css.query import NoMatches
+from textual.content import Content
 from textual.notifications import Notification, SeverityLevel
 from textual.screen import Screen
 from textual.timer import Timer
+from textual.widget import Widget
 from textual.widgets import Static
 from textual.widgets._toast import Toast
 
@@ -149,9 +152,21 @@ class ToastStack:
         return bool(errors)
 
 
+@dataclass
+class _Chip:
+    """A screen's one job chip, shared by its jobs; the latest one names it."""
+
+    jobs: list[SlowJob] = field(default_factory=list)
+    widget: Static | None = None
+    line: Widget | None = None
+
+
+_CHIPS: WeakKeyDictionary[Screen[Any], _Chip] = WeakKeyDictionary()
+
+
 class SlowJob:
     """A job over ``after`` seconds: a spinner where it happens and a chip at
-    the right of the hint line, until :meth:`stop`."""
+    the right of the bottom line, until :meth:`stop`."""
 
     def __init__(
         self,
@@ -169,75 +184,92 @@ class SlowJob:
         self._frames = tuple(frames)
         self._frame_seconds = frame_seconds
         self._at = 0
-        self._chip: Static | None = None
         self._ticker: Timer | None = None
         self._wait: Timer | None = screen.set_timer(after, self._start)
 
     def _start(self) -> None:
         if not self._screen.is_attached:
             return
-        self._chip = Static("", id="job-chip", markup=False)
-        self._chip.styles.position = "absolute"
-        self._chip.styles.layer = "job"
-        self._chip.styles.height = 1
-        self._chip.styles.width = cell_len(self._label) + 3
-        self._screen.mount(self._chip)
-        self._place()
+        chip = _CHIPS.setdefault(self._screen, _Chip())
+        chip.jobs.append(self)
+        if chip.widget is None:
+            chip.widget = Static("", id="job-chip", markup=False)
+            chip.widget.styles.position = "absolute"
+            chip.widget.styles.layer = "job"
+            chip.widget.styles.height = 1
+            self._screen.mount(chip.widget)
         self._tick()
         self._ticker = self._screen.set_interval(self._frame_seconds, self._tick)
 
-    def _place(self) -> None:
-        if self._chip is None:
+    def _draw(self, chip: _Chip, frame: str) -> None:
+        """The chip at the right of the page's hint line, or of the status line
+        on the start screen. The line's words end before it."""
+        if chip.widget is None:
             return
         width = cell_len(self._label) + 3
-        try:
-            hint = self._screen.query_one(HintLine)
-        except NoMatches:
-            self._chip.styles.offset = (
-                max(0, self._screen.size.width - width),
-                max(0, self._screen.size.height - 1),
-            )
-            return
-        # The keys end before the chip rather than run under it.
-        hint.styles.padding = (0, width + 1, 0, 1)
-        region = hint.region
-        self._chip.styles.offset = (max(0, region.right - width), region.y)
+        found = self._screen.query(HintLine) or self._screen.query("#status")
+        if found:
+            line = chip.line = found.first()
+            around = line.styles.padding
+            line.styles.padding = (around.top, width + 1, around.bottom, around.left)
+            region = line.region
+            x, y = region.right - width, region.bottom - 1
+        else:
+            x = self._screen.size.width - width
+            y = self._screen.size.height - 1
+        chip.widget.styles.width = width
+        chip.widget.styles.offset = (max(0, x), max(0, y))
+        chip.widget.update(f"{frame} {self._label}")
 
-    def _bare(self, text: str) -> str:
+    def _bare(self, words: Content) -> Content:
         for frame in self._frames:
-            text = text.removeprefix(f"{frame} ")
-        return text
+            if words.plain.startswith(f"{frame} "):
+                return words[len(frame) + 1 :]
+        return words
+
+    def _spin(self, frame: str | None) -> None:
+        """Put ``frame`` before the spot's words, or take it away. The words
+        keep their styles, and are never read as markup."""
+        spot = self._spot()
+        if spot is None or not spot.is_attached:
+            return
+        shown = spot.render()
+        if not isinstance(shown, Content):
+            return
+        words = self._bare(shown)
+        if frame is None:
+            if words.plain != shown.plain:
+                spot.update(words)
+        elif words.plain and spot.display:
+            spot.update(Content.assemble(f"{frame} ", words))
 
     def _tick(self) -> None:
         frame = self._frames[self._at % len(self._frames)]
         self._at += 1
-        if self._chip is not None:
-            self._place()
-            self._chip.update(f"{frame} {self._label}")
-        spot = self._spot()
-        if spot is not None and spot.is_attached and spot.display:
-            words = self._bare(str(spot.render()))
-            if words:
-                spot.update(f"{frame} {words}")
+        chip = _CHIPS.get(self._screen)
+        if chip is not None and chip.jobs and chip.jobs[-1] is self:
+            self._draw(chip, frame)
+        self._spin(frame)
 
     def stop(self) -> None:
         for timer in (self._wait, self._ticker):
             if timer is not None:
                 timer.stop()
         self._wait = self._ticker = None
-        if self._chip is None:
+        chip = _CHIPS.get(self._screen)
+        if chip is None or self not in chip.jobs:
             return
-        self._chip.remove()
-        self._chip = None
-        if not self._screen.is_attached:
-            return
-        for hint in self._screen.query(HintLine):
-            hint.styles.padding = (0, 1)
-        spot = self._spot()
-        if spot is not None and spot.is_attached:
-            words = str(spot.render())
-            if words != self._bare(words):
-                spot.update(self._bare(words))
+        chip.jobs.remove(self)
+        if self._screen.is_attached:
+            self._spin(None)
+        if chip.jobs:
+            return  # the chip stays for the jobs still running
+        if chip.widget is not None:
+            chip.widget.remove()
+        if chip.line is not None:
+            chip.line.styles.clear_rule("padding")
+            chip.line.refresh(layout=True)
+        del _CHIPS[self._screen]
 
 
 class RemovalUndo:

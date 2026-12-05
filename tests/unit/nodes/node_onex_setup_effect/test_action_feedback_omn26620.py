@@ -111,7 +111,8 @@ async def _delegation(app: OnexTui, pilot: Pilot[int]) -> None:
 
 
 async def _dashboard(app: OnexTui, pilot: Pilot[int]) -> None:
-    await app.dashboard_action("start")
+    await sup.command(pilot, "dashboard")
+    app.screen.action_start()  # type: ignore[attr-defined]
 
 
 async def _docker(app: OnexTui, pilot: Pilot[int]) -> None:

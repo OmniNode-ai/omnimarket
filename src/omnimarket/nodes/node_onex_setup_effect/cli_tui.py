@@ -9130,12 +9130,17 @@ class OnexTui(App[int]):
         self._render_activity()
         self._main().query_one("#activity", Static).display = True
         self._fit_log()
+        # The live line is the spinner in place; this adds the job chip (AC27).
+        slow = _slow_job(self._main(), "job_working", lambda: None)
         self._active_task = self.run_worker(
-            self._guarded(work), group="task", exclusive=True, exit_on_error=False
+            self._guarded(work, slow),
+            group="task",
+            exclusive=True,
+            exit_on_error=False,
         )
         self._render_status()
 
-    async def _guarded(self, work: Awaitable[object]) -> None:
+    async def _guarded(self, work: Awaitable[object], slow: SlowJob) -> None:
         try:
             await work
         except asyncio.CancelledError:
@@ -9149,6 +9154,7 @@ class OnexTui(App[int]):
             )
             raise
         finally:
+            slow.stop()
             self._active_task = None
             if self._ticker is not None:
                 self._ticker.stop()
@@ -9182,8 +9188,24 @@ class OnexTui(App[int]):
             arrow.update(guide_arrow_text())
 
     async def capture_command(self, argv: tuple[str, ...]) -> tuple[int, str, str]:
-        """Run an onex command and return its exit code, output and error text."""
-        return await self._runner.capture(argv)
+        """Run an onex command and return its exit code, output and error text.
+        The Dashboard page runs its start and stop through here, so how they
+        went is said in a toast and, for a window not looked at, on the desktop
+        (AC27, AC28). A failure's toast is the page's own."""
+        words = tui_design().dashboard
+        name = {tuple(words.start): "start", tuple(words.stop): "stop"}.get(argv)
+        started = time.monotonic()
+        code, out, err = await self._runner.capture(argv)
+        if name is not None:
+            document = _last_json_object(out) or {}
+            ok = not code and document.get("status") == "success"
+            if ok:
+                done = words.note_started if name == "start" else words.note_stopped
+                self._toast(done, ok=True)
+            self._notify_desktop(
+                _say(f"notify_dashboard_{name}"), ok=ok, started=started
+            )
+        return code, out, err
 
     def get_css_variables(self) -> dict[str, str]:
         """Our themes define the chip fill; a built-in theme gets the same default."""
@@ -10413,7 +10435,7 @@ class OnexTui(App[int]):
         output = "\n".join(part.strip() for part in (out, err) if part.strip())
         note = self._docker_failure(code, err, words.failed) if code else words.started
         self.docker_log = redact(Text.from_ansi(output).plain) if output else note
-        self._toast(note, ok=not code, fix="fix_doctor")
+        self._toast(note, ok=not code)
         self._notify_desktop(_say("notify_docker_start"), ok=not code, started=started)
         return Text(note, style=_style("warning" if code else "success"))
 
@@ -10499,7 +10521,6 @@ class OnexTui(App[int]):
         """Start, open or stop the dashboard; the outcome is returned and pops up."""
         words = tui_design().dashboard
         argv = {"start": words.start, "open": words.open, "stop": words.stop}[name]
-        started = time.monotonic()
         code, out, err = await self._runner.capture(tuple(argv))
         document = _last_json_object(out) or {}
         evidence = document.get("evidence")
@@ -10525,11 +10546,7 @@ class OnexTui(App[int]):
                 f"{glyphs.failed} " + words.failed.format(action=name, reason=reason),
                 style=_style("error"),
             )
-        self._toast(line, ok=ok, fix="fix_doctor")
-        if name != "open":
-            self._notify_desktop(
-                _say(f"notify_dashboard_{name}"), ok=ok, started=started
-            )
+        self._toast(line, ok=ok)
         return line
 
     async def remove_model(
