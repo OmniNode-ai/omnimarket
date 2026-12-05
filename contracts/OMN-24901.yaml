@@ -52,3 +52,17 @@ dod_evidence:
       uv run --frozen --python 3.12 pytest tests/test_worktree_reconcile_gone_env.py
       -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn24901-schedule-run-bounds
+  description: Every start of a scheduled or signal-started Temporal run declares an execution timeout and every activity a start-to-close and a schedule-to-start timeout (source ratchet over src, with a positive control), the sprint-closer and worktree-prune schedules carry an execution timeout shorter than their interval, and runs that hang (a pruner that never returns, a queue no worker polls, an activity no worker takes) end at their timeout on Temporal's time-skipping test server.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/test_temporal_schedule_run_bounds.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn24901-run-bounds-old-workflows
+  description: The sprint-closer and worktree-prune workflow tests still pass with the new bounds on every activity.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_worktree_prune_temporal_effect tests/nodes/node_sprint_closer_effect/test_sprint_closer_workflow.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
