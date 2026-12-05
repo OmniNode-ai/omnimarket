@@ -357,3 +357,22 @@ async def test_log_footer_is_the_last_row(size):
         assert lines[-1].strip() == "esc back · ? keys"
         assert not lines[-2].strip()
         assert made.screen.query_one("#docker-log").region.bottom == size[1] - 2
+
+
+async def test_status_read_finishing_after_the_page_lost_its_widgets_is_quiet():
+    """D9. A status read that finishes after the Docker page lost its widgets
+    (the person left the tab while it loaded) must not raise and close the TUI.
+    Walkthrough of c9008873 at 80x24 and 160x48: NoMatches '#xstate' at the
+    update after the awaited read."""
+    backend = Backend()
+    made = app(backend)
+    async with made.run_test(size=(80, 24)) as pilot:
+        await start(pilot)
+        await command(pilot, "docker")
+        await settle(pilot)
+        docker = made.screen
+        assert type(docker).__name__ == "DockerScreen"
+        await docker.query_one("#dockerbox").remove()
+        await docker._read_state()
+        assert made.is_running
+        assert made.return_code is None

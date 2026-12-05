@@ -5678,6 +5678,10 @@ class DockerScreen(_TabbedScreen[None]):
     async def _read_state(self) -> None:
         app = cast(OnexTui, self.app)
         rows = await app.docker_state()
+        with contextlib.suppress(NoMatches):  # the user left this tab while it was read
+            self._show_stack(app, rows)
+
+    def _show_stack(self, app: OnexTui, rows: tuple[tuple[str, str], ...]) -> None:
         self._up = any(state in _DOCKER_ACTIVE for _, state in rows)
         self.show_hint()
         problem = app.docker_problem
