@@ -105,3 +105,20 @@ def test_control_accepts_the_pinning_item_as_own_evidence() -> None:
         base, {}, carried_ids=carried - {BOUND_ID}, test_only=False, at_merge_base=False
     )
     assert line.startswith("passed"), line
+
+
+def test_the_pinning_item_runs_the_bound_landing_command_cases() -> None:
+    """The item's check fails wherever the landing commands are absent.
+
+    A check that reads only this contract passes at the parent of the merged fix, where the control
+    needs it to fail. Running the bound landing-command cases beside it makes the item fail there.
+    """
+    document = _document()
+    (item,) = [e for e in document["dod_evidence"] if e["id"] == BOUND_ID]
+    (check,) = item["checks"]
+    command = check["check_value"]
+    assert "tests/test_omn23850_accepted_bindings_provenance.py" in command
+    assert (
+        "tests/nodes/node_merge_sweep_plan_compute/test_merge_sweep_landing_commands.py"
+        in command
+    )
