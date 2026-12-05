@@ -35,10 +35,12 @@ async def run_step_process(
     attempt: int,
     heartbeat: Callable[[], None] | None = None,
     heartbeat_interval_seconds: float = 10.0,
+    extra_env: dict[str, str] | None = None,
 ) -> ModelStepProcessResult:
     """Run ``argv`` with ``stdin``; heartbeat while it runs; kill it when the activity is cancelled."""
     env = {
         **os.environ,
+        **(extra_env or {}),
         ENV_STEP_KEY: step_key,
         ENV_STEP_ATTEMPT: str(attempt),
     }

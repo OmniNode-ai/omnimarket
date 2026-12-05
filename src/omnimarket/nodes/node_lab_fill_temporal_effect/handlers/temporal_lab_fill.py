@@ -30,7 +30,9 @@ LAB_FILL_STEP = "lab_fill_step"
 
 
 @activity.defn(name=LAB_FILL_STEP)
-async def lab_fill_step(argv: list[str], step_key: str, stdin: str) -> str:
+async def lab_fill_step(
+    argv: list[str], step_key: str, stdin: str, env: dict[str, str] | None = None
+) -> str:
     """Run one step's node command; its last output line is the answer. A non-zero exit fails the attempt."""
     result = await run_step_process(
         tuple(argv),
@@ -38,6 +40,7 @@ async def lab_fill_step(argv: list[str], step_key: str, stdin: str) -> str:
         step_key=step_key,
         attempt=activity.info().attempt,
         heartbeat=lambda: activity.heartbeat(step_key),
+        extra_env=env,
     )
     if result.exit_code != 0:
         raise RuntimeError(f"step {step_key} exited {result.exit_code}: {result.error}")
@@ -67,6 +70,7 @@ class LabFillWorkflow:
                         list(argv),
                         f"{wf_id}/{step}",
                         stdin if stdin is not None else outputs[0],
+                        plan.step_env,
                     ],
                     task_queue=plan.task_queue,
                     start_to_close_timeout=timedelta(
