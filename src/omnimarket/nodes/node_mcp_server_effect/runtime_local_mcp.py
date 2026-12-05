@@ -171,7 +171,7 @@ def _activate_installed(
     return HandlerMcpRegistryProjectionRows(lambda: projections), handlers
 
 
-class HandlerLocalToolAdmission:
+class LocalToolAdmission:
     """Apply the same eligibility rule for discovery and admission.
 
     A host explicitly grants names; empty grants expose nothing. Registrations
@@ -225,7 +225,7 @@ class HandlerLocalToolAdmission:
 class LocalBusDispatcher:
     """Publish commands and await the matching correlated terminal on ONEX's bus."""
 
-    def __init__(self, registry: HandlerLocalToolAdmission):
+    def __init__(self, registry: LocalToolAdmission):
         self.registry = registry
         self.bus = EventBusInmemory(environment="local", group="mcp-runtime")
 
@@ -313,7 +313,7 @@ class LocalBusDispatcher:
 
 
 def create_server(
-    registry: HandlerLocalToolAdmission, dispatcher: LocalBusDispatcher
+    registry: LocalToolAdmission, dispatcher: LocalBusDispatcher
 ) -> Server:
     async def list_tools(_ctx: Any, _params: Any) -> types.ListToolsResult:
         return types.ListToolsResult(tools=registry.list_tools())
@@ -343,7 +343,7 @@ def create_server(
     return Server("onex-local", on_list_tools=list_tools, on_call_tool=call_tool)
 
 
-async def serve_stdio(registry: HandlerLocalToolAdmission) -> None:
+async def serve_stdio(registry: LocalToolAdmission) -> None:
     dispatcher = LocalBusDispatcher(registry)
     server = create_server(registry, dispatcher)
     try:
@@ -405,7 +405,7 @@ def run_profile(
         raise ValueError("profile does not allow one or more requested tools")
     module, _, name = config["providers"].partition(":")
     provider = getattr(importlib.import_module(module), name)
-    registry = HandlerLocalToolAdmission.from_installed(
+    registry = LocalToolAdmission.from_installed(
         provider(settings_path=settings_path), set(allowed)
     )
     asyncio.run(serve_stdio(registry))

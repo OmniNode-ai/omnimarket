@@ -10,8 +10,8 @@ from omnimarket.nodes.node_mcp_server_effect.models.model_mcp_tools_list import 
 )
 from omnimarket.nodes.node_mcp_server_effect.models.refusal import McpServerRefusalError
 from omnimarket.nodes.node_mcp_server_effect.runtime_local_mcp import (
-    HandlerLocalToolAdmission,
     LocalBusDispatcher,
+    LocalToolAdmission,
 )
 
 
@@ -65,7 +65,7 @@ def registry_for(
         def read_registrations(self):
             return [row]
 
-    return HandlerLocalToolAdmission(Reader(), {"example": handler}, set(allowed))
+    return LocalToolAdmission(Reader(), {"example": handler}, set(allowed))
 
 
 @pytest.mark.asyncio
@@ -307,7 +307,7 @@ async def test_discovery_requires_installed_registration_exposure_and_compositio
             return value + "-bound"
 
     service_type = import_module("sample_active.ports").Service
-    registry = HandlerLocalToolAdmission.from_installed(
+    registry = LocalToolAdmission.from_installed(
         {service_type: Service()},
         {
             "sample_active_tool",
