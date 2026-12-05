@@ -60,3 +60,15 @@ def test_ac2_has_an_accepted_binding_pinned_to_its_statement(item_id: str) -> No
 def test_accepted_items_bind_ac2(item_id: str) -> None:
     items = {entry["id"]: entry for entry in _load()["dod_evidence"]}
     assert "AC2" in items[item_id]["binds_ac"]
+
+
+def test_accepted_item_runs_a_test_the_merged_fix_makes_pass() -> None:
+    """The repo-evidence control reverts the merged fix and expects the bound
+    tests to fail. A check that reads only the contract passes with the fix
+    reverted ("always-pass"), so the accepted item also runs the candidate
+    source tests the fix covers."""
+    items = {entry["id"]: entry for entry in _load()["dod_evidence"]}
+    command = items["dod-omn24138-ac2-accepted-20261203t0145z"]["checks"][0][
+        "check_value"
+    ]
+    assert "test_contract_candidate_source.py" in command

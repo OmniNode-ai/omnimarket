@@ -907,7 +907,7 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
                 # was read; a step such as ADD COLUMN is not safe to run twice.
                 if cls._store_step_recorded(conn, step):
                     continue
-                apply(conn)
+                cls._run_bounded_step(conn, step, apply)
                 conn.execute(
                     f"INSERT OR IGNORE INTO {_STORE_STEPS_TABLE} (step, applied_at) "
                     "VALUES (?, ?)",
