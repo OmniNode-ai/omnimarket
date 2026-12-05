@@ -45,12 +45,12 @@ dod_evidence:
         check_value: "uv run --frozen pytest tests/test_temporal_schedule_run_bounds.py -q -k 'stuck_activity or no_worker_polls or before_the_next_tick' --no-cov -n 0 -p no:randomly"
         cwd: "."
   - id: "dod-omn26935-run-bounds-old-workflows"
-    description: "The sprint-closer and worktree-prune workflow tests still pass with the new bounds on every activity."
+    description: "The sprint-closer and worktree-prune workflow tests still pass with the new bounds on every activity; the run includes the run-bounds test module, so the check fails at the merge base where that module does not import."
     source: "manual"
     binds_ac: ["AC1"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run --frozen pytest tests/nodes/node_worktree_prune_temporal_effect tests/nodes/node_sprint_closer_effect/test_sprint_closer_workflow.py -q --no-cov -n 0 -p no:randomly"
+        check_value: "uv run --frozen pytest tests/test_temporal_schedule_run_bounds.py tests/nodes/node_worktree_prune_temporal_effect tests/nodes/node_sprint_closer_effect/test_sprint_closer_workflow.py -q --no-cov -n 0 -p no:randomly"
         cwd: "."
   - id: "dod-omn26935-ac3-next-tick-bound"
     description: "Hosted proxy for AC3, not the h051 reading: the schedule each node builds carries an execution timeout shorter than its interval, so once the h051 worker runs this revision the closer's next tick starts a new run. The recorded sprint-closer-every-2h run newer than 2026-11-28 is read on h051 after the worker update and is not yet observed."
