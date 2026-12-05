@@ -24,6 +24,7 @@ arrived together.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Mapping
 from datetime import datetime
 
@@ -38,11 +39,48 @@ from omnimarket.nodes.node_dev_roll_window_gate_effect.handlers.roll_tick_decisi
     HandlerDevRollWindowTick,
 )
 from omnimarket.nodes.node_dev_roll_window_gate_effect.models import (
+    ModelDevRollGateDecision,
     ModelDevRollWindowGatePolicy,
 )
 from omnimarket.nodes.node_dev_roll_window_gate_effect.protocols import (
     ProtocolDevRollGateStore,
 )
+
+logger = logging.getLogger(__name__)
+
+DECISION_LOG_MARKER = "dev-roll-window-decision"
+
+
+def _log_tick(
+    request: ModelRuntimeTick,
+    outcome: str,
+    event: BaseModel | None,
+    queued: int,
+    produced: tuple[BaseModel, ...] = (),
+) -> None:
+    """One INFO line per tick (OMN-26953): what the gate decided, so a dev runtime log shows it ran.
+
+    ``outcome`` is ``no_overlay`` (no gate overlay installed), ``outbox`` (a queued event was
+    published), ``decision`` (the decision handler produced events) or ``idle`` (nothing held,
+    nothing to publish). The decision event of the tick, wherever it sits in what the tick
+    produced, adds its action, reason and counts.
+    """
+    decision = next(
+        (m for m in (event, *produced) if isinstance(m, ModelDevRollGateDecision)), None
+    )
+    logger.info(
+        "%s tick_id=%s outcome=%s published=%s action=%s hold_reason=%s held_count=%s "
+        "released_count=%s queued_after=%s",
+        DECISION_LOG_MARKER,
+        request.tick_id,
+        outcome,
+        type(event).__name__ if event is not None else None,
+        decision.action if decision else None,
+        decision.hold_reason if decision else None,
+        decision.held_count if decision else None,
+        decision.released_count if decision else None,
+        queued,
+    )
 
 
 class HandlerDevRollWindowTickPublish:
@@ -67,6 +105,7 @@ class HandlerDevRollWindowTickPublish:
         try:
             store = self._context.store()
         except NodeOverlayNotFoundError:
+            _log_tick(request, "no_overlay", None, 0)
             return (
                 None  # no gate overlay installed: nothing released, nothing to publish
             )
@@ -74,11 +113,14 @@ class HandlerDevRollWindowTickPublish:
         if state.outbox:
             head, *waiting = state.outbox
             store.save(state.model_copy(update={"outbox": tuple(waiting)}))
+            _log_tick(request, "outbox", head, len(waiting))
             return head
         produced = tuple(self._tick.handle(request) or ())
         if not produced:
+            _log_tick(request, "idle", None, 0)
             return None
         first, *rest = produced
         if rest:  # a tick of one event (a hold) leaves nothing to queue: no write per idle tick
             store.save(store.load().model_copy(update={"outbox": tuple(rest)}))
+        _log_tick(request, "decision", first, len(rest), produced)
         return first
