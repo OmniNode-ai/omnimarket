@@ -42,3 +42,15 @@ def test_the_live_criteria_drift_nowhere_from_the_contract() -> None:
     assert pins is not None
     drift, _ = compare_criteria(pins, "OMN-20148", _LIVE_CRITERIA)
     assert [(d.label, d.kind) for d in drift] == []
+
+
+def test_no_binding_is_accepted_by_the_lane_that_proposed_it() -> None:
+    """dod_verify refuses a binding its own author accepted (AC_BINDING_SELF_ACCEPTED)."""
+    document = _document()
+    self_accepted = [
+        (item["id"], binding["label"])
+        for item in document["dod_evidence"]
+        for binding in item.get("ac_bindings", [])
+        if binding["accepted_by"] == binding["proposed_by"]
+    ]
+    assert self_accepted == []
