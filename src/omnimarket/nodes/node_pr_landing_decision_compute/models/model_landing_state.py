@@ -14,8 +14,15 @@ same lease space as a PR's.
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+)
 
 from omnimarket.nodes.node_pr_landing_decision_compute.models.enum_landing import (
     EnumLandingBriefClass,
@@ -87,6 +94,14 @@ class ModelLandingVerdictRerun(BaseModel):
     head_sha: str = Field(..., pattern=SHA_PATTERN)
     check: str = Field(..., min_length=1)
     verdict_id: str = Field(..., min_length=1)
+
+
+_SHARED_RED_RECORD_FIELDS = (
+    "update_base_heads",
+    "conflict_head",
+    "conflict_since",
+    "dirty_msg_heads",
+)
 
 
 class ModelLandingPrRecord(BaseModel):
@@ -162,6 +177,22 @@ class ModelLandingPrRecord(BaseModel):
             "controller sends it no worker (OMN-23345)."
         ),
     )
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_shared_red_fields(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, Any]:
+        """Leave the OMN-26213 fields out of the dump while they hold their default.
+
+        A record that never met a shared-red cause PR or a red head refreshed per
+        base head dumps byte-equal to what it dumped before those fields existed,
+        so the recorded decisions of every earlier test stay the capture's.
+        """
+        dumped: dict[str, Any] = handler(self)
+        for name in _SHARED_RED_RECORD_FIELDS:
+            if dumped.get(name) in ((), [], None):
+                dumped.pop(name, None)
+        return dumped
 
 
 class ModelLandingRebuildRecord(BaseModel):
