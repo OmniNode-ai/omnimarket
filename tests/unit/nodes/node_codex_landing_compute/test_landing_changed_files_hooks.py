@@ -314,6 +314,12 @@ def test_recorded_2026_11_18_uses_changed_paths_and_defers_handoff_without_proof
 def test_probe_receipt_verifier_checks_the_real_receipt_fields(
     tmp_path, changes, error
 ):
+    # The probe's scratch change is landed through the packaged node, so this
+    # check cannot pass on a base that lacks the changed-files hook argv.
+    probe = landing(hook_plan={"hooks": ["lint"], "files": ("probe.txt",)})
+    assert probe.get("hook_argv") == (
+        ("pre-commit", "run", "lint", "--files", "probe.txt"),
+    )
     contract = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
     command = next(
         item["checks"][0]["check_value"]
