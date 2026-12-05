@@ -103,7 +103,8 @@ async def test_an_ansi_theme_keeps_the_terminals_colours(theme: str) -> None:
 @pytest.mark.parametrize("theme", THEMES)
 @pytest.mark.parametrize("page", ["welcome", "model"])
 async def test_nothing_is_painted_behind_the_screen(page: str, theme: str) -> None:
-    """TC4: a blank cell shows the terminal's own background."""
+    """TC4: a blank cell shows the theme's ground: onex-light the terminal's own
+    background, onex-dark its own black (operator 2026-12-05)."""
     the_app = app()
     async with the_app.run_test(size=(140, 40)) as pilot:
         await start(pilot, theme)
@@ -111,7 +112,8 @@ async def test_nothing_is_painted_behind_the_screen(page: str, theme: str) -> No
             await command(pilot, page)
         cells = screen_cells(the_app)
         painted = {c.bg for c in (cells[1][-30], cells[-2][-30], cells[20][1])}
-        assert painted == {"terminal"}, painted
+        wanted = {"#111318"} if theme == "onex-dark" else {"terminal"}
+        assert painted == wanted, painted
 
 
 @pytest.mark.parametrize("theme", THEMES)

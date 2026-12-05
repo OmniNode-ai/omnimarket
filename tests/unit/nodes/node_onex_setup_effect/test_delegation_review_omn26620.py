@@ -239,8 +239,7 @@ async def test_claude_handoff_uses_recorded_caller(tmp_path, size):
         await command(pilot, "delegation")
         words = await _task_words(pilot, made, 3)
         assert any(
-            "handoff" in line and "Failed → Claude" in line
-            for line in words.splitlines()
+            "handoff" in line and "↩ Claude" in line for line in words.splitlines()
         )
         assert all(
             "Claude" not in line for line in words.splitlines() if "other" in line

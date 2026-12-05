@@ -115,8 +115,8 @@ async def test_dashboard_usage_panel_matches_metering_reader(tmp_path: Path) -> 
         assert shown["By model"].region.y >= shown["Last 7 days"].region.bottom
         said = _flat(text_in(the_app, shown["By model"]))
         assert (
-            f"All time: {row['runs_total']:,} tasks · {figures.tokens} tokens · "
-            f"spent {figures.cost} · saved {figures.saved}" in said
+            f"All time {row['runs_total']:,} {figures.tokens} "
+            f"{figures.cost} {figures.saved}" in said
         )
         for model in row["by_model"]:
             assert model["model"] in said
@@ -135,7 +135,7 @@ async def test_an_unmeasured_figure_never_reads_as_zero() -> None:
         await pilot.press("end")
         await settle(pilot)
         said = _flat(text_in(the_app, panels(the_app)["By model"]))
-        assert "spent Not measured · saved Not measured" in said
+        assert "Not measured Not measured" in said.split("All time", 1)[1], said
         assert "$0.00" not in said
 
 
@@ -159,7 +159,7 @@ async def test_usage_panel_says_empty_or_unreadable(
         backend._by_command[("metering", "--json")] = json.dumps(REPORT)
         await pilot.press("r")
         await settle(pilot)
-        assert "300 tasks" in _flat(text_in(the_app, panels(the_app)["By model"]))
+        assert "All time 300 " in _flat(text_in(the_app, panels(the_app)["By model"]))
 
 
 @pytest.mark.parametrize("size", [(80, 24), (160, 48)])
@@ -180,8 +180,8 @@ async def test_typed_metering_opens_dashboard_usage(size: tuple[int, int]) -> No
         said = text_in(the_app, panel)
         assert "…" not in said
         flat = _flat(said)
-        assert "300 tasks" in flat
-        assert "10.2k tokens" in flat
+        assert "All time 300 " in flat
+        assert "All time 300 10.2k" in flat
         assert "$0.30" in flat
         assert "$2.25" in flat
         assert "Not measured" in flat

@@ -415,12 +415,12 @@ class ModelTable(Widget):
     /* Column names are quiet: muted bold words, no coloured bar. Textual's
        default is white on $panel, and white on bright blue in ANSI (M1, M2). */
     ModelTable DataTable > .datatable--header {
-        background: $surface; color: $text-muted; text-style: bold;
+        background: $background; color: $text-muted; text-style: bold;
     }
     ModelTable DataTable:ansi > .datatable--header {
         background: ansi_default; color: ansi_bright_black; text-style: bold;
     }
-    ModelTable DataTable > .datatable--header-hover { background: $surface; }
+    ModelTable DataTable > .datatable--header-hover { background: $background; }
     ModelTable DataTable:ansi > .datatable--header-hover { background: ansi_default; }
     ModelTable #mt-bar { height: 1; color: $text-muted; }
     ModelTable DataTable { height: 1fr; }

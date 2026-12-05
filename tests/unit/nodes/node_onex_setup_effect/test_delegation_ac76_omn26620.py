@@ -99,7 +99,9 @@ async def test_task_outcome_words(size: tuple[int, int]) -> None:
             outcome = "Done" if task.ok else "Failed"
             assert task_line.rstrip().endswith(outcome), task_line
             status_columns.add(task_line.index(outcome))
-            assert all(mark not in task_line for mark in ("✓", "✗", "●", "Unmeasured"))
+            # 2026-12-05: each outcome carries its own mark, nothing else.
+            assert ("✓ Done" if task.ok else "✗ Failed") in task_line, task_line
+            assert all(mark not in task_line for mark in ("●", "Unmeasured"))
             assert "Running" not in words
             assert "→ Claude" not in words
             assert f"${task.saved_usd:.2f}" not in words
@@ -130,7 +132,7 @@ async def test_no_seven_days_on_delegation(size: tuple[int, int]) -> None:
         # AC76 uses the same handoff label in Today and Recent tasks.
         for phrase in (
             "8 by your models",
-            "5 Failed → Claude",
+            "5 back to Claude",
             "$0.79 saved",
             "$0.08 spent",
         ):
@@ -203,8 +205,6 @@ async def test_compact_today_draws_one_share_bar():
         await command(pilot, "delegation")
         summary = the_app.screen.query_one("#today-sum")
         width = summary.content_size.width
-        filled = round(width * 8 / 13)
         lines = text_in(the_app, summary).splitlines()
-        assert [line.strip() for line in lines if "━" in line] == [
-            "━" * filled + "─" * (width - filled)
-        ]
+        # 2026-12-05: one full-width bar, yours and Claude's in two colours.
+        assert [line.strip() for line in lines if "━" in line] == ["━" * width]

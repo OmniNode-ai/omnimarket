@@ -1,10 +1,12 @@
 """OMN-26620: which background the TUI paints.
 
-Operator 2026-12-04: the terminal's own, in both onex themes (``ground:
-terminal``). The ``black`` switch can still paint the theme's own.
+Operator 2026-12-04: the terminal's own (``ground: terminal``). Operator
+2026-12-05: whole black instead (``ground: black``): a grey terminal made the
+colours look dull. The ``terminal`` switch can still give the terminal's own.
 
 Failure modes:
-  1. the screen paints a background over the terminal's;
+  1. the screen leaves the terminal's own background showing, so a grey
+     terminal greys every colour;
   2. the yaml switch cannot give either ground back;
   3. text colours fall below a readable contrast on the theme's ground.
 """
@@ -30,14 +32,14 @@ def _backgrounds(app: OnexTui) -> set[str]:
     return fills
 
 
-async def test_the_screen_shows_the_terminal_background() -> None:
+async def test_the_screen_paints_the_theme_black() -> None:
     app = OnexTui(load_status=_ready)
     async with app.run_test(size=(140, 40)) as pilot:
         await pilot.pause()
         fills = _backgrounds(app)
     painted = tui_design().theme.background.lower()
-    assert painted not in {f.lower() for f in fills}, fills
-    assert fills & _FILLS_THE_TERMINAL_SHOWS_THROUGH, fills
+    assert painted in {f.lower() for f in fills}, fills
+    assert not fills & _FILLS_THE_TERMINAL_SHOWS_THROUGH, fills
 
 
 def test_the_yaml_switch_gives_the_terminal_background_back() -> None:
@@ -50,8 +52,8 @@ def test_the_yaml_switch_gives_the_terminal_background_back() -> None:
     assert painted.surface == theme.surface
 
 
-def test_the_default_ground_is_the_terminal() -> None:
-    assert tui_design().theme.ground == "terminal"
+def test_the_default_ground_is_black() -> None:
+    assert tui_design().theme.ground == "black"
 
 
 def _luminance(colour: str) -> float:

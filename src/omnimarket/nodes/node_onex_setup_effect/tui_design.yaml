@@ -11,7 +11,7 @@ theme:
   dark: true
   # terminal: the screen shows the terminal's own background (nothing painted);
   # black: the screen is painted with the background, surface and panel below.
-  ground: terminal
+  ground: black
   primary: "#60A5FA"
   secondary: "#22D3EE"
   accent: "#60A5FA"
@@ -565,6 +565,14 @@ words:
   quit_busy_yes: Stop and quit
   docker_stop_question: "Its services stop until you press s again."
   docker_log_title: "Last start log"
+  # What each service keeps, from docker_about (2026-12-05).
+  docker_use_postgres: "task history"
+  docker_use_redpanda: "events"
+  docker_engine_ok: "● Docker is running"
+  docker_engine_off: "○ Docker isn't running"
+  docker_engine_denied: "● Docker refused access"
+  docker_last_start: "Last start"
+  docker_last_none: "None yet in this session."
   docker_log_empty: "No start output yet."
   docker_log_hint: "esc back · ? keys"
   about_settings: "account, look and notifications"
@@ -578,6 +586,8 @@ words:
   hint_config_none: "esc back · ? keys"
   config_details: "Details"
   config_available: "AVAILABLE TO ADD"
+  config_add_key: "enter to add a key"
+  config_add_address: "enter to add an address"
   config_none_added: "No providers added yet."
   config_none_found: "No provider matches."
   config_one_model: "1 model"
@@ -766,6 +776,7 @@ words:
   dash_week: "Last 7 days"
   # AC48: the Usage panel, the figures of `onex metering`.
   usage_totals: "All time: {tasks} tasks · {tokens} tokens · spent {cost} · saved {saved}"
+  usage_all_time: "All time"
   dash_since_today: "since {time}"
   dash_since: "since {when}"
   dash_address: "Address"
@@ -949,6 +960,8 @@ words:
   add_test_button: "Test"
   add_choose_models: "Choose models"
   add_testing: "Testing…"
+  add_testing_save: "Testing {models} with a real task before saving…"
+  add_saving: "Saving…"
   add_bad_key: "● {provider} refused this key. Copy the full key and try again. Nothing was saved."
   add_retry: "Try the test again when the provider is reachable. Nothing was saved."
   add_not_tested: "Not tested"
@@ -1103,11 +1116,14 @@ words:
   hint_delegation_models: "enter open Models · esc back · ? keys"
   hint_more: "pgdn more"
   delegation_models_unread: "Could not read saved models. Reopen Providers and try again."
-  delegation_returned_task: "Failed → Claude"
+  delegation_returned_task: "↩ Claude"
+  delegation_back_to_claude: "back to Claude"
+  deleg_answer_title: "Answer"
+  deleg_answer_hint: "enter opens it full size"
   delegation_models_link: "Models ▸"
   delegation_recent_tasks: "Recent tasks"
-  delegation_done: "Done"
-  delegation_failed_task: "Failed"
+  delegation_done: "✓ Done"
+  delegation_failed_task: "✗ Failed"
   delegation_cost: "Cost"
   delegation_by_models: "{count} by your models"
   delegation_by_claude: "{count} {outcome}"

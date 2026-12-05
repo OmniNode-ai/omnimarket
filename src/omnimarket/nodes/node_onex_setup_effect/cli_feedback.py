@@ -166,7 +166,8 @@ _CHIPS: WeakKeyDictionary[Screen[Any], _Chip] = WeakKeyDictionary()
 
 class SlowJob:
     """A job over ``after`` seconds: a spinner where it happens and a chip at
-    the right of the bottom line, until :meth:`stop`."""
+    the right of the bottom line, until :meth:`stop`. With ``chip=False`` the
+    spinner alone shows it, for a job whose spot already says what it waits on."""
 
     def __init__(
         self,
@@ -177,9 +178,11 @@ class SlowJob:
         frames: Sequence[str],
         frame_seconds: float,
         after: float,
+        chip: bool = True,
     ) -> None:
         self._screen = screen
         self._label = label
+        self._chip = chip
         self._spot = spot
         self._frames = tuple(frames)
         self._frame_seconds = frame_seconds
@@ -190,14 +193,15 @@ class SlowJob:
     def _start(self) -> None:
         if not self._screen.is_attached:
             return
-        chip = _CHIPS.setdefault(self._screen, _Chip())
-        chip.jobs.append(self)
-        if chip.widget is None:
-            chip.widget = Static("", id="job-chip", markup=False)
-            chip.widget.styles.position = "absolute"
-            chip.widget.styles.layer = "job"
-            chip.widget.styles.height = 1
-            self._screen.mount(chip.widget)
+        if self._chip:
+            chip = _CHIPS.setdefault(self._screen, _Chip())
+            chip.jobs.append(self)
+            if chip.widget is None:
+                chip.widget = Static("", id="job-chip", markup=False)
+                chip.widget.styles.position = "absolute"
+                chip.widget.styles.layer = "job"
+                chip.widget.styles.height = 1
+                self._screen.mount(chip.widget)
         self._tick()
         self._ticker = self._screen.set_interval(self._frame_seconds, self._tick)
 
@@ -256,6 +260,10 @@ class SlowJob:
             if timer is not None:
                 timer.stop()
         self._wait = self._ticker = None
+        if not self._chip:
+            if self._screen.is_attached:
+                self._spin(None)
+            return
         chip = _CHIPS.get(self._screen)
         if chip is None or self not in chip.jobs:
             return

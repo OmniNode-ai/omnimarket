@@ -105,7 +105,7 @@ def unmeasured_words(days: Sequence[ModelTuiDay], *, say: Say) -> str:
     return say("dash_incomplete_why", reasons="; ".join(reasons))
 
 
-def _value(value: Decimal) -> str:
+def _money(value: Decimal) -> str:
     """ "$0.92": the whole amount with its currency sign, never ".92"."""
     return f"${value:.2f}"
 
@@ -116,11 +116,26 @@ def _centre(words: str, slot: int) -> str:
 
 
 def bar_chart(
-    days: Sequence[ModelTuiDay], *, say: Say, style: Style, width: int, height: int
+    days: Sequence[ModelTuiDay],
+    *,
+    say: Say,
+    style: Style,
+    width: int,
+    height: int,
+    tasks: bool = False,
 ) -> Text:
     """One column a day: its saving above it, the day under it. Nothing is
-    drawn unless every day was measured."""
-    values = [d.saved_usd for d in days if d.saved_usd is not None]
+    drawn unless every day was measured. ``tasks`` charts each day's task count
+    instead, which is always measured."""
+    values = (
+        [Decimal(d.tasks) for d in days]
+        if tasks
+        else [d.saved_usd for d in days if d.saved_usd is not None]
+    )
+
+    def _value(value: Decimal) -> str:
+        return f"{int(value):,}" if tasks else _money(value)
+
     slot = width // len(days) if days else 0
     if len(values) != len(days) or slot < _SLOT_FLOOR or height < 3:
         return Text("")
@@ -153,6 +168,10 @@ def bar_chart(
         for value, high in zip(values, rows, strict=True):
             if level <= high:
                 text.append(_centre(block, slot), style("secondary"))
+            elif high == 0 and level == 1:
+                text.append(_centre("\u2581" * bar, slot), style("border"))
+            elif high == 0 and level == 2:
+                text.append(_centre(_value(value), slot), style("muted"))
             elif level == high + 1:
                 text.append(_centre(_value(value), slot), f"bold {style('foreground')}")
             else:

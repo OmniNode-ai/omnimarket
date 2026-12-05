@@ -244,12 +244,14 @@ async def test_the_tallest_bar_is_the_best_day(size: tuple[int, int]) -> None:
 
 
 async def test_no_chart_when_a_day_has_no_measured_saving() -> None:
-    """A missing figure is said, never drawn as a zero bar."""
+    """A missing saving is said, never drawn as a zero bar: the week charts its
+    tasks instead (2026-12-05)."""
     shown = usage()
     days = list(shown.days)
     days[2] = days[2].model_copy(update={"saved_usd": None})
     said = await _week((140, 40), shown.model_copy(update={"days": tuple(days)}))
     assert "Not measured" in said, said
-    assert "█" not in said, said
+    assert "█" in said, said
+    assert "$0.00" not in said, said
     # AC77 uses the compact count beside the chart.
     assert "42 tasks" in said, said

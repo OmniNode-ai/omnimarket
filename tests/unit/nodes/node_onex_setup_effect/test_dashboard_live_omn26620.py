@@ -142,17 +142,17 @@ async def test_dashboard_redraws_when_a_task_lands(
         await start(pilot)
         await command(pilot, "dashboard")
         await _waited(pilot)
-        assert "300 tasks" in _flat(screen_text(the_app))
+        assert "All time 300 " in _flat(screen_text(the_app))
         backend._by_command[("metering", "--json")] = json.dumps(
             {**_REPORT, "runs_total": 301}
         )
         reads = store.reads
         await _waited(pilot)
-        assert "301 tasks" not in _flat(screen_text(the_app))
+        assert "All time 301 " not in _flat(screen_text(the_app))
         store.land("another")
         await _waited(pilot)
         assert store.reads > reads
-        assert "301 tasks" in _flat(screen_text(the_app))
+        assert "All time 301 " in _flat(screen_text(the_app))
 
 
 async def test_the_watch_stops_when_the_page_closes(
@@ -194,7 +194,7 @@ async def test_one_table_lists_each_model_once(size: tuple[int, int]) -> None:
         assert "measured" not in flat.split("* ")[0]
         assert "* counts only the tasks whose cost was measured." in flat
         table = the_app.screen.query_one("#usage-models").region
-        assert table.height == 3, "a heading and one row a model"
+        assert table.height == 4, "a heading, one row a model, and All time"
 
 
 async def test_a_fully_measured_table_has_no_mark() -> None:
@@ -225,7 +225,8 @@ async def test_the_week_panel_has_no_empty_gap(size: tuple[int, int]) -> None:
         screen = the_app.screen
         figures = screen.query_one("#week-figures").region
         problem = screen.query_one("#usage-problem").region
-        assert screen.query_one("#week-row").region.height == figures.height
+        # 2026-12-05: the chart draws tasks beside them; the line sits right under.
+        assert screen.query_one("#week-chart").display
         assert problem.y - figures.bottom <= 1
 
 

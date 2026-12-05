@@ -67,7 +67,7 @@ async def test_each_model_is_one_row_with_its_cost(size: tuple[int, int]) -> Non
             for y in range(box.region.y, box.region.bottom)
         ]
         body = [r for r in rows if r.strip()]
-        # the heading and one row per model, nothing spilled onto a second line
-        assert len(body) == 1 + 3, body
+        # the heading, one row per model and All time, nothing spilled over
+        assert len(body) == 1 + 3 + 1, body
         assert any("Qwen3.8-27B" in r and "$0.00" in r for r in body), body
         assert any("Beam" in r and "Not measured" in r for r in body), body

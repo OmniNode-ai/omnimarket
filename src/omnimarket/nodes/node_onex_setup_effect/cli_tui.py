@@ -50,7 +50,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from rich.cells import cell_len, set_cell_size
 from rich.console import Console, ConsoleOptions, Group, RenderableType
 from rich.console import RenderResult as ConsoleResult
-from rich.markdown import CodeBlock, Markdown, MarkdownElement
+from rich.markdown import CodeBlock, Heading, Markdown, MarkdownElement
 from rich.markup import escape
 from rich.rule import Rule
 from rich.style import Style
@@ -208,6 +208,7 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
     tui_design,
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import (
+    ModelTuiTask,
     ModelTuiUsage,
 )
 from omnimarket.nodes.node_onex_setup_effect.plain_messages import (
@@ -1295,9 +1296,14 @@ def _notify_after_seconds() -> float:
 
 
 def _slow_job(
-    screen: Screen[Any], label: str, spot: Callable[[], Static | None]
+    screen: Screen[Any],
+    label: str,
+    spot: Callable[[], Static | None],
+    *,
+    chip: bool = True,
 ) -> SlowJob:
-    """The spinner and job chip of what runs on ``screen`` from now (AC27)."""
+    """The spinner and job chip of what runs on ``screen`` from now (AC27).
+    ``chip=False`` when the spot's own words already say what it waits on."""
     design = tui_design()
     return SlowJob(
         screen,
@@ -1306,6 +1312,7 @@ def _slow_job(
         frames=_spinner_frames(),
         frame_seconds=design.activity.frame_seconds,
         after=design.feedback.slow_seconds,
+        chip=chip,
     )
 
 
@@ -2578,7 +2585,12 @@ class ProvidersScreen(_TabbedScreen[None]):
             weight = f"bold {muted}" if key == _HEAD_ROW else muted
             return [Text(INDENT + name, style=weight), Text(""), Text("")]
         mine = key in self._set_up()
-        status = Text("")
+        status = Text(
+            _say("config_add_key" if _hosted(key) else "config_add_address")
+            if selected
+            else "",
+            style=_style("muted"),
+        )
         count = ""
         if mine:
             given = self._given(key)
@@ -3729,7 +3741,8 @@ class ProviderModelsScreen(SetupScreen):
             self._close()
             return
         self._busy = True
-        slow = _slow_job(self, "job_saving", self._note_widget)
+        self._note(_say("add_saving"))
+        slow = _slow_job(self, "job_saving", self._note_widget, chip=False)
 
         async def save_slowly() -> None:
             try:
@@ -3818,7 +3831,7 @@ class ProviderModelsScreen(SetupScreen):
                 argv = choice.models_argv()
                 if argv[:2] == ("models", "add"):
                     argv += ("--json",)
-                self._note(_say("add_testing"))
+                self._note(_say("add_testing_save", models=", ".join(models)))
                 code, out, _ = await self._runner.capture(
                     argv, stdin=key + "\n" if key else None
                 )
@@ -4294,6 +4307,13 @@ class DelegationScreen(_TabbedScreen[None]):
     #deleg-models { width: auto; margin-left: 1; color: $accent; }
     #recent { height: 1fr; border: none; padding: 0; background: $background; scrollbar-size-vertical: 1; }
     #recent > .option-list--option { padding: 0; }
+    /* The highlighted task's answer, under the list when the panel has room
+       (operator 2026-12-05); a short window keeps the list alone. */
+    #deleg-answer { display: none; height: 1fr; margin-top: 1; border-top: solid $border; padding-top: 1; scrollbar-size-vertical: 1; }
+    #deleg-answer-head { height: 1; }
+    #deleg-answer-text { height: auto; }
+    DelegationScreen.-answered #recent { height: auto; max-height: 8; }
+    DelegationScreen.-answered #deleg-answer { display: block; }
     DelegationScreen.-stacked #deleg-route { margin-top: 0; }
     DelegationScreen.-stacked #deleg { grid-columns: 7fr 3fr; padding: 1 0; }
     DelegationScreen.-stacked #dsays { margin-left: 1; }
@@ -4422,6 +4442,72 @@ class DelegationScreen(_TabbedScreen[None]):
                     Text(_say("deleg_no_recent"), _style("muted")), id="recent-empty"
                 )
                 yield _RecentTasks(id="recent", classes=SELECT)
+                with VerticalScroll(id="deleg-answer"):
+                    yield Static("", id="deleg-answer-head")
+                    yield Static("", id="deleg-answer-text")
+
+    #: Room the answer needs under the list: its heading, a gap and 4 lines.
+    _ANSWER_LINES = 6
+
+    def _fit_answer(self) -> None:
+        """Show the answer under the list only when the panel has room for both."""
+        app = self.app
+        if not isinstance(app, OnexTui) or not self.query("#recent-panel"):
+            return
+        panel = self.query_one("#recent-panel")
+        listed = min(len(app.usage.recent), 8)
+        room = panel.content_size.height
+        fits = bool(listed) and room >= listed + self._ANSWER_LINES + 1
+        if fits != self.has_class("-answered"):
+            self.set_class(fits, "-answered")
+        if fits:
+            self._show_answer()
+
+    @on(OptionList.OptionHighlighted, "#recent")
+    def _answer_highlighted(self, event: OptionList.OptionHighlighted) -> None:
+        if self.has_class("-answered"):
+            self._show_answer(event.option_index)
+
+    def _show_answer(self, index: int | None = None) -> None:
+        app = self.app
+        if not isinstance(app, OnexTui):
+            return
+        rows = self.query_one("#recent", _RecentTasks)
+        at = index if index is not None else rows.highlighted or 0
+        if at >= len(app.usage.recent):
+            return
+        task = app.usage.recent[at]
+
+        async def read() -> None:
+            try:
+                past = await asyncio.to_thread(read_history)
+            except HistoryUnreadableError:
+                past = ()
+            found = next(
+                (p for p in past if (p.at, p.title) == (task.at, task.title)), None
+            )
+            with contextlib.suppress(NoMatches):
+                self._draw_answer(task, found)
+
+        # The function, not read(): a read cancelled before it starts leaves
+        # no coroutine behind that was never awaited.
+        self.run_worker(read, group="deleg-answer", exclusive=True)
+
+    def _draw_answer(self, task: ModelTuiTask, past: PastTask | None) -> None:
+        head = Text()
+        head.append(task.title, _style("foreground", "bold"))
+        when = f"{task.at.astimezone():%H:%M}" if task.at else ""
+        meta = _say("hint_separator").join(
+            p for p in (when, task.model.rsplit("/", 1)[-1]) if p
+        )
+        head.append(f"   {meta}", _style("muted"))
+        self.query_one("#deleg-answer-head", Static).update(head)
+        answer = past.answer.strip() if past is not None else ""
+        self.query_one("#deleg-answer-text", Static).update(
+            AnswerMarkdown(_printable(answer), code_theme=_code_colours())
+            if answer
+            else Text(_say("resume_no_answer"), _style("muted"))
+        )
 
     @on(events.Click, "#deleg-models")
     def action_open_models(self) -> None:
@@ -4665,6 +4751,7 @@ class DelegationScreen(_TabbedScreen[None]):
             return
         self.set_class(bool(app.usage.recent), "-has-tasks")
         self.call_after_refresh(self._fit_tasks)
+        self.call_after_refresh(self._fit_answer)
         self._show_first()
         self._show_today(app.usage)
         self._show_recent(app.usage)
@@ -4682,16 +4769,17 @@ class DelegationScreen(_TabbedScreen[None]):
                 _say(
                     "delegation_by_claude",
                     count=kept,
-                    outcome=_say("delegation_returned_task"),
+                    outcome=_say("delegation_back_to_claude"),
                 ),
             ]
             self._append_pair(text, counts, width)
             if handled + kept and width:
+                # Yours in green, Claude's in amber (operator 2026-12-05).
                 filled = round(width * handled / (handled + kept))
                 text.append("\n")
-                text.append(_say("deleg_bar_filled") * filled, _style("accent"))
+                text.append(_say("deleg_bar_filled") * filled, _style("success"))
                 text.append(
-                    _say("deleg_bar_empty") * (width - filled), _style("border")
+                    _say("deleg_bar_filled") * (width - filled), _style("warning")
                 )
         if day is not None:
             saved = (
@@ -4748,7 +4836,16 @@ class DelegationScreen(_TabbedScreen[None]):
                 f"{task.at.astimezone():%H:%M}" if task.at else "",
                 style=_style("muted"),
             )
-            status = Text(outcome, _style("success" if task.ok else "warning"))
+            status = Text(
+                outcome,
+                _style(
+                    "warning"
+                    if task.returned_to_claude
+                    else "success"
+                    if task.ok
+                    else "error"
+                ),
+            )
             if own_line:
                 last_line = Table.grid(expand=True)
                 last_line.add_column(ratio=1)
@@ -5405,12 +5502,14 @@ class ModelPickScreen(_TabbedScreen[None]):
     CSS = """
     ModelPickScreen.-shelled #pick { layout: horizontal; padding: 1 0 1 1; overflow: hidden hidden; }
     ModelPickScreen #models-panel { width: 1fr; height: 1fr; padding: 1 1; }
-    ModelPickScreen #model-details { width: 39; margin-left: 1; padding: 1 2; }
+    ModelPickScreen #model-details { width: 30%; min-width: 39; margin-left: 1; padding: 1 2; }
     ModelPickScreen.-stacked #pick { layout: vertical; overflow: hidden auto; scrollbar-size-vertical: 0; }
     ModelPickScreen.-stacked #models-panel { width: 100%; height: auto; }
     ModelPickScreen.-stacked #model-details { width: 100%; height: auto; margin: 1 0 0 0; }
     ModelPickScreen #models { height: 1fr; }
     ModelPickScreen #models DataTable { height: 1fr; background: transparent; scrollbar-size-horizontal: 0; scrollbar-size-vertical: 1; }
+    /* Column names are quiet, as every other table's: no band (2026-12-05). */
+    ModelPickScreen #models DataTable > .datatable--header, ModelPickScreen #models DataTable > .datatable--header-hover { background: transparent; color: $text-muted; text-style: bold; }
     ModelPickScreen.-stacked #models, ModelPickScreen.-stacked #models DataTable { height: auto; }
     ModelPickScreen.-stacked.-short.-noted #models DataTable { max-height: 8; }
     #pnote { color: $muted; height: auto; padding: 0 1; margin-top: 1; }
@@ -5983,6 +6082,7 @@ class DockerScreen(_TabbedScreen[None]):
     #xstate, #xnote, #docker-services, #docker-action, #docker-steps { height: auto; }
     #docker-steps Static { height: 1; }
     #docker-services, #docker-action { margin-top: 1; }
+    #docker-last, #docker-engine { height: auto; margin-top: 1; }
     """
     BINDINGS = [
         Binding("escape", "cancel", _say("button_cancel")),
@@ -6007,8 +6107,10 @@ class DockerScreen(_TabbedScreen[None]):
                 yield Static("", id="docker-services")
                 yield Static("", id="docker-action")
                 yield Static("", id="xnote")
+                yield Static("", id="docker-last")
             with DockerPanel(_say("docker_about_title"), id="docker-about"):
                 yield Static(Text(_say("docker_about")))
+                yield Static("", id="docker-engine")
 
     def on_mount(self) -> None:
         self.query_one("#xnote").display = False
@@ -6052,9 +6154,37 @@ class DockerScreen(_TabbedScreen[None]):
         self._services = rows
         if not problem:
             self.call_after_refresh(self._show_services)
-        self.query_one("#docker-action", Static).update(
-            _say("docker_stop_key" if self._up else "docker_start_key")
+        # The key line already says s start or s stop (operator 2026-12-05).
+        self.query_one("#docker-action", Static).display = False
+        self._show_engine(problem)
+        self._show_last(app.docker_log)
+
+    #: Lines of the last start shown under the services; enter shows them all.
+    _LAST_LINES = 8
+
+    def _show_engine(self, problem: str | None) -> None:
+        """Whether Docker answered: said only when the read can tell."""
+        key, role = {
+            None: ("docker_engine_ok", "success"),
+            "docker_unavailable": ("docker_engine_off", "warning"),
+            "docker_permission": ("docker_engine_denied", "warning"),
+        }.get(problem, ("", ""))
+        engine = self.query_one("#docker-engine", Static)
+        engine.display = bool(key)
+        if key:
+            engine.update(Text(_say(key), style=_style(role)))
+
+    def _show_last(self, log: str) -> None:
+        """The end of this session's last start, or that there was none."""
+        lines = [line for line in log.splitlines() if line.strip()]
+        shown = Text()
+        shown.append(_say("docker_last_start"), style=_style("muted", "bold"))
+        shown.append("\n")
+        shown.append(
+            "\n".join(lines[-self._LAST_LINES :]) or _say("docker_last_none"),
+            style=_style("muted"),
         )
+        self.query_one("#docker-last", Static).update(shown)
 
     def on_resize(self) -> None:
         self.call_after_refresh(self._show_services)
@@ -6064,29 +6194,35 @@ class DockerScreen(_TabbedScreen[None]):
         if not services.display or not services.content_size.width:
             return
         names = tui_design().docker.names
+        words = tui_design().words
         states = dict.fromkeys(names, "exited")
         states.update(self._services)
-        labelled = [
-            (names.get(name, name[:1].upper() + name[1:]), state)
-            for name, state in states.items()
-        ]
-        width = max(cell_len(name) for name, _ in labelled)
-        shown = Text()
-        for name, state in labelled:
+        rows: list[tuple[str, str, str, str]] = []
+        for raw, state in states.items():
             key, colour = {
                 "running": ("docker_ready", "success"),
                 "exited": ("docker_stopped", "muted"),
                 "unhealthy": ("docker_unhealthy", "warning"),
                 "paused": ("docker_paused", "warning"),
             }.get(state, ("docker_not_tested", "warning"))
-            status = _say(key)
+            name = names.get(raw, raw[:1].upper() + raw[1:])
+            rows.append((name, _say(key), colour, words.get(f"docker_use_{raw}", "")))
+        width = max(cell_len(name) for name, *_ in rows)
+        status_width = max(cell_len(status) for _, status, *_ in rows)
+        room = services.content_size.width
+        shown = Text()
+        for name, status, colour, use in rows:
             if shown:
                 shown.append("\n")
-            if width + 2 + cell_len(status) > services.content_size.width:
+            if width + 2 + cell_len(status) > room:
                 shown.append(name + "\n")
             else:
                 shown.append(name + " " * (width - cell_len(name) + 2))
             shown.append(status, style=_style(colour))
+            # What the service keeps, in a third column when the row has room.
+            if use and width + 2 + status_width + 3 + cell_len(use) <= room:
+                shown.append(" " * (status_width - cell_len(status) + 3))
+                shown.append(use, style=_style("muted"))
         services.update(shown)
 
     def hint_key(self) -> str:
@@ -6203,18 +6339,20 @@ class DashboardScreen(_TabbedScreen[None]):
     DashboardScreen #local-panel { width: 3fr; border: round $accent; border-title-color: $accent; border-title-style: bold; }
     DashboardScreen #cloud-panel { width: 1fr; margin-left: 1; height: 6; }
     DashboardScreen #week-panel, DashboardScreen #by-model { margin-top: 1; }
-    DashboardScreen #week-panel { height: 1fr; min-height: 13; }
-    DashboardScreen #week-panel.-unavailable { min-height: 7; }
+    DashboardScreen #week-panel { height: auto; min-height: 13; }
+    DashboardScreen #week-panel.-unavailable { height: 1fr; min-height: 7; }
     DashboardScreen #week-panel.-uncharted { height: auto; min-height: 0; }
     #week-panel.-uncharted #week-row { height: auto; }
-    #week-panel.-uncharted #week-figures { width: 1fr; }
+    #week-panel.-uncharted #week-left { width: 1fr; }
+    #week-panel.-unavailable #week-row, #week-panel.-unavailable #week-left { height: 1fr; }
     #week-panel.-unavailable #usage-problem { height: 1fr; }
     DashboardScreen #week-panel.-measured { min-height: 12; }
     #week-row { height: 7; }
-    #week-panel.-measured #week-row { height: 1fr; min-height: 7; }
-    #week-figures { width: 3fr; height: auto; }
+    #week-panel.-measured #week-row { height: 7; }
+    #week-left { width: 3fr; height: auto; }
+    #week-figures { height: auto; }
     #week-chart { width: 2fr; height: 100%; }
-    DashboardScreen.-stacked #week-figures { width: 2fr; }
+    DashboardScreen.-stacked #week-left { width: 2fr; }
     DashboardScreen.-stacked #week-chart { width: 3fr; }
     #csoon { height: auto; color: $muted; }
     #usage-totals, #usage-models, #usage-note { height: auto; }
@@ -6262,9 +6400,12 @@ class DashboardScreen(_TabbedScreen[None]):
                     yield Static(Text(words.cloud_soon), id="csoon")
             with Panel(_say("dash_week"), id="week-panel"):
                 with Horizontal(id="week-row"):
-                    yield Static("", id="week-figures")
+                    # Figures, then what is not measured, beside the chart: no
+                    # gap under the figures as tall as the chart (2026-12-05).
+                    with Vertical(id="week-left"):
+                        yield Static("", id="week-figures")
+                        yield Static("", id="usage-problem")
                     yield Static("", id="week-chart")
-                yield Static("", id="usage-problem")
                 yield Static(_say("dash_modelled"), id="week-explanation")
             with Panel(_say("dash_models"), id="by-model"):
                 yield Static("", id="usage-totals")
@@ -6429,7 +6570,17 @@ class DashboardScreen(_TabbedScreen[None]):
                 Text(cost, _style("foreground" if cost[:1] == "$" else "muted")),
                 Text(saved, _style("success" if saved[:1] == "$" else "muted")),
             )
-        models.display = bool(found.models)
+        # All time is the table's last row, not a sentence above it (2026-12-05).
+        table.add_row(
+            Text(_say("usage_all_time"), _style("foreground", "bold")),
+            Text(f"{found.tasks:,}", _style("foreground", "bold")),
+            Text(found.tokens, _style("info")),
+            Text(
+                found.cost, _style("foreground" if found.cost[:1] == "$" else "muted")
+            ),
+            Text(found.saved, _style("success" if found.saved[:1] == "$" else "muted")),
+        )
+        totals.display = False
         models.update(table)
         said = _say("metering_note")
         if any("*" in cell for row in found.models for cell in row[3:]):
@@ -6460,7 +6611,7 @@ class DashboardScreen(_TabbedScreen[None]):
         if not isinstance(app, OnexTui) or not self.query("#week-chart"):
             return
         days = app.usage.days
-        self.query_one("#week-row").display = bool(days)
+        self.query_one("#week-figures").display = bool(days)
         self._show_by_model()
         problem = self.query_one("#usage-problem", Static)
         missing = any(d.saved_usd is None or d.spent_usd is None for d in days)
@@ -6472,9 +6623,9 @@ class DashboardScreen(_TabbedScreen[None]):
         week = self.query_one("#week-panel")
         week.set_class(not days, "-unavailable")
         week.set_class(bool(days) and not missing, "-measured")
-        charted = all(day.saved_usd is not None for day in days)
-        week.set_class(bool(days) and not charted, "-uncharted")
-        self.query_one("#week-chart").display = charted
+        # Unmeasured savings chart the tasks a day instead (operator 2026-12-05).
+        week.set_class(False, "-uncharted")
+        self.query_one("#week-chart").display = bool(days)
         problem.display = not days or missing
         if not days:
             key = (
@@ -6501,9 +6652,15 @@ class DashboardScreen(_TabbedScreen[None]):
             return
         chart = self.query_one("#week-chart", Static)
         width, height = chart.content_size
+        days = app.usage.days
         chart.update(
             bar_chart(
-                app.usage.days, say=_say, style=_style, width=width, height=height
+                days,
+                say=_say,
+                style=_style,
+                width=width,
+                height=height,
+                tasks=any(day.saved_usd is None for day in days),
             )
         )
 
@@ -7656,11 +7813,16 @@ class _AnswerCode(CodeBlock):
         )
 
 
+class _AnswerHeading(Heading):
+    LEVEL_ALIGN: ClassVar[dict[str, str]] = {}
+
+
 class AnswerMarkdown(Markdown):
     """An answer's markdown with no filled code (operator, 2026-12-01)."""
 
     elements: ClassVar[dict[str, type[MarkdownElement]]] = {
         **Markdown.elements,
+        "heading_open": _AnswerHeading,
         "fence": _AnswerCode,
         "code_block": _AnswerCode,
     }
@@ -7668,7 +7830,17 @@ class AnswerMarkdown(Markdown):
     def __rich_console__(
         self, console: Console, options: ConsoleOptions
     ) -> ConsoleResult:
-        inline = RichTheme({"markdown.code": _style("info", "bold")})
+        inline = RichTheme(
+            {
+                "markdown.code": _style("info", "bold"),
+                "markdown.h1": _style("primary", "bold"),
+                "markdown.h2": _style("foreground", "bold"),
+                "markdown.h3": _style("foreground", "bold"),
+                "markdown.h4": _style("muted", "bold"),
+                "markdown.h5": _style("muted", "bold"),
+                "markdown.h6": _style("muted"),
+            }
+        )
         with console.use_theme(inline):
             yield from list(super().__rich_console__(console, options))
 
@@ -8352,10 +8524,24 @@ class ResumeScreen(_TabbedScreen[None]):
             self._fill()
 
 
+def _theme_ansi(name: str, theme: Theme | None = None) -> bool:
+    """Whether the theme ``name`` keeps the terminal's own colours: an onex
+    theme by its ground, any other by its own ansi flag."""
+    design = tui_design()
+    for tokens in (design.theme, *design.themes.values()):
+        if tokens.name == name:
+            return tokens.paint().ansi
+    return bool(theme.ansi) if theme is not None else False
+
+
 class OnexTui(App[int]):
     """The onex terminal UI."""
 
     SCREENS = {"picker_keys": lambda: KeysScreen(picker=True)}
+
+    def watch_theme(self, name: str) -> None:
+        """A theme change brings that theme's own choice of background."""
+        self.ansi_color = _theme_ansi(name, self.get_theme(name))
 
     TITLE = "onex"
     CSS = """
@@ -8432,7 +8618,12 @@ class OnexTui(App[int]):
         load_usage: Callable[[], Awaitable[ModelTuiUsage]] | None = None,
     ) -> None:
         restore_truecolour(os.environ)  # before the console reads it
-        super().__init__(ansi_color=tui_design().theme.paint().ansi)
+        # Each theme keeps the terminal's colours or paints its own (operator
+        # 2026-12-05: onex-dark paints black; onex-light and the ANSI themes
+        # keep the terminal's). The starting theme's choice, then watch_theme.
+        super().__init__(
+            ansi_color=_theme_ansi(ThemeStore.load() or tui_design().theme.name)
+        )
         self._load_usage = load_usage or _load_usage
         #: Asks failed local models again when Models opens (OMN-26620 AC97).
         self.recheck_local = _recheck_local
@@ -8480,6 +8671,7 @@ class OnexTui(App[int]):
             )
             saved_theme = None
         self.theme = saved_theme or design.theme.name
+        self.ansi_color = _theme_ansi(self.theme, self.get_theme(self.theme))
         if root is None:
             from omnibase_core.cli.cli_commands import cli
 
