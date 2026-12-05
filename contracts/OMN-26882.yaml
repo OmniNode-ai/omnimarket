@@ -62,3 +62,10 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_workflow_gateway_effect/test_route_model_auth_omn26882.py -k mount_reads_the_declared_auth -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26882-contract-scan-test-stays-fast
+  description: The contract-scan test added by this PR parses only each contract's dod_evidence block with the shared libyaml loader, so a data-only merge selects 51 recorded seconds or less again (it recorded 36.24 seconds before, which took the selection to 86.31). The selection test and the scan test pass on the branch. This binds no criterion by itself.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_bound_item_not_local_done_gate_omn26882.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
