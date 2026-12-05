@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""While a sign-in waits, the screen says how to leave and where to open the
+link (OMN-26620 AC44).
+
+Failure modes:
+  S1  the waiting screen shows the link and the code but not "Esc to cancel",
+      so a person who cannot finish has no visible way back.
+  S2  over ssh, the browser cannot open on this machine, and nothing says the
+      link works on any device.
+  S3  the any-device line shows on a local terminal, where it is noise.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from tests.unit.nodes.node_onex_setup_effect.test_onex_tui_sign_in_gate_omn25070 import (
+    _app,
+    _choose,
+    _Disk,
+    _Onex,
+    _said,
+    disk,
+)
+
+__all__ = ["disk"]
+pytestmark = pytest.mark.unit
+
+
+@pytest.mark.parametrize("remote", [False, True])
+async def test_signin_wait_hints(
+    disk: _Disk, monkeypatch: pytest.MonkeyPatch, remote: bool
+) -> None:
+    """S1, S2, S3."""
+    for name in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"):
+        monkeypatch.delenv(name, raising=False)
+    if remote:
+        monkeypatch.setenv("SSH_CONNECTION", "192.0.2.1 50000 192.0.2.2 22")
+    onex = _Onex(disk)
+    onex.hang = True
+    app = _app(onex)
+    async with app.run_test() as pilot:
+        await pilot.pause(0.3)
+        await _choose(pilot, 0)
+        said = _said(app)
+    assert "Waiting" in said, said
+    assert "Esc to cancel" in said, said
+    assert ("any device" in said) is remote, said

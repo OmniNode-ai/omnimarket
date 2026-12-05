@@ -1816,7 +1816,7 @@ class SignInScreen(Screen[None]):
             line.isprintable() and _SIGN_IN_CODE_LINE.fullmatch(line)
         ):
             self._heard.append(line)
-            self.say("\n".join(self._heard[-6:]))
+            self.say("\n".join([*self._heard[-6:], *_sign_in_wait_hints()]))
 
     def _stopped(self, words: str) -> None:
         self.say(_say(words))
@@ -1853,6 +1853,17 @@ class SignInScreen(Screen[None]):
         app.refresh_status_soon()
         self.again = False
         app.sync_gate()
+
+
+def _sign_in_wait_hints() -> list[str]:
+    """Under a waiting sign-in: how to leave, and over ssh, where the link
+    opens (AC44). An ssh session cannot open a browser on this machine."""
+    hints = [_say("gate_wait_cancel")]
+    if any(
+        os.environ.get(name) for name in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY")
+    ):
+        hints.append(_say("gate_wait_any_device"))
+    return hints
 
 
 class SignedInScreen(ModalScreen[bool]):

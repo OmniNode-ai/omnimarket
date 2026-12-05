@@ -1106,6 +1106,8 @@ words:
   signing_out: Signing out
   signing_out_line: "{frame} {verb}…"
   gate_cancelled: Sign-in cancelled. Choose Sign in to try again.
+  gate_wait_cancel: Esc to cancel.
+  gate_wait_any_device: You can open the link on any device, such as your phone.
   gate_close: Close
   signed_in_title: Already signed in
   signed_in_as: "Signed in as: {account}"
