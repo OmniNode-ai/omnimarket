@@ -18,14 +18,21 @@ from __future__ import annotations
 
 import re
 import time
+import uuid
 from collections.abc import Callable, Mapping
 from typing import Any, Final, cast, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.nodes.node_delegation_check_probe_effect.handlers.grade_delegation_checks import (
+    grade_no_model_named,
+    grade_own_key_provider,
+    grade_serving_tier,
+)
 from omnimarket.nodes.node_delegation_check_probe_effect.models.model_delegation_check_probe import (
     CheckId,
     ModelCheckClause,
+    ModelCheckPrecondition,
     ModelDelegationCheckReading,
 )
 from omnimarket.nodes.node_delegation_check_probe_effect.models.model_gateway_check import (
@@ -69,8 +76,28 @@ UNKNOWN_SOURCE: Final = "not-a-source"
 HOUSE_REF = re.compile(r"^llm\.[a-z0-9_]+\.[a-z0-9_]+$")
 FAILURE_CLASS = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(Error|Exception)$")
 FAILURE_CODE = re.compile(r"^ONEX_[A-Z0-9_]+$")
+#: The refusal the runtime gives a customer tenant with no registered provider key (customer_key_terminus.py): no customer runs on
+#: a house key, so a test tenant without a key of its own cannot complete a healthy delegation. That is a missing instrument.
+TENANT_KEY_ABSENT_CODE: Final = "ONEX_MARKET_CUSTOMER_PROVIDER_KEY_ABSENT"
 ABSENT_ID: Final = "00000000-0000-4000-8000-0000000000{n:02d}"
 RUNNER_QUERY: Final = "?runner_identity="
+
+
+# The gateway refuses a provider answer cut off by the output budget (finish_reason=length), so a
+# budget below what the model needs fails the run. 32 failed c29-20261126T044722Z-f2c5a20f under the
+# tenant key; 128 completed (control 275d746c), and 8 or fewer failed the same way.
+CHECK_MAX_TOKENS = 512
+
+# The healthy run is a liveness probe, so it is classed ``document`` (a public prose class) and its prompt declares its own
+# answer shape ("reply with exactly the word", a closed directive in task_class_contracts.v1.yaml), which the quality gate
+# grades as an exact literal. It was classed ``test``, whose gate grades one pytest artifact carrying @pytest.mark.unit: the
+# real gate scored a well-formed bare test function 0.85 with TASK_MISMATCH (OMN-26122; recorded C16 run 46064337534 read
+# receipt status='failed'). A customer-attributed tenant has one rung and no lawful successor (INV-068), so a refusal by the
+# gate ends its run; the tenant's overlay row is the all-task-types row, so the class does not change whose key answers.
+HEALTHY_TASK_TYPE: Final = "document"
+CHECK_PROMPT = (
+    "Reply with exactly the word: alive. Automated {check_id} delegation check."
+)
 
 
 class GatewayRunSettings(BaseModel):
@@ -80,6 +107,11 @@ class GatewayRunSettings(BaseModel):
 
     run_budget_s: float = Field(default=240.0, gt=0)
     poll_interval_s: float = Field(default=2.0, ge=0)
+    # A dev recreate takes the gateway away for minutes (the 15Z run of 2026-11-28 read 7 of 10 NOT_MEASURED across one): a
+    # check whose request gets no answer waits this long for /health to answer, then grades once; only a gateway still down
+    # after the window reads NOT_MEASURED.
+    settle_s: float = Field(default=420.0, ge=0)
+    settle_poll_s: float = Field(default=5.0, ge=0)
 
 
 class GatewayUnreachableError(RuntimeError):
@@ -121,6 +153,18 @@ def _names_missing(body: Any, field: str) -> bool:
     )
 
 
+def _error_fields(body: Any) -> list[str]:
+    """The ``field`` of each entry of the ``errors`` list a refused submission carries."""
+    errors = body.get("errors") if isinstance(body, dict) else None
+    if not isinstance(errors, list):
+        return []
+    return [
+        e["field"]
+        for e in errors
+        if isinstance(e, dict) and isinstance(e.get("field"), str)
+    ]
+
+
 def _strings(value: Any) -> list[str]:
     if isinstance(value, str):
         return [value]
@@ -139,6 +183,16 @@ def _text(value: Any) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
 
 
+def _task_payload(check_id: str, task_type: str, source: str) -> dict[str, Any]:
+    """The one request shape every check sends: no model, backend or provider, so the chain's pick serves it."""
+    return {
+        "prompt": CHECK_PROMPT.format(check_id=check_id),
+        "task_type": task_type,
+        "source": source,
+        "max_tokens": CHECK_MAX_TOKENS,
+    }
+
+
 class _Session:
     """One check's requests, all through the one gateway client; an unanswered request ends the check as not measured."""
 
@@ -149,12 +203,20 @@ class _Session:
         check_id: str,
         sleep: Callable[[float], None],
         monotonic: Callable[[], float],
+        new_uuid: Callable[[], uuid.UUID] = uuid.uuid4,
+        chain_tier: str | None = None,
+        own_key_provider: str | None = None,
     ) -> None:
+        self.chain_tier = chain_tier
+        self.own_key_provider = own_key_provider
+        self.payloads: list[Mapping[str, Any]] = []
         self.client = client
         self.settings = settings
         self.check_id = check_id
         self._sleep = sleep
         self._monotonic = monotonic
+        self._new_uuid = new_uuid
+        self.preconditions: list[ModelCheckPrecondition] = []
 
     def call(
         self,
@@ -174,19 +236,18 @@ class _Session:
     def submit(
         self, task_type: str, source: str, *, auth: str = "tenant"
     ) -> tuple[ModelGatewayObservation, str | None]:
+        payload = _task_payload(self.check_id, task_type, source)
+        if auth == "tenant" and task_type != DYING_TASK_TYPE:
+            self.payloads.append(payload)
         observed = self.call(
             "POST",
             "/v1/workflows",
             auth=auth,
             body={
                 "workflow_type": WORKFLOW_TYPE,
-                "correlation_id": f"{self.check_id.lower()}-{task_type}-{source}",
-                "payload": {
-                    "prompt": f"Reply with the single word: alive. Automated {self.check_id} delegation check.",
-                    "task_type": task_type,
-                    "source": source,
-                    "max_tokens": 32,
-                },
+                # The declared request model (ModelWorkflowSubmitRequest) takes a UUID here, never free text.
+                "correlation_id": str(self._new_uuid()),
+                "payload": payload,
             },
         )
         body = observed.body
@@ -241,7 +302,18 @@ class _Session:
 def _healthy(
     s: _Session, source: str = "external-client"
 ) -> tuple[str | None, Mapping[str, Any] | None, Mapping[str, Any] | None, str]:
-    return s.run("test", source)
+    workflow_id, status, receipt, answered = s.run(HEALTHY_TASK_TYPE, source)
+    code = status.get("terminal_failure_code") if status else None
+    if status and status.get("status") == "failed" and code == TENANT_KEY_ABSENT_CODE:
+        s.preconditions.append(
+            ModelCheckPrecondition(
+                name="tenant_provider_key",
+                present=False,
+                detail=f"the run {workflow_id} was refused {code}: the test tenant holds no provider key, "
+                "so a healthy delegation cannot complete as it",
+            )
+        )
+    return workflow_id, status, receipt, answered
 
 
 def _identity_clause(name: str, receipt: Mapping[str, Any] | None) -> ModelCheckClause:
@@ -259,6 +331,24 @@ def _identity_clause(name: str, receipt: Mapping[str, Any] | None) -> ModelCheck
     )
 
 
+def _chain_clauses(
+    s: _Session, receipt: Mapping[str, Any] | None
+) -> tuple[ModelCheckClause, ...]:
+    """A check that runs a delegation sends it unpinned and reads that the chain's pick served it (OMN-26043).
+
+    The serving-tier clause is graded when the handler resolved the chain; the handler reads a check with no resolvable chain
+    as PRECONDITION-ABSENT before it reaches this module.
+    """
+    clauses = [grade_no_model_named(s.payloads)]
+    if s.chain_tier is not None:
+        clauses.append(
+            grade_serving_tier(
+                _text(receipt.get("provider")) if receipt else None, s.chain_tier
+            )
+        )
+    return tuple(clauses)
+
+
 def _completed(
     name: str, status: Mapping[str, Any] | None, answered: str, workflow_id: str | None
 ) -> ModelCheckClause:
@@ -268,7 +358,61 @@ def _completed(
         state == "completed",
         f"the run {workflow_id} reads completed"
         if state == "completed"
-        else f"the run reads {state!r} ({answered})",
+        else f"the run reads {state!r} ({answered}){_failure_named(status)}",
+    )
+
+
+def _failure_named(status: Mapping[str, Any] | None) -> str:
+    """What the gateway recorded as the cause of a failed run (class, code, reason), so a red clause names it."""
+    named = [
+        f"{label} {text}"
+        for label, key in (
+            ("class", "terminal_failure_class"),
+            ("code", "terminal_failure_code"),
+            ("reason", "terminal_failure_reason"),
+        )
+        if status and (text := _text(status.get(key)))
+    ]
+    return f"; the gateway recorded {', '.join(named)}" if named else ""
+
+
+#: The fields the declared status model (ModelWorkflowStatus) and the declared receipt model (ModelWorkflowReceipt) both carry
+#: about one terminal run. The status model carries no route or provider (extra="forbid"), so the two bodies are read against
+#: each other on what both declare: the same run, the same terminal state, the same model, tokens, latency and failure.
+AGREEMENT_FIELDS: Final[tuple[str, ...]] = (
+    "workflow_id",
+    "correlation_id",
+    "workflow_type",
+    "status",
+    "terminal_model_used",
+    "terminal_total_tokens",
+    "terminal_latency_ms",
+    "terminal_failure_class",
+    "terminal_failure_code",
+    "terminal_failure_reason",
+    "terminal_remediation",
+    "rule_evaluations",
+    "tests_outcome",
+)
+
+
+def _agreement_clause(
+    name: str, status: Mapping[str, Any] | None, receipt: Mapping[str, Any] | None
+) -> ModelCheckClause:
+    """The status body and the receipt of one terminal run say the same thing on every field both models declare."""
+    if status is None or receipt is None:
+        return _clause(
+            name,
+            False,
+            "the status or the receipt of the run was not read, so they cannot be compared",
+        )
+    differ = [f for f in AGREEMENT_FIELDS if status.get(f) != receipt.get(f)]
+    return _clause(
+        name,
+        not differ,
+        "the status and the receipt agree on every field both declare"
+        if not differ
+        else f"the status and the receipt differ on {differ}",
     )
 
 
@@ -388,6 +532,7 @@ def _c15(s: _Session) -> tuple[ModelCheckClause, ...]:
         ),
         _completed("completed_within_budget", status, answered, workflow_id),
         _identity_clause("receipt_names_route_provider_model", receipt),
+        *_chain_clauses(s, receipt),
     )
 
 
@@ -439,7 +584,7 @@ def _dying_clauses(s: _Session, *, prefix: str) -> tuple[ModelCheckClause, ...]:
         value = receipt.get(key) if receipt else None
         if not isinstance(value, str) or not pattern.match(value):
             problems.append(f"{key}={value!r}")
-        elif status is not None and key in status and status[key] != value:
+        elif status is None or status.get(key) != value:
             problems.append(f"{key} differs between status and receipt")
     if receipt is not None and receipt.get("status") == "completed":
         problems.append("the receipt reads completed")
@@ -457,41 +602,71 @@ def _dying_clauses(s: _Session, *, prefix: str) -> tuple[ModelCheckClause, ...]:
 
 def _c16(s: _Session) -> tuple[ModelCheckClause, ...]:
     workflow_id, status, receipt, answered = _healthy(s)
-    agree = True
-    if status is not None and receipt is not None:
-        for key in ("route", "provider"):
-            if key in status and key in receipt and status[key] != receipt[key]:
-                agree = False
     return (
         _completed("healthy_completed", status, answered, workflow_id),
         _identity_clause("receipt_identity_present", receipt),
-        _clause(
-            "status_agrees_with_receipt",
-            agree,
-            "the status and the receipt name the same route and provider"
-            if agree
-            else "the status and the receipt name a different route or provider",
-        ),
+        _agreement_clause("status_agrees_with_receipt", status, receipt),
         _rules_clause(receipt),
+        *_chain_clauses(s, receipt),
         *_dying_clauses(s, prefix="dead_run_typed_failure"),
     )
 
 
 def _c28(s: _Session) -> tuple[ModelCheckClause, ...]:
-    workflow_id, status, _receipt, answered = _healthy(s)
+    workflow_id, status, receipt, answered = _healthy(s)
     return (
         _completed("healthy_consumed", status, answered, workflow_id),
+        *_chain_clauses(s, receipt),
         *_dying_clauses(s, prefix="invalid_payload_observed"),
+    )
+
+
+def _providers_called(receipt: Mapping[str, Any] | None) -> set[str]:
+    """Every provider the receipt names: the one that answered and each entry of its attempt list."""
+    if receipt is None:
+        return set()
+    named = {v for v in (_text(receipt.get("provider")),) if v}
+    attempts = receipt.get("attempts")
+    if isinstance(attempts, list):
+        for entry in attempts:
+            value = _text(entry.get("provider")) if isinstance(entry, Mapping) else None
+            if value:
+                named.add(value)
+    return named
+
+
+def _only_chosen_provider_clause(receipt: Mapping[str, Any] | None) -> ModelCheckClause:
+    """A customer's own-key session talks only to the provider the customer chose (OMN-26043)."""
+    called = _providers_called(receipt)
+    return _clause(
+        "only_chosen_provider_called",
+        receipt is not None and len(called) == 1,
+        f"the receipt names one provider, {sorted(called)[0]}, across its route and attempts"
+        if receipt is not None and len(called) == 1
+        else f"the receipt names {sorted(called) or 'no provider'}: exactly one provider may have been called",
     )
 
 
 def _c29(s: _Session) -> tuple[ModelCheckClause, ...]:
     workflow_id, status, receipt, answered = _healthy(s)
     houses = _house_refs(receipt)
-    refused, _ = s.submit("test", "external-client", auth="invalid")
+    refused, _ = s.submit(HEALTHY_TASK_TYPE, "external-client", auth="invalid")
     return (
         _completed("completed_under_tenant_key", status, answered, workflow_id),
         _identity_clause("receipt_names_provider_and_model", receipt),
+        _only_chosen_provider_clause(receipt),
+        # Own key: the run is not routed through the chain; only the tenant's chosen provider may answer it.
+        grade_no_model_named(s.payloads),
+        *(
+            (
+                grade_own_key_provider(
+                    _text(receipt.get("provider")) if receipt else None,
+                    s.own_key_provider,
+                ),
+            )
+            if s.own_key_provider is not None
+            else ()
+        ),
         _clause(
             "no_house_credential_in_receipt",
             receipt is not None and not houses,
@@ -511,7 +686,10 @@ def _c29(s: _Session) -> tuple[ModelCheckClause, ...]:
 
 def _c30(s: _Session) -> tuple[ModelCheckClause, ...]:
     workflow_id, status, receipt, answered = _healthy(s, "claude-code")
-    unknown, _ = s.submit("test", UNKNOWN_SOURCE)
+    unknown, _ = s.submit(HEALTHY_TASK_TYPE, UNKNOWN_SOURCE)
+    # The gateway answers a payload the workflow contract refuses 400 with the violated fields (handler_workflow_submit.py
+    # step 5); 422 is the receipt route's missing query field. The refusal counts when it names the source field.
+    refused_on_field = unknown.status == 400 and "source" in _error_fields(unknown.body)
     return (
         _clause(
             "plugin_source_accepted",
@@ -522,12 +700,14 @@ def _c30(s: _Session) -> tuple[ModelCheckClause, ...]:
         ),
         _completed("completed_through_gateway", status, answered, workflow_id),
         _identity_clause("receipt_names_provider_and_model", receipt),
+        *_chain_clauses(s, receipt),
         _clause(
             "unknown_source_refused",
-            unknown.status == 422,
-            "a source outside the three adapters is refused 422"
-            if unknown.status == 422
-            else f"a source outside the three adapters answered {unknown.status}",
+            refused_on_field,
+            "a source outside the three adapters is refused 400 naming the source field"
+            if refused_on_field
+            else f"a source outside the three adapters answered {unknown.status}, "
+            f"fields named {_error_fields(unknown.body)}",
         ),
     )
 
@@ -537,27 +717,16 @@ def _c13_leg(s: _Session) -> tuple[ModelCheckClause, ...]:
     return (
         _completed("gateway_delegation_completes", status, answered, workflow_id),
         _identity_clause("gateway_receipt_names_route_provider_model", receipt),
+        *_chain_clauses(s, receipt),
     )
 
 
 def _c14_leg(s: _Session) -> tuple[ModelCheckClause, ...]:
     workflow_id, status, receipt, answered = _healthy(s)
-    agree = True
-    if status is not None and receipt is not None:
-        agree = all(
-            status[k] == receipt[k]
-            for k in ("route", "provider")
-            if k in status and k in receipt
-        )
     return (
         _completed("gateway_routed_run_completes", status, answered, workflow_id),
-        _clause(
-            "gateway_status_agrees_with_receipt",
-            agree,
-            "the status and the receipt name the same route and provider"
-            if agree
-            else "the status and the receipt name a different route or provider",
-        ),
+        _agreement_clause("gateway_status_agrees_with_receipt", status, receipt),
+        *_chain_clauses(s, receipt),
         *_dying_clauses(s, prefix="gateway_unroutable_class_typed_failure"),
     )
 
@@ -606,6 +775,34 @@ assert set(_GRADERS) == set(GATEWAY_CHECKS)
 assert set(get_args(CheckId)) >= set(GATEWAY_CHECKS) | set(CUSTOMER_LOCAL_CHECKS)
 
 
+#: The one status a runtime answers while it is still starting; any other answer is the runtime's own reading and is graded.
+STARTING_STATUS: Final = 503
+
+
+def _is_ready(client: ProtocolGatewayClient) -> bool:
+    status = client.call("GET", "/health", auth="none").status
+    return status is not None and status != STARTING_STATUS
+
+
+def _settled(
+    client: ProtocolGatewayClient,
+    settings: GatewayRunSettings,
+    sleep: Callable[[float], None],
+    monotonic: Callable[[], float],
+) -> bool:
+    """Wait up to ``settle_s`` for GET /health to answer other than 503 or nothing; True when it did, so the check is graded.
+
+    A runtime still starting answers 503, which is an answer but not readiness (a scheduled run that began minutes after a
+    recreate read C11's positive control against one). Any other answer, a 401 included, is the runtime's own reading and the check grades it.
+    """
+    deadline = monotonic() + settings.settle_s
+    while monotonic() < deadline:
+        if _is_ready(client):
+            return True
+        sleep(settings.settle_poll_s)
+    return _is_ready(client)
+
+
 def run_gateway_check(
     check_id: CheckId,
     client: ProtocolGatewayClient,
@@ -613,20 +810,51 @@ def run_gateway_check(
     *,
     sleep: Callable[[float], None] = time.sleep,
     monotonic: Callable[[], float] = time.monotonic,
+    new_uuid: Callable[[], uuid.UUID] = uuid.uuid4,
+    chain_tier: str | None = None,
+    own_key_provider: str | None = None,
 ) -> ModelDelegationCheckReading:
     """Grade one check, or the gateway leg of a customer-local check, by requests to ``client`` alone."""
-    session = _Session(client, settings, check_id, sleep, monotonic)
     head = {"endpoint": client.gateway_url, "tenant_slug": client.tenant_slug}
-    try:
-        clauses = _GRADERS[cast("str", check_id)](session)
-    except GatewayUnreachableError as exc:
+    # A run that starts during a recreate waits (bounded) for the runtime to be ready before it grades anything; a runtime
+    # still not ready after the window is a typed not-measured reading, never a pass and never a clause read against a
+    # starting runtime.
+    if not _settled(client, settings, sleep, monotonic):
         return ModelDelegationCheckReading(
-            **head, not_measured=f"the gateway did not answer: {exc}"
+            **head,
+            not_measured=f"the gateway was not ready: /health did not leave 503 or silence within {settings.settle_s:g} s",
+            not_measured_cause="gateway",
         )
-    return ModelDelegationCheckReading(**head, clauses=clauses)
+    waited = False
+    while True:
+        session = _Session(
+            client,
+            settings,
+            check_id,
+            sleep,
+            monotonic,
+            new_uuid,
+            chain_tier,
+            own_key_provider,
+        )
+        try:
+            clauses = _GRADERS[cast("str", check_id)](session)
+            break
+        except GatewayUnreachableError as exc:
+            if waited or not _settled(client, settings, sleep, monotonic):
+                return ModelDelegationCheckReading(
+                    **head,
+                    not_measured=f"the gateway did not answer: {exc}",
+                    not_measured_cause="gateway",
+                )
+            waited = True
+    return ModelDelegationCheckReading(
+        **head, clauses=clauses, preconditions=tuple(session.preconditions)
+    )
 
 
 __all__ = [
+    "AGREEMENT_FIELDS",
     "CLOUD_DEPENDENT_CHECKS",
     "CUSTOMER_LOCAL_CHECKS",
     "GATEWAY_CHECKS",

@@ -18,7 +18,9 @@ runtime_profiles: [effects]
 description: >
   The daily drift read of loaded overlays against the runtime. Each pinned overlay is accepted,
   rejected (the installed model refuses a field: the rung_order case), model_missing (the runtime
-  lacks the pinned model), unreadable or overlay_missing. Any but accepted reads NOT WORKING; an
+  lacks the pinned model), unreadable or overlay_missing. With the overlay's store block set, each
+  overlay's current store document is also judged through the document_model its setting declares,
+  and one the model refuses (store_rejected, named by field) reads NOT WORKING. Any but accepted reads NOT WORKING; an
   unreadable home or runtime reads UNKNOWN; every pinned overlay accepted reads WORKING. A row names
   failing overlays by id and field, never by value.
 

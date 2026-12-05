@@ -269,3 +269,141 @@ def test_this_nodes_own_source_adds_no_read_it_does_not_declare() -> None:
         added = "".join(f"+{line}\n" for line in path.read_text().splitlines())
         text = f"diff --git a/{relative} b/{relative}\n--- a/{relative}\n+++ b/{relative}\n@@ -0,0 +1,1 @@\n{added}"
         assert not judge(text).refused, relative
+
+
+APR_NODE = "src/omnimarket/nodes/node_agent_performance_review_form_effect"
+APR_PATH = f"{APR_NODE}/runtime_agent_performance_review_local.py"
+APR_READ = 'raw = os.environ.get("OMNIMARKET_APR_SETTINGS", "")'
+APR_CONTRACT = {
+    "config": {
+        "apr_settings": {
+            "env_var": "OMNIMARKET_APR_SETTINGS",
+            "default": "",
+            "description": "settings path",
+        }
+    }
+}
+
+
+def judge_with_contracts(text: str, contracts: dict[str, object]):
+    return HandlerUndeclaredReadCheck().handle(
+        ModelUndeclaredReadCheckRequest(
+            diff_text=text, overlay_documents=DOCUMENTS, contract_documents=contracts
+        )
+    )
+
+
+def test_the_real_case_is_refused_without_the_contract_declaration() -> None:
+    result = judge_with_contracts(diff(APR_PATH, APR_READ), {})
+    assert [r.name for r in result.undeclared] == ["OMNIMARKET_APR_SETTINGS"]
+
+
+def test_the_real_case_is_admitted_when_its_node_contract_declares_name_and_default() -> (
+    None
+):
+    result = judge_with_contracts(diff(APR_PATH, APR_READ), {APR_NODE: APR_CONTRACT})
+    assert len(result.reads) == 1
+    assert not result.refused
+
+
+def test_an_env_dependencies_entry_with_a_default_declares_the_read() -> None:
+    for entries in (
+        [{"name": "OMNIMARKET_APR_SETTINGS", "default": ""}],
+        {"OMNIMARKET_APR_SETTINGS": {"default": ""}},
+    ):
+        contract = {"env_dependencies": entries}
+        assert not judge_with_contracts(
+            diff(APR_PATH, APR_READ), {APR_NODE: contract}
+        ).refused
+
+
+@pytest.mark.parametrize(
+    "contract",
+    [
+        {"config": {"s": {"env_var": "OMNIMARKET_APR_SETTINGS"}}},
+        {"env_dependencies": [{"name": "OMNIMARKET_APR_SETTINGS", "required": True}]},
+        {"description": "OMNIMARKET_APR_SETTINGS", "default": ""},
+        {"config": {"s": {"env_var": "OMNIMARKET_OTHER", "default": ""}}},
+        {"config": "OMNIMARKET_APR_SETTINGS"},
+    ],
+)
+def test_a_declaration_without_a_default_or_elsewhere_is_not_admitted(
+    contract: dict[str, object],
+) -> None:
+    assert judge_with_contracts(diff(APR_PATH, APR_READ), {APR_NODE: contract}).refused
+
+
+def test_another_nodes_contract_does_not_declare_the_read() -> None:
+    other = "src/omnimarket/nodes/node_other_effect"
+    assert judge_with_contracts(diff(APR_PATH, APR_READ), {other: APR_CONTRACT}).refused
+
+
+def test_a_contract_declares_env_reads_only_not_other_kinds() -> None:
+    contract = {"config": {"s": {"env_var": "UNDECLARED_FLAG", "default": ""}}}
+    result = judge_with_contracts(
+        diff(
+            ".github/workflows/ci.yml",
+            "if: ${{ vars.UNDECLARED_FLAG == 'true' }}",
+        ),
+        {APR_NODE: contract},
+    )
+    assert result.refused
+
+
+def test_a_read_outside_any_node_is_not_admitted_by_a_contract() -> None:
+    assert judge_with_contracts(
+        diff("src/omnimarket/x.py", APR_READ), {APR_NODE: APR_CONTRACT}
+    ).refused
+
+
+def test_the_overlay_register_still_admits_the_real_case() -> None:
+    documents = {
+        "declared_settings": {
+            **REGISTER,
+            "declared_env": ["host:* OMNIMARKET_APR_SETTINGS=x"],
+        }
+    }
+    assert not judge(diff(APR_PATH, APR_READ), documents).refused
+
+
+def _node_tree(tmp_path: Path, contract: dict[str, object] | None) -> Path:
+    repo = tmp_path / "repo"
+    node = repo / APR_NODE
+    node.mkdir(parents=True)
+    if contract is not None:
+        (node / "contract.yaml").write_text(yaml.safe_dump(contract))
+    return repo
+
+
+@pytest.mark.parametrize(
+    ("declared", "expected"), [(True, EXIT_OK), (False, EXIT_REFUSED)]
+)
+def test_the_cli_reads_the_reading_nodes_contract(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    declared: bool,
+    expected: int,
+) -> None:
+    roots = tmp_path / "roots"
+    roots.mkdir()
+    repo = _node_tree(tmp_path, APR_CONTRACT if declared else None)
+    code = _run(
+        tmp_path,
+        monkeypatch,
+        diff(APR_PATH, APR_READ),
+        "--overlays-root",
+        _roots(roots),
+        "--repo-root",
+        str(repo),
+    )
+    assert code == expected
+
+
+def test_the_cli_admits_a_contract_declared_read_with_no_register(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _node_tree(tmp_path, APR_CONTRACT)
+    assert (
+        _run(tmp_path, monkeypatch, diff(APR_PATH, APR_READ), "--repo-root", str(repo))
+        == EXIT_OK
+    )

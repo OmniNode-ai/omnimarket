@@ -115,6 +115,48 @@ def test_the_census_unit_renders_a_daily_timer_that_runs_the_tick_module(
     assert f"OnUnitActiveSec={DAY_SECONDS}" in timer
     assert f'"-m" "{unit["module"]}"' in service
     assert f'"ONEX_LEDGER_CENSUS_ROOT={tmp_path}/omni"' in service
+    # OMN-26318: the daily record's publish resolves its broker from the workspace config root; a unit without it exits 3.
+    assert f'"ONEX_WORKSPACE_CONFIG_ROOT={tmp_path}/config"' in service
+
+
+def test_the_census_unit_carries_the_workspace_config_root_its_publish_resolves_the_broker_from(
+    tmp_path: Path, linux_host: None
+) -> None:
+    """The 2026-11-27 daily run exited 3: PUBLISH REFUSED NodeBrokerResolutionError, no workspace config root.
+
+    The tick publishes through the declared-broker publisher, which reads config/lab/ci_bus_lanes.yaml under
+    ONEX_WORKSPACE_CONFIG_ROOT; the unit must export it, as every other tick that publishes does.
+    """
+    unit = load_units()[CENSUS_UNIT]
+    assert (
+        unit["environment"]["ONEX_WORKSPACE_CONFIG_ROOT"] == "{workspace_config_root}"
+    )
+    checkout = tmp_path / "branch"
+    base.make_checkout(checkout)
+    (checkout / unit["entry_file"]).parent.mkdir(parents=True, exist_ok=True)
+    (checkout / unit["entry_file"]).write_text("print('tick')\n", encoding="utf-8")
+    base._git(["git", "-C", str(checkout), "add", "-A"], check=True)
+    base._git(
+        [
+            *("git", "-C", str(checkout), "-c", "user.name=t"),
+            *("-c", "user.email=t@e.com", "commit", "-q", "-m", "y"),
+        ],
+        check=True,
+    )
+    result = HandlerRegistryUnits(base.Recorder()).handle(
+        base.request(
+            tmp_path,
+            unit=CENSUS_UNIT,
+            mode="install",
+            project_path=str(checkout),
+            workspace_config_root=str(tmp_path / "config"),
+            path_overrides={},
+        )
+    )
+    assert result.status == "success", result.stderr
+    unit_dir = tmp_path / "home" / ".config/systemd/user"
+    service = (unit_dir / f"{unit['label']}.service").read_text(encoding="utf-8")
+    assert f'"ONEX_WORKSPACE_CONFIG_ROOT={tmp_path}/config"' in service
 
 
 def test_the_census_tick_probe_answers_and_one_tick_keeps_the_daily_record(
@@ -147,14 +189,26 @@ def test_the_census_tick_probe_answers_and_one_tick_keeps_the_daily_record(
             env=scrub_git_location_env(os.environ),
         )
     out = io.StringIO()
+    sent: list[dict[str, object]] = []
+
+    class _Bus:
+        def publish(self, **event: object) -> bool:
+            sent.append(dict(event))
+            return True
+
     code = module.main(
         ["--omni-home", str(registry), "--state-dir", str(tmp_path / "state")],
         environ={},
         stdout=out,
+        publisher=_Bus(),
     )
     assert code == 0, out.getvalue()
+    assert [e["topic"] for e in sent] == [
+        "onex.evt.omnimarket.ledger-file-census-daily-record.v1"
+    ]
     evidence = json.loads((tmp_path / "state" / "last-run.json").read_text("utf-8"))
     assert evidence["exit_code"] == 0
+    assert evidence["published"] is True
     assert [r["repository"] for r in evidence["record"]["repositories"]] == registered
     assert "CENSUS-RECORD " in out.getvalue()
 
