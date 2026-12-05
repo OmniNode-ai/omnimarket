@@ -6,6 +6,14 @@ summary: Scenario R8's send_delegate ignored the status of the onex delegate ans
 is_seam_ticket: true
 interface_change: true
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn24549-ac1-accepted-20261205t1945z:
+    - label: AC1
+      criterion_hash: b0c01184b03370ecd858961b7ecbf138c9eaeaf033294fd66ffab5d9b258d6b2
+      proposed_by: lane=dod-closeout-bind-2026-12-05T1945Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-12-05T1945Z-c1
+      accepted_at: '2026-12-05T20:12:40Z'
 requirements:
 - id: req-omn24549-send-refusal
   statement: A delegation answer marked failed fails R8 at runs_sent with the answer's own reason.
@@ -65,4 +73,13 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24549 --kind test -- env PYTHONDONTWRITEBYTECODE=1
       uv run --frozen pytest tests/nodes/node_delegation_scenario_r8_effect/test_send_delegate_failed_terminal.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn24549-ac1-accepted-20261205t1945z
+  description: 'AC1 accepted binding: the send failed-terminal tests show a failed delegate answer raising its failure reason at R8''s send step and a non-failed answer read as before; they fail with the merged fix''s product changes reverted.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_scenario_r8_effect/test_send_delegate_failed_terminal.py -q --no-cov
     cwd: .
