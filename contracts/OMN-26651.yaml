@@ -96,3 +96,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/test_pricing_model_bindings_in_overlay_omn26651.py tests/nodes/node_hook_install_emission_compute/test_tool_declared_by_request_omn26651.py tests/nodes/node_lab_daemon_sync_effect/test_lab_daemon_sync_trigger_declared_omn26651.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26651-guard-clean-after-dev-and-golden
+  description: With dev merged again, the model setup test stub names a neutral served model so the guard reads no new finding in that test, and the workflow action reference golden lists the new local call to the hosted guard reusable so the burn-down characterization test passes.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/ci/test_omn20558_ratchet_burndown_characterization.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_model_setup_effect/test_omn26867_local_url_written_where_test_reads.py -q --no-cov -n 0 -p no:randomly
+    cwd: .

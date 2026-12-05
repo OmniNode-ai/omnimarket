@@ -38,7 +38,7 @@ from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_result im
 
 pytestmark = pytest.mark.unit
 
-_MODEL = "Qwen3.8-27B"
+_MODEL = "stub-served-model"
 
 
 class _Stub(BaseHTTPRequestHandler):
