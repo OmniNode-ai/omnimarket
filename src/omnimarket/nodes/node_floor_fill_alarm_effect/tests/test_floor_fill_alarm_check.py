@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from omnimarket.nodes.node_floor_fill_alarm_compute.models import (
+from omnimarket.models.floor_fill import (
     ModelFloorFillPoolRead,
     ModelFloorFillRun,
     ModelFloorFillSentLane,

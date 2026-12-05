@@ -14,7 +14,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from omnimarket.nodes.node_floor_fill_alarm_effect.models.model_floor_fill_alarm_check import (
+from omnimarket.models.floor_fill.model_floor_fill_alarm_check import (
     TOKEN,
     ModelFloorFillAlarmCheckRequest,
 )

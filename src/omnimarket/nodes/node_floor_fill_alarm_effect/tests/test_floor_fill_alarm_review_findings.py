@@ -19,10 +19,15 @@ from typing import Any
 
 import pytest
 
-from omnimarket.nodes.node_floor_fill_alarm_compute.models import (
+from omnimarket.models.floor_fill import (
+    EXIT_CODE_BY_STATUS,
+    EnumFloorFillCommand,
+    EnumFloorFillStatus,
+    ModelFloorFillEntryResult,
     ModelFloorFillPoolRead,
     ModelFloorFillRun,
     ModelFloorFillSentLane,
+    ModelFloorFillStoredAnswer,
 )
 from omnimarket.nodes.node_floor_fill_alarm_effect.container.container_live import (
     run_alarm_check,
@@ -48,13 +53,6 @@ from omnimarket.nodes.node_floor_fill_alarm_effect.tests.support_alarm_section i
 )
 from omnimarket.nodes.node_floor_fill_alarm_effect.tests.support_ledger_grammar import (
     AUTHENTICATED_PRINCIPAL,
-)
-from omnimarket.nodes.node_floor_fill_orchestrator.models import (
-    EXIT_CODE_BY_STATUS,
-    EnumFloorFillCommand,
-    EnumFloorFillStatus,
-    ModelFloorFillEntryResult,
-    ModelFloorFillStoredAnswer,
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.tests.support_live_tick import (
     SCOPE,
@@ -255,11 +253,11 @@ def test_floor_fill_alarm_a_check_that_fails_for_any_reason_still_writes_its_lin
 def test_floor_fill_alarm_the_z_stamp_is_the_utc_time_of_a_check_in_another_zone() -> (
     None
 ):
+    from omnimarket.models.floor_fill import (
+        ModelFloorFillAlarmRequest,
+    )
     from omnimarket.nodes.node_floor_fill_alarm_compute.handlers.handler_floor_fill_alarm import (
         HandlerFloorFillAlarm,
-    )
-    from omnimarket.nodes.node_floor_fill_alarm_compute.models import (
-        ModelFloorFillAlarmRequest,
     )
 
     here = datetime(2026, 11, 16, 19, 0, tzinfo=timezone(timedelta(hours=2)))
@@ -278,11 +276,11 @@ def test_floor_fill_alarm_the_z_stamp_is_the_utc_time_of_a_check_in_another_zone
 
 
 def test_floor_fill_alarm_the_row_carries_the_principal_as_its_own_cell() -> None:
+    from omnimarket.models.floor_fill import (
+        ModelFloorFillAlarmRequest,
+    )
     from omnimarket.nodes.node_floor_fill_alarm_compute.handlers.handler_floor_fill_alarm import (
         HandlerFloorFillAlarm,
-    )
-    from omnimarket.nodes.node_floor_fill_alarm_compute.models import (
-        ModelFloorFillAlarmRequest,
     )
 
     answer = HandlerFloorFillAlarm().handle(

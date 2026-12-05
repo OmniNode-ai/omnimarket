@@ -8,10 +8,10 @@ from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from omnimarket.nodes.node_floor_fill_orchestrator.models.enum_floor_fill_command import (
+from omnimarket.models.floor_fill.enum_floor_fill_command import (
     EnumFloorFillCommand,
 )
-from omnimarket.nodes.node_floor_fill_orchestrator.models.enum_floor_fill_status import (
+from omnimarket.models.floor_fill.enum_floor_fill_status import (
     EnumFloorFillStatus,
 )
 

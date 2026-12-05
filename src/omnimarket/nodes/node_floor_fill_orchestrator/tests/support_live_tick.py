@@ -21,6 +21,10 @@ from omnibase_spi.contracts.services import (
     ModelLaneHostPoolSnapshot,
 )
 
+from omnimarket.models.model_pool_snapshot import (
+    ModelPoolHostRow,
+    ModelPoolSnapshotRecord,
+)
 from omnimarket.nodes.node_floor_fill_orchestrator.container.container_live import (
     build_live_handler_factory,
 )
@@ -45,10 +49,6 @@ from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.adapter_snaps
 )
 from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.pool_snapshot_refusals import (
     ACCOUNTS_UNREAD_PREFIX,
-)
-from omnimarket.nodes.node_lane_host_pool_snapshot_effect.models.model_pool_snapshot import (
-    ModelPoolHostRow,
-    ModelPoolSnapshotRecord,
 )
 
 RECORDED_FLOOR = (

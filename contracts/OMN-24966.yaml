@@ -132,7 +132,7 @@ dod_evidence:
     check_value: |-
       onex scm pr-checks OmniNode-ai/omnimarket#6333 > "$TMPDIR/omn24966-checks.txt" && grep -qi success "$TMPDIR/omn24966-checks.txt" && ! grep -Eqi 'failure|pending|cancel|error|unread|timed_out|timed out|queued|in_progress|action_required|expected|skipped' "$TMPDIR/omn24966-checks.txt"
 - id: dod-omn24966-ac11
-  description: max_run_age_minutes is a required key of the alarm settings and set on every check request, and a late CLAIM alarms once under its own key. The overlay of h051 holds none of the four pool keys at the overlays clone read on 2026-11-16 (argued in a PR comment with the values to add).
+  description: max_run_age_minutes is a required key of the alarm settings and set on every check request, and a late CLAIM alarms once under its own key. The overlay document of h051 held none of the four pool keys when read on 2026-11-16 (argued in a PR comment with the values to add).
   source: manual
   binds_ac:
   - AC11

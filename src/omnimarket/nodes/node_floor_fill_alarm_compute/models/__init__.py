@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Models of node_floor_fill_alarm_compute."""
 
-from omnimarket.nodes.node_floor_fill_alarm_compute.models.model_floor_fill_alarm import (
+from omnimarket.models.floor_fill.model_floor_fill_alarm import (
     EnumFloorFillAlarmKind,
     ModelFloorFillAlarmRequest,
     ModelFloorFillAlarmResult,

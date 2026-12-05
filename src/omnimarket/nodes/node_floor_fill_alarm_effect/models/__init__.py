@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: MIT
 """Models of node_floor_fill_alarm_effect."""
 
-from omnimarket.nodes.node_floor_fill_alarm_effect.models.model_floor_fill_alarm_check import (
+from omnimarket.models.floor_fill.model_floor_fill_alarm_check import (
     ModelFloorFillAlarmCheckRequest,
     ModelFloorFillAlarmCheckResult,
 )
-from omnimarket.nodes.node_floor_fill_alarm_effect.models.model_floor_fill_alarm_settings import (
+from omnimarket.models.floor_fill.model_floor_fill_alarm_settings import (
     ALARM_OVERLAY_SECTION,
     FloorFillAlarmConfigError,
     ModelFloorFillAlarmSettings,

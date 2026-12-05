@@ -24,11 +24,11 @@ from pathlib import Path
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 
-from omnimarket.models.floor_fill import ModelFloorFillState
-from omnimarket.nodes.node_floor_fill_alarm_compute.models import (
+from omnimarket.models.floor_fill import (
     ModelFloorFillPoolRead,
     ModelFloorFillRun,
     ModelFloorFillSentLane,
+    ModelFloorFillState,
 )
 from omnimarket.nodes.node_floor_fill_alarm_effect.protocols.protocol_floor_fill_alarm_check import (
     AlarmSourceError,

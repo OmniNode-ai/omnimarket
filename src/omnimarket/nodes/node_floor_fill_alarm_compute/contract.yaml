@@ -22,21 +22,23 @@ description: >
 handler:
   module: omnimarket.nodes.node_floor_fill_alarm_compute.handlers.handler_floor_fill_alarm
   class: HandlerFloorFillAlarm
-  input_model: omnimarket.nodes.node_floor_fill_alarm_compute.models.model_floor_fill_alarm.ModelFloorFillAlarmRequest
-  output_model: omnimarket.nodes.node_floor_fill_alarm_compute.models.model_floor_fill_alarm.ModelFloorFillAlarmResult
+  input_model: omnimarket.models.floor_fill.model_floor_fill_alarm.ModelFloorFillAlarmRequest
+  output_model: omnimarket.models.floor_fill.model_floor_fill_alarm.ModelFloorFillAlarmResult
 input_model:
   name: ModelFloorFillAlarmRequest
-  module: omnimarket.nodes.node_floor_fill_alarm_compute.models.model_floor_fill_alarm
+  module: omnimarket.models.floor_fill.model_floor_fill_alarm
   description: The fill's runs, its started lanes, the time of the check and the rule's bounds.
 output_model:
   name: ModelFloorFillAlarmResult
-  module: omnimarket.nodes.node_floor_fill_alarm_compute.models.model_floor_fill_alarm
+  module: omnimarket.models.floor_fill.model_floor_fill_alarm
   description: The alarm rows, each naming its cause, and how many runs and lanes were read.
 event_bus:
   subscribe_topics: []
   publish_topics: []
 runtime_dispatch:
   external_trigger: Direct Python invocation by the scheduled effect that reads the fill's runs and the ledger.
+  callers:
+    - path: src/omnimarket/nodes/node_floor_fill_alarm_effect/handlers/handler_floor_fill_alarm_check.py
 descriptor:
   node_archetype: compute
   purity: pure

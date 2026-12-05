@@ -7,7 +7,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Protocol
 
-from omnimarket.nodes.node_floor_fill_alarm_compute.models import (
+from omnimarket.models.floor_fill import (
     ModelFloorFillPoolRead,
     ModelFloorFillRun,
     ModelFloorFillSentLane,

@@ -102,12 +102,12 @@ def run_alarm_after_tick(
     section = overlay.get(ALARM_OVERLAY_SECTION)
     if command != EnumFloorFillCommand.TICK.value or section is None:
         return result
-    from omnimarket.nodes.node_floor_fill_alarm_effect.container.container_live import (
-        run_alarm_check,
-    )
-    from omnimarket.nodes.node_floor_fill_alarm_effect.models import (
+    from omnimarket.models.floor_fill import (
         FloorFillAlarmConfigError,
         load_floor_fill_alarm_settings,
+    )
+    from omnimarket.nodes.node_floor_fill_alarm_effect.container.container_live import (
+        run_alarm_check,
     )
 
     failed = EXIT_CODE_BY_STATUS[EnumFloorFillStatus.FAILED]

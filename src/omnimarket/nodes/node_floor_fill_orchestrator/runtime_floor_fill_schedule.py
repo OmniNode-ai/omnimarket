@@ -89,7 +89,7 @@ def run_schedule(
             )
         if ALARM_OVERLAY_SECTION in overlay:
             # The alarm check runs after each tick of this unit: the section is validated now, never at the first tick.
-            from omnimarket.nodes.node_floor_fill_alarm_effect.models import (
+            from omnimarket.models.floor_fill import (
                 FloorFillAlarmConfigError,
                 load_floor_fill_alarm_settings,
             )

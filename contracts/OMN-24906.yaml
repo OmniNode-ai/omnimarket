@@ -20,7 +20,7 @@ requirements:
   - id: AC5
     statement: 'AC5: the contract checks of the PR bind their acceptance criteria (AC1 more than one word, AC5 sending runs, CLAIM rows, the alarm run and installed=, AC6 `Lab: head=` and no handoff row), and a PR comment starting `Lab: head=<full new head sha>` names the sha, the command and exit 0 with every required check-run of omnimarket#6333 success at the new head -- falsifier: `onex scm pr-checks OmniNode-ai/omnimarket#6333` lists a required context that is not success at the new head, or the Lab comment lacks the full sha, the command or exit 0'
   - id: AC6
-    statement: 'AC6: non-blocking findings 10 to 12 are fixed or argued in a PR comment (the four new required settings keys against the deployed overlays, the positional arguments to the stamped snapshot pool, the claim_at and sent_at order, the minutes wording and the pyproject entry point) -- falsifier: `uv run --frozen pytest src/omnimarket/nodes -k floor_fill_alarm -q` passes with the claim_at before sent_at case removed'
+    statement: 'AC6: non-blocking findings 10 to 12 are fixed or argued in a PR comment (the four new required settings keys against the deployed overlay documents, the positional arguments to the stamped snapshot pool, the claim_at and sent_at order, the minutes wording and the pyproject entry point) -- falsifier: `uv run --frozen pytest src/omnimarket/nodes -k floor_fill_alarm -q` passes with the claim_at before sent_at case removed'
 evidence_requirements:
 - kind: tests
   description: The alarm rule, alarm check and measured-cause tests.

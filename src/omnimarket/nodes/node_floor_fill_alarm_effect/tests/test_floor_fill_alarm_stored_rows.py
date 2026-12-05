@@ -19,10 +19,12 @@ from typing import Any
 
 import pytest
 
-from omnimarket.nodes.node_floor_fill_alarm_compute.models import (
+from omnimarket.models.floor_fill import (
+    EnumFloorFillStatus,
     ModelFloorFillPoolRead,
     ModelFloorFillRun,
     ModelFloorFillSentLane,
+    ModelFloorFillStoredAnswer,
 )
 from omnimarket.nodes.node_floor_fill_alarm_effect.handlers.adapter_floor_fill_alarm_sources import (
     StoredAnswerRunSource,
@@ -37,10 +39,6 @@ from omnimarket.nodes.node_floor_fill_alarm_effect.models import (
 )
 from omnimarket.nodes.node_floor_fill_alarm_effect.protocols.protocol_floor_fill_alarm_check import (
     AlarmSourceError,
-)
-from omnimarket.nodes.node_floor_fill_orchestrator.models import (
-    EnumFloorFillStatus,
-    ModelFloorFillStoredAnswer,
 )
 from omnimarket.nodes.node_floor_fill_orchestrator.tests.support_live_tick import (
     SCOPE,
