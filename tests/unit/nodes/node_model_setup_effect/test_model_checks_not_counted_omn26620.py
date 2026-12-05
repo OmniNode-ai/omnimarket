@@ -122,8 +122,8 @@ def test_model_checks_not_counted_as_runs(tmp_path: Path, server: str) -> None:
     assert "cost_savings_usd" not in shown
 
     as_json = _onex(home, "metering", "--json")
-    if as_json.returncode == 0:
-        assert json.loads(as_json.stdout)["runs_total"] == 0, as_json.stdout
+    assert as_json.returncode == 0, as_json.stdout + as_json.stderr
+    assert json.loads(as_json.stdout)["runs_total"] == 0, as_json.stdout
 
 
 def test_usage_words_plain() -> None:
