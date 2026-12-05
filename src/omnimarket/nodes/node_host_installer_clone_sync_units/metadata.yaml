@@ -1,0 +1,25 @@
+name: node_host_installer_clone_sync_units
+version: "1.0.0"
+description: "Installs the canonical clone sync agent with bus reader configuration, overlay roots, a full revision pin for durable branch checkouts, and journal readback"
+omnibase_core_compat: ">=0.39.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_host_installer_clone_sync_units: "omnimarket.nodes.node_host_installer_clone_sync_units"
+capabilities:
+  standalone: true
+  full_runtime: true
+  requires_network: false
+  requires_repo: true
+  requires_secrets: false
+  requires_docker: false
+  side_effect_class: write
+dependencies:
+  - "omnibase_core>=0.47.75"
+  - "pyyaml>=6.0"
+  - "pydantic>=2.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["install", "launchd", "systemd", "clone-sync", "effect"]
+pack: "install"
+display_name: "Host Installer Clone Sync Units"
+node_role: "effect"
