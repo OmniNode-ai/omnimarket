@@ -95,6 +95,12 @@ class _Claude:
             def developer_registered(self) -> bool:
                 return outer.developer
 
+            def customer_version_differs(self) -> bool:
+                return False
+
+            def outdated_delegation(self) -> bool:
+                return False
+
             def remove_legacy_delegation(self) -> bool:
                 outer.removed.append(name)
                 if outer.remove_error:

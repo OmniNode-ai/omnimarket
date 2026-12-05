@@ -347,6 +347,58 @@ class HandlerSetupClaude:
             raise ValueError("Unreadable user plugin state")
         return "enabled" if flags[0] else "disabled"
 
+    def customer_version_differs(self) -> bool:
+        """Whether the installed customer plugin is not the one this build ships.
+
+        False when either version cannot be read: nothing is then known to differ.
+        """
+        try:
+            rows = self._registrations().get("onex@omninode-tools", [])
+            location = rows[0].get("installPath") if len(rows) == 1 else None
+            if not isinstance(location, str):
+                return False
+            marketplace = self._customer_marketplace()
+            listed = _json_object(marketplace / ".claude-plugin/marketplace.json")
+            plugins = listed.get("plugins")
+            (source,) = (
+                str(entry["source"])
+                for entry in (plugins if isinstance(plugins, list) else [])
+                if entry.get("name") == "onex"
+            )
+            shipped = _json_object(marketplace / source / ".claude-plugin/plugin.json")
+            installed = _json_object(Path(location) / ".claude-plugin/plugin.json")
+        except (
+            OSError,
+            RuntimeError,
+            ValueError,
+            KeyError,
+            TypeError,
+            AttributeError,
+            ImportError,
+        ):
+            return False
+        versions = (installed.get("version"), shipped.get("version"))
+        return all(versions) and versions[0] != versions[1]
+
+    def outdated_delegation(self) -> bool:
+        """Delegation is on, but through an older setup that ``on`` would repair.
+
+        Reads Claude Code's files only. A developer registration is never touched.
+        """
+        try:
+            installed = self._registrations()
+            if installed.get("onex@omninode-tools-dev"):
+                return False
+            enabled = self._settings().get("enabledPlugins", {})
+            if not isinstance(enabled, dict) or not any(
+                installed.get(name) and enabled.get(name) is True
+                for name in ("onex@omninode-tools", _LEGACY_PLUGIN)
+            ):
+                return False
+        except (OSError, ValueError):
+            return False
+        return bool(installed.get(_LEGACY_PLUGIN)) or self.customer_version_differs()
+
     def remove_legacy_delegation(self) -> bool:
         """Migrate this Claude profile once; its delegation store remains in place."""
         if not self._registrations().get(_LEGACY_PLUGIN):
@@ -911,6 +963,14 @@ class HandlerSetupClaude:
             wanted = "onex@omninode-tools"
         self._run((str(self._binary), "plugin", "install", wanted), network=True)
         return None
+
+
+def _json_object(path: Path) -> dict[str, object]:
+    raw = _read(path)
+    data = json.loads(raw) if raw is not None else None
+    if not isinstance(data, dict):
+        raise ValueError("Unreadable plugin manifest")
+    return data
 
 
 def _customer_prompt_hook(plugin: Path) -> bool:

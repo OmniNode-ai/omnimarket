@@ -125,6 +125,12 @@ class _Step:
     def developer_registered(self) -> bool:
         return False
 
+    def customer_version_differs(self) -> bool:
+        return False
+
+    def outdated_delegation(self) -> bool:
+        return False
+
     def remove_legacy_delegation(self) -> bool:
         return False
 

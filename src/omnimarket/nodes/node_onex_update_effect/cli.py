@@ -57,6 +57,8 @@ def update_command(
         plan = handler.plan(request)
         if plan.status is EnumOnexUpdateStatus.CURRENT:
             click.echo(f"onex {plan.installed} is up to date.")
+            if not check:
+                _repair_delegation(handler)
             return
         if plan.status is EnumOnexUpdateStatus.AHEAD:
             click.echo(
@@ -84,3 +86,14 @@ def update_command(
             "Your dashboard could not be restarted. Run `onex dashboard start`.",
             err=True,
         )
+    _repair_delegation(handler)
+
+
+def _repair_delegation(handler: HandlerOnexUpdate) -> None:
+    """Repair an older delegation setup, saying what ``delegation on`` said."""
+    answer = handler.repair_delegation()
+    if answer is None:
+        return
+    said = answer.get("restart_note" if answer.get("status") == "on" else "fix")
+    if isinstance(said, str) and said:
+        click.echo(said, err=answer.get("status") != "on")

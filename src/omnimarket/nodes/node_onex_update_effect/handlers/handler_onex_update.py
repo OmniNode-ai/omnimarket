@@ -161,6 +161,37 @@ class HandlerOnexUpdate:
             )
         return ModelOnexUpdateResult(plan=plan, applied=True, dashboard=dashboard)
 
+    def repair_delegation(self) -> dict[str, object] | None:
+        """Repair an older delegation setup with the installed onex's own "on".
+
+        Its status says whether a repair is needed. Returns what "on" answered,
+        or None when nothing was run.
+        """
+        status = self._delegation("status", "--json")
+        if status is None or status.get("repair") != "needed":
+            return None
+        switches = status.get("switches")
+        paused = isinstance(switches, dict) and switches.get("prompts") == "paused"
+        argv = ("on", "--json", *(("--no-prompts",) if paused else ()))
+        return self._delegation(*argv) or {}
+
+    def _delegation(self, *argv: str) -> dict[str, object] | None:
+        """The last JSON object of one ``onex delegation`` run, if it gave one."""
+        try:
+            completed = subprocess.run(
+                [str(self._env / "bin" / "onex"), "delegation", *argv],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=600,
+                env={**os.environ, "ONEX_CLI_SHOW_ALL_COMMANDS": "1"},
+                check=False,
+            )
+            document = json.loads(completed.stdout.strip().splitlines()[-1])
+        except (OSError, subprocess.TimeoutExpired, IndexError, ValueError):
+            return None
+        return document if isinstance(document, dict) else None
+
     def _way_back(self, command: list[str], plan: ModelOnexUpdatePlan) -> str:
         """The install command for the old version, ready to paste.
 

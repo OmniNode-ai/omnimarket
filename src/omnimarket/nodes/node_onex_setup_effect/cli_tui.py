@@ -630,6 +630,10 @@ def _delegation_read(
         value = document.get(part)
         if isinstance(value, str) and value in allowed:
             hooks[part] = value
+    if document.get("repair") == "needed":
+        switches = document.get("switches")
+        paused = isinstance(switches, dict) and switches.get("prompts") == "paused"
+        hooks["repair"] = "paused" if paused else "needed"
     return state, {**hooks, **missing}, None
 
 
@@ -8483,6 +8487,8 @@ class OnexTui(App[int]):
         self._status_read = False
         #: How many status reads have started: only the newest one is shown.
         self._status_reads = 0
+        #: An older delegation setup is repaired once for each opening.
+        self._repair_started = False
         #: What each server said, by (URL, models), with when it was asked.
         self._said: dict[
             tuple[str, tuple[str, ...]],
@@ -8615,6 +8621,19 @@ class OnexTui(App[int]):
             _LOG.info("an older status read landed after a newer one; dropped")
             return
         self._show_status(status)
+        self._repair_old_delegation(status.hooks.get("repair"))
+
+    def _repair_old_delegation(self, repair: str | None) -> None:
+        """Run the switch's own "on" when the status found an older setup."""
+        if repair is None or self._repair_started:
+            return
+        self._repair_started = True
+        paused = ("--no-prompts",) if repair == "paused" else ()
+        commands = tuple((*argv, *paused) for argv in tui_design().delegation.enable)
+        self.run_worker(
+            self.apply_delegation(ModelTuiDelegationChoice(on=True, commands=commands)),
+            group="delegation-repair",
+        )
 
     def _show_status(self, status: ModelTuiStatus) -> None:
         """The status bar and any open /delegation tab show ``status``: a tab

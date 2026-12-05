@@ -206,9 +206,11 @@ def _report(
     *,
     cause: ModelSetupObservation | None = None,
     restart: bool = False,
+    repair: bool = False,
 ) -> None:
     claude_code = _claude_code(plugin)
-    word = _plugin_word(plugin)
+    # An older setup is never said to be on (OMN-26620).
+    word = "off" if repair else _plugin_word(plugin)
     fix = cause.fix if cause is not None else _USER_STEP.get(claude_code)
     if not fix and plugin.status != "success":
         fix = plugin.fix
@@ -225,6 +227,7 @@ def _report(
                     "profile": plugin.evidence.get("profile"),
                     "skill": plugin.evidence.get("skill", "unknown"),
                     **({"restart_note": _RESTART} if restart else {}),
+                    **({"repair": "needed"} if repair else {}),
                     "fix": fix,
                     "observations": [plugin.model_dump(mode="json")],
                 }
@@ -260,7 +263,8 @@ def status_command(json_output: bool) -> None:
             if delegation_switch_enabled() and _developer_hook_installed(hooks)
             else "off"
         )
-    _report(plugin, status, json_output)
+    repair = HandlerSetupClaude(name="claude-plugin").outdated_delegation()
+    _report(plugin, "off" if repair else status, json_output, repair=repair)
 
 
 @delegation_group.command("log")
@@ -414,7 +418,10 @@ def _change_locked(on: bool, json_output: bool, prompts: bool, replace: bool) ->
                     raise SetupStepRefusedError(plugin.fix or fix)
             elif on and plugin.status != "success":
                 raise SetupStepRefusedError(plugin.fix or fix)
-            elif on and plugin.evidence.get("customer_hook") != "installed":
+            elif on and (
+                plugin.evidence.get("customer_hook") != "installed"
+                or step.customer_version_differs()
+            ):
                 fix = "Update onex to a version that includes the Claude Code delegation hook, then turn delegation on."
                 changed_plugin = True
                 previous_registration = step.customer_registration()
@@ -424,6 +431,7 @@ def _change_locked(on: bool, json_output: bool, prompts: bool, replace: bool) ->
             if on and (
                 plugin.status != "success"
                 or plugin.evidence.get("customer_hook") != "installed"
+                or step.customer_version_differs()
             ):
                 raise SetupStepRefusedError(
                     "Update onex to a version that includes the Claude Code delegation hook, then turn delegation on."
