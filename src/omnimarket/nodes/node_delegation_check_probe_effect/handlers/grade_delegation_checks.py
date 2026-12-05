@@ -226,6 +226,7 @@ def grade_ladder_backends(
     The chain falls through a dead local backend to OpenRouter and the serving-tier clause then agrees with the fallback, so
     the run read green for six days. Liveness is asked of every local backend, chosen or not.
     """
+    local_rung = CHAIN_TIER_ORDER[0]
     return tuple(
         ModelCheckClause(
             name=f"gateway_ladder_backend_alive[{a.base_url}]",
@@ -235,7 +236,7 @@ def grade_ladder_backends(
             else f"the ladder backend {a.base_url} did not answer on /v1/models: its address has no server, and traffic falls through to the next tier",
         )
         for a in attempts
-        if a.tier == "local" and a.base_url
+        if a.tier == local_rung and a.base_url
     )
 
 
