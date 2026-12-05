@@ -351,6 +351,11 @@ requirements:
     acceptance:
       - id: AC150
         statement: 'AC150: an ssh exit 255 or runner timeout is retried up to three attempts and the later answer is returned, a failure of the remote command and a missing ssh binary are attempted once, and the marks mirror read survives one dropped connection -- falsifier: uv run --frozen pytest tests/nodes/node_claude_token_pool_effect/test_ssh_transport_retry.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-reader-cli-since
+    statement: The ledger reader CLI reads a standing row older than the 720 hour window by its date.
+    acceptance:
+      - id: AC151
+        statement: 'AC151: the reader CLI takes --since and --until, finds a standing row older than 720 hours, answers empty for a since read with no row, and refuses --window-hours past 720 and --since together with --window-hours with reason bad-request naming --since -- falsifier: uv run --frozen pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_cli_since_omn19998.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -1342,4 +1347,13 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_claude_token_pool_effect/test_ssh_transport_retry.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+
+  - id: dod-omn19998-reader-cli-since
+    description: The ledger reader CLI takes --since and --until, so a standing authority row older than the 720 hour window cap is read by its date; --window-hours past 720 is refused with the typed reason bad-request naming --since, and a since read with no row answers empty. At the base --since is an unknown option and the new tests fail. This scoped proof does not assert the closeout caller reading by since.
+    source: manual
+    binds_ac: [AC151]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_cli_since_omn19998.py -q --no-cov -n 0 -p no:randomly
         cwd: .
