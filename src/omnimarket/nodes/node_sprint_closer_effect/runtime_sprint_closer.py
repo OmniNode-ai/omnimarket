@@ -273,6 +273,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     sources = live_sources_from_env(_home_root(ap, args.home_root))
     outcomes = []
+    failed: list[str] = []
     for tid in sources.list_ticket_ids(plan):
         try:
             outcome = sources.run_ticket(plan, tid)
@@ -282,6 +283,7 @@ def main(argv: list[str] | None = None) -> int:
             sys.stderr.write(
                 json.dumps({"ticket_id": tid, "error": str(exc)[:500]}) + "\n"
             )
+            failed.append(tid)
             continue
         outcomes.append(outcome)
         line = outcome.model_dump_json()
@@ -296,4 +298,5 @@ def main(argv: list[str] | None = None) -> int:
         ).model_dump_json()
         + "\n"
     )
-    return 0
+    # a ticket whose close attempt raised stays open: the run says so in its exit code
+    return 1 if failed else 0
