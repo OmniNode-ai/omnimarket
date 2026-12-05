@@ -23,7 +23,7 @@ from omnimarket.models.agent_performance_review.model_agent_performance_review_e
 from omnimarket.models.agent_performance_review.model_agent_performance_review_form import (
     ModelAgentPerformanceReviewStoreOverlay,
 )
-from omnimarket.nodes.node_agent_performance_review_store_effect.sqlite_store.connection import (
+from omnimarket.nodes.node_agent_performance_review_store_effect.handlers.sqlite_connection_adapter import (
     open_store,
 )
 from omnimarket.nodes.node_agent_performance_review_store_effect.sqlite_store.migrations import (

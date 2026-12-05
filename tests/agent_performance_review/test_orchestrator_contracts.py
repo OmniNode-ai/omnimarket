@@ -80,8 +80,8 @@ def test_tool_handler_and_builder_share_the_planned_models_and_seams(
     assert contract["descriptor"]["runtime_profiles"] == ["effects"]
     assert "handler_routing" not in contract
     handler = contract["handler"]
-    assert handler["module"] == f"{module}.handlers.handler_{operation}_task"
-    assert handler["class"] == f"HandlerAgentPerformanceReview{label}Task"
+    assert handler["module"] == f"{module}.handlers.handler_local_{operation}_task"
+    assert handler["class"] == f"HandlerLocal{label}Task"
     assert contract["runtime"]["build"] == (
         f"{module}.runtime_agent_performance_review_{operation}:build_handler"
     )

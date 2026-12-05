@@ -53,7 +53,7 @@ from omnimarket.nodes.node_agent_performance_review_form_effect.form_host.addres
 from omnimarket.nodes.node_agent_performance_review_form_effect.form_http.app import (
     create_app,
 )
-from omnimarket.nodes.node_agent_performance_review_store_effect.sqlite_store.connection import (
+from omnimarket.nodes.node_agent_performance_review_store_effect.handlers.sqlite_connection_adapter import (
     open_store,
 )
 from tests.agent_performance_review.fixtures import form_settings

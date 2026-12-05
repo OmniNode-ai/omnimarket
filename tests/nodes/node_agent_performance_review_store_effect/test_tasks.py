@@ -33,7 +33,7 @@ from omnimarket.models.agent_performance_review.model_agent_performance_review_r
 from omnimarket.models.agent_performance_review.model_agent_performance_review_store_entry import (
     ModelAgentPerformanceReviewStoreStartTaskRequest,
 )
-from omnimarket.nodes.node_agent_performance_review_store_effect.sqlite_store.connection import (
+from omnimarket.nodes.node_agent_performance_review_store_effect.handlers.sqlite_connection_adapter import (
     open_store,
 )
 from omnimarket.nodes.node_agent_performance_review_store_effect.sqlite_store.tasks import (

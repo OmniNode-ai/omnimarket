@@ -14,8 +14,8 @@ output_model:
   name: ModelAgentPerformanceReviewStartResult
   module: omnimarket.nodes.node_agent_performance_review_start_orchestrator.models.model_agent_performance_review_start
 handler:
-  module: omnimarket.nodes.node_agent_performance_review_start_orchestrator.handlers.handler_start_task
-  class: HandlerAgentPerformanceReviewStartTask
+  module: omnimarket.nodes.node_agent_performance_review_start_orchestrator.handlers.handler_local_start_task
+  class: HandlerLocalStartTask
   input_model: omnimarket.models.agent_performance_review.model_agent_performance_review_requests.ModelAgentPerformanceReviewStartRequest
   output_model: omnimarket.nodes.node_agent_performance_review_start_orchestrator.models.model_agent_performance_review_start.ModelAgentPerformanceReviewStartResult
 protocol_dependencies:

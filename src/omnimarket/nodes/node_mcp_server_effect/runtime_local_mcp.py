@@ -15,7 +15,7 @@ import json
 import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from importlib.metadata import entry_points
+from importlib.metadata import PackagePath, entry_points
 from importlib.resources import files
 from pathlib import Path
 from types import SimpleNamespace
@@ -87,6 +87,7 @@ def _activate_installed(
 
     container = ModelONEXContainer()
     projections, handlers = [], {}
+    contracts_by_dist: dict[str, dict[str, PackagePath]] = {}
     try:
         for protocol, provider in providers.items():
             run_coro_sync(
@@ -94,12 +95,19 @@ def _activate_installed(
             )
         for entry in entry_points(group="onex.nodes"):
             module = entry.value.split(":", 1)[0]
-            if entry.dist is None:
+            distribution = entry.dist
+            if distribution is None:
                 continue
+            dist_name = distribution.name
+            if dist_name not in contracts_by_dist:
+                # Reading files parses the wheel RECORD and may stat each member.
+                contracts_by_dist[dist_name] = {
+                    str(path): path
+                    for path in distribution.files or ()
+                    if path.name == "contract.yaml"
+                }
             relative = module.replace(".", "/") + "/contract.yaml"
-            contract_file = next(
-                (f for f in entry.dist.files or () if str(f) == relative), None
-            )
+            contract_file = contracts_by_dist[dist_name].get(relative)
             if contract_file is None:
                 continue
             try:

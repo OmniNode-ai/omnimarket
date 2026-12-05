@@ -238,7 +238,7 @@ async def test_discovery_requires_installed_registration_exposure_and_compositio
     tmp_path, monkeypatch
 ):
     from importlib import import_module
-    from importlib.metadata import Distribution
+    from importlib.metadata import PathDistribution
 
     import yaml
 
@@ -297,7 +297,16 @@ async def test_discovery_requires_installed_registration_exposure_and_compositio
     )
     (info / "RECORD").write_text("".join(rows))
     monkeypatch.syspath_prepend(str(tmp_path))
-    dist = next(Distribution.discover(path=[str(tmp_path)]))
+    file_reads = 0
+
+    class CountingDistribution(PathDistribution):
+        @property
+        def files(self):
+            nonlocal file_reads
+            file_reads += 1
+            return super().files
+
+    dist = CountingDistribution(info)
     monkeypatch.setattr(
         runtime, "entry_points", lambda *, group: dist.entry_points.select(group=group)
     )
@@ -316,6 +325,7 @@ async def test_discovery_requires_installed_registration_exposure_and_compositio
             "sample_uninstalled_tool",
         },
     )
+    assert file_reads == 1
     assert [entry.name for entry in registry.list_tools()] == ["sample_active_tool"]
     dispatcher = LocalBusDispatcher(registry)
     try:
