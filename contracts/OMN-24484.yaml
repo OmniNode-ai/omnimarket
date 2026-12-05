@@ -63,6 +63,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_lease_receipt_reducer/test_retained_state.py -q -p no:randomly --no-cov
     cwd: .
+- id: dod-omn24484-ac3-binding-pins-live-criterion
+  description: 'AC3: the accepted AC3 binding on dod-omn24484-ac3 pins the live ticket criterion line by hash and was accepted by a lane other than its proposer.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_lease_receipt_reducer/test_ac3_binding_omn24484.py -q -p no:randomly --no-cov
+    cwd: .
 - id: dod-omn24484-ac4
   description: 'hosted proxy for AC4: the golden and error chain event tests pass on the in-memory bus here; the read on the dev runtime and the real-broker run are posted as a pull request comment naming the head.'
   source: manual
