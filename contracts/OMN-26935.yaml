@@ -1,0 +1,70 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-26935"
+title: "Every scheduled Temporal run and step on h051 has a time limit, so a stuck run ends and the next tick runs"
+summary: "Scheduled Temporal runs on h051 stayed open for days and the overlap policy Skip dropped every later tick. The sprint-closer and worktree-prune schedules and starts now pass an execution timeout (nine tenths of the interval, two hours by default), and every activity call in both workflow handlers passes a schedule-to-start timeout next to its start-to-close timeout. A source ratchet over src flags any start or activity call that declares no bound."
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn26935-run-time-limits"
+    statement: |-
+      Every scheduled Temporal run and every activity of it declares a time limit, so a stuck run ends and the schedule's next tick starts a new run.
+    acceptance:
+      - id: "AC1"
+        statement: |-
+          AC1: every scheduled workflow declares an execution timeout and every activity a start-to-close or heartbeat timeout -- falsifier: a scheduled workflow or activity in omnimarket declares none
+      - id: "AC2"
+        statement: |-
+          AC2: a stuck activity ends at its timeout and the schedule's next tick starts a new run -- falsifier: a test run whose activity never returns keeps the next tick skipped
+      - id: "AC3"
+        statement: |-
+          AC3: after the worker on h051 runs this revision, sprint-closer-every-2h records a run newer than 2026-11-28 -- falsifier: no closer run is recorded within four hours of the worker update
+evidence_requirements:
+  - kind: "tests"
+    description: "The run-bounds tests and the existing prune and sprint-closer workflow tests pass at the pushed head."
+    command: "uv run --frozen pytest tests/test_temporal_schedule_run_bounds.py tests/nodes/node_worktree_prune_temporal_effect tests/nodes/node_sprint_closer_effect/test_sprint_closer_workflow.py -q --no-cov -n 0 -p no:randomly"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn26935-ac1-every-run-and-activity-bounded"
+    description: "A source ratchet over src flags every start of a scheduled or signal-started run without an execution timeout and every activity call without start-to-close and schedule-to-start timeouts; its positive control flags 8 calls in the 4 handler and runtime files at the merge base, and the test module does not import at the merge base because omnimarket.models.temporal_run_bounds is absent there."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/test_temporal_schedule_run_bounds.py -q -k 'ratchet or declares_its_bounds or carries_an_execution_timeout' --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn26935-ac2-stuck-activity-ends"
+    description: "On Temporal's time-skipping test server a pruner that never returns ends at its start-to-close timeout and the run completes with a failed row, a run on a queue nobody polls ends at its execution timeout, an activity nobody takes ends at schedule-to-start, and the schedule's execution timeout is shorter than its interval so the next tick starts a new run."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/test_temporal_schedule_run_bounds.py -q -k 'stuck_activity or no_worker_polls or before_the_next_tick' --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn26935-run-bounds-old-workflows"
+    description: "The sprint-closer and worktree-prune workflow tests still pass with the new bounds on every activity; the run includes the run-bounds test module, so the check fails at the merge base where that module does not import."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/test_temporal_schedule_run_bounds.py tests/nodes/node_worktree_prune_temporal_effect tests/nodes/node_sprint_closer_effect/test_sprint_closer_workflow.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn26935-ac3-next-tick-bound"
+    description: "Hosted proxy for AC3, not the h051 reading: the schedule each node builds carries an execution timeout shorter than its interval, so once the h051 worker runs this revision the closer's next tick starts a new run. The recorded sprint-closer-every-2h run newer than 2026-11-28 is read on h051 after the worker update and is not yet observed."
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/test_temporal_schedule_run_bounds.py -q -k 'before_the_next_tick or schedule_execution_timeout' --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn26935-integration-proof-h051"
+    description: "Local Done gate only, hosted CI cannot reach h051; it binds no acceptance criterion. The run-bounds tests pass on a lab host at the pushed head."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-26935 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_temporal_schedule_run_bounds.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
