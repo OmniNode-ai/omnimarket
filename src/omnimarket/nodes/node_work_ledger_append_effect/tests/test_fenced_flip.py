@@ -29,6 +29,7 @@ from omnimarket.nodes.node_work_ledger_append_effect import (
     ModelWorkLedgerAppendRequest,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.adapters import (
+    InMemoryBusLedgerJudge,
     InMemoryBusLedgerStore,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.handlers import LedgerFlipFence
@@ -90,6 +91,7 @@ def _serve(
         operator_principal="operator",
         fence=LedgerFlipFence(),
         bus_store=store if store is not None else InMemoryBusLedgerStore(head=1),
+        bus_judge=InMemoryBusLedgerJudge(),
     )
 
 

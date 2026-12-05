@@ -116,6 +116,7 @@ _INSERT_SEQ_CONFLICT = f"""
 """
 
 _ADVISORY_LOCK = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))"
+ADVISORY_LOCK = _ADVISORY_LOCK
 
 _OPEN_ENTITY = f"""
     INSERT INTO {STATE_TABLE}
@@ -264,6 +265,56 @@ def latest_args(entry: ModelWorkLedgerLatestEntry, now: datetime) -> tuple[Any, 
     )
 
 
+async def persist_folded_row(
+    conn: asyncpg.Connection,
+    result: ModelWorkLedgerFoldResult,
+    *,
+    latest_row_types: frozenset[str],
+    now: datetime,
+) -> int:
+    """Write one folded row, its state ops and its latest entries; the caller holds the transaction
+    and the ledger's advisory lock. Returns rows written, 0 when the sequence is held by another row.
+
+    The projection writer and the serve's database writer (OMN-19609) persist through this one path."""
+    row = result.row
+    if row.ledger_seq is not None:
+        holder = await conn.fetchval(
+            _SEQ_HOLDER, row.ledger_id, row.ledger_seq, row.row_id
+        )
+        if holder is not None:
+            await conn.execute(
+                _INSERT_SEQ_CONFLICT,
+                row.row_id,
+                row.ledger_id,
+                row.ledger_seq,
+                holder,
+                row.raw_row,
+                row.source,
+                SEQ_CONFLICT_REASON,
+            )
+            return 0
+    await conn.execute(
+        _INSERT_ROW,
+        row.row_id,
+        row.ledger_id,
+        row.row_ts,
+        row.row_type,
+        row.row_lane,
+        json.dumps(list(row.tickets)),
+        row.raw_row,
+        row.source,
+        now,
+        row.ledger_seq,
+    )
+    for op in result.ops:
+        sql, args = _op_args(op, now)
+        await conn.execute(sql, *args)
+    # The latest-state table is derived from the row; the count stays the log row plus its state ops.
+    for entry in latest_entries_for_row(row, latest_row_types):
+        await conn.execute(_UPSERT_LATEST, *latest_args(entry, now))
+    return 1 + len(result.ops)
+
+
 class WorkLedgerProjectionWriter(BaseProjectionRunner):
     """The DURABLE half: calls the fold and persists its result."""
 
@@ -379,45 +430,11 @@ class WorkLedgerProjectionWriter(BaseProjectionRunner):
                 "legacy event_id must match canonical UUID5 or exact historical source hash"
             )
         now = datetime.now(UTC)
-        row = result.row
         async with self._db.pool.acquire() as conn, conn.transaction():
             await conn.execute(_ADVISORY_LOCK, f"work-ledger:{request.ledger_id}")
-            if row.ledger_seq is not None:
-                holder = await conn.fetchval(
-                    _SEQ_HOLDER, row.ledger_id, row.ledger_seq, row.row_id
-                )
-                if holder is not None:
-                    await conn.execute(
-                        _INSERT_SEQ_CONFLICT,
-                        row.row_id,
-                        row.ledger_id,
-                        row.ledger_seq,
-                        holder,
-                        row.raw_row,
-                        row.source,
-                        SEQ_CONFLICT_REASON,
-                    )
-                    return 0
-            await conn.execute(
-                _INSERT_ROW,
-                row.row_id,
-                row.ledger_id,
-                row.row_ts,
-                row.row_type,
-                row.row_lane,
-                json.dumps(list(row.tickets)),
-                row.raw_row,
-                row.source,
-                now,
-                row.ledger_seq,
+            return await persist_folded_row(
+                conn, result, latest_row_types=self._config.latest_row_types, now=now
             )
-            for op in result.ops:
-                sql, args = _op_args(op, now)
-                await conn.execute(sql, *args)
-            # The latest-state table is derived from the row; the count stays the log row plus its state ops.
-            for entry in latest_entries_for_row(row, self._config.latest_row_types):
-                await conn.execute(_UPSERT_LATEST, *latest_args(entry, now))
-        return 1 + len(result.ops)
 
     def _validated_rows(
         self, rows: list[dict[str, Any]]
@@ -531,7 +548,9 @@ class WorkLedgerProjectionWriter(BaseProjectionRunner):
 
 
 __all__: list[str] = [
+    "ADVISORY_LOCK",
     "HandlerProjectionWorkLedger",
     "UnsequencedLiveRowError",
     "WorkLedgerProjectionWriter",
+    "persist_folded_row",
 ]
