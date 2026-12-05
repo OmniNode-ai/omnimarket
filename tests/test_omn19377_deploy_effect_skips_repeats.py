@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -36,6 +37,10 @@ from omnibase_infra.event_bus.event_bus_inmemory import EventBusInmemory
 from omnimarket.events.runtime_deployment import (
     EnumDeployRejectionReason,
     EnumRuntimeLane,
+)
+from omnimarket.handlers.node_overlay_reader import (
+    OVERLAY_ROOTS_ENV,
+    resolved_overlay_roots,
 )
 from omnimarket.nodes.node_redeploy_deploy_effect.handlers.handler_deploy_publish_monitor import (
     TOPIC_REBUILD_COMPLETED,
@@ -56,6 +61,32 @@ from omnimarket.testing.publisher_contract_fixture import publisher_event_type
 _PRODUCTION_TIMEOUT_S = 600.0
 
 _LIVE_CORRELATION = "2d3ccad1-6d0d-4f61-9f1d-5c5a8bd12d90"
+
+
+@pytest.fixture(autouse=True)
+def _no_installed_roll_window_gate_overlay(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Run with no overlay root, so a host's live roll window gate cannot hold the command.
+
+    A host that installs the dev roll window gate overlay in live mode hands every dev
+    command to the gate, and these tests, which count the commands the effect publishes,
+    then read zero (the lab host that runs the Done gate is such a host). The resolver
+    also searches the registry root and the home directory, so those are emptied too.
+    """
+    monkeypatch.setenv(OVERLAY_ROOTS_ENV, str(tmp_path / "no-overlay-root"))
+    monkeypatch.delenv("OMNIBASE_PATH", raising=False)
+    monkeypatch.delenv("OMNI_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+
+@pytest.mark.unit
+def test_hermetic_no_overlay_root_outside_the_test_directory(tmp_path: Path) -> None:
+    """The repeat skip tests resolve no overlay root from the host (OMN-26906)."""
+    for root in resolved_overlay_roots():
+        assert Path(root).is_relative_to(tmp_path), (
+            f"the overlay resolver searches {root}, which a host install can fill"
+        )
 
 
 class _CountingBus(EventBusInmemory):
