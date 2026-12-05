@@ -494,7 +494,7 @@ words:
   resume_when: "%b %d %H:%M"
   resume_empty: No past tasks yet
   resume_ok: done
-  resume_failed: failed
+  resume_failed: did not finish
   resume_saved: "saved ${usd}"
   resume_not_measured: saving not measured
   resume_no_answer: No answer was recorded.
