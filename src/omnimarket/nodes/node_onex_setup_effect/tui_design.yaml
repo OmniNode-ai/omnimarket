@@ -1036,6 +1036,7 @@ words:
   delegation_first: "Tasks try {model} first."
   delegation_order_unknown: "First model not available."
   hint_delegation_models: "enter open Models · esc back · ? keys"
+  hint_more: "pgdn more"
   delegation_models_unread: "Could not read saved models. Reopen Providers and try again."
   delegation_returned_task: "Failed → Claude"
   delegation_models_link: "Models ▸"
