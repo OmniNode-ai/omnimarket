@@ -46,6 +46,7 @@ from tests.nodes.node_job_log_filler_effect.planted import (
     STALE_JOB,
     SUMMARY_JOB,
     draft_held_excluded_state,
+    merged_states,
     overlay,
     transport_for,
     watcher_state,
@@ -91,17 +92,15 @@ def test_selection_takes_a_draft_held_excluded_pr_red_job_at_its_head() -> None:
     ]
     assert stale == 0
     # a named job of that same out-of-class pull request is still not read
-    state = draft_held_excluded_state()
-    state["prs"]["omnimarket#6"]["ci"]["detail"].append(  # type: ignore[index]
-        ["CI Summary", str(SUMMARY_JOB), "2026-11-07T22:31:00Z"]
+    state = draft_held_excluded_state(
+        ("CI Summary", SUMMARY_JOB, "2026-11-07T22:31:00Z")
     )
     runs, _ = select_merge_relevant_runs(state, overlay())
     assert [r.job_id for r in runs] == [DRAFT_RED_JOB]
 
 
 def test_draft_red_jobs_keep_newest_first_order_and_the_pass_cap() -> None:
-    state = watcher_state()
-    state["prs"].update(draft_held_excluded_state()["prs"])  # type: ignore[attr-defined]
+    state = merged_states(watcher_state(), draft_held_excluded_state())
     runs, _ = select_merge_relevant_runs(state, overlay())
     assert [r.job_id for r in runs] == [DRAFT_RED_JOB, RED_JOB, SUMMARY_JOB]
 
