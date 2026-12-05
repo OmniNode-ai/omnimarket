@@ -1619,20 +1619,20 @@ class HandlerDelegateSkill:
             load_runtime_delegation_dispatch_config,
         )
 
-        config = load_runtime_delegation_dispatch_config()
-        if (
-            config.topics.harness_command is None
-            or config.topics.harness_completed is None
-        ):
-            return None
         overlay = (
             self._harness_overlay
             if self._harness_overlay is not None
             else rtp.load_delegation_routing_overlay()
         )
-        harness = HarnessDelegationDispatch(
-            event_bus=self._event_bus, config=config, overlay=overlay
-        )
+        try:
+            harness = HarnessDelegationDispatch(
+                event_bus=self._event_bus,
+                config=load_runtime_delegation_dispatch_config(),
+                overlay=overlay,
+            )
+        except ValueError:
+            # The node contract declares no harness-execute route: stay on the injected port.
+            return None
         return harness if harness.admits(backend_id) else None
 
     async def _dispatch_and_build_terminal(
