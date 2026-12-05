@@ -45,3 +45,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect tests/nodes/node_temporal_health_alarm_effect/test_temporal_worker_supervisor.py -q --no-cov -m unit -p no:randomly
     cwd: .
+- id: dod-omn26962-contract-handler-has-handle
+  description: 'The node contract names a handler class with the canonical handle(request) -> result the runtime dogfood audit invokes (Tests Split 1/20 failed on LabFillWorkflow having no handle): the handler runs the plan step, then the launch step with the plan answer on stdin.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_handler_lab_fill_run.py tests/test_market_node_runtime_dogfood.py::test_market_node_runtime_dogfood_inventory_classifies_all_entry_points -q --no-cov -p no:randomly
+    cwd: .
