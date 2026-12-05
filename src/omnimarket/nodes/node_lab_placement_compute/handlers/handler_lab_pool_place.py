@@ -18,6 +18,7 @@ from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader impo
     cpu_temp_from_tools,
     disk_watermark_paged,
     draining_until_from_tools,
+    run_root_writable_from_tools,
 )
 
 from ..models import (
@@ -158,6 +159,11 @@ class HandlerLabPoolPlace:
                     reason = (
                         "disk watermark: a volume is past its page mark, so this "
                         "host takes no new unit before the admission floor"
+                    )
+                elif run_root_writable_from_tools(ad.tools) is False:
+                    reason = (
+                        "run root: this host's lab-run runs directory is read-only, "
+                        "so every unit's prepare step would fail there"
                     )
                 elif table is None or not table.eligible:
                     reason = "host table: " + (

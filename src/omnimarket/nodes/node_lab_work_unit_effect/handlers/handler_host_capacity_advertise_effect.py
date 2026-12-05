@@ -55,9 +55,12 @@ from omnimarket.nodes.node_lab_work_unit_effect.models.model_lab_work_unit impor
 )
 from omnimarket.nodes.node_lab_work_unit_effect.protocols.local_host_reader import (
     DISK_WATERMARK_PAGE_TOOL,
+    RUN_ROOT_WRITABLE_TOOL_PREFIX,
     HostReading,
     LocalHostReader,
     ProtocolHostReader,
+    default_run_root,
+    read_run_root_writable,
     tools_for_drain_and_lanes,
 )
 
@@ -80,11 +83,13 @@ class HandlerHostCapacityAdvertiseEffect:
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         limits: Callable[[], ModelHostCapacityLimits] = load_host_capacity_limits,
         watermark: Callable[[str], str | None] | None = None,
+        run_root: Callable[[], Path] = default_run_root,
     ) -> None:
         self._reader = reader or LocalHostReader()
         self._now = now
         self._limits = limits
         self._watermark = watermark or _watermark_level
+        self._run_root = run_root
 
     @property
     def handler_type(self) -> Literal["NODE_HANDLER"]:
@@ -101,6 +106,9 @@ class HandlerHostCapacityAdvertiseEffect:
         tools = set(reading.tools)
         if self._watermark(request.host_name) == "page":
             tools.add(DISK_WATERMARK_PAGE_TOOL)
+        writable = read_run_root_writable(self._run_root())
+        if writable is not None:
+            tools.add(f"{RUN_ROOT_WRITABLE_TOOL_PREFIX}{str(writable).lower()}")
         tools.update(
             tools_for_drain_and_lanes(request.draining_until, request.running_lanes)
         )
