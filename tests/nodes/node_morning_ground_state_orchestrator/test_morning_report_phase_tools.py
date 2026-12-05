@@ -819,6 +819,24 @@ def test_a_declared_start_budget_fact_reaches_the_verifier_child_environment(
 
 
 @pytest.mark.unit
+def test_morning_run_with_the_declared_budget_shows_no_dispatch_budget_not_declared(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC3's hosted stand-in: the real budget reader, in the child the tool starts."""
+    out = tmp_path / "child-out.txt"
+    body = (
+        "from omnimarket.nodes.node_dod_verify.services.dispatch_budget import "
+        "start_budget_s\n"
+        "marker = 'DISPATCH_BUDGET_NOT_DECLARED' if start_budget_s() is None else 'declared'\n"
+        f"open({str(out)!r}, 'w').write(marker)\n"
+        "print('{}')"
+    )
+    monkeypatch.delenv("DOD_VERIFY_START_BUDGET_S", raising=False)
+    _run("dod_verify", _closable_ctx(tmp_path, body, budget="540"), ticket="OMN-777")
+    assert out.read_text() == "declared"
+
+
+@pytest.mark.unit
 def test_the_morning_pr_is_opened_once_and_handed_off_with_the_receipts_cells(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
