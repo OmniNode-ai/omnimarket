@@ -7,6 +7,14 @@ interface_change: true
 interfaces_touched:
 - topics
 - public_api
+context:
+  ac_binding_provenance:
+    dod-omn24484-ac3:
+    - label: AC3
+      criterion_hash: 19e32f6c9c2ff89a78c18a706fdcf7411c0c17cf844d6d461571e0366d370dec
+      proposed_by: lane=dod-closeout-bind-2026-12-05T1145Z-c3
+      accepted_by: lane=dod-closeout-accept-2026-12-05T1145Z-c3
+      accepted_at: '2026-12-05T12:18:09Z'
 requirements:
 - id: req-omn24484-lease-reducer
   statement: One shared reducer holds the lease and receipt rules; the landing controller is its first user and behaves as before.
@@ -81,3 +89,4 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24484 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_lease_receipt_reducer tests/unit/nodes/node_pr_landing_decision_compute/test_lease_table_adapter.py tests/unit/nodes/node_pr_landing_decision_compute/test_landing_lease_lift.py tests/chain/test_lease_receipt_golden.py tests/chain/test_lease_receipt_error.py -q --no-cov -p no:randomly
+    cwd: .
