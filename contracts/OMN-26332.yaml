@@ -88,7 +88,7 @@ dod_evidence:
         check_value: uv run pytest tests/nodes/node_session_front_door_compute -q --no-cov --tb=line
         cwd: .
   - id: dod-omn26332-ac2-census-third-part
-    description: The census holds no hit in the front door entry and receipt handlers, their per-file rows are dropped and the repository row is 126; the cases fail on the merge base.
+    description: The census holds no hit in the front door entry and receipt handlers, their per-file rows are dropped and the repository row equals the count of listed files; the cases fail on the merge base.
     source: manual
     binds_ac:
       - AC2
@@ -103,4 +103,13 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26332 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_claude_review_gateway_effect/test_review_key_credit_probe_omn24658.py tests/unit/nodes/node_tailnet_https_serve_effect tests/unit/nodes/node_work_ledger_copy_effect -q --no-cov
+        cwd: .
+  - id: dod-omn26332-ac3-front-door-trigger
+    description: The session front door contract declares an on-demand trigger, so the node trigger declaration check passes on the node's changed contract; the case fails on the rebased dev tree where the contract names only an external trigger.
+    source: manual
+    binds_ac:
+      - AC3
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_session_front_door_compute/test_trigger_declaration_omn26332.py -q --no-cov --tb=line
         cwd: .
