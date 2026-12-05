@@ -7643,6 +7643,7 @@ class ThemeScreen(_TabbedScreen[None]):
 
     TAB = "themes"
     NOTE = "#tnote"
+    NOTE_FOLDS = True
 
     def action_tab(self, step: int) -> None:
         """Not one of the tabs: Tab and Shift+Tab move between this screen's parts."""
@@ -7656,12 +7657,16 @@ class ThemeScreen(_TabbedScreen[None]):
     CSS = """
     ThemeScreen { align: center middle; }
     #tboard { width: 92%; max-width: 160; height: 92%; border: round $primary; padding: 0 2; background: $panel; }
+    ThemeScreen.-shelled #tboard { padding: 1 0 1 1; }
     #tboard .summary { display: none; }
     #thead { height: 1; }
+    ThemeScreen.-shelled #thead { display: none; }
     #ttitle { width: 1fr; text-style: bold; color: $primary; }
     #tbody { height: 1fr; margin-top: 1; }
-    #tlist { width: 34; border: round $border; }
-    #tpreview { width: 1fr; border: round $primary; padding: 1 2; margin-left: 1; }
+    ThemeScreen.-shelled #tbody { margin-top: 0; }
+    #tlist { width: 34; height: 1fr; border: round $border; }
+    ThemeScreen.-narrow #tlist { width: 28; }
+    #tpreview { width: 1fr; height: 1fr; border: round $primary; padding: 1 2; margin-left: 1; overflow-y: auto; }
     #tnote { height: 1; margin-top: 1; }
     """
     BINDINGS = [Binding("escape", "cancel", _say("button_cancel"))]
@@ -7681,9 +7686,12 @@ class ThemeScreen(_TabbedScreen[None]):
             with Horizontal(id="tbody"):
                 yield SelectList(id="tlist")
                 yield Static("", id="tpreview")
-            yield Static("", id="tnote")
+            note = Static("", id="tnote")
+            note.display = False
+            yield note
 
     def on_mount(self) -> None:
+        self.set_class(self.app.size.width < FULL_WIDTH, "-narrow")
         self._before = str(self.app.theme)
         themes = self.query_one("#tlist", SelectList)
         names = sorted(self.app.available_themes)
@@ -7693,6 +7701,10 @@ class ThemeScreen(_TabbedScreen[None]):
         themes.highlighted = names.index(self._before) if self._before in names else 0
         themes.focus()
         self._preview(self._before)
+
+    def on_resize(self) -> None:
+        super().on_resize()
+        self.set_class(self.app.size.width < FULL_WIDTH, "-narrow")
 
     def _preview(self, name: str) -> None:
         theme = self.app.available_themes.get(name)
@@ -7766,16 +7778,17 @@ class ResumeScreen(_TabbedScreen[None]):
 
     CSS = """
     ResumeScreen { background: $background; }
-    #rpage { height: 1fr; padding: 0 1; }
-    #rpanel { height: 1fr; border: round $accent; border-title-color: $accent; border-title-style: bold; padding: 0 1; }
+    #rpage { height: 1fr; padding: 1 1; }
+    #rpanel { height: 1fr; border: round $accent; border-title-color: $accent; border-title-style: bold; padding: 1 2; }
     #resume-search { height: 1; border: none; padding: 0; background: $surface; margin-bottom: 1; }
     #resume-list { height: 1fr; border: none; padding: 0; background: $background; }
     #resume-card { height: 1fr; display: none; }
     #resume-card Static { height: auto; }
-    #rnote { height: auto; }
+    #rnote { height: auto; margin-top: 1; }
     """
     TAB = "resume"
     NOTE = "#rnote"
+    NOTE_FOLDS = True
     PROBLEM = "problem_resume"
     BINDINGS = [Binding("escape", "cancel", _say("button_cancel"))]
 
@@ -7792,7 +7805,9 @@ class ResumeScreen(_TabbedScreen[None]):
                 yield SelectList(id="resume-list")
                 with VerticalScroll(id="resume-card"):
                     yield Static(id="resume-text")
-            yield Static("", id="rnote")
+            note = Static("", id="rnote")
+            note.display = False
+            yield note
 
     def on_mount(self) -> None:
         self.query_one("#rpanel").border_title = _say("resume_title")
