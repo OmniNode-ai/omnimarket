@@ -2254,6 +2254,8 @@ units:
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
       ONEX_TEMPORAL_WORKER_PROJECT: "{registry_root}/omnimarket"
       ONEX_LEDGER_WRITE_VIA: "bus"
+      # The closer's Linear read and write nodes resolve the dev bus lane from config/lab/ci_bus_lanes.yaml under this root.
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
       ONEX_LEDGER_BUS_APPEND_COMMAND: "{registry_root}/omnimarket/.venv/bin/python -m omnimarket.work_ledger_bus.cli append --bus-lane dev --omnibase-path {registry_root}"
     # The unit names no ledger file (OMN-26329): no worker queue's node reads a ledger path, so the unit asks for none; the
     # steps append through the bus append command above and the closer reads rows through the host's declared reader argv.
