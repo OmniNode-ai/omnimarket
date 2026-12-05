@@ -103,6 +103,21 @@ def test_ac1_sweep_finds_contract_only_the_second_repository_carries(
     assert result.contract_exists is True
 
 
+def test_ac1_result_names_the_contract_the_second_repository_carries(
+    tmp_path: Path,
+) -> None:
+    omnimarket = tmp_path / "omnimarket"
+    (omnimarket / "contracts").mkdir(parents=True)
+    omnidash = tmp_path / "omnidash"
+    _write_contract(omnidash, {"dod-ac3": ["AC3"]})
+
+    result = _sweep(tmp_path, omnimarket, (omnidash,))
+
+    expected = omnidash / "contracts" / f"{_TICKET}.yaml"
+    assert Path(result.contract_path).resolve() == expected.resolve()
+    assert Path(result.contract_path).is_file()
+
+
 def test_ac1_sweep_still_fails_when_no_repository_carries_a_contract(
     tmp_path: Path,
 ) -> None:

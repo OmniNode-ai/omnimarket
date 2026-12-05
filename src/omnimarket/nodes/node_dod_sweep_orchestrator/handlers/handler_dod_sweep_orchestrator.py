@@ -1100,7 +1100,16 @@ class HandlerDodSweepOrchestrator:
             gh_repos=self._effective_repos(request),
         )
 
-        contract_path = contract_root / "contracts" / f"{ticket_id}.yaml"
+        # The contract_exists check names the contract it found, which may sit
+        # in an extra or registry root rather than contract_root (OMN-26955).
+        contract_path = next(
+            (
+                c.details["path"]
+                for c in ticket_result.checks
+                if c.check == "contract_exists" and c.details and c.details.get("path")
+            ),
+            str(contract_root / "contracts" / f"{ticket_id}.yaml"),
+        )
         contract_exists = any(
             c.check == "contract_exists" and c.status == "pass"
             for c in ticket_result.checks
@@ -1112,7 +1121,7 @@ class HandlerDodSweepOrchestrator:
             ticket_id=ticket_id,
             receipt_path=ticket_result.receipt_path,
             receipt_written=ticket_result.receipt_written,
-            contract_path=str(contract_path),
+            contract_path=contract_path,
             contract_exists=contract_exists,
             failed=ticket_result.failed,
             skipped=ticket_result.skipped,
