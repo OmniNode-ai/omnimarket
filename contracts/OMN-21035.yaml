@@ -30,7 +30,7 @@ dod_evidence:
     binds_ac:
       - AC1
   - id: dod-omn21035-ac3-accepted-20261204t0945z
-    description: 'AC3: an observe-mode dry-run start dispatches no build, fills no ticket and writes nothing to Linear or GitHub, and a test refuses the opposite. The bound test closes every socket connect and subprocess spawn for an observe dry-run start, requires zero calls to the close-out, ticket-fill, classify and dispatch sub-handlers, and runs a full-mode control that reaches them. The test directory is absent at the merge base, so the command exits nonzero there.'
+    description: 'AC3: an observe-mode dry-run start dispatches no build, fills no ticket and writes nothing to Linear or GitHub, and a test refuses the opposite. The bound test closes every socket connect and subprocess spawn for an observe dry-run start, requires zero calls to the close-out, ticket-fill, classify and dispatch sub-handlers, and runs a full-mode control that reaches them. The start runs through RuntimeLocal as deployed, so with the merged fix 886690e966 reverted the run raises TypeError and the test fails; the test directory is also absent at the merge base.'
     source: manual
     checks:
       - check_type: test_passes
