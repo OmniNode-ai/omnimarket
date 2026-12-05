@@ -19,6 +19,7 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError
 
 with workflow.unsafe.imports_passed_through():
+    from omnimarket.models.temporal_run_bounds import ACTIVITY_SCHEDULE_TO_START
     from omnimarket.nodes.node_worktree_prune_temporal_effect.handlers.step_runner import (
         run_step_process,
     )
@@ -68,6 +69,7 @@ class WorktreePruneWorkflow:
                     start_to_close_timeout=timedelta(
                         seconds=plan.activity_timeout_seconds
                     ),
+                    schedule_to_start_timeout=ACTIVITY_SCHEDULE_TO_START,
                     heartbeat_timeout=timedelta(seconds=60),
                     retry_policy=RetryPolicy(
                         maximum_attempts=plan.max_attempts,
@@ -95,6 +97,7 @@ class WorktreePruneWorkflow:
                 ],
                 task_queue=target.task_queue,
                 start_to_close_timeout=timedelta(seconds=120),
+                schedule_to_start_timeout=ACTIVITY_SCHEDULE_TO_START,
                 heartbeat_timeout=timedelta(seconds=60),
                 retry_policy=RetryPolicy(
                     maximum_attempts=plan.max_attempts,

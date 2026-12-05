@@ -138,6 +138,26 @@ class HandlerHostReconcileCompute:
                 f"no undeclared omnimarket provider in {fact.gate_venv}",
             )
         if fact.kind == "path_shadow":
+            if fact.is_absent:
+                if fact.created:
+                    return "MOVED", (
+                        f"{fact.shadow} was absent; linked it to {fact.wrapper_resolved}"
+                    )
+                if fact.points_to_wrapper:
+                    return "ALREADY_AT_TARGET", (
+                        f"{fact.shadow} is a symlink to the canonical wrapper "
+                        f"({fact.wrapper_resolved})"
+                    )
+                return "SHADOWED", (
+                    f"{fact.shadow} is absent, so the bare onex name resolves to no "
+                    f"wrapper — fix: run the host reconcile in repair mode, which "
+                    f"links {fact.wrapper} there"
+                    + (
+                        f"; the repair could not link it: {fact.link_error}"
+                        if fact.link_error
+                        else ""
+                    )
+                )
             if fact.is_dangling:
                 found = f"a dangling symlink to {fact.resolved} (target missing)"
             elif fact.is_symlink:

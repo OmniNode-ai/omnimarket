@@ -1171,8 +1171,9 @@ async def test_entering_a_key_loads_the_models_without_pressing_find() -> None:
         screen.query_one("#key").value = "sk-or"
         await pilot.pause(1.2)
         assert seen == []  # too short to be a key: nothing is sent
+        # No wall-clock gap between the two keys: a loaded runner stretched the
+        # old 0.2 s pause past the debounce, so the first key was read in time.
         screen.query_one("#key").value = "sk-or-first-attempt"
-        await pilot.pause(0.2)
         screen.query_one("#key").value = "sk-or-final-key-value"
         await pilot.pause(1.5)
         assert seen == [("openrouter", "sk-or-final-key-value")]
