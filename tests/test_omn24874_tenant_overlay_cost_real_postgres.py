@@ -101,6 +101,27 @@ async def test_a_zero_cost_terminal_on_a_byok_endpoint_is_priced_and_stored_mete
 
 
 @pytest.mark.integration
+async def test_a_zero_cost_terminal_on_openrouter_with_a_models_dev_priced_model_is_stored_metered() -> (
+    None
+):
+    # OMN-26953: the catalogue declares no price for this OpenRouter model, so the terminal's own endpoint lookup priced it at
+    # 0.0 and the run was stored with no cost. byok_priced_actual_cost now resolves the catalogue row from the endpoint (a real
+    # terminal carries no backend_id) and prices the model from models.dev, so the run is stored metered with a positive cost.
+    async with _provisioned_runner() as (runner, admin_conn, _schema):
+        cid = await _complete(
+            runner,
+            cost=0.0,
+            model="qwen/qwen3-coder",
+            endpoint_url="https://openrouter.ai/api/v1/chat/completions",
+        )
+        row = await admin_conn.fetchrow(_SELECT, cid)
+        assert row is not None
+        assert row["cost_measurement_source"] == "metered"
+        assert row["cost_usd"] is not None
+        assert float(row["cost_usd"]) > 0.0
+
+
+@pytest.mark.integration
 async def test_a_zero_cost_terminal_naming_an_endpoint_but_no_model_is_stored_unpriced() -> (
     None
 ):
