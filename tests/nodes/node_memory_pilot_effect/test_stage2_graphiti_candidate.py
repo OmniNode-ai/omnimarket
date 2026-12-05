@@ -135,7 +135,7 @@ async def _handle(
     *,
     fail_ingest: bool = False,
 ) -> list[ModelMemoryPilotOverlay]:
-    """Run the handler with no injected factory; return the overlays the Graphiti builder was handed."""
+    """Run the handler with no injected factory; return the pilot settings the Graphiti builder was handed."""
     built: list[ModelMemoryPilotOverlay] = []
 
     def make_graphiti(
