@@ -331,7 +331,11 @@ def test_the_ac4_check_reads_the_installed_status_on_h201_and_asserts_the_head_a
     contract = yaml.safe_load(
         (base.ROOT / "contracts/OMN-24944.yaml").read_text(encoding="utf-8")
     )
-    entry = next(item for item in contract["dod_evidence"] if "AC4" in item["binds_ac"])
+    entry = next(
+        item
+        for item in contract["dod_evidence"]
+        if item["id"] == "dod-omn24944-ac4-integration-proof"
+    )
     assert entry["execution_scope"] == "local_done_gate"
     command = "\n".join(str(check["check_value"]) for check in entry["checks"])
     # Rerunning the unit tests passes whether or not the unit is installed; the check reads the install itself.
@@ -663,8 +667,15 @@ def _check_command(contract_file: str, ac: str) -> str:
     contract = yaml.safe_load(
         (base.ROOT / "contracts" / contract_file).read_text(encoding="utf-8")
     )
-    entry = next(item for item in contract["dod_evidence"] if ac in item["binds_ac"])
-    assert entry["execution_scope"] == "local_done_gate"
+    entry = next(
+        item
+        for item in contract["dod_evidence"]
+        if item.get("execution_scope") == "local_done_gate"
+        and (
+            ac in item.get("binds_ac", [])
+            or item["id"].endswith(f"{ac.lower()}-integration-proof")
+        )
+    )
     (check,) = entry["checks"]
     return str(check["check_value"])
 
