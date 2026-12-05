@@ -10,9 +10,6 @@ from datetime import datetime
 from pathlib import Path
 
 from omnimarket.models.ticket_closer import ModelTicketCloserScheduleOverlay
-from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_contract_index import (
-    GitCloneContractIndex,
-)
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_pr_sources import (
     watcher_state_path,
 )
@@ -42,6 +39,9 @@ from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_done_w
 )
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_reader import (
     BusTicketReader,
+)
+from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.watcher_merge_index import (
+    WatcherMergeIndex,
 )
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.watcher_open_prs import (
     WatcherOpenPullRequests,
@@ -106,7 +106,7 @@ def bound_closer_parts(
         timeout_s=schedule.ticket_timeout_seconds,
     )
     source = ContractCandidateSource(
-        contracts=GitCloneContractIndex(root, scope),
+        contracts=WatcherMergeIndex(watcher_state_path(root, environ), scope, clock),
         merges=GitCloneMergeReader(root, scope),
         tickets=BusTicketReader(call, schedule.lane),
         open_prs=WatcherOpenPullRequests(

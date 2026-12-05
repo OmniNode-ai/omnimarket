@@ -121,6 +121,10 @@ def canonical_clone(repo: str) -> Path | None:
     candidate = Path(registry_root) / name
     if (candidate / ".git").exists():
         return candidate
+    # OMN-26878: a product clone may sit beside the registry root, not under it.
+    sibling = Path(registry_root).parent / name
+    if (sibling / ".git").exists():
+        return sibling
     return None
 
 
@@ -660,7 +664,7 @@ class DodEvidenceLocalSource:
     # ------------------------------------------------------------ contracts
 
     def contract_repositories(self, ticket_id: str) -> list[str] | None:
-        """``owner/name`` of every product clone whose default branch has ever
+        """``owner/name`` of every product clone (a child of ``$OMNI_HOME`` or a sibling of it) whose default branch has ever
         carried ``contracts/<ticket_id>.yaml`` (OMN-20886), sorted.
 
         ``None`` when ``$OMNI_HOME`` is unset, so the caller can tell "no
@@ -671,7 +675,16 @@ class DodEvidenceLocalSource:
             return None
         rel = f"contracts/{ticket_id}.yaml"
         found: list[str] = []
-        for clone in sorted(Path(registry_root).iterdir()):
+        # OMN-26878: also the clones beside the registry root; a name the root
+        # holds is answered by the root's clone, so no repository is read twice.
+        children = sorted(Path(registry_root).iterdir())
+        held = {child.name for child in children}
+        beside = sorted(
+            sibling
+            for sibling in Path(registry_root).parent.iterdir()
+            if sibling.name not in held and sibling != Path(registry_root)
+        )
+        for clone in [*children, *beside]:
             if clone.name == _GOVERNANCE_REPO_NAME or not (clone / ".git").exists():
                 continue
             repo = self.cwd_repo(clone)
