@@ -553,6 +553,9 @@ words:
   # Each page's one hint line (AC29), each part's first word its key; every one
   # ends "esc back · ? keys" and "? keys" opens every key (AC63).
   hint_config: "enter models · t test · k change key · x remove · esc back · ? keys"
+  hint_config_local: "enter models · t test · x remove · esc back · ? keys"
+  hint_config_available: "enter add · esc back · ? keys"
+  hint_config_none: "esc back · ? keys"
   config_details: "Details"
   config_available: "AVAILABLE TO ADD"
   config_none_added: "No providers added yet."

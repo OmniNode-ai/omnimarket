@@ -1909,7 +1909,13 @@ class RemoveProviderScreen(ModalScreen[bool]):
     RemoveProviderScreen.-last #rm-box { border: round $warning; border-title-color: $warning; }
     RemoveProviderScreen.-last #rm-question { color: $warning; }
     """
-    BINDINGS = [Binding("escape", "keep", show=False)]
+    BINDINGS = [
+        Binding("escape", "keep", show=False),
+        Binding("question_mark", "keys", show=False),
+    ]
+
+    def action_keys(self) -> None:
+        self.app.push_screen(KeysScreen())
 
     def __init__(
         self, question: str, *, last: bool = False, title: str | None = None
@@ -2564,9 +2570,20 @@ class ProvidersScreen(_TabbedScreen[None]):
         when = app.usage.tested_at.get(provider) if isinstance(app, OnexTui) else None
         return _when_words(when)
 
+    def hint_key(self) -> str:
+        provider = self.current()
+        if not provider:
+            return "hint_config_none"
+        if not self._is_yours(provider):
+            return "hint_config_available"
+        if not _hosted(provider):
+            return "hint_config_local"
+        return "hint_config"
+
     def _show_details(self) -> None:
         if not self.query("#details"):
             return
+        self.show_hint()
         shown = self.query_one("#details", Static)
         panel = self.query_one("#details-panel", Panel)
         provider = self.current()
@@ -5048,7 +5065,13 @@ class RemoveModelScreen(ModalScreen[bool]):
     RemoveModelScreen #rm-buttons { height: 1; margin-top: 1; align-horizontal: right; }
     RemoveModelScreen #rm-buttons Button { height: 1; min-width: 10; border: none; margin: 0 0 0 2; }
     """
-    BINDINGS = [Binding("escape", "keep", show=False)]
+    BINDINGS = [
+        Binding("escape", "keep", show=False),
+        Binding("question_mark", "keys", show=False),
+    ]
+
+    def action_keys(self) -> None:
+        self.app.push_screen(KeysScreen())
 
     def __init__(self, question: str) -> None:
         super().__init__()
