@@ -38,6 +38,15 @@ dod_evidence:
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac:
       - "AC1"
+  - id: "dod-omn19561-ac1-no-retry-policy-per-node"
+    description: "AC1, narrowed to the two assertions that fail when the contract edits of 2058a5e7 are reverted: neither node_delegation_orchestrator nor node_delegate_skill_orchestrator declares an error_handling.retry_policy no handler honours."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_retry_policy_contract_omn19561.py -q -k test_delegation_contract_declares_no_unhonoured_retry_policy"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac:
+      - "AC1"
   - id: "dod-omn19561-ac4-terminal-failure-cause-enum"
     description: "AC4 (merged as omnimarket#3077): every terminal_failure_cause the delegate-skill handler can emit is in the contract enum. Unbound, because this test already passes at this pull request's merge base, so no control can show it fail there."
     source: "manual"
