@@ -24,26 +24,17 @@ requirements:
         statement: "AC4: the packaged configs ship no harness backend, tier or chain, an unbound selector resolves no chain, and a synthetic overlay resolves its chains with the stated refusals -- falsifier: uv run pytest tests/unit/delegation/test_harness_escalation_chain_omn20287.py tests/unit/delegation/test_omn20287_harness_backend_contract.py -q in omnimarket"
   - id: "req-deployment-fact-gate"
     statement: "The deployment-fact fields of the packaged routing configs (backends, endpoints, model names, secret refs, providers, routing tiers and per-class orders in bifrost_delegation.yaml, routing_tiers.yaml and task_class_contracts.v1.yaml) carry the deployment_fact marker on their typed models, and node_deployment_fact_gate_effect, wired as the deployment-fact-gate pre-commit hook and the Deployment Fact Gate CI job, refuses a non-neutral value in a marked field and an undeclared key that the base revision did not carry, the base revision being the shrink-only baseline."
-    acceptance:
-      - id: "AC5"
-        statement: "AC5: the omnimarket#3624 config additions are refused, the packaged configs pass against themselves, and a removed fact, an extra occurrence, a reordered class ladder or a new vendor backend is refused -- falsifier: uv run pytest tests/unit/nodes/node_deployment_fact_gate_effect/test_deployment_fact_gate_omn20287.py -q in omnimarket"
   - id: "req-glm-allowance-awareness"
     statement: "How much of the GLM Coding Plan's rolling window and weekly period is left is computed by a definition-B node from the recent usage, the cap refusals and a policy the deployment declared in its private overlay (no window, cap, credit rate or approval is packaged), and the claude-glm rung consults it: near a cap the GLM rungs are dropped so the work goes to the next rung, and with allowance unused an approved class prefers GLM over the costlier rungs. A second definition-B node records each harness run as a usage event with its credits and a cap refusal as its own event, both declared on the bus for the liveness projection."
-    acceptance:
-      - id: "AC6"
-        statement: "AC6: given a synthetic policy and usage, node_glm_allowance_compute returns the window and week left, drops every GLM rung near the window cap, the weekly cap, after a provider refusal, for a class the evals did not approve and for code_review under 600 s, and moves GLM ahead of the costlier rungs only while both periods hold the preferred fraction -- falsifier: uv run pytest tests/unit/nodes/node_glm_allowance_compute/test_glm_allowance.py -q in omnimarket"
-      - id: "AC7"
-        statement: "AC7: node_glm_usage_record_compute turns one harness run into a usage event with its credits (rated, peak or off-peak) and a 429 or a mapped provider code into a refusal event naming the cap and how the run ended, with both topics declared in its contract -- falsifier: uv run pytest tests/unit/nodes/node_glm_usage_record_compute/test_glm_usage_record.py -q in omnimarket"
   - id: "req-code-edit-turn-names-its-delegate-run"
     statement: "A model reply the delegated code edit loop receives without an onex delegate run id is a failed delegate run: its actions are never applied to the worktree, its turn is recorded as not ok with the reason, and two in a row end the loop as delegate_failed, so every applied turn in a loop receipt names the onex delegate run that served it."
     acceptance:
-      - id: "AC8"
-        statement: "AC8: a reply with model output and an empty run id writes nothing to the worktree, is recorded as a failed turn naming the missing run id, and two in a row end as delegate_failed -- falsifier: uv run pytest tests/nodes/node_delegated_code_edit_orchestrator/test_unreceipted_model_turn.py -q in omnimarket"
+      - id: "AC2"
+        statement: "AC2: An agentic code edit (task text plus a worktree in, verified diff plus receipts and a tool_use rubric verdict out) runs through a contract-driven delegation node, with each model turn an onex delegate run -- falsifier: onex code-edit run on a lab worktree with a declared check makes a model call that has no onex delegate run id in its loop receipt"
   - id: "req-grounding-budget-per-task-class"
     statement: "The packaged config configs/grounding_budget_by_task_class.yaml declares the grounded input budget per task class: a class named for a backend gets its own budget, every other class keeps the backend default from the bifrost contract, which carries no new wire key, the local backends give code_generation a budget above 20000 tokens with the measured readback (token counts and delegate run ids) in the comment above each value, and a research prompt of 18245 tokens above the default is still sent to the next rung."
-    acceptance:
-      - id: "AC9"
-        statement: "AC9: a 20,000 token code_generation turn is sent to the local rung, a summary-class prompt above the default budget still escalates, the budget resolves per task class, and the code-class value cites its readback -- falsifier: uv run pytest tests/unit/delegation/test_grounded_input_budget_per_task_class_omn20486.py -q in omnimarket"
+  - id: "req-lab-fill-engine-from-routing-order"
+    statement: "The lab-fill dispatch plan takes each work item's engine from the routing order node's answer (injected as routing_orders, never imported): docs and test work go to the local lab model or GLM, self-contained code to codex, a PR fix to sonnet and a band B4 or B5 item to opus; an engine with no free capacity, or one the runner cannot place, falls to the next engine with its reason recorded, and each placed lane carries its routing decision as a delegation event."
 evidence_requirements:
   - kind: "tests"
     description: "AC1 hosted probe. The reconciled-schema unit tests pass at the head and fail at the merge base, where the lineage columns do not exist."
@@ -134,3 +125,96 @@ dod_evidence:
         check_value: |
           bash -o pipefail -c 'curl --fail --silent --show-error --location --max-time 30 "https://raw.githubusercontent.com/OmniNode-ai/omnimarket/$(git rev-parse HEAD)/src/omnimarket/nodes/node_delegated_code_edit_orchestrator/handlers/handler_delegated_code_edit_orchestrator.py" | grep -F '\''if not reply.run_id and (reply.ok or reply.raw_text):'\'''
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn20287-lab-fill-routing-order"
+    description: "The fill dispatch plan routes docs and test work to the local or GLM engine, self-contained code to codex, a PR fix to sonnet and band B4 or B5 to opus from the injected routing order, falls to the next engine with its reason recorded, and emits a routing event per placed lane."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_fill_plan_compute/test_lab_fill_routing_order.py -q"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC10"]
+  - id: "dod-omn20287-fill-routing-integration-proof"
+    description: "The pushed head, run on a lab host through the ONEX CLI, routes docs and test work to the local or GLM engine, self-contained code to codex, a PR fix to sonnet and band B4 or B5 to opus from the injected routing order, and falls to the next engine with its reason recorded. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane lanerouteb-44400 --kind test -- uv run --frozen pytest tests/nodes/node_lab_fill_plan_compute/test_lab_fill_routing_order.py -q --no-cov -p no:randomly'
+        cwd: "."
+    binds_ac: ["AC10"]
+  - id: "dod-omn20287-ac2-turn-run-id-retires-deleted-ac5-to-ac10"
+    description: >-
+      AC2 behavioral check, narrow scope: a model reply the delegated code edit loop
+      receives without an onex delegate run id is refused -- nothing is applied to the
+      worktree and the turn is recorded as failed. This one refusal is a behavior of
+      AC2, not all of AC2, and this item is not a claim that OMN-20287 is done.
+      AC5 to AC10 were deleted from the ticket, which now carries AC1 to AC4 only,
+      per authorized ruling 2026-12-04T00:25:10Z. The entries below retire each claim
+      the pre-existing items made on those absent labels. Their explanations name
+      related live criteria without treating a historical check as proof of the
+      full current criterion.
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_delegated_code_edit_orchestrator/test_unreceipted_model_turn.py -q"
+        cwd: "${OMNI_HOME}/omnimarket"
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_dod_verify/test_omn20287_lab_fill_contract.py -q"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC2"]
+    supersedes_ac_binding:
+      - item: "dod-omn20287-ac5-deployment-fact-gate"
+        label: "AC5"
+        reason_kind: "no_longer_applicable"
+        reason: "AC5 is absent from the current ticket. Its packaged deployment-fact test is historical; current AC4 concerns direct endpoint-call gates and is not established by that different test."
+        retired_by: "q-auto6901-0256"
+        retired_at: "2026-12-04T03:33:50Z"
+      - item: "dod-omn20287-ac6-glm-allowance"
+        label: "AC6"
+        reason_kind: "no_longer_applicable"
+        reason: "AC6 is absent from the current ticket. Allowance-based routing is an implementation detail related to AC1; this historical allowance test does not establish its 24-hour completion and routing-share requirement."
+        retired_by: "q-auto6901-0256"
+        retired_at: "2026-12-04T03:33:50Z"
+      - item: "dod-omn20287-ac7-glm-usage-record"
+        label: "AC7"
+        reason_kind: "no_longer_applicable"
+        reason: "AC7 is absent from the current ticket. Current AC1 names delegation completion and caller_lane; this historical GLM usage-record test alone does not establish that criterion."
+        retired_by: "q-auto6901-0256"
+        retired_at: "2026-12-04T03:33:50Z"
+      - item: "dod-omn20287-ac8-code-edit-turn-run-id"
+        label: "AC8"
+        reason_kind: "no_longer_applicable"
+        reason: "AC8 is absent from the current ticket. The missing-delegate-run-id refusal is one behavior within current AC2; the new carrier binds that narrow check without claiming all of AC2."
+        retired_by: "q-auto6901-0256"
+        retired_at: "2026-12-04T03:33:50Z"
+      - item: "dod-omn20287-ac9-budget-per-task-class"
+        label: "AC9"
+        reason_kind: "no_longer_applicable"
+        reason: "AC9 is absent from the current ticket. Grounding-budget escalation is an implementation detail related to AC1; its historical budget test does not establish the full current criterion."
+        retired_by: "q-auto6901-0256"
+        retired_at: "2026-12-04T03:33:50Z"
+      - item: "dod-omn20287-lab-fill-routing-order"
+        label: "AC10"
+        reason_kind: "no_longer_applicable"
+        reason: "AC10 is a contract-only label absent from the current four-criterion ticket. The fresh AC1 routing item retains the dispatch-plan behavioral tests; live routing-share and completion evidence remain separate requirements."
+        retired_by: "q-auto6901-0256"
+        retired_at: "2026-12-04T03:33:50Z"
+      - item: "dod-omn20287-fill-routing-integration-proof"
+        label: "AC10"
+        reason_kind: "no_longer_applicable"
+        reason: "AC10 is a contract-only label absent from the current four-criterion ticket. The fresh AC1 routing item retains the dispatch-plan behavioral tests; live routing-share and completion evidence remain separate requirements."
+        retired_by: "q-auto6901-0256"
+        retired_at: "2026-12-04T03:33:50Z"
+  - id: "dod-omn20287-lab-fill-routing-current-ac1"
+    description: >-
+      Dispatch-plan routing portion of current AC1: supplied node-order answers
+      select an engine, unavailable or unplaceable engines fall through with
+      reasons, and placed lanes carry routing decisions. These synthetic tests
+      retain the behavior check after retiring contract-only AC10; they do not
+      establish 24-hour dev completion, host routing shares or caller_lane coverage.
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_fill_plan_compute/test_lab_fill_routing_order.py -q"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC1"]
