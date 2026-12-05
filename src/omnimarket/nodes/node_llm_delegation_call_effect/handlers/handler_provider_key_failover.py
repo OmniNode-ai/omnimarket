@@ -19,7 +19,7 @@ reference is tenant-shaped, or is not one of the declared house references, is
 made once on that reference and never on a house key. Candidates are house
 references only, so a customer key is never listed as one.
 
-Only key NAMES are carried or logged; no value is read here.
+Key NAMES are carried on the call result; the log line names a key by position only, and no value is read here.
 """
 
 from __future__ import annotations
@@ -194,9 +194,9 @@ class ProviderKeyFailover:
                 return result, tuple(record)
             self.mark_bad(key)
             logger.warning(
-                "provider key refused, held out for %.0fs: key=%s class=%s status=%s",
+                "provider key refused, held out for %.0fs: key_index=%d class=%s status=%s",
                 self._cooldown,
-                key,
+                keys.index(key),
                 failure_class.value if failure_class else None,
                 status,
             )
