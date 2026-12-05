@@ -26,6 +26,7 @@ from omnimarket.handlers.rules_unit_roots import (
 )
 from omnimarket.nodes.node_reading_writer_effect.overlay import (
     NODE_NAME,
+    ModelCommandLedgerReadRoute,
     ModelReadingOverlay,
 )
 
@@ -119,7 +120,7 @@ def _surface_switch(overlay: ModelReadingOverlay) -> dict[str, str]:
     only when ``ONEX_CLI_SHOW_ALL_COMMANDS`` is on; without it the read exits 2 with ``No such command 'ledger'``.
     """
     names = [overlay.ledger_append.command_env]
-    if overlay.ledger_read.route == "command":
+    if isinstance(overlay.ledger_read, ModelCommandLedgerReadRoute):
         names.append(overlay.ledger_read.command_env)
     if any(_runs_onex(overlay.unit_environment.get(name, "")) for name in names):
         return {CLI_SURFACE_SWITCH: "1"}
