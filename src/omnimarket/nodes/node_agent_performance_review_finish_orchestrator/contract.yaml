@@ -13,6 +13,17 @@ input_model:
 output_model:
   name: ModelAgentPerformanceReviewFinishResult
   module: omnimarket.nodes.node_agent_performance_review_finish_orchestrator.models.model_agent_performance_review_finish
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: finish_task
+      handler:
+        name: HandlerLocalFinishTask
+        module: omnimarket.nodes.node_agent_performance_review_finish_orchestrator.handlers.handler_local_finish_task
+    - operation: finish_task_coordination
+      handler:
+        name: HandlerAgentPerformanceReviewFinishTask
+        module: omnimarket.nodes.node_agent_performance_review_finish_orchestrator.handlers.handler_finish_task
 handler:
   module: omnimarket.nodes.node_agent_performance_review_finish_orchestrator.handlers.handler_local_finish_task
   class: HandlerLocalFinishTask
