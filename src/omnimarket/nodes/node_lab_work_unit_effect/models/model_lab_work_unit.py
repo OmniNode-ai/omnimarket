@@ -145,6 +145,8 @@ class ModelLabCodeDraft(BaseModel):
     max_turns: int = Field(..., ge=1, le=MAX_TURNS_CEILING)
     #: Wall seconds the loop may use; None leaves the loop request without a limit.
     wall_budget_seconds: int | None = Field(default=None, ge=1, le=7200)
+    #: Empty finish calls that end the loop as no_change. None uses the loop's default.
+    max_no_change_finishes: int | None = Field(default=None, ge=1, le=10)
     caller_lane: str | None = None
     ticket: str | None = Field(default=None, pattern=r"^OMN-[0-9]+$")
     traffic_class: EnumDelegationTrafficClass | None = None
