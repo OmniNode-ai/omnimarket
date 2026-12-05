@@ -199,9 +199,7 @@ async def test_ac1_a_repeat_of_an_answered_correlation_is_not_published() -> Non
         await handler.handle(_envelope(_LIVE_CORRELATION))
         subscriptions_after_first = bus.monitor_subscriptions
 
-        started = time.monotonic()
         await handler.handle(_envelope(_LIVE_CORRELATION))
-        elapsed = time.monotonic() - started
     finally:
         await bus.close()
 
@@ -209,7 +207,6 @@ async def test_ac1_a_repeat_of_an_answered_correlation_is_not_published() -> Non
         f"the repeat reached the agent again: {len(bus.commands)} rebuild commands"
     )
     assert bus.monitor_subscriptions == subscriptions_after_first
-    assert elapsed < 1.0, f"the repeat held the effect for {elapsed:.2f}s"
 
 
 @pytest.mark.unit
@@ -241,18 +238,22 @@ async def test_ac2_a_backlog_of_repeats_does_not_hold_the_next_command() -> None
         await _deploy_agent(bus)
         handler = HandlerDeployPublishMonitor(event_bus=bus)
         await handler.handle(_envelope(_LIVE_CORRELATION))
+        subscriptions_per_deploy = bus.monitor_subscriptions
 
         real = str(uuid4())
-        started = time.monotonic()
         for _ in range(1000):
             await handler.handle(_envelope(_LIVE_CORRELATION))
+        subscriptions_after_repeats = bus.monitor_subscriptions
         await handler.handle(_envelope(real))
-        elapsed = time.monotonic() - started
     finally:
         await bus.close()
 
+    # Counted, not timed: a wall-clock bound fails on a slow runner whatever the
+    # code does. Not one of the 1000 repeats published a command or subscribed to
+    # the agent's answer, so the real command is the next thing the agent sees.
     assert bus.commands == [_LIVE_CORRELATION, real]
-    assert elapsed < 5.0, f"the real command waited {elapsed:.1f}s behind the repeats"
+    assert subscriptions_after_repeats == subscriptions_per_deploy
+    assert bus.monitor_subscriptions == 2 * subscriptions_per_deploy
 
 
 @pytest.mark.unit

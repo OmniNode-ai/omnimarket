@@ -1,0 +1,30 @@
+schema_version: 1.0.0
+ticket_id: OMN-26867
+title: The deploy effect's repeat-skip test counts calls instead of timing them
+summary: tests/test_omn19377_deploy_effect_skips_repeats.py proves a repeat of an answered correlation is skipped by counting rebuild commands and monitor subscriptions, with no wall-clock bound, so a slow runner cannot fail it.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn26867-skip-test-deterministic
+    statement: The repeat-skip tests pass or fail on what the effect did, never on how long the runner took.
+    acceptance: []
+evidence_requirements:
+  - kind: tests
+    description: The skip tests pass on a slow runner and fail when the skip is removed.
+    command: uv run pytest tests/test_omn19377_deploy_effect_skips_repeats.py -q --no-cov -p no:cacheprovider
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn26867-repeats-counted-not-timed
+    description: "The 1000-repeat backlog test asserts zero extra rebuild commands and zero extra monitor subscriptions, and no test in the file asserts an elapsed-time bound."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/test_omn19377_deploy_effect_skips_repeats.py -q --no-cov -p no:cacheprovider
+        cwd: .
+      - check_type: command
+        check_value: "! grep -nE 'elapsed|started = time' tests/test_omn19377_deploy_effect_skips_repeats.py"
+        cwd: .
