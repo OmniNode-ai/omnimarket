@@ -119,3 +119,7 @@ def test_release_version_line_a_shared_real_code_line_is_still_reported() -> Non
     assert result.state == "adopt"
     assert result.adopt_pr == "omnimarket#7349"
     assert result.evidence[0].kind is EnumDuplicateEvidence.LINES
+    detail = result.evidence[0].detail
+    assert "src/a/one.py" in detail
+    assert "pyproject.toml" not in detail
+    assert "uv.lock" not in detail
