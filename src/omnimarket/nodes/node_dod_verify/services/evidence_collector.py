@@ -2477,10 +2477,10 @@ class EvidenceCollector:
         # OMN-26927: the outcome of a ``test_passes`` or pytest command check, per
         # run. A contract whose criteria each bind the same test command paid for
         # the whole run once per criterion. Keyed by the resolved command, cwd,
-        # PATH and node stage; each item still records its own evidence row, and a
-        # failing shared command fails every item that binds it.
+        # PATH, node stage and timeout ceiling; each item still records its own
+        # evidence row, and a failing shared command fails every item that binds it.
         self._command_outcomes: dict[
-            tuple[str, str | None, str, str | None],
+            tuple[str, str | None, str, str | None, float],
             tuple[bool, str, ModelCommandCheckFailure | None, bool],
         ] = {}
         # OMN-15382: the dod_evidence item id currently being checked, set by
@@ -7022,7 +7022,7 @@ class EvidenceCollector:
         # command keeps the global ceiling, and the dispatch budget still clamps.
         proof_ceiling_s = integration_proof_ceiling_s(cmd_str)
         timeout_s = clamp_to_budget(max(_check_timeout_s(), proof_ceiling_s or 0.0))
-        outcome_key: tuple[str, str | None, str, str | None] | None = None
+        outcome_key: tuple[str, str | None, str, str | None, float] | None = None
         if (
             check.get("check_type") == "test_passes"
             or _PYTEST_COMMAND_RE.search(cmd_str) is not None
@@ -7032,6 +7032,10 @@ class EvidenceCollector:
                 run_cwd,
                 (run_env if run_env is not None else os.environ).get("PATH", ""),
                 str(node_stage_path) if node_stage_path is not None else None,
+                # The unclamped ceiling: a different ceiling can change the verdict
+                # (a timeout), so it is part of the key; the clamped value shrinks
+                # every call and would defeat the memo.
+                max(_check_timeout_s(), proof_ceiling_s or 0.0),
             )
             remembered = self._command_outcomes.get(outcome_key)
             if remembered is not None:

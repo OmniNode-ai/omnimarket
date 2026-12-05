@@ -115,3 +115,19 @@ def test_distinct_commands_each_run(runs: list[list[str]]) -> None:
             "OMN-26927",
         )
     assert len(runs) == 3
+
+
+def test_a_changed_timeout_ceiling_is_not_memoised(
+    runs: list[list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A different ceiling can turn the same command into a timeout, so it re-runs."""
+    collector = EvidenceCollector()
+    check = {"check_type": "test_passes", "check_value": "pytest tests/x.py -q"}
+    item = _items(check)[0]
+
+    monkeypatch.setenv("DOD_VERIFY_CHECK_TIMEOUT_S", "60")
+    collector._check_evidence_item(item, "OMN-26927")
+    monkeypatch.setenv("DOD_VERIFY_CHECK_TIMEOUT_S", "0.2")
+    collector._check_evidence_item(item, "OMN-26927")
+
+    assert len(runs) == 2
