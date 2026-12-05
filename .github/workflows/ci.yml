@@ -446,14 +446,8 @@ jobs:
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies
-        # OMN-22020: the delegation-ladder benchmark replays a merged historical tree whose
-        # evidence_pipeline wire types import omnibase_compat, which this repository
-        # retired (OMN-22385) and which the pinned omnibase-infra no longer declares.
-        # Installed into this job's venv alone, after the locked sync, as the wire
-        # gate job does; the `uv run` steps below keep what is installed.
         run: |
           uv sync --locked
-          uv pip install 'omnibase-compat==0.5.7'
       # OMN-22156: strict lint gates CI Summary even for docs-only changes.
       - name: Morning phase tools guard and wiring
         run: uv run pytest tests/test_morning_phase_tools_wiring.py tests/nodes/node_morning_ground_state_orchestrator/test_morning_phase_tools_guard.py -q
@@ -559,14 +553,7 @@ jobs:
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies
-        # OMN-22020: the delegation-ladder benchmark replays a merged historical tree whose
-        # evidence_pipeline wire types import omnibase_compat, which this repository
-        # retired (OMN-22385) and which the pinned omnibase-infra no longer declares.
-        # Installed into this job's venv alone, after the locked sync, as the wire
-        # gate job does; the `uv run` steps below keep what is installed.
-        run: |
-          uv sync --locked
-          uv pip install 'omnibase-compat==0.5.7'
+        run: uv sync --locked
       # OMN-13548 (D-03): a projection handler that catches ValidationError must
       # route the malformed event to its contract-declared DLQ topic, not drop it
       # silently. SYNC with pre-commit hook 'projection-dlq-path'.
@@ -804,14 +791,7 @@ jobs:
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies
-        # OMN-22020: the delegation-ladder benchmark replays a merged historical tree whose
-        # evidence_pipeline wire types import omnibase_compat, which this repository
-        # retired (OMN-22385) and which the pinned omnibase-infra no longer declares.
-        # Installed into this job's venv alone, after the locked sync, as the wire
-        # gate job does; the `uv run` steps below keep what is installed.
-        run: |
-          uv sync --locked
-          uv pip install 'omnibase-compat==0.5.7'
+        run: uv sync --locked
       # OMN-17104: SYNC with pre-commit hook 'delegation-wire-public-models'.
       - name: Delegation public models match loader and inference contract
         run: uv run --frozen pytest tests/unit/models/delegation/wire/test_public_exports.py -q -n 0 -p no:randomly --no-cov
@@ -908,14 +888,7 @@ jobs:
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies
-        # OMN-22020: the delegation-ladder benchmark replays a merged historical tree whose
-        # evidence_pipeline wire types import omnibase_compat, which this repository
-        # retired (OMN-22385) and which the pinned omnibase-infra no longer declares.
-        # Installed into this job's venv alone, after the locked sync, as the wire
-        # gate job does; the `uv run` steps below keep what is installed.
-        run: |
-          uv sync --locked
-          uv pip install 'omnibase-compat==0.5.7'
+        run: uv sync --locked
       # OMN-20905: operator decisions and asks are recorded from the bus by the capture nodes. Paired
       # with the operator-capture-nodes hook; OMN-17427: the name spells the two handlers, for the
       # ruling audit.
@@ -1035,14 +1008,7 @@ jobs:
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies
-        # OMN-22020: the delegation-ladder benchmark replays a merged historical tree whose
-        # evidence_pipeline wire types import omnibase_compat, which this repository
-        # retired (OMN-22385) and which the pinned omnibase-infra no longer declares.
-        # Installed into this job's venv alone, after the locked sync, as the wire
-        # gate job does; the `uv run` steps below keep what is installed.
-        run: |
-          uv sync --locked
-          uv pip install 'omnibase-compat==0.5.7'
+        run: uv sync --locked
       # OMN-21949: the ledger reducer judge model passes both adopted configs, each
       # control is rejected on its named invariant, and the results match the committed
       # model, configs and outputs. The reviewer verdict is the review lane's.
@@ -1144,14 +1110,7 @@ jobs:
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies
-        # OMN-22020: the delegation-ladder benchmark replays a merged historical tree whose
-        # evidence_pipeline wire types import omnibase_compat, which this repository
-        # retired (OMN-22385) and which the pinned omnibase-infra no longer declares.
-        # Installed into this job's venv alone, after the locked sync, as the wire
-        # gate job does; the `uv run` steps below keep what is installed.
-        run: |
-          uv sync --locked
-          uv pip install 'omnibase-compat==0.5.7'
+        run: uv sync --locked
       - name: Node auto-wiring and dispatch-id limits gate (OMN-17427)
         run: uv run pytest tests/unit/contracts/test_every_node_auto_wires_in_process_omn17427.py -q -p no:randomly
       - name: Patch apply dispatch node (OMN-17427)
@@ -2849,16 +2808,8 @@ jobs:
         # those import omnibase_core and sibling omnimarket modules. A missing
         # dependency would surface as WIRE_COMPAT_PROBE_FAILED -- fail-closed,
         # so safe, but red for the wrong reason.
-        #
-        # The released v0.4.133 tree's evidence_pipeline wire types import
-        # omnibase_compat, which this repository retired (OMN-22385: pyproject
-        # names no omnibase-compat requirement) and which the pinned
-        # omnibase-infra no longer declares. It is installed into this job's
-        # venv alone, after the locked sync, so the lock and the pyproject stay
-        # free of it; the `uv run` steps below keep what is installed.
         run: |
           uv sync --locked
-          uv pip install 'omnibase-compat==0.5.7'
       - name: Every changed wire payload must decode on every pinned consumer's dev-merge tag (OMN-18868, OMN-21901)
         # OMN-21901 (operator ruling 2026-11-01T17:05:10Z): releases are
         # optional and internal consumers run from dev-merge tags. The baseline
