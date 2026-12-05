@@ -116,8 +116,17 @@ def watcher_state() -> dict[str, object]:
     }
 
 
-def draft_held_excluded_state() -> dict[str, object]:
-    """One draft pull request of a class outside the overlay, with a red job at its current head."""
+def draft_held_excluded_state(
+    *extra_jobs: tuple[str, int, str],
+) -> dict[str, object]:
+    """One draft pull request of a class outside the overlay, with a red job at its current head.
+
+    Each extra job is a (name, job id, completed-at) entry of the CI record that is not red.
+    """
+    detail: list[list[object]] = [
+        ["Tests Gate", str(DRAFT_RED_JOB), "2026-11-07T22:30:00Z"],
+        *([name, str(job), at] for name, job, at in extra_jobs),
+    ]
     return {
         "last_tick": "2026-11-07T22:49:59Z",
         "prs": {
@@ -125,11 +134,19 @@ def draft_held_excluded_state() -> dict[str, object]:
                 6,
                 "held-excluded",
                 red=["Tests Gate"],
-                detail=[["Tests Gate", str(DRAFT_RED_JOB), "2026-11-07T22:30:00Z"]],
+                detail=detail,
                 draft=True,
             ),
         },
     }
+
+
+def merged_states(*states: dict[str, object]) -> dict[str, object]:
+    """The watcher state holding every pull request of each given state."""
+    prs: dict[str, object] = {}
+    for state in states:
+        prs.update(state["prs"] if isinstance(state["prs"], dict) else {})
+    return {"last_tick": "2026-11-07T22:49:59Z", "prs": prs}
 
 
 def transport_for(

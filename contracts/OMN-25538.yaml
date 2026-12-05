@@ -10,9 +10,11 @@ requirements:
   statement: A lane reads failure text inside a budget declared in the overlay that owns it, and a cache-only read spends no unit.
   acceptance:
   - id: AC1
-    statement: 'AC1: the budget is declared in the overlay or contract that owns it, with a measured API headroom figure in the PR body and a test that a read under the new budget is served and a read over it is refused, red at the base commit and green at the head -- falsifier: uv run pytest -q on tests/nodes/node_lane_github_budget_effect/test_read_budget_omn25538.py'
+    statement: "AC1: the budget is declared in the overlay or contract that owns it, with a measured API headroom figure in the PR body and a test that a read under the new budget is served and a read over it is refused, red at the base commit and green at the head -- falsifier: `uv run pytest -q` on the test file the PR names"
   - id: AC2
-    statement: 'AC2: a cache_only read through onex scm returns a cached result without spending a budget unit -- falsifier: the budget counter before and after one cache_only read is equal, and the same read without cache_only decrements it'
+    statement: "AC2: a cache_only read through onex scm returns a cached result without spending a budget unit -- falsifier: the gateway's budget counter before and after one cache_only read is equal, and the same read without cache_only decrements it"
+  - id: AC3
+    statement: "AC3: one failing job's log text is read through onex scm by a lab lane after the change -- falsifier: the read returns log text and not 'GitHub read budget=8 exhausted'"
 evidence_requirements:
 - kind: tests
   description: The budget and cache-only read tests.
@@ -51,6 +53,8 @@ dod_evidence:
 - id: dod-omn25538-job-log-fill-draft-selected
   description: The job-log filler selects the red job at the current head of a draft pull request of a class outside the overlay, newest first, and still refuses a named job of that class.
   source: manual
+  binds_ac:
+  - AC3
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_job_log_filler_effect/test_job_log_filler.py -q --no-cov -n 0 -p no:randomly -k "draft"
