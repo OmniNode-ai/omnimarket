@@ -16,6 +16,11 @@ requirements:
   acceptance:
   - id: AC3
     statement: 'AC3: h053 runs a disk-watermark timer that writes its reading and pages under the floor -- falsifier: systemctl list-timers on h053 shows no watermark unit a day after rollout'
+- id: req-omn23384-run-root-writable-placement
+  statement: A host whose lab-run runs directory is not writable advertises run-root-writable:false and pool placement refuses it; a host with no runs directory yet is never read as false.
+  acceptance:
+  - id: AC4
+    statement: 'AC4: pool placement refuses a host advertising run-root-writable:false and places a writable or unread host -- falsifier: uv run pytest over the run-root placement tests places a host whose runs directory is read-only'
 evidence_requirements:
 - kind: tests
   description: The spill node tests (control, sparse, skip, cap, restore, golden and error chains) and the watermark node tests
@@ -54,6 +59,8 @@ dod_evidence:
 - id: dod-omn23384-run-root-writable-placement
   description: Runs the run-root placement tests. A host whose lab-run runs directory is read-only advertises run-root-writable:false and pool placement refuses it; a writable host is placed and a host with no runs directory yet reads unknown and stays placeable. At the merge base the pseudo-tool is absent, so the test file fails to import there.
   source: manual
+  binds_ac:
+  - AC4
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_lab_work_unit_effect/test_run_root_writable_placement_omn23384.py -q --no-cov -p no:randomly
