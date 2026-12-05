@@ -1,0 +1,33 @@
+---
+schema_version: "1.0.0"
+ticket_id: OMN-26853
+title: "The running-vs-merged alarm names a landing controller branch hold before it lapses"
+summary: "A declared or recorded controller branch hold ending within hold_lapse_warn_minutes (90) is a MISSING finding before branch_until passes, with the extension and landing path in its fix line."
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+evidence_requirements:
+  - kind: "tests"
+    description: "The hold-lapse tests of the running-vs-merged alarm pass."
+    command: "uv run pytest tests/nodes/node_silent_failure_alarm_compute/test_running_vs_merged_hold_lapse.py -q"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn26853-hold-lapse"
+    description: "A branch hold ending within 90 minutes is a running-vs-merged finding naming the extension and the landing path; a hold with more time left, exactly 90 minutes out, or already passed raises no lapse finding."
+    source: generated
+    checks:
+      - check_type: test_passes
+        check_value: "uv run pytest tests/nodes/node_silent_failure_alarm_compute/test_running_vs_merged_hold_lapse.py -q"
+        cwd: .
+  - id: "dod-omn26853-integration-proof"
+    description: >-
+      The running-vs-merged alarm tests, hold-lapse included, pass on a lab host at the pushed head.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-26853 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_silent_failure_alarm_compute -q --no-cov -n 0 -p no:randomly -k running_vs_merged"
+        cwd: "."
