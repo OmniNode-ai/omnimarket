@@ -100,3 +100,12 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-omn25487 --kind test -- uv run --frozen pytest tests/nodes/node_sprint_closer_effect
       tests/nodes/node_worktree_prune_temporal_effect tests/nodes/node_create_ticket -q --no-cov -m unit
+- id: dod-omn25487-worker-workspace-root
+  description: 'AC4: the unit that serves the closer queue renders the workspace config root the closer''s ticket-node call opens the dev bus lane from, so a reinstall of the worker keeps the bus call working.'
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_temporal_health_alarm_effect/test_temporal_host_runtimes.py -k workspace_root -q --no-cov -m unit -p no:randomly
+    cwd: .
