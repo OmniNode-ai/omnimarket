@@ -162,3 +162,25 @@ def test_model_targets_refuse_workspace_path(target: str) -> None:
         ValidationError, match="workspace_path requires a subprocess agent session"
     ):
         request(target=target, workspace_path="/tmp/x")
+
+
+async def test_workspace_redelivery_replays_and_refuses_a_changed_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The receipt digest covers workspace_path: the same request ID replays its
+    # saved receipt for the same workspace and refuses a different one.
+    root = tmp_path / "trees"
+    first = root / "ticket" / "repo-a"
+    second = root / "ticket" / "repo-b"
+    first.mkdir(parents=True)
+    second.mkdir(parents=True)
+    fake_claude(tmp_path)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    value = request(workspace_path=str(first))
+    done = await handler(tmp_path, [str(root)]).handle(value)
+    assert done.status == "completed"
+    assert await handler(tmp_path, [str(root)]).handle(value) == done
+    with pytest.raises(ValueError, match="different delegation"):
+        await handler(tmp_path, [str(root)]).handle(
+            value.model_copy(update={"workspace_path": str(second)})
+        )
