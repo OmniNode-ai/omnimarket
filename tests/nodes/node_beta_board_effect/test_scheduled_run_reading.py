@@ -228,7 +228,7 @@ def test_one_scheduled_run_of_ten_passes_shows_ten_of_ten(tmp_path: Path) -> Non
 def test_the_board_shows_each_check_the_verdict_of_the_newest_scheduled_run(
     tmp_path: Path,
 ) -> None:
-    """AC3: with a mixed scheduled run on the bus and a stale cloud failure for every check, the board equals the scheduled run, check by check."""
+    """AC3: with a mixed scheduled run on the bus and a stale cloud failure for every check, the board equals the scheduled run, check by check, for a run three hours old inside its declared day of freshness."""
     checks = [f"C{n}" for n in (11, 12, 13, 14, 15, 16, 17, 28, 29, 30)]
     failing = {"C13", "C30"}
     doc = copy.deepcopy(OVERLAY)
@@ -247,7 +247,7 @@ def test_the_board_shows_each_check_the_verdict_of_the_newest_scheduled_run(
             "id": f"{c}-probe",
             "repository": "Org/cloudrepo",
             "workflow": "cloud.yml",
-            "max_age_seconds": 7200,
+            "max_age_seconds": 86400,
             "gateway_check": c,
             "events": ["schedule"],
         }
@@ -263,7 +263,7 @@ def test_the_board_shows_each_check_the_verdict_of_the_newest_scheduled_run(
     }
     source = FakeCheckResultSource(
         records=[
-            _result(c, v, 10).model_dump(mode="json", exclude={"emitted"})
+            _result(c, v, 180).model_dump(mode="json", exclude={"emitted"})
             for c, v in scheduled.items()
         ]
     )
