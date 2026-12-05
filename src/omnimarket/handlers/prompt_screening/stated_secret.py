@@ -29,15 +29,39 @@ _SHAPED_NOUN = (
 _PIN_NOUN = r"pin(?:[ -]?(?:code|number))?"
 
 _NOUN = re.compile(
-    rf"\b(?:(?P<word>{_WORD_NOUN})|(?P<pin>{_PIN_NOUN})|(?P<shaped>{_SHAPED_NOUN}))\b",
+    rf"\b(?:(?P<word>(?:{_WORD_NOUN})s?)|(?P<pin>(?:{_PIN_NOUN})s?)"
+    rf"|(?P<shaped>(?:{_SHAPED_NOUN})s?))\b",
     _FLAGS,
 )
 # "<noun> [for the office router] is [now set to] <value>"
+_OWNER = r"(?:[ \t]{1,4}(?:for|of|to|on|in)(?:[ \t]{1,4}[\w'@.-]{1,30}){1,6}?)??"
 _LINK = re.compile(
-    r"(?:[ \t]{1,4}(?:for|of|to|on|in)(?:[ \t]{1,4}[\w'@.-]{1,30}){1,6}?)??"
-    r"(?:'s\b|\s{1,4}(?:is|was|are|as|will\s{1,4}be|has\s{1,4}been)\b|\s{0,4}[:=])"
+    _OWNER + r"(?:'s\b|\s{1,4}(?:is|was|are|were|as|will\s{1,4}be|has\s{1,4}been"
+    r"|equals?(?:\s{1,4}to)?|reads|remains?|becomes?|became)\b|\s{0,4}[:=])"
     r"(?:\s{0,4}[:=]|\s{1,4}(?:now|currently|still|just|actually|also|not|simply"
     r"|set|changed|reset|updated|to|be|going)\b){0,5}\s{0,4}",
+    _FLAGS,
+)
+# "set the password [for the router] to <value>"
+_SET_BEFORE = re.compile(
+    r"\b(?:(?:re)?set(?:s|ting)?|chang(?:e[sd]?|ing)|updat(?:e[sd]?|ing))\b[^.\n]{0,40}$",
+    _FLAGS,
+)
+_TO = re.compile(_OWNER + r"[ \t]{1,4}to[ \t]{1,4}", _FLAGS)
+# "16-characters", "SHA256-hashed": a description of a secret, not one.
+_DESCRIPTION = re.compile(
+    r"\d{1,4}-(?:characters?|chars?|digits?|letters?|bits?|bytes?)(?:-long)?"
+    r"|[a-z]{2,8}-?\d{1,5}(?:-(?:gcm|cbc))?-(?:signed|encrypted|hashed|based|encoded)",
+    _FLAGS,
+)
+# A bare algorithm name after "key" or "token".
+_ALGORITHM = re.compile(
+    r"(?:aes|rsa|sha|hs|rs|es|ps|ed|ecdsa|hmac)-?\d{1,5}(?:-?(?:gcm|cbc))?", _FLAGS
+)
+# "The password is 123", but not "8 characters" or "8 to 64".
+_NUMBER_VALUE = re.compile(
+    r"\d{1,12}(?!\w|\.\d)(?!\s{0,3}(?:to\s{1,3}\d|(?:digits?|characters?|chars?|letters?"
+    r"|numbers?|words?|bytes?|bits?|days?|or\s{1,3}(?:more|fewer|less|longer))\b))",
     _FLAGS,
 )
 _QUOTED = re.compile(r"([\"'`])([^\"'`\n]{3,80})\1")
@@ -102,7 +126,25 @@ _NOT_A_VALUE = frozenset(
     lost put got safer stronger weaker better worse longer shorter easier
     harder""".split()  # noqa: SIM905
 )
-_ORDINARY_ENDING = re.compile(r"(?:ed|ing|ly|able|ible|ive|ful|less|ion|ment|ity)$")
+_NOT_A_VALUE |= frozenset(
+    """acceptable access automatically available being blank changed compromised
+    completely complex complicated confidential configurable continue correct
+    currently definitely deleted disabled empty enabled encrypted expire expired
+    expiring exposed failing generally generated guessable hashed hidden important
+    incorrect insecure invalid irrelevant leaked like locked log mandatory masked
+    match memorable missing needed optional pending probably readable ready
+    really reasonable reconfigured redacted regain rejected removed required
+    reusing reused revoked rotated salted sensitive shared sign simple
+    something stored typically unavailable unchanged unlock unused updated
+    usually valid very visible well working""".split()  # noqa: SIM905
+)
+# "is salted with", "is required to": a verb, though not in the list above.
+_VERB_FORM = re.compile(r"[a-z]{3,}(?:ed|ing)$")
+_BEFORE_PREPOSITION = re.compile(
+    r"\s{1,4}(?:to|from|in|by|with|when|if|after|before|at|on|using"
+    r"|against|every|once|twice)\b",
+    _FLAGS,
+)
 _NOT_A_LOGIN_VALUE = re.compile(r"(?:oauth|auth0|sha-?\d|ipv\d|2fa|mfa)|://", _FLAGS)
 _CURLY_QUOTES = {0x2019: "'", 0x201C: '"', 0x201D: '"'}
 
@@ -115,7 +157,9 @@ def _shaped(value: str) -> bool:
     )
 
 
-def _word_value(value: str, *, passphrase: bool = False) -> bool:
+def _word_value(value: str, *, passphrase: bool = False, rest: str = "") -> bool:
+    if _DESCRIPTION.fullmatch(value):
+        return False
     if _shaped(value):
         return True
     parts = [part for part in value.lower().split("-") if part]
@@ -124,9 +168,12 @@ def _word_value(value: str, *, passphrase: bool = False) -> bool:
     # "The passphrase is correct horse battery staple."
     if passphrase and parts == ["correct"]:
         return True
-    return not all(
-        part in _NOT_A_VALUE or _ORDINARY_ENDING.search(part) for part in parts
-    )
+    # "auto-generated", "case-sensitive"
+    if len(parts) > 1 and (_VERB_FORM.search(parts[-1]) or parts[-1] in _NOT_A_VALUE):
+        return False
+    if _VERB_FORM.search(value.lower()) and _BEFORE_PREPOSITION.match(rest):
+        return False
+    return not all(part in _NOT_A_VALUE for part in parts)
 
 
 def _login_value(value: str) -> bool:
@@ -146,6 +193,10 @@ def _login_value(value: str) -> bool:
 
 def _after_noun(text: str, noun: re.Match[str]) -> bool:
     link = _LINK.match(text, noun.end())
+    if link is None and _SET_BEFORE.search(
+        text, max(0, noun.start() - 48), noun.start()
+    ):
+        link = _TO.match(text, noun.end())
     if link is None:
         return False
     start = link.end()
@@ -159,7 +210,15 @@ def _after_noun(text: str, noun: re.Match[str]) -> bool:
         return False
     value = token[0].rstrip(".:!?")
     if noun["word"]:
-        return _word_value(value, passphrase="phrase" in noun[0].lower())
+        if value.isdigit():
+            return _NUMBER_VALUE.match(text, start) is not None
+        return _word_value(
+            value,
+            passphrase="phrase" in noun[0].lower(),
+            rest=text[start + len(value) : start + len(value) + 16],
+        )
+    if _DESCRIPTION.fullmatch(value) or _ALGORITHM.fullmatch(value):
+        return False
     # "user:123" or "env/prod:api" is the name of a key, not its value.
     if re.fullmatch(r"[a-z_.-]{1,60}[:/][\w*.-]{1,60}", value):
         return False
@@ -170,6 +229,7 @@ def states_a_secret(text: str) -> bool:
     """Whether ``text`` gives a password, passcode, PIN, secret or key in words."""
     # Tool inputs arrive JSON-encoded: an escaped newline is a space here.
     text = re.sub(r"\\[ntr]", " ", text).translate(_CURLY_QUOTES)
+    text = re.sub(r"\\{1,4}([\"'])", r"\1", text)
     if any(_after_noun(text, noun) for noun in _NOUN.finditer(text)):
         return True
     for found in _VALUE_AS.finditer(text):
