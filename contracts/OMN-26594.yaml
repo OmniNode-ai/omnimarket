@@ -114,7 +114,7 @@ dod_evidence:
     binds_ac: [AC1]
     checks:
       - check_type: test_passes
-        check_value: uv run pytest tests/test_omn26594_lab_proof_item_runnable.py -k launches_through_uv_run_onex -q --no-cov -n 0 -p no:cacheprovider
+        check_value: uv run pytest tests/test_omn26594_lab_proof_item_runnable.py -k "launches_through_uv_run_onex or uv_launcher_preserves_the_declared_timeout" -q --no-cov -n 0 -p no:cacheprovider
         cwd: .
   - id: dod-omn26594-lab-proof-declares-its-wait
     description: "The local Done gate (lab host h051, 2026-11-29) killed dod-omn26594-integration-proof at its 30 s per-check budget with no verdict. The test checks that the verifier reads the declared 600 s wait through the uv launcher and adds time for the receipt."
