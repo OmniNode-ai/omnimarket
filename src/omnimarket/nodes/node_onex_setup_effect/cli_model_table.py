@@ -395,7 +395,7 @@ def _cut_middle(name: Text, room: int) -> Text:
         cut.truncate(room, overflow="ellipsis")
         return cut
     cut = name[:head]
-    cut.append("…", style=_colour("muted"))
+    cut.append(tui_design().words["ellipsis"], style=_colour("muted"))
     if tail:
         cut.append_text(name[len(plain) - tail :])
     return cut
@@ -430,7 +430,7 @@ class ModelTable(Widget):
     """
     BINDINGS = [
         Binding("space", "tick", "Tick", show=False),
-        Binding("i", "details", "Details", show=False),
+        Binding("i", "details", tui_design().words["config_details"], show=False),
         Binding("f", "filter", "Filter", show=False),
         Binding("s", "sort", tui_design().words["picker_sort"], show=False),
         Binding("slash", "search", "Search", show=False),
