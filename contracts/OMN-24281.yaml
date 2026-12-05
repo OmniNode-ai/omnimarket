@@ -58,14 +58,14 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_floor_projection_read_effect/test_publisher_reader_seam.py -q -p no:randomly --no-cov
     cwd: .
-- id: dod-omn24281-ac2-no-overlay-refusal
-  description: 'AC2: with no publication overlay the owner-map publisher refuses by its own name with exit 65 and builds no publisher, so nothing is published; the work-state publisher''s no-overlay answer is covered by its own existing test.'
+- id: dod-omn24281-ac1-steps-declared
+  description: 'AC1: the cycle contract declares the owner-map and work-state steps ahead of the projection step, each not required; the test fails at the merge base with the merged fix reverted, where neither step is declared.'
   source: manual
   binds_ac:
-  - AC2
+  - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/nodes/node_floor_owner_map_publish_effect/test_floor_owner_map_publish.py -q -p no:randomly --no-cov -k no_overlay_refuses_by_name
+    check_value: uv run pytest tests/nodes/node_factory_floor_publish_effect/test_floor_projection_publish_steps.py -q -p no:randomly --no-cov -k contract_declares_the_step
     cwd: .
 - id: dod-omn24281-ac3
   description: 'hosted proxy for AC3: with a time limit for each new step in the cycle limits, the cycle declares the steps in its longest path; the test fails at the merge base, where the steps are not declared. The overlays repository test is run in that repository at its pushed head.'
