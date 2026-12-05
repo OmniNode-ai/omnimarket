@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Coordinate the start mutation and the local review address."""
+"""Coordinate the finish mutation and the local review address."""
 
 from __future__ import annotations
 
@@ -16,17 +16,17 @@ from omnimarket.models.agent_performance_review.model_agent_performance_review_f
     ModelAgentPerformanceReviewFormResult,
 )
 from omnimarket.models.agent_performance_review.model_agent_performance_review_requests import (
-    ModelAgentPerformanceReviewStartRequest,
+    ModelAgentPerformanceReviewFinishRequest,
 )
 from omnimarket.models.agent_performance_review.model_agent_performance_review_store_entry import (
+    ModelAgentPerformanceReviewStoreFinishTaskRequest,
+    ModelAgentPerformanceReviewStoreFinishTaskResult,
     ModelAgentPerformanceReviewStoreRequest,
     ModelAgentPerformanceReviewStoreReviewTokenRequest,
     ModelAgentPerformanceReviewStoreReviewTokenResult,
-    ModelAgentPerformanceReviewStoreStartTaskRequest,
-    ModelAgentPerformanceReviewStoreStartTaskResult,
 )
-from omnimarket.nodes.node_agent_performance_review_start_orchestrator.models.model_agent_performance_review_start import (
-    ModelAgentPerformanceReviewStartResult,
+from omnimarket.nodes.node_agent_performance_review_finish_orchestrator.models.model_agent_performance_review_finish import (
+    ModelAgentPerformanceReviewFinishResult,
 )
 from omnimarket.protocols.protocol_agent_performance_review_form_host import (
     ProtocolAgentPerformanceReviewFormHost,
@@ -41,7 +41,7 @@ def _error(code: EnumAgentPerformanceReviewErrorCode) -> AgentPerformanceReviewE
     return AgentPerformanceReviewError(ModelAgentPerformanceReviewError(code=code))
 
 
-class HandlerAgentPerformanceReviewStartTask:
+class FinishTaskCoordination:
     def __init__(
         self,
         *,
@@ -58,8 +58,8 @@ class HandlerAgentPerformanceReviewStartTask:
         )
 
     def handle(
-        self, request: ModelAgentPerformanceReviewStartRequest
-    ) -> ModelAgentPerformanceReviewStartResult:
+        self, request: ModelAgentPerformanceReviewFinishRequest
+    ) -> ModelAgentPerformanceReviewFinishResult:
         try:
             expires_at = self._deadline.expires_at()
         except AgentPerformanceReviewError:
@@ -73,13 +73,13 @@ class HandlerAgentPerformanceReviewStartTask:
         try:
             mutation = self._store.handle(
                 ModelAgentPerformanceReviewStoreRequest(
-                    body=ModelAgentPerformanceReviewStoreStartTaskRequest(
+                    body=ModelAgentPerformanceReviewStoreFinishTaskRequest(
                         request=request, now=self._clock.now(), deadline=expires_at
                     )
                 )
             )
             if not isinstance(
-                mutation.body, ModelAgentPerformanceReviewStoreStartTaskResult
+                mutation.body, ModelAgentPerformanceReviewStoreFinishTaskResult
             ):
                 raise _error(EnumAgentPerformanceReviewErrorCode.STORE_UNAVAILABLE)
         except AgentPerformanceReviewError:
@@ -124,6 +124,6 @@ class HandlerAgentPerformanceReviewStartTask:
             raise _error(
                 EnumAgentPerformanceReviewErrorCode.STORE_UNAVAILABLE
             ) from None
-        return ModelAgentPerformanceReviewStartResult.from_task(
+        return ModelAgentPerformanceReviewFinishResult.from_task(
             mutation.body.task, address=form.address, token=token.body.token
         )

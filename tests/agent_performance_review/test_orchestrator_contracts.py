@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The APR tools have separate routes and require an explicit local allowlist."""
 
+from importlib import import_module
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,15 @@ from omnibase_core.models.contracts.model_contract_mcp_config import (
 from omnibase_core.models.contracts.subcontracts.model_protocol_dependency import (
     ModelProtocolDependency,
 )
+from omnibase_infra.runtime.contract_terminal_events import apply_failure_terminal_guard
+
+from omnimarket.models.agent_performance_review.model_agent_performance_review_error import (
+    EnumAgentPerformanceReviewErrorCode,
+)
+from omnimarket.nodes.node_agent_performance_review_form_effect import (
+    runtime_agent_performance_review_local,
+)
+from tests.agent_performance_review.fixtures import finish_body, start_body
 
 pytestmark = [
     pytest.mark.unit,
@@ -67,6 +77,41 @@ def test_tool_routes_one_command_and_two_replies(
     ]
 
 
+def test_routed_handler_returns_typed_failure_when_settings_are_missing(
+    operation: str,
+    contract: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        runtime_agent_performance_review_local,
+        "default_settings_path",
+        lambda: tmp_path / "missing.json",
+    )
+    input_model = contract["input_model"]
+    request_type = getattr(import_module(input_model["module"]), input_model["name"])
+    body = {"start": start_body, "finish": finish_body}[operation]()
+    route = contract["handler_routing"]["handlers"][0]["handler"]
+    handler = getattr(import_module(route["module"]), route["name"])()
+
+    result = handler.handle(request_type.model_validate(body))
+
+    assert (
+        result.error.code == EnumAgentPerformanceReviewErrorCode.FORM_HOST_UNAVAILABLE
+    )
+    assert result.terminal_failure_cause == result.error.code
+    terminals = contract["runtime_dispatch"]["terminal_events"]
+    assert (
+        apply_failure_terminal_guard(
+            result,
+            terminals["success"],
+            success_topic=terminals["success"],
+            failure_terminal_topics=[terminals["failure"]],
+        )
+        == terminals["failure"]
+    )
+
+
 def test_tool_handler_and_builder_share_the_planned_models_and_seams(
     operation: str, contract: dict[str, Any]
 ) -> None:
@@ -78,10 +123,19 @@ def test_tool_handler_and_builder_share_the_planned_models_and_seams(
     assert "effects" in REGISTERED_RUNTIME_PROFILES
     assert contract["runtime_profiles"] == ["effects"]
     assert contract["descriptor"]["runtime_profiles"] == ["effects"]
-    assert "handler_routing" not in contract
     handler = contract["handler"]
     assert handler["module"] == f"{module}.handlers.handler_local_{operation}_task"
     assert handler["class"] == f"HandlerLocal{label}Task"
+    assert contract["handler_routing"] == {
+        "routing_strategy": "operation_match",
+        "handlers": [
+            {
+                "operation": f"{operation}_task",
+                "topic": contract["runtime_dispatch"]["command_topic"],
+                "handler": {"name": handler["class"], "module": handler["module"]},
+            }
+        ],
+    }
     assert contract["runtime"]["build"] == (
         f"{module}.runtime_agent_performance_review_{operation}:build_handler"
     )

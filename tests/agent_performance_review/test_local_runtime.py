@@ -314,14 +314,14 @@ def test_settings_and_key_symlinks_are_rejected(tmp_path: Path) -> None:
 def test_actual_contracts_drive_all_four_dependency_bindings(
     tmp_path: Path, monkeypatch
 ) -> None:
-    from omnimarket.nodes.node_agent_performance_review_finish_orchestrator.handlers.handler_finish_task import (
-        HandlerAgentPerformanceReviewFinishTask,
+    from omnimarket.nodes.node_agent_performance_review_finish_orchestrator.task_coordination import (
+        FinishTaskCoordination,
     )
     from omnimarket.nodes.node_agent_performance_review_form_effect import (
         runtime_agent_performance_review_local as runtime,
     )
-    from omnimarket.nodes.node_agent_performance_review_start_orchestrator.handlers.handler_start_task import (
-        HandlerAgentPerformanceReviewStartTask,
+    from omnimarket.nodes.node_agent_performance_review_start_orchestrator.task_coordination import (
+        StartTaskCoordination,
     )
 
     path = tmp_path / "settings" / "apr.json"
@@ -335,12 +335,10 @@ def test_actual_contracts_drive_all_four_dependency_bindings(
         return result
 
     monkeypatch.setattr(runtime, "_resolve", observe)
-    assert isinstance(
-        runtime.build_start(settings_path=path), HandlerAgentPerformanceReviewStartTask
-    )
+    assert isinstance(runtime.build_start(settings_path=path), StartTaskCoordination)
     assert isinstance(
         runtime.build_finish(settings_path=path),
-        HandlerAgentPerformanceReviewFinishTask,
+        FinishTaskCoordination,
     )
     assert seen == [
         ("node_agent_performance_review_store_effect", {"clock"}),

@@ -6,8 +6,8 @@ from __future__ import annotations
 
 from omnibase_spi.protocols.core.protocol_clock import ProtocolClock
 
-from omnimarket.nodes.node_agent_performance_review_start_orchestrator.handlers.handler_start_task import (
-    HandlerAgentPerformanceReviewStartTask,
+from omnimarket.nodes.node_agent_performance_review_start_orchestrator.task_coordination import (
+    StartTaskCoordination,
 )
 from omnimarket.protocols.protocol_agent_performance_review_form_host import (
     ProtocolAgentPerformanceReviewFormHost,
@@ -24,7 +24,7 @@ def build_handler(
     form_host: ProtocolAgentPerformanceReviewFormHost,
     clock: ProtocolClock,
     deadline: ProtocolCallDeadline,
-) -> HandlerAgentPerformanceReviewStartTask:
-    return HandlerAgentPerformanceReviewStartTask(
+) -> StartTaskCoordination:
+    return StartTaskCoordination(
         store=store, form_host=form_host, clock=clock, deadline=deadline
     )

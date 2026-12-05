@@ -56,11 +56,11 @@ from omnimarket.nodes.node_overlay_roots_resolve_effect.handlers.handler_overlay
 from omnimarket.protocols.protocol_call_deadline import ProtocolCallDeadline
 
 if TYPE_CHECKING:
-    from omnimarket.nodes.node_agent_performance_review_finish_orchestrator.handlers.handler_finish_task import (
-        HandlerAgentPerformanceReviewFinishTask,
+    from omnimarket.nodes.node_agent_performance_review_finish_orchestrator.task_coordination import (
+        FinishTaskCoordination,
     )
-    from omnimarket.nodes.node_agent_performance_review_start_orchestrator.handlers.handler_start_task import (
-        HandlerAgentPerformanceReviewStartTask,
+    from omnimarket.nodes.node_agent_performance_review_start_orchestrator.task_coordination import (
+        StartTaskCoordination,
     )
 
 
@@ -517,23 +517,21 @@ def _build_orchestrator[T](
 
 def build_start(
     *, settings_path: Path | None = None, deadline: ProtocolCallDeadline | None = None
-) -> HandlerAgentPerformanceReviewStartTask:
-    from omnimarket.nodes.node_agent_performance_review_start_orchestrator.handlers.handler_start_task import (
-        HandlerAgentPerformanceReviewStartTask,
+) -> StartTaskCoordination:
+    from omnimarket.nodes.node_agent_performance_review_start_orchestrator.task_coordination import (
+        StartTaskCoordination,
     )
 
-    return _build_orchestrator(
-        "start", HandlerAgentPerformanceReviewStartTask, settings_path, deadline
-    )
+    return _build_orchestrator("start", StartTaskCoordination, settings_path, deadline)
 
 
 def build_finish(
     *, settings_path: Path | None = None, deadline: ProtocolCallDeadline | None = None
-) -> HandlerAgentPerformanceReviewFinishTask:
-    from omnimarket.nodes.node_agent_performance_review_finish_orchestrator.handlers.handler_finish_task import (
-        HandlerAgentPerformanceReviewFinishTask,
+) -> FinishTaskCoordination:
+    from omnimarket.nodes.node_agent_performance_review_finish_orchestrator.task_coordination import (
+        FinishTaskCoordination,
     )
 
     return _build_orchestrator(
-        "finish", HandlerAgentPerformanceReviewFinishTask, settings_path, deadline
+        "finish", FinishTaskCoordination, settings_path, deadline
     )

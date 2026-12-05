@@ -71,3 +71,12 @@ class AgentPerformanceReviewError(Exception):
     def __init__(self, error: ModelAgentPerformanceReviewError) -> None:
         super().__init__(error.message)
         self.error = error
+
+
+class ModelAgentPerformanceReviewTerminalFailure(BaseModel):
+    """A public APR error that the dispatcher routes to the failure topic."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    terminal_failure_cause: EnumAgentPerformanceReviewErrorCode
+    error: ModelAgentPerformanceReviewError

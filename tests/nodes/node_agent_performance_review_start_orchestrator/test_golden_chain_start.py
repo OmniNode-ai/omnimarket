@@ -9,8 +9,8 @@ import pytest
 from omnimarket.nodes.node_agent_performance_review_form_effect.runtime_agent_performance_review_local import (
     build_start,
 )
-from omnimarket.nodes.node_agent_performance_review_start_orchestrator.handlers.handler_start_task import (
-    HandlerAgentPerformanceReviewStartTask,
+from omnimarket.nodes.node_agent_performance_review_start_orchestrator.task_coordination import (
+    StartTaskCoordination,
 )
 from tests.agent_performance_review.golden_support import apr_chain as apr_chain
 
@@ -19,7 +19,7 @@ pytestmark = pytest.mark.unit
 
 def test_start_records_task_and_exposes_the_same_live_card(apr_chain):
     handler = build_start(settings_path=apr_chain.settings_path)
-    assert isinstance(handler, HandlerAgentPerformanceReviewStartTask)
+    assert isinstance(handler, StartTaskCoordination)
     request = apr_chain.start_request()
     first = handler.handle(request)
     assert handler.handle(request) == first

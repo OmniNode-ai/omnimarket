@@ -10,8 +10,8 @@ from omnimarket.models.agent_performance_review.model_agent_performance_review_e
     AgentPerformanceReviewError,
     EnumAgentPerformanceReviewErrorCode,
 )
-from omnimarket.nodes.node_agent_performance_review_finish_orchestrator.handlers.handler_finish_task import (
-    HandlerAgentPerformanceReviewFinishTask,
+from omnimarket.nodes.node_agent_performance_review_finish_orchestrator.task_coordination import (
+    FinishTaskCoordination,
 )
 from omnimarket.nodes.node_agent_performance_review_form_effect.runtime_agent_performance_review_local import (
     build_finish,
@@ -24,7 +24,7 @@ pytestmark = pytest.mark.unit
 def test_finish_retries_once_and_keeps_original_card_on_conflict(apr_chain):
     started = apr_chain.start()
     handler = build_finish(settings_path=apr_chain.settings_path)
-    assert isinstance(handler, HandlerAgentPerformanceReviewFinishTask)
+    assert isinstance(handler, FinishTaskCoordination)
     finished = apr_chain.finish(started.task_id)
     assert apr_chain.finish(started.task_id) == finished
     assert finished.review_url == started.review_url
