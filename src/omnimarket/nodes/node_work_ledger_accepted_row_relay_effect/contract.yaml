@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_work_ledger_accepted_row_relay_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_type: EFFECT_GENERIC
+lifecycle: experimental
+node_version: {major: 0, minor: 1, patch: 0}
+description: >
+  OMN-25630, L12. Two operations over the one accepted-row topic. The relay publishes the history up to the
+  watermark H once, marked source=bootstrap, in the L3 order (legacy rows by legacy_ordinal, then sequenced rows
+  by ledger_seq) and holds live events until that history is on the partition. The republish command replays the
+  accepted-row topic into the 22 old row topics (the rollback path) so a consumer of an old topic sees every row
+  once. Consumers dedupe on row_id. Both are driven by a host command that injects the partition or old-topic port.
+
+handler:
+  module: omnimarket.nodes.node_work_ledger_accepted_row_relay_effect.handlers.handler_work_ledger_accepted_row_relay
+  class: HandlerWorkLedgerAcceptedRowRelay
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: work_ledger_accepted_row_relay
+      handler:
+        name: HandlerWorkLedgerAcceptedRowRelay
+        module: omnimarket.nodes.node_work_ledger_accepted_row_relay_effect.handlers.handler_work_ledger_accepted_row_relay
+      handler_module: omnimarket.nodes.node_work_ledger_accepted_row_relay_effect.handlers.handler_work_ledger_accepted_row_relay
+    - operation: work_ledger_republish_old_topics
+      handler:
+        name: HandlerWorkLedgerRepublishOldTopics
+        module: omnimarket.nodes.node_work_ledger_accepted_row_relay_effect.handlers.handler_work_ledger_republish_old_topics
+      handler_module: omnimarket.nodes.node_work_ledger_accepted_row_relay_effect.handlers.handler_work_ledger_republish_old_topics
+
+input_model:
+  name: ModelAcceptedRowRelayRequest
+  module: omnimarket.nodes.node_work_ledger_accepted_row_relay_effect.models.model_work_ledger_accepted_row_relay
+  description: "One relay pass: the history, the watermark H and the live events offered now."
+output_model:
+  name: ModelAcceptedRowRelayResult
+  module: omnimarket.nodes.node_work_ledger_accepted_row_relay_effect.models.model_work_ledger_accepted_row_relay
+  description: "What the pass put on the partition and what it still holds back."
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles: [effects]
+  idempotent: true
+  timeout_ms: 600000
+
+runtime_dispatch:
+  external_trigger: A host command builds the handler with the partition or old-topic port it owns and passes one request.
+  on_demand:
+    command: the host command that bootstraps or rolls back the work ledger builds the handler in process with the partition or old-topic port and prints the typed result
+    owner: OmniNode Platform Team
+
+# The relay writes the accepted-row topic and the republish writes the 22 old row topics through the ports the host
+# command injects, so the node declares no topic of its own: node_projection_work_ledger/contract.yaml owns the
+# accepted-row topic's declaration and its rollback block lists the 22 old ones.
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
