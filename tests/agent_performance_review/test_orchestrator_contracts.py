@@ -130,3 +130,30 @@ def test_tool_handler_and_builder_share_the_planned_models_and_seams(
             True,
         ),
     ]
+
+
+# node_agent_performance_review_start_orchestrator
+# node_agent_performance_review_finish_orchestrator
+_TERMINAL_TOPICS = {
+    "start": (
+        "onex.evt.omnimarket.agent-performance-review-start-completed.v1",
+        "onex.evt.omnimarket.agent-performance-review-start-failed.v1",
+    ),
+    "finish": (
+        "onex.evt.omnimarket.agent-performance-review-finish-completed.v1",
+        "onex.evt.omnimarket.agent-performance-review-finish-failed.v1",
+    ),
+}
+
+
+def test_terminal_topics_are_the_published_literals(
+    operation: str, contract: dict[str, Any]
+) -> None:
+    completed, failed = _TERMINAL_TOPICS[operation]
+    assert contract["runtime_dispatch"]["terminal_events"] == {
+        "success": completed,
+        "failure": failed,
+    }
+    assert sorted(contract["event_bus"]["publish_topics"]) == sorted(
+        [completed, failed]
+    )
