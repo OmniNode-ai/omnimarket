@@ -571,8 +571,12 @@ def _isolate_unit_env(
     # names goes stale at the next binding, so strip the whole prefix families.
     for name in _ambient_binding_names(os.environ):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    monkeypatch.setenv("OMNI_HOME", str(tmp_path / "registry_root"))
+    # Both directories exist (handlers launch children with ``cwd=Path.home()``) and sit
+    # beside ``tmp_path``, so a test that lists its own directory finds only its own files.
+    env_root = tmp_path.parent / f"{tmp_path.name}_env"
+    for variable, directory in (("HOME", "home"), ("OMNI_HOME", "registry_root")):
+        (env_root / directory).mkdir(parents=True, exist_ok=True)
+        monkeypatch.setenv(variable, str(env_root / directory))
 
 
 @pytest.fixture(autouse=True)

@@ -158,3 +158,11 @@ def test_every_binding_prefix_is_stripped_but_the_suite_bound_names() -> None:
         "OMNIBASE_INTERNAL_HOME",
         "ONEX_WORKSPACE_CONFIG_ROOT",
     ]
+
+
+def test_the_home_the_suite_binds_is_a_directory_a_child_can_start_in() -> None:
+    """A handler that launches a child with ``cwd=Path.home()`` must find that directory."""
+    home = Path(os.environ["HOME"])
+    assert home.is_dir()
+    assert Path.home() == home
+    assert Path(os.environ["OMNI_HOME"]).is_dir()
