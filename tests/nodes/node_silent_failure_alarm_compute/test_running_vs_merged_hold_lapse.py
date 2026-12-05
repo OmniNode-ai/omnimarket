@@ -54,6 +54,16 @@ def _declared() -> str:
     return f"{OBSERVED}; branch-held until {HOLD_UNTIL} by INSTALLED-FROM-BRANCHES.txt"
 
 
+def _assert_window_is_live() -> None:
+    """Positive control: the same hold, inside the warning window, is named.
+
+    A not-expiring test that only asserts absence also passes before the lapse alarm exists; this
+    makes each one fail without it (the dod-verify control must fail at the merge base).
+    """
+    live = _decide(_fleet(_declared()), "2026-10-25T07:39:49Z")
+    assert [f.loop for f in live.findings] == [LAPSE_LOOP]
+
+
 def test_running_vs_merged_hold_names_the_hold_and_its_expiry() -> None:
     result = _decide(_fleet(_declared()), "2026-10-25T07:39:49Z")
     assert result.state == "MISSING"
@@ -68,12 +78,14 @@ def test_running_vs_merged_hold_names_the_hold_and_its_expiry() -> None:
 
 
 def test_running_vs_merged_hold_not_expiring_with_hours_left() -> None:
+    _assert_window_is_live()
     result = _decide(_fleet(_declared()), "2026-10-25T05:20:00Z")
     assert result.state == "OK"
     assert result.findings == ()
 
 
 def test_running_vs_merged_hold_not_expiring_exactly_ninety_minutes_out() -> None:
+    _assert_window_is_live()
     result = _decide(_fleet(_declared()), "2026-10-25T06:54:49Z")
     assert result.findings == ()
 
@@ -92,6 +104,7 @@ def test_running_vs_merged_hold_names_a_recorded_hold_too(tmp_path: Path) -> Non
 
 
 def test_running_vs_merged_hold_not_expiring_once_lapsed() -> None:
+    _assert_window_is_live()
     result = _decide(_fleet(_declared()), "2026-10-25T08:24:50Z")
     assert [f.loop for f in result.findings] == [
         "running-vs-merged:controller:h200:landing-controller"
