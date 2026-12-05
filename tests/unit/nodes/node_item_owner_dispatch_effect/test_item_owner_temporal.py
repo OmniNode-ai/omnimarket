@@ -12,7 +12,6 @@ from pathlib import Path
 
 import pytest
 import yaml
-from temporalio.client import Client
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
@@ -59,13 +58,15 @@ def _plan() -> ModelItemOwnerTickPlan:
     )
 
 
-async def _tick(client: Client, queue: str) -> ModelItemOwnerTickResult:
-    result = await client.execute_workflow(
-        TICK_WORKFLOW_NAME,
-        _plan().model_dump_json(),
-        id=f"tick-{uuid.uuid4()}",
-        task_queue=queue,
-    )
+async def _tick(env: WorkflowEnvironment, queue: str) -> ModelItemOwnerTickResult:
+    # The steps are real processes: auto time-skipping would run the step timeouts out while one is still starting.
+    with env.auto_time_skipping_disabled():
+        result = await env.client.execute_workflow(
+            TICK_WORKFLOW_NAME,
+            _plan().model_dump_json(),
+            id=f"tick-{uuid.uuid4()}",
+            task_queue=queue,
+        )
     return ModelItemOwnerTickResult.model_validate_json(str(result))
 
 
@@ -81,9 +82,9 @@ async def test_one_owner_per_item_across_ticks_and_reruns(
         workflows=[ItemOwnerTickWorkflow, ItemOwnerPlaceWorkflow],
         activities=[item_owner_step],
     ):
-        first = await _tick(env.client, queue)
-        second = await _tick(env.client, queue)
-        rerun = await _tick(env.client, queue)
+        first = await _tick(env, queue)
+        second = await _tick(env, queue)
+        rerun = await _tick(env, queue)
     steps = log.read_text(encoding="utf-8").splitlines()
     assert sum(line.startswith("place ") for line in steps) == 1
     assert [p.lane for p in first.placed] == ["own-0123456789-g1"]
@@ -106,9 +107,7 @@ async def test_one_owner_per_item_when_two_ticks_start_together(
         workflows=[ItemOwnerTickWorkflow, ItemOwnerPlaceWorkflow],
         activities=[item_owner_step],
     ):
-        racing = await asyncio.gather(
-            _tick(env.client, queue), _tick(env.client, queue)
-        )
+        racing = await asyncio.gather(_tick(env, queue), _tick(env, queue))
     steps = log.read_text(encoding="utf-8").splitlines()
     assert sum(line.startswith("place ") for line in steps) == 1
     assert sorted(len(r.placed) for r in racing) == [0, 1]
