@@ -7,8 +7,10 @@ summary: >-
   Evidence-only acceptance for OMN-19721 in omnimarket. The fix merged as 9a4775bb (omnimarket#2951):
   the writer counts a redelivered event id once and reads the bridge's emitted_at as the seen time.
   AC1 and AC2 are bound to tests/test_omn19721_runtime_error_fingerprint_regressions.py, which passes
-  on dev and fails with the fix reverted (parent 939f1617). AC3 is not bound here: its readback was
-  rejected in review and it stays open.
+  on dev and fails with the fix reverted (parent 939f1617). AC3 is bound to the routing test in the same
+  file: the fold is not routed, so no event reaches it and none is dead-lettered by it. The test fails
+  on the fix's parent and passes on dev. The AC3 binding is proposed here and awaits acceptance by
+  another lane; the lab readback its falsifier names is not part of this binding.
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -24,6 +26,10 @@ context:
       criterion_hash: 4e6d9248be75ecc5fdeb2ce19b5e56e06e59e97341380d7dbde4e33237e2a9a8
       proposed_by: lane=dod-closeout-bind-2026-11-29T1345Z-c0
       accepted_by: lane=dod-closeout-accept-2026-11-29T1345Z-c0
+    dod-omn19721-ac3-routing-20261205t1520z:
+    - label: AC3
+      criterion_hash: 651e7f3994e0c2ae4007ef50fb2b5a64d181f657a0c98814637875e7c168e68c
+      proposed_by: lane=q-dr2omnim7154-1520cx
 requirements:
   - id: "req-omn19721-fingerprint-fold"
     statement: >-
@@ -38,6 +44,10 @@ requirements:
         statement: >-
           `last_seen_at` equals the event's `emitted_at` -- falsifier: a unit test feeding a
           bridge-shaped event gets the epoch.
+      - id: "AC3"
+        statement: >-
+          No runtime-error event is dead-lettered by the fold dispatch -- falsifier: the dev-lane
+          log shows the fold's ValidationError after the fix is deployed.
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -63,4 +73,15 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/test_omn19721_runtime_error_fingerprint_regressions.py::test_bridge_payload_uses_emitted_at_as_seen_time -q --no-cov"
+        cwd: "."
+  - id: "dod-omn19721-ac3-routing-20261205t1520z"
+    description: >-
+      AC3 proposed binding: runtime topic resolution selects only the writer and never the pure fold,
+      so no event is dispatched to the fold with the raw payload; the test fails on the fix's parent
+      (939f1617), where the fold was routed.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_omn19721_runtime_error_fingerprint_regressions.py::test_runtime_dispatch_resolves_only_the_writer -q --no-cov"
         cwd: "."
