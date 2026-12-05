@@ -17,17 +17,23 @@ import pytest
 
 from omnimarket.handlers.scm import scm_cli
 from omnimarket.handlers.scm.scm_duplicate_guard import EXIT_UNCHECKED
+from tests.unit.handlers.scm import test_scm_duplicate_guard as guard_suite
+from tests.unit.handlers.scm import (
+    test_scm_duplicate_guard_reader_timeout as timeout_suite,
+)
 from tests.unit.handlers.scm.test_scm_duplicate_guard import World, invoke
 from tests.unit.handlers.scm.test_scm_duplicate_guard_reader_timeout import (
     HOSTS,
     Broker,
     other_lane_claim_rows,
-    sent,  # noqa: F401  (fixture)
     use_broker,
-    world,  # noqa: F401  (fixture)
 )
 
 pytestmark = pytest.mark.unit
+
+# The two suites' fixtures, registered here under their own names so no test parameter shadows an import.
+timeout_world = timeout_suite.world
+claims_sent = guard_suite.sent
 
 
 class FlakyBroker(Broker):
@@ -48,7 +54,7 @@ class FlakyBroker(Broker):
 
 @pytest.mark.parametrize("host", HOSTS)
 def test_a_first_read_that_exits_69_is_retried_and_the_answer_is_judged(
-    world: World,  # noqa: F811
+    timeout_world: World,
     monkeypatch: pytest.MonkeyPatch,
     host: str,
 ) -> None:
@@ -56,7 +62,7 @@ def test_a_first_read_that_exits_69_is_retried_and_the_answer_is_judged(
         monkeypatch, FlakyBroker(other_lane_claim_rows(), host, exit69_reads=1)
     )
 
-    result = invoke(world.check_args())
+    result = invoke(timeout_world.check_args())
 
     assert result.exit_code == scm_cli.EXIT_DUPLICATE, (
         f"{host}: {result.stderr}; reads {broker.argvs}"
@@ -67,14 +73,14 @@ def test_a_first_read_that_exits_69_is_retried_and_the_answer_is_judged(
 
 @pytest.mark.parametrize("host", HOSTS)
 def test_two_reads_that_exit_69_leave_the_guard_unchecked_and_open_nothing(
-    world: World,  # noqa: F811
+    timeout_world: World,
     monkeypatch: pytest.MonkeyPatch,
-    sent: list[object],  # noqa: F811
+    claims_sent: list[object],
     host: str,
 ) -> None:
     use_broker(monkeypatch, FlakyBroker(other_lane_claim_rows(), host, exit69_reads=2))
 
-    result = invoke(world.check_args())
+    result = invoke(timeout_world.check_args())
 
     assert result.exit_code == EXIT_UNCHECKED, result.output
-    assert sent == []
+    assert claims_sent == []
