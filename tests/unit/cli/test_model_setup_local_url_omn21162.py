@@ -158,6 +158,12 @@ def state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
         "omnimarket.inference.local_byok_credential_adapter.default_evidence_db_path",
         lambda: db_path,
     )
+    # OMN-26867: delegation reads the overlay only when BIFROST_OVERLAY_PATH is bound
+    # next to BIFROST_CONTRACT_PATH (bound for every test in tests/conftest.py), so
+    # setup must write the overlay that binding names.
+    monkeypatch.setenv(
+        "BIFROST_OVERLAY_PATH", str(state_dir / "bifrost_overrides.yaml")
+    )
     return state_dir
 
 
