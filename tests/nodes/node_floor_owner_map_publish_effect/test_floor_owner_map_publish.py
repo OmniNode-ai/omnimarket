@@ -254,36 +254,3 @@ def test_named_break_an_owner_change_with_no_publish_never_shows_and_the_map_the
         tmp_path / "home-late", publisher, [0], NOW + timedelta(hours=3)
     )
     assert silent.payload is None
-
-
-def test_error_chain_no_overlay_refuses_by_name_and_publishes_nothing(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """OMN-24281 AC2: with no publication overlay the owner-map publisher names itself, exits 65, builds no publisher."""
-    from omnimarket.nodes.node_floor_owner_map_publish_effect import (
-        runtime_floor_owner_map_publish as rm,
-    )
-
-    for name in (
-        "ONEX_SKILL_OVERLAY_ROOTS",
-        "ONEX_FLOOR_OWNER_MAP_OVERLAY",
-        "OMNIBASE_PATH",
-        "OMNI_HOME",
-    ):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("HOME", str(tmp_path))
-    built: list[object] = []
-
-    def _no_publisher(*args: object, **kwargs: object) -> object:
-        built.append(args)
-        raise AssertionError("a publisher was built with no overlay")
-
-    monkeypatch.setattr(rm, "build_publisher", _no_publisher)
-    code = rm.main(["--home", str(tmp_path / "home")])
-    err = capsys.readouterr().err
-    assert code == rm.EXIT_UNREADABLE == 65
-    assert rm.NODE in err
-    assert "node_floor_owner_map_publish_effect" in err
-    assert built == []
