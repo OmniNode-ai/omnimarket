@@ -98,6 +98,10 @@ def overlay(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
         "default_evidence_db_path",
         lambda: tmp_path / "delegation.sqlite",
     )
+    # OMN-26867: delegation reads the overlay only when BIFROST_OVERLAY_PATH is bound
+    # next to BIFROST_CONTRACT_PATH (bound for every test in tests/conftest.py), so
+    # setup must write the overlay that binding names.
+    monkeypatch.setenv("BIFROST_OVERLAY_PATH", str(tmp_path / "bifrost_overrides.yaml"))
     return tmp_path / "bifrost_overrides.yaml"
 
 
@@ -183,6 +187,8 @@ def test_remove_last_local_then_delegate(tmp_path: Path) -> None:
         "PATH": f"{onex.parent}:/usr/bin:/bin",
         "LANG": "C.UTF-8",
         "ONEX_STATE_DIR": str(tmp_path / "state"),
+        # `onex models` is an INTERNAL command group (omnibase_core#2362): the closed env names the switch.
+        "ONEX_CLI_SHOW_ALL_COMMANDS": "1",
     }
     server = ThreadingHTTPServer(("127.0.0.1", 0), _LocalModel)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

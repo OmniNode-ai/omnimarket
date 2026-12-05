@@ -6,6 +6,14 @@ summary: "Neither delegation contract's handler reads error_handling.retry_polic
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    "dod-omn19561-ac1-retry-policy-removed":
+      - label: "AC1"
+        criterion_hash: "4b206c12852c538cbcf9507b89a4cc1d2be4297f9d5514e0c20dea033d53891e"
+        proposed_by: "lane=dod-closeout-bind-2026-12-01T0141Z-c2"
+        accepted_by: "lane=dod-closeout-accept-2026-12-01T0141Z-c2"
+        accepted_at: "2026-12-01T02:09:53Z"
 requirements:
   - id: "req-delegation-retry-policy-honoured-or-removed"
     statement: "Every retry_policy the delegation orchestrator contracts declare is either honoured by a handler or removed. The criteria below are transcribed from the ticket body; each id is the label a binding item claims through binds_ac. The ticket's AC2 and AC3 run in omnibase_infra and cannot run in this repository's hosted check, and its AC4 merged here as #3077 before this pull request, so all three stay in the ticket and in the unbound local_done_gate items, not in this repo-owned acceptance list."
@@ -27,6 +35,15 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_retry_policy_contract_omn19561.py -q"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac:
+      - "AC1"
+  - id: "dod-omn19561-ac1-no-retry-policy-per-node"
+    description: "AC1, narrowed to the two assertions that fail when the contract edits of 2058a5e7 are reverted: neither node_delegation_orchestrator nor node_delegate_skill_orchestrator declares an error_handling.retry_policy no handler honours."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_retry_policy_contract_omn19561.py -q -k test_delegation_contract_declares_no_unhonoured_retry_policy"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac:
       - "AC1"
