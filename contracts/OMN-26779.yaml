@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-26779"
+title: "Lab GPU purchase check: read-only inspection of the HP Gen9, HP Gen8 and 4090 hosts for two Radeon PRO V620 cards"
+summary: >-
+  Acceptance for OMN-26779. The deliverable is three read-only inspection reports under the registry's .claude_scratch/reports,
+  one per host (h053 HP Gen9, h051 HP Gen8, h202 RTX 4090 desktop). Both criteria are read from those files by the local Done gate,
+  because hosted CI holds no copy of the reports.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn26779-host-inspection-reports"
+    statement: >-
+      Each of the three hosts has a read-only inspection report that separates what a command observed from what needs a photo or label.
+    acceptance:
+      - id: "AC1"
+        statement: >-
+          AC1: each of the three hosts has a read-only inspection report naming its product identity, CPUs, memory, PCIe slots with widths and occupancy, and power supply details -- falsifier: ls .claude_scratch/reports shows no report for one of the three hosts
+      - id: "AC2"
+        statement: >-
+          AC2: each report separates what was observed by command from what needs a photo or label -- falsifier: grep -L "NOT REMOTELY OBSERVABLE" on the three reports lists a report
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn26779-one-report-per-host"
+    description: >-
+      AC1: a report exists for each of h053, h051 and h202, and each names its product identity, CPU, memory, PCIe slots and power
+      supplies. The check fails when a report file is missing or lacks one of those headings.
+    source: "manual"
+    binds_ac: ["AC1"]
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          for h in h053 h051 h202; do f=$(ls .claude_scratch/reports/q-tkt26779-1356-$h-*.md | head -1) && test -n "$f" &&
+          grep -q "Product" "$f" && grep -q "CPU" "$f" && grep -q "Memory" "$f" && grep -q "PCIe" "$f" && grep -q "Power suppl" "$f" || exit 1; done
+        cwd: "${OMNI_HOME}"
+  - id: "dod-omn26779-observed-vs-not-observable"
+    description: >-
+      AC2: grep -L for NOT REMOTELY OBSERVABLE over the three reports lists none. The check prints the listed files and fails when any is listed.
+    source: "manual"
+    binds_ac: ["AC2"]
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          test -z "$(grep -L 'NOT REMOTELY OBSERVABLE' .claude_scratch/reports/q-tkt26779-1356-h053-*.md
+          .claude_scratch/reports/q-tkt26779-1356-h051-*.md .claude_scratch/reports/q-tkt26779-1356-h202-*.md)"
+        cwd: "${OMNI_HOME}"
