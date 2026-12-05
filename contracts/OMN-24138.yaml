@@ -98,3 +98,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_ticket_closer_scheduled_effect/test_contract_candidate_source.py tests/nodes/node_ticket_closer_scheduled_effect/test_ticket_reader.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
+- id: dod-omn24138-ac2-accepted-20261203t0145z
+  description: 'Runs the reading that requires each accepted AC2 binding under context.ac_binding_provenance to carry the hash of the AC2 statement as the contract declares it (the live ticket line), proposed and accepted by different lanes, on an item that binds AC2.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omn24138_contract_acceptance.py -q --no-cov
+    cwd: .
