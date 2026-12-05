@@ -116,11 +116,17 @@ class _Step:
     def enable_customer_plugin(self) -> None:
         pass
 
+    def undo_customer_install(self) -> None:
+        pass
+
+    def disable_customer_plugin(self) -> None:
+        pass
+
     def developer_registered(self) -> bool:
         return False
 
-    def remove_delegation_hooks(self) -> None:
-        raise OSError("refused")
+    def remove_legacy_delegation(self) -> bool:
+        return False
 
 
 class _Switches:
@@ -200,9 +206,17 @@ def test_h1_a_failed_step_and_a_failed_switch_give_the_reference_steps(
     plugin = ModelSetupObservation(step="claude-plugin", status="success")
     hooks = ModelSetupObservation(step="claude-hooks", status="unavailable")
     _delegation(monkeypatch, tmp_path, plugin, hooks)
-    failed_step = _said(["on"])  # the hooks step's apply raises
+    monkeypatch.setattr(_Step, "skill_state", lambda *_: "not_installed")
+    _delegation(
+        monkeypatch,
+        tmp_path,
+        plugin.model_copy(update={"status": "unavailable"}),
+        hooks,
+    )
+    failed_step = _said(["on"])  # AC99 installs the missing customer plugin.
     # AC66 keeps private diagnostics hidden and names the settings to inspect.
-    assert "Open Claude Code and review its hook settings." in failed_step
+    assert "Open Claude Code and review its plugins." in failed_step
+    assert "secret-bearing" not in failed_step
 
 
 def test_h1_a_refused_off_gives_the_reference_step(
@@ -212,10 +226,15 @@ def test_h1_a_refused_off_gives_the_reference_step(
     hooks = ModelSetupObservation(step="claude-hooks", status="success")
     _delegation(monkeypatch, tmp_path, plugin, hooks, switch=True)
     monkeypatch.setattr(cli_delegation, "_switch", lambda _on: None)
+
+    def refuse_migration(_step):
+        raise ValueError("private diagnostic")
+
+    monkeypatch.setattr(_Step, "remove_legacy_delegation", refuse_migration)
     said = _said(["off"])
-    assert "refused" in said
-    # AC95 gives one plain fix after a refused removal.
-    assert "Review its hook settings and try again." in said
+    # AC102 reports only a plain remediation if the old install cannot be removed.
+    assert "Open Claude Code and review its plugins and hook settings." in said
+    assert "private diagnostic" not in said
 
 
 def test_h1_settings_and_shell_mask_fixes_give_the_reference_step() -> None:
@@ -252,7 +271,7 @@ def test_h2_no_delegation_files_says_this_version_has_none(
 
 
 @pytest.mark.parametrize("switch", [False, True], ids=["switch-off", "switch-on"])
-def test_h2_status_and_on_say_this_version_has_none(
+def test_h2_installed_plugin_status_does_not_need_legacy_assets(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, switch: bool
 ) -> None:
     _no_delegation_files(monkeypatch)
@@ -269,13 +288,9 @@ def test_h2_status_and_on_say_this_version_has_none(
     monkeypatch.setattr(cli_delegation, "read_switches", _Switches)
     monkeypatch.setenv("HOME", str(tmp_path))
     document = json.loads(_said(["status", "--json"]).strip().splitlines()[-1])
-    # AC94 cannot confirm the active hook when its observer is unavailable.
-    assert document["status"] == ("needs_attention" if switch else "off")
-    assert document["fix"] == _NOT_IN_THIS_VERSION
-    said = _said(["status"]) + _said(["on"])
-    assert _NOT_IN_THIS_VERSION in said
-    assert "Reinstall" not in said
-    assert _hidden(said) == [], said
+    # AC100 reads the installed plugin even without the legacy installer.
+    assert document["status"] == "off"
+    assert _said(["status"]) == "onex plugin  off\n"
 
 
 def test_h6_named_but_missing_files_still_say_reinstall(

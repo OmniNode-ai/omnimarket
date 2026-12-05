@@ -1,11 +1,10 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The operator wants the delegation switch to control the skill and the hook.
+"""The operator switches one onex plugin on and off (AC99-103).
 
-AC91-96 regressions include a disabled skill after On, a live skill after Off,
-changing a developer plugin, hiding half states, leaving half-applied changes,
-and asking for a restart after an unchanged command. The fake Claude program
-records every call and keeps its user installation between invocations.
+Cover the vendor calls, a missing install, the developer guard, legacy
+migration without losing history, rollback, and the exact CLI and page text.
+The fake Claude program records every call and persists its user registry.
 """
 
 import json
@@ -39,6 +38,7 @@ from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
 __all__ = ["offline"]
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 CUSTOMER = "onex@omninode-tools"
+LEGACY = "onex-delegation@onex-delegation-local"
 DEVELOPER = "onex@omninode-tools-dev"
 RESTART = "Restart Claude Code, or run /reload-plugins, to apply this."
 
@@ -59,11 +59,48 @@ elif args == ['plugin', 'list', '--json']:
     print(json.dumps([{'id': key, 'scope':'user', 'enabled': value} for key,value in state['plugins'].items()]))
 elif args[:3] == ['plugin','marketplace','add']:
     print('ok')
+elif args == ['plugin', 'update', customer, '--scope', 'user']:
+    if not state.get('stale_update'):
+        registry = root/'plugins/installed_plugins.json'
+        data = json.loads(registry.read_text())
+        data['plugins'][customer][0].update(installPath=str(root/'package'), version='1')
+        registry.write_text(json.dumps(data))
+    print('ok')
 elif args[:2] == ['plugin','install'] and args[2] == customer:
     state['plugins'][customer] = True
-    (root/'plugins/installed_plugins.json').write_text(json.dumps({'version':2,'plugins':{customer:[{'scope':'user','installPath':str(root/'package'),'version':'1'}]}}))
+    registry = root/'plugins/installed_plugins.json'
+    data = json.loads(registry.read_text())
+    data['plugins'][customer] = [{'scope':'user','installPath':str(root/'package'),'version':'1'}]
+    registry.write_text(json.dumps(data))
+    print('ok')
+elif args == ['plugin','uninstall',customer,'--scope','user','--keep-data']:
+    del state['plugins'][customer]
+    registry = root/'plugins/installed_plugins.json'
+    data = json.loads(registry.read_text())
+    del data['plugins'][customer]
+    registry.write_text(json.dumps(data))
+elif args == ['plugin','install','onex-delegation@onex-delegation-local','--scope','user']:
+    state['plugins'][args[2]] = True
+    registry = root/'plugins/installed_plugins.json'
+    data = json.loads(registry.read_text())
+    data['plugins'][args[2]] = [{'scope':'user','installPath':str(root/'package'),'version':'1'}]
+    registry.write_text(json.dumps(data))
+elif args == ['plugin','disable','onex-delegation@onex-delegation-local','--scope','user']:
+    state['plugins'][args[2]] = False
+elif args == ['plugin','uninstall','onex-delegation@onex-delegation-local','--scope','user','--keep-data']:
+    del state['plugins'][args[2]]
+    registry = root/'plugins/installed_plugins.json'
+    data = json.loads(registry.read_text())
+    del data['plugins'][args[2]]
+    registry.write_text(json.dumps(data))
+    if state.get('partial_uninstall'):
+        (root/'state').write_text(json.dumps(state))
+        sys.exit(1)
     print('ok')
 elif args[:2] in (['plugin','enable'],['plugin','disable']) and args[2:] == [customer,'--scope','user','--json']:
+    if state['plugins'].get(customer) is (args[1] == 'enable'):
+        print(json.dumps({'command':args[1],'outcome':'failed','plugin':customer,'scope':'user','alreadyInGoalState':True,'failureCode':'already_in_goal_state'}))
+        sys.exit(1)
     if state.get('fail') == args[1]:
         print('private vendor diagnostic',file=sys.stderr)
         sys.exit(1)
@@ -82,12 +119,24 @@ class Environment:
         self.root = root
         self.mask = self.hook = False
         self.fail_hooks = False
+        self.legacy_steps = []
         root.mkdir()
         (root / "plugins").mkdir()
         package = root / "package/.claude-plugin"
         package.mkdir(parents=True)
         (package / "plugin.json").write_text(
             json.dumps({"name": "onex", "version": "1"})
+        )
+        hooks = root / "package/hooks/hooks.json"
+        hooks.parent.mkdir()
+        # OMN-26620 option A: the plugin runs the installed onex, with no script.
+        prompt = {
+            "type": "command",
+            "command": "out=$(ONEX_CLI_SHOW_ALL_COMMANDS=1 onex delegation-hook"
+            " 2>/dev/null) && printf '%s' \"$out\" || true",
+        }
+        hooks.write_text(
+            json.dumps({"hooks": {"UserPromptSubmit": [{"hooks": [prompt]}]}})
         )
         binary = root / "claude"
         binary.write_text(_FAKE)
@@ -146,6 +195,7 @@ class Environment:
         )
 
     def observe(self, plan):
+        self.legacy_steps.append("observe")
         return ModelSetupObservation(
             step="claude-hooks",
             status="success" if self.hook and self.mask else "unavailable",
@@ -153,11 +203,15 @@ class Environment:
         )
 
     def apply(self, plan):
+        self.legacy_steps.append("apply")
         if self.fail_hooks:
             raise ValueError("private hook diagnostic")
         self.hook = self.mask = True
 
-    def remove_delegation_hooks(self):
+    def remove_delegation_hooks(self, *, developer_hooks=False):
+        self.legacy_steps.append(
+            "developer uninstall" if developer_hooks else "uninstall"
+        )
         self.hook = False
 
     def run(self, cmd):
@@ -186,7 +240,24 @@ def test_on_enables_customer_plugin(machine, present):
     code, doc = machine.run("on")
     assert code == 0, doc.get("fix")
     assert machine.plugins() == {CUSTOMER: True}
-    assert machine.hook
+    mutations = [
+        argv
+        for argv in machine.calls()
+        if argv[:2] not in (["plugin", "list"], ["auth", "status"])
+    ]
+    install = (
+        []
+        if present
+        else [
+            ["plugin", "marketplace", "add", str(machine.root / "package")],
+            ["plugin", "install", CUSTOMER],
+        ]
+    )
+    assert mutations == [
+        *install,
+        ["plugin", "enable", CUSTOMER, "--scope", "user", "--json"],
+    ]
+    assert machine.legacy_steps == []
     assert machine.mask
     assert doc["restart_note"] == RESTART
     assert not machine.run("on")[1].get("restart_note")
@@ -198,16 +269,14 @@ def test_off_disables_customer_plugin(machine):
     code, doc = machine.run("off")
     assert code == 0, doc.get("fix")
     assert machine.plugins() == {CUSTOMER: False}
-    assert not machine.hook
+    assert machine.legacy_steps == []
     assert not machine.mask
-    assert [
-        "plugin",
-        "disable",
-        CUSTOMER,
-        "--scope",
-        "user",
-        "--json",
-    ] in machine.calls()
+    mutations = [
+        argv
+        for argv in machine.calls()
+        if argv[:2] not in (["plugin", "list"], ["auth", "status"])
+    ]
+    assert mutations == [["plugin", "disable", CUSTOMER, "--scope", "user", "--json"]]
     assert doc["restart_note"] == RESTART
     assert not machine.run("off")[1].get("restart_note")
 
@@ -217,16 +286,56 @@ def test_off_disables_customer_plugin(machine):
 )
 def test_developer_plugin_never_disabled(machine, plugins):
     machine.configure(plugins)
-    for action, hook in [("on", "on"), ("off", "off")]:
+    for action in ("on", "off"):
         code, doc = machine.run(action)
         assert code == 0, doc.get("fix")
         assert doc["skill"] == "enabled"
-        assert doc["automatic_hook"] == hook
+        assert machine.mask is (action == "on")
+        assert machine.hook is (action == "on")
         assert doc["status"] == action
+    assert machine.legacy_steps.count("apply") == 1
+    assert machine.legacy_steps.count("developer uninstall") == 1
     assert machine.plugins() == plugins
     assert all(
         call[:2] in (["auth", "status"], ["plugin", "list"]) for call in machine.calls()
     )
+
+
+def test_developer_installer_argv(tmp_path, monkeypatch):
+    from tests.unit.nodes.node_onex_setup_effect.test_setup_legacy_hooks import bundle
+
+    owner, plan, _installed, _profile, installer, commands = bundle(
+        tmp_path, monkeypatch
+    )
+    assert owner.apply(plan.model_copy(update={"developer": True})) is None
+    assert len(commands) == 1
+    argv = commands[0]
+    assert argv[:2] == ("/bin/bash", str(installer))
+    assert "--apply" in argv
+    assert "--developer-hooks" in argv
+    owner.remove_delegation_hooks(developer_hooks=True)
+    assert "--uninstall" in commands[-1]
+    assert "--developer-hooks" in commands[-1]
+
+
+def test_developer_guard_without_hook_can_install_it(machine):
+    machine.configure({DEVELOPER: True})
+    machine.mask = True
+    assert machine.run("status")[1]["status"] == "off"
+    assert machine.run("on")[0] == 0
+    assert machine.hook
+    assert machine.run("status")[1]["status"] == "on"
+
+
+def test_refused_developer_hook_keeps_profile_and_guard(machine):
+    machine.configure({DEVELOPER: True})
+    machine.fail_hooks = True
+    code, doc = machine.run("on")
+    assert code == 1
+    assert "hook" in doc["fix"]
+    assert "private" not in str(doc)
+    assert not machine.mask
+    assert machine.plugins() == {DEVELOPER: True}
 
 
 @pytest.mark.parametrize(("enabled", "hook"), [(False, True), (True, False)])
@@ -235,15 +344,254 @@ def test_status_reads_plugin_enabled_flag(machine, enabled, hook):
     machine.hook = machine.mask = hook
     code, doc = machine.run("status")
     assert code == 0, doc.get("fix")
-    assert doc["status"] == "needs_attention"
+    state = "on" if enabled else "off"
+    assert doc["status"] == state
     assert doc["skill"] == ("enabled" if enabled else "disabled")
-    assert doc["automatic_hook"] == ("on" if hook else "off")
-    assert "onex delegation on" in doc["fix"]
     assert ["plugin", "list", "--json"] in machine.calls()
     assert not doc.get("restart_note")
-    text = CliRunner().invoke(cli.delegation_group, ["status"]).output
-    assert "Needs attention" in text
-    assert "Automatic hook" in text
+    assert (
+        CliRunner().invoke(cli.delegation_group, ["status"]).output
+        == f"onex plugin  {state}\n"
+    )
+
+
+@pytest.mark.parametrize("action", ["on", "off"])
+def test_legacy_plugin_and_rows_are_removed_once(machine, action):
+    machine.configure({CUSTOMER: action == "off", LEGACY: True})
+    root = machine.root / ".omninode/delegation"
+    root.mkdir(parents=True)
+    history = root / "history.sqlite"
+    history.write_bytes(b"retained run history")
+    prefix = root / "plugin/plugins/onex/hooks"
+    prompt = {
+        "type": "command",
+        "command": f"ONEX_DELEGATION_HOOK=prompts {prefix}/scripts/pre_tool_use_delegation.sh",
+    }
+    helper = {
+        "type": "command",
+        "command": f"{prefix}/lib/delegation_hook_runner.py --history-only",
+    }
+    other = {
+        "type": "command",
+        "command": "/somewhere/else/hooks/scripts/pre_tool_use_delegation.sh",
+    }
+    settings = machine.root / "settings.json"
+    reader = {
+        "type": "command",
+        "command": f"cat {prefix}/scripts/pre_tool_use_delegation.sh",
+    }
+    keep = {
+        "hooks": {"UserPromptSubmit": [{"matcher": "*", "hooks": [other, reader]}]},
+        "theme": "dark",
+    }
+    before = json.loads(json.dumps(keep))
+    groups = before["hooks"]["UserPromptSubmit"]
+    groups[0]["hooks"].insert(0, prompt)
+    groups.append({"hooks": [helper]})
+    settings.write_text(json.dumps(before))
+    assert machine.run(action)[0] == 0
+    assert machine.plugins() == {CUSTOMER: action == "on"}
+    assert json.loads(settings.read_text()) == keep
+    stamp = settings.stat().st_mtime_ns
+    assert machine.run(action)[0] == 0
+    assert (
+        machine.calls().count(
+            ["plugin", "uninstall", LEGACY, "--scope", "user", "--keep-data"]
+        )
+        == 1
+    )
+    assert settings.stat().st_mtime_ns == stamp
+    assert history.read_bytes() == b"retained run history"
+
+
+_HOOK_LINE = (
+    "out=$(ONEX_CLI_SHOW_ALL_COMMANDS=1 onex delegation-hook"
+    " 2>/dev/null) && printf '%s' \"$out\" || true"
+)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo 'onex delegation-hook'",
+        "# " + _HOOK_LINE,
+        "true || " + _HOOK_LINE,
+        "onex delegation-hook",
+    ],
+    ids=["printed", "commented-out", "never-reached", "unguarded"],
+)
+def test_a_line_that_only_mentions_the_hook_keeps_the_old_plugin(machine, command):
+    """OMN-26620: only the exact interface line replaces the old plugin."""
+    hooks = machine.root / "package/hooks/hooks.json"
+    row = {"type": "command", "command": command}
+    hooks.write_text(json.dumps({"hooks": {"UserPromptSubmit": [{"hooks": [row]}]}}))
+    machine.configure({CUSTOMER: True, LEGACY: True})
+    code, doc = machine.run("on")
+    uninstall = ["plugin", "uninstall", LEGACY, "--scope", "user", "--keep-data"]
+    assert uninstall not in machine.calls()
+    assert LEGACY in machine.plugins()
+    assert code == 1, doc
+
+
+def _skill_only_install(machine, **flags):
+    machine.configure({CUSTOMER: True, LEGACY: True}, **flags)
+    old = machine.root / "old-cache/0.3.3"
+    (old / ".claude-plugin").mkdir(parents=True)
+    (old / ".claude-plugin/plugin.json").write_text('{"name":"onex","version":"0.3.3"}')
+    skill = old / "skills/delegate/SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("Delegate a task")
+    registry = machine.root / "plugins/installed_plugins.json"
+    data = json.loads(registry.read_text())
+    data["plugins"][CUSTOMER][0].update(installPath=str(old), version="0.3.3")
+    registry.write_text(json.dumps(data))
+    machine.mask = True
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_skill_only_install_must_gain_hook_before_migration(machine, stale):
+    _skill_only_install(machine, stale_update=stale)
+    code, doc = machine.run("on")
+    update = ["plugin", "update", CUSTOMER, "--scope", "user"]
+    uninstall = ["plugin", "uninstall", LEGACY, "--scope", "user", "--keep-data"]
+    assert update in machine.calls()
+    if stale:
+        assert code == 1
+        assert doc["fix"]
+        assert machine.plugins() == {CUSTOMER: True, LEGACY: True}
+        assert uninstall not in machine.calls()
+    else:
+        assert code == 0
+        assert doc["restart_note"]
+        assert machine.calls().index(update) < machine.calls().index(uninstall)
+        assert machine.plugins() == {CUSTOMER: True}
+        assert machine.run("on")[0] == 0
+        assert machine.calls().count(update) == 1
+    assert machine.mask
+
+
+def test_upgrade_failure_restores_the_working_customer_version(machine, monkeypatch):
+    _skill_only_install(machine)
+    registry = machine.root / "plugins/installed_plugins.json"
+    before = json.loads(registry.read_text())
+
+    def refuse(_on):
+        raise OSError("read-only")
+
+    monkeypatch.setattr(cli, "_switch", refuse)
+    code, doc = machine.run("on")
+    assert code == 1
+    assert doc["fix"]
+    assert json.loads(registry.read_text()) == before
+    assert machine.plugins() == {CUSTOMER: True, LEGACY: True}
+    assert machine.mask
+
+
+@pytest.mark.parametrize("failure", ["disable", "switch", "settings"])
+def test_failed_off_keeps_the_working_legacy_hook(machine, monkeypatch, failure):
+    _skill_only_install(machine, fail=failure)
+    if failure == "switch":
+
+        def refuse(_on):
+            raise OSError("read-only")
+
+        monkeypatch.setattr(cli, "_switch", refuse)
+    if failure == "settings":
+        (machine.root / "settings.json").write_text("invalid")
+    code, doc = machine.run("off")
+    assert code == 1
+    assert doc["fix"]
+    assert machine.plugins() == {CUSTOMER: True, LEGACY: True}
+    assert [
+        "plugin",
+        "uninstall",
+        LEGACY,
+        "--scope",
+        "user",
+        "--keep-data",
+    ] not in machine.calls()
+    assert machine.mask
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_failed_uninstall_restores_legacy_plugin_and_guard(machine, enabled):
+    machine.configure({CUSTOMER: True, LEGACY: enabled}, partial_uninstall=True)
+    machine.mask = True
+    code, doc = machine.run("off")
+    assert code == 1
+    assert doc["fix"]
+    assert machine.plugins() == {CUSTOMER: True, LEGACY: enabled}
+    assert machine.mask
+
+
+def test_off_preserves_operator_stop_hook_in_old_directory(machine):
+    machine.configure({CUSTOMER: False})
+    root = machine.root / ".omninode/delegation"
+    hook = {"type": "command", "command": str(root / "hook-scripts/notify-on-stop.sh")}
+    settings = machine.root / "settings.json"
+    original = json.dumps({"theme": "dark", "hooks": {"Stop": [{"hooks": [hook]}]}})
+    settings.write_text(original)
+    assert machine.run("off")[0] == 0
+    assert settings.read_text() == original
+
+
+def test_migration_distinguishes_legacy_command_arguments_and_events(machine):
+    machine.configure({CUSTOMER: False})
+    root = machine.root / ".omninode/delegation"
+    installed = root / "plugin/plugins/onex/hooks"
+    prompt = installed / "scripts/pre_tool_use_delegation.sh"
+    history = installed / "lib/delegation_hook_runner.py"
+
+    def row(cmd):
+        return {"type": "command", "command": cmd}
+
+    original = {
+        "theme": "dark",
+        "hooks": {
+            "UserPromptSubmit": [
+                {
+                    "hooks": [
+                        row(f"{prompt} --personal"),
+                        row(f"{history} --personal"),
+                        row(f"{prompt} && /bin/true"),
+                        row(f"python {prompt}"),
+                    ]
+                }
+            ],
+            "Stop": [{"hooks": [row(str(prompt))]}],
+        },
+    }
+    before = json.loads(json.dumps(original))
+    before["hooks"]["UserPromptSubmit"][0]["hooks"].extend(
+        [
+            row(
+                f"PLUGIN_PYTHON_BIN=/venv/bin/python ONEX_DELEGATION_HOOK=prompts bash '{prompt}'"
+            ),
+            row(
+                f"PLUGIN_PYTHON_BIN=/venv/bin/python /venv/bin/python '{history}' --history-only 2>/dev/null || true"
+            ),
+            row(str(root / "hook-scripts/user_prompt_delegation_classifier.sh")),
+        ]
+    )
+    before["hooks"]["PostToolUse"] = [
+        {"hooks": [row(str(installed / "scripts/post_tool_use_cost_accounting.sh"))]}
+    ]
+    before["hooks"]["SessionStart"] = [
+        {"hooks": [row(str(installed / "scripts/session-start.sh"))]}
+    ]
+    before["hooks"]["SessionEnd"] = [
+        {"hooks": [row(str(installed / "scripts/session-end.sh"))]}
+    ]
+    before["hooks"]["PreToolUse"] = [
+        {
+            "matcher": "Agent|Task",
+            "hooks": [row(f"ONEX_DELEGATION_HOOK=subagents {prompt}")],
+        }
+    ]
+    settings = machine.root / "settings.json"
+    settings.write_text(json.dumps(before))
+    assert machine.run("off")[0] == 0
+    assert json.loads(settings.read_text()) == original
 
 
 def test_enable_failure_leaves_hook_off(machine):
@@ -302,7 +650,7 @@ def test_lost_plugin_list_after_write_restores_both_parts(
     (machine.root / "list-unreadable").unlink()
     _, status = machine.run("status")
     assert status["status"] == ("on" if already_on else "off")
-    assert status["automatic_hook"] == ("on" if already_on else "off")
+    assert machine.mask is already_on
     assert status["skill"] == ("enabled" if already_on else "disabled")
     assert [
         "plugin",
@@ -323,21 +671,18 @@ def test_signed_out_status_reads_components_independently(machine, list_availabl
     code, doc = machine.run("status")
     assert code == 0
     assert doc["claude_code"] == "signed_out"
-    assert doc["automatic_hook"] == "on"
+    assert machine.mask
     assert doc["skill"] == ("enabled" if list_available else "unknown")
-    assert doc["status"] == ("on" if list_available else "needs_attention")
+    assert doc["status"] == ("on" if list_available else "unknown")
     assert "sign in" in doc["fix"].lower()
     assert ["plugin", "list", "--json"] in machine.calls()
 
 
-def test_mixed_state_without_models_recommends_working_off_command(
-    tmp_path, monkeypatch
-):
+def test_enabled_plugin_without_models_can_still_be_turned_off(tmp_path, monkeypatch):
     env = Environment(tmp_path / "empty", monkeypatch)
     env.configure({CUSTOMER: True})
     _, doc = env.run("status")
-    assert doc["status"] == "needs_attention"
-    assert doc["fix"] == "Run onex delegation off."
+    assert doc["status"] == "on"
     assert env.run("off")[0] == 0
     assert env.run("status")[1]["status"] == "off"
 
@@ -361,11 +706,18 @@ def test_unavailable_claude_leaves_both_parts_alone(
     assert all(call[:2] == ["auth", "status"] for call in machine.calls())
 
 
-def test_hook_failure_rolls_back_new_install(machine):
-    machine.fail_hooks = True
+@pytest.mark.parametrize("plugins", [{}, {LEGACY: True}])
+def test_guard_failure_rolls_back_new_install(machine, monkeypatch, plugins):
+    machine.configure(plugins)
+
+    def fail_guard(_on):
+        raise RuntimeError("private diagnostic")
+
+    monkeypatch.setattr(cli, "_switch", fail_guard)
     code, doc = machine.run("on")
     assert code == 1
-    assert machine.plugins() == {CUSTOMER: False}
+    # AC102 restores the original registration set when the switch fails.
+    assert machine.plugins() == plugins
     assert not machine.mask
     assert not machine.hook
     assert not doc.get("restart_note")
@@ -420,22 +772,18 @@ def test_hook_installer_returns_only_a_recognized_refusal(
         )
 
     monkeypatch.setattr(step._commands, "handle", fail_installer)
-    monkeypatch.setattr(machine, "apply", step.apply)
-    code, doc = machine.run("on")
-    assert code == 1
-    assert "private" not in str(doc)
-    assert (doc["fix"] == PROFILE_REFUSAL) == plain
-    if not plain:
-        assert "hook settings" in doc["fix"]
+    # AC99 retires this installer from delegation; the explicit setup step still owns it.
+    with pytest.raises((RuntimeError, ValueError)) as caught:
+        step.apply(cli._plan())
+    assert "private" not in str(caught.value)
+    assert (str(caught.value) == PROFILE_REFUSAL) == plain
     assert len(requests) == 1
     assert requests[0].timeout_seconds > 10
     assert machine.plugins()[CUSTOMER] is False
 
 
 @pytest.mark.parametrize("size", [(120, 34), (80, 24)])
-@pytest.mark.parametrize(
-    "scenario", ["customer", "half", "developer", "refusal", "no_models"]
-)
+@pytest.mark.parametrize("scenario", ["customer", "half", "developer", "no_models"])
 async def test_plugin_states_on_delegation(machine, size, scenario, monkeypatch):
     class Runner(Backend):
         async def capture(self, argv, stdin=None):
@@ -449,15 +797,6 @@ async def test_plugin_states_on_delegation(machine, size, scenario, monkeypatch)
     machine.configure(
         {DEVELOPER: True} if dev else {CUSTOMER: False}, fail="enable" if half else ""
     )
-    if scenario == "refusal":
-        from omnimarket.nodes.node_onex_setup_effect.protocols.protocol_setup_step import (
-            SetupStepRefusedError,
-        )
-
-        def refused(_plan):
-            raise SetupStepRefusedError(PROFILE_REFUSAL)
-
-        monkeypatch.setattr(machine, "apply", refused)
     machine.hook = machine.mask = half
     from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
         ModelTuiSelection,
@@ -490,56 +829,53 @@ async def test_plugin_states_on_delegation(machine, size, scenario, monkeypatch)
         def words():
             return " ".join(screen_text(made).replace("│", " ").split())
 
-        async def panel_words(selector):
-            # At 80x24 the summary scrolls while Recent tasks stays in view.
+        async def panel_words():
+            # At 80x24 the words beside the switch scroll while the note and
+            # Recent tasks stay in view: read each one scrolled into view.
             panel = made.screen.query_one("#claude-panel")
-            widget = panel.query_one(selector)
-            if widget.styles.dock != "bottom":
-                panel.scroll_to_widget(widget, animate=False, top=True)
-                await pilot.pause()
-            return " ".join(text_in(made, widget).split())
 
-        off = "onex plugin off · /onex:delegate not available"
-        on = "onex plugin on · /onex:delegate ready"
-        developer = "onex plugin developer plugin, always on"
+            def painted(widget):
+                return " ".join(text_in(made, widget).replace("│", " ").split())
+
+            said = [painted(panel)]
+            for box in panel.query("#dsays > *"):
+                if box.display:
+                    panel.scroll_to_widget(box, animate=False, top=True)
+                    await pilot.pause()
+                    said.append(painted(box))
+            for says in panel.query("#dsays"):
+                says.scroll_home(animate=False)
+            await pilot.pause()
+            return " ".join(said)
+
+        def plugin_line():
+            return str(made.screen.query_one("#deleg-components").render())
+
+        on = "onex plugin  on"
+        off = "onex plugin  off"
+        assert "Automatic hook" not in words()
+        assert "Needs attention" not in words()
+        assert "Mixed" not in words()
         if scenario == "no_models":
-            assert "Needs attention" in await panel_words("#dsays-head")
-            assert "Turn delegation off to repair it." in await panel_words(
-                "#claude-off"
-            )
+            assert plugin_line() == on
             assert "space turn off" in words()
             await pilot.press("space")
             await settle(pilot, 18)
-            assert off in await panel_words("#deleg-components")
-            assert "Automatic hook off" in await panel_words("#deleg-components")
+            assert plugin_line() == off
             assert machine.plugins() == {CUSTOMER: False}
             return
-        assert (developer if dev else off) in await panel_words("#deleg-components")
-        if half:
-            assert "Automatic hook on" in await panel_words("#deleg-components")
-            assert "Needs attention" in await panel_words("#dsays-head")
-            await pilot.press("space")
-            await settle(pilot, 18)
-            assert "try again" in (await panel_words("#dnote")).lower()
-            assert not machine.hook
-            return
-        assert "Automatic hook off" in await panel_words("#deleg-components")
-        assert "Claude Code does every task itself." in await panel_words("#claude-off")
+        assert plugin_line() == (on if dev else off)
+        assert "Claude Code does every task itself." in await panel_words()
         await pilot.press("space")
         await settle(pilot, 18)
-        if scenario == "refusal":
-            assert PROFILE_REFUSAL in await panel_words("#dnote")
-            assert not machine.plugins()[CUSTOMER]
+        if half:
+            assert "try again" in (await panel_words()).lower()
+            assert plugin_line() == off
             return
-        assert (developer if dev else on) in await panel_words("#deleg-components")
-        assert "Automatic hook on" in await panel_words("#deleg-components")
-        assert "Small, clear tasks go to your models." in await panel_words(
-            "#claude-off"
-        )
-        assert "Planning and review stay in Claude." in await panel_words(
-            "#hooks-title"
-        )
-        assert RESTART in await panel_words("#dnote")
+        assert plugin_line() == on
+        assert "Small, clear tasks go to your models." in await panel_words()
+        assert "Planning and review stay in Claude." in await panel_words()
+        assert RESTART in await panel_words()
         if not dev:
             assert (
                 "✓ Delegation is on: the onex plugin is enabled in Claude Code."
@@ -547,8 +883,7 @@ async def test_plugin_states_on_delegation(machine, size, scenario, monkeypatch)
             )
         await pilot.press("space")
         await settle(pilot, 18)
-        assert (developer if dev else off) in await panel_words("#deleg-components")
-        assert "Automatic hook off" in await panel_words("#deleg-components")
+        assert plugin_line() == (on if dev else off)
         if not dev:
             assert (
                 "✓ Delegation is off: the onex plugin is disabled in Claude Code."

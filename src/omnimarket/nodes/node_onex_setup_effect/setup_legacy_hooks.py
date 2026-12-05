@@ -4,8 +4,10 @@
 
 import hashlib
 import json
+import re
 import shlex
 import shutil
+import stat
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -79,6 +81,99 @@ def hook_rows(
                 )
         rows[event] = groups
     return rows
+
+
+def remove_legacy_hook_rows(claude_home: Path) -> bool:
+    """Remove the old installer's commands, preserving sibling hooks and settings."""
+    from .setup_shell_profiles import _atomic
+
+    root = _root()
+    settings = read_claude_settings(claude_home)
+    changed = False
+    for event, groups in hook_rows(settings).items():
+        keep = []
+        for group in groups:
+            hooks = group.get("hooks") or []
+            kept_hooks = [
+                hook
+                for hook in hooks
+                if hook.get("type") != "command"
+                or not _legacy_command(event, hook.get("command"), root)
+            ]
+            if len(kept_hooks) == len(hooks):
+                keep.append(group)
+            elif kept_hooks:
+                keep.append({**group, "hooks": kept_hooks})
+        if keep != groups:
+            changed = True
+            if keep:
+                settings["hooks"][event] = keep
+            else:
+                del settings["hooks"][event]
+    if changed:
+        if not settings["hooks"]:
+            del settings["hooks"]
+        path = (claude_home / "settings.json").resolve(strict=True)
+        content = json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
+        _atomic(path, content.encode("utf-8"), stat.S_IMODE(path.stat().st_mode))
+    return changed
+
+
+# Event and script names from the classic hook manifests, including the flat install.
+_CLASSIC_SCRIPTS = {
+    "UserPromptSubmit": (
+        "scripts/pre_tool_use_delegation.sh",
+        "scripts/user_prompt_delegation_classifier.sh",
+        "lib/delegation_hook_runner.py",
+    ),
+    "PreToolUse": ("scripts/pre_tool_use_delegation.sh",),
+    "PostToolUse": ("scripts/post_tool_use_cost_accounting.sh",),
+    "SessionStart": ("scripts/session-start.sh",),
+    "SessionEnd": ("scripts/session-end.sh",),
+}
+
+
+def _legacy_command(event: str, command: object, root: Path) -> bool:
+    if not isinstance(command, str) or str(root) not in command:
+        return False
+    try:
+        argv = shlex.split(command)
+    except ValueError:
+        return False
+    if argv[:1] == ["env"]:
+        argv = argv[1:]
+    if argv and argv[0].startswith("PLUGIN_PYTHON_BIN="):
+        argv = argv[1:]
+    label = {"UserPromptSubmit": "prompts", "PreToolUse": "subagents"}.get(event)
+    labelled = bool(label and argv[:1] == [f"ONEX_DELEGATION_HOOK={label}"])
+    if labelled:
+        argv = argv[1:]
+    if not argv:
+        return False
+    interpreter = Path(argv[0]).name
+    shell = interpreter in {"bash", "sh"}
+    python = (
+        interpreter in {"${ONEX_DELEGATION_PYTHON}", "$ONEX_DELEGATION_PYTHON"}
+        or re.fullmatch(r"python(?:[0-9.]+)?", interpreter) is not None
+    )
+    if python or shell:
+        argv = argv[1:]
+    for script in _CLASSIC_SCRIPTS.get(event, ()):
+        paths = (
+            root / "plugin/plugins/onex/hooks" / script,
+            root / "hook-scripts" / Path(script).name,
+        )
+        if not argv or argv[0] not in {str(path) for path in paths}:
+            continue
+        if labelled and script != "scripts/pre_tool_use_delegation.sh":
+            return False
+        if script == "lib/delegation_hook_runner.py":
+            return not shell and argv[1:] in (
+                ["--history-only"],
+                ["--history-only", "2>/dev/null", "||", "true"],
+            )
+        return not python and len(argv) == 1
+    return False
 
 
 def _files(root: Path) -> dict[Path, Path]:

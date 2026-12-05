@@ -1794,6 +1794,8 @@ lab-story-log = "omnimarket.nodes.node_lab_story_log_effect.cli:lab_story_log_co
 setup = "omnimarket.nodes.node_onex_setup_effect.cli:setup_command"
 # OMN-23413: Claude Code delegation on/off/status, global (no workspace).
 delegation = "omnimarket.nodes.node_onex_setup_effect.cli_delegation:delegation_group"
+# OMN-26620: the customer plugin's prompt hook; hidden, so it has no help line.
+delegation-hook = "omnimarket.nodes.node_hook_delegate_effect.cli_claude_hook:delegation_hook_command"
 plugins = "omnimarket.nodes.node_onex_setup_effect.cli_plugins:plugins_group"
 # OMN-19998: `onex lab claude-token` -- store, deploy, probe and rotate a lab
 # host's Claude token by reference (node_lab_claude_token_effect). Discovered

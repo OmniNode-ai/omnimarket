@@ -324,7 +324,8 @@ def test_on_reports_the_steps_it_applied_as_changed(tmp_path, monkeypatch):
     code, doc, _switched = _run(monkeypatch, tmp_path, claude, "on")
     assert code == 0
     changed = {o["step"]: o["changed"] for o in doc["observations"]}
-    assert changed == {"claude-plugin": False, "claude-hooks": True}
+    # AC99 has one component, already enabled in this fixture.
+    assert changed == {"claude-plugin": False}
 
 
 @pytest.mark.parametrize("command", ["on", "off"])
@@ -353,7 +354,7 @@ def test_a_failing_switch_is_reported_not_raised(tmp_path, monkeypatch, command)
     doc = json.loads(result.output.strip().splitlines()[-1])
     # AC95 gives a plain fix for either direction.
     assert doc["fix"] == (
-        f"The automatic hook could not be turned {command}. Check the Claude Code hook settings and try again."
+        "The delegation switch could not be saved. Check that your onex settings are writable and try again."
     )
 
 

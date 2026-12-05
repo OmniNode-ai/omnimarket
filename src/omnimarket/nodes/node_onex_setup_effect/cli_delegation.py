@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """`onex delegation`: Claude Code delegation, global (OMN-23413).
 
-The delegation hooks live in Claude Code's user settings and ~/.omninode, so a
+The customer plugin carries the skill and the prompt hook, so a
 `claude` started in any folder delegates once this is on. Nothing here reads
 or writes a workspace or the setup journal (operator 2026-11-13: "hooks should
 be installed in claude code global, not workspace related"). Claude Code is
@@ -17,9 +17,8 @@ import os
 import subprocess
 import sys
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import Literal
 
 import click
 from omnibase_core.cli.cli_user_config import user_config_path
@@ -30,7 +29,6 @@ from omnimarket.nodes.node_hook_delegate_effect.handlers.handler_hook_delegate i
     write_switches,
 )
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_claude import (
-    HOOK_ASSETS_UNREADABLE_FIX,
     SWITCH_OVERRIDE_FIX,
     HandlerSetupClaude,
 )
@@ -51,8 +49,6 @@ _USER_STEP = {
     "not_installed": "Claude Code is not installed. Install Claude Code, then try again.",
     "signed_out": "Claude Code is not signed in. Open Claude Code and sign in, then try again.",
 }
-_Step = Literal["claude-plugin", "claude-hooks"]
-_STEPS: tuple[_Step, ...] = ("claude-plugin", "claude-hooks")
 
 
 def _plan() -> ModelSetupPlan:
@@ -67,7 +63,9 @@ def _plan() -> ModelSetupPlan:
     return ModelSetupPlan(
         workspace=Path.home(),
         action="repair",
-        components=_STEPS,
+        components=("claude-plugin", "claude-hooks")
+        if developer
+        else ("claude-plugin",),
         developer=developer,
     )
 
@@ -95,21 +93,6 @@ def _claude_code(plugin: ModelSetupObservation) -> str:
     if marked in ("not_installed", "signed_out"):
         return str(marked)
     return "ready" if plugin.status == "success" else "installed"
-
-
-def _advice(observations: list[ModelSetupObservation]) -> str | None:
-    """What the user does next. A change they made, or a failure, keeps its own
-    message; what `on` adds by itself (a missing plugin or hooks) is one command,
-    never `onex setup` (OMN-23413, 2026-11-13: setup is per workspace)."""
-    own = [o for o in observations if o.status not in ("success", "unavailable")]
-    if own:
-        return next((o.fix for o in own if o.fix), None)
-    older = [o for o in observations if o.evidence.get("installed") == "older"]
-    if older:
-        return older[0].fix
-    if any(o.status == "unavailable" for o in observations):
-        return "Run onex delegation on, or switch it on in onex under /delegation."
-    return None
 
 
 _RESTART = "Restart Claude Code, or run /reload-plugins, to apply this."
@@ -174,162 +157,85 @@ def _observe_skill(
     )
 
 
-def _hook_installed(hooks: ModelSetupObservation) -> bool:
+def _plugin_word(plugin: ModelSetupObservation) -> str:
+    skill = plugin.evidence.get("skill")
+    if skill == "enabled":
+        return "on"
+    if (
+        skill in ("disabled", "not_installed")
+        or _claude_code(plugin) == "not_installed"
+    ):
+        return "off"
+    return "unknown"
+
+
+def _developer_hook_installed(observed: ModelSetupObservation) -> bool:
     return (
-        hooks.status == "success"
-        or hooks.evidence.get("prompt_hook") == "installed"
+        observed.status == "success"
+        or observed.evidence.get("prompt_hook") == "installed"
         or (
-            hooks.evidence.get("installed") == "older"
-            and not hooks.evidence.get("installed_missing")
+            observed.evidence.get("installed") == "older"
+            and not observed.evidence.get("installed_missing")
         )
     )
 
 
-def _hook_state(hooks: ModelSetupObservation) -> str:
-    if hooks.status == "success" or (
-        _hook_installed(hooks) and delegation_switch_enabled()
-    ):
-        return "on" if read_switches().prompts else "paused"
-    if hooks.status in ("failure", "action_required") and delegation_switch_enabled():
-        return "unknown"
-    return "off"
-
-
-def _status(
-    plugin: ModelSetupObservation, hooks: ModelSetupObservation, developer: bool
-) -> str:
-    skill = plugin.evidence.get("skill")
-    hook = _hook_state(hooks)
-    if skill == "enabled" and hook in ("on", "paused"):
-        return "on"
-    if skill == "enabled" and developer and hook == "off":
-        return "off"
-    if hook == "unknown" or (skill is None and hook in ("on", "paused")):
-        return "needs_attention"
-    if (
-        (skill == "enabled" and hook == "off")
-        or (skill in ("disabled", "not_installed") and hook in ("on", "paused"))
-        or plugin.status == "failure"
-    ):
-        return "needs_attention"
-    return "off"
+def _set_developer_hook(
+    step: HandlerSetupClaude,
+    plan: ModelSetupPlan,
+    on: bool,
+    observed: ModelSetupObservation,
+) -> None:
+    if on and observed.status != "success":
+        applied = step.apply(plan) or step.observe(plan)
+        if applied.status != "success":
+            raise SetupStepRefusedError(
+                applied.fix or "Review the developer hook settings in Claude Code."
+            )
+    elif not on:
+        step.remove_delegation_hooks(developer_hooks=True)
+        if _developer_hook_installed(step.observe(plan)):
+            raise ValueError("The developer hook is still installed")
 
 
 def _report(
-    observations: list[ModelSetupObservation],
+    plugin: ModelSetupObservation,
     status: str,
     json_output: bool,
     *,
     cause: ModelSetupObservation | None = None,
     restart: bool = False,
 ) -> None:
-    """``cause`` is the step that stopped the command; its fix leads, so a refused
-    off never leads with advice for on (review 2026-11-15)."""
-    claude_code = _claude_code(observations[0])
-    hooks_obs = next(
-        (o for o in observations if getattr(o, "step", None) == "claude-hooks"), None
-    )
-    generic_unreadable_assets = (
-        hooks_obs is not None
-        and hooks_obs.status == "action_required"
-        and hooks_obs.fix == HOOK_ASSETS_UNREADABLE_FIX
-    )
-    # Only `status` reports "off"; `on` that failed reports "not_ready" and keeps its repair.
-    healthy_off = (
-        status == "off"
-        and cause is None
-        and claude_code == "ready"
-        and not delegation_switch_enabled()
-        and generic_unreadable_assets
-    )
-    fix: str | None
-    skill = observations[0].evidence.get("skill", "unknown")
-    hook = _hook_state(hooks_obs) if hooks_obs else "unknown"
-    repair = None
-    if cause is None and claude_code in _USER_STEP:
-        fix = _USER_STEP[claude_code]
-    elif (
-        status == "needs_attention"
-        and cause is None
-        and skill != "unknown"
-        and hook != "unknown"
-    ):
-        # Off can repair both parts even if the model selection cannot be read.
-        try:
-            repair = "on" if _has_runnable_model() else "off"
-        except Exception:
-            repair = "off"
-        fix = (
-            "Run onex delegation on." if repair == "on" else "Run onex delegation off."
-        )
-    elif healthy_off:
-        fix = "Run onex delegation on, or switch it on in onex under /delegation."
-    else:
-        fix = (cause.fix if cause is not None else None) or _advice(observations)
-    switches = _switch_words()
+    claude_code = _claude_code(plugin)
+    word = _plugin_word(plugin)
+    fix = cause.fix if cause is not None else _USER_STEP.get(claude_code)
+    if not fix and plugin.status != "success":
+        fix = plugin.fix
     if json_output:
+        if not fix and status == "off" and word == "off":
+            fix = "Run onex delegation on, or switch it on in onex under /delegation."
         click.echo(
             json.dumps(
                 {
                     "status": status,
+                    "plugin": word,
                     "claude_code": claude_code,
-                    "switches": switches,
-                    "profile": observations[0].evidence.get("profile"),
-                    "skill": skill,
-                    "automatic_hook": hook,
+                    "switches": _switch_words(),
+                    "profile": plugin.evidence.get("profile"),
+                    "skill": plugin.evidence.get("skill", "unknown"),
                     **({"restart_note": _RESTART} if restart else {}),
-                    **({"repair": repair} if repair else {}),
                     "fix": fix,
-                    "observations": [o.model_dump(mode="json") for o in observations],
+                    "observations": [plugin.model_dump(mode="json")],
                 }
             )
         )
         return
-    label = "Needs attention" if status == "needs_attention" else status
-    click.echo(f"Claude Code delegation: {label} (Claude Code: {claude_code})")
-    click.echo(f"Delegate skill: {skill.replace('_', ' ')}")
-    click.echo(f"Automatic hook: {hook}")
+    if word != "unknown":
+        click.echo(f"onex plugin  {word}")
+    if fix and (cause is not None or claude_code in _USER_STEP or word == "unknown"):
+        click.echo(fix)
     if restart:
         click.echo(_RESTART)
-    if status == "on":
-        click.echo(f"Prompts: {switches['prompts']}")
-    if fix:
-        click.echo(fix)
-
-
-def _ensure(
-    name: _Step,
-    plan: ModelSetupPlan,
-    observed: ModelSetupObservation | None = None,
-    *,
-    replace: bool = False,
-) -> ModelSetupObservation:
-    """Apply one step when it is not ready, then observe it again; an observation
-    already taken is used rather than asking Claude Code a second time."""
-    step = (
-        HandlerSetupClaude(name=name, replace=True)
-        if replace
-        else HandlerSetupClaude(name=name)
-    )
-    observed = observed or step.observe(plan)
-    if observed.status == "success":
-        return observed
-    try:
-        applied = step.apply(plan)
-    except SetupStepRefusedError as refused:
-        return ModelSetupObservation(step=name, status="failure", fix=str(refused))
-    except Exception:  # its text may carry secrets; say what to do instead
-        return ModelSetupObservation(
-            step=name,
-            status="failure",
-            fix=(
-                "The automatic hook could not be installed. Open Claude Code and review its hook settings."
-                if name == "claude-hooks"
-                else "The onex plugin could not be installed. Open Claude Code and review its plugins."
-            ),
-        )
-    # Like onex setup, a step that had to be applied reads changed (review 2026-11-15).
-    return applied or step.observe(plan).model_copy(update={"changed": True})
 
 
 @click.group("delegation")
@@ -345,8 +251,15 @@ def status_command(json_output: bool) -> None:
     """Whether Claude Code is there and delegation is on; changes nothing."""
     plan = _plan()
     plugin = _observe_skill(plan, read_signed_out=True)
-    hooks = HandlerSetupClaude(name="claude-hooks").observe(plan)
-    _report([plugin, hooks], _status(plugin, hooks, plan.developer), json_output)
+    status = _plugin_word(plugin)
+    if plan.developer and status == "on":
+        hooks = HandlerSetupClaude(name="claude-hooks").observe(plan)
+        status = (
+            "on"
+            if delegation_switch_enabled() and _developer_hook_installed(hooks)
+            else "off"
+        )
+    _report(plugin, status, json_output)
 
 
 @delegation_group.command("log")
@@ -389,7 +302,7 @@ def log_command(json_output: bool) -> None:
 @click.option(
     "--replace",
     is_flag=True,
-    help="Copy hooks onex did not write to ~/.omninode/delegation/backups, then reinstall.",
+    help="Back up changed developer hooks before reinstalling them.",
 )
 @click.option(
     "--prompts/--no-prompts",
@@ -400,8 +313,7 @@ def log_command(json_output: bool) -> None:
 def on_command(replace: bool, prompts: bool, json_output: bool) -> None:
     """Switch Claude Code delegation on, for every folder you run claude in.
 
-    One hook is installed, the prompt hook; --no-prompts installs it paused
-    without touching Claude Code's settings again."""
+    --no-prompts keeps the plugin enabled and pauses automatic delegation."""
     try:
         runnable = _has_runnable_model()
         fix = "No model can run tasks yet. Add a provider on the Providers tab."
@@ -410,7 +322,7 @@ def on_command(replace: bool, prompts: bool, json_output: bool) -> None:
         fix = "The saved models could not be read. Open the Models tab and try again."
     if not runnable:
         failed = ModelSetupObservation(step="models", status="action_required", fix=fix)
-        _report([failed], "not_ready", json_output, cause=failed)
+        _report(failed, "not_ready", json_output, cause=failed)
         raise SystemExit(1)
     _change(True, json_output, prompts=prompts, replace=replace)
 
@@ -418,10 +330,7 @@ def on_command(replace: bool, prompts: bool, json_output: bool) -> None:
 @delegation_group.command("off")
 @click.option("--json", "json_output", is_flag=True)
 def off_command(json_output: bool) -> None:
-    """Disable delegation and remove the whole hook, its history helper included.
-
-    Nothing records prompts while delegation is off; the delegation store keeps
-    its run history."""
+    """Disable the customer plugin and preserve delegation history."""
     _change(False, json_output)
 
 
@@ -447,170 +356,149 @@ def _change(
             status="action_required",
             fix="Another setup change is running. Try again when it finishes.",
         )
-        _report([failed], "action_required", json_output, cause=failed)
+        _report(failed, "action_required", json_output, cause=failed)
         raise SystemExit(1) from None
-
-
-def _restore(
-    plan: ModelSetupPlan,
-    previous_skill: str,
-    restore_hooks: bool,
-    previous_mask: bool,
-    *,
-    plugin_attempted: bool,
-    hooks_attempted: bool,
-) -> None:
-    """Reverse only the parts this operation could have changed; keep the install."""
-    try:
-        if hooks_attempted:
-            step = HandlerSetupClaude(name="claude-hooks")
-            current = step.observe(plan)
-            try:
-                if restore_hooks and not _hook_installed(current):
-                    restored = step.apply(plan) or step.observe(plan)
-                    if not _hook_installed(restored):
-                        raise ValueError("Automatic hook could not be restored")
-                elif not restore_hooks and _hook_installed(current):
-                    step.remove_delegation_hooks()
-            finally:
-                if delegation_switch_enabled() != previous_mask:
-                    _switch(previous_mask)
-    finally:
-        if plugin_attempted and not plan.developer:
-            step = HandlerSetupClaude(name="claude-plugin")
-            try:
-                skill = step.skill_state(False)
-            except (OSError, RuntimeError, ValueError):
-                # Claude can accept the write before its list becomes unreadable.
-                # Restore the known target even when verification is unavailable.
-                skill = "unknown"
-            if previous_skill == "enabled" and skill in ("disabled", "unknown"):
-                step.enable_customer_plugin()
-            elif previous_skill != "enabled" and skill in ("enabled", "unknown"):
-                step.disable_customer_plugin()
 
 
 def _change_locked(on: bool, json_output: bool, prompts: bool, replace: bool) -> None:
     plan = _plan()
     plugin = _observe_skill(plan)
-    hook_step = HandlerSetupClaude(name="claude-hooks")
-    hooks = hook_step.observe(plan)
-    previous_skill = plugin.evidence.get("skill", "unknown")
-    previous_hooks = hooks
-    previous_mask = delegation_switch_enabled()
-    hook_before = _hook_state(hooks)
-    mixed = (
-        not plan.developer
-        and hook_before != "unknown"
-        and (previous_skill == "enabled") != (hook_before in ("on", "paused"))
-    )
+    before = plugin.evidence.get("skill", "unknown")
     failure_status = "not_ready" if on else "action_required"
-    if previous_skill == "unknown":
-        _report([plugin, hooks], failure_status, json_output)
+    if before == "unknown":
+        _report(plugin, failure_status, json_output)
         raise SystemExit(1)
-    if on and "ONEX_HOOKS_MASK" in os.environ and not previous_mask:
-        failure = ModelSetupObservation(
-            step="claude-hooks",
-            status="action_required",
-            evidence={"switch_override": "ONEX_HOOKS_MASK"},
-            fix=SWITCH_OVERRIDE_FIX,
-        )
-        _report([plugin, failure], failure_status, json_output, cause=failure)
-        raise SystemExit(1)
-
     step = HandlerSetupClaude(name="claude-plugin")
-    skill = previous_skill
-    plugin_attempted = hooks_attempted = False
-    changed = False
-    failure = None
-    fix = "The delegate skill could not be changed. Open Claude Code and check its plugins, then try again."
+    previous_mask = delegation_switch_enabled()
+    previous_switches = read_switches()
+    changed_prompts = False
+    skill = before
+    previous_registration = None
+    changed_plugin = False
+    changed_hooks = False
+    hook_step = None
+    hook_before = None
+    migrated = False
+    fix = "Open Claude Code and review its plugin settings, then try again."
     try:
-        if on:
-            if plan.developer and (skill != "enabled" or plugin.status != "success"):
-                fix = "The developer skill is unavailable. Restore it in Claude Code and try again."
-                raise ValueError
-            if not plan.developer and plugin.status != "success":
-                plugin_attempted = True
-                plugin = _ensure("claude-plugin", plan, plugin)
+        if on and not previous_mask and "ONEX_HOOKS_MASK" in os.environ:
+            raise SetupStepRefusedError(SWITCH_OVERRIDE_FIX)
+        if plan.developer and on and (skill != "enabled" or plugin.status != "success"):
+            raise SetupStepRefusedError(
+                "The developer skill is unavailable. Restore it in Claude Code and try again."
+            )
+        if (
+            plan.developer
+            and not on
+            and previous_mask
+            and "ONEX_HOOKS_MASK" in os.environ
+        ):
+            raise SetupStepRefusedError(
+                "Your shell keeps delegation on. Remove the hook mask override and try again."
+            )
+        if plan.developer:
+            fix = "The developer hook could not be changed. Open Claude Code and review its hook settings."
+            hook_step = HandlerSetupClaude(name="claude-hooks", replace=replace)
+            hook_before = hook_step.observe(plan)
+            if not on:
+                _switch(False)
+            _set_developer_hook(hook_step, plan, on, hook_before)
+            changed_hooks = _developer_hook_installed(hook_before) != on
+        else:
+            if on and before == "not_installed":
+                fix = "The onex plugin could not be installed. Open Claude Code and review its plugins."
+                changed_plugin = True
+                plugin = step.apply(plan) or step.observe(plan, delegation=True)
                 if plugin.status != "success":
-                    failure = plugin
-                    raise ValueError
+                    raise SetupStepRefusedError(plugin.fix or fix)
+            elif on and plugin.status != "success":
+                raise SetupStepRefusedError(plugin.fix or fix)
+            elif on and plugin.evidence.get("customer_hook") != "installed":
+                fix = "Update onex to a version that includes the Claude Code delegation hook, then turn delegation on."
+                changed_plugin = True
+                previous_registration = step.customer_registration()
+                step.update_customer_plugin()
                 skill = step.skill_state(False)
-                changed = True
-            if skill != "enabled":
-                plugin_attempted = True
+                plugin = step.observe(plan, delegation=True)
+            if on and (
+                plugin.status != "success"
+                or plugin.evidence.get("customer_hook") != "installed"
+            ):
+                raise SetupStepRefusedError(
+                    "Update onex to a version that includes the Claude Code delegation hook, then turn delegation on."
+                )
+            if on and skill != "enabled":
+                fix = "The delegate skill could not be enabled. Open Claude Code and check its plugins, then try again."
+                changed_plugin = True
                 step.enable_customer_plugin()
                 skill = "enabled"
-                changed = True
-            hooks_attempted = True
-            hooks = _ensure("claude-hooks", plan, hooks, replace=replace)
-            if hooks.status != "success":
-                failure = hooks
-                raise ValueError
-            fix = "The automatic hook could not be turned on. Check the Claude Code hook settings and try again."
-            _switch(True)
-            write_switches(read_switches().model_copy(update={"prompts": prompts}))
-        else:
-            hooks_attempted = True
-            fix = "The automatic hook could not be turned off. Check the Claude Code hook settings and try again."
-            _switch(False)
-            fix = "Claude Code refused to remove the automatic hook. Review its hook settings and try again."
-            hook_step.remove_delegation_hooks()
-            hooks = hook_step.observe(plan)
-            if _hook_installed(hooks):
-                raise ValueError("Automatic hook is still installed")
-            if not plan.developer and skill == "enabled":
-                plugin_attempted = True
+            elif not on and before == "enabled":
                 fix = "The delegate skill could not be disabled. Open Claude Code and check its plugins, then try again."
+                changed_plugin = True
                 step.disable_customer_plugin()
                 skill = "disabled"
-                changed = True
+        fix = "The delegation switch could not be saved. Check that your onex settings are writable and try again."
+        if on or not plan.developer:
+            _switch(on)
+        if on and previous_switches.prompts != prompts:
+            write_switches(previous_switches.model_copy(update={"prompts": prompts}))
+            changed_prompts = True
+        if not plan.developer:
+            fix = "The old delegation setup could not be removed. Open Claude Code and review its plugins and hook settings."
+            migrated = step.remove_legacy_delegation()
     except Exception as error:
         if isinstance(error, SetupStepRefusedError):
             fix = str(error)
-        failure = failure or ModelSetupObservation(
+        failure = ModelSetupObservation(
             step="delegation", status="action_required", fix=fix
         )
-        try:
-            # A failed repair of a pre-existing mixed customer state has no
-            # consistent snapshot. Fall back to off after On, or restore an
-            # enabled skill's hook after Off if a saved model can still run.
-            restore_on = (
-                mixed
-                and not on
-                and previous_skill == "enabled"
-                and _has_runnable_model()
-            )
-            _restore(
-                plan,
-                ("enabled" if restore_on else "disabled") if mixed else previous_skill,
-                restore_on if mixed else _hook_installed(previous_hooks),
-                restore_on if mixed else previous_mask,
-                plugin_attempted=plugin_attempted or mixed,
-                hooks_attempted=hooks_attempted or mixed,
-            )
-        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
-            failure_status = "needs_attention"
-            # Keep the actionable original refusal if recovery also fails.
-        _report(
-            [_observe_skill(plan), hook_step.observe(plan)],
-            failure_status,
-            json_output,
-            cause=failure,
-        )
+        # Claude can change state and then fail to return its receipt or plugin list.
+        # Restore the known state without depending on another successful read.
+        if hook_step is not None and hook_before is not None:
+            with suppress(
+                OSError, RuntimeError, ValueError, subprocess.SubprocessError
+            ):
+                current = hook_step.observe(plan)
+                restore = _developer_hook_installed(hook_before)
+                if _developer_hook_installed(current) != restore:
+                    _set_developer_hook(hook_step, plan, restore, current)
+        if changed_prompts:
+            with suppress(OSError):
+                write_switches(previous_switches)
+        if previous_registration is not None:
+            with suppress(OSError, RuntimeError, ValueError):
+                step.restore_customer_registration(previous_registration)
+        if changed_plugin:
+            with suppress(
+                OSError, RuntimeError, ValueError, subprocess.SubprocessError
+            ):
+                if before == "not_installed":
+                    step.undo_customer_install()
+                elif before == "enabled":
+                    step.enable_customer_plugin()
+                else:
+                    step.disable_customer_plugin()
+        with suppress(OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+            if delegation_switch_enabled() != previous_mask:
+                _switch(previous_mask)
+        _report(_observe_skill(plan), failure_status, json_output, cause=failure)
         raise SystemExit(1) from None
     plugin = plugin.model_copy(
         update={
+            "changed": changed_plugin,
             "evidence": {
                 **plugin.evidence,
                 "skill": skill,
                 "profile": "developer" if plan.developer else "customer",
-            }
+            },
         }
     )
     _report(
-        [plugin, hooks],
+        plugin,
         "on" if on else "off",
         json_output,
-        restart=changed or _hook_installed(previous_hooks) != _hook_installed(hooks),
+        restart=changed_plugin
+        or migrated
+        or changed_hooks
+        or (plan.developer and previous_mask != on),
     )
