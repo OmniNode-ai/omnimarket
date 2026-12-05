@@ -99,29 +99,29 @@ dod_evidence:
     check_value: test -s docs/evals/code-harness/rerun-results.md
     cwd: .
 - id: dod-omn26661-ac1-bound-to-local-gate-item
-  description: 'The contract binds AC1 only to this hosted check, which reads the contract and confirms that the stopped-run table is read by a local Done gate item that carries no binds_ac (the hosted verifier refuses a local_done_gate item that binds a criterion) and that the document is still absent, so the local gate stays failing until it is committed. It does not claim AC1 is delivered.'
+  description: 'AC1 is not delivered by this change. This hosted check pins the reducer reading AC1 relies on: a try stopped by a limit still gets a row, named not_finished, so no stopped run is left without one. It fails at the merge base. The stopped-run table itself is read by a local Done gate item that carries no binds_ac, and stays failing until it is committed.'
   source: manual
   binds_ac:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: env -u PYTHONPATH uv run --frozen pytest tests/ci/test_omn26661_contract_binding.py -q --no-cov -n 0 -p no:randomly
+    check_value: env -u PYTHONPATH uv run --frozen pytest tests/nodes/node_code_eval_trial_orchestrator/test_limit_stop_instruments.py -k ac1 -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26661-ac4-bound-to-local-gate-item
-  description: 'The contract binds AC4 only to this hosted check, which reads the contract and confirms that the control proof is read by a local Done gate item that carries no binds_ac (the hosted verifier refuses a local_done_gate item that binds a criterion) and that the document is still absent, so the local gate stays failing until it is committed. It does not claim AC4 is delivered.'
+  description: 'AC4 is not delivered by this change. This hosted check pins the reducer reading AC4 relies on: no unit is placed before the control reading is answered, and a replayed good fix that ran into a limit still scores as passed. It fails at the merge base. The control proof itself is read by a local Done gate item that carries no binds_ac, and stays failing until it is committed.'
   source: manual
   binds_ac:
   - AC4
   checks:
   - check_type: test_passes
-    check_value: env -u PYTHONPATH uv run --frozen pytest tests/ci/test_omn26661_contract_binding.py -q --no-cov -n 0 -p no:randomly
+    check_value: env -u PYTHONPATH uv run --frozen pytest tests/nodes/node_code_eval_trial_orchestrator/test_limit_stop_instruments.py -k ac4 -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26661-ac5-bound-to-local-gate-item
-  description: 'The contract binds AC5 only to this hosted check, which reads the contract and confirms that the rerun results is read by a local Done gate item that carries no binds_ac (the hosted verifier refuses a local_done_gate item that binds a criterion) and that the document is still absent, so the local gate stays failing until it is committed. It does not claim AC5 is delivered.'
+  description: 'AC5 is not delivered by this change. This hosted check pins the reducer reading AC5 relies on: tries ended by a harness limit are counted apart from the scored runs, so more than two of 36 can be checked. It fails at the merge base. The rerun results are read by a local Done gate item that carries no binds_ac, and stay failing until they are committed.'
   source: manual
   binds_ac:
   - AC5
   checks:
   - check_type: test_passes
-    check_value: env -u PYTHONPATH uv run --frozen pytest tests/ci/test_omn26661_contract_binding.py -q --no-cov -n 0 -p no:randomly
+    check_value: env -u PYTHONPATH uv run --frozen pytest tests/nodes/node_code_eval_trial_orchestrator/test_limit_stop_instruments.py -k ac5 -q --no-cov -n 0 -p no:randomly
     cwd: .

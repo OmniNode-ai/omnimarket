@@ -6,9 +6,10 @@
 The stopped-run table, the control proof and the rerun results are not delivered by
 this change, so the items that read them run in the local Done gate and carry no
 binds_ac (the hosted verifier refuses a local_done_gate item that binds a
-criterion). Each criterion is bound to a hosted test_passes item that reads the
-contract the way the verifier does; the local items stay failing until the
-documents exist.
+criterion). Each criterion is bound to a hosted test_passes item; AC1, AC4 and AC5 are
+bound to the reducer readings in test_limit_stop_instruments.py, which fail at the merge
+base (a bound test that also passes there is refused as always-pass). The local items
+stay failing until the documents exist.
 """
 
 from __future__ import annotations
