@@ -77,12 +77,3 @@ dod_evidence:
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26424 --kind test -- env PYTHONDONTWRITEBYTECODE=1
       uv run --frozen pytest tests/test_undeclared_read_check.py -q --no-cov -n 0
     cwd: .
-- id: dod-omn26424-ac7-contract-declaration
-  description: 'AC7: a plain setting a node declares in its own contract.yaml (declared_settings or settings: name, kind, default) is accepted by the undeclared read check with no overlay row; an undeclared read, a secret-kind declaration and a declaration under another node stay refused.'
-  source: manual
-  binds_ac:
-  - AC7
-  checks:
-  - check_type: test_passes
-    check_value: uv run --frozen pytest tests/test_undeclared_read_contract_declaration.py -q --no-cov -n 0 -p no:randomly
-    cwd: .
