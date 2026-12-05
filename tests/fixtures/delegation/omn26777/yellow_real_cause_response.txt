@@ -1,0 +1,1 @@
+The answer text is yellow because the hook returns a delegated answer as a blocked-prompt warning, and Claude Code shows a hook warning in yellow.

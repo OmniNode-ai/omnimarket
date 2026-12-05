@@ -3,7 +3,7 @@
 """The delegation responder chain a delegation check sends its task through (OMN-26043).
 
 No check names one model. A check reads the ordered responder row of the settings store (local
-responders, then OpenRouter, then the Claude API), asks each local responder what it serves, and
+responders, then OpenRouter, then Claude), asks each local responder what it serves, and
 sends its task through the least busy local responder that serves a model and declares its window.
 A chain with no usable local responder advances to the cloud tiers, which the routing contract
 resolves; the check then records that the task left the local tier.
@@ -34,6 +34,8 @@ EnumAttemptOutcome = Literal[
     "no-answer",
     "no-model",
     "no-window",
+    # The declared test override made the local rung unusable for this run; it was not read.
+    "unusable-by-override",
 ]
 
 
@@ -56,7 +58,7 @@ class ModelResponderAttempt(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    tier: Literal["local", "openrouter", "claude_api"]
+    tier: Literal["local", "openrouter", "claude"]
     base_url: str | None = None
     outcome: EnumAttemptOutcome | Literal["advanced-to-tier"]
     served_model: str | None = None
@@ -70,7 +72,7 @@ class ModelChainResolution(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     # The tier that carries the task: ``local`` with a base and a window, or the first cloud tier the chain names.
-    tier: Literal["local", "openrouter", "claude_api"] | None
+    tier: Literal["local", "openrouter", "claude"] | None
     base_url: str | None = None
     served_model: str | None = None
     window: int | None = None
@@ -129,17 +131,32 @@ def _local_attempt(
 def resolve_chain(
     responders: Sequence[ModelDelegationCheckResponder],
     read: Callable[[str], ModelResponderReading],
+    *,
+    local_unusable: bool = False,
 ) -> ModelChainResolution:
     """Choose the least busy usable local responder; else advance to the first cloud tier the chain names.
 
     A usable local responder answers, serves a model and declares a window. Among usable local responders the
     one reporting the fewest requests in flight wins, a responder that reports no load counts as idle (its load is
     unknown, never assumed high), and the declared order breaks every tie.
+
+    ``local_unusable`` is the declared test override (OMN-26043): every local responder is recorded as
+    ``unusable-by-override`` without being read, so the chain falls through to its cloud tiers for that run. It is the
+    override of the resolver, never a stopped host.
     """
     attempts: list[ModelResponderAttempt] = []
     usable: list[tuple[tuple[int, int], ModelResponderReading, int]] = []
     for index, responder in enumerate(r for r in responders if r.names_base):
         assert responder.base_url is not None
+        if local_unusable:
+            attempts.append(
+                ModelResponderAttempt(
+                    tier="local",
+                    base_url=responder.base_url,
+                    outcome="unusable-by-override",
+                )
+            )
+            continue
         reading = read(responder.base_url)
         outcome, window = _local_attempt(reading)
         if outcome == "chosen" and window is not None:
