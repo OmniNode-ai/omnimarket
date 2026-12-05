@@ -68,6 +68,17 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_dev_deploy_reading_effect/test_dev_deploy_agent_source.py -k probe_merge -q --no-cov -p no:randomly
     cwd: .
+- id: dod-omn23655-ac-falsifier-selectors
+  description: Runs the deployed, queued and failed selectors named in the ticket's own falsifiers for AC1, AC2 and AC3 against the compute node's deploy-agent rule tests.
+  source: manual
+  binds_ac:
+  - AC1
+  - AC2
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_dev_deploy_reading_compute/test_deploy_agent_source.py -k "deployed or queued or failed" -q --no-cov -p no:randomly
+    cwd: .
 - id: dod-omn23655-integration-proof-lab
   description: 'Integrated: on a lab host the reader prints one reading for a named dev merge read from the dev lane deploy agent and the running runtime build record, under the deployed overlay. Hosted CI cannot reach the lab runtime, so only the local Done gate runs this unbound item (no binds_ac: a bound item of that scope cannot be controlled by the hosted must-fail check).'
   source: manual
