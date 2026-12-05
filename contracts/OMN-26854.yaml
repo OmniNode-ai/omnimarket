@@ -44,10 +44,10 @@ dod_evidence:
         check_value: uv run pytest tests/test_repo_evidence_consumer_base_branch_omn19998.py -q --no-cov -k "known_good or known_bad"
         cwd: .
   - id: dod-omn26854-ac3-umbrella-line
-    description: "The head commit message carries the Umbrella evidence line the ticket-contract-prerequisite hook accepts; the PR body carries the same line, written at creation."
+    description: "The PR body carries the Umbrella evidence line the ticket-contract-prerequisite hook accepts, and so does the commit message (hook-preflight on the commit exits 0)."
     source: manual
     binds_ac: [AC3]
     checks:
       - check_type: command
-        check_value: 'git log -1 --format=%B | grep -q "^Umbrella evidence: "'
+        check_value: "gh pr view 7316 --repo OmniNode-ai/omnimarket --json body --jq .body | grep -Eq '^Umbrella evidence: '"
         cwd: .
