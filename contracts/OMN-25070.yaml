@@ -191,6 +191,14 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/scripts/test_application_relation_inventory.py -q --no-cov
         cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-tui-focus-helper-waits-for-provider
+    description: The TUI dialog test helper waits for the provider change to show the key or url field before it focuses the field, so Tests (Split 7/20) no longer fails when the runner is loaded. The bound test fails on the helper that paused once.
+    source: manual
+    execution_scope: hosted_and_local
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui_dialog_input_omn26613.py -q --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-ac15-sign-in-failure-messages
     description: The TUI sign-in, sign-out and settings failure paths say what to do next and keep the app open. The bound test file does not exist at the merge base.
     source: manual
