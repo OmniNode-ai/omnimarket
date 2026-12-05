@@ -808,6 +808,22 @@ _VERIFIER_DEFAULT_BUS_LANE: Final[str] = "dev"
 # is found without every contract naming ``--omnibase-path``.
 LAB_WORK_WORKSPACE_ROOT_ENV: Final[str] = "OMNIBASE_PATH"
 
+# OMN-26878: a command check whose command word is ``onex`` (optionally after ``env`` and
+# ``NAME=value`` words) runs on a PATH that may hold no ``onex`` at all: a dispatch venv declares no
+# ``onex`` console script, so the closer's check ended 127. When the PATH resolves none, the check
+# gets a shim that runs this verifier's own interpreter in the declared module form.
+_ONEX_COMMAND_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:^|[;&|(]\s*|\bthen\s+|\bdo\s+)(?:env\s+)?(?:[A-Za-z_]\w*=\S*\s+)*onex(?=\s|$)",
+    re.MULTILINE,
+)
+_ONEX_MODULE: Final[str] = "omnibase_core.cli.cli_commands"
+
+
+def _onex_module_importable() -> bool:
+    """Whether this interpreter can run the ONEX CLI module the ``onex`` shim execs."""
+    return importlib.util.find_spec(_ONEX_MODULE.split(".")[0]) is not None
+
+
 # OMN-20768: a command check that runs ``gh pr ...`` or ``gh api ...`` gets the
 # local ``gh`` shim first on its PATH (see ``local_gh_reads``).
 _GH_READ_INVOCATION_RE: Final[re.Pattern[str]] = re.compile(
@@ -2419,6 +2435,8 @@ class EvidenceCollector:
         self._must_fail_runner = must_fail_runner
         # OMN-20768: the directory of the local ``gh`` shim, made on first use.
         self._gh_shim_dir: Path | None = None
+        # OMN-26878: the directory of the ``onex`` module-form shim, made on first use.
+        self._onex_shim_dir: Path | None = None
         # OMN-20858: reads the live ticket whose criteria the contract is pinned
         # to. None means the Linear effect, built on first use.
         self._ticket_reader = ticket_reader
@@ -6870,8 +6888,15 @@ class EvidenceCollector:
         # relative-script + cwd: check (e.g. "./verify.sh" with
         # cwd: "${OMNI_HOME}/.../subdir") resolves against the check's
         # declared cwd instead of this process's actual cwd/PATH.
+        # OMN-26878: ``onex`` is a command the verifier provides itself (the module-form shim
+        # below) when its interpreter can import the CLI, so a PATH without it is not prose.
         invalid_reason = _invalid_check_value_reason(
-            cmd_str, cwd=run_cwd, path=staged_path
+            cmd_str,
+            cwd=run_cwd,
+            path=staged_path,
+            verifier_host_tools=(
+                frozenset({"onex"}) if _onex_module_importable() else frozenset()
+            ),
         )
         if invalid_reason is not None:
             return False, f"INVALID_CHECK_VALUE_NOT_A_COMMAND: {invalid_reason}"
@@ -6977,6 +7002,11 @@ class EvidenceCollector:
             if not run_env.get(LAB_WORK_WORKSPACE_ROOT_ENV):
                 run_env[LAB_WORK_WORKSPACE_ROOT_ENV] = run_cwd or os.getcwd()
 
+        # OMN-26878: a command that runs ``onex`` on a PATH that resolves none runs it as this
+        # interpreter's ``-m`` module form, the way the ledger read command is declared.
+        if _ONEX_COMMAND_RE.search(cmd_str) is not None:
+            run_env = self._with_onex_module_shim(run_env)
+
         # OMN-20768: a command that reads PR facts through ``gh`` runs against a
         # shim that answers the clone-held shapes locally (see local_gh_reads).
         if _GH_READ_INVOCATION_RE.search(cmd_str) is not None:
@@ -7058,6 +7088,33 @@ class EvidenceCollector:
             )
 
         return True, f"OK ({elapsed_ms}ms): {stdout[:200]}"
+
+    def _with_onex_module_shim(self, env: dict[str, str] | None) -> dict[str, str]:
+        """``env`` with an ``onex`` that runs this interpreter's module form last on PATH (OMN-26878).
+
+        An ``onex`` the PATH already resolves is left alone. Otherwise, and only when this
+        interpreter can import the CLI module, a shim ``exec <python> -m <module> "$@"`` is written
+        once per collector into its own temporary directory, removed at exit, and appended to PATH.
+        """
+        out = dict(env if env is not None else os.environ)
+        path = out.get("PATH", os.defpath)
+        if shutil.which("onex", path=path) is not None:
+            return out
+        if not _onex_module_importable():
+            return out
+        if self._onex_shim_dir is None:
+            shim_dir = Path(tempfile.mkdtemp(prefix="dod-verify-onex-"))
+            script = shim_dir / "onex"
+            script.write_text(
+                f"#!/bin/sh\nexec {shlex.quote(sys.executable)} -m {_ONEX_MODULE} "
+                '"$@"\n',
+                encoding="utf-8",
+            )
+            script.chmod(0o755)
+            atexit.register(shutil.rmtree, shim_dir, True)
+            self._onex_shim_dir = shim_dir
+        out["PATH"] = os.pathsep.join([path, str(self._onex_shim_dir)])
+        return out
 
     def _with_local_gh_shim(self, env: dict[str, str] | None) -> dict[str, str]:
         """``env`` with the local ``gh`` shim first on PATH (OMN-20768).

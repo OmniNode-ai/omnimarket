@@ -57,3 +57,11 @@ dod_evidence:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26878 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_ticket_closer_scheduled_effect/test_watcher_merge_index.py tests/unit/nodes/node_dod_verify/test_omn26878_sibling_contract_lookup.py -q --no-cov -n 0
         cwd: .
+  - id: dod-omn26878-onex-resolves-on-minimal-path
+    description: "AC2: a contract check that runs onex resolves it on a minimal PATH through the verifier interpreter's python -m omnibase_core.cli.cli_commands form, leaves an onex already on the PATH alone, and gives a command that does not run onex no shim; the closer's dod_verify no longer ends 127 on a host whose dispatch venv has no onex script."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_dod_verify/test_omn26878_onex_resolves_on_minimal_path.py -q --no-cov -n 0
+        cwd: .
