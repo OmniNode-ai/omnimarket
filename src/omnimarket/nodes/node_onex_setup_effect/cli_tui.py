@@ -6385,7 +6385,7 @@ class ThemeStore:
         """Write the choice for the next start; False when it could not be written."""
         try:
             cls._path.parent.mkdir(parents=True, exist_ok=True)
-            cls._path.write_text(theme)
+            cls._path.write_text(theme, encoding="utf-8")
         except OSError:
             _LOG.warning("could not remember the theme", exc_info=True)
             return False
@@ -6394,7 +6394,7 @@ class ThemeStore:
     @classmethod
     def load(cls) -> str | None:
         try:
-            value = cls._path.read_text().strip()
+            value = cls._path.read_text(encoding="utf-8").strip()
             return value or None
         except (FileNotFoundError, OSError):
             return None
@@ -6430,7 +6430,7 @@ class StatusStore:
     def load(cls) -> ModelTuiStatus:
         """The saved state, or an empty one (the bar then says it is reading)."""
         try:
-            document = json.loads(cls._path.read_text())
+            document = json.loads(cls._path.read_text(encoding="utf-8"))
             return ModelTuiStatus(
                 model=document.get("model"),
                 delegation=document.get("delegation"),
@@ -6453,7 +6453,7 @@ class AgentStore:
     @classmethod
     def load(cls) -> dict[str, bool]:
         try:
-            document = json.loads(cls._path.read_text())
+            document = json.loads(cls._path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
         if not isinstance(document, dict):
@@ -6482,7 +6482,7 @@ class LaunchStore:
     def bump(cls) -> int:
         """Count this launch; return how many came before it."""
         try:
-            before = int(cls._path.read_text().strip() or 0)
+            before = int(cls._path.read_text(encoding="utf-8").strip() or 0)
         except (OSError, ValueError):
             before = 0
         try:

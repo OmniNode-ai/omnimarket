@@ -78,6 +78,6 @@ def setup_provider_traits() -> ModelSetupProviderTraits:
         yaml.safe_load(
             (
                 Path(__file__).resolve().parents[1] / "setup_provider_traits.yaml"
-            ).read_text()
+            ).read_text(encoding="utf-8")
         )
     )

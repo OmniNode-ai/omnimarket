@@ -115,7 +115,7 @@ class HandlerSetupClaude:
         manifest_path: Path, preserve_history: bool = False
     ) -> str:
         """Remove exact installer-owned registrations, optionally retaining history."""
-        manifest = json.loads(manifest_path.read_text())
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         pause = preserve_history
         backup = manifest.get("settings_backup")
         settings = manifest.get("claude_settings")
@@ -126,13 +126,15 @@ class HandlerSetupClaude:
         if not settings_path.exists():
             if backup and Path(backup).exists():
                 settings_path.parent.mkdir(parents=True, exist_ok=True)
-                settings_path.write_text(Path(backup).read_text())
+                settings_path.write_text(Path(backup).read_text(encoding="utf-8"))
                 return f"restored missing {settings} from {backup}"
             return ""
-        current = json.loads(settings_path.read_text())
+        current = json.loads(settings_path.read_text(encoding="utf-8"))
         hook_cfg = {}
         if hooks_config and Path(hooks_config).exists():
-            hook_cfg = json.loads(Path(hooks_config).read_text()).get("hooks", {})
+            hook_cfg = json.loads(Path(hooks_config).read_text(encoding="utf-8")).get(
+                "hooks", {}
+            )
         delegation_commands = {
             hook.get("command")
             for groups in hook_cfg.values()
@@ -694,7 +696,9 @@ class HandlerSetupClaude:
             if registered or (root / "plugin").exists():
                 raise ValueError("Installed delegation ownership config is missing")
             return
-        manifest = json.loads((root / "rollback-manifest.json").read_text())
+        manifest = json.loads(
+            (root / "rollback-manifest.json").read_text(encoding="utf-8")
+        )
         if (
             not _same_path(manifest.get("claude_settings"), settings)
             or not _same_path(manifest.get("installed_hook_config"), config)

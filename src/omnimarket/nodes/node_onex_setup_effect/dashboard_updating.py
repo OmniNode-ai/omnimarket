@@ -19,7 +19,7 @@ UPDATING_MARKER = "dashboard.updating"
 def dashboard_updating(onex_home: Path) -> bool:
     """Whether a start now running is upgrading the local store."""
     try:
-        pid = int((onex_home / UPDATING_MARKER).read_text().strip())
+        pid = int((onex_home / UPDATING_MARKER).read_text(encoding="utf-8").strip())
         os.kill(pid, 0)
     except (OSError, ValueError):
         return False

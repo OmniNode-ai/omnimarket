@@ -872,7 +872,9 @@ class ModelTuiDesign(BaseModel):
 
 
 def load_tui_design(path: Path) -> ModelTuiDesign:
-    return ModelTuiDesign.model_validate(yaml.safe_load(path.read_text()))
+    return ModelTuiDesign.model_validate(
+        yaml.safe_load(path.read_text(encoding="utf-8"))
+    )
 
 
 @cache

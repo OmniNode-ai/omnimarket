@@ -1,0 +1,73 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""onex starts and draws its pages under the C locale (OMN-26620 AC38).
+
+Failure mode:
+  L1  a file onex reads (the design file first) is decoded with the locale's
+      encoding, so LC_ALL=C with PYTHONUTF8=0 ends the TUI with
+      UnicodeDecodeError before anything is drawn (audit of c9008873).
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+pytestmark = [pytest.mark.unit, pytest.mark.timeout(180)]
+
+_SCRIPT = """
+import asyncio
+from omnimarket.handlers.model_catalog import ModelsDevIndex
+from omnimarket.nodes.node_onex_setup_effect import cli_tui
+from tests.unit.nodes.node_onex_setup_effect import dplus_support as s
+
+cli_tui._default_index = lambda: ModelsDevIndex(
+    models={}, fetched_at="2026-12-04T00:00:00+00:00", stale=False, error=None
+)
+cli_tui._default_read_server = lambda _base, _models: {}
+
+
+async def main() -> None:
+    made = s.app()
+    async with made.run_test(size=(80, 24)) as pilot:
+        await s.start(pilot)
+        for page in ("providers", "models", "delegation", "dashboard", "docker",
+                     "settings", "theme", "resume"):
+            await s.command(pilot, page)
+            await pilot.press("escape")
+            await s.settle(pilot)
+    print("DREW EVERY PAGE")
+
+
+asyncio.run(main())
+"""
+
+
+def test_starts_under_c_locale(tmp_path: Path) -> None:
+    """L1. A subprocess with LC_ALL=C and PYTHONUTF8=0 opens the TUI, draws each
+    page and quits: exit 0 and no traceback."""
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("LC_", "LANG", "PYTHONUTF8", "PYTHONIOENCODING"))
+    }
+    env.update(LC_ALL="C", LANG="C", PYTHONUTF8="0", HOME=str(tmp_path))
+    env.pop("NO_COLOR", None)
+    done = subprocess.run(
+        [sys.executable, "-X", "utf8=0", "-c", _SCRIPT],
+        cwd=Path(__file__).resolve().parents[4],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=170,
+        check=False,
+    )
+    assert "Traceback" not in done.stderr, done.stderr[-3000:]
+    assert done.returncode == 0, done.stderr[-3000:]
+    assert "DREW EVERY PAGE" in done.stdout, done.stdout[-2000:]

@@ -30,7 +30,7 @@ def read_claude_settings(claude_home: Path) -> dict[str, Any]:
     an absent file is no settings."""
     path = claude_home / "settings.json"
     try:
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return {}
     except OSError as error:
@@ -241,7 +241,7 @@ def record_installed_hooks(claude_home: Path) -> None:
 
 def _unchanged_since_recorded(claude_home: Path) -> bool:
     try:
-        recorded = json.loads(_record().read_text())
+        recorded = json.loads(_record().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
     return bool(recorded == json.loads(json.dumps(_installed(claude_home))))
@@ -323,7 +323,11 @@ def _observe_native_hooks(source: Path, claude_home: Path) -> ModelSetupObservat
 
     settings = read_claude_settings(claude_home)
     registry_path = claude_home / "plugins/installed_plugins.json"
-    registry = json.loads(registry_path.read_text()) if registry_path.is_file() else {}
+    registry = (
+        json.loads(registry_path.read_text(encoding="utf-8"))
+        if registry_path.is_file()
+        else {}
+    )
     rows = [
         row
         for row in registry.get("plugins", {}).get(plugin_id, [])
@@ -393,7 +397,10 @@ def _observe_native_hooks(source: Path, claude_home: Path) -> ModelSetupObservat
     }
     for folder in (target, cache):
         path = folder / ".claude-plugin/plugin.json"
-        if not path.is_file() or json.loads(path.read_text()) != metadata:
+        if (
+            not path.is_file()
+            or json.loads(path.read_text(encoding="utf-8")) != metadata
+        ):
             return result(
                 "action_required",
                 "The native delegation plugin revision cannot be verified; repair the installation.",
@@ -407,7 +414,7 @@ def _observe_native_hooks(source: Path, claude_home: Path) -> ModelSetupObservat
     config = root / "hooks-delegation.json"
     if (
         not config.is_file()
-        or json.loads(config.read_text()).get("entrypoint") != "native"
+        or json.loads(config.read_text(encoding="utf-8")).get("entrypoint") != "native"
     ):
         return result(
             "action_required",
@@ -443,12 +450,14 @@ def observe_legacy_hooks(
     # contract; a newer source bundle must not prevent switching an old one off.
     installed_native = (
         config.is_file()
-        and json.loads(config.read_text()).get("entrypoint") == "native"
+        and json.loads(config.read_text(encoding="utf-8")).get("entrypoint") == "native"
     )
     if native and (require_both or installed_native):
         return _observe_native_hooks(source, claude_home)
     target = root / "plugin" / "plugins" / "onex"
-    manifest = json.loads((source / "hooks" / "hooks-delegation.v1.json").read_text())
+    manifest = json.loads(
+        (source / "hooks" / "hooks-delegation.v1.json").read_text(encoding="utf-8")
+    )
 
     def rewrite(value: Any, key: str = "") -> Any:
         if isinstance(value, str):
@@ -496,7 +505,7 @@ def observe_legacy_hooks(
         ):
             changed.add(name)
     config = root / "hooks-delegation.json"
-    if config.exists() and json.loads(config.read_text()) != expected:
+    if config.exists() and json.loads(config.read_text(encoding="utf-8")) != expected:
         changed.add(Path("hooks-delegation.json"))
     wanted_commands = {
         hook["command"]
