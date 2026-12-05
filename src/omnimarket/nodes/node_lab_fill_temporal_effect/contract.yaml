@@ -63,3 +63,11 @@ lab_fill_temporal:
   max_attempts: 2
   retry_initial_seconds: 10
   activity_timeout_seconds: 900
+  # The environment both step processes get, {registry_root} filled from the schedule verb's --registry-root: what the lab-fill
+  # tick unit carries and the worker unit leaves out (the worker unit sets no OMNIBASE_PATH, the closer's drift guard needs it unset).
+  step_environment:
+    OMNIBASE_PATH: "{registry_root}"
+    PATH: "{registry_root}/omnibase_infra/scripts:/usr/local/bin:/usr/bin:/bin"
+    ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
+    ONEX_CLI_SHOW_ALL_COMMANDS: "1"
+    ONEX_STATE_DIR: "{registry_root}/.onex_state"

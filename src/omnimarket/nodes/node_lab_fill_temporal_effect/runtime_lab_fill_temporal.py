@@ -39,7 +39,7 @@ def load_config() -> dict[str, object]:
 
 
 def build_plan(
-    cfg: dict[str, object], *, task_queue: str, python: str
+    cfg: dict[str, object], *, task_queue: str, python: str, registry_root: str
 ) -> ModelLabFillTemporalPlan:
     return ModelLabFillTemporalPlan(
         task_queue=task_queue,
@@ -48,6 +48,10 @@ def build_plan(
         max_attempts=int(cast(int, cfg["max_attempts"])),
         retry_initial_seconds=int(cast(int, cfg["retry_initial_seconds"])),
         activity_timeout_seconds=int(cast(int, cfg["activity_timeout_seconds"])),
+        step_env={
+            key: str(value).format(registry_root=registry_root)
+            for key, value in cast(dict[str, object], cfg["step_environment"]).items()
+        },
     )
 
 
@@ -137,6 +141,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--namespace", default="default")
         p.add_argument("--task-queue", default=str(cfg["task_queue"]))
         p.add_argument("--workflow-id", default=None)
+        p.add_argument("--registry-root", default="")
     args = ap.parse_args(argv)
     if args.verb == "worker":
         asyncio.run(run_worker(args.target_host, args.namespace, args.task_queue))
@@ -147,7 +152,14 @@ def main(argv: list[str] | None = None) -> int:
             + "\n"
         )
         return 0
-    plan = build_plan(cfg, task_queue=args.task_queue, python=sys.executable)
+    if not args.registry_root:
+        ap.error("schedule needs --registry-root")
+    plan = build_plan(
+        cfg,
+        task_queue=args.task_queue,
+        python=sys.executable,
+        registry_root=args.registry_root,
+    )
     sys.stdout.write(
         asyncio.run(
             create_schedule(

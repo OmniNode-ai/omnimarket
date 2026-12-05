@@ -118,6 +118,35 @@ async def test_one_scheduled_fill_runs_plan_then_launch_inside_its_timeout(
         assert attrs.start_to_close_timeout.ToTimedelta() > timedelta(0)
 
 
+async def test_both_steps_run_with_the_plan_s_step_environment(
+    env: WorkflowEnvironment,
+) -> None:
+    """The worker unit sets no OMNIBASE_PATH (the closer's drift guard needs it unset), so the plan carries the
+    environment its two steps need and the activity adds it to the step's process."""
+    show = "import os; print('pool=' + os.environ['LAB_FILL_POOL_ROOT'])"
+    plan = _plan(
+        plan_argv=(sys.executable, "-c", show),
+        launch_argv=(sys.executable, "-c", show),
+        step_env={"LAB_FILL_POOL_ROOT": "/pool"},
+    )
+    async with Worker(
+        env.client,
+        task_queue=QUEUE,
+        workflows=[LabFillWorkflow],
+        activities=[lab_fill_step],
+    ):
+        raw = await env.client.execute_workflow(
+            WORKFLOW_NAME,
+            plan.model_dump_json(),
+            id=f"lab-fill-env-{uuid.uuid4()}",
+            task_queue=QUEUE,
+            execution_timeout=timedelta(minutes=18),
+        )
+    result = ModelLabFillRunResult.model_validate_json(raw)
+    assert result.plan_output == "pool=/pool"
+    assert result.launch_output == "pool=/pool"
+
+
 async def test_a_failed_plan_step_does_not_launch(env: WorkflowEnvironment) -> None:
     plan = _plan(plan_argv=(sys.executable, "-c", "raise SystemExit(3)"))
     async with Worker(
@@ -184,3 +213,15 @@ async def test_schedule_declares_an_execution_timeout_shorter_than_its_interval(
     assert json.loads(
         action.args[0] if isinstance(action.args[0], str) else "{}"
     )  # the plan rides as JSON
+
+
+def test_the_scheduled_plan_carries_the_lab_fill_tick_environment() -> None:
+    plan = runtime_lab_fill_temporal.build_plan(
+        runtime_lab_fill_temporal.load_config(),
+        task_queue=QUEUE,
+        python=sys.executable,
+        registry_root="/omni",
+    )
+    assert plan.step_env["OMNIBASE_PATH"] == "/omni"
+    assert plan.step_env["ONEX_STATE_DIR"] == "/omni/.onex_state"
+    assert plan.step_env["PATH"].startswith("/omni/omnibase_infra/scripts:")
