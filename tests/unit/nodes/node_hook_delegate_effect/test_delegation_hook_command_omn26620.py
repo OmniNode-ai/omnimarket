@@ -12,6 +12,7 @@ Failure modes:
   C6  any failure exits non-zero or writes to the user: exit 2 blocks a prompt.
   C7  something printed on the way becomes Claude's context.
   C8  a run past the time limit is not given up.
+  C8 also covers a delegation that times out and an input left open.
   E1  the hooks.json line blocks or alters a prompt when onex is missing, too
       old or crashing.
   E2  the installed onex does not resolve the command for a customer.
@@ -36,6 +37,9 @@ from omnimarket.nodes.node_hook_delegate_effect.adapters.adapter_delegate_cli im
     HandlerDelegateCli,
 )
 from omnimarket.nodes.node_hook_delegate_effect.handlers import handler_claude_hook
+from omnimarket.nodes.node_hook_delegate_effect.handlers.handler_prompt_delegate import (
+    HandlerPromptDelegate,
+)
 from omnimarket.nodes.node_hook_delegate_effect.models import (
     EnumDelegateCliState,
     ModelDelegateCliRun,
@@ -242,7 +246,7 @@ def test_a_run_past_the_limit_is_given_up(
     """C8."""
     delegate.delay = 5.0
     monkeypatch.setenv("ONEX_HOOK_DELEGATE_TIMEOUT_S", "0.2")
-    monkeypatch.setattr(handler_claude_hook, "GRACE_SECONDS", 0.2)
+    monkeypatch.setattr(cli_claude_hook, "GRACE_SECONDS", 0.2)
     started = time.monotonic()
     assert _run(_payload()).stdout == ""
     assert time.monotonic() - started < 4
@@ -287,10 +291,6 @@ def test_the_hook_line_leaves_the_prompt_alone(
 def test_the_hook_line_runs_the_installed_onex(tmp_path: Path) -> None:
     """E2: the switch is off, so no model is needed; the history comes back."""
     state = tmp_path / "state"
-    from omnimarket.nodes.node_hook_delegate_effect.handlers.handler_prompt_delegate import (
-        HandlerPromptDelegate,
-    )
-
     HandlerPromptDelegate._record("session-1", _PROMPT, _ANSWER, "Qwen", "run-9")
     folder = Path(sys.executable).parent
     done = _sh(
@@ -323,3 +323,75 @@ def test_the_gate_flags_what_the_hook_gate_flagged(text: str) -> None:
 def test_the_gate_passes_a_name_that_only_looks_like_a_key() -> None:
     """G1."""
     assert not SensitivityGate().check("rename sk-add-user-profile-page").is_sensitive
+
+
+def _unseen() -> None:
+    """Queue one delegated exchange Claude has not been told about."""
+    HandlerPromptDelegate._record("session-1", _PROMPT, _ANSWER, "Qwen", "run-9")
+
+
+def test_a_broken_gate_leaves_unseen_history_unread(
+    delegate: _Delegate, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """C5: nothing is said, nothing is classified, the history waits."""
+    _unseen()
+    classified: list[str] = []
+
+    def boom(_self: object, _text: str) -> None:
+        raise RuntimeError("no gate")
+
+    monkeypatch.setattr(SensitivityGate, "check", boom)
+    monkeypatch.setattr(
+        handler_claude_hook.TaskClassifier,
+        "is_delegatable",
+        lambda _self, text: classified.append(text),
+    )
+    assert _run(_payload()).stdout == ""
+    assert classified == []
+    assert delegate.calls == []
+    assert _ANSWER in HandlerPromptDelegate.drain_history("session-1")
+
+
+def test_a_timed_out_delegation_leaves_unseen_history_unread(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """C8: the delegation's own limit."""
+    _unseen()
+    monkeypatch.setattr(
+        HandlerDelegateCli,
+        "run",
+        lambda *_args: ModelDelegateCliRun(state=EnumDelegateCliState.TIMED_OUT),
+    )
+    assert _run(_payload()).stdout == ""
+    assert "timed_out" in _log(tmp_path)
+    assert _ANSWER in HandlerPromptDelegate.drain_history("session-1")
+
+
+def test_an_input_left_open_is_given_up(tmp_path: Path) -> None:
+    """C8: the limit covers reading the event."""
+    code = (
+        "from omnimarket.nodes.node_hook_delegate_effect import cli_claude_hook as c\n"
+        "c.GRACE_SECONDS = 0.5\n"
+        "c.delegation_hook_command()\n"
+    )
+    process = subprocess.Popen(
+        [sys.executable, "-c", code],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        cwd=tmp_path,
+        env={**os.environ, "ONEX_HOOK_DELEGATE_TIMEOUT_S": "0.1"},
+    )
+    assert process.stdin
+    assert process.stdout
+    assert process.stderr
+    try:
+        process.stdin.write(b'{"hook_event_name": "UserPromptSubmit"')
+        process.stdin.flush()
+        assert process.wait(timeout=20) == 0  # the pipe is still open
+        assert (process.stdout.read(), process.stderr.read()) == (b"", b"")
+    finally:
+        process.kill()
+        process.stdin.close()
+        process.wait()
+    assert "time_limit" in _log(tmp_path)

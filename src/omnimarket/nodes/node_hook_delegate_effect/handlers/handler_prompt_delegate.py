@@ -262,6 +262,14 @@ class HandlerPromptDelegate:
                 model=result.model,
                 run_id=result.run_id,
             )
+        if result.outcome is EnumHookDelegateOutcome.TIMED_OUT:
+            # Out of time: say nothing, and leave the unseen history for a
+            # later prompt (OMN-26620).
+            return ModelPromptDelegateResult(
+                outcome=EnumPromptDelegateOutcome.NOT_ANSWERED,
+                rule=rule,
+                detail=str(result.outcome),
+            )
         if not result.answered:
             return self._pass(
                 request.session_id,

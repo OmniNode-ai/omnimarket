@@ -23,6 +23,8 @@ import click
 
 #: The same limit the shell hook set for one delegation.
 _DEFAULT_TIMEOUT_S = 240.0
+#: How long the whole hook may run beyond the delegation's own limit.
+GRACE_SECONDS = 30.0
 _KILL_SWITCHES = ("OMNICLAUDE_HOOKS_DISABLED", "PRE_TOOL_DELEGATION_DISABLED")
 
 
@@ -44,7 +46,11 @@ def _log(line: str) -> None:
             log.write(f"[{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}] [hook] {line}\n")
 
 
-def _answer(payload: str) -> str:
+def _limit() -> float:
+    return float(os.environ.get("ONEX_HOOK_DELEGATE_TIMEOUT_S") or _DEFAULT_TIMEOUT_S)
+
+
+def _answer(payload: str, limit: float) -> str:
     # Imported here so a package that cannot load is caught like any failure.
     from omnimarket.handlers.delegation_hook_switch import delegation_switch_enabled
     from omnimarket.nodes.node_hook_delegate_effect.container import (
@@ -57,23 +63,17 @@ def _answer(payload: str) -> str:
         ModelClaudeHookRequest,
     )
 
-    limit = float(os.environ.get("ONEX_HOOK_DELEGATE_TIMEOUT_S") or _DEFAULT_TIMEOUT_S)
-    signal.signal(signal.SIGALRM, _expire)
-    signal.setitimer(signal.ITIMER_REAL, limit + handler_claude_hook.GRACE_SECONDS)
-    try:
-        result = handler_claude_hook.HandlerClaudeHook(
-            create_hook_delegate_container()
-        ).handle(
-            ModelClaudeHookRequest(
-                payload=payload,
-                switch_on=delegation_switch_enabled(),
-                muted=any(os.environ.get(name) == "1" for name in _KILL_SWITCHES),
-                session_id_fallback=os.environ.get("CLAUDE_CODE_SESSION_ID", ""),
-                timeout_seconds=limit,
-            )
+    result = handler_claude_hook.HandlerClaudeHook(
+        create_hook_delegate_container()
+    ).handle(
+        ModelClaudeHookRequest(
+            payload=payload,
+            switch_on=delegation_switch_enabled(),
+            muted=any(os.environ.get(name) == "1" for name in _KILL_SWITCHES),
+            session_id_fallback=os.environ.get("CLAUDE_CODE_SESSION_ID", ""),
+            timeout_seconds=limit,
         )
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
+    )
     for line in result.log_lines:
         _log(line)
     return result.stdout
@@ -84,6 +84,11 @@ def delegation_hook_command() -> None:
     """Answer one Claude Code UserPromptSubmit hook event."""
     output = ""
     try:
+        # The limit starts before stdin is read: an input pipe left open must
+        # not hold the prompt past it.
+        limit = _limit()
+        signal.signal(signal.SIGALRM, _expire)
+        signal.setitimer(signal.ITIMER_REAL, limit + GRACE_SECONDS)
         payload = sys.stdin.read()
         # The run of `onex delegate` starts from the home folder with a clean
         # import path, as it did from the shell hook.
@@ -97,10 +102,12 @@ def delegation_hook_command() -> None:
             contextlib.redirect_stdout(io.StringIO()),
             contextlib.redirect_stderr(io.StringIO()),
         ):
-            output = _answer(payload)
+            output = _answer(payload, limit)
     except _TimeLimit:
         _log("pass time_limit")
     except Exception as error:  # the type only: a message can quote the prompt
         _log(f"pass error:{type(error).__name__}")
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
     if output:
         click.echo(output, nl=False)

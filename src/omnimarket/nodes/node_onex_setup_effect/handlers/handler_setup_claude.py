@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import stat
 import sys
@@ -100,8 +99,12 @@ _INSTALLER_REFUSALS = (
 
 
 _LEGACY_PLUGIN = "onex-delegation@onex-delegation-local"
-#: The command the customer plugin's hooks.json runs (OMN-26620 option A).
-_CUSTOMER_HOOK = re.compile(r"(?<![\w/.-])onex delegation-hook(?![\w-])")
+#: The exact line the customer plugin's hooks.json runs (OMN-26620 option A).
+#: A line that only mentions the command is not the hook.
+_CUSTOMER_HOOK = (
+    "out=$(ONEX_CLI_SHOW_ALL_COMMANDS=1 onex delegation-hook 2>/dev/null)"
+    " && printf '%s' \"$out\" || true"
+)
 
 
 class HandlerSetupClaude:
@@ -853,8 +856,7 @@ def _customer_prompt_hook(plugin: Path) -> bool:
         if not isinstance(manifest, dict):
             return False
         return any(
-            hook.get("type") == "command"
-            and _CUSTOMER_HOOK.search(str(hook.get("command") or ""))
+            hook.get("type") == "command" and hook.get("command") == _CUSTOMER_HOOK
             for group in hook_rows(manifest).get("UserPromptSubmit", [])
             for hook in group.get("hooks") or []
         )

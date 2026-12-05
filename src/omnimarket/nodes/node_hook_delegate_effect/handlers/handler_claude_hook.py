@@ -31,9 +31,6 @@ from omnimarket.nodes.node_hook_delegate_effect.models.model_prompt_delegate imp
 if TYPE_CHECKING:
     from omnibase_core.container import ModelONEXContainer
 
-#: How long the whole hook may run beyond the delegation's own limit.
-GRACE_SECONDS = 30.0
-
 
 class HandlerClaudeHook:
     """Answers one hook event; the caller turns any error into silence."""
@@ -63,8 +60,14 @@ class HandlerClaudeHook:
         if request.muted:
             return ModelClaudeHookResult(log_lines=("pass muted",))
         prompt = str(fields.get("prompt") or "")
-        notes: list[str] = []
-        sensitive = self._sensitive(prompt, notes)
+        try:
+            sensitive = bool(prompt) and SensitivityGate().check(prompt).is_sensitive
+        except Exception as error:
+            # Fail closed and quiet: nothing is classified or sent, and the
+            # unseen history stays for a later prompt.
+            return ModelClaudeHookResult(
+                log_lines=(f"pass gate_error:{type(error).__name__}",)
+            )
         intent = TaskClassifier().is_delegatable(prompt).classified_intent
         result = HandlerPromptDelegate(self._container).handle(
             ModelPromptDelegateRequest.of(
@@ -72,16 +75,5 @@ class HandlerClaudeHook:
             )
         )
         return ModelClaudeHookResult(
-            stdout=result.hook_output, log_lines=(*notes, result.log_line)
+            stdout=result.hook_output, log_lines=(result.log_line,)
         )
-
-    @staticmethod
-    def _sensitive(prompt: str, notes: list[str]) -> bool:
-        """Whether the prompt must stay with Claude; a broken gate says yes."""
-        if not prompt:
-            return False
-        try:
-            return SensitivityGate().check(prompt).is_sensitive
-        except Exception as error:  # fail closed: nothing is sent
-            notes.append(f"gate_error:{type(error).__name__}")
-            return True

@@ -404,6 +404,35 @@ def test_legacy_plugin_and_rows_are_removed_once(machine, action):
     assert history.read_bytes() == b"retained run history"
 
 
+_HOOK_LINE = (
+    "out=$(ONEX_CLI_SHOW_ALL_COMMANDS=1 onex delegation-hook"
+    " 2>/dev/null) && printf '%s' \"$out\" || true"
+)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo 'onex delegation-hook'",
+        "# " + _HOOK_LINE,
+        "true || " + _HOOK_LINE,
+        "onex delegation-hook",
+    ],
+    ids=["printed", "commented-out", "never-reached", "unguarded"],
+)
+def test_a_line_that_only_mentions_the_hook_keeps_the_old_plugin(machine, command):
+    """OMN-26620: only the exact interface line replaces the old plugin."""
+    hooks = machine.root / "package/hooks/hooks.json"
+    row = {"type": "command", "command": command}
+    hooks.write_text(json.dumps({"hooks": {"UserPromptSubmit": [{"hooks": [row]}]}}))
+    machine.configure({CUSTOMER: True, LEGACY: True})
+    code, doc = machine.run("on")
+    uninstall = ["plugin", "uninstall", LEGACY, "--scope", "user", "--keep-data"]
+    assert uninstall not in machine.calls()
+    assert LEGACY in machine.plugins()
+    assert code == 1, doc
+
+
 def _skill_only_install(machine, **flags):
     machine.configure({CUSTOMER: True, LEGACY: True}, **flags)
     old = machine.root / "old-cache/0.3.3"
