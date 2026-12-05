@@ -426,3 +426,23 @@ def test_exchanges_over_the_limit_wait_for_the_next_prompt(longest: int) -> None
     told = "".join(batches)
     assert [told.count(f"run run-{i})") for i in range(6)] == [1] * 6
     assert "run run-5)" in batches[0]  # the newest goes first
+
+
+@pytest.mark.parametrize("bad", ["a string", None, 7, ["x"]])
+def test_an_entry_that_is_not_an_object_is_skipped(bad: object) -> None:
+    """OMN-26620 AC102: a damaged or foreign file must not hold up the rest."""
+    path = HandlerPromptDelegate._history_file("session-1")
+    path.parent.mkdir(parents=True)
+    good = {"run_id": "run-1", "model": "m", "prompt": "p", "answer": _ANSWER}
+    path.write_text(json.dumps([bad, good, bad]))
+    HandlerPromptDelegate._record("session-1", "q", "later answer", "m", "run-2")
+    [told] = _delivered()
+    assert (told.count("run run-1)"), told.count("run run-2)")) == (1, 1)
+    assert json.loads(path.read_text()) == []
+
+
+def test_a_list_of_only_unreadable_entries_says_nothing() -> None:
+    path = HandlerPromptDelegate._history_file("session-1")
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(["a string", None]))
+    assert HandlerPromptDelegate.drain_history("session-1") == ""
