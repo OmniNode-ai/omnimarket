@@ -119,64 +119,18 @@ def _default_retry_ledger(evidence_root: Path) -> ProtocolDodVerifyRetryLedger:
 # ---------------------------------------------------------------------------
 
 
-def _ticket_contract_paths(
-    ticket_id: str,
-    contract_root: Path,
-    extra_roots: tuple[Path, ...] = (),
-) -> tuple[Path, ...]:
-    """Every ``contracts/<ticket>.yaml`` that exists, one per distinct root.
-
-    A ticket's criteria may be bound across several repositories (OMN-25104);
-    the primary root comes first.
-    """
-    found: list[Path] = []
-    seen: set[Path] = set()
-    for root in (contract_root, *extra_roots):
-        path = root / "contracts" / f"{ticket_id}.yaml"
-        key = path.resolve()
-        if key in seen or not path.is_file():
-            continue
-        seen.add(key)
-        found.append(path)
-    return tuple(found)
-
-
-def _registry_contract_roots(ticket_id: str) -> tuple[Path, ...]:
-    """Repositories directly under ``$OMNI_HOME`` that carry the ticket's contract."""
-    home = os.environ.get("OMNI_HOME", "").strip()
-    if not home or not Path(home).is_dir():
-        return ()
-    return tuple(
-        child
-        for child in sorted(Path(home).iterdir())
-        if (child / "contracts" / f"{ticket_id}.yaml").is_file()
-    )
-
-
 def _check_contract_exists(
     ticket_id: str,
     contract_root: Path,
-    extra_roots: tuple[Path, ...] = (),
 ) -> tuple[ModelDodCheckResult, Path]:
-    """Return (check_result, contract_path).
-
-    contract_path is the first contract found (the primary root's when it has
-    one), else the primary root's path, valid regardless of pass/fail.
-    """
-    found = _ticket_contract_paths(ticket_id, contract_root, extra_roots)
-    contract_path = (
-        found[0] if found else contract_root / "contracts" / f"{ticket_id}.yaml"
-    )
-    exists = bool(found)
+    """Return (check_result, contract_path). contract_path is valid regardless of pass/fail."""
+    contract_path = contract_root / "contracts" / f"{ticket_id}.yaml"
+    exists = contract_path.is_file()
     return (
         ModelDodCheckResult(
             check="contract_exists",
             status="pass" if exists else "fail",
-            details={
-                "path": str(contract_path),
-                "exists": str(exists).lower(),
-                "paths": ",".join(str(p) for p in found),
-            },
+            details={"path": str(contract_path), "exists": str(exists).lower()},
         ),
         contract_path,
     )
@@ -184,53 +138,35 @@ def _check_contract_exists(
 
 def _check_receipt_exists(
     ticket_id: str,
-    contract_path: Path | tuple[Path, ...],
+    contract_path: Path,
 ) -> ModelDodCheckResult:
-    """Check the ticket's contracts hold at least one dod_evidence entry.
-
-    Given several contracts (one per repository) the entries are counted across
-    all of them and their ``binds_ac`` labels are merged.
-    """
-    paths = (
-        (contract_path,) if isinstance(contract_path, Path) else tuple(contract_path)
-    )
-    existing = tuple(p for p in paths if p.is_file())
-    if not existing:
+    """Check that the contract YAML has at least one dod_evidence entry."""
+    if not contract_path.is_file():
         return ModelDodCheckResult(
             check="receipt_exists",
             status="skip",
             details={"reason": "contract_missing", "ticket_id": ticket_id},
         )
-    total = 0
-    bound: set[str] = set()
-    for path in existing:
-        try:
-            raw: Any = load_yaml_mapping_no_duplicates(
-                path.read_text(encoding="utf-8"), source=str(path)
-            )
-        except Exception as exc:
-            return ModelDodCheckResult(
-                check="receipt_exists",
-                status="fail",
-                details={"reason": "yaml_parse_error", "error": str(exc)},
-            )
-        dod_items = raw.get("dod_evidence", [])
-        if not isinstance(dod_items, list):
-            continue
-        total += len(dod_items)
-        for item in dod_items:
-            labels = item.get("binds_ac") if isinstance(item, dict) else None
-            if isinstance(labels, list):
-                bound.update(str(label) for label in labels)
-    has_evidence = total > 0
+    try:
+        raw: Any = load_yaml_mapping_no_duplicates(
+            contract_path.read_text(encoding="utf-8"), source=str(contract_path)
+        )
+    except Exception as exc:
+        return ModelDodCheckResult(
+            check="receipt_exists",
+            status="fail",
+            details={"reason": "yaml_parse_error", "error": str(exc)},
+        )
+    dod_items = raw.get("dod_evidence", [])
+    has_evidence = isinstance(dod_items, list) and len(dod_items) > 0
     return ModelDodCheckResult(
         check="receipt_exists",
         status="pass" if has_evidence else "fail",
         details={
-            "dod_evidence_count": str(total),
+            "dod_evidence_count": str(
+                len(dod_items) if isinstance(dod_items, list) else 0
+            ),
             "has_evidence": str(has_evidence).lower(),
-            "contract_count": str(len(existing)),
-            "bound_acs": ",".join(sorted(bound)),
         },
     )
 
@@ -682,7 +618,6 @@ def _run_ticket_checks(
     gh_repos: tuple[str, ...],
     dry_run: bool,
     *,
-    extra_contract_roots: tuple[Path, ...] = (),
     gh_find_merged_pr_fn: GhFindMergedPrFn = _gh_find_merged_pr,
     gh_pr_checks_pass_fn: GhPrChecksPassFn = _gh_pr_checks_pass,
 ) -> ModelDodTicketResult:
@@ -693,16 +628,11 @@ def _run_ticket_checks(
     pr_info: dict[str, str] = {}
 
     if "contract_exists" in enabled_checks:
-        check_result, contract_path = _check_contract_exists(
-            ticket_id, contract_root, extra_contract_roots
-        )
+        check_result, contract_path = _check_contract_exists(ticket_id, contract_root)
         checks.append(check_result)
 
     if "receipt_exists" in enabled_checks:
-        contract_paths = _ticket_contract_paths(
-            ticket_id, contract_root, extra_contract_roots
-        )
-        checks.append(_check_receipt_exists(ticket_id, contract_paths or contract_path))
+        checks.append(_check_receipt_exists(ticket_id, contract_path))
 
     if "pr_merged" in enabled_checks:
         pr_check, pr_info = _check_pr_merged(
@@ -1229,16 +1159,6 @@ class HandlerDodSweepOrchestrator:
                 enabled_checks=request.enabled_checks,
                 gh_repos=gh_repos,
                 dry_run=request.dry_run,
-                extra_contract_roots=(
-                    tuple(
-                        Path(r).expanduser().resolve() for r in request.contract_roots
-                    )
-                    + (
-                        _registry_contract_roots(ticket_id)
-                        if request.registry_contract_roots
-                        else ()
-                    )
-                ),
                 gh_find_merged_pr_fn=self._gh_find_merged_pr_fn,
                 gh_pr_checks_pass_fn=self._gh_pr_checks_pass_fn,
             )

@@ -1,7 +1,7 @@
 """OMN-25104 retires the bindings of criteria its ticket no longer carries.
 
-The ticket carries AC1 to AC3, AC5, AC6 and AC8 to AC16. The contract's AC4, AC7
-and AC17 items claim criteria deleted from the ticket, so dod-verify reports CRITERIA_DRIFT
+The ticket carries AC1, AC2, AC3 and AC5. The contract's AC4 and AC7 items
+claim criteria deleted from the ticket, so dod-verify reports CRITERIA_DRIFT
 until each is retired with a typed supersedes_ac_binding entry.
 """
 
@@ -18,7 +18,6 @@ _CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "OMN-25104.yaml"
 _DELETED = {
     ("dod-omn25104-ac4", "AC4"),
     ("dod-omn25104-ac7", "AC7"),
-    ("dod-omn25104-sweep-reads-both-repository-contracts", "AC17"),
 }
 
 
@@ -35,5 +34,5 @@ def _retirements() -> set[tuple[str, str]]:
     return found
 
 
-def test_the_deleted_ac4_ac7_and_ac17_bindings_are_retired() -> None:
+def test_the_deleted_ac4_and_ac7_bindings_are_retired() -> None:
     assert _retirements() == _DELETED

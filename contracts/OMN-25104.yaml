@@ -96,7 +96,7 @@ dod_evidence:
         check_value: uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25104 --kind test -- uv run --frozen pytest tests/nodes/node_projection_done_items tests/nodes/node_done_items_compute -q --no-cov -m 'not kafka'
         cwd: .
   - id: dod-omn25104-deleted-criteria-retired
-    description: AC4, AC7 and AC17 are no longer on the ticket; this item carries their typed retirements, and its test checks that the contract retires exactly those three bindings.
+    description: AC4 and AC7 are no longer on the ticket; this item carries their typed retirements, and its test checks that the contract retires exactly those two bindings.
     source: manual
     binds_ac:
       - AC1
@@ -117,12 +117,6 @@ dod_evidence:
         reason: OMN-25104 carries no AC7 on the ticket now (AC1, AC2, AC3 and AC5 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.
         retired_by: claude-code-q-close25104-0835
         retired_at: '2026-11-28T09:00:00Z'
-      - item: dod-omn25104-sweep-reads-both-repository-contracts
-        label: AC17
-        reason_kind: no_longer_applicable
-        reason: OMN-25104 carries no AC17 on the ticket now (the live ticket lists AC1 to AC3, AC5, AC6, AC8 to AC16); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.
-        retired_by: claude-code-q-dw7287b-1805c
-        retired_at: '2026-12-04T18:30:00Z'
   - id: dod-omn25104-dashboard-host-serve-mode
     description: AC3 reaches the dev dashboard through the host node's serve mode, which pins an omnidash ref, runs the declared build and renders a server-entry unit with the declared env files and port. The serve cases fail on the merge base, where the node renders only the Vite dev unit.
     source: manual
@@ -198,15 +192,6 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/ci/test_onex_pins_dashboard_1118_omn25104.py -q -p no:randomly
-        cwd: .
-  - id: dod-omn25104-sweep-reads-both-repository-contracts
-    description: The DoD sweep reads the ticket's contract from every repository that carries one and merges their bindings, because OMN-25104's criteria are bound in omnimarket's contract (AC1, AC2, AC5) and omnidash's (AC3, AC6). The cases fail on the merge base, where the sweep takes one contract_root.
-    source: manual
-    binds_ac:
-      - AC17
-    checks:
-      - check_type: test_passes
-        check_value: uv run pytest -q tests/test_dod_sweep_two_repo_contracts_omn25104.py tests/test_golden_chain_dod_sweep_orchestrator.py --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn25104-ac8-release-1118-pinned
     description: AC8 the pin names OmniDash v1.1.18, its published asset and sha256, which exist only once the signed tag and release assets do. The pin test fails on the v1.1.17 pin. omnidash's own release-version test runs in omnidash's contract.
