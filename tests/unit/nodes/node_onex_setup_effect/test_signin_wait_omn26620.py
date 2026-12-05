@@ -47,3 +47,23 @@ async def test_signin_wait_hints(
     assert "Waiting" in said, said
     assert "Esc to cancel" in said, said
     assert ("any device" in said) is remote, said
+
+
+async def test_esc_hint_shows_before_the_first_line(disk: _Disk) -> None:
+    """S4 (review of walkfix). The sign-in has printed nothing yet (slow
+    network): the screen already says Esc to cancel."""
+    import asyncio
+
+    class _Quiet(_Onex):
+        async def stream(self, argv, emit, stdin=None):  # type: ignore[no-untyped-def]
+            self.calls.append(argv)
+            await asyncio.Event().wait()
+            return 0
+
+    onex = _Quiet(disk)
+    app = _app(onex)
+    async with app.run_test() as pilot:
+        await pilot.pause(0.3)
+        await _choose(pilot, 0)
+        said = _said(app)
+    assert "Esc to cancel" in said, said

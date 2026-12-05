@@ -126,7 +126,9 @@ class HandlerSetupClaude:
         if not settings_path.exists():
             if backup and Path(backup).exists():
                 settings_path.parent.mkdir(parents=True, exist_ok=True)
-                settings_path.write_text(Path(backup).read_text(encoding="utf-8"))
+                settings_path.write_text(
+                    Path(backup).read_text(encoding="utf-8"), encoding="utf-8"
+                )
                 return f"restored missing {settings} from {backup}"
             return ""
         current = json.loads(settings_path.read_text(encoding="utf-8"))

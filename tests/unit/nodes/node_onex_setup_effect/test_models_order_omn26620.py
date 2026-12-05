@@ -428,3 +428,27 @@ async def test_remove_window_is_spaced() -> None:
         buttons = next(i for i, s in enumerate(lines) if "Cancel" in s)
         assert not lines[buttons - 1].strip(" │"), lines
         assert lines[buttons].rstrip(" │").endswith("Remove"), lines
+
+
+async def test_ctrl_c_asks_while_a_model_test_runs() -> None:
+    """AC39 on the Models page: Ctrl+C during t asks "Stop it and quit?";
+    Esc keeps onex open, Stop and quit quits."""
+    backend = Backend(delay=60)
+    the_app = app(backend)
+    async with the_app.run_test(size=_SIZE) as pilot:
+        await _open(pilot)
+        await _go_to(pilot, the_app, AION3)
+        await pilot.press("t")
+        await settle(pilot)
+        await pilot.press("ctrl+c")
+        await settle(pilot)
+        assert "Stop it and quit?" in screen_text(the_app)
+        await pilot.press("escape")
+        await settle(pilot)
+        assert the_app.is_running
+        assert "Stop it and quit?" not in screen_text(the_app)
+        await pilot.press("ctrl+c")
+        await settle(pilot)
+        await pilot.press("tab", "enter")
+        await settle(pilot)
+        assert the_app.return_code == 0

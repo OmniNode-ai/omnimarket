@@ -1830,6 +1830,7 @@ class SignInScreen(Screen[None]):
         self._heard = []
         self._raw.clear()
         self._choices(False)
+        self.say("\n".join(_sign_in_wait_hints()))
         self._signing = True
         try:
             code = await runner.stream(argv, self._hear)
