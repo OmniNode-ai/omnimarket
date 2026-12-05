@@ -1,0 +1,92 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+# ONEX Node Contract - onex sign-in effect (OMN-25070)
+#
+# A person signs in to the environment chosen in `onex settings` (dev by default)
+# against that environment's Keycloak: the browser flow with PKCE S256 and a
+# loopback redirect, or the device grant over ssh or with no browser. The tokens
+# are kept in ~/.onex/credentials.json at 0600 beside the machine credential of
+# `onex auth login`; `onex logout` revokes the refresh token and removes them.
+name: node_onex_sign_in_effect
+contract_name: node_onex_sign_in_effect
+node_name: node_onex_sign_in_effect
+contract_version: {major: 1, minor: 0, patch: 0}
+node_version: {major: 1, minor: 0, patch: 0}
+description: >
+  Signs a person in to an OmniNode environment from a terminal and keeps the
+  session. HandlerOnexSignIn runs the browser (authorization code with PKCE) and
+  device sign-ins, refreshes an expired access token, and revokes the refresh
+  token on sign-out; it verifies every ID token against the realm's keys and
+  refuses a token from another environment's issuer. Its SignInTokenFile keeps the
+  two tokens in the 0600 credentials file without touching any other entry.
+node_type: effect
+lifecycle: experimental
+input_model:
+  name: ModelSignInEnvironment
+  module: omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_environment
+  description: The environment to sign in to, read from onex_environments.yaml.
+output_model:
+  name: ModelSignInSession
+  module: omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_session
+  description: The signed-in account, its endpoints and its two tokens (never printed).
+
+handler:
+  name: HandlerOnexSignIn
+  module: omnimarket.nodes.node_onex_sign_in_effect.handlers.handler_onex_sign_in
+  class: HandlerOnexSignIn
+  input_model: omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_environment.ModelSignInEnvironment
+  output_model: omnimarket.nodes.node_onex_sign_in_effect.models.model_sign_in_session.ModelSignInSession
+
+# The requests the handler makes, all to the environment's own Keycloak realm,
+# at the endpoints its discovery document advertises.
+endpoints:
+  discovery:
+    path: /.well-known/openid-configuration
+    method: GET
+    description: "The realm's endpoints and issuer."
+  token:
+    path: /protocol/openid-connect/token
+    method: POST
+    description: "Code exchange, device-code poll and refresh."
+  device_authorization:
+    path: /protocol/openid-connect/auth/device
+    method: POST
+    description: "Starts a device sign-in (with a PKCE challenge)."
+  revocation:
+    path: /protocol/openid-connect/revoke
+    method: POST
+    description: "Revokes the refresh token on sign-out."
+
+# Run from `onex login`, `onex logout` and `onex settings` and from the TUI's
+# /login, /logout and /settings, which run those commands: no bus topic.
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: "onex login | onex logout | onex settings, which build the handler in process"
+  on_demand:
+    command: onex login
+    owner: OmniNode Platform Team
+metadata:
+  transport_type: local
+  description: A person's sign-in to OmniNode through the onex login, logout and settings commands.
+
+# What HandlerOnexSignIn's constructor needs; the onex login, logout and settings
+# commands build both and pass them in.
+dependencies:
+  - name: "environment"
+    dependency_type: "internal"
+    description: "ModelSignInEnvironment: the realm, client id and issuer of the environment chosen in onex settings."
+    required: true
+  - name: "http"
+    dependency_type: "service"
+    description: "httpx.Client used for every request to that environment's Keycloak realm."
+    required: true
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles: []
+  idempotent: false
+  timeout_ms: 300000
