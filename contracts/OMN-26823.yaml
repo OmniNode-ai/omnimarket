@@ -22,6 +22,9 @@ requirements:
       - id: "AC2"
         statement: >-
           the golden-chain test fails with the write hop removed -- falsifier: uv run pytest on the same test with the write hop removed in the contract fails
+      - id: "AC3"
+        statement: >-
+          the pull request is ready and handed off -- falsifier: grep the ledger for the handoff MSG naming omnimarket#7297 and its head
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -51,6 +54,17 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_lane_work_orchestrator/test_worker_brief_chain.py tests/nodes/node_lane_work_worker_brief_write_effect -k 'removed or refused or digest or written' -q --no-cov -n 0 -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26823-ready-and-handed-off"
+    description: >-
+      The pull request is ready and handed off: the ready pull request, the head-specific Lab comment and the handoff MSG
+      are operational evidence read from the watcher and the ledger; the hosted proxy is the chain test the pull request
+      carries.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_lane_work_orchestrator/test_worker_brief_chain.py -k 'golden_chain' -q --no-cov -n 0 -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
   - id: "dod-omn26823-start-brief-integration-proof"
     description: >-
