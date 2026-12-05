@@ -13,6 +13,8 @@ requirements:
         statement: "AC1: the board's delegation rows read their verdict from the newest scheduled ten-check run (the same records the lab run writes, through their declared reader), with the run id and time shown on each row -- falsifier: the board shows a check red whose newest scheduled run passed, or shows no run id"
       - id: AC2
         statement: "AC2: a check whose newest scheduled run is older than its declared freshness reads stale on the board, not green or red -- falsifier: a check with no run in its window shows green or red"
+      - id: AC3
+        statement: "AC3: after the change is published, the board and the newest scheduled run agree on all ten checks -- falsifier: any check differs between the two in the first publish after the change"
 evidence_requirements:
   - kind: tests
     description: The scheduled-run reading tests fail at origin/dev and pass at the pushed head.
@@ -37,6 +39,14 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_beta_board_effect -k "stale" -q --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn26921-ten-agree
+    description: "AC3: fed one scheduled run of ten, the board reads all ten checks as that run recorded them. The live comparison of the first publish after merge is a post-merge read."
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_beta_board_effect/test_scheduled_run_reading.py -k "ten_of_ten" -q --no-cov -p no:cacheprovider
         cwd: .
   - id: dod-omn26921-integration-proof
     description: 'Run the beta board tests on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check. It binds no acceptance criterion.'
