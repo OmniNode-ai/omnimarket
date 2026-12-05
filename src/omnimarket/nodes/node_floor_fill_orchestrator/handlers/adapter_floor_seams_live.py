@@ -66,6 +66,9 @@ from omnimarket.nodes.node_floor_task_ticket_effect.handlers import (
 from omnimarket.nodes.node_floor_task_ticket_payload_compute.handlers.handler_floor_task_ticket_payload import (
     HandlerFloorTaskTicketPayload,
 )
+from omnimarket.nodes.node_lane_host_pool_snapshot_effect.handlers.pool_snapshot_refusals import (
+    ACCOUNTS_UNREAD_PREFIX,
+)
 
 #: The stop class (the andon registry's ``repository-without-lander``) whose refusal holds new lanes: landing is stuck.
 BRAKE_STOP_CLASS = "repository-without-lander"
@@ -102,10 +105,29 @@ class LiveFloorPool:
             raise FloorFillUnreadableError(f"pool-snapshot:{error}") from error
         if not snapshot.readings:
             raise FloorFillUnreadableError("pool-snapshot:no-host-readings")
+        # A host whose token pool read failed is written as zero slots with an ``accounts-unread`` refusal: that is an
+        # unread pool, never zero free slots. A host with empty engines and no refusal is a writer fault, read the same way.
+        unread = [
+            f"{reading.name}: {reading.lane_admission_refusal}"
+            for reading in snapshot.readings
+            if (reading.lane_admission_refusal or "").startswith(ACCOUNTS_UNREAD_PREFIX)
+        ]
+        if unread:
+            raise FloorFillUnreadableError(f"pool-snapshot:{'; '.join(unread)}")
+        faulted = [
+            reading.name
+            for reading in snapshot.readings
+            if reading.lane_admission_refusal is None and not reading.engines
+        ]
+        if faulted:
+            raise FloorFillUnreadableError(
+                f"pool-snapshot:{', '.join(faulted)}: engines empty with no admission refusal"
+            )
         return sum(
             reading.lane_slots
             for reading in snapshot.readings
             if reading.lane_admission_refusal is None
+            and self._engine in reading.engines
         )
 
 
