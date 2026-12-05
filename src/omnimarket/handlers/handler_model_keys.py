@@ -694,6 +694,14 @@ def model_handler() -> HandlerModelSetup:
     return HandlerModelSetup(write_model_list=_write_model_list)
 
 
+def key_was_kept(status: str) -> bool:
+    """Whether :func:`add_key` keeps a key whose first test ended ``status``.
+
+    A throttled test is no verdict on the key (OMN-21464).
+    """
+    return status in ("passed", "throttled")
+
+
 def add_key(
     provider: str,
     key: str,
@@ -758,8 +766,7 @@ def add_key(
         (result,) = handler.handle(
             ModelModelSetupRequest(operation="test", provider=provider)
         ).tests
-        # A throttled test is no verdict on the key (OMN-21464), so it is kept.
-        kept = result.status in ("passed", "throttled")
+        kept = key_was_kept(result.status)
     finally:
         # Also on a refusal or Ctrl-C part way: nothing untested stays behind.
         if not kept and before is not None:

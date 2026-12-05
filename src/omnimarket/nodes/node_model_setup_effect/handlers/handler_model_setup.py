@@ -892,11 +892,21 @@ class HandlerModelSetup:
                 self._write_results(results_now)
         if failed is not None and models_reason is not None:
             said = plain_failure(
-                failed.reason, label="Local Model", local=True, endpoint=endpoint
+                failed.reason,
+                label="Local Model",
+                local=True,
+                endpoint=endpoint,
+                headline=True,
+                then="add it again",
             )
+            # A silent server's sentence is whole; other causes name the URL.
+            if not said.startswith("No model answered:"):
+                said = (
+                    f"{base} does not answer an OpenAI-compatible models or chat "
+                    f"request: {said}."
+                )
             raise LocalModelUrlRefusedError(
-                f"{base} does not answer an OpenAI-compatible models or chat "
-                f"request: {said}. Nothing was changed",
+                f"{said} Nothing was changed",
                 detail=f"GET /v1/models: {models_reason}; chat: {failed.reason}",
             )
         return ModelModelSetupResult(

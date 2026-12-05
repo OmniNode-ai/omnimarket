@@ -9,12 +9,17 @@ Failure modes:
   S4  the add prints a store path or a credential id (AC52).
   E1  add, test or list prints routing codes instead of what to do (AC51).
   E2  the detail is lost: --verbose no longer shows it (AC51).
+  R1  an add that was rolled back reads as saved (review of f8cca3e7).
+  R2  a silent model is not said in AC51's sentence.
+  R3  the app shows a failed add's routing codes or a terminal command.
+  R4  a failed openai_compatible add with --url leaves a key or a base URL.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import re
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -24,12 +29,18 @@ import yaml
 from click.testing import CliRunner
 
 from omnimarket.cli.cli_secret import models_group
+from omnimarket.handlers import handler_model_keys as model_keys
+from omnimarket.handlers import openai_compatible_endpoint as endpoints
 from omnimarket.handlers.routing import byok_model_discovery
 from omnimarket.inference.local_byok_credential_adapter import (
     LocalByokCredentialStore,
     resolve_local_byok_credential_models,
     resolve_local_byok_credential_ref,
 )
+from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_result import (
+    ModelModelTestResult,
+)
+from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from tests.unit.cli.test_model_setup_local_url_omn21162 import server
 
 pytestmark = pytest.mark.unit
@@ -119,7 +130,7 @@ class _Pinned:
         )
         tested = model or local
         if tested is None:
-            provider = backend_id.removeprefix("byok-")
+            provider = backend_id.removeprefix("byok-").replace("-", "_")
             tested = resolve_local_byok_credential_models(provider)[0]
         if tested in self.failing:
             return 1, "", self.failing[tested]
@@ -295,6 +306,103 @@ def test_a_server_that_answers_nothing_is_said_plainly(
     done = _add_local("http://127.0.0.1:9", _A)
     assert done.exit_code == 1, done.output
     _plain(done.output)
-    assert "did not respond" in done.output
+    assert (
+        "No model answered: the local model at http://127.0.0.1:9 did not respond. "
+        "Check it is running, then add it again." in done.output
+    ), done.output
     assert "Nothing was" in done.output
     assert _backends(state) == []
+
+
+def test_models_test_says_the_silent_model_in_the_whole_sentence(
+    server: str, pinned: _Pinned
+) -> None:
+    """R2."""
+    assert _add_local(server, _A).exit_code == 0
+    pinned.failing = {_A: _UNREACHABLE}
+    done = _models("test", "local")
+    assert re.search(
+        r"No model answered: the local model at http://\S+ did not respond\. "
+        r"Check it is running, then run onex models test\.",
+        done.output,
+    ), done.output
+
+
+def test_a_failed_add_says_the_silent_model_and_no_test_command(
+    server: str, pinned: _Pinned
+) -> None:
+    """R2. Nothing was saved, so there is nothing to test."""
+    pinned.failing = {_A: _UNREACHABLE}
+    done = _add_local(server, _A)
+    assert done.exit_code == 1, done.output
+    assert "No model answered: the local model" in done.output, done.output
+    assert "then run onex models test" not in done.output
+    assert "Nothing was saved." in done.output
+
+
+@pytest.mark.parametrize("status", ["not_set_up", "failed"])
+def test_a_rolled_back_add_never_reads_as_saved(
+    monkeypatch: pytest.MonkeyPatch, state: Path, status: str
+) -> None:
+    """R1. The CLI keeps exactly what ``add_key`` keeps."""
+    result = ModelModelTestResult(
+        provider="openrouter",
+        status=status,
+        tested_at="2026-12-05T00:00:00+00:00",
+        model=_KEY_A,
+    )
+    monkeypatch.setattr(model_keys, "add_key", lambda *_a, **_k: result)
+    done = _add_key(_FIRST_KEY, _KEY_A)
+    assert done.exit_code == 1, done.output
+    assert "Nothing was saved." in done.output, done.output
+
+
+@pytest.mark.parametrize("kind", list(_FAILURES))
+def test_the_app_says_a_failed_add_without_codes_or_commands(kind: str) -> None:
+    """R3."""
+    raw, said = _FAILURES[kind]
+    row = {
+        "provider": "local",
+        "status": "failed",
+        "model": _A,
+        "reason": raw,
+        "endpoint": "http://127.0.0.1:9/v1/chat/completions",
+    }
+    line = cli_tui._not_saved(("models", "add", "local"), [row])
+    assert line is not None
+    _plain(line)
+    assert said.removeprefix("not with ") in line, line
+    assert "onex " not in line
+    assert "--" not in line
+
+
+def _add_endpoint(url: str, key: str) -> Any:
+    return _models("add", "openai_compatible", "--url", url, "--model", _KEY_A, key=key)
+
+
+def test_a_failed_openai_compatible_add_stores_no_key_and_no_url(
+    state: Path, pinned: _Pinned
+) -> None:
+    """R4."""
+    pinned.failing = {_KEY_A: _UNREACHABLE}
+    done = _add_endpoint("http://127.0.0.1:9/v1", _FIRST_KEY)
+    assert done.exit_code == 1, done.output
+    assert "Nothing was saved." in done.output, done.output
+    assert _stored_key("openai_compatible") is None
+    assert resolve_local_byok_credential_ref("openai_compatible") is None
+    assert endpoints.stored_base_url("openai_compatible") is None
+
+
+def test_a_failed_openai_compatible_replacement_keeps_the_key_and_url(
+    state: Path, pinned: _Pinned
+) -> None:
+    """R4."""
+    first = _add_endpoint("http://127.0.0.1:9/v1", _FIRST_KEY)
+    assert first.exit_code == 0, first.output
+    url = endpoints.stored_base_url("openai_compatible")
+    assert url is not None
+    pinned.failing = {_KEY_A: _UNREACHABLE}
+    done = _add_endpoint("http://127.0.0.1:10/v1", _SECOND_KEY)
+    assert done.exit_code == 1, done.output
+    assert _stored_key("openai_compatible") == _FIRST_KEY
+    assert endpoints.stored_base_url("openai_compatible") == url

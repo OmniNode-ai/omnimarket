@@ -36,9 +36,21 @@ _KINDS: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 
 def plain_failure(
-    reason: str | None, *, label: str, local: bool, endpoint: str | None = None
+    reason: str | None,
+    *,
+    label: str,
+    local: bool,
+    endpoint: str | None = None,
+    headline: bool = False,
+    then: str = "",
+    app: bool = False,
 ) -> str:
-    """What failed and what to do about it, for ``label``'s test."""
+    """What failed and what to do about it, for ``label``'s test.
+
+    ``headline`` says a silent model in AC51's sentence, "No model answered:
+    ... Check ..., then ``then``." ``app`` words the fix without a terminal
+    command or flag, for the onex app's pages.
+    """
     raw = " ".join((reason or "").split())
     if not _INTERNAL.search(raw):
         return raw or "the test did not pass"
@@ -49,20 +61,26 @@ def plain_failure(
     )
     if kind == "key":
         fix = (
-            "If it needs one, add it with --key"
+            f"If it needs one, add it{'' if app else ' with --key'}"
             if local
             else "Check the key and add it again"
         )
         return f"{who} refused the key. {fix}"
     if kind == "model":
-        return f"{who} does not offer this model. Name one it does with --model"
+        fix = "Pick one it does" if app else "Name one it does with --model"
+        return f"{who} does not offer this model. {fix}"
     if kind == "silent":
         check = "it is running" if local else "your network and the provider's status"
-        return f"{who} did not respond. Check {check}"
+        if not headline:
+            return f"{who} did not respond. Check {check}"
+        after = f", then {then}" if then else ""
+        return f"No model answered: {who} did not respond. Check {check}{after}."
     if kind == "quality":
         return f"{who} answered, but not with what the test asked. Try another model"
     if kind == "busy":
         return f"{who} is busy (throttled). Try again shortly"
+    if app:
+        return f"{who} did not pass the test. Check it, then add it again"
     return f"{who} did not pass the test. Run onex models test --verbose to see why"
 
 

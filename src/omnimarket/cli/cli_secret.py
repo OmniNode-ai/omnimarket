@@ -972,7 +972,7 @@ def add_model(
         )
     except model_keys.ModelKeyRefusedError as refusal:
         raise _refused(refusal) from None
-    saved = result.status != "failed"
+    saved = model_keys.key_was_kept(result.status)
     _show_model_test(result, as_json, verbose=verbose, saved=saved)
     if not saved and not as_json:
         click.echo("Nothing was saved. Fix it, then add it again.")

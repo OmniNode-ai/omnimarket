@@ -19,13 +19,17 @@ from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_result im
 NOT_ROUTED = "Delegation does not use this key until its test passes."
 
 
-def model_test_words(result: ModelModelTestResult) -> str:
+def model_test_words(
+    result: ModelModelTestResult, *, headline: bool = False, then: str = ""
+) -> str:
     """A failed or throttled test's reason in plain words (OMN-26620 AC51)."""
     return plain_failure(
         result.reason,
         label=provider_labels.MODEL_LABELS[result.provider],
         local=result.provider == LOCAL_URL_PROVIDER,
         endpoint=result.endpoint,
+        headline=headline,
+        then=then,
     )
 
 
@@ -62,7 +66,10 @@ def show_model_test(
         show_detail(result.reason, verbose)
     elif result.status == "failed":
         failed_on = f"{result.model}: " if result.model else ""
-        click.echo(f"{label} ✗ {failed_on}{model_test_words(result)}")
+        # A rolled-back add has nothing to test again (AC52).
+        then = "run onex models test" if saved else ""
+        words = model_test_words(result, headline=True, then=then)
+        click.echo(f"{label} ✗ {failed_on}{words}")
         if saved:
             if result.provider != LOCAL_URL_PROVIDER:
                 # OMN-21259: a key that failed its test is kept but not routed.

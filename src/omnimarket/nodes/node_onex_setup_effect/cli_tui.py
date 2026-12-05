@@ -99,6 +99,7 @@ from omnimarket.enums.enum_dashboard_start_fault import (
     UPDATING_LOCAL_DATA,
     dashboard_sentences,
 )
+from omnimarket.handlers.model_failure_words import plain_failure
 from omnimarket.handlers.routing.provider_feature_flags import provider_turned_off
 from omnimarket.models.model_catalog_entry import Deployment, ModelCatalogEntry
 from omnimarket.models.model_local_server_details import ModelLocalServerDetails
@@ -1121,10 +1122,22 @@ def _not_saved(
     row = next((r for r in rows if r.get("status") == "failed"), None)
     if row is None:
         return None
-    reason = plain_reason(str(row.get("reason") or ""), tui_design().reason_chars)
-    return _say(
-        "model_not_saved", model=str(row.get("model")), reason=reason or "failed"
+    raw = " ".join(str(row.get("reason") or "").split())
+    provider = str(row.get("provider") or (argv[2:3] and argv[2]) or "")
+    endpoint = row.get("endpoint")
+    local = provider == "local"
+    # Loaded on use: the module pulls in the inference stack (fast start).
+    labels = _lazy("omnimarket.handlers.model_provider_labels").MODEL_LABELS
+    reason = plain_failure(
+        raw,
+        label=labels.get(provider, provider or "the provider"),
+        local=local,
+        endpoint=str(endpoint) if endpoint else None,
+        app=True,
     )
+    if reason == raw:  # not delegation's own words: shorten it as any reason
+        reason = plain_reason(raw, tui_design().reason_chars) or "failed"
+    return _say("model_not_saved", model=str(row.get("model")), reason=reason)
 
 
 def _tested_line(provider: str, result: Mapping[str, object]) -> Text:
