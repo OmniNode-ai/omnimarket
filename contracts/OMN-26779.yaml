@@ -42,13 +42,14 @@ dod_evidence:
         cwd: "${OMNI_HOME}"
   - id: "dod-omn26779-observed-vs-not-observable"
     description: >-
-      AC2: grep -L for NOT REMOTELY OBSERVABLE over the three reports lists none. The check prints the listed files and fails when any is listed.
+      AC2: grep -L for NOT REMOTELY OBSERVABLE over the three reports lists none. The check fails when a report file is missing or any is listed.
     source: "manual"
     binds_ac: ["AC2"]
     execution_scope: "local_done_gate"
     checks:
       - check_type: "command"
         check_value: >-
-          test -z "$(grep -L 'NOT REMOTELY OBSERVABLE' .claude_scratch/reports/q-tkt26779-1356-h053-*.md
-          .claude_scratch/reports/q-tkt26779-1356-h051-*.md .claude_scratch/reports/q-tkt26779-1356-h202-*.md)"
+          set -- .claude_scratch/reports/q-tkt26779-1356-h053-*.md .claude_scratch/reports/q-tkt26779-1356-h051-*.md
+          .claude_scratch/reports/q-tkt26779-1356-h202-*.md; test "$#" -eq 3 && test -f "$1" && test -f "$2" && test -f "$3" &&
+          test -z "$(grep -L 'NOT REMOTELY OBSERVABLE' "$1" "$2" "$3")"
         cwd: "${OMNI_HOME}"
