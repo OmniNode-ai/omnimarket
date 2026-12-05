@@ -81,6 +81,7 @@ from textual.screen import ModalScreen, Screen
 from textual.theme import Theme
 from textual.timer import Timer
 from textual.visual import VisualType
+from textual.widget import Widget
 from textual.widgets import (
     Button,
     DataTable,
@@ -1261,9 +1262,13 @@ _ResultT = TypeVar("_ResultT")
 
 def _tab_hint(name: str) -> Text:
     """A tab's one footer line: each part's first word is its key, in bold."""
+    return _hint_text(_say(name))
+
+
+def _hint_text(sentence: str) -> Text:
     text = Text(no_wrap=True, overflow="ellipsis")
     separator = _say("hint_separator")
-    for position, part in enumerate(_say(name).split(separator)):
+    for position, part in enumerate(sentence.split(separator)):
         key, _, action = part.partition(" ")
         if position:
             text.append(separator, style=_style("muted"))
@@ -4398,44 +4403,51 @@ class DelegationScreen(_TabbedScreen[None]):
     _NOTE_LINES: ClassVar[int] = 3
 
     def _put_note(self, widget: Static, line: Text | str) -> None:
+        before = str(widget.render())
         super()._put_note(widget, line)
-        for box in self.query("#dnote-box").results(_NoteBox):
-            box.scroll_home(animate=False)
+        if str(widget.render()) != before:  # new words are read from the top
+            for box in self.query("#dnote-box").results(_NoteBox):
+                box.scroll_home(animate=False)
         self._say_claude_once()
         self.call_after_refresh(self._fit_tasks)
 
     def _say_claude_once(self) -> None:
-        """A missing Claude Code is said in one place: not beside the switch
-        while the note says the same (AC95)."""
-        if self._claude_state != "not_installed":
-            return
+        """A missing Claude Code is said in one place, beside the switch: a note
+        that only repeats it is not drawn (AC95)."""
         for claude in self.query("#claude").results(Static):
-            note = self.query_one("#dnote", Static)
-            claude.display = not (
-                note.display and str(note.render()) == str(claude.render())
-            )
+            for box in self.query("#dnote-box").results(_NoteBox):
+                note = self.query_one("#dnote", Static)
+                box.display = not (
+                    self._claude_state == "not_installed"
+                    and claude.display
+                    and str(note.render()) == str(claude.render())
+                )
 
     @_when_built
     def _fit_tasks(self) -> None:
-        """Keep the spacing, the switch and a task row under Recent tasks on any
-        window: the note and the words beside the switch scroll in what is left.
-        With room for all of it, nothing changes."""
-        if not self.query("#recent") or not self.query("#dsays"):
-            return  # no single switch, or a fit landing as the tab is taken down
+        """Keep the spacing, the switch, the first-model line and a task row
+        under Recent tasks on any window: the note and the words beside the
+        switch scroll in what is left. With room for all of it, nothing
+        changes."""
+        if not self.query("#recent"):
+            return  # a fit landing as the tab is taken down
         grid = self.query_one("#deleg")
-        if not grid.size.height:
+        says = self.query("#dsays")
+        panels = list(grid.query("#claude-panel, #today-panel"))
+        capped = [*says, *grid.query("#dsingle, #dnote-box"), *panels]
+        if not (says and grid.size.height):
+            self._unfit(capped)
             return
-        says = self.query_one("#dsays")
-        single = self.query_one("#dsingle")
         note = self.query_one("#dnote")
         box = self.query_one("#dnote-box")
-        route = self.query_one("#deleg-route")
-        panels = list(grid.query("#claude-panel, #today-panel"))
         spacing = tui_design().spacing
-        note_lines = note.outer_size.height if note.display else 0
+        note_lines = note.outer_size.height if note.display and box.display else 0
         route_lines = self.query_one("#deleg-first").outer_size.height or 1
         switch_lines = self.query_one("#dturn").outer_size.height or 3
-        words = max(switch_lines, says.virtual_size.height)
+        # The state's heading is counted whether or not this fit last drew it.
+        head = self.query_one("#dsays-head")
+        said = says.first().virtual_size.height + (0 if head.display else 1)
+        words = max(switch_lines, said)
         # The grid's blank line above and below, and the gap between its rows.
         free = grid.outer_size.height - 2 - spacing.row_gap
 
@@ -4445,28 +4457,59 @@ class DelegationScreen(_TabbedScreen[None]):
 
         wanted = self._TASK_LINES if self.has_class("-has-tasks") else 1
         margin = 0 if self.has_class("-stacked") else 1
-        fitted = words + note_lines + margin + route_lines > room(wanted)
-        self.set_class(fitted, "-fitted")
-        if not fitted:
-            for widget in (says, single, box, *panels):
-                widget.styles.max_height = None
-            route.display = True
+        if words + note_lines + margin + route_lines <= room(wanted):
+            self._unfit(capped)
             return
+        self.add_class("-fitted")
         # A missing Claude Code's instruction is read whole, not scrolled to.
-        held = words if self._claude_state == "not_installed" else switch_lines
+        missing = self._claude_state == "not_installed"
         enough = min(note_lines, self._NOTE_LINES)
         tasks = wanted
-        if room(tasks) - held - route_lines < enough:
+        if room(tasks) - (words if missing else switch_lines) - route_lines < enough:
             tasks = 1
-        route.display = room(tasks) - held - route_lines >= enough
-        inside = room(tasks) - (route_lines if route.display else 0)
+        inside = room(tasks) - route_lines
+        # Its heading says what the switch already shows: it goes before a line
+        # of the instruction does.
+        head.display = not (missing and words > inside)
+        held = words - (0 if head.display else 1) if missing else switch_lines
         note_room = max(0, min(note_lines, inside - held))
         lines = max(switch_lines, inside - note_room)
         box.styles.max_height = note_room
-        for widget in (says, single):
+        for widget in [*says, *grid.query("#dsingle")]:
             widget.styles.max_height = lines
         for panel in panels:
             panel.styles.max_height = room(tasks) + self._PANEL_LINES
+        self.call_after_refresh(self.show_hint)
+
+    def _unfit(self, capped: Sequence[Widget]) -> None:
+        """Everything at its own height."""
+        self.remove_class("-fitted")
+        for widget in capped:
+            widget.styles.max_height = None
+        for head in self.query("#dsays-head"):
+            head.display = True
+        self.call_after_refresh(self.show_hint)
+
+    @_when_built
+    def show_hint(self) -> None:
+        """The key line, with how to read what is out of sight (W9): Page Down
+        pages the words and the note while the keyboard is in their panel."""
+        sentence = _say(self.hint_key())
+        focused = self.focused
+        if (
+            focused is not None
+            and any(isinstance(w, _ClaudePanel) for w in focused.ancestors)
+            and any(
+                box.display and box.virtual_size.height > box.size.height > 0
+                for box in self.query("#dsays, #dnote-box")
+            )
+        ):
+            separator = _say("hint_separator")
+            parts = sentence.split(separator)
+            parts.insert(-2, _say("hint_more"))
+            sentence = separator.join(parts)
+        for line in self.query(HintLine):
+            line.update(_hint_text(sentence))
 
     def on_resize(self) -> None:
         super().on_resize()

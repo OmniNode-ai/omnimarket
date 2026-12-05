@@ -119,7 +119,9 @@ async def test_the_key_line_and_a_long_note_stay_above_the_buttons(
         for _ in range(8):
             await pilot.pause()
         keys = app.screen.query_one("#hint")
-        note = app.screen.query_one("#dnote")
+        # A note that only repeats the missing Claude Code is not drawn (AC95):
+        # the instruction beside the switch is what is read.
+        note = app.screen.query_one("#claude")
         keys_ok = keys.region.height > 0
         note_ok = _above(note, keys)
         regions = (keys.region, note.region)

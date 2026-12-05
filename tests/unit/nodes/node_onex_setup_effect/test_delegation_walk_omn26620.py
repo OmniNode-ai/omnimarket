@@ -10,6 +10,11 @@ Failure modes this suite is written against (enumerated before the code):
   W4  with Claude Code missing the install instruction is shown twice, before or
       after the switch is pressed.
   W5  with Claude Code missing the instruction is cut off.
+  W6  the first-model line and its Models link give way to a long note.
+  W7  a page with no single switch keeps the caps of an earlier fit.
+  W8  the note redrawn with the same words goes back to its top.
+  W9  words or a note are out of sight and the key line does not say how to
+      read them; or it says so when everything is in sight.
 """
 
 from __future__ import annotations
@@ -19,6 +24,7 @@ from typing import Any
 
 import pytest
 
+from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     command,
@@ -108,6 +114,10 @@ def _assert_kept(made: Any, height: int, rows: int) -> None:
     assert "Recent tasks" in screen_text(made)
     assert _list_lines(made) >= rows, screen_text(made)
     assert usage().recent[0].title in screen_text(made)
+    # W6: the first-model line and Models, where Enter can reach them.
+    assert "Tasks try" in screen_text(made), screen_text(made)
+    assert "Models ▸" in screen_text(made), screen_text(made)
+    assert made.screen.query_one("#deleg-models").region.height == 1
 
 
 @pytest.mark.parametrize("fix", [_DEFAULT, _LONG], ids=["default", "long"])
@@ -165,3 +175,67 @@ def _left_panel(made: Any) -> str:
     for piece in ("╭────────────╮", "│ ████   OFF │", "╰────────────╯", "│"):
         inner = inner.replace(piece, " ")
     return inner
+
+
+async def test_a_page_with_no_single_switch_drops_an_earlier_fit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """W7."""
+    monkeypatch.setattr(cli_tui.DelegationScreen, "_single", lambda _self: False)
+    made = _machine(monkeypatch)
+    async with made.run_test(size=(80, 24)) as pilot:
+        await start(pilot)
+        await command(pilot, "delegation")
+        screen: Any = made.screen
+        assert not screen.query("#dsays")
+        panel = screen.query_one("#claude-panel")
+        screen.set_class(True, "-fitted")
+        panel.styles.max_height = 7
+        screen._fit_tasks()
+        assert not screen.has_class("-fitted")
+        assert panel.styles.max_height is None
+
+
+async def test_the_same_note_again_keeps_the_readers_place(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """W8."""
+    made = _refusing(monkeypatch, _LONG)
+    async with made.run_test(size=(80, 24)) as pilot:
+        await start(pilot)
+        await command(pilot, "delegation")
+        await _flip(pilot)
+        screen: Any = made.screen
+        await pilot.press("pagedown")
+        await settle(pilot, 3)
+        box = screen.query_one("#dnote-box")
+        read = box.scroll_offset.y
+        assert read > 0
+        note = screen.query_one("#dnote")
+        screen._put_note(note, note.render())
+        await settle(pilot, 3)
+        assert box.scroll_offset.y == read
+        screen._put_note(note, "Something else. " * 40)
+        await settle(pilot, 3)
+        assert box.scroll_offset.y == 0
+
+
+async def test_the_key_line_says_how_to_read_what_is_out_of_sight(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """W9."""
+    made = _refusing(monkeypatch, _DEFAULT)
+    async with made.run_test(size=(80, 24)) as pilot:
+        await start(pilot)
+        await command(pilot, "delegation")
+        await _flip(pilot)
+        keys = screen_lines(made)[-1]
+        assert "pgdn more" in keys, screen_text(made)
+        assert keys.rstrip().endswith("esc back · ? keys"), keys
+        made.screen.query_one("#recent").focus()
+        await settle(pilot, 3)
+        assert "pgdn" not in screen_lines(made)[-1]  # it pages the list there
+        made.screen.query_one("#dturn").focus()
+        await pilot.resize_terminal(120, 40)
+        await settle(pilot, 8)
+        assert "pgdn" not in screen_lines(made)[-1], screen_text(made)

@@ -47,7 +47,8 @@ async def test_footer_is_the_mockups_hint_line(size: tuple[int, int], tab: str) 
     app = sup.app()
     async with app.run_test(size=size) as pilot:
         await sup.open_tab(pilot, app, tab)
-        lines = [_inner(line) for line in _lines(app)]
+        # Words out of sight on a short window add how to read them.
+        lines = [_inner(line).replace(" · pgdn more", "") for line in _lines(app)]
     hits = [line for line in lines if _FOOTER[tab] in line]
     assert len(hits) == 1, (_FOOTER[tab], lines)
 

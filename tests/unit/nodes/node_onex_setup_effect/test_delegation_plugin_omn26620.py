@@ -876,6 +876,15 @@ async def test_plugin_states_on_delegation(machine, size, scenario, monkeypatch)
             for says in panel.query("#dsays"):
                 says.scroll_home(animate=False)
             await pilot.pause()
+            # A capped note: read the rest with Page Down, as a user does.
+            if made.screen.query_one("#dnote").display:
+                for _ in range(3):
+                    await pilot.press("pagedown")
+                    await pilot.pause()
+                    said.append(painted(panel))
+                for box in panel.query("#dsays, #dnote-box"):
+                    box.scroll_home(animate=False)
+                await pilot.pause()
             return " ".join(said)
 
         def plugin_line():
