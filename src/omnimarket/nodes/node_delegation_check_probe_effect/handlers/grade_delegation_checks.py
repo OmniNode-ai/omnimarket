@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 from omnimarket.handlers.routing.delegation_check_responder_chain import (
     ModelChainResolution,
+    ModelResponderAttempt,
 )
 from omnimarket.models.overlay_documents.model_delegation_check_responders_overlay import (
     CHAIN_TIER_ORDER,
@@ -214,6 +215,28 @@ def grade_chain_tier_order(
         detail=f"the chain is declared {' then '.join(declared)}"
         if ok
         else f"the chain is declared {' then '.join(declared) or 'empty'}, not {' then '.join(CHAIN_TIER_ORDER)}",
+    )
+
+
+def grade_ladder_backends(
+    attempts: Sequence[ModelResponderAttempt],
+) -> tuple[ModelCheckClause, ...]:
+    """One clause per local backend of the ladder: it answers. A dead address turns the run red and is named (OMN-23172).
+
+    The chain falls through a dead local backend to OpenRouter and the serving-tier clause then agrees with the fallback, so
+    the run read green for six days. Liveness is asked of every local backend, chosen or not.
+    """
+    local_rung = CHAIN_TIER_ORDER[0]
+    return tuple(
+        ModelCheckClause(
+            name=f"gateway_ladder_backend_alive[{a.base_url}]",
+            ok=a.outcome != "no-answer",
+            detail=f"the ladder backend {a.base_url} answers on /v1/models"
+            if a.outcome != "no-answer"
+            else f"the ladder backend {a.base_url} did not answer on /v1/models: its address has no server, and traffic falls through to the next tier",
+        )
+        for a in attempts
+        if a.tier == local_rung and a.base_url
     )
 
 
