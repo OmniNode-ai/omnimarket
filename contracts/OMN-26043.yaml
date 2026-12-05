@@ -31,6 +31,17 @@ requirements:
   acceptance:
   - id: AC9
     statement: "AC9: a code answer whose fenced block holds member calls and sample strings the model wrote reads PASS on task_answer_traceable, and an invented path, ticket id or prose string beside or inside it still reads FAIL -- falsifier: tests/nodes/node_delegation_rubric_check_compute/test_authored_code_traceable_omn26043.py fails at the head, or its first test passes on the base commit"
+- id: req-omn26043-probes-grade-current-architecture
+  statement: No delegation probe source requires omnibase_compat, port 8090, the folded stability runtime container or the pre-move routing tiers module, and every retained clause still grades.
+  acceptance:
+  - id: AC1
+    statement: "AC1: the C13 and C29 probes no longer require omnibase_compat in the runtime identity, cite RULING 2026-11-03T18:02:39Z, and every other clause of each probe is still asserted (the clause list before and after is in the PR body) -- falsifier: a probe run against a runtime identity that lacks a retained clause's fact still reads FAIL, shown by a negative-control run id in the PR comment"
+  - id: AC2
+    statement: "AC2: the C14 probe imports the routing tiers path from where it lives after the omnimarket move, the move commit is named in the PR body, and the probe no longer fails with No module named omnimarket.routing.routing_tiers_path -- falsifier: the probe's own log on the PR head still contains that module error"
+  - id: AC3
+    statement: "AC3: the C11 and C12 probes read the dev lane's current front door and name what replaced port 8090 in the PR body -- falsifier: the newest C11 or C12 run still reads connection refused on http://<dev-201-host>:8090"
+  - id: AC4
+    statement: "AC4: the C15, C16 and C28 probes read the stability lane's current declarations and the folded runtime, naming the declaration they read -- falsifier: the newest C15, C16 or C28 run still names a missing gateway_url, ingress_url or the retired stability runtime container"
 evidence_requirements:
 - kind: tests
   description: The call's pricing function with the real pricing index restored and every socket connect and fetch refused, on a cold ONEX home.
@@ -530,4 +541,25 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_delegation_check_probe.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-probe-stale-facts-gone
+  description: "No source of the probe node or the build-checks node names omnibase_compat (retired, RULING 2026-11-03T18:02:39Z), port 8090, the folded stability runtime container or the pre-move routing tiers module; the scan fires on each planted stale fact; the tests were already green on the base commit because the stale facts had left the tree before this change, so this binds the state rather than a fix. This binds AC1 to AC4."
+  source: manual
+  binds_ac:
+  - AC1
+  - AC2
+  - AC3
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_probe_stale_facts_gone_omn26043.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-retained-identity-clause-fails
+  description: "The retained no_checkout clause of the delegation run reading still reads False for a checkout source and for a missing package and True for a registry identity with no omnibase_compat, the negative control of AC1. This binds AC1."
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_probe_stale_facts_gone_omn26043.py -q --no-cov -n 0 -p no:randomly
     cwd: .
