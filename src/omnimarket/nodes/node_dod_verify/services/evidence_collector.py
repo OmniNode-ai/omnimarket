@@ -948,6 +948,9 @@ _EXACT_PNPM_VERSION_RE = re.compile(r"\d+\.\d+\.\d+")
 # its own dependencies for Python tests in a repo with no Python project.
 _NPM_TEST_RUNNER = "npm test -- --run"
 _NPM_INVOCATION_RE = re.compile(r"(?:^|[;&|(]\s*|\bthen\s+|\bdo\s+)npm\s", re.MULTILINE)
+# OMN-26927: a command check that runs pytest is memoised per collector run.
+_PYTEST_COMMAND_RE = re.compile(r"\bpytest\b")
+
 _BARE_PYTEST_RUNNER = "uv run --no-project --with pytest --with pyyaml python -m pytest"
 
 # Directory inside a stage holding the pinned-pnpm shim. Prefixed and kept out
@@ -2471,6 +2474,15 @@ class EvidenceCollector:
         # check in the same project reports the same typed non-result
         # instead of paying the whole install budget again to fail again.
         self._hermetic_node_envs: dict[Path, tuple[Path | None, str | None]] = {}
+        # OMN-26927: the outcome of a ``test_passes`` or pytest command check, per
+        # run. A contract whose criteria each bind the same test command paid for
+        # the whole run once per criterion. Keyed by the resolved command, cwd,
+        # PATH, node stage and timeout ceiling; each item still records its own
+        # evidence row, and a failing shared command fails every item that binds it.
+        self._command_outcomes: dict[
+            tuple[str, str | None, str, str | None, float],
+            tuple[bool, str, ModelCommandCheckFailure | None, bool],
+        ] = {}
         # OMN-15382: the dod_evidence item id currently being checked, set by
         # ``_check_evidence_item`` before it runs that item's checks. Read by
         # ``_lookup_pr_for_ticket`` / ``_lookup_repo_for_ticket`` to recover an
@@ -7010,6 +7022,48 @@ class EvidenceCollector:
         # command keeps the global ceiling, and the dispatch budget still clamps.
         proof_ceiling_s = integration_proof_ceiling_s(cmd_str)
         timeout_s = clamp_to_budget(max(_check_timeout_s(), proof_ceiling_s or 0.0))
+        outcome_key: tuple[str, str | None, str, str | None, float] | None = None
+        if (
+            check.get("check_type") == "test_passes"
+            or _PYTEST_COMMAND_RE.search(cmd_str) is not None
+        ):
+            outcome_key = (
+                cmd_str,
+                run_cwd,
+                (run_env if run_env is not None else os.environ).get("PATH", ""),
+                str(node_stage_path) if node_stage_path is not None else None,
+                # The unclamped ceiling: a different ceiling can change the verdict
+                # (a timeout), so it is part of the key; the clamped value shrinks
+                # every call and would defeat the memo.
+                max(_check_timeout_s(), proof_ceiling_s or 0.0),
+            )
+            remembered = self._command_outcomes.get(outcome_key)
+            if remembered is not None:
+                ok, message, failure, budget_exceeded = remembered
+                self._last_command_failure = failure
+                self._last_check_budget_exceeded = budget_exceeded
+                return ok, message
+        outcome = self._execute_command_check(
+            cmd_str, run_cwd, run_env, timeout_s, interpreter_routed
+        )
+        if outcome_key is not None and not budget_exhausted():
+            self._command_outcomes[outcome_key] = (
+                outcome[0],
+                outcome[1],
+                self._last_command_failure,
+                self._last_check_budget_exceeded,
+            )
+        return outcome
+
+    def _execute_command_check(
+        self,
+        cmd_str: str,
+        run_cwd: str | None,
+        run_env: dict[str, str] | None,
+        timeout_s: float,
+        interpreter_routed: bool,
+    ) -> tuple[bool, str]:
+        """Run one resolved command and classify its outcome (OMN-26927 split)."""
         start = time.monotonic()
         try:
             # OMN-15382: list-form + explicit pipefail (not shell=True /

@@ -112,3 +112,24 @@ def test_apply_store_steps_bounded(
         assert conn.execute(
             "SELECT 1 FROM omnimarket_sqlite_store_steps WHERE step = ?", (_STEP,)
         ).fetchone()
+
+
+def test_apply_store_steps_large_store_serves_a_run_receipt(tmp_path: Path) -> None:
+    """AC3 (hosted reading): a store the delegate run opens serves a run's receipt row in seconds.
+
+    The lab reading (an in-process onex delegate run on a store over 200 MB) rides in the pull request's Lab line;
+    this is the hosted-runnable check that the opened store returns a measured run with its elapsed time.
+    """
+    path = _large_store(tmp_path, _RUNS)
+    started = time.monotonic()
+    SqliteDatabaseAdapter(path)._connect().close()
+    elapsed = time.monotonic() - started
+    with sqlite3.connect(path) as conn:
+        receipt = conn.execute(
+            "SELECT correlation_id, savings_measurement FROM delegation_events "
+            "WHERE correlation_id = ?",
+            (f"run-{_RUNS - 1}",),
+        ).fetchone()
+    assert receipt is not None
+    assert receipt[1] is not None
+    assert elapsed < 10, f"open took {elapsed:.1f} s"

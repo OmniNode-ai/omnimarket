@@ -30,6 +30,7 @@ from omnimarket.models.closeout_scope_overlay import (
 )
 from omnimarket.models.runtime_proof.model_runtime_proof_close import (
     ModelProofCloseRequest,
+    ModelRuntimeReceipt,
 )
 from omnimarket.models.ticket_closer import ModelCloserCandidate
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_contract_index import (
@@ -63,6 +64,15 @@ class ProtocolCloserOpenPullRequests(Protocol):
 
     def open_for(self, ticket_ids: frozenset[str]) -> frozenset[str] | None:
         """The subset of the ids that still have an open pull request; None when that
+        cannot be read."""
+        ...
+
+
+class ProtocolCloserRuntimeReceipts(Protocol):
+    """The passing runtime receipts of the build the dev runtime runs (OMN-26906)."""
+
+    def read(self) -> tuple[ModelRuntimeReceipt, ...] | None:
+        """The lab-pass and deploy-agent receipts, read once for the run; None when they
         cannot be read."""
         ...
 
@@ -182,6 +192,7 @@ class ContractCandidateSource:
         open_prs: ProtocolCloserOpenPullRequests,
         eligible_states: frozenset[str],
         scan_limit: int,
+        receipts: ProtocolCloserRuntimeReceipts | None = None,
     ) -> None:
         if scan_limit <= 0:
             raise ValueError("scan_limit must be positive")
@@ -191,6 +202,7 @@ class ContractCandidateSource:
         self._open_prs = open_prs
         self._eligible = frozenset(state.lower() for state in eligible_states)
         self._scan_limit = scan_limit
+        self._receipts = receipts
         self._cursor: int | None = (
             None  # the integer suffix last scanned; None before the first run
         )
@@ -229,6 +241,9 @@ class ContractCandidateSource:
         open_ids = self._open_prs.open_for(frozenset(merges))
         if open_ids is None:
             return None
+        # Receipts of the running build, read once per run. An unreadable reader gives no
+        # receipts, so every merged ticket is held, never closed on a guess.
+        receipts = (self._receipts.read() if self._receipts is not None else None) or ()
         candidates: list[ModelCloserCandidate] = []
         reads = 0
         failed = 0
@@ -261,6 +276,7 @@ class ContractCandidateSource:
                         change_merged=True,
                         change_sha=sha,
                         repo_path=clone,
+                        receipts=receipts,
                     ),
                 )
             )
