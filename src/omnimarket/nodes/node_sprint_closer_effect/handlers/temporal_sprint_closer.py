@@ -16,6 +16,7 @@ from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
 
 with workflow.unsafe.imports_passed_through():
+    from omnimarket.models.temporal_run_bounds import ACTIVITY_SCHEDULE_TO_START
     from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
         ProtocolSprintCloserSources,
     )
@@ -72,6 +73,7 @@ class SprintCloserWorkflow:
             LIST_ACTIVITY,
             args=[plan_json],
             start_to_close_timeout=timeout,
+            schedule_to_start_timeout=ACTIVITY_SCHEDULE_TO_START,
             retry_policy=retry,
             result_type=list[str],
         )
@@ -81,6 +83,7 @@ class SprintCloserWorkflow:
                 TICKET_ACTIVITY,
                 args=[plan_json, ticket_id],
                 start_to_close_timeout=timeout,
+                schedule_to_start_timeout=ACTIVITY_SCHEDULE_TO_START,
                 retry_policy=retry,
                 result_type=str,
             )
