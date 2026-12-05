@@ -36,6 +36,7 @@ from omnimarket.inference.local_byok_credential_adapter import (
 from omnimarket.local_deployment.tenant_identity import require_local_tenant_identity
 from omnimarket.nodes.node_metering_tenant_records_effect import read_tenant_records
 from omnimarket.nodes.node_onex_setup_effect.cli_history import (
+    customer_rows,
     optional_event_columns,
     read_history,
     returned_to_claude,
@@ -135,7 +136,7 @@ def _today(db: Path, today: date) -> tuple[int, int]:
         _, caller_column = optional_event_columns(store)
         for cause, caller in store.execute(
             f"select terminal_failure_cause, {caller_column} from delegation_events"
-            " where substr(created_at, 1, 10) = ?",
+            f" where substr(created_at, 1, 10) = ? and {customer_rows(store)}",
             (today.isoformat(),),
         ):
             if not cause:
