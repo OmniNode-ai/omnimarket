@@ -50,7 +50,7 @@ dod_evidence:
           uv sync --frozen --group dev
           runtime_bin=$(uv run --frozen python -c 'import sys; from pathlib import Path; print(Path(sys.executable).parent)')
           read_exit=0
-          PATH="$runtime_bin:$PATH" OMNIBASE_PATH="$probe_dir" ONEX_WORKSPACE_CONFIG_ROOT="$probe_dir" onex ledger query --stdin < tests/unit/nodes/node_review_gate_context_orchestrator/review_gate_context_probe_read.json > "$probe_dir/answer" 2> "$probe_dir/refusal" || read_exit=$?
+          OMNIBASE_PATH="$probe_dir" ONEX_WORKSPACE_CONFIG_ROOT="$probe_dir" "$runtime_bin/python" -c 'from omnibase_infra.cli import cli_ledger; cli_ledger.ledger_group()' query --stdin < tests/unit/nodes/node_review_gate_context_orchestrator/review_gate_context_probe_read.json > "$probe_dir/answer" 2> "$probe_dir/refusal" || read_exit=$?
           cat "$probe_dir/refusal"
           test "$read_exit" -eq 1
           test ! -s "$probe_dir/answer"
