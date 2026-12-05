@@ -67,8 +67,9 @@ DB_ENV_FILE_ENV = "ONEX_WORK_LEDGER_DB_ENV_FILE"
 LEDGER_ID = "rolling-work-ledger"
 SOURCE = "work-ledger-serve"
 SCHEMA = "omninode_internal"
-# How far back a redelivered request is looked up by its req= cell. A writer retries within minutes.
-REQUEST_LOOKUP_DAYS = 14
+# How far back a redelivered request is looked up by its req= cell, in sequences: a writer retries within
+# minutes, and the bound keeps the lookup on the sequence index (about a week of rows), never the row's stamp.
+REQUEST_LOOKUP_ROWS = 100_000
 
 _ROW_START = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z \| ([^|\r\n]+?)\s*(?:\||$)"
@@ -175,10 +176,10 @@ class PostgresLedgerStore:
         records = _run(
             self._fetch(
                 f"SELECT ledger_seq, raw_row FROM {self._rows} WHERE ledger_id = $1 "
-                f"AND row_ts > now() - make_interval(days => $2) AND raw_row LIKE $3 "
-                "AND ledger_seq IS NOT NULL ORDER BY ledger_seq",
+                f"AND ledger_seq > (SELECT coalesce(max(ledger_seq), 0) FROM {self._rows} "
+                "WHERE ledger_id = $1) - $2 AND raw_row LIKE $3 ORDER BY ledger_seq",
                 self._ledger_id,
-                REQUEST_LOOKUP_DAYS,
+                REQUEST_LOOKUP_ROWS,
                 f"%req={request_id}%",
             )
         )
