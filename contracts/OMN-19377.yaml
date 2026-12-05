@@ -1,0 +1,40 @@
+schema_version: 1.0.0
+ticket_id: OMN-19377
+title: The redeploy deploy effect skips repeats of a correlation it already published
+summary: The deploy effect publishes nothing and subscribes to nothing for a repeat of a correlation it already published, and its repeat tests state that by counting bus calls rather than by a wall-clock bound.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn19377-repeat-skip
+  statement: A repeat of an already published deploy correlation costs no broker round trip.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: a repeat of a published correlation publishes no rebuild command and opens no subscription -- falsifier: uv run pytest tests/test_omn19377_deploy_effect_skips_repeats.py -k ac1 -q --no-cov'
+  - id: AC2
+    statement: 'AC2: 1000 repeats ahead of a new command make no bus call and the new command reaches the bus next -- falsifier: uv run pytest tests/test_omn19377_deploy_effect_skips_repeats.py -k ac2 -q --no-cov'
+  - id: AC3
+    statement: 'AC3: a skipped repeat is its own outcome -- falsifier: uv run pytest tests/test_omn19377_deploy_effect_skips_repeats.py -k ac3 -q --no-cov'
+  - id: AC4
+    statement: 'AC4: a command whose publish raised is published on redelivery -- falsifier: uv run pytest tests/test_omn19377_deploy_effect_skips_repeats.py -k ac4 -q --no-cov'
+evidence_requirements:
+- kind: tests
+  description: The deploy effect repeat skip tests.
+  command: uv run --frozen pytest tests/test_omn19377_deploy_effect_skips_repeats.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn19377-repeat-tests-count-bus-calls
+  description: The repeat skip tests assert the number of bus calls a repeat makes (zero) instead of a wall-clock bound, so a loaded host cannot red them, and a handler that stops skipping repeats still fails five of them.
+  source: manual
+  binds_ac:
+  - AC1
+  - AC2
+  - AC3
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_omn19377_deploy_effect_skips_repeats.py -q --no-cov -n 0 -p no:randomly
+    cwd: .

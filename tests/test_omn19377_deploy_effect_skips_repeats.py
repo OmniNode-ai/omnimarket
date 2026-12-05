@@ -96,9 +96,11 @@ class _CountingBus(EventBusInmemory):
         super().__init__(environment="test", group="omn19377")
         self.commands: list[str] = []
         self.monitor_subscriptions = 0
+        self.bus_calls = 0
         self._fail_next_command_publish = fail_first_command_publish
 
     async def publish(self, topic: str, key: Any, value: Any, **kwargs: Any) -> Any:
+        self.bus_calls += 1
         if topic == TOPIC_REBUILD_REQUESTED:
             if self._fail_next_command_publish:
                 self._fail_next_command_publish = False
@@ -107,6 +109,7 @@ class _CountingBus(EventBusInmemory):
         return await super().publish(topic, key, value, **kwargs)
 
     async def subscribe(self, topic: str, **kwargs: Any) -> Any:
+        self.bus_calls += 1
         if topic in (TOPIC_REBUILD_COMPLETED, TOPIC_REBUILD_REJECTED):
             self.monitor_subscriptions += 1
         return await super().subscribe(topic, **kwargs)
@@ -229,10 +232,9 @@ async def test_ac1_a_repeat_of_an_answered_correlation_is_not_published() -> Non
         handler = HandlerDeployPublishMonitor(event_bus=bus)
         await handler.handle(_envelope(_LIVE_CORRELATION))
         subscriptions_after_first = bus.monitor_subscriptions
+        calls_after_first = bus.bus_calls
 
-        started = time.monotonic()
         await handler.handle(_envelope(_LIVE_CORRELATION))
-        elapsed = time.monotonic() - started
     finally:
         await bus.close()
 
@@ -240,7 +242,9 @@ async def test_ac1_a_repeat_of_an_answered_correlation_is_not_published() -> Non
         f"the repeat reached the agent again: {len(bus.commands)} rebuild commands"
     )
     assert bus.monitor_subscriptions == subscriptions_after_first
-    assert elapsed < 1.0, f"the repeat held the effect for {elapsed:.2f}s"
+    # The effect waits on nothing but the bus, so a repeat that makes no bus call
+    # cannot be held; counting calls states that without a wall-clock bound.
+    assert bus.bus_calls == calls_after_first, "the repeat touched the bus"
 
 
 @pytest.mark.unit
@@ -274,16 +278,22 @@ async def test_ac2_a_backlog_of_repeats_does_not_hold_the_next_command() -> None
         await handler.handle(_envelope(_LIVE_CORRELATION))
 
         real = str(uuid4())
-        started = time.monotonic()
+        calls_before_repeats = bus.bus_calls
         for _ in range(1000):
             await handler.handle(_envelope(_LIVE_CORRELATION))
+        calls_after_repeats = bus.bus_calls
         await handler.handle(_envelope(real))
-        elapsed = time.monotonic() - started
     finally:
         await bus.close()
 
     assert bus.commands == [_LIVE_CORRELATION, real]
-    assert elapsed < 5.0, f"the real command waited {elapsed:.1f}s behind the repeats"
+    # Ordering, not wall time: 1000 repeats cost no broker round trip (no publish, no
+    # subscribe), so the real command is the next thing to reach the bus. A repeat that
+    # made a round trip would add bus calls here however fast the host is.
+    assert calls_after_repeats == calls_before_repeats, (
+        f"{calls_after_repeats - calls_before_repeats} bus calls were made for the repeats"
+    )
+    assert bus.bus_calls > calls_after_repeats, "the real command never reached the bus"
 
 
 @pytest.mark.unit
