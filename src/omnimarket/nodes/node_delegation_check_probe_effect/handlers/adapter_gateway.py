@@ -127,6 +127,7 @@ class HttpGatewayCaller:
         credential: ProtocolTenantCredential,
         timeout_s: float,
         submit_timeout_s: float | None = None,
+        status_timeout_s: float | None = None,
         tenant_slug: str | None = None,
     ) -> None:
         self.gateway_url = row.gateway_url
@@ -140,12 +141,23 @@ class HttpGatewayCaller:
         self._submit_timeout_s = (
             timeout_s if submit_timeout_s is None else submit_timeout_s
         )
+        # The workflow status poll has its own cap (overlay ``status_timeout_s``); absent, it shares the responder cap.
+        self._status_timeout_s = (
+            timeout_s if status_timeout_s is None else status_timeout_s
+        )
 
     def _credential_headers(self, value: str) -> dict[str, str]:
         """An API key goes in the API key header; a signed JWT goes in the Authorization header as a bearer token."""
         if self._credential_kind == "jwt":
             return {AUTHORIZATION_HEADER: f"Bearer {value}"}
         return {API_KEY_HEADER: value}
+
+    def _timeout_for(self, method: str, path: str) -> float:
+        if method == "POST" and path == "/v1/workflows":
+            return self._submit_timeout_s
+        if method == "GET" and is_status_path(path):
+            return self._status_timeout_s
+        return self._timeout_s
 
     def call(
         self,
@@ -169,11 +181,7 @@ class HttpGatewayCaller:
         request = urllib.request.Request(
             self.gateway_url + path, data=data, headers=headers, method=method
         )
-        timeout_s = (
-            self._submit_timeout_s
-            if method == "POST" and path == "/v1/workflows"
-            else self._timeout_s
-        )
+        timeout_s = self._timeout_for(method, path)
         try:
             with urllib.request.urlopen(request, timeout=timeout_s) as response:
                 return ModelGatewayObservation(
@@ -183,9 +191,23 @@ class HttpGatewayCaller:
             return ModelGatewayObservation(
                 status=exc.code, body=_parse(exc.read(BODY_LIMIT))
             )
-        except (urllib.error.URLError, OSError, ValueError) as exc:
+        except urllib.error.URLError as exc:
+            # A timeout inside a URLError is still a timeout; its name is the reason's type, never its message.
+            reason = exc.reason
+            name = (
+                type(reason).__name__
+                if isinstance(reason, TimeoutError)
+                else type(exc).__name__
+            )
+            return ModelGatewayObservation(status=None, error=name)
+        except (OSError, ValueError) as exc:
             # The exception type, never its message: it can echo the request, and a request carries a credential.
             return ModelGatewayObservation(status=None, error=type(exc).__name__)
+
+
+def is_status_path(path: str) -> bool:
+    """GET /v1/workflows/<id>/status, the workflow status poll."""
+    return path.startswith("/v1/workflows/") and path.endswith("/status")
 
 
 def _parse(raw: bytes) -> Any:
@@ -216,5 +238,6 @@ __all__ = [
     "HttpGatewayCaller",
     "ProtocolSecretReader",
     "ProtocolTenantCredential",
+    "is_status_path",
     "load_gateway_row",
 ]

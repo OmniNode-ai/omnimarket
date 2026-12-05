@@ -840,6 +840,67 @@ def test_the_submit_has_its_own_cap_and_every_other_call_keeps_the_responder_cap
     assert seen == [("workflowsPOST", 42.0), ("statusGET", 10.0)]
 
 
+@pytest.mark.unit
+def test_the_status_poll_has_its_own_cap_and_absent_it_shares_the_responder_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import urllib.request
+
+    seen: list[tuple[str, float]] = []
+
+    def fake_urlopen(request: urllib.request.Request, timeout: float) -> None:
+        seen.append((request.full_url.rsplit("/", 1)[-1] + request.method, timeout))
+        raise TimeoutError
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    row = ModelDelegationCheckGatewayOverlay.model_construct(
+        schema_version=1,
+        gateway_url="http://gateway.test.example:4100",
+        tenant_slug=TENANT,
+        credential_kind="api_key",
+    )
+    credential = DevTenantCredential(_dev_tenant_source(), _Reader("t"))
+    own = HttpGatewayCaller(
+        row, credential, 10.0, submit_timeout_s=42.0, status_timeout_s=25.0
+    )
+    own.call("GET", "/v1/workflows/x/status", auth="tenant")
+    own.call("GET", "/v1/workflows/x/receipt", auth="tenant")
+    shared = HttpGatewayCaller(row, credential, 10.0)
+    shared.call("GET", "/v1/workflows/x/status", auth="tenant")
+    assert seen == [("statusGET", 25.0), ("receiptGET", 10.0), ("statusGET", 10.0)]
+
+
+@pytest.mark.unit
+def test_a_timeout_on_the_status_poll_reads_gateway_status_timeout_never_a_check_failure() -> (
+    None
+):
+    """The 2026-12-05 hourly runs: a saturated dev gateway timed out the status poll and the check read NOT_MEASURED."""
+    gateway = FakeGateway()
+    gateway.override = lambda m, p, _a, _b: (
+        ModelGatewayObservation(status=None, error="TimeoutError")
+        if m == "GET" and p.startswith("/v1/workflows/") and p.endswith("/status")
+        else None
+    )
+    reading = _run("C28", gateway)
+    assert reading.verdict() is EnumCheckVerdict.NOT_MEASURED
+    assert reading.not_measured_cause == "gateway-status-timeout"
+    assert reading.not_measured is not None
+    assert "status" in reading.not_measured
+
+
+@pytest.mark.unit
+def test_a_status_poll_refused_without_a_timeout_stays_cause_gateway() -> None:
+    gateway = FakeGateway()
+    gateway.override = lambda m, p, _a, _b: (
+        ModelGatewayObservation(status=None, error="URLError")
+        if m == "GET" and p.startswith("/v1/workflows/") and p.endswith("/status")
+        else None
+    )
+    reading = _run("C28", gateway)
+    assert reading.verdict() is EnumCheckVerdict.NOT_MEASURED
+    assert reading.not_measured_cause == "gateway"
+
+
 def _receipt_with_attempts(
     gateway: FakeGateway, attempts: list[dict[str, str]]
 ) -> Callable[[str, str, str, Any], ModelGatewayObservation | None]:
