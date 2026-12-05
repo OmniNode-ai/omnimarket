@@ -42,6 +42,13 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_ticket_closer_scheduled_effect/test_omn_26906_runtime_receipts.py -k ac2 -q --no-cov
     cwd: .
+- id: dod-omn26906-repeat-skip-before-roll-gate
+  description: A backlog of 1000 repeats of an answered deploy correlation no longer pays the roll window gate overlay read (about 9 ms each) before the repeat skip, so the next real command goes out inside 5 s; this is the red of Tests (Split 8/20) on the head before it.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_omn19377_deploy_effect_skips_repeats.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn26906-ac1-integration-proof
   description: 'The pushed head ran the closer receipt tests on a lab host through the lab work runner and exited 0: the candidate source passes the lab-pass receipts into each proof request and the close rule decides on containment. This proves the change on a real checkout at the pushed sha; the dev runtime reading (AC3) belongs to the install. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.'
   source: manual
