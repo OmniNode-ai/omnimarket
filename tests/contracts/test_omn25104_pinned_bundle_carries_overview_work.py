@@ -39,7 +39,12 @@ def bundle_text() -> str:
                 handle = archive.extractfile(member)
                 assert handle is not None
                 chunks.append(handle.read().decode("utf-8", errors="replace"))
-    return "\n".join(chunks)
+    # "Work summary" not in an empty text would pass on nothing, so an empty
+    # scan fails here instead.
+    assert chunks, "the pinned bundle holds no .js or .css file"
+    text = "\n".join(chunks)
+    assert text.strip(), "the pinned bundle's scripts and styles are empty"
+    return text
 
 
 def test_the_overview_status_line_has_status_chips(bundle_text: str) -> None:
