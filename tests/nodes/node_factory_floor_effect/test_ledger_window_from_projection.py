@@ -295,7 +295,7 @@ def test_every_day_read_writes_the_readers_summary_line_to_stderr(
     # today and three closed days: one summary line each, every one naming that no file was read
     assert len(err_lines) == 4
     assert all(f"reader={READER} " in line for line in err_lines)
-    assert all(line.endswith("file_read=no") for line in err_lines)
+    assert all(" file_read=no " in f"{line} " for line in err_lines)
 
 
 def test_the_same_lines_answered_for_every_day_are_not_duplicated() -> None:

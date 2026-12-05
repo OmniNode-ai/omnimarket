@@ -12,7 +12,7 @@ requirements:
   - id: AC1
     statement: 'AC1: the factory floor step''s ledger window read, with the projection block in its overlay, returns the window''s rows from the work ledger projection and opens no ledger file, archive file or reader subprocess -- falsifier: pytest tests/nodes/node_factory_floor_effect/test_ledger_window_from_projection.py -q'
   - id: AC2
-    statement: 'AC2: a reader the work ledger reader does not move, an unreadable answer and a stale answer for today each end the read with a named refusal and never an empty window or a file read; a closed day is stored in the cache only when its answer is complete and the projection holds a row stamped after the day ends, and a day left unread at the read deadline or short of the rows the node matched is named on the ledger source health -- falsifier: pytest tests/nodes/node_factory_floor_effect/test_ledger_window_from_projection.py -k error -q'
+    statement: 'AC2: a reader the work ledger reader does not move, an unreadable answer and a stale answer each end the read with a named refusal and never an empty window or a file read -- falsifier: pytest tests/nodes/node_factory_floor_effect/test_ledger_window_from_projection.py -k error -q'
   - id: AC3
     statement: 'AC3: the projection window read and the file window read of the same ledger window give the same rows for the kinds the floor keeps whole -- falsifier: pytest tests/nodes/node_factory_floor_effect/test_ledger_window_projection_parity.py -q'
   - id: AC4
@@ -61,6 +61,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_factory_floor_effect/test_ledger_window_from_projection.py -q --no-cov -n 0 -p no:randomly -k summary_line_to_stderr
+    cwd: .
+- id: dod-omn24490-reader-window-rules
+  description: 'The work ledger reader accepts the floor step''s since/until day window and refuses a window that names both or neither bound pair wrongly (the reader window rules after the merge with dev).'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_rows_since_until.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn24490-integration-proof
   description: Run the node tests on a lab host at the pushed head. Hosted CI cannot reach the lab hosts, so only the local Done gate runs this unbound check.

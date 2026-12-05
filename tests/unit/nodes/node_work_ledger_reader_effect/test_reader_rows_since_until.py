@@ -97,18 +97,18 @@ def test_since_without_until_sends_until_none() -> None:
 
 
 def test_error_window_rules() -> None:
-    with pytest.raises(ValidationError, match="window_hours or its since"):
+    with pytest.raises(ValidationError, match="exactly one of window_hours or since"):
         ModelReaderRequest(reader="rows", query=EnumReaderQuery.ROWS)
-    with pytest.raises(ValidationError, match="not both"):
+    with pytest.raises(ValidationError, match="exactly one of window_hours or since"):
         ModelReaderRequest(
             reader="rows", query=EnumReaderQuery.ROWS, window_hours=24, since=SINCE
         )
-    with pytest.raises(ValidationError, match="only for a rows read that names since"):
+    with pytest.raises(ValidationError, match="until needs since"):
         ModelReaderRequest(
             reader="rows", query=EnumReaderQuery.ROWS, window_hours=24, until=UNTIL
         )
-    with pytest.raises(ValidationError, match="not later than its since"):
-        since_until_request(since=SINCE, until=SINCE)
+    with pytest.raises(ValidationError, match="until is before since"):
+        since_until_request(since=UNTIL, until=SINCE)
     with pytest.raises(
         ValidationError, match="since and until are only for a rows read"
     ):
