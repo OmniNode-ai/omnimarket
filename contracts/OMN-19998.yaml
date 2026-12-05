@@ -351,6 +351,11 @@ requirements:
     acceptance:
       - id: AC150
         statement: 'AC150: an ssh exit 255 or runner timeout is retried up to three attempts and the later answer is returned, a failure of the remote command and a missing ssh binary are attempted once, and the marks mirror read survives one dropped connection -- falsifier: uv run --frozen pytest tests/nodes/node_claude_token_pool_effect/test_ssh_transport_retry.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-lab-host-row-lane-env
+    statement: A lab host row may declare lane_env, the variables set in the environment of a lane that runs on the host, so the overlay that declares them loads.
+    acceptance:
+      - id: AC151
+        statement: 'AC151: a lab host row with lane_env ONEX_LAB_BROKER_SSH_TARGET validates through the row and the table model, a row without it reads an empty mapping, and a name that is not an upper-case environment variable name is refused -- falsifier: uv run --frozen pytest tests/unit/lab_work/test_lab_host_row_lane_env.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -388,6 +393,9 @@ evidence_requirements:
   - kind: tests
     description: The host reconcile handler runs against a fixture workspace; an installed textual 0.89.1 under a declared floor surfaces as UNHEALTHY and 8.2.8 does not.
     command: uv run --frozen pytest tests/test_host_reconcile_venv_floor_effect.py -q --no-cov -n 0 -p no:randomly
+  - kind: tests
+    description: The lab host row model accepts lane_env, defaults it to empty and refuses a name that is not an environment variable name.
+    command: uv run --frozen pytest tests/unit/lab_work/test_lab_host_row_lane_env.py -q --no-cov -n 0 -p no:randomly
 emergency_bypass:
   enabled: false
   justification: ''
@@ -1342,4 +1350,13 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_claude_token_pool_effect/test_ssh_transport_retry.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+
+  - id: dod-omn19998-lab-host-row-lane-env
+    description: The lab host row model declares lane_env. Before the change a row carrying lane_env was refused as an extra field and the lab_hosts overlay with ONEX_LAB_BROKER_SSH_TARGET failed the overlay load; with it the row and the table validate and a name that is not an upper-case environment variable name is refused.
+    source: manual
+    binds_ac: [AC151]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/lab_work/test_lab_host_row_lane_env.py -q --no-cov -n 0 -p no:randomly
         cwd: .
