@@ -6,6 +6,9 @@ from .handlers import (
     HandlerCloserStalenessAlarm as HandlerCloserStalenessAlarm,
 )
 from .handlers import (
+    HandlerControllerMergesAlarm as HandlerControllerMergesAlarm,
+)
+from .handlers import (
     HandlerDrainerAlarm as HandlerDrainerAlarm,
 )
 from .handlers import (

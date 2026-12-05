@@ -10,6 +10,12 @@ run, or a run that resolved no contract revision) stores nothing.
 
 from __future__ import annotations
 
+import logging
+
+from omnimarket.config.state_root import (
+    ONEX_STATE_ROOT_ENV_KEYS,
+    OnexStateRootUnconfiguredError,
+)
 from omnimarket.models.model_dod_verify_completed_event import (
     ModelDodVerifyCompletedEvent,
 )
@@ -22,6 +28,8 @@ from omnimarket.models.model_local_done_gate_receipt_store import (
 from omnimarket.models.model_local_done_gate_receipt_stored import (
     ModelLocalDoneGateReceiptStored,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class HandlerLocalDoneGateReceiptStore:
@@ -49,13 +57,30 @@ class HandlerLocalDoneGateReceiptStore:
         )
 
     def store_receipt(self, receipt: ModelLocalDoneGateReceipt | None) -> bool:
-        """Return True when the receipt was stored."""
+        """Return True when the receipt was stored.
+
+        A receipt that arrives with no state root to keep it in raises: answering
+        ``stored=False`` read the same as a verdict that carried no receipt, so the
+        hosted gate saw no receipt and nothing named why (OMN-26725).
+        """
         if receipt is None:
             return False
         store = self._store if self._store is not None else default_receipt_store()
         if store is None:
-            return False
+            raise OnexStateRootUnconfiguredError(
+                "keeping a local Done gate receipt "
+                f"(none of {', '.join(ONEX_STATE_ROOT_ENV_KEYS)} is set)"
+            )
         store.append(receipt)
+        logger.info(
+            "local Done gate receipt stored: ticket=%s contract_sha=%s items=%d host=%s run=%s path=%s",
+            receipt.ticket_id,
+            receipt.contract_sha,
+            len(receipt.items),
+            receipt.host,
+            receipt.run_id,
+            store.path_for(receipt.ticket_id),
+        )
         return True
 
 

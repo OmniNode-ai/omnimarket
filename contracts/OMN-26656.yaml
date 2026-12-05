@@ -337,3 +337,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/test_omn26656_own_key_proof_is_hermetic.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26656-contract-tests-read-no-host-overlay
+  description: The focused tests of the contract-adds-code-checks change read no overlay of the host they run on (its overlay store under HOME and the overlay roots its environment names), so the document class decides by its contract on a lab host that holds measured input ceilings; on such a host the document test failed at the base with an undeclared input limit and passes with the isolation fixture.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_response_contract_adds_code_checks_omn26656.py -q --no-cov -n 0 -p no:randomly -k "local_path_decides"
+    cwd: .

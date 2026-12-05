@@ -130,6 +130,7 @@ def test_the_tick_evidence_carries_the_detail_of_each_failed_clause(
     assert evidence["failed_clauses"] == [
         "completed_under_tenant_key",
         "receipt_names_provider_and_model",
+        "only_chosen_provider_called",
         "only_chosen_provider_answered",
     ]
     detail = evidence["failed_clause_details"]
