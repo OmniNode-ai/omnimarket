@@ -230,6 +230,11 @@ class ModelLabHostRow(_ModelOverlayBase):
         Annotated[str, StringConstraints(pattern=r"^/[A-Za-z0-9_./+-]+$")] | None
     ) = None
     report_retention_days: int | None = Field(default=None, ge=1)
+    # Variables set in the environment of a lane that runs on this host (OMN-19998), by environment variable name; the lane
+    # launcher reads them from the host row, so a value is declared once per host and never in the lane's own command.
+    lane_env: dict[
+        Annotated[str, StringConstraints(pattern=r"^[A-Z_][A-Z0-9_]*$")], str
+    ] = Field(default_factory=dict)
     clones: tuple[ModelLabHostClone, ...] = ()
     # What the host can take, read by lab work placement (OMN-17232) next to ``available``. Flat
     # columns, because the plugin's table reader is a flat ``key: value`` parser. An omitted column
