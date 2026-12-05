@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import pytest
 
+from omnimarket.handlers.prompt_screening.sensitivity_gate import SensitivityGate
 from omnimarket.nodes.node_hook_delegate_effect.handlers.prompt_route import route
 
 pytestmark = pytest.mark.unit
@@ -35,10 +36,10 @@ _OCEAN = (
         "Proofread this paragraph.\nThen apply the same fixes as above:\n" + _SOLAR,
     ],
 )
-def test_an_instruction_continued_on_the_next_line_stays_with_claude(
+def test_an_instruction_continued_on_the_next_line_is_delegated(
     prompt: str,
 ) -> None:
-    assert route(prompt).outcome is not None, route(prompt).rule
+    assert route(prompt) == (None, "delegation_on")
 
 
 @pytest.mark.parametrize(
@@ -53,7 +54,7 @@ def test_an_instruction_continued_on_the_next_line_stays_with_claude(
 def test_material_after_a_line_break_still_delegates(prompt: str) -> None:
     result = route(prompt)
     assert result.outcome is None, result.rule
-    assert result.rule == "carries_material"
+    assert result.rule == "delegation_on"
 
 
 @pytest.mark.parametrize(
@@ -71,10 +72,13 @@ def test_material_after_a_line_break_still_delegates(prompt: str) -> None:
         'Refactor this function:\n```python\ndef connect():\n    return db(password="hunter2hunter2")\n```',
     ],
 )
-def test_a_pasted_credential_stays_with_claude(prompt: str) -> None:
-    result = route(prompt)
-    assert result.outcome is not None, result.rule
-    assert result.rule == "names_secret"
+def test_a_pasted_credential_is_kept_by_the_sensitivity_gate_not_route(
+    prompt: str,
+) -> None:
+    """route() no longer keeps it (OMN-26620); the hook's sensitivity gate,
+    which runs before the prompt handler, still does."""
+    assert route(prompt) == (None, "delegation_on")
+    assert SensitivityGate().check(prompt).is_sensitive
 
 
 # agy review round 5 (report ~/scratch/review/omn23413-agy-r5.md): every prompt
@@ -125,8 +129,8 @@ _R5_MUST_STAY = [
 
 
 @pytest.mark.parametrize("prompt", _R5_MUST_STAY)
-def test_agy_round_5_leaks_stay_with_claude(prompt: str) -> None:
-    assert route(prompt).outcome is not None, route(prompt).rule
+def test_agy_round_5_prompts_are_delegated(prompt: str) -> None:
+    assert route(prompt) == (None, "delegation_on")
 
 
 _R5_SELF_CONTAINED = [

@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: MIT
 """route() itself, review round 3 (OMN-23413 AC52).
 
-Failure modes, each caught below:
+OMN-26620 replaced the allow-list: every prompt with text is delegated unless it
+is a slash command or starts with "@claude", so R3-I2 and R3-N1 below no longer
+keep a prompt. The review's failure modes were:
 
   R3-I2  a typographic apostrophe or dash counts as a letter English does not
          use, so plain English with two smart-quoted contractions is kept as
@@ -25,7 +27,6 @@ from omnimarket.nodes.node_hook_delegate_effect.handlers.prompt_route import (
     PromptRoute,
     route,
 )
-from omnimarket.nodes.node_hook_delegate_effect.models import EnumPromptDelegateOutcome
 
 pytestmark = pytest.mark.unit
 
@@ -44,16 +45,15 @@ pytestmark = pytest.mark.unit
 def test_typographic_punctuation_is_not_a_foreign_letter(prompt: str) -> None:
     """R3-I2: only non-ASCII letters count, not \u2019 or \u2014, so material
     with typographic punctuation is still delegated."""
-    assert route(prompt) == PromptRoute(None, "carries_material")
+    assert route(prompt) == PromptRoute(None, "delegation_on")
 
 
-def test_two_accented_words_still_mark_material_not_english() -> None:
-    """R3-I2 positive control: the language check still fires on real accented
-    words in the material, and the prompt stays with Claude."""
+def test_two_accented_words_are_delegated_too() -> None:
+    """The language check no longer keeps a prompt (OMN-26620)."""
     decided = route(
         "Explain this text: qué hace esta función rápida con los datos de entrada"
     )
-    assert decided.outcome is EnumPromptDelegateOutcome.NOT_SELF_CONTAINED
+    assert decided == PromptRoute(None, "delegation_on")
 
 
 _LONG = {
@@ -101,15 +101,13 @@ def test_a_long_prompt_routes_in_under_50_ms(
     ],
     ids=["fenced", "quoted", "bare"],
 )
-def test_route_keeps_a_lone_surrogate_with_claude(prompt: str) -> None:
-    """R3-N1: route() keeps it, not only the handler."""
-    decided = route(prompt)
-    assert decided.outcome is EnumPromptDelegateOutcome.NOT_SELF_CONTAINED
-    assert decided.rule == "not_english"
+def test_route_no_longer_keeps_a_lone_surrogate(prompt: str) -> None:
+    """The handler still keeps it, since it cannot be encoded
+    (test_prompt_routing_rows_ac53)."""
+    assert route(prompt) == PromptRoute(None, "delegation_on")
 
 
-def test_a_prompt_past_the_cap_stays_unread() -> None:
-    """R3-I3: past the cap the prompt stays with Claude, fail safe."""
+def test_a_prompt_past_the_old_cap_is_delegated() -> None:
+    """Length no longer keeps a prompt with Claude (OMN-26620)."""
     decided = route("Explain how a hash map works. " + "word " * 2_000)
-    assert decided.outcome is EnumPromptDelegateOutcome.NOT_SELF_CONTAINED
-    assert decided.rule == "too_long"
+    assert decided == PromptRoute(None, "delegation_on")

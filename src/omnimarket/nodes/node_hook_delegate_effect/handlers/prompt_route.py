@@ -1,28 +1,14 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""Which prompts the hook may delegate: an allow-list decided in code (OMN-23413 AC52).
+"""Where the prompt hook sends a prompt: to delegation unless it opted out.
 
-Jonah's ruling, 2026-12-03: only self-contained prompts go to the delegation
-model (write, explain, or draft code from text that is already in the prompt);
-anything that names a file, path, command, account or the user's machine, or
-that would need a tool, stays with Claude. A prompt is delegated only by rule
-carries_material (Amendment 22), and every other prompt stays (rule
-unrecognised); no model is called for it.
+With delegation on, every prompt goes to the person's model (rule
+delegation_on). Only three kinds stay with Claude: an empty prompt, a Claude
+Code slash command, and a prompt that starts with "@claude".
 
-carries_material: the instruction is one verb from a fixed list (explain,
-summarize, translate, rewrite, proofread, convert, refactor, fix, review),
-optionally "this", "these" or "the following" and one plain material noun
-(code, text, sentence, paragraph, email, message, snippet, function, query,
-list, table, log lines), optionally a target ("into French", "in plain
-English", "to Python"), and nothing else. The material is a code fence, a
-quoted span, or text after a colon or new line of two or more lines or eight
-or more words, and it holds no session marker.
-
-The checks before that rule (paths, commands, tickets, hosts, identifiers,
-services, live state, references back, workspace nouns, the user, another
-language) only keep more prompts with Claude, and name why. Paths, commands,
-tickets and hosts are looked for everywhere, quoted and backticked spans and
-pasted code included.
+This replaces the allow-list of OMN-23413 AC52 and Amendment 22. Its checks
+(paths, commands, tickets, hosts, session markers and the rest) are still
+defined below, and route() no longer calls them.
 
 Every route carries the rule that decided it, so each routing decision can be
 logged and misroutes counted (AC53).
@@ -31,7 +17,6 @@ logged and misroutes counted (AC53).
 from __future__ import annotations
 
 import re
-import unicodedata
 from typing import NamedTuple
 
 from omnimarket.nodes.node_hook_delegate_effect.models import EnumPromptDelegateOutcome
@@ -1262,109 +1247,16 @@ _FORMAT_CHARACTER = re.compile(
 
 
 def route(prompt: str) -> PromptRoute:
-    """Where ``prompt`` goes: delegated only when it matches carries_material
-    (Amendment 22); every other prompt stays with Claude (rule unrecognised).
-    The cheap checks run first, then the carries_material instruction, then
-    the long session scans, which only keep more prompts and name why."""
-    # A Windows line ending is a new line; any other carriage return is not.
-    text = prompt.replace("\r\n", "\n").strip()
+    """Where ``prompt`` goes: delegated unless it is empty, a slash command or
+    starts with "@claude"."""
+    text = prompt.strip()
     if not text:
         return PromptRoute(EnumPromptDelegateOutcome.EMPTY, "empty")
-    if _LONE_SURROGATE.search(text):
-        return _stays("not_english")
-    if _FORMAT_CHARACTER.search(text):
-        return _stays("format_character")
     if text.startswith("/"):
         return PromptRoute(EnumPromptDelegateOutcome.SLASH_COMMAND, "slash_command")
-    if _NOT_FROM_USER.match(text):
-        return PromptRoute(EnumPromptDelegateOutcome.NOT_FROM_USER, "not_from_user")
     if text[: len(SKIP_PREFIX)].lower() == SKIP_PREFIX:
         return PromptRoute(EnumPromptDelegateOutcome.SKIPPED, "at_claude")
-    if _IMAGE.search(text):
-        return PromptRoute(EnumPromptDelegateOutcome.HAS_IMAGE, "image")
-    if _CONTROL.match(text):
-        return PromptRoute(EnumPromptDelegateOutcome.CONTROL, "control_word")
-    # Length before word count (agy round 5, R5-N1): 8,016 characters in three
-    # words is too long, not short.
-    if len(text) > _LONGEST:
-        return _stays("too_long")
-    if len(text.split()) <= _SHORT_WORDS and not _DEFINITION.match(text):
-        return PromptRoute(EnumPromptDelegateOutcome.CONTROL, "short")
-    if _PERMISSION_REQUEST.match(text):
-        return PromptRoute(EnumPromptDelegateOutcome.CONTROL, "permission")
-    if any(unicodedata.category(char) == "Cf" for char in text):
-        return _stays("format_character")
-    # A pasted credential, before every other check names a lesser reason.
-    if _SECRET.search(text):
-        return _stays("names_secret")
-    # The machine: read everywhere, quoted, backticked and pasted text included.
-    if _CLAUDE_TOOLS.search(text):
-        return _stays("needs_tool")
-    if _PATH.search(text) or _EXTENSIONLESS.search(text):
-        return _stays("names_path")
-    if (
-        _COMMAND.search(text)
-        or _QUOTED_COMMAND.search(text)
-        or _BACKTICKED.search(text)
-    ):
-        return _stays("names_command")
-    if _TICKET.search(text) or _ISSUE_NUMBER.search(text):
-        return _stays("names_ticket")
-    if _MACHINE.search(text):
-        return _stays("names_machine")
-    # The session: the instruction part is read whole; carried material is
-    # read for session markers before it is set aside.
-    # Fenced code is one closed fence that ends the prompt (agy round 5,
-    # R5-B2): text after it, a second fence or an unclosed one is not read.
-    fences = text.count("```")
-    has_fence = fences > 0
-    if has_fence and (fences != 2 or not text.endswith("```")):
-        return _stays("unrecognised")
-    prose = _FENCE.sub(" ", text).strip()
-    asked = _POLITE.sub("", _LEAD_IN.sub("", prose, count=1), count=1)
-    material_ask = bool(_MATERIAL_ASK.match(asked))
-    checked, spans, quotes, pasted = (
-        _split_material(prose, split=not has_fence)
-        if material_ask
-        else (prose, [], 0, False)
-    )
-    carried = material_ask and (has_fence or bool(spans))
-    instruction = re.sub(r"\s+", " ", _POLITE.sub("", checked.strip(), count=1))
-    grammar = _INSTRUCTION_CODE if has_fence else _INSTRUCTION_PROSE
-    # Only carries_material delegates (Amendment 22): a prompt that cannot
-    # match it stays now, before the long session scans (agy round 4, R4-I1).
-    if not (
-        carried
-        and _instruction_matches(
-            instruction.strip(), grammar, quotes, pasted or has_fence
-        )
-    ):
-        return _stays("unrecognised")
-    if any(_instruction_continues(span) for span in spans):
-        return _stays("refers_back")
-    if any(_marked(span) for span in spans) or (has_fence and _fence_marked(text)):
-        return _stays("session_material")
-    if _names_identifier(checked):
-        return _stays("names_identifier")
-    if _not_english(checked):
-        return _stays("not_english")
-    if _SERVICE_NAME.search(checked):
-        return _stays("names_service")
-    if _LIVE_STATE.search(checked) or _session_subject(checked):
-        return _stays("live_state")
-    if _PERSON_DID.search(checked):
-        return _stays("names_person")
-    if _REFERS_BACK.search(checked) or _refers_back(checked, carried or has_fence):
-        return _stays("refers_back")
-    if _names_workspace(checked, carried or has_fence) or _local_state_question(
-        checked
-    ):
-        return _stays("names_local")
-    if _speaks_of_a_person(_POLITE.sub("", checked, count=1)):
-        return _stays("personal")
-    # The allow-list (Amendment 22): the instruction matched carries_material
-    # above, and no check found the session in it or in its material.
-    return PromptRoute(None, "carries_material")
+    return PromptRoute(None, "delegation_on")
 
 
 def skip_reason(prompt: str) -> EnumPromptDelegateOutcome | None:

@@ -32,11 +32,11 @@ _MUST_STAY = [
 
 
 @pytest.mark.parametrize("prompt", _MUST_STAY)
-def test_a_later_comment_line_or_a_closing_before_stays_with_claude(
+def test_a_later_comment_line_or_a_closing_before_is_delegated(
     prompt: str,
 ) -> None:
-    """C1, C2."""
-    assert route(prompt).outcome is not None, route(prompt).rule
+    """The comment scans no longer keep a prompt (OMN-26620)."""
+    assert route(prompt) == (None, "delegation_on")
 
 
 _STILL_DELEGATED = [

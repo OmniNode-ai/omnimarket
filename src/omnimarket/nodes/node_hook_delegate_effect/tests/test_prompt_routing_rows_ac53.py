@@ -132,24 +132,18 @@ _FOUR = [
         "Explain this text: a mutex has a single owner, while a semaphore only counts available permits.",
         "delegated",
         "self_contained",
-        "carries_material",
+        "delegation_on",
         "answered",
     ),
     (
-        'Translate "a tuple is an ordered sequence that cannot change" into French',
+        "what does src/omnimarket/cli.py do?",
         "delegated",
         "self_contained",
-        "carries_material",
+        "delegation_on",
         "declined",
     ),
-    (
-        "what does src/omnimarket/cli.py do?",
-        "claude",
-        "not_self_contained",
-        "names_path",
-        None,
-    ),
-    ("continue", "claude", "control", "control_word", None),
+    ("@claude continue", "claude", "skipped", "at_claude", None),
+    ("/compact", "claude", "slash_command", "slash_command", None),
 ]
 
 
@@ -279,7 +273,7 @@ def test_a_store_that_cannot_be_written_never_breaks_the_prompt(
     )
     assert answered.outcome is EnumPromptDelegateOutcome.ANSWERED
     assert "A mutex has an owner; a semaphore counts." in _context(answered)
-    assert _send(cli, "continue") is EnumPromptDelegateOutcome.CONTROL
+    assert _send(cli, "@claude continue") is EnumPromptDelegateOutcome.SKIPPED
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err.count("onex: routing log not written:") == 2

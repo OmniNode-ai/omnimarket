@@ -80,5 +80,5 @@ def test_the_contract_states_the_limit_the_hook_uses() -> None:
 @pytest.mark.parametrize("stale", ["criteria", "token cap", "90 s"])
 def test_the_contract_names_nothing_the_hook_no_longer_sends(stale: str) -> None:
     text = _prompt_delegate_text()
-    delegated = text[text.index("is delegated") : text.index("A prompt that names")]
+    delegated = text[text.index("is delegated") : text.index("Each decision writes")]
     assert stale not in delegated, delegated

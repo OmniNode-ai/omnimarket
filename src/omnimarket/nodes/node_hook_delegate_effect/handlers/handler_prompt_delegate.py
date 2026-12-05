@@ -1,13 +1,12 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""A self-contained Claude Code prompt goes to delegation; Claude answers the rest.
+"""Every Claude Code prompt goes to delegation unless it opted out.
 
-OMN-23413 AC33, narrowed by Amendment 18 (AC52). omniclaude's UserPromptSubmit
-hook hands each prompt here. ``prompt_route.route`` decides in code, before any
-model call, whether the prompt is self-contained (write, explain or draft from
-text in the prompt, or a general question); every other prompt goes to Claude.
-A self-contained prompt is delegated through HandlerHookDelegate with the rules
-and a decline token, and nothing from the session: no recent conversation. An
+OMN-23413 AC33. omniclaude's UserPromptSubmit hook hands each prompt here.
+``prompt_route.route`` keeps only an empty prompt, a slash command and a prompt
+starting with "@claude"; a paused switch or a sensitive prompt also stays.
+Every other prompt is delegated through HandlerHookDelegate with the rules and a
+decline token, and nothing from the session: no recent conversation. An
 accepted answer is non-blocking context Claude replies with (OMN-26776); a
 decline or any failure passes the prompt to Claude.
 
@@ -71,7 +70,8 @@ _DELEGATED: dict[EnumPromptDelegateOutcome, Outcome] = {
 #: The detail of a DECLINED result whose answer was a prose refusal (_CANNOT),
 #: not the model's decline token: its row is returned_to_claude (R2-N2).
 PROSE_REFUSAL = "prose_refusal"
-#: The reason code of every delegated row: the allow-list let it through.
+#: The reason code of every delegated row; its rule says why it was delegated.
+#: The value is kept so older rows and counts still match.
 SELF_CONTAINED = "self_contained"
 
 #: Delegated history handed to Claude in one turn.

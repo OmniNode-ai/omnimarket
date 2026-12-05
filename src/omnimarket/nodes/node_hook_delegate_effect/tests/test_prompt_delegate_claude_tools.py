@@ -79,14 +79,14 @@ def _state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         "Launch an agent that summarises the README",
     ],
 )
-def test_a_request_for_claudes_tools_stays_with_claude(prompt: str) -> None:
-    """T1."""
+def test_a_request_for_claudes_tools_is_delegated_too(prompt: str) -> None:
+    """With delegation on even these go to the model (OMN-26620); its decline,
+    or a refusal (T2), is what returns them to Claude."""
     cli = _Cli(_doc(_ANSWER, "r-tools"))
     result = _ask(cli, prompt)
-    assert result.outcome is EnumPromptDelegateOutcome.NOT_SELF_CONTAINED
-    assert result.rule == "needs_tool"
-    assert result.hook_output == ""
-    assert cli.calls == []
+    assert result.outcome is EnumPromptDelegateOutcome.ANSWERED
+    assert result.rule == "delegation_on"
+    assert len(cli.calls) == 1
 
 
 @pytest.mark.parametrize(

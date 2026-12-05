@@ -39,6 +39,10 @@ delegated (test_prompt_route_ac52), and it is sent with the rules alone, never
 the recent conversation. Prompts that stay with Claude by an allow-list rule now
 report NOT_SELF_CONTAINED; CONTROL is kept for approvals, control words, short
 prompts and permission requests.
+
+OMN-26620 replaces that allow-list: with delegation on every prompt is delegated
+except an empty one, a slash command and one starting with "@claude" (a paused or
+sensitive prompt also stays). P3 still holds: no conversation is sent.
 """
 
 from __future__ import annotations
@@ -170,77 +174,58 @@ def test_absent_or_invalid_correlation_is_not_invented(correlation: object) -> N
 
 
 @pytest.mark.parametrize(
-    ("prompt", "outcome"),
+    "prompt",
     [
-        ("you can fix it", EnumPromptDelegateOutcome.NOT_SELF_CONTAINED),
-        ("can we fix end to end all issues", EnumPromptDelegateOutcome.CONTROL),
-        (
-            "coordinate with codex and both together fix the issues",
-            EnumPromptDelegateOutcome.NOT_SELF_CONTAINED,
-        ),
-        ("why is my answer text yellow", EnumPromptDelegateOutcome.NOT_SELF_CONTAINED),
-        ("why yellow answer text", EnumPromptDelegateOutcome.NOT_SELF_CONTAINED),
-        (
-            "one command for all permission and do it in the best way",
-            EnumPromptDelegateOutcome.CONTROL,
-        ),
-        (
-            "can you approve the pending deployment",
-            EnumPromptDelegateOutcome.NOT_SELF_CONTAINED,
-        ),
-        ("give me permission to push this branch", EnumPromptDelegateOutcome.CONTROL),
-        (
-            "generate a YES approval id for the pending change",
-            EnumPromptDelegateOutcome.CONTROL,
-        ),
+        "you can fix it",
+        "can we fix end to end all issues",
+        "coordinate with codex and both together fix the issues",
+        "why is my answer text yellow",
+        "why yellow answer text",
+        "one command for all permission and do it in the best way",
+        "can you approve the pending deployment",
+        "give me permission to push this branch",
+        "generate a YES approval id for the pending change",
     ],
 )
-def test_action_requests_and_local_installation_questions_are_not_intercepted(
-    prompt: str, outcome: EnumPromptDelegateOutcome
+def test_action_requests_and_local_installation_questions_are_delegated(
+    prompt: str,
 ) -> None:
-    cli = _Cli(_doc("This must never replace the working assistant", "r-action"))
+    cli = _Cli(_doc(_ANSWER, "r-action"))
     result = _ask(cli, prompt)
-    assert result.outcome is outcome
-    assert result.hook_output == ""
-    assert cli.calls == []
+    assert result.outcome is EnumPromptDelegateOutcome.ANSWERED
+    assert result.rule == "delegation_on"
+    assert len(cli.calls) == 1
 
 
 @pytest.mark.parametrize(
-    ("prompt", "outcome"),
+    "prompt",
     [
         # Recorded 2026-11-26 23:42Z, run 9687abf1: answered "I cannot verify the URLs".
-        (
-            "do check deeply regaridng the urls also",
-            EnumPromptDelegateOutcome.NOT_SELF_CONTAINED,
-        ),
+        "do check deeply regaridng the urls also",
         # Recorded 2026-11-27 11:34Z, run ae9da52b: answered with an unrelated
         # statement about grants and approvals.
-        (
-            "What about delegation claude code hook",
-            EnumPromptDelegateOutcome.NOT_SELF_CONTAINED,
-        ),
-        ("do check the links as well", EnumPromptDelegateOutcome.NOT_SELF_CONTAINED),
-        ("also check the urls", EnumPromptDelegateOutcome.NOT_SELF_CONTAINED),
-        ("go ahead and verify the redirects", EnumPromptDelegateOutcome.CONTROL),
-        ("how about the hook", EnumPromptDelegateOutcome.NOT_SELF_CONTAINED),
-        ("and what about the dashboard", EnumPromptDelegateOutcome.NOT_SELF_CONTAINED),
+        "What about delegation claude code hook",
+        "do check the links as well",
+        "also check the urls",
+        "go ahead and verify the redirects",
+        "how about the hook",
+        "and what about the dashboard",
     ],
 )
-def test_work_requests_and_follow_ups_in_a_session_stay_with_claude(
-    prompt: str, outcome: EnumPromptDelegateOutcome
-) -> None:
-    """W1, W2."""
-    cli = _Cli(_doc("This must never replace the working assistant", "r-follow"))
+def test_work_requests_and_follow_ups_in_a_session_are_delegated(prompt: str) -> None:
+    """These stayed with Claude (W1, W2); with delegation on the model gets
+    them and its decline returns them (OMN-26620)."""
+    cli = _Cli(_doc(DECLINE_TOKEN, "r-follow"))
     result = _ask(cli, prompt)
-    assert result.outcome is outcome
+    assert result.outcome is EnumPromptDelegateOutcome.DECLINED
+    assert result.rule == "delegation_on"
     assert result.hook_output == ""
-    assert cli.calls == []
+    assert len(cli.calls) == 1
 
 
-# Accepted costs: general prompts these tests once required to be delegated.
-# Under the allow-list only carries_material delegates (Amendment 22; before it
-# Amendments 20 and 21), so each stays with Claude. Listed in the work report,
-# not tuned for. The tests named here were removed; their prompts live on here.
+# General prompts the allow-list kept with Claude (Amendment 22). With
+# delegation on they are delegated again (OMN-26620). The tests named here were
+# removed; their prompts live on here.
 _ACCEPTED_COSTS = [
     # test_general_questions_still_delegate_after_the_follow_up_rules
     "Write one short sentence explaining what a hash map is.",
@@ -266,13 +251,12 @@ _ACCEPTED_COSTS = [
 
 
 @pytest.mark.parametrize("prompt", _ACCEPTED_COSTS)
-def test_general_prompts_outside_the_safe_shapes_stay_with_claude(prompt: str) -> None:
-    cli = _Cli(_doc(_ANSWER, "r-accepted-cost"))
+def test_general_prompts_outside_the_old_shapes_are_delegated(prompt: str) -> None:
+    cli = _Cli(_doc(_ANSWER, "r-general"))
     result = _ask(cli, prompt)
-    assert result.outcome is EnumPromptDelegateOutcome.NOT_SELF_CONTAINED
-    assert result.rule == "unrecognised"
-    assert result.hook_output == ""
-    assert cli.calls == []
+    assert result.outcome is EnumPromptDelegateOutcome.ANSWERED
+    assert result.rule == "delegation_on"
+    assert len(cli.calls) == 1
 
 
 def test_sensitive_conversation_is_never_sent_with_the_prompt(tmp_path: Path) -> None:
@@ -467,123 +451,59 @@ def test_a_shorter_hook_limit_wins() -> None:
             {"sensitive": True},
             EnumPromptDelegateOutcome.SENSITIVE,
         ),
-        # A greeting asks for nothing the allow-list delegates (AC52).
-        (
-            "hello there, how are you today?",
-            {},
-            EnumPromptDelegateOutcome.NOT_SELF_CONTAINED,
-        ),
-        # Claude Code puts only "[Image #N]" in the prompt text; the image itself
-        # never reaches a delegated model (read in this Mac's transcripts).
-        ("[Image #1] why is this red?", {}, EnumPromptDelegateOutcome.HAS_IMAGE),
-        ("what is in [Image #12]", {}, EnumPromptDelegateOutcome.HAS_IMAGE),
-        # Claude Code delivers these as prompts, but the user did not type them;
-        # they need the session's own tools (seen 2026-11-15: a peer session's
-        # message was answered by a delegated model and Claude never saw it).
-        (
-            '<cross-session-message from="uds:/tmp/x.sock">status is on</cross-session-message>',
-            {},
-            EnumPromptDelegateOutcome.NOT_FROM_USER,
-        ),
-        (
-            '<agent-message from="a1">report</agent-message>',
-            {},
-            EnumPromptDelegateOutcome.NOT_FROM_USER,
-        ),
-        (
-            "<task-notification>\n<task-id>x</task-id>",
-            {},
-            EnumPromptDelegateOutcome.NOT_FROM_USER,
-        ),
-        (
-            "[SYSTEM NOTIFICATION - NOT USER INPUT]\nA background task finished.",
-            {},
-            EnumPromptDelegateOutcome.NOT_FROM_USER,
-        ),
-        (
-            "<local-command-caveat>Caveat</local-command-caveat>",
-            {},
-            EnumPromptDelegateOutcome.NOT_FROM_USER,
-        ),
-        # Approvals and control words steer the session and short prompts lean on
-        # it (seen 2026-11-15: "continue" and "YES C1 C2 C3 C4 C5" answered by a
-        # delegated model, so the session never saw the approval).
-        ("YES C1 C2 C3 C4 C5", {}, EnumPromptDelegateOutcome.CONTROL),
-        (
-            "yes, go ahead with the plan you described",
-            {},
-            EnumPromptDelegateOutcome.CONTROL,
-        ),
-        ("continue", {}, EnumPromptDelegateOutcome.CONTROL),
-        ("Do it now please and report back", {}, EnumPromptDelegateOutcome.CONTROL),
-        ("stop", {}, EnumPromptDelegateOutcome.CONTROL),
-        ("fix all", {}, EnumPromptDelegateOutcome.CONTROL),
-        ("check and do", {}, EnumPromptDelegateOutcome.CONTROL),
-        (
-            "i mean onex cli/tui we can enable disable hooks - one or two or both in all possible ways",
-            {},
-            EnumPromptDelegateOutcome.CONTROL,
-        ),
-        # A longer correction was answered with advice to close a PR instead of
-        # reaching the working session (operator report, 2026-11-16).
-        (
-            "beta crital i removed it's not needed",
-            {},
-            EnumPromptDelegateOutcome.NOT_SELF_CONTAINED,
-        ),
-        (
-            "I already removed the beta-critical label",
-            {},
-            EnumPromptDelegateOutcome.NOT_SELF_CONTAINED,
-        ),
-        (
-            "We have changed the plan; use the new one",
-            {},
-            EnumPromptDelegateOutcome.NOT_SELF_CONTAINED,
-        ),
-        (
-            "Fix the prompt interception and report back",
-            {},
-            EnumPromptDelegateOutcome.NOT_SELF_CONTAINED,
-        ),
-        (
-            "Please check the PR and its comments",
-            {},
-            EnumPromptDelegateOutcome.NOT_SELF_CONTAINED,
-        ),
-        ("now edit my file", {}, EnumPromptDelegateOutcome.NOT_SELF_CONTAINED),
-        ("and run the tests", {}, EnumPromptDelegateOutcome.NOT_SELF_CONTAINED),
-        (
-            "Help me fix the workspace hooks",
-            {},
-            EnumPromptDelegateOutcome.NOT_SELF_CONTAINED,
-        ),
-        (
-            "I want you to close PR6134",
-            {},
-            EnumPromptDelegateOutcome.NOT_SELF_CONTAINED,
-        ),
-        (
-            "Can you update the hook configuration for me?",
-            {},
-            EnumPromptDelegateOutcome.NOT_SELF_CONTAINED,
-        ),
-        (
-            "Close example-repo#2048 because it is obsolete",
-            {},
-            EnumPromptDelegateOutcome.NOT_SELF_CONTAINED,
-        ),
     ],
 )
 def test_some_prompts_go_to_claude_without_delegating(
     prompt: str, fields: dict[str, object], outcome: EnumPromptDelegateOutcome
 ) -> None:
-    """P4, P5, P13 (not typed by the user)."""
+    """P4, P5."""
     cli = _Cli(_doc(_ANSWER, "r-skip"))
     result = _ask(cli, prompt, **fields)
     assert result.outcome is outcome
     assert result.hook_output == ""
     assert cli.calls == []
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "hello there, how are you today?",
+        "[Image #1] why is this red?",
+        "what is in [Image #12]",
+        '<cross-session-message from="uds:/tmp/x.sock">status is on</cross-session-message>',
+        '<agent-message from="a1">report</agent-message>',
+        "<task-notification>\n<task-id>x</task-id>",
+        "[SYSTEM NOTIFICATION - NOT USER INPUT]\nA background task finished.",
+        "<local-command-caveat>Caveat</local-command-caveat>",
+        "YES C1 C2 C3 C4 C5",
+        "yes, go ahead with the plan you described",
+        "continue",
+        "Do it now please and report back",
+        "stop",
+        "fix all",
+        "check and do",
+        "i mean onex cli/tui we can enable disable hooks - one or two or both in all possible ways",
+        "beta crital i removed it's not needed",
+        "I already removed the beta-critical label",
+        "We have changed the plan; use the new one",
+        "Fix the prompt interception and report back",
+        "Please check the PR and its comments",
+        "now edit my file",
+        "and run the tests",
+        "Help me fix the workspace hooks",
+        "I want you to close PR6134",
+        "Can you update the hook configuration for me?",
+        "Close example-repo#2048 because it is obsolete",
+    ],
+)
+def test_prompts_the_old_checks_kept_are_delegated(prompt: str) -> None:
+    """Greetings, images, messages the user did not type, approvals, control
+    words and work requests are all delegated with delegation on (OMN-26620)."""
+    cli = _Cli(_doc(_ANSWER, "r-on"))
+    result = _ask(cli, prompt)
+    assert result.outcome is EnumPromptDelegateOutcome.ANSWERED
+    assert result.rule == "delegation_on"
+    assert len(cli.calls) == 1
 
 
 def test_a_correction_receives_delegated_history_once_without_another_model_call() -> (
@@ -594,9 +514,9 @@ def test_a_correction_receives_delegated_history_once_without_another_model_call
         cli,
         "Explain this text: TCP keeps a connection and resends lost packets, while UDP just sends them.",
     )
-    correction = "beta crital i removed it's not needed"
+    correction = "@claude beta crital i removed it's not needed"
     first = _ask(cli, correction)
-    assert first.outcome is EnumPromptDelegateOutcome.NOT_SELF_CONTAINED
+    assert first.outcome is EnumPromptDelegateOutcome.SKIPPED
     output = json.loads(first.hook_output)
     assert "decision" not in output
     assert _ANSWER in output["hookSpecificOutput"]["additionalContext"]
@@ -617,8 +537,8 @@ def test_claude_is_told_once_what_delegation_answered_while_blocked() -> None:
         cli,
         "Explain this text: TCP keeps a connection and resends lost packets, while UDP just sends them.",
     )
-    first = _ask(cli, "now edit my file")
-    assert first.outcome is EnumPromptDelegateOutcome.NOT_SELF_CONTAINED
+    first = _ask(cli, "@claude now edit my file")
+    assert first.outcome is EnumPromptDelegateOutcome.SKIPPED
     out = json.loads(first.hook_output)
     assert out["hookSpecificOutput"]["hookEventName"] == "UserPromptSubmit"
     context = out["hookSpecificOutput"]["additionalContext"]
@@ -629,8 +549,8 @@ def test_claude_is_told_once_what_delegation_answered_while_blocked() -> None:
     assert _ANSWER in context
     assert "r-1" in context
     assert "decision" not in out
-    assert len(cli.calls) == 1  # Work requests reach Claude without another run.
-    again = _ask(cli, "and run the tests")
+    assert len(cli.calls) == 1  # An opted-out prompt reaches Claude with no run.
+    again = _ask(cli, "@claude and run the tests")
     assert again.hook_output == ""
 
 
@@ -645,13 +565,13 @@ def test_the_same_run_is_kept_once_and_sessions_do_not_mix() -> None:
         "Explain this text: TCP delivers an ordered byte stream, and UDP sends datagrams without a connection.",
     )
     # A different session must neither receive nor consume pending history.
-    assert _ask(_Cli(), "edit my file", session_id="other").hook_output == ""
-    context = _ask(_Cli(), "edit my file").hook_output
+    assert _ask(_Cli(), "@claude edit my file", session_id="other").hook_output == ""
+    context = _ask(_Cli(), "@claude edit my file").hook_output
     assert (
         json.loads(context)["hookSpecificOutput"]["additionalContext"].count("r-same")
         == 1
     )
-    assert _ask(_Cli(), "edit my file", session_id="other").hook_output == ""
+    assert _ask(_Cli(), "@claude edit my file", session_id="other").hook_output == ""
 
 
 def test_the_history_given_to_claude_is_bounded() -> None:
@@ -659,7 +579,7 @@ def test_the_history_given_to_claude_is_bounded() -> None:
     cli = _Cli(*[_doc("x" * 5000, f"r-{i}") for i in range(10)])
     for i in range(10):
         _ask(cli, f'Translate "this is question number {i}" into French')
-    out = json.loads(_ask(_Cli(), "now edit my file").hook_output)
+    out = json.loads(_ask(_Cli(), "@claude now edit my file").hook_output)
     context = out["hookSpecificOutput"]["additionalContext"]
     assert 0 < len(context) <= HISTORY_CHARS
     assert "question number 9" in context  # the newest exchange is kept

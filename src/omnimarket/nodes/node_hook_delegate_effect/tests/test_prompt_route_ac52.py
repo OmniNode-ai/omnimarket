@@ -1,6 +1,10 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The hook decides before it delegates (OMN-23413 AC52, Amendment 18).
+"""The old allow-list's prompt tables, now all delegated (OMN-26620).
+
+With delegation on every prompt goes to the model, so MUST_STAY and the rows
+tagged none are delegated too. The tables keep the record of what the allow-list
+(OMN-23413 AC52, Amendment 18) decided, described below as it was.
 
 Only a self-contained prompt goes to the delegation model: one that asks to
 write, explain or draft from text already in the prompt. A prompt that names a
@@ -879,18 +883,6 @@ SELF_CONTAINED: list[tuple[str, str]] = [
 # --- the stubs -----------------------------------------------------------------
 
 
-class _MustNotBeCalled:
-    """R2: a delegate that fails the test if the hook calls it at all."""
-
-    def __init__(self, prompt: str) -> None:
-        self.prompt = prompt
-        self.calls = 0
-
-    def run(self, args: list[str], timeout_seconds: float) -> ModelDelegateCliRun:
-        self.calls += 1
-        pytest.fail(f"the hook called the delegation model for {self.prompt!r}")
-
-
 class _Answers:
     """A delegate that answers every call and counts them."""
 
@@ -934,18 +926,17 @@ def test_the_table_meets_the_amendment_18_sizes() -> None:
 
 
 @pytest.mark.parametrize(("prompt", "why"), MUST_STAY, ids=[p for p, _ in MUST_STAY])
-def test_a_must_stay_prompt_goes_to_claude_without_a_model_call(
-    prompt: str, why: str
-) -> None:
-    """R1, R2."""
-    stub = _MustNotBeCalled(prompt)
+def test_a_former_must_stay_prompt_is_delegated(prompt: str, why: str) -> None:
+    """The allow-list kept these with Claude; with delegation on they go to
+    the model like every other prompt (OMN-26620)."""
+    stub = _Answers()
     result = build_prompt_handler(stub).handle(_request(prompt))
-    assert stub.calls == 0, f"delegated ({why})"
-    assert result.outcome is not EnumPromptDelegateOutcome.ANSWERED
-    assert result.hook_output == ""
+    assert stub.calls == 1, f"kept with Claude ({why})"
+    assert result.outcome is EnumPromptDelegateOutcome.ANSWERED
+    assert result.rule == "delegation_on"
 
 
-#: Amendment 22: carries_material is the only shape that delegates.
+#: The tags of Amendment 22; both are delegated now.
 _SHAPES = ("carries_material",)
 _SHAPED = [(prompt, shape) for prompt, shape in SELF_CONTAINED if shape != "none"]
 _UNSHAPED = [prompt for prompt, shape in SELF_CONTAINED if shape == "none"]
@@ -957,27 +948,25 @@ def test_every_self_contained_row_names_a_shape_or_none() -> None:
     assert len({prompt for prompt, _ in SELF_CONTAINED}) == len(SELF_CONTAINED)
 
 
-@pytest.mark.parametrize(("prompt", "shape"), _SHAPED, ids=[p for p, _ in _SHAPED])
-def test_a_shape_tagged_prompt_is_delegated_under_its_shape(
-    prompt: str, shape: str
-) -> None:
-    """R3, R4 (Amendment 22 evidence): a row tagged carries_material is
-    delegated, once, under that rule."""
+@pytest.mark.parametrize("prompt", [p for p, _ in _SHAPED])
+def test_a_shape_tagged_prompt_is_delegated_once(prompt: str) -> None:
+    """A row tagged carries_material is still delegated, once."""
     stub = _Answers()
     result = build_prompt_handler(stub).handle(_request(prompt))
     assert stub.calls == 1, f"kept with Claude by {route(prompt).rule}"
     assert result.outcome is EnumPromptDelegateOutcome.ANSWERED
-    assert route(prompt).rule == shape
+    assert route(prompt).rule == "delegation_on"
 
 
 @pytest.mark.parametrize("prompt", _UNSHAPED, ids=_UNSHAPED)
-def test_a_row_tagged_none_stays_with_claude(prompt: str) -> None:
-    """R9 (Amendment 22 evidence): rows tagged none, the former write_new and
-    general_concept rows among them, stay with Claude and no model is called."""
-    stub = _MustNotBeCalled(prompt)
+def test_a_row_tagged_none_is_delegated(prompt: str) -> None:
+    """Rows tagged none stayed with Claude under the allow-list; they are
+    delegated now (OMN-26620)."""
+    stub = _Answers()
     result = build_prompt_handler(stub).handle(_request(prompt))
-    assert stub.calls == 0
-    assert result.outcome is not EnumPromptDelegateOutcome.ANSWERED
+    assert stub.calls == 1
+    assert result.outcome is EnumPromptDelegateOutcome.ANSWERED
+    assert result.rule == "delegation_on"
 
 
 def test_the_share_of_self_contained_prompts_delegated_is_measured(
