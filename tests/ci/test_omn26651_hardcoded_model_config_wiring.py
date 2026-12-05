@@ -227,6 +227,17 @@ def test_the_same_file_without_the_choice_is_clean(
     assert scan(PLANTED_FORMS[form]["path"], "VALUE = 1\n", policy) == []
 
 
+def test_the_planted_forms_are_refused_by_the_guard_this_repository_runs() -> None:
+    # The two planted tests above judge the pinned guard alone, so they hold on a tree that
+    # never runs it. This one ties them to this tree: the guard must be wired here.
+    hook, call = guard_declarations(REPO_ROOT)
+    assert hook, (
+        "no check-hardcoded-model-config-compute hook in .pre-commit-config.yaml"
+    )
+    assert call, "no ci.yml job calls hardcoded-model-config-reusable.yml"
+    assert BASELINE.is_file()
+
+
 # --- AC4: a registry repository with source runs the guard ---------------------
 
 
