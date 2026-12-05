@@ -124,6 +124,23 @@ dod_evidence:
           p = {x.gateway_check: x.max_age_seconds for x in o.probes if x.gateway_check};
           assert ten <= set(p) and all(v <= 7200 for v in p.values()), sorted(ten - set(p))"
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26723-board-publish-equals-scheduled-run"
+    description: >-
+      AC3: one board build on the lab reads each of the ten checks from its newest scheduled run on the bus. The check builds the board,
+      then asserts every gateway_leg source of the ten carries a run id of the form cNN-<stamp> from a scheduled run and never reads stale,
+      and that C16 and C30 are among them. The readback of 2026-12-05T05:37Z (C16 pass from c16-20261205T043229Z, C30 pass from
+      c30-20261205T053429Z, C13 unread with no scheduled run on the bus) is on the Lab line of the pull request.
+    source: "manual"
+    binds_ac: ["AC3"]
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          uv run python -m omnimarket.nodes.node_beta_board_effect build --home "$OMNI_HOME" &&
+          uv run python -c "import json,os,re; b=json.load(open(os.path.join(os.environ['OMNI_HOME'],'.claude_scratch/factory-floor/beta-board.json')));
+          g={re.match(r'(C\d+) scheduled run c\d+-',s['ref']).group(1):s['state'] for c in b['criteria'] for s in c['sources'] if s['kind']=='gateway_leg' and s.get('ref')};
+          assert {'C16','C30'} <= set(g) and 'stale' not in g.values(), g"
+        cwd: "${OMNI_HOME}/omnimarket"
   - id: "dod-omn26723-two-hour-bound-unread"
     description: >-
       AC2: a scheduled-run reading older than two hours reads unread on the board, never a stale verdict, and a reading inside the
