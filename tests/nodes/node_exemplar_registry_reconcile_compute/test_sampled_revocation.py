@@ -69,7 +69,9 @@ async def test_revocation_uses_counts_on_each_dispatch_binding(
         state = tmp_path / "cli-state"
         completed = subprocess.run(
             [
-                str(Path(sys.executable).parent / "onex"),
+                sys.executable,
+                "-m",
+                "omnibase_core.cli.cli_commands",
                 "node",
                 "node_exemplar_registry_reconcile_compute",
                 "--input",
