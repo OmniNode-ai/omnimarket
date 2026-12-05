@@ -81,6 +81,16 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_worktree_prune_temporal_effect tests/nodes/node_sprint_closer_effect/test_sprint_closer_workflow.py -q --no-cov -m unit -p no:randomly
     cwd: .
+- id: dod-omn25487-worker-serves-dev-checkout
+  description: 'AC4 and AC5: the lab worker unit serves the closer, reader and prune queues from a checkout of dev, which does not carry the primary workflow module; the hosted run executes these tests, the h051 poller reading is in the lane report.'
+  source: manual
+  binds_ac:
+  - AC4
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_temporal_health_alarm_effect/test_temporal_worker_supervisor.py -q --no-cov -m unit -p no:randomly
+    cwd: .
 - id: dod-omn25487-integration-proof
   description: the closer, linear-node and prune workflow tests run on a lab host at the pushed head through the lab work runner; hosted CI cannot reach the lab, so only the local Done gate runs this unbound
     check
