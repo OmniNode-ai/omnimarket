@@ -397,14 +397,14 @@ def max_reading_age(environ: dict[str, str]) -> int:
 
 # A lab run names the deployment's overlay roots here. The test session replaces ONEX_SKILL_OVERLAY_ROOTS before every
 # test (tests/conftest.py drops a root that holds a delegation routing document, which the deployment's root does), so
-# the deployed overlays are never reached through that variable; a root named here is required, never fallen back from.
+# the deployed lab_roots are never reached through that variable; a root named here is required, never fallen back from.
 REQUIRE_DEPLOYED = "ONEX_RULING_REGISTER_DEPLOYED_ROOTS"
 
 
 def register_environ(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[dict[str, str], bool]:
-    """The overlays the register runs under: the deployment's own when ONEX_SKILL_OVERLAY_ROOTS holds both, else the
+    """The lab_roots the register runs under: the deployment's own when ONEX_SKILL_OVERLAY_ROOTS holds both, else the
     examples this repository ships. Returns the environ and whether it is the deployment's.
 
     A runner with no deployment overlay reads the examples and never skips, so the check runs everywhere and reads
@@ -420,7 +420,7 @@ def register_environ(
         return deployed, True
     except (NodeOverlayError, ValidationError, ValueError, OSError):
         if os.environ.get(REQUIRE_DEPLOYED):
-            # A lab run sets this: a register that cannot be read from the deployed overlays fails, it never falls
+            # A lab run sets this: a register that cannot be read from the deployed lab_roots fails, it never falls
             # back to the synthetic example, which cannot fail for the real register.
             raise
     node_dir = Path(__file__).resolve().parents[4] / "src/omnimarket/nodes"
@@ -456,7 +456,7 @@ DEPLOYED_ROUTE_TIMEOUT = 90
 
 
 def register_values(environ: dict[str, str]) -> tuple[int, int, int, int]:
-    """The rows, the ledger-reader rows, the route timeout and the age bound, read from the overlays of ``environ``."""
+    """The rows, the ledger-reader rows, the route timeout and the age bound, read from the lab_roots of ``environ``."""
     rows = load_ruling_register_policy(environ).rows
     return (
         len(rows),
@@ -491,8 +491,8 @@ def test_the_register_values_are_read_from_the_deployed_overlay_and_a_lab_run_pr
 def test_failing_control_a_lab_run_with_no_deployed_overlay_fails_and_never_reads_the_example(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv(REQUIRE_DEPLOYED, str(tmp_path / "no-overlays"))
-    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path / "no-overlays"))
+    monkeypatch.setenv(REQUIRE_DEPLOYED, str(tmp_path / "no-lab_roots"))
+    monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(tmp_path / "no-lab_roots"))
     with pytest.raises(NodeOverlayError):
         register_environ(tmp_path, monkeypatch)
     monkeypatch.delenv(REQUIRE_DEPLOYED)
@@ -1591,9 +1591,9 @@ def test_the_dod_commands_that_compare_the_deployed_register_name_the_deployed_o
     assert checks
     for check in checks:
         assert "ONEX_RULING_REGISTER_DEPLOYED_ROOTS=" in check["check_value"], check
-        # h201's deployed overlay root is the unit's ONEX_SKILL_OVERLAY_ROOTS, not the registry clone's overlays.
+        # h201's deployed overlay root is the unit's ONEX_SKILL_OVERLAY_ROOTS, not the registry clone's lab_roots.
         assert (
-            'ONEX_RULING_REGISTER_DEPLOYED_ROOTS="/data/omninode/overlays/overlays" '
+            'ONEX_RULING_REGISTER_DEPLOYED_ROOTS="/data/omninode/lab_roots/lab_roots" '
             in check["check_value"]
         ), check
         assert "OMNI_HOME" not in check["check_value"], check

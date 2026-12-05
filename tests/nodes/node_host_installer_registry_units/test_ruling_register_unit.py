@@ -140,7 +140,7 @@ def test_dry_run_renders_an_hourly_timer_that_runs_the_tick_under_the_host_name(
             expected_revision=revision,
             # The install names the host it runs on: LAB_WORK_HOST_NAME has no default, as in the store units.
             path_overrides={
-                "ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "overlays" / "overlays"),
+                "ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "lab_roots" / "lab_roots"),
                 "LAB_WORK_HOST_NAME": "h053",
             },
         )
@@ -175,7 +175,7 @@ def _rendered_dry_run(tmp_path: Path) -> tuple[str, Path]:
             project_path=str(path),
             expected_revision=revision,
             path_overrides={
-                "ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "overlays" / "overlays"),
+                "ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "lab_roots" / "lab_roots"),
                 "LAB_WORK_HOST_NAME": "h053",
             },
         )
@@ -188,11 +188,11 @@ def test_the_rendered_unit_carries_the_whole_register_environment_the_limit_and_
     tmp_path: Path,
 ) -> None:
     rendered, home = _rendered_dry_run(tmp_path)
-    overlays = tmp_path / "overlays" / "overlays"
+    lab_roots = tmp_path / "lab_roots" / "lab_roots"
     for assignment in (
         f"ONEX_PR_WATCHER_STATE={home}/.local/state/onex/pr-watcher-readonly/state.json",
         f"ONEX_STATE_DIR={tmp_path}/omni/.onex_state",
-        f"ONEX_SKILL_OVERLAY_ROOTS={overlays}",
+        f"ONEX_SKILL_OVERLAY_ROOTS={lab_roots}",
         f"ONEX_RULING_REGISTER_JOURNAL={tmp_path}/omni/.onex_state/ruling-register/journal.jsonl",
         "LAB_WORK_HOST_NAME=h053",
         f"OMNIBASE_PATH={tmp_path}/omni",
@@ -261,7 +261,7 @@ def test_an_install_that_names_no_host_is_refused_and_never_renders_an_unfilled_
             project_path=str(path),
             expected_revision=revision,
             path_overrides={
-                "ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "overlays" / "overlays")
+                "ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "lab_roots" / "lab_roots")
             },
         )
     )
@@ -501,7 +501,7 @@ def _h201_register(
                 project_path=str(path),
                 expected_revision=revision,
                 path_overrides={
-                    "ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "overlays"),
+                    "ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "lab_roots"),
                     "LAB_WORK_HOST_NAME": "h201",
                 },
             )
@@ -531,16 +531,16 @@ def _h201_register(
         }
         for row_id, (script, expect) in H201_ROWS.items()
     ]
-    overlays = tmp_path / "overlays"
+    lab_roots = tmp_path / "lab_roots"
     install_node_overlay(
         monkeypatch,
-        overlays,
+        lab_roots,
         "node_ruling_register_compute",
         {"max_reading_age_seconds": 600, "rows": rows},
     )
     install_node_overlay(
         monkeypatch,
-        overlays,
+        lab_roots,
         "node_ruling_register_effect",
         {
             "kind": "command",
@@ -551,7 +551,7 @@ def _h201_register(
             "journal_env": "ONEX_RULING_REGISTER_JOURNAL",
         },
     )
-    return {**unit_env, "ONEX_SKILL_OVERLAY_ROOTS": str(overlays)}, unit_env, rows
+    return {**unit_env, "ONEX_SKILL_OVERLAY_ROOTS": str(lab_roots)}, unit_env, rows
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="the h201 rows use GNU date")
@@ -1594,7 +1594,7 @@ def test_the_omn25377_ac1_and_ac2_bind_only_to_local_gate_checks_that_read_h201_
         ("AC1", "ruling-register-systemd.installed.json"),
         (
             "AC2",
-            "ONEX_RULING_REGISTER_DEPLOYED_ROOTS=/data/omninode/overlays/overlays ",
+            "ONEX_RULING_REGISTER_DEPLOYED_ROOTS=/data/omninode/lab_roots/lab_roots ",
         ),
     ):
         entries = [d for d in contract["dod_evidence"] if ac in d["binds_ac"]]
@@ -1632,7 +1632,7 @@ def test_the_deployed_overlay_falsifiers_name_the_local_gate_command(
     falsifier = acceptance["statement"].split(" -- falsifier: ", 1)[1]
     assert not falsifier.startswith("`uv run pytest")
     assert (
-        "ONEX_RULING_REGISTER_DEPLOYED_ROOTS=/data/omninode/overlays/overlays "
+        "ONEX_RULING_REGISTER_DEPLOYED_ROOTS=/data/omninode/lab_roots/lab_roots "
         in falsifier
     )
 

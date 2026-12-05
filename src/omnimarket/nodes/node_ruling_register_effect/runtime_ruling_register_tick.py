@@ -13,7 +13,7 @@ A journal write that failed costs its row's event only and is listed in ``journa
 ``journal`` file the events went to (empty when the route's journal variable is unset and the events stay in memory).
 ``--probe`` loads the policy and the route and prints ``PROBE ok``: it runs no read and writes nothing (the
 installer runs a probe before it loads the unit). ``--omni-home`` is the installer's tick argument; the reading
-takes its settings from the overlays and its environment, not from it.
+takes its settings from the lab_roots and its environment, not from it.
 """
 
 from __future__ import annotations
