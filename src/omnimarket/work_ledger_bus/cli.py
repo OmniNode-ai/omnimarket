@@ -13,6 +13,7 @@ import re
 import shlex
 import signal
 import sys
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
@@ -205,7 +206,7 @@ def serve_command(
             await host.start()
             # OMN-19609 (RULING 2026-12-05T21:56:28Z): the settings store's work_ledger_serve_mode says
             # whether accepted rows land on the file or the database alone; the serve follows it.
-            mode = ServeModeFollower(handler, ledger_name=ledger.name)
+            mode = ServeModeFollower(handler, ledger_name=ledger.name, ledger=ledger)
             mode.start()
             # OMN-20275: retake the subscriptions when the broker drops the group; degraded and alarmed.
             watch = ConsumeWatch(
@@ -246,6 +247,59 @@ def serve_command(
     except LabRunBusError as exc:
         click.echo(f"bus: {exc}", err=True)
         sys.exit(69)
+
+
+@work_ledger_group.command("export")
+@click.option(
+    "--ledger",
+    type=click.Path(dir_okay=False, path_type=Path),
+    required=True,
+    help="The ledger file the database is exported to (read-only, this command its one writer).",
+)
+@click.option(
+    "--interval-s",
+    type=click.FloatRange(min=0.5),
+    default=5.0,
+    show_default=True,
+)
+@click.option("--once", is_flag=True, help="Export one pass and exit.")
+def export_command(ledger: Path, interval_s: float, once: bool) -> None:
+    """Keep the ledger file a read-only export of work_ledger_rows (OMN-19609).
+
+    The watermark is written by the serve's handover; with none this exits 78 and exports nothing."""
+    from omnimarket.work_ledger_bus.db_export import (
+        ExportWatermarkMissingError,
+        LedgerExporter,
+        PostgresExportRows,
+    )
+    from omnimarket.work_ledger_bus.db_flip import (
+        WorkLedgerDbConfigError,
+        resolve_db_url,
+    )
+
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s"
+    )
+    log = logging.getLogger("omnimarket.work_ledger_bus.export")
+    try:
+        exporter = LedgerExporter(PostgresExportRows(resolve_db_url()), ledger)
+    except WorkLedgerDbConfigError as exc:
+        click.echo(f"export: {exc}", err=True)
+        sys.exit(78)
+    while True:
+        try:
+            count = exporter.export_once()
+        except ExportWatermarkMissingError as exc:
+            click.echo(f"export: {exc}", err=True)
+            sys.exit(78)
+        except Exception:  # a database fault is retried on the next pass, loudly
+            log.exception("export pass failed")
+            count = 0
+        if count:
+            log.info("exported %d rows; watermark %s", count, exporter.watermark())
+        if once:
+            return
+        time.sleep(interval_s)
 
 
 @work_ledger_group.command("append")
