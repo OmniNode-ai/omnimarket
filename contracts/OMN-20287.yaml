@@ -22,6 +22,11 @@ requirements:
     acceptance:
       - id: "AC4"
         statement: "AC4: the packaged configs ship no harness backend, tier or chain, an unbound selector resolves no chain, and a synthetic overlay resolves its chains with the stated refusals -- falsifier: uv run pytest tests/unit/delegation/test_harness_escalation_chain_omn20287.py tests/unit/delegation/test_omn20287_harness_backend_contract.py -q in omnimarket"
+  - id: "req-agentic-code-edit-through-delegation-node"
+    statement: "An agentic code edit runs through a contract-driven delegation node, with each model turn an onex delegate run."
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: An agentic code edit (task text plus a worktree in, verified diff plus receipts and a tool_use rubric verdict out) runs through a contract-driven delegation node, with each model turn an onex delegate run -- falsifier: onex code-edit run on a lab worktree with a declared check makes a model call that has no onex delegate run id in its loop receipt"
 evidence_requirements:
   - kind: "tests"
     description: "AC1 hosted probe. The reconciled-schema unit tests pass at the head and fail at the merge base, where the lineage columns do not exist."
@@ -95,7 +100,7 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_delegated_code_edit_orchestrator/test_unreceipted_model_turn.py -q"
         cwd: "${OMNI_HOME}/omnimarket"
-    binds_ac: ["AC8"]
+    binds_ac: ["AC2"]
   - id: "dod-omn20287-ac9-budget-per-task-class"
     description: "AC9 hosted probe. The per-task-class budget tests pass at the head and fail at the merge base, where one budget value refuses a 20,000 token code_generation turn."
     source: "manual"
