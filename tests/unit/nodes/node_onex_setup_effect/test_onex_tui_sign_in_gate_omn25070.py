@@ -402,7 +402,7 @@ async def test_g15_the_pointer_is_on_the_choice_enter_takes(disk: _Disk) -> None
     async with app.run_test() as pilot:
         await pilot.pause(0.3)
         # AC25 (D+) replaced the AC20 marker: the tinted row is the highlight.
-        assert _rows(app, "#gate-choices") == ["  Login", "  Exit"]
+        assert _rows(app, "#gate-choices") == ["  Sign in", "  Quit"]
         assert app.screen.query_one("#gate-choices", OptionList).highlighted == 0
         await pilot.press("down")
         await pilot.pause(0.2)
@@ -445,7 +445,7 @@ async def test_g18_a_failure_gives_a_next_step_without_raw_output(disk: _Disk) -
         await pilot.pause()
         said = _said(app)
         assert "the code [b]expired[/b]." not in said
-        assert "Choose Login to try again" in said
+        assert "Choose Sign in to try again" in said
         assert "Traceback" not in said
         box = app.screen.query_one("#gate-choices")
         assert box.display

@@ -1090,9 +1090,9 @@ words:
   gate_title: Welcome to OmniNode
   gate_about: OmniNode sends your coding work to the model that fits it and shows what it cost.
   gate_please: Please sign in with your OmniNode account to continue.
-  gate_sign_in: Login
-  gate_exit: Exit
-  gate_failed: The sign-in did not finish. Choose Login to try again.
+  gate_sign_in: Sign in
+  gate_exit: Quit
+  gate_failed: The sign-in did not finish. Choose Sign in to try again.
   gate_failed_again: The sign-in failed again. Quit onex, then run onex login in your terminal to see why.
   login_failed: The sign-in did not finish. Try /login again.
   login_failed_again: The sign-in failed again. Type /quit, then run onex login in your terminal to see why.
@@ -1103,7 +1103,7 @@ words:
   name_cut: "{shown}…"
   signing_out: Signing out
   signing_out_line: "{frame} {verb}…"
-  gate_cancelled: Sign-in cancelled. Choose Login to try again.
+  gate_cancelled: Sign-in cancelled. Choose Sign in to try again.
   gate_close: Close
   signed_in_title: Already signed in
   signed_in_as: "Signed in as: {account}"

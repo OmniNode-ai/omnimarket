@@ -54,7 +54,7 @@ class _LogoutCannotStart(_Runner):
 @pytest.mark.parametrize(
     ("case", "message", "next_step"),
     [
-        ("sign-in", "The sign-in did not finish", "Choose Login to try again"),
+        ("sign-in", "The sign-in did not finish", "Choose Sign in to try again"),
         ("logout", "The sign-out did not finish", "Try /logout again"),
         ("logout-start", "The sign-out did not finish", "Try /logout again"),
         ("settings", "Your settings could not be read", "open /settings again"),
