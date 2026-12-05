@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import os
-import shlex
+import re
 import shutil
 import stat
 import sys
@@ -100,6 +100,8 @@ _INSTALLER_REFUSALS = (
 
 
 _LEGACY_PLUGIN = "onex-delegation@onex-delegation-local"
+#: The command the customer plugin's hooks.json runs (OMN-26620 option A).
+_CUSTOMER_HOOK = re.compile(r"(?<![\w/.-])onex delegation-hook(?![\w-])")
 
 
 class HandlerSetupClaude:
@@ -844,35 +846,20 @@ class HandlerSetupClaude:
 
 
 def _customer_prompt_hook(plugin: Path) -> bool:
-    """Check the prompt launcher in the cache Claude will load after restart."""
+    """Check the cache Claude will load runs the prompt hook of the installed onex."""
     try:
         raw = _read(plugin / "hooks/hooks.json")
         manifest = json.loads(raw) if raw else None
         if not isinstance(manifest, dict):
             return False
-        rows = hook_rows(manifest)
-        for group in rows.get("UserPromptSubmit", []):
-            for hook in group.get("hooks") or []:
-                command = hook.get("command")
-                if hook.get("type") != "command" or not isinstance(command, str):
-                    continue
-                args = shlex.split(command)
-                if args[:1] in (["bash"], ["sh"]):
-                    args = args[1:]
-                if len(args) != 2 or args[1] != "prompt":
-                    continue
-                prefix = "${CLAUDE_PLUGIN_ROOT}/"
-                if args[0].startswith(prefix):
-                    path = Path(args[0].removeprefix(prefix))
-                    if (
-                        path.name == "run-onex"
-                        and not path.is_absolute()
-                        and ".." not in path.parts
-                    ):
-                        return (plugin / path).is_file()
+        return any(
+            hook.get("type") == "command"
+            and _CUSTOMER_HOOK.search(str(hook.get("command") or ""))
+            for group in hook_rows(manifest).get("UserPromptSubmit", [])
+            for hook in group.get("hooks") or []
+        )
     except (OSError, ValueError):
         return False
-    return False
 
 
 def _same_path(recorded: object, actual: Path) -> bool:

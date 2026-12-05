@@ -129,11 +129,12 @@ class Environment:
         )
         hooks = root / "package/hooks/hooks.json"
         hooks.parent.mkdir()
+        # OMN-26620 option A: the plugin runs the installed onex, with no script.
         prompt = {
             "type": "command",
-            "command": '"${CLAUDE_PLUGIN_ROOT}/hooks/run-onex" prompt',
+            "command": "out=$(ONEX_CLI_SHOW_ALL_COMMANDS=1 onex delegation-hook"
+            " 2>/dev/null) && printf '%s' \"$out\" || true",
         }
-        (hooks.parent / "run-onex").write_text("#!/bin/sh\nexit 0\n")
         hooks.write_text(
             json.dumps({"hooks": {"UserPromptSubmit": [{"hooks": [prompt]}]}})
         )
