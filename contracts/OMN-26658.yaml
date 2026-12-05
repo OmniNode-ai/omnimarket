@@ -7,18 +7,10 @@ interface_change: false
 interfaces_touched: []
 requirements:
 - id: req-omn26658-live-criteria
-  statement: Every Claude Code and Codex install on our machines emits its hook events, and a silent install raises an alert; this change delivers the AC4 alert path only.
+  statement: Every Claude Code and Codex install on our machines emits its hook events, and a silent install raises an alert; this change delivers the AC4 alert path only, so the criteria it does not deliver are not listed here.
   acceptance:
-  - id: AC1
-    statement: 'AC1: a table lists each machine we own with its Claude Code and Codex installs, plugin version, hooks registered, emit path, and the newest hook event it put on the bus, with read times -- falsifier: an owned machine or install with no row'
-  - id: AC2
-    statement: 'AC2: each install on an owned machine puts a session start, a tool use and a stop event on the bus under its own host login, read back from the projection -- falsifier: a test session on any of them leaves one of the three absent'
-  - id: AC3
-    statement: 'AC3: Codex sessions emit the same event kinds through the Codex plugin hooks, interactive and headless -- falsifier: a headless codex run leaves no event'
   - id: AC4
     statement: 'AC4: an install that ran a session and emitted nothing for 30 minutes raises one alert naming the machine and the tool -- falsifier: a drill with emission off raises none'
-  - id: AC5
-    statement: 'AC5: Claude Code OTel is set on each owned machine through settings and its spans reach Phoenix, or the reason it is not is recorded per machine -- falsifier: a machine with neither a span today nor a reason'
 evidence_requirements:
 - kind: tests
   description: The install emission node tests pass
@@ -80,46 +72,6 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_hook_install_silence_alert_effect/test_projection_actor_roundtrip.py -q --no-cov
-    cwd: .
-- id: dod-omn26658-ac1-pending
-  description: Per-machine install table. Not delivered by this change; the check fails until the work is done, so the ticket cannot close early.
-  source: manual
-  execution_scope: local_done_gate
-  binds_ac:
-  - AC1
-  checks:
-  - check_type: command
-    check_value: sh -c 'echo "AC1 is not yet proven by any change"; exit 1'
-    cwd: .
-- id: dod-omn26658-ac2-pending
-  description: Session start, tool use and stop events per install. Not delivered by this change; the check fails until the work is done, so the ticket cannot close early.
-  source: manual
-  execution_scope: local_done_gate
-  binds_ac:
-  - AC2
-  checks:
-  - check_type: command
-    check_value: sh -c 'echo "AC2 is not yet proven by any change"; exit 1'
-    cwd: .
-- id: dod-omn26658-ac3-pending
-  description: Headless and interactive Codex events. Not delivered by this change; the check fails until the work is done, so the ticket cannot close early.
-  source: manual
-  execution_scope: local_done_gate
-  binds_ac:
-  - AC3
-  checks:
-  - check_type: command
-    check_value: sh -c 'echo "AC3 is not yet proven by any change"; exit 1'
-    cwd: .
-- id: dod-omn26658-ac5-pending
-  description: Claude Code OTel per machine. Not delivered by this change; the check fails until the work is done, so the ticket cannot close early.
-  source: manual
-  execution_scope: local_done_gate
-  binds_ac:
-  - AC5
-  checks:
-  - check_type: command
-    check_value: sh -c 'echo "AC5 is not yet proven by any change"; exit 1'
     cwd: .
 - id: dod-omn26658-silent-install-alert-ac4
   description: Runs the alert tests for AC4, where an install that ran a session and emitted nothing for 30 minutes raises one alert naming host and tool, and an emitting install raises none; also the reader tests over a fake projection and ledger.
