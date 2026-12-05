@@ -1,0 +1,41 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-26757"
+title: "omnimarket pins the infra build that runs the warm topic-migration scan off the event loop"
+summary: "omnimarket moves its omnibase-infra pin to dev-20261205222101-873072481f18, the first infra dev tag carrying omnibase_infra#6551, and its omnibase-core pin to the tag that infra build locks, so composed-runtime-boot boots the infra that no longer holds the event loop over the bound."
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn26757-market-infra-pin
+    statement: "pyproject.toml and uv.lock name the infra dev tag that carries omnibase_infra#6551 and the core tag that infra build locks."
+    acceptance:
+      - id: AC26757002
+        statement: "AC26757002: the lock names infra 873072481f18 and core 01b6a16081b3, and the pair is recorded; Falsifier: uv run pytest tests/ci/test_sibling_core_pin_pair_omn17427.py::test_omnimarket_pins_the_newest_recorded_infra_and_core_pair fails on origin/dev at 749417562e"
+evidence_requirements:
+  - kind: tests
+    description: The infra and core pins name the recorded pair.
+    command: uv run pytest tests/ci/test_sibling_core_pin_pair_omn17427.py -q -n 0 --no-cov -p no:cacheprovider
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn26757-market-pin-ac2
+    description: "AC26757002: the lock names the infra build that carries omnibase_infra#6551 and the core tag it locks."
+    source: manual
+    binds_ac:
+      - AC26757002
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/ci/test_sibling_core_pin_pair_omn17427.py::test_omnimarket_pins_the_newest_recorded_infra_and_core_pair -q -n 0 --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn26757-market-integration-proof
+    description: "Run the infra startup loop-hold regressions, including the migration-collaborator detection replay, on a lab host at the infra commit this pin names; the local Done gate runs this unbound check."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}" --repo OmniNode-ai/omnibase_infra --sha 873072481f182a8958968dd40fb94e677d5731eb --lane dod-integration-proof-26757 --kind test -- uv run --frozen pytest tests/integration/runtime/test_startup_loop_hold_omn26338.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
