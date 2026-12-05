@@ -16,6 +16,8 @@ class ModelLabFillTemporalPlan(BaseModel):
     max_attempts: int = Field(default=2, ge=1)
     retry_initial_seconds: int = Field(default=10, ge=1)
     activity_timeout_seconds: int = Field(default=900, ge=1)
+    # Added to the environment of both step processes (the worker unit leaves the lab-fill tick's variables out).
+    step_env: dict[str, str] = Field(default_factory=dict)
 
 
 class ModelLabFillRunResult(BaseModel):

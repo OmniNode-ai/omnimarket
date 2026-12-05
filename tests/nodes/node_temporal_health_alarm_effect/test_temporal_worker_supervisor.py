@@ -24,10 +24,12 @@ PRIMARY = "omnimarket.nodes.node_prove_running_workflow"
 READER = "omnimarket.nodes.node_merged_change_runner_read_workflow.runtime_runner_read_worker"
 CLOSER = "omnimarket.nodes.node_sprint_closer_effect"
 PRUNE = "omnimarket.nodes.node_worktree_prune_temporal_effect"
+LAB_FILL = "omnimarket.nodes.node_lab_fill_temporal_effect"
 QUEUES = {
     "onex-merged-change-runner-read",
     "onex-sprint-closer",
     "onex-worktree-prune",
+    "onex-fill-tick",
 }
 
 
@@ -56,21 +58,32 @@ def _settings(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
 
 
 @pytest.mark.unit
-def test_the_contract_declares_the_reader_closer_and_prune_queues() -> None:
+def test_the_contract_declares_the_reader_closer_prune_and_lab_fill_queues() -> None:
     declared = worker.worker_settings()["also_serves"]
     assert {str(entry["task_queue"]) for entry in declared} == QUEUES
-    assert {str(entry["module"]) for entry in declared} == {READER, CLOSER, PRUNE}
+    assert {str(entry["module"]) for entry in declared} == {
+        READER,
+        CLOSER,
+        PRUNE,
+        LAB_FILL,
+    }
 
 
 @pytest.mark.unit
 def test_one_command_per_declared_worker_the_checkout_carries(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    project = _project(tmp_path, PRIMARY, READER, CLOSER, PRUNE)
+    project = _project(tmp_path, PRIMARY, READER, CLOSER, PRUNE, LAB_FILL)
     settings = _settings(monkeypatch)
     commands, skipped = worker.worker_commands(settings, project, "uv", "/omni")
     assert skipped == []
-    assert [c[c.index("-m") + 1] for c in commands] == [PRIMARY, READER, CLOSER, PRUNE]
+    assert [c[c.index("-m") + 1] for c in commands] == [
+        PRIMARY,
+        READER,
+        CLOSER,
+        PRUNE,
+        LAB_FILL,
+    ]
     for command in commands:
         assert command[:5] == ["uv", "run", "--frozen", "--project", str(project)]
     closer = commands[2]
@@ -88,7 +101,7 @@ def test_a_worker_whose_module_the_checkout_lacks_is_left_out_and_named(
         _settings(monkeypatch), project, "uv", "/omni"
     )
     assert [c[c.index("-m") + 1] for c in commands] == [PRIMARY, CLOSER]
-    assert sorted(skipped) == sorted([READER, PRUNE])
+    assert sorted(skipped) == sorted([READER, PRUNE, LAB_FILL])
 
 
 @pytest.mark.unit
@@ -102,7 +115,7 @@ def test_a_checkout_without_the_primary_still_serves_the_other_queues(
     assert worker.worker_project(settings) == project
     commands, skipped = worker.worker_commands(settings, project, "uv", "/omni")
     assert [c[c.index("-m") + 1] for c in commands] == [READER, CLOSER, PRUNE]
-    assert skipped == [PRIMARY]
+    assert skipped == [PRIMARY, LAB_FILL]
 
 
 @pytest.mark.unit
@@ -127,7 +140,7 @@ def test_the_probe_names_what_the_unit_would_serve(
     probe = json.loads(capsys.readouterr().out)
     assert probe["probe"] == "ok"
     assert probe["serves"] == [PRIMARY, READER]
-    assert sorted(probe["skipped"]) == sorted([CLOSER, PRUNE])
+    assert sorted(probe["skipped"]) == sorted([CLOSER, PRUNE, LAB_FILL])
 
 
 def _sleeper() -> list[str]:

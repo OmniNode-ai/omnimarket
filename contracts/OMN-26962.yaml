@@ -36,3 +36,12 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-omn26962 --kind test -- uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect tests/nodes/node_lab_fill_effect/test_runtime_lab_fill_tick.py -q --no-cov -m unit
+- id: dod-omn26962-step-env-and-queue
+  description: 'The worker unit declares the lab fill queue and the schedule''s plan carries the lab-fill tick environment to both step processes (the worker unit leaves OMNIBASE_PATH unset): a time-skipping case runs both steps with the plan''s step environment, and the supervisor test names the onex-fill-tick queue.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect tests/nodes/node_temporal_health_alarm_effect/test_temporal_worker_supervisor.py -q --no-cov -m unit -p no:randomly
+    cwd: .
