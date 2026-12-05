@@ -13,7 +13,7 @@ statements select by row type, lane and stamp and never match the row text.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 import pytest
@@ -23,11 +23,13 @@ from omnimarket.models.work_ledger_query import (
     EnumWorkLedgerQueryKind,
     ModelWorkLedgerQueryRequest,
     ModelWorkLedgerRowRecord,
+    ModelWorkLedgerStateRefusal,
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.handler_work_ledger_query import (
     HandlerWorkLedgerQuery,
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_query_reader import (
+    ProtocolWorkLedgerQueryReader,
     WorkLedgerReadError,
 )
 from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_ruling_lookup import (
@@ -104,7 +106,9 @@ class FakeRulingReader:
 
 
 def node(reader: object) -> HandlerWorkLedgerQuery:
-    return HandlerWorkLedgerQuery(reader=reader, now=lambda: NOW)  # type: ignore[arg-type]
+    return HandlerWorkLedgerQuery(
+        reader=cast("ProtocolWorkLedgerQueryReader", reader), now=lambda: NOW
+    )
 
 
 def ask(**fields: object) -> ModelWorkLedgerQueryRequest:
@@ -186,7 +190,8 @@ def test_error_missing_state_is_a_typed_refusal_never_an_empty_page() -> None:
     assert result.status == "refused"
     assert result.refusal is not None
     assert result.refusal.code == "missing_state"
-    assert result.refusal.missing == ("omninode_internal.work_ledger_latest",)  # type: ignore[union-attr]
+    assert isinstance(result.refusal, ModelWorkLedgerStateRefusal)
+    assert result.refusal.missing == ("omninode_internal.work_ledger_latest",)
     assert result.lines == ()
 
 
@@ -225,7 +230,8 @@ class RecordingQuery:
     def __call__(self, sql: str, params: tuple[object, ...]) -> list[tuple[Any, ...]]:
         self.statements.append((sql, params))
         if "to_regclass" in sql:
-            return [(name, self.present.get(name, True)) for name in params[0]]  # type: ignore[union-attr]
+            names = cast("list[str]", params[0])
+            return [(name, self.present.get(name, True)) for name in names]
         if "l.row_type = 'CLAIM'" in sql:
             return [self.claim] if self.claim else []
         if "max(at)" in sql:
