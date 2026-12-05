@@ -61,6 +61,13 @@ dod_evidence:
       uv run --frozen pytest tests/nodes/node_source_read_cache_effect/test_backend_valkey_unexpected_error.py tests/nodes/node_source_read_cache_effect/test_backend_valkey_adapter.py
       -q --no-cov
     cwd: .
+- id: dod-omn24294-hosted-readback
+  description: the unexpected-error test and the existing adapter test pass at the pushed head on the hosted runner, so the contract carries one check of its own that hosted CI can run
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_source_read_cache_effect/test_backend_valkey_unexpected_error.py tests/nodes/node_source_read_cache_effect/test_backend_valkey_adapter.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
 context:
   ac_binding_provenance:
     dod-omn24294-ac1:
