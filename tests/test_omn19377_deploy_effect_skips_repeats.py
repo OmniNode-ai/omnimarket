@@ -96,9 +96,14 @@ class _CountingBus(EventBusInmemory):
         super().__init__(environment="test", group="omn19377")
         self.commands: list[str] = []
         self.monitor_subscriptions = 0
+        # Every publish and subscribe the bus served, whatever the topic. A repeat
+        # that is skipped touches the bus not at all, which is the property the
+        # backlog tests pin without reading a clock (OMN-19377 flaky bound).
+        self.operations = 0
         self._fail_next_command_publish = fail_first_command_publish
 
     async def publish(self, topic: str, key: Any, value: Any, **kwargs: Any) -> Any:
+        self.operations += 1
         if topic == TOPIC_REBUILD_REQUESTED:
             if self._fail_next_command_publish:
                 self._fail_next_command_publish = False
@@ -107,6 +112,7 @@ class _CountingBus(EventBusInmemory):
         return await super().publish(topic, key, value, **kwargs)
 
     async def subscribe(self, topic: str, **kwargs: Any) -> Any:
+        self.operations += 1
         if topic in (TOPIC_REBUILD_COMPLETED, TOPIC_REBUILD_REJECTED):
             self.monitor_subscriptions += 1
         return await super().subscribe(topic, **kwargs)
@@ -229,10 +235,9 @@ async def test_ac1_a_repeat_of_an_answered_correlation_is_not_published() -> Non
         handler = HandlerDeployPublishMonitor(event_bus=bus)
         await handler.handle(_envelope(_LIVE_CORRELATION))
         subscriptions_after_first = bus.monitor_subscriptions
+        operations_after_first = bus.operations
 
-        started = time.monotonic()
         await handler.handle(_envelope(_LIVE_CORRELATION))
-        elapsed = time.monotonic() - started
     finally:
         await bus.close()
 
@@ -240,7 +245,11 @@ async def test_ac1_a_repeat_of_an_answered_correlation_is_not_published() -> Non
         f"the repeat reached the agent again: {len(bus.commands)} rebuild commands"
     )
     assert bus.monitor_subscriptions == subscriptions_after_first
-    assert elapsed < 1.0, f"the repeat held the effect for {elapsed:.2f}s"
+    # The repeat returns without waiting because it never reaches the bus: no publish,
+    # no subscription, so there is no answer to wait for. Counted, not timed.
+    assert bus.operations == operations_after_first, (
+        f"the repeat used the bus {bus.operations - operations_after_first} times"
+    )
 
 
 @pytest.mark.unit
@@ -274,16 +283,25 @@ async def test_ac2_a_backlog_of_repeats_does_not_hold_the_next_command() -> None
         await handler.handle(_envelope(_LIVE_CORRELATION))
 
         real = str(uuid4())
-        started = time.monotonic()
+        operations_before_backlog = bus.operations
         for _ in range(1000):
             await handler.handle(_envelope(_LIVE_CORRELATION))
+        operations_after_backlog = bus.operations
+        commands_after_backlog = list(bus.commands)
         await handler.handle(_envelope(real))
-        elapsed = time.monotonic() - started
     finally:
         await bus.close()
 
+    # Ordering and counts, no clock: the 1000 repeats cost the broker nothing, so
+    # the real command is the very next thing the bus serves and goes out at once.
+    assert commands_after_backlog == [_LIVE_CORRELATION], (
+        "the repeats produced a rebuild command"
+    )
+    assert operations_after_backlog == operations_before_backlog, (
+        f"the backlog used the bus {operations_after_backlog - operations_before_backlog} "
+        "times; each use is a broker round trip the real command waits behind"
+    )
     assert bus.commands == [_LIVE_CORRELATION, real]
-    assert elapsed < 5.0, f"the real command waited {elapsed:.1f}s behind the repeats"
 
 
 @pytest.mark.unit
