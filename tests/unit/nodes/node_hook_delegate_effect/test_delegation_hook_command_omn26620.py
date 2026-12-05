@@ -38,6 +38,7 @@ from omnimarket.nodes.node_hook_delegate_effect.adapters.adapter_delegate_cli im
 )
 from omnimarket.nodes.node_hook_delegate_effect.handlers import handler_claude_hook
 from omnimarket.nodes.node_hook_delegate_effect.handlers.handler_prompt_delegate import (
+    HISTORY_CHARS,
     HandlerPromptDelegate,
 )
 from omnimarket.nodes.node_hook_delegate_effect.models import (
@@ -395,3 +396,33 @@ def test_an_input_left_open_is_given_up(tmp_path: Path) -> None:
         process.stdin.close()
         process.wait()
     assert "time_limit" in _log(tmp_path)
+
+
+def _delivered(session: str = "session-1") -> list[str]:
+    """Every context handed over until nothing is pending."""
+    batches: list[str] = []
+    while len(batches) < 10:
+        output = HandlerPromptDelegate.drain_history(session)
+        if not output:
+            return batches
+        batches.append(json.loads(output)["hookSpecificOutput"]["additionalContext"])
+    raise AssertionError("the pending history never empties")
+
+
+@pytest.mark.parametrize("longest", [1500, 9000], ids=["many", "one-oversized"])
+def test_exchanges_over_the_limit_wait_for_the_next_prompt(longest: int) -> None:
+    """OMN-26620 AC102: a merged history can be longer than one delivery."""
+    entries = [
+        {"run_id": f"run-{i}", "model": "m", "prompt": "p", "answer": "x" * 1500}
+        for i in range(6)
+    ]
+    entries[-1]["answer"] = "y" * longest
+    path = HandlerPromptDelegate._history_file("session-1")
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(entries))
+    batches = _delivered()
+    assert all(0 < len(batch) <= HISTORY_CHARS for batch in batches)
+    assert len(batches) > 1
+    told = "".join(batches)
+    assert [told.count(f"run run-{i})") for i in range(6)] == [1] * 6
+    assert "run run-5)" in batches[0]  # the newest goes first

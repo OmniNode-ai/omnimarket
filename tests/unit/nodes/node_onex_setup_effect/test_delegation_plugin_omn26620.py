@@ -1003,3 +1003,28 @@ def test_a_refused_migration_leaves_the_old_exchanges(machine, state_env):
     machine.configure({CUSTOMER: True, LEGACY: True})
     assert machine.run("on")[0] == 1
     assert old.exists()
+
+
+def test_old_entries_without_a_run_id_are_never_dropped(machine, state_env):
+    older = [{"prompt": "p-old", "answer": "a-old"}]
+    newer = [{"prompt": "p-new", "answer": "a-new"}]
+    _pending(machine.root / ".local/state/omniclaude", json.dumps(older))
+    new = _pending(machine.root / ".onex_state", json.dumps(newer))
+    machine.configure({CUSTOMER: True, LEGACY: True})
+    assert machine.run("on")[0] == 0
+    assert json.loads(new.read_text()) == older + newer
+
+
+def test_an_empty_state_dir_means_the_default_for_move_and_hook(
+    machine, state_env, tmp_path
+):
+    state_env.setenv("ONEX_STATE_DIR", "")
+    state_env.chdir(tmp_path)
+    _pending(machine.root / ".local/state/omniclaude", json.dumps(_exchanges("1")))
+    machine.configure({CUSTOMER: True, LEGACY: True})
+    assert machine.run("on")[0] == 0
+    assert (machine.root / ".onex_state" / _SESSION_FILE).exists()
+    assert "old-answer-1" in _hook_says(machine)
+    assert not (tmp_path / "claude_prompt_history").exists()
+    assert not (machine.root / "claude_prompt_history").exists()
+    assert not (machine.root / "claude_hook_turns").exists()
