@@ -25,6 +25,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from omnibase_core.enums.enum_workflow_result import EnumWorkflowResult
 from omnibase_core.event_bus.event_bus_inmemory import EventBusInmemory
 from omnibase_infra.runtime.auto_wiring.discovery import discover_contracts_from_paths
 from omnibase_infra.runtime.auto_wiring.handler_wiring import _make_dispatch_callback
@@ -35,6 +36,7 @@ from omnimarket.nodes.node_build_loop_orchestrator.handlers.handler_build_loop_o
 from omnimarket.nodes.node_build_loop_orchestrator.models.model_orchestrator_result import (
     ModelOrchestratorResult,
 )
+from tests.runtime_local_compat import RuntimeLocal
 
 _CONTRACT_PATH = (
     Path(__file__).resolve().parents[3]
@@ -136,6 +138,31 @@ async def test_observe_dry_run_start_writes_nothing_outside_the_process(
     assert results[0].cycles_failed == 0
     assert results[0].total_tickets_dispatched == 0
     assert {name: h.calls for name, h in acting.items()} == dict.fromkeys(_ACTING, 0)
+    assert closed_outbound.attempts == [], json.dumps(closed_outbound.attempts)
+
+
+@pytest.mark.unit
+def test_observe_dry_run_start_through_runtime_local_completes_without_outbound(
+    closed_outbound: _OutboundAttempts, tmp_path: Path
+) -> None:
+    """The start command run as deployed (RuntimeLocal binds the handler) completes and stays in-process.
+
+    The direct dispatch callback above binds the start model whatever the handler
+    names its parameter; RuntimeLocal binds only by the name ``request`` or a concrete
+    model annotation, so this is the run that fails at the merge base with the merged
+    fix reverted.
+    """
+    input_path = tmp_path / "start.json"
+    input_path.write_text(json.dumps(_payload(uuid4(), mode="observe", dry_run=True)))
+    runtime = RuntimeLocal(
+        workflow_path=_CONTRACT_PATH,
+        state_root=tmp_path / "state",
+        input_path=input_path,
+        timeout=60,
+    )
+    result = runtime.run()
+
+    assert result == EnumWorkflowResult.COMPLETED, result
     assert closed_outbound.attempts == [], json.dumps(closed_outbound.attempts)
 
 
