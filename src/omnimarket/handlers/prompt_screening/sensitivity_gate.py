@@ -3,9 +3,9 @@
 """Data sensitivity gate for delegation admission (OMN-21097).
 
 Port of ``src/omniclaude/delegation/sensitivity_gate.py`` at omniclaude
-3b7fc794d, unchanged apart from this docstring: omnimarket cannot import
-omniclaude, and admission and the prompt hook must refuse exactly what that
-gate refuses.
+3b7fc794d: omnimarket cannot import omniclaude, and admission and the prompt
+hook must refuse everything that gate refuses. This copy refuses more: a secret
+given in ordinary words (``stated_secret``, OMN-26620).
 
 Checks tool inputs for secrets, credentials, and PII before any cloud routing.
 Default policy: sensitive inputs route local-only, never to cloud.
@@ -18,6 +18,8 @@ import re
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict
+
+from omnimarket.handlers.prompt_screening.stated_secret import states_a_secret
 
 
 class EnumSensitivityPolicy(StrEnum):
@@ -124,6 +126,8 @@ class SensitivityGate:
         is True and policy is LOCAL_ONLY. Otherwise policy is CLOUD_ALLOWED.
         """
         reasons = [label for pattern, label in _CHECKS if pattern.search(tool_input)]
+        if states_a_secret(tool_input):
+            reasons.append("Password or secret given in words")
 
         if reasons:
             return ModelSensitivityResult(
