@@ -168,13 +168,13 @@ async def test_handoff_appender_uses_bound_writer_topic_and_stops_caller(
         bound_lane_principal()
 
 
-def _selection() -> ModelDelegateLaneSelection:
+def _selection(declared_in: Path) -> ModelDelegateLaneSelection:
     return ModelDelegateLaneSelection(
         lane="dev",
         bootstrap_servers="broker:9092",
         security_protocol="SASL_PLAINTEXT",
         sasl_mechanism="SCRAM-SHA-256",
-        declared_in=Path("lane.yaml"),
+        declared_in=declared_in,
     )
 
 
@@ -193,7 +193,11 @@ def container_without_a_client_store(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> pytest.MonkeyPatch:
     """The container's shape: a declared SASL lane, no ``~/.onex`` store, a fake broker client."""
-    monkeypatch.setattr(delegate_lane, "resolve_lane_target", lambda **_: _selection())
+    declared_in = tmp_path / "lane.yaml"
+    declared_in.write_text("lanes:\n  dev: {}\n", encoding="utf-8")
+    monkeypatch.setattr(
+        delegate_lane, "resolve_lane_target", lambda **_: _selection(declared_in)
+    )
     monkeypatch.setattr(
         event_bus_kafka.EventBusKafka,
         "from_bootstrap",
