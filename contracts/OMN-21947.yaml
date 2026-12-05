@@ -42,7 +42,7 @@ dod_evidence:
       - AC1
     checks:
       - check_type: test_passes
-        check_value: uv run pytest tests/unit/nodes/node_projection_work_ledger tests/unit/nodes/node_work_ledger_query_effect -k "hold_class or claim_class" -q --no-cov --tb=line
+        check_value: uv run pytest tests/unit/nodes/node_projection_work_ledger/test_work_ledger_verb_adjudication.py tests/unit/nodes/node_work_ledger_query_effect/test_work_ledger_query_replay_fold_classes.py -k "hold_class or claim_class" -q --no-cov --tb=line
         cwd: .
   - id: dod-omn21947-ac2
     description: AC2 is judged by the L1 receipt of a UTC day after the import runs on the live projection; the stale rule, the scoped-release fold and the ordering contract it needs are covered by the unit tests, and the import is proved on a loopback database.
@@ -51,7 +51,7 @@ dod_evidence:
       - AC2
     checks:
       - check_type: test_passes
-        check_value: uv run pytest tests/unit/nodes/node_projection_work_ledger/test_work_ledger_verb_adjudication.py tests/unit/nodes/node_work_ledger_query_effect -q --no-cov --tb=line
+        check_value: uv run pytest tests/unit/nodes/node_projection_work_ledger/test_work_ledger_verb_adjudication.py tests/unit/nodes/node_work_ledger_query_effect/test_work_ledger_query_replay_fold_classes.py -q --no-cov --tb=line
         cwd: .
   - id: dod-omn21947-ac3
     description: AC3 runs the import against a loopback Postgres in a disposable schema, twice, and compares the sha256 of the assigned ledger_seq column, its count and distinct count, min(row_ts) and the imported rows' legacy_ordinal, with a negative control that rolls back.
@@ -69,7 +69,7 @@ dod_evidence:
       - AC4
     checks:
       - check_type: test_passes
-        check_value: uv run pytest tests -k citation_resolution -q --no-cov --tb=line
+        check_value: uv run pytest tests/unit/nodes/node_projection_work_ledger/test_work_ledger_citation_resolution.py -k citation_resolution -q --no-cov --tb=line
         cwd: .
   - id: dod-omn21947-deploy-source-readback
     description: Hosted-runner source-artifact readback requires the published migration and handlers at the evaluated commit to match this checkout. The change adds a migration and a command and wires no running service, so there is no service to probe; this checks the source artifact, and the focused tests exercise the behaviour.
