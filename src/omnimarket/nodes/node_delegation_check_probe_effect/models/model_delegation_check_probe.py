@@ -156,6 +156,8 @@ class ModelSurfaceObservation(_Frozen):
     guides_lead_with_local: bool = False
     install_rc: int | None = None
     install_interpreter_matches: bool = False
+    # False when the install line exited 0 but linked no ``onex`` into the tool bin directory: nothing was installed to read.
+    install_linked_onex: bool = True
     help_answers: bool = False
     parameter_findings: tuple[str, ...] = ()
     parameter_controls_caught: bool = False

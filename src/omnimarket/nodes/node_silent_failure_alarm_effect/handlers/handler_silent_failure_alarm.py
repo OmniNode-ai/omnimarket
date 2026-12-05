@@ -35,6 +35,7 @@ from omnimarket.handlers.ledger_row_grammar import parse_row
 from omnimarket.handlers.ledger_rows_unreadable_error import LedgerRowsUnreadableError
 from omnimarket.models.silent_failure_alarm import (
     ModelCloserStalenessRequest,
+    ModelControllerMergesRequest,
     ModelDrainerRepair,
     ModelDrainerRequest,
     ModelDrainerResult,
@@ -58,6 +59,7 @@ from omnimarket.models.silent_failure_alarm.model_install_failure_alarm import (
 )
 from omnimarket.nodes.node_silent_failure_alarm_compute import (
     HandlerCloserStalenessAlarm,
+    HandlerControllerMergesAlarm,
     HandlerDrainerAlarm,
     HandlerInstallFailureAlarm,
     HandlerJobExitAlarm,
@@ -107,6 +109,7 @@ PLACEMENT = "placement-share"
 LIVENESS = "tick-liveness"
 QUIET = "quiet-host"
 RESULTS = "throughput-results"
+CONTROLLER_MERGES = "controller-merges"
 HOUR = timedelta(hours=1)
 DRAINER = "drainer-dead"
 JOB_EXIT = "job-exit"
@@ -221,6 +224,10 @@ def _log_tails(episode: ModelJobExitEpisode, uid: int) -> str:
     return "\n".join(parts)
 
 
+class ControllerDecisionsUnreadableError(RuntimeError):
+    """The landing controller's decisions.jsonl exists but could not be read: no count is guessed."""
+
+
 class HandlerSilentFailureAlarm:
     """Run one alarm tick against the host this handler was built for."""
 
@@ -254,6 +261,7 @@ class HandlerSilentFailureAlarm:
         self._closer = HandlerCloserStalenessAlarm()
         self._quiet = HandlerQuietHostAlarm()
         self._results = HandlerThroughputResultsAlarm()
+        self._controller_merges = HandlerControllerMergesAlarm()
         self._job_exit = HandlerJobExitAlarm()
         self._install_failure = HandlerInstallFailureAlarm()
         watches: dict[str, ProtocolDrainerWatch] = {
@@ -344,6 +352,23 @@ class HandlerSilentFailureAlarm:
             )
         )
 
+        controller_merged, controller_deferred, deferral = (
+            self._read_controller_decisions(
+                options.controller_state_dir / "decisions.jsonl",
+                now,
+                options.controller_merge_window,
+            )
+        )
+        merges_alarm = self._controller_merges.handle(
+            ModelControllerMergesRequest(
+                now=now,
+                merged_in_window=controller_merged,
+                deferred_in_window=controller_deferred,
+                newest_deferral_detail=deferral,
+                window_minutes=options.controller_merge_window,
+            )
+        )
+
         warnings: list[str] = []
         if delivery_problem:
             warnings.append(
@@ -400,6 +425,7 @@ class HandlerSilentFailureAlarm:
             LIVENESS: ticks.state,
             QUIET: quiet_state,
             RESULTS: results.state,
+            CONTROLLER_MERGES: merges_alarm.state,
             DRAINER: drainer_state,
             CLOSER: closer.state,
         }
@@ -427,6 +453,13 @@ class HandlerSilentFailureAlarm:
                 "throughput_results",
             ),
             (
+                CONTROLLER_MERGES,
+                merges_alarm.alarm,
+                merges_alarm.friction_cells,
+                merges_alarm.alert_text,
+                "controller_merges",
+            ),
+            (
                 DRAINER,
                 drainer_decision.alarm,
                 drainer_decision.friction_cells,
@@ -449,6 +482,7 @@ class HandlerSilentFailureAlarm:
             LIVENESS: ticks.state == "LIVE",
             QUIET: quiet_state == "LIVE",
             RESULTS: results.state == "PRODUCING",
+            CONTROLLER_MERGES: merges_alarm.state == "MERGING",
             DRAINER: drainer_state == "LIVE",
             CLOSER: closer.state == "LIVE",
         }
@@ -526,6 +560,7 @@ class HandlerSilentFailureAlarm:
                 LIVENESS: "STALE",
                 QUIET: "QUIET",
                 RESULTS: results.state,
+                CONTROLLER_MERGES: merges_alarm.state,
                 DRAINER: "DEAD",
                 CLOSER: "STALE",
             }[name]
@@ -714,6 +749,8 @@ class HandlerSilentFailureAlarm:
             f"silent_failure_alarm: {_stamp(now)} placement={verdicts[PLACEMENT]} "
             f"reason={share.reason or 'none'} tick_liveness={verdicts[LIVENESS]} "
             f"quiet_host={verdicts[QUIET]} results={verdicts[RESULTS]} "
+            f"controller_merges={verdicts[CONTROLLER_MERGES]} "
+            f"controller_merged={controller_merged} "
             f"merges_1h={'unread' if merges is None else merges} placed_1h={placed} "
             f"drainer={verdicts[DRAINER]} drainer_repair={drainer_repair} "
             f"closer_staleness={verdicts[CLOSER]} closer_age={closer.age_seconds if closer.age_seconds is not None else 'none'} "
@@ -1199,7 +1236,8 @@ class HandlerSilentFailureAlarm:
                     continue
                 family = (
                     kind
-                    if kind in (LIVENESS, QUIET, RESULTS, DRAINER, CLOSER)
+                    if kind
+                    in (LIVENESS, QUIET, RESULTS, CONTROLLER_MERGES, DRAINER, CLOSER)
                     else PLACEMENT
                 )
                 raised[family] = max(raised.get(family, stamp), stamp)
@@ -1425,6 +1463,47 @@ class HandlerSilentFailureAlarm:
         return sum(
             1 for at in stamps if at is not None and now - HOUR < at <= now
         ), open_prs
+
+    @staticmethod
+    def _read_controller_decisions(
+        path: Path, now: datetime, window_minutes: int
+    ) -> tuple[int, int, str]:
+        """(merged, deferred, newest deferral detail) of the controller's own kind=merge rows in the
+        window before ``now``; decisions.jsonl that cannot be read raises
+        ``ControllerDecisionsUnreadableError``, never a count of zero. An absent
+        file is a controller that has decided nothing here: no deferral, so no alarm (a controller
+        that stopped is the tick-liveness alarm's finding)."""
+        since = now - timedelta(minutes=window_minutes)
+        merged = deferred = 0
+        newest: tuple[datetime, str] | None = None
+        try:
+            with path.open(encoding="utf-8") as lines:
+                for line in lines:
+                    try:
+                        row = json.loads(line)
+                    except ValueError:
+                        continue
+                    if not isinstance(row, dict) or row.get("kind") != "merge":
+                        continue
+                    at = _parse_stamp(str(row.get("ts") or ""))
+                    if at is None or not since < at <= now:
+                        continue
+                    if row.get("outcome") == "merged":
+                        merged += 1
+                    elif row.get("outcome") == "deferred":
+                        deferred += 1
+                        if newest is None or at >= newest[0]:
+                            detail = one_line(
+                                row.get("detail") or "", "no detail recorded"
+                            )
+                            newest = (at, detail[:300])
+        except FileNotFoundError:
+            return 0, 0, ""
+        except OSError as exc:
+            raise ControllerDecisionsUnreadableError(
+                f"{path} could not be read: {one_line(exc, 'read failed')}"
+            ) from exc
+        return merged, deferred, newest[1] if newest else ""
 
     def _deliver(self, category: str, text: str) -> tuple[bool, str, str | None]:
         """Send through the shared alert channel; credentials are sourced only in the child.
