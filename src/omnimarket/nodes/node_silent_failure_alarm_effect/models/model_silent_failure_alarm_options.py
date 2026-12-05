@@ -47,6 +47,9 @@ class ModelSilentFailureAlarmOptions(BaseModel):
     # How long a lane the lab fill handed to a detached send job may read ``pending`` with no CLAIM
     # row before the placement alarm counts it unplaced: the fill's own send cap (sendCapS 900 s).
     lane_send_cap_minutes: int = Field(default=15, ge=1)
+    # Minutes the landing controller may merge nothing, by its own decisions.jsonl, while it holds
+    # merge decisions deferred (OMN-26950). Zero turns the measure off.
+    controller_merge_window: int = Field(default=60, ge=0)
     controller_state_dir: Path = Field(
         default_factory=lambda: Path.home() / ".local/state/omni/landing"
     )
