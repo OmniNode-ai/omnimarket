@@ -196,6 +196,9 @@ class ModelLabHostRow(_ModelOverlayBase):
     penalty: float = Field(default=0.0, ge=0)
     max_cpu_c: float | None = Field(default=None, gt=0)
     model_port: int | None = Field(default=None, ge=1, le=65535)
+    # Further ports of the same host's model servers, beside ``model_port`` (a host serving :8111 and :8112): each a valid port,
+    # none equal to ``model_port``, none repeated. Needs ``model_port``; omitted: the host serves the one model.
+    extra_model_ports: tuple[Annotated[int, Field(ge=1, le=65535)], ...] = ()
     cloud_consent: str | None = None
     tenant_id: str | None = None
     ledger_bus_lane: str | None = None
@@ -277,6 +280,20 @@ class ModelLabHostRow(_ModelOverlayBase):
         if self.target in names or len(set(names)) != len(names):
             raise ValueError(
                 f"lab host {self.name!r}: fallback_targets repeats target or itself: {list(names)}"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _extra_model_ports_are_distinct(self) -> "ModelLabHostRow":
+        """Extra serving ports need ``model_port`` and neither repeat it nor each other."""
+        ports = self.extra_model_ports
+        if ports and self.model_port is None:
+            raise ValueError(
+                f"lab host {self.name!r}: extra_model_ports needs model_port"
+            )
+        if self.model_port in ports or len(set(ports)) != len(ports):
+            raise ValueError(
+                f"lab host {self.name!r}: extra_model_ports repeats model_port or itself: {list(ports)}"
             )
         return self
 
