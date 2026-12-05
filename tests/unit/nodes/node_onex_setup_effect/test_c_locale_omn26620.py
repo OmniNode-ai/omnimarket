@@ -56,6 +56,11 @@ def test_starts_under_c_locale(tmp_path: Path) -> None:
         if not key.startswith(("LC_", "LANG", "PYTHONUTF8", "PYTHONIOENCODING"))
     }
     env.update(LC_ALL="C", LANG="C", PYTHONUTF8="0", HOME=str(tmp_path))
+    # The child must run the code under test, not whichever checkout a shared
+    # editable install happens to point at.
+    import omnimarket
+
+    env["PYTHONPATH"] = str(Path(omnimarket.__file__).resolve().parents[1])
     env.pop("NO_COLOR", None)
     done = subprocess.run(
         [sys.executable, "-X", "utf8=0", "-c", _SCRIPT],

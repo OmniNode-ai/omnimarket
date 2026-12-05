@@ -5644,6 +5644,39 @@ class StopStackScreen(ModalScreen[bool]):
         self.dismiss(event.button.id == "stop-yes")
 
 
+class QuitWhileBusyScreen(ModalScreen[bool]):
+    """Ctrl+C while a page's work runs (OMN-26620 AC39): stop it and quit, or
+    keep working. Keep working holds the keyboard, so Enter on a slip quits
+    nothing."""
+
+    CSS = """
+    QuitWhileBusyScreen { align: center middle; background: $background 60%; }
+    QuitWhileBusyScreen #quit-box { width: 60; max-width: 100%; height: auto; border: round $warning; border-title-color: $warning; border-title-style: bold; padding: 1 2; background: $panel; }
+    QuitWhileBusyScreen #quit-question { height: auto; }
+    QuitWhileBusyScreen #quit-buttons { height: 1; margin-top: 1; align-horizontal: right; }
+    QuitWhileBusyScreen #quit-buttons Button { height: 1; min-width: 10; border: none; margin: 0 0 0 2; }
+    """
+    BINDINGS = [Binding("escape", "keep", show=False)]
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="quit-box"):
+            yield Static(_say("quit_busy_question"), id="quit-question")
+            with Horizontal(id="quit-buttons"):
+                yield Button(_say("quit_busy_keep"), id="quit-keep")
+                yield Button(_say("quit_busy_yes"), id="quit-yes")
+
+    def on_mount(self) -> None:
+        self.query_one("#quit-box").border_title = _say("quit_busy_title")
+        self.query_one("#quit-keep", Button).focus()
+
+    def action_keep(self) -> None:
+        self.dismiss(False)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.dismiss(event.button.id == "quit-yes")
+
+
 class DockerLogScreen(ModalScreen[None]):
     """The last start output, kept for this app session."""
 
@@ -8674,10 +8707,20 @@ class OnexTui(App[int]):
             self._active_task.cancel()
 
     def action_interrupt(self) -> None:
-        """Ctrl+C cancels the running task; with nothing running it quits."""
+        """Ctrl+C cancels the running task (AC29). While a page's own job runs (a
+        model test, key save, model add, Docker or dashboard job) it asks "Stop it
+        and quit?" first (AC39); with nothing running it quits."""
         if self._active_task is not None:
             self._active_task.cancel()
+        elif isinstance(self.screen, QuitWhileBusyScreen):
+            return
+        elif any(getattr(screen, "_busy", False) for screen in self._screen_stack):
+            self.push_screen(QuitWhileBusyScreen(), self._quit_if_chosen)
         else:
+            self.exit(0)
+
+    def _quit_if_chosen(self, quit_now: bool | None) -> None:
+        if quit_now:
             self.exit(0)
 
     def _start_task(self, work: Awaitable[object], *, verb: str = "") -> None:

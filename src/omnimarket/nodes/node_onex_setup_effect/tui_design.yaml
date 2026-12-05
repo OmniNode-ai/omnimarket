@@ -544,6 +544,10 @@ words:
   docker_start_key: "s start"
   docker_stop_key: "s stop"
   docker_stop_title: "Stop the stack?"
+  quit_busy_title: "Stop it and quit?"
+  quit_busy_question: "Work is still running on this page. Quitting stops it."
+  quit_busy_keep: Keep working
+  quit_busy_yes: Stop and quit
   docker_stop_question: "Its services stop until you press s again."
   docker_log_title: "Last start log"
   docker_log_empty: "No start output yet."

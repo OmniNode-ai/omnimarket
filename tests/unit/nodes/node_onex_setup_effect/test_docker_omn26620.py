@@ -409,3 +409,39 @@ async def test_docker_s_toggles_and_stop_asks(monkeypatch) -> None:
         await pilot.press("tab", "enter")
         await settle(pilot)
         assert ("stack", "stop") in backend.calls
+
+
+async def test_ctrl_c_asks_while_work_runs(monkeypatch) -> None:
+    """D11 (AC39). Ctrl+C while a Docker start runs asks "Stop it and quit?"
+    first: Esc keeps onex open and the job running; Stop and quit quits. With
+    nothing running, Ctrl+C still quits at once (checked elsewhere)."""
+    import asyncio
+
+    backend = _StackBackend()
+    made = app(backend)
+    release = asyncio.Event()
+
+    async def slow_start(self):
+        await release.wait()
+        return "started"
+
+    monkeypatch.setattr(type(made), "docker_start", slow_start)
+    async with made.run_test(size=(80, 24)) as pilot:
+        await start(pilot)
+        await command(pilot, "docker")
+        await pilot.press("s")
+        await settle(pilot)
+        await pilot.press("ctrl+c")
+        await settle(pilot)
+        assert "Stop it and quit?" in screen_text(made)
+        assert made.is_running
+        await pilot.press("escape")
+        await settle(pilot)
+        assert made.is_running
+        assert "Stop it and quit?" not in screen_text(made)
+        await pilot.press("ctrl+c")
+        await settle(pilot)
+        await pilot.press("tab", "enter")
+        await settle(pilot)
+        assert made.return_code == 0
+        release.set()
