@@ -40,13 +40,18 @@ from omnimarket.nodes.node_delegation_check_probe_effect.handlers.adapter_delega
 from omnimarket.nodes.node_delegation_check_probe_effect.handlers.gateway_checks import (
     GatewayRunSettings,
 )
+from omnimarket.nodes.node_delegation_check_probe_effect.handlers.grade_delegation_checks import (
+    grade_hop_chain_order,
+)
 from omnimarket.nodes.node_delegation_check_probe_effect.handlers.handler_delegation_check_probe import (
     HandlerDelegationCheckProbe,
     contract_topics,
 )
 from omnimarket.nodes.node_delegation_check_probe_effect.models.model_delegation_check_probe import (
     EnumCheckVerdict,
+    ModelDelegateObservation,
     ModelDelegationCheckRequest,
+    ModelDelegationHop,
 )
 from omnimarket.nodes.node_delegation_check_probe_effect.protocols.protocol_delegation_check import (
     CollectorAbsentError,
@@ -664,3 +669,99 @@ def test_a_setting_with_no_model_is_a_collector_absent_and_launches_nothing(
         machine.run_fall_through("C13", RESPONDER)
     assert raised.value.name == "fall_through_model"
     assert runner.calls == []
+
+
+def test_attempts_in_the_wire_receipt_shape_name_backend_model_and_outcome_per_hop(
+    tmp_path: Path,
+) -> None:
+    """The receipt's attempt record names its backend and model as ``backend_id`` and ``model_id``; every hop must carry them."""
+    attempts = [
+        {
+            "tier": "local",
+            "backend_id": "local-omnipc2-chat",
+            "model_id": MODEL,
+            "acceptance_decision": "reject",
+        },
+        {
+            "tier": "cheap_frontier",
+            "provider_id": "openrouter",
+            "backend_id": "openrouter-chain",
+            "model_id": "vendor/frontier-model",
+            "acceptance_decision": "accept",
+        },
+    ]
+    run_dir = _write_run(
+        tmp_path,
+        receipt={
+            "correlation_id": "corr-1",
+            "result": {"attempts": attempts, "escalation_count": 1},
+            "runtime_identity": {"packages": {}},
+        },
+    )
+    hops = driver.read_run(run_dir)["attempt_hops"]
+    assert hops == [
+        {
+            "tier": "local",
+            "backend": "local-omnipc2-chat",
+            "model": MODEL,
+            "outcome": "reject",
+        },
+        {
+            "tier": "openrouter",
+            "backend": "openrouter-chain",
+            "model": "vendor/frontier-model",
+            "outcome": "accept",
+        },
+    ]
+
+
+def _wire_run(tmp_path: Path, attempts: list[dict[str, Any]]) -> Path:
+    return _write_run(
+        tmp_path,
+        receipt={
+            "correlation_id": "corr-1",
+            "result": {"attempts": attempts, "escalation_count": 1},
+            "runtime_identity": {"packages": {}},
+        },
+    )
+
+
+def test_wire_receipt_hops_are_written_by_the_reader_and_graded_ok_by_the_chain_order_check(
+    tmp_path: Path,
+) -> None:
+    """Write (read_run) then read (grade_hop_chain_order): wire-shape hops reach the grader with every field."""
+    run_dir = _wire_run(
+        tmp_path,
+        [
+            {
+                "tier": "local",
+                "backend_id": "b1",
+                "model_id": MODEL,
+                "acceptance_decision": "reject",
+            },
+            {
+                "tier": "cheap_frontier",
+                "provider_id": "openrouter",
+                "backend_id": "b2",
+                "model_id": "v/m",
+                "acceptance_decision": "accept",
+            },
+        ],
+    )
+    hops = tuple(
+        ModelDelegationHop(**h) for h in driver.read_run(run_dir)["attempt_hops"]
+    )
+    clause = grade_hop_chain_order(ModelDelegateObservation(rc=0, attempt_hops=hops))
+    assert clause.ok, clause.detail
+
+
+def test_a_wire_receipt_hop_with_no_backend_id_or_model_id_is_graded_red(
+    tmp_path: Path,
+) -> None:
+    """Known-bad control: hops carrying neither wire nor legacy fields leave the grader's fields empty and read red."""
+    run_dir = _wire_run(tmp_path, [{"tier": "local", "acceptance_decision": "accept"}])
+    hops = tuple(
+        ModelDelegationHop(**h) for h in driver.read_run(run_dir)["attempt_hops"]
+    )
+    clause = grade_hop_chain_order(ModelDelegateObservation(rc=0, attempt_hops=hops))
+    assert not clause.ok
