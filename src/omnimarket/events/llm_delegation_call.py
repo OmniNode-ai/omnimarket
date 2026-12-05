@@ -122,6 +122,10 @@ class ModelLlmDelegationCallRequest(BaseModel):
     extra_headers: dict[str, str] = Field(default_factory=dict)
     provider_request_options: dict[str, Any] = Field(default_factory=dict)
 
+    # OMN-19998: when set, the model is offered read-only list_dir and read_file
+    # tools rooted at this folder on the OpenAI-compatible protocol.
+    file_tools_root: str | None = None
+
     response_format: dict[str, Any] | None = Field(default=None)
     """OMN-15482: caller-declared response-format directive (e.g.
     ``{"type": "json_object"}``), forwarded verbatim as a wire parameter on the
@@ -234,7 +238,6 @@ class ModelLlmDelegationCallRequest(BaseModel):
         )
         if credential:
             raise ValueError(
-                f"provider_headers carries non-secret headers only; got "
-                f"{', '.join(sorted(credential))}"
+                f"provider_headers carries non-secret headers only; got {', '.join(sorted(credential))}"
             )
         return self
