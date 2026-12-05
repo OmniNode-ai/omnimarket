@@ -38,6 +38,15 @@ dod_evidence:
         cwd: .
     binds_ac:
       - AC3
+  - id: dod-omn21035-ac2-seam-tests-20261205t1900z
+    description: 'AC2 in-process seam: the observe dry-run start through RuntimeLocal, the dispatch callback and the verifier-completed route each have a test that fails with the merged fix 886690e966 reverted (handle() parameter named command: TypeError). Bound as proposed only; the lab-bus run of AC1 and acceptance of this binding are not claimed here.'
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_build_loop_orchestrator -q --no-cov
+        cwd: .
+    binds_ac:
+      - AC2
   - id: dod-omn21035-deploy-probe
     description: Deploy probe. The build loop orchestrator handler at the checked-out commit passes the start model to _to_loop_command under the name request, which RuntimeLocal binds; the probe reads the handler from GitHub at that commit and exits nonzero on a tree without the rename, so it fails at the merge base.
     source: manual
