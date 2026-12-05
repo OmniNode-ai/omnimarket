@@ -543,6 +543,8 @@ words:
   docker_paused: "● Not working: service paused"
   docker_start_key: "s start"
   docker_stop_key: "s stop"
+  docker_stop_title: "Stop the stack?"
+  docker_stop_question: "Its services stop until you press s again."
   docker_log_title: "Last start log"
   docker_log_empty: "No start output yet."
   docker_log_hint: "esc back · ? keys"

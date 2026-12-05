@@ -5601,6 +5601,38 @@ class DockerPanel(Panel):
         self.styles.padding = tui_design().docker.panel_padding
 
 
+class StopStackScreen(ModalScreen[bool]):
+    """The one question before the self-hosted stack stops (OMN-26620 AC40);
+    Cancel holds the keyboard, so Enter on a slip keeps it running."""
+
+    CSS = """
+    StopStackScreen { align: center middle; background: $background 60%; }
+    StopStackScreen #stop-box { width: 60; max-width: 100%; height: auto; border: round $warning; border-title-color: $warning; border-title-style: bold; padding: 1 2; background: $panel; }
+    StopStackScreen #stop-question { height: auto; }
+    StopStackScreen #stop-buttons { height: 1; margin-top: 1; align-horizontal: right; }
+    StopStackScreen #stop-buttons Button { height: 1; min-width: 10; border: none; margin: 0 0 0 2; }
+    """
+    BINDINGS = [Binding("escape", "keep", show=False)]
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="stop-box"):
+            yield Static(_say("docker_stop_question"), id="stop-question")
+            with Horizontal(id="stop-buttons"):
+                yield Button(_say("button_cancel"), id="stop-cancel")
+                yield Button(_say("button_stop"), id="stop-yes")
+
+    def on_mount(self) -> None:
+        self.query_one("#stop-box").border_title = _say("docker_stop_title")
+        self.query_one("#stop-cancel", Button).focus()
+
+    def action_keep(self) -> None:
+        self.dismiss(False)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.dismiss(event.button.id == "stop-yes")
+
+
 class DockerLogScreen(ModalScreen[None]):
     """The last start output, kept for this app session."""
 
@@ -5769,6 +5801,9 @@ class DockerScreen(_TabbedScreen[None]):
                 await self._read_state()
                 if app.docker_problem:
                     self._note("")
+                    return
+                # Stopping asks first (AC40); Cancel holds the keyboard.
+                if self._up and not await app.push_screen_wait(StopStackScreen()):
                     return
                 result = await (app.docker_stop() if self._up else app.docker_start())
                 await self._read_state()

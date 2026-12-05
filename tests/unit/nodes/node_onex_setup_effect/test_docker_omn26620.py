@@ -135,6 +135,8 @@ async def test_docker_s_starts_and_stops(monkeypatch) -> None:
         assert ("stack", "stop") not in backend.calls
         await pilot.press("s")
         await settle(pilot)
+        await pilot.press("tab", "enter")  # AC40: stopping asks first
+        await settle(pilot)
         assert ("stack", "stop") in backend.calls
         assert "○ Stopped" in screen_text(made)
         assert "Database" in screen_text(made)
@@ -267,6 +269,8 @@ async def test_paused_stack_is_impaired_and_stoppable(size):
         assert "s stop" in screen_lines(made)[-1]
         await pilot.press("s")
         await settle(pilot)
+        await pilot.press("tab", "enter")  # AC40: stopping asks first
+        await settle(pilot)
         assert ("stack", "stop") in backend.calls
 
 
@@ -376,3 +380,32 @@ async def test_status_read_finishing_after_the_page_lost_its_widgets_is_quiet():
         await docker._read_state()
         assert made.is_running
         assert made.return_code is None
+
+
+async def test_docker_s_toggles_and_stop_asks(monkeypatch) -> None:
+    """D10 (AC40). On a running stack, s asks before it stops; Esc keeps it
+    running, and only Stop in the question stops it. x does nothing."""
+    backend = _StackBackend()
+    backend._by_command["stack", "status"] = json.dumps(
+        {"stack": [{"name": "postgres", "state": "running"}]}
+    )
+    made = app(backend)
+    async with made.run_test(size=(80, 24)) as pilot:
+        await start(pilot)
+        await command(pilot, "docker")
+        await pilot.press("x")
+        await settle(pilot)
+        assert ("stack", "stop") not in backend.calls
+        await pilot.press("s")
+        await settle(pilot)
+        assert "Stop the stack?" in screen_text(made)
+        assert ("stack", "stop") not in backend.calls
+        await pilot.press("escape")
+        await settle(pilot)
+        assert ("stack", "stop") not in backend.calls
+        assert "● Running" in screen_text(made)
+        await pilot.press("s")
+        await settle(pilot)
+        await pilot.press("tab", "enter")
+        await settle(pilot)
+        assert ("stack", "stop") in backend.calls
