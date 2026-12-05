@@ -53,3 +53,17 @@ dod_evidence:
           .claude_scratch/reports/q-tkt26779-1356-h202-*.md; test "$#" -eq 3 && test -f "$1" && test -f "$2" && test -f "$3" &&
           test -z "$(grep -L 'NOT REMOTELY OBSERVABLE' "$1" "$2" "$3")"
         cwd: "${OMNI_HOME}"
+  - id: "dod-omn26779-contract-binds-both-criteria"
+    description: >-
+      The contract binds AC1 and AC2 each to a local_done_gate item that reads the reports, and no item reads a report path outside
+      .claude_scratch/reports. Hosted CI holds no copy of the reports, so this is the check the hosted verifier runs; it fails when
+      either criterion loses its binding.
+    source: "manual"
+    execution_scope: "hosted_and_local"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          python3 -c "import yaml; d = yaml.safe_load(open('contracts/OMN-26779.yaml')); items = [i for i in d['dod_evidence'] if i.get('execution_scope') == 'local_done_gate'];
+          bound = {a for i in items for a in i.get('binds_ac', [])}; assert bound == {'AC1', 'AC2'}, bound;
+          assert all('.claude_scratch/reports/' in c['check_value'] for i in items for c in i['checks'])"
+        cwd: "${OMNI_HOME}/omnimarket"
