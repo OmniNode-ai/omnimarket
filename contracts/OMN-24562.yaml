@@ -304,9 +304,20 @@ dod_evidence:
     check_value: uv run pytest tests/test_golden_chain_projection_goal_trace_writer.py -k "failure_notice or no_known_source" -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 
+- id: dod-omn24562-guard-exit69-retry
+  description: 'AC16: one read that exits 69 is retried and judged, two leave the guard unchecked with nothing sent (failing control: the two-refusal test fails if the guard clears unread, the one-refusal test fails if the retry is dropped).'
+  source: manual
+  binds_ac:
+  - AC16
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/handlers/scm/test_scm_duplicate_guard_exit69_retry_omn24562.py -q -n 0 --no-cov -p no:randomly
+    cwd: .
 - id: dod-omn24562-outbox-flush-runtime-trigger
   description: 'a due runtime tick runs one flush pass and returns a completed run event, a tick inside the interval runs none, and a failed publish or an unreadable flush overlay returns a failed run event. The contract declares the flush topics and the schedule-run terminal topic, and uses the existing shared schedule overlay document model. Failing controls: removing the interval mark fails the early-tick test; the original private overlay model fails the shared-model contract test.'
   source: manual
+  binds_ac:
+  - AC1
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_tenant_outbox_flush_scheduled_effect -q -n 0 --no-cov -p no:randomly
@@ -486,3 +497,15 @@ dod_evidence:
     reason: 'The live ticket OMN-24562 carries AC1 only, so AC15 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-goal-trace-failure-notice still runs its own tests.'
     retired_by: q-auto6993-0856
     retired_at: '2026-12-04T09:30:00Z'
+  - item: dod-omn24562-guard-exit69-retry
+    label: AC16
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 carries AC1 only, so AC16 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-guard-exit69-retry still runs its own tests.'
+    retired_by: q-redomnima6993-2056c
+    retired_at: '2026-12-05T22:10:00Z'
+context:
+  ac_binding_provenance:
+    dod-omn24562-outbox-flush-runtime-trigger:
+    - label: AC1
+      criterion_hash: 776c6d20ff3cd3fcc63052e9c32d554fdd267fa950c69ac0b4e54f16a2cd6ac6
+      proposed_by: q-redomnima6993-2056c
