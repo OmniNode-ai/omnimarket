@@ -131,7 +131,15 @@ def connect_command(
 @click.option("--json", "as_json", is_flag=True)
 def connections_command(as_json: bool) -> None:
     """List named endpoint configuration and recorded proofs without mutation."""
-    _emit(HandlerEndpointConnections().handle(_request(operation="list")), as_json)
+    result = HandlerEndpointConnections().handle(_request(operation="list"))
+    # OMN-26620 AC57: nothing to list is said, never an empty answer.
+    if not as_json and result.status == "ready" and not result.connections:
+        click.echo(
+            "No named model connections yet. See your models with onex models list,"
+            " or add a connection with onex models connect NAME --url URL."
+        )
+        return
+    _emit(result, as_json)
 
 
 @click.command("refresh-connection")
