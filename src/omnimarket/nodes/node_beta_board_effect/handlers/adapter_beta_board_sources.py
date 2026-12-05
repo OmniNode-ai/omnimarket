@@ -220,13 +220,7 @@ def read_scheduled_run(
             )
         )
     points.sort(key=lambda p: p.at, reverse=True)
-    if (
-        points
-        and (now - points[0].at).total_seconds() > rt.gateway_reading_max_age_seconds
-    ):
-        return unread(
-            f"the newest scheduled run is older than two hours ({rt.gateway_reading_max_age_seconds} s): no current reading"
-        )
+    # Freshness is the probe's own max_age_seconds, applied when the board computes the state: an old run reads stale, not unread.
     return ModelSourceRead(
         source_id=probe.id,
         kind="gateway_leg",
@@ -432,7 +426,7 @@ def refresh_probes(
             bus = (
                 check_results.read(
                     rt.check_result_topic,
-                    now - timedelta(seconds=rt.gateway_reading_max_age_seconds),
+                    now - timedelta(seconds=rt.gateway_reading_window_seconds),
                 )
                 if check_results is not None
                 else ModelCheckResultRead(error="no bus source for the check results")
