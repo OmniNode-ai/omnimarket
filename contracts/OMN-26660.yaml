@@ -11,6 +11,10 @@ requirements:
   acceptance:
   - id: AC1
     statement: 'AC1: each of the 40 files is classified as a real direct call, a declared route or a mention, and each real call as on a customer path (delegation, gateway, onboarding and setup, dashboard, metering) or internal, with the caller that proves it -- falsifier: a file with no row or a class with no caller named'
+  - id: AC2
+    statement: 'AC2: every real direct call on a customer path goes through the injected provider client, with the same retry, cost and routing records as the delegation path -- falsifier: a customer path file posts to a model address itself'
+  - id: AC3
+    statement: 'AC3: the direct call check refuses a new one and its list only shrinks, with the internal ones on it -- falsifier: a planted direct call in a product path is green'
 evidence_requirements:
 - kind: tests
   description: The inventory test fails on a file with no row and on a real call with no caller named, and passes on the committed inventory.
@@ -53,4 +57,22 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/contracts/test_model_call_inventory.py -q --no-cov -n 0 -p no:randomly -k test_the_five_files_dev_added_each_have_a_classified_row
+    cwd: .
+- id: dod-omn26660-ac2-no-customer-path-direct-call
+  description: The committed inventory lists no real direct call on a customer path, so no customer path file posts to a model address itself; the test reads the committed inventory and fails where it is absent.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/contracts/test_model_call_inventory.py -q --no-cov -n 0 -p no:randomly -k test_ac2_no_real_direct_call_is_on_a_customer_path
+    cwd: .
+- id: dod-omn26660-ac3-baseline-holds-the-internal-calls
+  description: Every real direct call (all internal) is on the direct-model-call baseline and the Direct Model Call Gate job is in ci.yml; the gate itself refuses a planted call (tests/ci/test_direct_model_call_ci_gate.py plants its fixtures). The test reads the committed inventory and fails where it is absent.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/contracts/test_model_call_inventory.py -q --no-cov -n 0 -p no:randomly -k test_ac3_real_direct_calls_are_on_the_baseline
     cwd: .
