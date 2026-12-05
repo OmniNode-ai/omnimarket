@@ -54,7 +54,13 @@ def _move(source: Path, kept: Path) -> bool:
                 e
                 for e in earlier
                 if e not in there
-                and not (isinstance(e, dict) and e.get("run_id") in seen - {""})
+                and not (
+                    isinstance(e, dict)
+                    # Only a real run id can mark two entries as the same one.
+                    and isinstance(e.get("run_id"), str)
+                    and e["run_id"]
+                    and e["run_id"] in seen
+                )
             ]
             temporary = kept.with_suffix(".tmp")
             temporary.write_text(json.dumps(added + there))

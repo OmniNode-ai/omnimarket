@@ -354,7 +354,7 @@ class HandlerPromptDelegate:
 
     @staticmethod
     def _history_file(session_id: str) -> Path:
-        root = Path(os.environ.get("ONEX_STATE_DIR", str(Path.home() / ".onex_state")))
+        root = Path(os.environ.get("ONEX_STATE_DIR") or Path.home() / ".onex_state")
         name = hashlib.sha256(
             (session_id or "no-session").encode("utf-8", "surrogatepass")
         ).hexdigest()
@@ -400,8 +400,10 @@ class HandlerPromptDelegate:
             cls._write(path, entries[-HISTORY_KEEP:])
 
     @staticmethod
-    def _render(entries: list[dict[str, Any]], limit: int) -> str:
-        """Newest exchanges first until ``limit``, shown oldest to newest."""
+    def _render(entries: list[dict[str, Any]], limit: int) -> tuple[str, int]:
+        """Newest exchanges first until ``limit``, shown oldest to newest, and
+        how many that took. A newest one longer than ``limit`` is cut to it, so
+        it never holds back the ones behind it."""
         kept: list[str] = []
         used = 0
         for entry in reversed(entries):
@@ -411,17 +413,20 @@ class HandlerPromptDelegate:
                 f"{entry.get('answer', '')}"
             )
             if used + len(block) > limit:
-                break
+                if kept:
+                    break
+                block = block[:limit]
             kept.append(block)
             used += len(block) + 2
-        return "\n\n".join(reversed(kept))
+        return "\n\n".join(reversed(kept)), len(kept)
 
     @classmethod
     def _take_pending(cls, session_id: str) -> str:
-        """Delegated exchanges for Claude's next turn, consumed once."""
+        """Delegated exchanges for Claude's next turn, each handed over once."""
         with cls._locked(session_id) as (path, entries):
             if not entries:
                 return ""
-            cls._write(path, [])
-            text = cls._render(entries, HISTORY_CHARS - len(_HISTORY_INTRO))
+            text, told = cls._render(entries, HISTORY_CHARS - len(_HISTORY_INTRO))
+            # What did not fit waits for the next prompt (OMN-26620 AC102).
+            cls._write(path, entries[: len(entries) - told])
         return _HISTORY_INTRO + text if text else ""

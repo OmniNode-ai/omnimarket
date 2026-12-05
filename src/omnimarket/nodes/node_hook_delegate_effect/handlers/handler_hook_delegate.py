@@ -118,7 +118,7 @@ class HandlerHookDelegate:
 
     @staticmethod
     def _turn_file(session_id: str) -> Path:
-        root = Path(os.environ.get("ONEX_STATE_DIR", str(Path.home() / ".onex_state")))
+        root = Path(os.environ.get("ONEX_STATE_DIR") or Path.home() / ".onex_state")
         return (
             root
             / "claude_hook_turns"
