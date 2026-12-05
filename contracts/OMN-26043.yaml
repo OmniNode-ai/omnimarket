@@ -11,6 +11,22 @@ requirements:
   acceptance:
   - id: AC5
     statement: "AC5: each of the eight probes has one run read green after the change, or the lane names the real product defect it now shows with its ticket id and the run id -- falsifier: a probe's newest run reads red and neither a green run id nor a defect ticket id for it appears in the lane TERMINAL"
+- id: req-omn26043-probe-overlay-model
+  statement: The delegation check probe node's overlay document has a typed model in omnimarket that the overlays repository and the node pull request import.
+  acceptance:
+  - id: AC6
+    statement: "AC6: ModelDelegationCheckProbeOverlay validates the overlay document of the delegation check probe node and refuses a malformed one -- falsifier: tests/unit/models/test_delegation_check_probe_overlay_document_omn26043.py fails collection or any of its tests fails"
+- id: req-omn26043-probes-grade-current-architecture
+  statement: No delegation probe source requires omnibase_compat, port 8090, the folded stability runtime container or the pre-move routing tiers module, and every retained clause still grades.
+  acceptance:
+  - id: AC1
+    statement: "AC1: the C13 and C29 probes no longer require omnibase_compat in the runtime identity, cite RULING 2026-11-03T18:02:39Z, and every other clause of each probe is still asserted (the clause list before and after is in the PR body) -- falsifier: a probe run against a runtime identity that lacks a retained clause's fact still reads FAIL, shown by a negative-control run id in the PR comment"
+  - id: AC2
+    statement: "AC2: the C14 probe imports the routing tiers path from where it lives after the omnimarket move, the move commit is named in the PR body, and the probe no longer fails with No module named omnimarket.routing.routing_tiers_path -- falsifier: the probe's own log on the PR head still contains that module error"
+  - id: AC3
+    statement: "AC3: the C11 and C12 probes read the dev lane's current front door and name what replaced port 8090 in the PR body -- falsifier: the newest C11 or C12 run still reads connection refused on http://<dev-201-host>:8090"
+  - id: AC4
+    statement: "AC4: the C15, C16 and C28 probes read the stability lane's current declarations and the folded runtime, naming the declaration they read -- falsifier: the newest C15, C16 or C28 run still names a missing gateway_url, ingress_url or the retired stability runtime container"
 evidence_requirements:
 - kind: tests
   description: The call's pricing function with the real pricing index restored and every socket connect and fetch refused, on a cold ONEX home.
@@ -35,5 +51,580 @@ dod_evidence:
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26043 --kind test -- uv run --frozen pytest tests/unit/delegation/test_shipped_price_list_no_fetch.py -q --no-cov -n 0 -p no:randomly
+    check_value: uv run --frozen onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26043 --kind test -- uv run --frozen pytest tests/unit/delegation/test_shipped_price_list_no_fetch.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26043-probe-overlay-model-tests
+  description: The overlay document model for the delegation check probe node accepts a valid document and refuses malformed ones; the test file fails at collection with ModuleNotFoundError before the model module exists and passes after.
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/models/test_delegation_check_probe_overlay_document_omn26043.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-delegation-check-chain-tests
+  description: The delegation checks C13, C14 and C17 run as node_delegation_check_probe_effect. Each check sends its task through the responder row of the settings store (local least busy, then openrouter, then claude_api; the window is max_model_len else meta.n_ctx and a windowless responder is skipped), a task that never reaches a local responder reads NOT_MEASURED, a pinned model, an unproven zero and a broken command hidden by the customer surface each read FAIL, and every run is published on the declared result topic. The tests fail on the base commit, where neither the node nor the chain module exists, and pass after the change. This binds AC7; the green runs of AC5 are read from the node once its collectors are wired.
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect tests/handlers/routing/test_delegation_check_responder_chain.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-collectors-run-from-node
+  description: "The collectors of C13, C14 and C17 (fresh-container install, egress recorder, routing walk, clean-machine run) run from node_delegation_check_probe_effect on a lab host; the contract declares the result topic each reading is published on, and the tick no longer builds an absent machine by default. Failure cases come first in the tests (no container engine, clean record refused, install fails, egress recorder empty, responder chain exhausted, no collector record), then the green path. The tests fail on the base commit, where neither the container machine nor the collectors exist, and pass after the change. This binds AC7; the lab readings of AC5 are read after the unit is installed."
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  - check_type: command
+    check_value: grep -q 'delegation-check-probe-completed' src/omnimarket/nodes/node_delegation_check_probe_effect/contract.yaml
+    cwd: .
+- id: dod-omn26043-responder-row-declared
+  description: "The responder list is a settings-store row, overlay delegation_check_responders key responders, declared in the settable settings of node_overlay_setting_set_effect, so it changes only through that command with its audit row. The list in the order Inkling 8111, Qwen 8000, OpenRouter, Claude API is the value set in the store and read back in the lane report; the repository holds no local address for it. This binds no criterion of this ticket."
+  source: manual
+  checks:
+  - check_type: command
+    check_value: "grep -q 'overlay_id: delegation_check_responders' src/omnimarket/nodes/node_overlay_setting_set_effect/contract.yaml"
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_no_check_pins_a_model.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-overlay-docs-and-trigger
+  description: "The node declares its trigger (the host unit delegation-check-probe) so the trigger declaration check passes, and the unit's overlay documents are in the overlays repository (a separate pull request), which Overlay Main Load reads. This binds no criterion of this ticket."
+  source: manual
+  checks:
+  - check_type: command
+    check_value: uv run python -m omnimarket.nodes.node_trigger_declaration_check_effect --root . --contract src/omnimarket/nodes/node_delegation_check_probe_effect/contract.yaml
+    cwd: .
+- id: dod-omn26043-c13-customer-install-entry
+  description: "C13 grades that the delegate ran through the customer install's own packaged onex, and it no longer carries any assertion that the runner has no onex (runner image v15 ships one on PATH). A run through the runner's onex reads FAIL on the install_entry clause; a run through the install's own entry passes with an onex on the runner. The tests fail on the base commit, where the observation has no entry field and no install_entry clause exists, and pass after the change. This binds AC7."
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_customer_install_entry.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-c14-llamacpp-listing-fixture
+  description: "The window of a responder is max_model_len else meta.n_ctx, read from the recorded llama.cpp listing of the second lab GPU host without a KeyError; with the n_ctx fallback removed the fixture tests read red. This binds AC7."
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/handlers/routing/test_delegation_check_llamacpp_listing_fixture.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-build-checks-run-our-nodes
+  description: "A rebuild-completed event runs the probe node of this repository for each check it owns (C13, C14, C17) and no cloud workflow dispatch, the tick runs one named check and exits 4 for a run it could not measure, and each of the ten checks publishes its own record on the per-check topic the contract declares; a check with no node of ours reads unavailable. The tests fail on the base commit, where the default routes are empty and no per-check topic exists, and pass after the change. This binds AC7."
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_build_delegation_checks tests/nodes/node_delegation_check_probe_effect/test_tick_single_check.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-setting-set-first-record
+  description: "A set on an overlay the node contract declares settable (delegation_check_responders, delegation_check_gateway) creates its first record when the store holds none, validated by the overlay's own model, with the actor and time as provenance; an invalid document, an undeclared overlay id and an overlay with no declared first document are still refused with nothing written. The tests read red on the base commit, where a set on an empty store always raised OverlayNotInStoreError. This binds AC7."
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_overlay_setting_set -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-responder-row-absent-keeps-c17
+  description: "A tick whose settings store serves no delegation_check_responders row no longer ends at once with overlay_unreadable: C13 and C14 publish PRECONDITION-ABSENT naming responders_row and C17, which reads no responder, still grades and publishes; a row that is served but broken still ends the tick with exit 2. The new test fails on the base commit, where the tick ended with exit 2 and published nothing, and passes after the change. This binds AC7."
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_tick_single_check.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  - check_type: command
+    check_value: grep -q 'NodeOverlayNotFoundError' src/omnimarket/nodes/node_delegation_check_probe_effect/runtime_delegation_check_probe_tick.py
+    cwd: .
+- id: dod-omn26043-probe-unit-bus-environment
+  description: "The delegation-check-probe registry unit declares the lane bus environment by reference (OMNIBASE_PATH and ONEX_WORKSPACE_CONFIG_ROOT, the same two variables the overlay-store-load unit renders) and names no broker address; the rendered service carries both, and the overlay-store-load render is unchanged. The new test file fails on the base commit, where the unit declared neither variable (measured on h051: event not delivered, KAFKA_BOOTSTRAP_SERVERS), and passes after the change. This binds AC5: the probe unit delivering its result is the precondition of each probe reading a run."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_delegation_check_probe_bus_env.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-probe-unit-overlay-snapshot-root
+  description: "The delegation-check-probe registry unit names the overlay store reader's snapshot directory (home/.local/state/onex/overlay-store) as the last of its overlay roots, so the probe finds the delegation_check_responders and delegation_check_gateway rows the reader keeps; the rendered service carries it after every root the unit declares. The two new tests fail on the previous commit, where the unit named no snapshot directory among its roots (measured on h051: C13 and C14 PRECONDITION-ABSENT with responders_row and gateway_row absent, C17 gateway_row absent). This binds AC5: the probe unit delivering its result is the precondition of each probe reading a run."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_delegation_check_probe_bus_env.py -q --no-cov -n 0 -p no:randomly -k snapshot_root
+    cwd: .
+- id: dod-omn26043-probe-delivers-on-declared-broker
+  description: "The probe tick publishes its run record through the declared broker publisher, which reads the lane from the node overlay's event_bus and never from KAFKA_BOOTSTRAP_SERVERS, and the publisher passes the check id as the partition key. The new test file fails on the previous commit, where the tick defaulted to the emit effect and a lab host's tick ended with KeyError KAFKA_BOOTSTRAP_SERVERS and exit 3, and passes after the change; a tick whose overlay declares no event_bus still exits 3. This binds AC5: the probe unit delivering its result is the precondition of each probe reading a run."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_probe_delivery_declared_broker.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-probe-record-flat-on-topic
+  description: "The probe tick publishes its run record flat, the payload alone as the record value, the wire shape every other record on the result topic carries (read from the dev broker on h051: check_id, verdict and run_id at the top level), where the default declared broker publisher wraps it as event_type, event_id, correlation_id and payload; the publisher keeps the wrapped shape for its other callers. The new test fails on the previous commit, where the tick sent the wrapped record and the publisher took no flat option, and passes after the change. This binds AC5: the probe unit delivering its result is the precondition of each probe reading a run."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_probe_delivery_declared_broker.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-beta-board-reads-gateway-leg
+  description: "A beta board probe that names a gateway check (C13 or C14) is read from that check's gateway_leg in the delegation check probe node's run history, never from the cloud workflow (ruling 2026-11-24T13:11:36Z). A green gateway leg beside a red cloud workflow reads pass, a red gateway leg reads fail, an unmeasured leg or a missing history reads unread or is no reading, an old leg reads stale, and the tick writes gateway_leg on each customer-local history line (known good pass, known bad fail). The new tests fail on the previous commit, where the board model had no gateway_check and the history line no gateway_leg, and pass after the change. This binds AC5: the probe reading its newest run is how C13 and C14 read green."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_beta_board_effect/test_gateway_leg_reading.py tests/nodes/node_delegation_check_probe_effect/test_tick_single_check.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-beta-board-declares-its-trigger
+  description: "The beta board node, which subscribes to no topic, declares what runs it: runtime_dispatch.callers names the factory floor publish node's contract, whose beta_board step runs the module, so the node trigger declaration check no longer refuses the changed node (it read refused=1 with no-trigger-declared on the previous commit and reads refused=0 after). The new test runs the check on the node's own contract; it fails on the previous commit and passes after the change. This binds AC5: the board reading the gateway legs has to pass the changed-node gate before C13 and C14 can be read from it."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_beta_board_effect/test_trigger_declaration.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-proof-tenant-contract-matches-overlay
+  description: "The dev proof tenant token node's contract declares only the proof tenant that has a tenant row (cli-run-a), the same set as the dev overlay and the example overlay; a tenant outside it (cli-run-b included) is refused before the key is read. The tests fail on the base commit, where the contract also lists cli-run-b and the handler refuses the one-tenant overlay. This binds AC5: the proof tenant token mint is the precondition of the C29 and C30 runs reading a precondition."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_dev_proof_tenant_token_effect -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  - check_type: command
+    check_value: uv run python -m omnimarket.nodes.node_trigger_declaration_check_effect --root . --contract src/omnimarket/nodes/node_dev_proof_tenant_token_effect/contract.yaml
+    cwd: .
+- id: dod-omn26043-tenant-key-absent-precondition
+  description: "A healthy delegation the dev runtime refuses ONEX_MARKET_CUSTOMER_PROVIDER_KEY_ABSENT (the test tenant holds no provider key, measured on the dev runtime for run c28-20261126T025132Z-77239c46: tenant 8044e4eb has no row in delegation_routing_tenant_overlay and none in tenant_registry_mirror) reads PRECONDITION-ABSENT naming tenant_provider_key with the refusal quoted, in C15, C16, C28 and C29, and every clause the run graded is still recorded; a healthy run that fails with any other code still reads FAIL, and an invalid payload that never terminates still reads FAIL. The new test file fails on the previous commit (four readings FAIL) and passes after the change. This binds AC5: a probe reading red names its real cause instead of a product defect that is not one."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_tenant_provider_key_absent.py tests/nodes/node_delegation_check_probe_effect/test_gateway_checks.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-customer-machine-delegation-collector
+  description: "The clean-install customer machine runs one delegation through the customer path (the guide's install line in a disposable tool environment, the model declared as the guide's option A, the install's own onex under an egress recorder) and walks the installed product's routing, so C13 and C14 read a graded run instead of PRECONDITION-ABSENT. A good run grades every machine clause green for both checks; a receipt naming another model reads C13 fail, an external connect reads C13 fail, an unbindable tier reads C14 fail, a failed install reads fail and runs no driver, and a driver that prints no record is an absent collector, never a pass. The new tests fail on the previous commit, where the machine raised the absent-collector error for both calls. This binds AC5: C13 and C14 each reading a run is the precondition of reading it green."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_c13_c14_customer_machine_collector.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-c15-chain-tier-order
+  description: "C15 asserts the tier order of the responder chain it was handed (local, then OpenRouter, then the Claude API) as the clause responder_chain_tier_order beside its gateway clauses, which the chain audit found missing. The declared order grades ok, each other order grades red and names the declared and the expected order, and C15 over a chain naming the Claude API before OpenRouter reads FAIL with that clause the only red one (known good pass, known bad fail). The new tests fail on the previous commit, where no such grader existed. This binds AC5: C15 reading a run green has to mean the chain it ran through was in order."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_c15_chain_tier_order.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-tenant-read-answers-on-its-topic
+  description: "The tenant provision node's contract declares the tenant-read-completed topic as a publish topic and routes the read result class (ModelTenantReadResult) to it through published_events, and the provision result class to the provision-completed topic. On dev the read command was consumed and handled but its answer fell back to the provision-completed topic, so the dev identity bind waited 30 s on tenant-read-completed twice and timed out. The contract-shape tests fail on the previous commit, where publish_topics held only the terminal event and no published_events map existed, and pass after the change; the publish-parity gate exempts only a topic routed to a result class the node defines (negative control in the same test file). This binds AC5: the bind that reads the tenant row is the precondition of the C29 and C30 runs reading a precondition."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_tenant_provision_effect/test_contract_shape.py tests/nodes/node_tenant_provision_effect/test_runtime_publishes_read_answer.py tests/gates/test_contract_publish_parity.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-codex-harness-signed-in-only
+  description: "The Codex harness handler refuses an API-key login (auth.json carrying auth_mode apikey or an OPENAI_API_KEY field, or an OPENAI_API_KEY or CODEX_API_KEY variable in the child environment) with exit cause api_key_login_refused before launching anything, forces forced_login_method chatgpt, and runs the CLI with its working directory in an empty temporary directory under the policy workdir. Known good: a ChatGPT sign-in runs and completes with no file of the caller's tree visible; known bad: either API-key form is refused with the engine never started. The new tests fail on the base commit, where the receipt had no such cause and the CLI ran in the policy workdir, and pass after the change. This binds AC8."
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_llm_delegation_call_effect/test_codex_harness_attempt.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-codex-tests-hermetic-env
+  description: "The Codex attempt tests clear OPENAI_API_KEY and CODEX_API_KEY themselves through an autouse fixture in the node's conftest, so a host with either variable set in its ambient environment no longer fails them. Known good: the attempt tests run with both variables set and pass; known bad: the same tests without the fixture, run with the variable set, failed 11 on lab host h202. The new test runs the attempt tests in a child process with both variables set and fails when any of them fails. This binds AC8."
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_llm_delegation_call_effect/test_codex_hermetic_env.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-codex-launch-guard-module
+  description: "The API-key login guard and the codex exec command line live in codex_launch_guard.py, so handler_codex_harness_attempt.py stays at or under its baselined code-line count and the canonical-file-shape ratchet passes. The guard's tests fail on the previous commit, where the module does not exist, and pass after the change. This binds AC8."
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_llm_delegation_call_effect/test_codex_launch_guard.py tests/nodes/node_llm_delegation_call_effect/test_codex_harness_attempt.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-refused-request-failed-terminal
+  description: A delegation request the wire model refuses (a task class the contract does not declare, an invalid payload field) now ends with a failed terminal carrying the request's correlation id and tenant and a typed class and code, so a gateway run reads failed instead of staying published. A request with no readable correlation id still emits no terminal, and a valid request still routes. The tests fail on the base commit, where the dispatcher answered INVALID_MESSAGE with no output event, and pass after the change. This binds AC5 (the dead-run clauses of C14, C16 and C28).
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_invalid_request_failed_terminal_omn26043.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-gateway-check-budget-completes
+  description: "A gateway check's submission carries an output budget of 512 tokens, not 32, and a prompt that asks for the one code block a task_type test run's gate grades. C29 run c29-20261126T044722Z-f2c5a20f read FAIL on completed_under_tenant_key with the tenant's own OpenRouter key answering: the workflow failed with finish_reason=length because the probe asked for 32 tokens, and the gateway refusing a truncated answer is intended behaviour; the check's budget was the defect (a lab run at 128 still truncated; at 1024 the old prompt failed the gate with TASK_MISMATCH on 2 of 4 runs; with the new prompt and 512, 5 of 5 completed). The new test fails on the previous commit, where every submit carried 32, and passes after the change. This binds AC5: C29 reading green needs a healthy run that can finish."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_gateway_check_token_budget.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-host-install-shared-context
+  description: "The host install orchestrator keeps its working memory at class level, because the runtime builds one handler instance per routing entry: a registry result consumed by an instance other than the one that took the request now finds the install's context and publishes the next step, where it read 'ignored a registry result' and no terminal arrived (measured on the dev runtime for two dry runs of the delegation-check-probe unit on h053, 2026-11-26). The new test fails on the previous commit and passes after; its failing control shows a result for an install no instance started is still ignored. This binds AC5: the second delegation check runner on h053 cannot be installed until the orchestrator ends an install."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_install_orchestrator -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-glm-harness-not-logged-in
+  description: The GLM harness handler (claude-glm run through Claude Code in a clean temporary directory) refuses by name with exit cause not_logged_in when the declared provider route or credential reference is unusable, and never launches the process or falls back to a key. The focused test reads launch_failed on the base commit and not_logged_in after the change. This binds AC5 -- a probe or delegation run that reads red because the GLM login is unusable names that real cause instead of the generic launch_failed.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_harness_process_runner_omn26219.py -q --no-cov -n 0 -p no:randomly -k glm_without_declared_route
+    cwd: .
+- id: dod-omn26043-named-test-runner-bounded
+  description: A workflow whose named-test runner never returns still reaches its gate intent. The inference-response step bounds the runner at its tests' own timeouts plus a grace, a runner past the bound reads as no run (named tests requested, none ran), and the gate refuses it as INSUFFICIENT so the receipt reads not_run instead of the workflow staying published. The focused test hangs the injected runner and fails on the code before the change, where the step waited forever.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_deployed_named_tests_omn17427.py -q --no-cov -n 0 -p no:randomly -k never_returns
+    cwd: .
+- id: dod-omn26043-dev-tenant-overlay-named-when-absent
+  description: "When no overlay of the dev tenant node is served, the dev tenant credential's absence names the overlay file and the roots variable that was searched (naming no value), and an overlay in the declared place is read; the new test fails on the previous commit, where the absence named only the error type. On the lab, with the overlay served under a root of the probe unit's roots, C29 and C30 read the tenant credential and grade the gateway (FAIL on product clauses), and without it they read PRECONDITION-ABSENT absent=[tenant_credential]. This binds AC5: the credential is the precondition of the gateway-graded runs."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_dev_tenant_overlay_seam.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-gateway-recreate-settle
+  description: "A gateway check whose request gets no answer waits up to settle_s for the gateway's /health to answer and then grades once, so a dev recreate no longer reads NOT_MEASURED (the 15Z run of 2026-11-28 read 7 of 10 NOT_MEASURED, every reason 'the gateway did not answer', across the 15:13Z recreate); a gateway still down after the window reads NOT_MEASURED as before. The two new tests fail on the previous commit (settle_s is not a setting) and pass after: a gateway that returns mid-run grades PASS, one that never returns stays NOT_MEASURED within the bounded window. This binds AC5."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_gateway_checks.py -q --no-cov -n 0 -p no:randomly -k "recreating or never_returns or cannot_be_reached"
+    cwd: .
+- id: dod-omn26043-c13-answer-outruns-counter-resolution
+  description: "C13 zero_provider read red on a manual run at 2026-11-28T15:42Z (and green on the 15:09Z scheduled run and the 16:07Z manual run) with the connect seen (three connects to the responder) and the responder answering: the measured delegation asked for one word (two tokens) and llama.cpp prints its generation counters at six significant digits (steps of ten), so the token counter moved only by chance (13 of 20 direct two-token requests on the lab responder read a moved counter, 7 read none). The measured delegation now asks for a paragraph of 169 to 215 tokens on the lab responder (a counting prompt was tried first and the quality gate vetoed it) and the driver names the floor it relies on and the counter step; the clause is unchanged. The new tests fail on the previous commit (no such floor or step) and a control shows a two-token answer leaves the printed sum where it was. This binds AC5: C13 reads green by what it measures, not by chance."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_c13_c14_customer_machine_collector.py -q --no-cov -n 0 -p no:randomly -k "counter or answer"
+    cwd: .
+- id: dod-omn26043-dead-key-skipped
+  description: A delegation rung whose key cannot be resolved is skipped (operator rulings 2026-11-28T21:48:49Z and 2026-11-28T21:54:27Z). Within a tenant pool a key with no resolvable secret falls over to the next live key of the same provider; a house or platform rung whose secret is unresolved climbs to the next rung and the attempt row records the failed call as a climb; a customer's own-key route with no resolvable key still fails closed. The tests fail on the base, where the pool hash picked the dead key and the run ended failed with Failed to resolve secret.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_omn26043_unresolvable_pool_key_skipped.py tests/unit/delegation/test_omn26043_dead_key_rung_skipped.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-house-dead-pool-rung-skipped
+  description: The house tenant (slug omninode, registry UUID 820272f9-4aaf-5add-a2df-0af942852ab2) whose anthropic key pool holds only revoked or host-bound keys drops that overlay rung with no per-request 'has no live key' warning, so the platform default chain answers (operator rulings 2026-11-28T21:54:27Z and 2026-11-29T00:24:56Z); a customer's own-key pool with no usable key still fails closed. The house tests fail on the base, where the resolver kept the route with no key and logged a warning on every request.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/routing/test_omn20992_key_pool_selection.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-nightly-local-tier-follows-pricing
+  description: The delegation regression probe calls a delegated model local when the cost contract declares it on an owned GPU, so the dev nightly cases I1, I3 and I7 (answered by Inkling-2-Mini, completed, cost 0.0) no longer fail tier_behavior free_local_first; a cloud model and an unlisted local-looking model still read not local. The test fails on the base commit for Inkling-2-Mini and DeepSeek-R1-14B and passes after.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/delegation_golden/test_runner_local_target_follows_pricing_omn26043.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-failed-run-names-its-cause
+  description: "A gateway check whose run ends failed names the cause the gateway recorded (failure class, code and reason) in the failing clause's detail, and the tick's run record lists each failed clause with that detail under failed_clause_details (the key dev already carries). The two new tests fail on the previous commit, where the clause read only the run's state and the evidence listed clause names alone (measured on h201: C29 run c29-20261126T005153Z-79c38930 and C30 run c30-20261126T005341Z-2f3ddaa8 failed with the gateway row recording ONEX_MARKET_CUSTOMER_PROVIDER_KEY_ABSENT, which no run record showed), and pass after the change. This binds AC5: a probe's red run names its real cause."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_failed_run_clause_detail.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-authored-code-traceable-tests
+  description: "The glm-5.3-flash and glm-5.3 harness tiers each answered a code_generation request with correct code and read FAIL on task_answer_traceable for seen.add, untraced.append and the test's own sample strings: the answer was sound and the clause read the model's authored code as claims about the run. The tests fail on the base commit (the authored-code case) and pass after; the controls show an invented path in prose, a ticket id and a path inside the fence, and a prose string the code never wrote still read FAIL."
+  source: manual
+  binds_ac:
+  - AC9
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_rubric_check_compute/test_authored_code_traceable_omn26043.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-codex-handler-code-generation
+  description: "HandlerCodexHarnessAttempt on the ChatGPT account's default model (the one Codex tier; every named mini model is refused for a ChatGPT account) answered a real code_generation request, a test module for _authored_code_claims; the module is committed and passes. This binds AC8, the signed-in Codex harness handler doing lane work."
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_rubric_check_compute/test_authored_code_claims_codex_omn26043.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-chain-serving-tier-clause
+  description: "Every delegation check that runs a task reads that the tier that served it is the one the responder chain picked (the first available tier in the declared order) and that no request names a model, backend or provider: C13 and C14 gateway legs, C15, C16, C28 and C30 carry serving_tier_is_chain_pick and no_model_named_in_request; the own-key check C29 carries only_chosen_provider_answered against the new chosen_provider field of the gateway row and reads PRECONDITION-ABSENT when the row names none. Known good passes; a run served by a tier the chain did not pick (local answering after the chain advanced, OpenRouter answering when local was picked, a provider outside the chain) reads FAIL with that clause the only red one, and a check whose request pins a model reads FAIL on the request clause. The new tests fail on the previous commit, where the gateway checks asserted only that a receipt names a route, a provider and a model. This binds AC5: a probe reading green has to mean the chain served it."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_chain_serving_tier_clause.py tests/nodes/node_delegation_check_probe_effect/test_golden_answers_gateway_graders.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-chain-tier-provider-words
+  description: "The serving-tier clause compares the receipt's provider with the words a receipt carries per chain tier, not with the chain tier names: the local tier stamps local, the OpenRouter tier stamps openrouter, and the Claude tier (the delegation feature's Claude harness handler on the subscription) stamps anthropic, the provider the delegation routing overlay declares for its Claude harness backends. CHAIN_TIER_PROVIDER_WORDS holds the three; known good (local for local, openrouter for openrouter, anthropic for claude) passes, and known bad (claude as a provider word, gemini for claude, gemini when openrouter was picked, local when claude was picked) reads FAIL. This binds AC5."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_chain_serving_tier_clause.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-third-tier-claude
+  description: "The third tier of the delegation responder chain is Claude (the delegation feature's Claude harness handler on the subscription; never an API key, never Gemini; operator RULING 2026-11-26T13:43:36Z): the tier named claude_api is renamed claude and refused under its old name, the bootstrap overlay (tests/fixtures/delegation_check_responders/overlay.yaml, read through the overlay reader) declares local, openrouter, claude, a settings store row written through node_overlay_setting_set_effect validates with claude as its third tier, and the serving-tier clause expects the anthropic provider word for it where the previous commit expected gemini. The new tests fail before the change (4 failures) and pass after; the known bad is the Gemini mapping, which reads FAIL. This binds AC5."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_third_tier_claude.py tests/nodes/node_delegation_check_probe_effect/test_chain_serving_tier_clause.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-receipt-hops-chain-order
+  description: A C13 or C14 run reads the hops the delegation receipt records (tier, backend, model, outcome for each attempt) and asserts the chain order local, then OpenRouter, then the Claude API from that record, never one pinned model. The receipt_hops_chain_order clause reads red for a cloud hop before a local one, for a receipt with no hop, for a hop missing its backend, model or outcome, and for a tier outside the chain, and reads green for any model when the order holds. The new tests fail on the previous commit, where the grader has no hop record, and pass after. This binds AC5.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_receipt_hops_chain_order.py tests/nodes/node_delegation_check_probe_effect/test_golden_answers_graders.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-nightly-waits-for-dev-build
+  description: The delegation nightly runs node_delegation_deploy_wait_effect after its preflight, which holds the wave while the dev deploy agent has a job on the dev lane (or one still settling), up to a bound, then fails naming the job; a job on another lane does not hold it, and an unreadable agent is named and does not hold it. Scheduled run 46375081318 started six minutes after the agent accepted a full dev build, the build replaced the runtime in the wave, and case I8 ended timeout. The tests fail on the base commit, where no node reads deploy state, and pass after. The preflight script is unchanged, so the canonical file-shape baseline does not grow.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_deploy_wait_effect/test_deploy_wait.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-probe-unit-declares-resolver
+  description: The delegation-check-probe unit of the host installer declares the dev lane's secret resolver config (ONEX_SECRET_RESOLVER_CONFIG_PATH, a file in the repository mapping llm.openrouter.api_key to the lab key store folder and key) and the host's machine identity file as its environment file, so the fall-through leg reads the OpenRouter key through the reference the dev OpenRouter tier reads. The focused tests fail on the base contract (no resolver variable, no environment file) and pass after the change. This binds AC5 -- the probe's C13 fall-through reading depends on the reference resolving on the lab host.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_delegation_check_probe_secret_resolver.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-c29-only-chosen-provider
+  description: The C29 own-key check asserts that only the customer's chosen provider was called, from the provider of the receipt and each entry of its attempt list. A receipt whose attempts name a second provider reads FAIL on only_chosen_provider_called; a receipt naming one provider passes. The new tests fail on the base commit, where C29 never read the attempt list, and pass after the change.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_gateway_checks.py -q --no-cov -n 0 -p no:randomly -k "c29"
+    cwd: .
+- id: dod-omn26043-c13-c14-fall-through-leg
+  description: C13 and C14 send one task with the local rung made unusable for the run by the declared override of the chain resolver (never a stopped host) and read that OpenRouter answered, recording the attempt list. A known good reads green on the three clauses of the leg; Claude answering, the local rung answering, an empty attempt list and an out-of-order attempt list each read FAIL by clause name. The tests fail on the base commit, where the resolver had no override and no fall-through clause existed.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_c13_c14_fall_through_leg.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-fall-through-declared-setting
+  description: The node contract's fall_through block (checks, secret reference, key variable name; the overlay may carry its own) is the declared setting that turns the C13 and C14 leg on; with no checks named, no task is sent. The clean machine hands the key under the declared variable name only, stores it with the install's own secret command, and never prints it.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_c13_c14_customer_machine_collector.py tests/unit/models/test_delegation_check_probe_overlay_document_omn26043.py tests/nodes/node_delegation_check_probe_effect/test_c13_c14_fall_through_leg.py -q --no-cov -n 0 -p no:randomly -k "fall_through or declared or setting"
+    cwd: .
+- id: dod-omn26043-fall-through-model-and-rung
+  description: The leg's own-key session stores the key with the model the overlay's fall_through setting names (the install refuses a provider key with none chosen, BYOK_MODEL_NOT_CHOSEN), a setting naming no model reads PRECONDITION-ABSENT, and an attempt the openrouter provider answered reads as the openrouter rung although the routing ladder files it under cheap_frontier. The tests fail on the head before this change, where the driver stored the key with no model and the receipt read tier cheap_frontier.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_c13_c14_customer_machine_collector.py -q --no-cov -n 0 -p no:randomly -k "chosen_model or openrouter_rung or no_model or fall_through_arguments"
+    cwd: .
+- id: dod-omn26043-gateway-starting-503-wait
+  description: "A delegation check run that begins while the runtime is still starting (GET /health answers 503, as it did at the 05:12:14Z scheduled run 76 s after the dev recreate, which read C11 positive_control FAIL) waits up to settle_s for /health to leave 503 or silence before grading, then grades; a runtime still on 503 after the window reads NOT_MEASURED with cause gateway and no clause, never a pass and never a clause read against a starting runtime. A /health that answers another non-200 status (401, 500) is still graded, so the C11 positive control and the C17 surface clause still FAIL on it. The two new tests fail on the previous commit and pass after. This binds AC5."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_gateway_checks.py tests/nodes/node_delegation_check_probe_effect/test_golden_answers_gateway_graders.py -q --no-cov -n 0 -p no:randomly -k "503 or positive_control or surface_answers"
+    cwd: .
+- id: dod-omn26043-engine-exit-read-race
+  description: "The lane host transport's engine exit read checks the exit file, then liveness, and read an engine that ended between the two checks as signalled (exit 143) with its exit file already written; it was the one red of Tests (Split 9/20) at head 32548b9be1 (test_the_engine_runs_on_the_drawn_token_and_no_token_leaves_the_host, assert 143 == 0). The read now looks at the exit file once more before it answers gone, so an engine gone with no exit file still reads 143. The race test fails on the previous commit (143 == 0) and passes after; a control shows a gone engine with no exit file still reads 143. This binds AC5."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_remote_lane_start_orchestrator/test_remote_lane_start_pool_login.py -q --no-cov -n 0 -p no:randomly -k "between_the_two or gone_with_no"
+    cwd: .
+- id: dod-omn26043-start-effect-trigger-declared
+  description: "node_remote_lane_start_effect, which this change's adapter edit puts in the changed-node set, declares runtime_dispatch.callers naming the lane start orchestrator handler that runs it, so the Node Trigger Declaration Check passes where it refused the node as no-trigger-declared. A control: the same check on the contract without the callers block refuses it. This binds no criterion of this ticket."
+  source: manual
+  checks:
+  - check_type: command
+    check_value: uv run python -m omnimarket.nodes.node_trigger_declaration_check_effect --root . --contract src/omnimarket/nodes/node_remote_lane_start_effect/contract.yaml
+    cwd: .
+- id: dod-omn26043-probe-settings-settable-in-store
+  description: The overlay setting set node declares the delegation check probe's settings (the whole probe document, then the fall_through leg), so the dev settings store accepts the fall-through model for C13 and C14, refuses it until the document exists, and refuses a malformed fall-through writing nothing.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_delegation_check_probe.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-probe-stale-facts-gone
+  description: "No source of the probe node or the build-checks node names omnibase_compat (retired, RULING 2026-11-03T18:02:39Z), port 8090, the folded stability runtime container or the pre-move routing tiers module; the scan fires on each planted stale fact; the tests were already green on the base commit because the stale facts had left the tree before this change, so this binds the state rather than a fix. This binds AC1 to AC4."
+  source: manual
+  binds_ac:
+  - AC1
+  - AC2
+  - AC3
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_probe_stale_facts_gone_omn26043.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-retained-identity-clause-fails
+  description: "The retained no_checkout clause of the delegation run reading still reads False for a checkout source and for a missing package and True for a registry identity with no omnibase_compat, the negative control of AC1. This binds AC1."
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_probe_stale_facts_gone_omn26043.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26043-criteria-reaccept
+  description: "Retires the bindings of criteria the live ticket no longer carries; the check is the one of dod-omn26043-c29-no-fetch-tests"
+  source: manual
+  checks:
+    - check_type: "test_passes"
+      check_value: "uv run pytest tests/unit/delegation/test_shipped_price_list_no_fetch.py -q --no-cov -n 0 -p no:randomly"
+      cwd: "."
+  supersedes_ac_binding:
+    - item: "dod-omn26043-delegation-check-chain-tests"
+      label: "AC7"
+      reason_kind: "no_longer_applicable"
+      reason: "The live ticket no longer carries AC7 and nothing on it replaces it; the item stays and still runs."
+      retired_by: "q-reacc7376-0420c"
+      retired_at: "2026-12-05T04:15:51Z"
+    - item: "dod-omn26043-collectors-run-from-node"
+      label: "AC7"
+      reason_kind: "no_longer_applicable"
+      reason: "The live ticket no longer carries AC7 and nothing on it replaces it; the item stays and still runs."
+      retired_by: "q-reacc7376-0420c"
+      retired_at: "2026-12-05T04:15:51Z"
+    - item: "dod-omn26043-c13-customer-install-entry"
+      label: "AC7"
+      reason_kind: "no_longer_applicable"
+      reason: "The live ticket no longer carries AC7 and nothing on it replaces it; the item stays and still runs."
+      retired_by: "q-reacc7376-0420c"
+      retired_at: "2026-12-05T04:15:51Z"
+    - item: "dod-omn26043-c14-llamacpp-listing-fixture"
+      label: "AC7"
+      reason_kind: "no_longer_applicable"
+      reason: "The live ticket no longer carries AC7 and nothing on it replaces it; the item stays and still runs."
+      retired_by: "q-reacc7376-0420c"
+      retired_at: "2026-12-05T04:15:51Z"
+    - item: "dod-omn26043-build-checks-run-our-nodes"
+      label: "AC7"
+      reason_kind: "no_longer_applicable"
+      reason: "The live ticket no longer carries AC7 and nothing on it replaces it; the item stays and still runs."
+      retired_by: "q-reacc7376-0420c"
+      retired_at: "2026-12-05T04:15:51Z"
+    - item: "dod-omn26043-setting-set-first-record"
+      label: "AC7"
+      reason_kind: "no_longer_applicable"
+      reason: "The live ticket no longer carries AC7 and nothing on it replaces it; the item stays and still runs."
+      retired_by: "q-reacc7376-0420c"
+      retired_at: "2026-12-05T04:15:51Z"
+    - item: "dod-omn26043-responder-row-absent-keeps-c17"
+      label: "AC7"
+      reason_kind: "no_longer_applicable"
+      reason: "The live ticket no longer carries AC7 and nothing on it replaces it; the item stays and still runs."
+      retired_by: "q-reacc7376-0420c"
+      retired_at: "2026-12-05T04:15:51Z"
+    - item: "dod-omn26043-codex-harness-signed-in-only"
+      label: "AC8"
+      reason_kind: "no_longer_applicable"
+      reason: "The live ticket no longer carries AC8 and nothing on it replaces it; the item stays and still runs."
+      retired_by: "q-reacc7376-0420c"
+      retired_at: "2026-12-05T04:15:51Z"
+    - item: "dod-omn26043-codex-tests-hermetic-env"
+      label: "AC8"
+      reason_kind: "no_longer_applicable"
+      reason: "The live ticket no longer carries AC8 and nothing on it replaces it; the item stays and still runs."
+      retired_by: "q-reacc7376-0420c"
+      retired_at: "2026-12-05T04:15:51Z"
+    - item: "dod-omn26043-codex-launch-guard-module"
+      label: "AC8"
+      reason_kind: "no_longer_applicable"
+      reason: "The live ticket no longer carries AC8 and nothing on it replaces it; the item stays and still runs."
+      retired_by: "q-reacc7376-0420c"
+      retired_at: "2026-12-05T04:15:51Z"
+    - item: "dod-omn26043-codex-handler-code-generation"
+      label: "AC8"
+      reason_kind: "no_longer_applicable"
+      reason: "The live ticket no longer carries AC8 and nothing on it replaces it; the item stays and still runs."
+      retired_by: "q-reacc7376-0420c"
+      retired_at: "2026-12-05T04:15:51Z"
+    - item: "dod-omn26043-authored-code-traceable-tests"
+      label: "AC9"
+      reason_kind: "no_longer_applicable"
+      reason: "The live ticket no longer carries AC9 and nothing on it replaces it; the item stays and still runs."
+      retired_by: "q-reacc7376-0420c"
+      retired_at: "2026-12-05T04:15:51Z"
