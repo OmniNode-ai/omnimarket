@@ -3,12 +3,14 @@
 """Delegation on a short window (OMN-26620 AC65, AC76, AC79).
 
 Failure modes this suite is written against (enumerated before the code):
-  F1  a refused switch pushes the switch, or part of the note, off the screen.
+  F1  a refused switch pushes the switch off the screen, or leaves part of the
+      note with no way to read it.
   F2  the first-model line and Models are not there when the tab opens, with or
       without the restart note.
   F3  a window of 80x29 shows fewer tasks than it did.
   F4  Recent tasks has no row at 120x24.
-  F5  a short window shows one task line where it kept two.
+  F5  a short window shows one task line where it kept two and no note needs
+      the room.
 """
 
 from __future__ import annotations
@@ -96,10 +98,10 @@ async def _flip(pilot: Any) -> None:
     await settle(pilot, 18)
 
 
-async def test_a_refused_switch_keeps_the_switch_and_the_whole_note(
+async def test_a_refused_switch_keeps_the_switch_and_all_of_the_note(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """F1."""
+    """F1: at 80x24 the note scrolls: the spacing and a task row come first."""
     made = _machine(monkeypatch, refuse=True)
     async with made.run_test(size=(80, 24)) as pilot:
         await start(pilot)
@@ -110,12 +112,14 @@ async def test_a_refused_switch_keeps_the_switch_and_the_whole_note(
         note = made.screen.query_one("#dnote")
         said = " ".join(str(note.render()).split())
         assert _REFUSED in said, said
-        words = _words(made)
-        for word in ("not switched off", "delegate skill", "then try", "again."):
-            assert word in words, (word, shown)
-        assert note.region.height == note.outer_size.height
+        assert "not switched off" in _words(made), shown
+        box = made.screen.query_one("#dnote-box")
         panel = made.screen.query_one("#claude-panel")
-        assert panel.content_region.contains_region(note.region), shown
+        assert panel.content_region.contains_region(box.region), shown
+        await pilot.press("pagedown")
+        await settle(pilot, 3)
+        assert "again." in _words(made), screen_text(made)
+        assert "ON    ████" in screen_text(made)
 
 
 @pytest.mark.parametrize("size", [(80, 24), (99, 24), (100, 24)])
@@ -165,7 +169,8 @@ async def test_120x24_shows_tasks(monkeypatch: pytest.MonkeyPatch) -> None:
 async def test_a_short_window_shows_two_task_lines_or_more(
     monkeypatch: pytest.MonkeyPatch, size: tuple[int, int]
 ) -> None:
-    """F5: at least two lines, never one: the newest two tasks are painted."""
+    """F5: two tasks on open. At 80x24 the restart note takes one of the two
+    lines, so that the spacing stays (AC79)."""
     made = _machine(monkeypatch)
     async with made.run_test(size=size) as pilot:
         await start(pilot)
@@ -173,6 +178,7 @@ async def test_a_short_window_shows_two_task_lines_or_more(
         for state in ("open", "off", "on"):
             if state != "open":
                 await _flip(pilot)
-            assert _list_lines(made) >= 2, (state, screen_text(made))
-            for task in usage().recent[:2]:
+            rows = 1 if state != "open" and size == (80, 24) else 2
+            assert _list_lines(made) >= rows, (state, screen_text(made))
+            for task in usage().recent[:rows]:
                 assert task.title in screen_text(made), state

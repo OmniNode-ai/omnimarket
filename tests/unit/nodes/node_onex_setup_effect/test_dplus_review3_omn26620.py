@@ -90,8 +90,13 @@ async def test_delegation_says_only_small_tasks_go_to_models(
         await start(pilot)
         await command(pilot, "delegation")
         panel = panels(the_app)["Claude Code"]
-        # AC76 allows the explanation to wrap beside Today.
+        # AC76 allows the explanation to wrap beside Today. On a short window
+        # it scrolls, with the switch focused, so that the spacing stays.
         said = " ".join(text_in(the_app, one(the_app, "#dsays")).split())
+        if size[1] == 24:
+            await pilot.press("pagedown")
+            await pilot.pause()
+            said += " " + " ".join(text_in(the_app, one(the_app, "#dsays")).split())
         assert "Small, clear tasks go to your models." in said, said
         assert "Planning and review stay in Claude." in said, said
         assert "your models first" not in said, said
