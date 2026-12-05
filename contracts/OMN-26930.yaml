@@ -68,3 +68,10 @@ dod_evidence:
       - check_type: command
         check_value: uv run python -m omnimarket.nodes.node_trigger_declaration_check_effect --contract src/omnimarket/nodes/node_overlay_roots_resolve_effect/contract.yaml
         cwd: .
+  - id: dod-omn26930-tui-key-test-no-wall-clock-gap
+    description: "Tests (Split 16/20) failed at head a55f8218aa on a wall-clock race in the TUI key test: a loaded runner stretched a 0.2 s pause past the 0.8 s debounce, so the first key was read. The test now sets both keys with no gap; it fails with a 1.0 s gap in the old shape and passes here."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui.py -q --no-cov -p no:cacheprovider -k entering_a_key_loads_the_models
+        cwd: .
