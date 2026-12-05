@@ -1,7 +1,7 @@
 schema_version: "1.0.0"
 ticket_id: OMN-26111
 title: node_host_retention_effect has a declared trigger and runs once each on h202, h200, h201 and h053 with a run line
-summary: The retention node's host trigger is the host-retention-uv-cache-systemd unit already declared in the installer registry; this contract binds AC1 to its tests and AC2 to the four live host runs.
+summary: The retention node's host trigger is the host-retention-uv-cache-systemd unit already declared in the installer registry; this contract binds AC1 to its tests. AC2 (the four live host runs) is a lab readback the hosted gate cannot run, so it is recorded as open and bound to nothing; the local Done gate runs the live-run check below.
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -12,9 +12,6 @@ requirements:
       - id: AC1
         statement: >-
           AC1: a registry unit or schedule for node_host_retention_effect is declared in node_host_installer_registry_units/contract.yaml -- falsifier: uv run pytest tests -q -k registry_units_contract
-      - id: AC2
-        statement: >-
-          AC2: the node ran once on each of h202, h200, h201 and h053 and each run line names that host's overlay row -- falsifier: onex ledger query for the run lines naming each host
 evidence_requirements:
   - kind: tests
     description: Render the registered unit and read its module, overlay root and host input.
@@ -43,7 +40,6 @@ dod_evidence:
   - id: dod-omn26111-integration-proof
     description: Verify that the h202 timer is active and its latest tick heartbeat records a successful h202 pass, then read successful run lines naming all four overlay rows from the live ledger.
     source: manual
-    binds_ac: [AC2]
     execution_scope: local_done_gate
     checks:
       - check_type: command
@@ -93,3 +89,7 @@ dod_evidence:
           assert not hosts, f"missing successful retention runs: {sorted(hosts)}"
           PY
         cwd: .
+context:
+  open_criteria:
+    AC2: 'AC2: the node ran once on each of h202, h200, h201 and h053 and each run line names that host''s overlay row -- falsifier: onex ledger query for the run lines naming each host'
+  open_criteria_reason: AC2 needs a successful run line from each of four live hosts, which a hosted check cannot read; it is recorded here and bound to nothing, so no check passes while it is open.
