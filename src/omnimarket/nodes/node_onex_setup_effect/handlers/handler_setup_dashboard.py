@@ -199,8 +199,13 @@ class HandlerSetupDashboard:
                 fix="Check the dashboard process record, pinned bundle and credential-store access before retrying.",
             )
 
-    def open_address(self) -> tuple[str, SecretStr] | None:
+    def open_address(
+        self, correlation_id: str | None = None
+    ) -> tuple[str, SecretStr] | None:
         """The running dashboard's address, and the same with a code to open it once.
+
+        With ``correlation_id`` the address is that run's Workflow page, and the
+        one-time open redirects there.
 
         Never the token: the browser's command line can be read by every user of
         this machine. None when it is not running. A running one started by an
@@ -229,7 +234,12 @@ class HandlerSetupDashboard:
         code = found.get("code") if isinstance(found, dict) else None
         if not isinstance(code, str) or not code:
             raise RuntimeError("The local dashboard gave no code to open it with")
-        return record.url, SecretStr(f"{record.url}/?{urlencode({'open': code})}")
+        shown, query = record.url, {"open": code}
+        if correlation_id is not None:
+            run = {"correlation_id": correlation_id}
+            shown = f"{record.url}/workflow?{urlencode(run)}"
+            query.update(run)
+        return shown, SecretStr(f"{record.url}/?{urlencode(query)}")
 
     def handle(self, plan: ModelSetupPlan) -> ModelSetupObservation:
         if plan.action != "verify":

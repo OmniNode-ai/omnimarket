@@ -156,7 +156,7 @@ def hosted_dashboard_url(onex_root: Path) -> str | None:
     return configured.rstrip("/") or None
 
 
-def _open_local(json_output: bool) -> None:
+def _open_local(json_output: bool, correlation_id: str | None = None) -> None:
     """Open the local dashboard; its one-time token goes to the browser only."""
     from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_dashboard import (
         DashboardStartError,
@@ -166,7 +166,7 @@ def _open_local(json_output: bool) -> None:
     if sign_in_required() and signed_in_dashboard() is None:
         raise click.ClickException(_NOT_SIGNED_IN)
     try:
-        found = HandlerSetupDashboard().open_address()
+        found = HandlerSetupDashboard().open_address(correlation_id)
     except DashboardStartError as error:
         _log_cause(error)
         raise click.ClickException(error.fault.sentence) from error
@@ -204,13 +204,13 @@ def _open_local(json_output: bool) -> None:
 )
 def dashboard_open(json_output: bool, correlation_id: str | None, local: bool) -> None:
     """Open the hosted dashboard for the selected environment in the browser."""
-    if local:
-        _open_local(json_output)
-        return
     if correlation_id is not None:
         correlation_id = correlation_id.strip()
         if not correlation_id:
             raise click.UsageError("--correlation-id must not be blank")
+    if local:
+        _open_local(json_output, correlation_id)
+        return
     root = _onex_root()
     person = signed_in_dashboard()
     if person is None:

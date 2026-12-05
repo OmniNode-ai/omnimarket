@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -276,3 +277,33 @@ async def test_unreadable_week_footer_spacing(size: tuple[int, int]) -> None:
         assert panel.region.bottom == size[1] - 2
         assert not rows[-2].strip()
         assert rows[-1].rstrip().endswith("esc back · ? keys")
+
+
+@pytest.mark.parametrize("size", [(80, 24), (120, 34), (140, 40)])
+@pytest.mark.parametrize(
+    "amounts",
+    [
+        ("0", "0", "0", "0", "0", "0", "0"),
+        ("0", ".42", ".92", ".07", "0", ".55", ".99"),
+        ("1.20", "0", "12.50", ".03", "3", "0", "101.75"),
+    ],
+)
+async def test_chart_amounts_keep_the_currency_sign(
+    size: tuple[int, int], amounts: tuple[str, ...]
+) -> None:
+    """R8. A label read ".00" where the value is $0.00."""
+    shown = usage()
+    days = tuple(
+        day.model_copy(update={"saved_usd": Decimal(amount)})
+        for day, amount in zip(shown.days, amounts, strict=True)
+    )
+    the_app = app(reading=lambda: shown.model_copy(update={"days": days}))
+    async with the_app.run_test(size=size) as pilot:
+        await start(pilot)
+        await command(pilot, "dashboard")
+        the_app.screen.query_one("#week-panel").scroll_visible(animate=False)
+        await settle(pilot)
+        chart = text_in(the_app, the_app.screen.query_one("#week-chart"))
+        wanted = sorted(f"${Decimal(amount):.2f}" for amount in amounts)
+        assert sorted(re.findall(r"\$\d+\.\d\d", chart)) == wanted, chart
+        assert not re.search(r"(?<![$\d])\.\d\d", chart), chart

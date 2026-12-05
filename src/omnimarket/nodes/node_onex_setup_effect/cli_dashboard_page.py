@@ -106,9 +106,8 @@ def unmeasured_words(days: Sequence[ModelTuiDay], *, say: Say) -> str:
 
 
 def _value(value: Decimal) -> str:
-    """ ".92" under a dollar, "1.20" from a dollar up."""
-    shown = f"{value:.2f}"
-    return shown[1:] if shown.startswith("0.") else shown
+    """ "$0.92": the whole amount with its currency sign, never ".92"."""
+    return f"${value:.2f}"
 
 
 def _centre(words: str, slot: int) -> str:

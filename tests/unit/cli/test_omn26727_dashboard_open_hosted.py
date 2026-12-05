@@ -12,6 +12,7 @@ Each test names the failure it catches:
 
 from __future__ import annotations
 
+import json
 import urllib.parse
 from pathlib import Path
 from typing import Any, cast
@@ -255,7 +256,7 @@ def _local(
     monkeypatch.setattr(
         handler_setup_dashboard.HandlerSetupDashboard,
         "open_address",
-        lambda _self: (url, secret) if secret else None,
+        lambda _self, _run=None: (url, secret) if secret else None,
         raising=False,
     )
     monkeypatch.setattr(
@@ -361,9 +362,123 @@ def test_open_local_asks_for_a_sign_in_only_where_one_is_required(
     monkeypatch.setattr(
         "omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_dashboard"
         ".HandlerSetupDashboard.open_address",
-        lambda _self: None,
+        lambda _self, _run=None: None,
     )
     result = CliRunner().invoke(cli_dashboard.dashboard_open, ["--local"])
     assert result.exit_code != 0
     assert ("not signed in" in result.output) is required
     assert ("not running" in result.output) is not required
+
+
+def _local_server(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Any, Any]:
+    """The real access rules and owner, with the process record stubbed. Returns
+    a browser for that server and the owner class, which asks it for a code."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from omnimarket.nodes.node_local_dashboard_serve_effect.handlers.handler_local_dashboard_serve import (
+        require_local_access,
+    )
+    from omnimarket.nodes.node_onex_setup_effect.handlers import (
+        handler_setup_dashboard,
+    )
+
+    class Store:
+        async def get_secret(self, _ref: str) -> str:
+            return _TOKEN
+
+    class Record:
+        url, credential_ref = "http://127.0.0.1:5555", "r"
+
+    owner = handler_setup_dashboard.HandlerSetupDashboard
+    monkeypatch.setattr(owner, "_read", lambda _self: Record())
+    monkeypatch.setattr(owner, "_ready", lambda _self, _record: True)
+    monkeypatch.setattr(
+        handler_setup_dashboard,
+        "HandlerSetupDashboard",
+        lambda: owner(onex_home=tmp_path, store=cast(Any, Store())),
+    )
+    app = FastAPI()
+    require_local_access(app, token=_TOKEN, port=5555)
+    app.get("/")(lambda: {"page": "front"})
+    app.get("/workflow")(lambda: {"page": "workflow"})
+
+    def asks(**_options: object) -> TestClient:
+        return TestClient(app, base_url=Record.url)
+
+    monkeypatch.setattr(httpx, "Client", asks)
+    monkeypatch.setattr(cli_dashboard, "sign_in_required", lambda: False)
+    return TestClient(app, base_url=Record.url), owner
+
+
+@pytest.mark.parametrize(
+    "run_id",
+    ["run1", "run&x=1#y", "//evil.example/x", "https://evil.example", "a\r\nb: c"],
+)
+def test_local_open_lands_on_that_runs_workflow_page_on_this_origin(
+    opened: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    run_id: str,
+) -> None:
+    """OMN-26620: ``--local`` dropped the run id and opened the front page."""
+    browser, _ = _local_server(monkeypatch, tmp_path)
+    result = CliRunner().invoke(
+        cli_dashboard.dashboard_open,
+        ["--local", "--json", "--correlation-id", f"  {run_id}  "],
+    )
+    assert result.exit_code == 0, result.output
+    path = "/workflow?" + urllib.parse.urlencode({"correlation_id": run_id.strip()})
+    assert json.loads(result.output) == {"opened": "http://127.0.0.1:5555" + path}
+    [address] = opened
+    assert address.startswith("http://127.0.0.1:5555/?")
+    assert _TOKEN not in address
+    first = browser.get(
+        address, headers={"accept": "text/html"}, follow_redirects=False
+    )
+    assert first.status_code == 303
+    assert first.headers["location"] == path
+    assert "httponly" in first.headers["set-cookie"].lower()
+    landed = browser.get(path, headers={"accept": "text/html"})
+    assert landed.json() == {"page": "workflow"}
+
+
+def test_local_open_without_a_run_still_lands_on_the_front_page(
+    opened: list[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    browser, _ = _local_server(monkeypatch, tmp_path)
+    result = CliRunner().invoke(cli_dashboard.dashboard_open, ["--local"])
+    assert result.exit_code == 0, result.output
+    first = browser.get(opened[0], follow_redirects=False)
+    assert first.headers["location"] == "/"
+
+
+def test_a_spent_or_unknown_code_does_not_redirect_to_a_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    browser, _ = _local_server(monkeypatch, tmp_path)
+    answer = browser.get(
+        "/?open=nope&correlation_id=run1",
+        headers={"accept": "text/html"},
+        follow_redirects=False,
+    )
+    assert answer.status_code == 200
+    assert "needs this start's token" in answer.text
+
+
+def test_local_open_refuses_a_blank_run_id(opened: list[str]) -> None:
+    result = CliRunner().invoke(
+        cli_dashboard.dashboard_open, ["--local", "--correlation-id", "   "]
+    )
+    assert result.exit_code == 2
+    assert "--correlation-id must not be blank" in result.output
+    assert opened == []
+
+
+def test_an_earlier_local_server_is_replaced() -> None:
+    """A server before this one ignores the run id, so onex starts a new one."""
+    from omnimarket.nodes.node_local_dashboard_serve_effect.handlers.handler_local_dashboard_serve import (
+        DASHBOARD_PROTOCOL,
+    )
+
+    assert DASHBOARD_PROTOCOL == 3

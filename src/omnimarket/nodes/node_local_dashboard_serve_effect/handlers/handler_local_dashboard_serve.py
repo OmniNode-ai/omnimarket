@@ -573,12 +573,14 @@ def _token_required() -> JSONResponse:
 #: dashboard that names another, or none: that one was started by an older onex and
 #: lacks what this one needs (the open code below, first of all). Raise it whenever
 #: onex starts to depend on a route or field an earlier server does not have.
-DASHBOARD_PROTOCOL = 2
+DASHBOARD_PROTOCOL = 3
 
 #: Where ``onex dashboard open --local`` asks for a code to open the page with.
 OPEN_CODE_PATH = "/local-open"
 _OPEN_CODE_PARAM = "open"
 _OPEN_CODE_SECONDS = 60.0
+#: The run whose Workflow page the one-time open lands on (OMN-26620).
+_OPEN_RUN_PARAM = "correlation_id"
 
 
 def require_local_access(app: FastAPI, *, token: str, port: int) -> None:
@@ -630,7 +632,13 @@ def require_local_access(app: FastAPI, *, token: str, port: int) -> None:
         accept = request.headers.get("accept", "")
         given = request.query_params.get(_OPEN_CODE_PARAM, "")
         if request.url.path == "/" and codes.pop(given, None) is not None:
-            opened = RedirectResponse(url="/", status_code=303)
+            # A fixed path of this origin: only the run id is taken from the
+            # address, and it is encoded into the query.
+            run = request.query_params.get(_OPEN_RUN_PARAM, "")
+            location = "/"
+            if run:
+                location = "/workflow?" + urllib.parse.urlencode({_OPEN_RUN_PARAM: run})
+            opened = RedirectResponse(url=location, status_code=303)
             opened.set_cookie(cookie, token, httponly=True, samesite="strict", path="/")
             return opened
         if not any(_matches(p, expected) for p in presented):
