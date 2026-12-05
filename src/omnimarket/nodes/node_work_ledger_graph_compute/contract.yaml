@@ -41,6 +41,13 @@ event_bus:
     - onex.cmd.omnimarket.work-ledger-graph-compute-requested.v1
   publish_topics:
     - onex.evt.omnimarket.work-ledger-graph-computed.v1
+
+# OMN-25483 -- explicit SINK declaration (contract topic graph closure).
+# The computed graph result is a terminal consumed by an external requester,
+# the same externally-consumed pattern as node_seam_graph_compute.
+externally_consumed_topics:
+  - onex.evt.omnimarket.work-ledger-graph-computed.v1
+
 metadata:
   transport_type: kafka
 broker_acl_grants:

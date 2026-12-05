@@ -34,12 +34,16 @@ description: >
   candidates. The embedding service comes from the lab-local runtime binding.
   Index and embedding failures return status=error.
 config:
+  # Handlers resolve the ${env...} defaults through the packaged contract
+  # loader and expand_contract_env_refs — never a raw os.environ read.
   LLM_EMBEDDING_URL:
     description: OpenAI-compatible base URL of the lab-local embedding service.
     required: false
+    default: "${env.LLM_EMBEDDING_URL}"
   OMNINODE_INTERNAL_DB_URL:
     description: Connection string for read-only work ledger projection pages.
     required: false
+    default: "${env.OMNINODE_INTERNAL_DB_URL}"
   WORK_LEDGER_VECTOR_INDEX_PATH:
     description: Optional SQLite index path. Defaults to work-ledger-vectors.sqlite in ONEX_STATE_DIR.
     required: false
@@ -70,6 +74,12 @@ terminal_event: onex.evt.omnimarket.work-ledger-graph-query-completed.v1
 event_bus:
   subscribe_topics: [onex.cmd.omnimarket.work-ledger-graph-query-requested.v1]
   publish_topics: [onex.evt.omnimarket.work-ledger-graph-query-completed.v1]
+
+# OMN-25483 -- explicit SINK declaration (contract topic graph closure).
+# No node contract subscribes to this terminal; it leaves the ONEX node graph here.
+externally_consumed_topics:
+  - onex.evt.omnimarket.work-ledger-graph-query-completed.v1
+
 metadata:
   transport_type: kafka
 broker_acl_grants:

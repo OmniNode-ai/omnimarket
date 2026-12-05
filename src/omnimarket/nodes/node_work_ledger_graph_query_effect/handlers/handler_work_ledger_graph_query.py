@@ -87,7 +87,7 @@ def load_graph(request: ModelWorkLedgerGraphQueryRequest) -> ModelWorkLedgerGrap
     elif request.graph_path:
         try:
             text = Path(request.graph_path).read_text(encoding="utf-8")
-        except OSError as exc:
+        except (OSError, UnicodeDecodeError) as exc:
             raise GraphUnreadableError(f"graph file unreadable: {exc}") from exc
         try:
             graph = ModelWorkLedgerGraph.model_validate_json(text)
@@ -109,6 +109,13 @@ def load_graph(request: ModelWorkLedgerGraphQueryRequest) -> ModelWorkLedgerGrap
         )
     if graph.content_sha256 != _canonical_sha(graph):
         raise GraphUnreadableError("graph content_sha256 does not match its content")
+    row_ids = {row.row_id for row in graph.rows}
+    if len(row_ids) != len(graph.rows):
+        raise GraphUnreadableError("graph holds duplicate row ids")
+    if any(edge.row_id not in row_ids for edge in graph.edges):
+        raise GraphUnreadableError("graph edge references an unknown row")
+    if graph.entity_count != len({edge.target for edge in graph.edges}):
+        raise GraphUnreadableError("graph entity_count does not match its targets")
     return graph
 
 

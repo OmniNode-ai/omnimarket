@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from omnimarket.models.work_ledger_graph.model_work_ledger_similarity import (
     EnumLedgerSimilarityOperation,
@@ -95,6 +95,31 @@ class ModelWorkLedgerGraphComputeRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     rows: tuple[ModelLedgerGraphRow, ...]
+
+    @model_validator(mode="after")
+    def check_row_identity(self) -> ModelWorkLedgerGraphComputeRequest:
+        """Reject conflicting records that share a row_id.
+
+        Two rows with the same row_id must be byte-identical in row_ts,
+        row_type and raw_row; otherwise the projection would ambiguously
+        choose a different record based on input order.
+        """
+        seen: dict[str, ModelLedgerGraphRow] = {}
+        for row in self.rows:
+            if row.row_id in seen:
+                other = seen[row.row_id]
+                if (
+                    row.row_ts != other.row_ts
+                    or row.row_type != other.row_type
+                    or row.raw_row != other.raw_row
+                ):
+                    raise ValueError(
+                        f"conflicting rows share row_id {row.row_id!r}: "
+                        "row_ts, row_type and raw_row must be identical"
+                    )
+            else:
+                seen[row.row_id] = row
+        return self
 
 
 class EnumWorkLedgerGraphQuery(StrEnum):

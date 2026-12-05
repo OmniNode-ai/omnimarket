@@ -29,6 +29,9 @@ from omnimarket.models.work_ledger_graph.model_work_ledger_similarity import (
     EnumLedgerSimilarityOperation,
     ModelLedgerSimilarityHit,
 )
+from omnimarket.nodes.node_work_ledger_graph_query_effect.handlers.work_ledger_graph_config import (
+    embedding_base_url,
+)
 from omnimarket.nodes.node_work_ledger_graph_query_effect.handlers.work_ledger_similarity_projection import (
     LedgerSimilarityPageReader,
     read_page,
@@ -69,7 +72,7 @@ class _EmbeddingResponse(BaseModel):
 
 
 def _local_base_url() -> str:
-    raw_url = os.environ.get("LLM_EMBEDDING_URL", "")
+    raw_url = embedding_base_url()
     try:
         url = urlsplit(raw_url)
         address = ip_address(url.hostname or "")
