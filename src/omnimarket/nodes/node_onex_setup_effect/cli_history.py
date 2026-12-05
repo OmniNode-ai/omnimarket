@@ -23,6 +23,8 @@ from omnimarket.projection.sqlite_metering_reader import default_metering_db_pat
 
 #: The newest tasks the list holds.
 LIMIT = 500
+#: The line the Claude Code plugin puts before the user's own message.
+_USER_MESSAGE = "\nUser message:\n"
 
 
 @dataclass(frozen=True)
@@ -40,8 +42,16 @@ class PastTask:
     returned_to_claude: bool = False
 
     @property
+    def asked(self) -> str:
+        """The user's own words: the plugin sends recent conversation first and
+        the message after a ``User message:`` line (the first line too, on a
+        session's first prompt); a task without it is all asked."""
+        _, marked, after = ("\n" + self.prompt).rpartition(_USER_MESSAGE)
+        return (after if marked else self.prompt).strip()
+
+    @property
     def title(self) -> str:
-        lines = self.prompt.strip().splitlines()
+        lines = self.asked.splitlines()
         return lines[0] if lines else ""
 
 

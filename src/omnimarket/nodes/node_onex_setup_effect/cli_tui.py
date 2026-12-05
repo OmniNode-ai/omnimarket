@@ -8236,7 +8236,7 @@ class ResumeScreen(_TabbedScreen[None]):
             + "\n\n",
             _style("muted"),
         )
-        text.append(task.prompt.strip() + "\n\n", _style("foreground", "bold"))
+        text.append(task.asked + "\n\n", _style("foreground", "bold"))
         text.append(task.answer.strip() or _say("resume_no_answer"))
         self.query_one("#resume-text", Static).update(text)
         self.query_one("#resume-search").display = False
