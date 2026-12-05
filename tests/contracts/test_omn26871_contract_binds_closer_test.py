@@ -10,6 +10,7 @@ lab host stays a local_done_gate item with no bound criterion.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -23,13 +24,13 @@ _TEST_FILES = (
 )
 
 
-def _contract() -> dict[str, object]:
+def _contract() -> dict[str, Any]:
     document = yaml.safe_load(_CONTRACT.read_text(encoding="utf-8"))
     assert isinstance(document, dict)
     return document
 
 
-def _items() -> list[dict[str, object]]:
+def _items() -> list[dict[str, Any]]:
     items = _contract()["dod_evidence"]
     assert isinstance(items, list)
     return items
@@ -37,7 +38,7 @@ def _items() -> list[dict[str, object]]:
 
 def _criteria() -> set[str]:
     found: set[str] = set()
-    for requirement in _contract().get("requirements", []):  # type: ignore[attr-defined]
+    for requirement in _contract().get("requirements", []):
         for criterion in requirement.get("acceptance", []):
             found.add(criterion["id"])
     return found
@@ -55,8 +56,8 @@ def test_hosted_test_item_binds_a_declared_criterion() -> None:
     declared = _criteria()
     assert declared
     for item in bound:
-        assert set(item["binds_ac"]) <= declared, item["id"]  # type: ignore[arg-type]
-        commands = " ".join(str(c["check_value"]) for c in item["checks"])  # type: ignore[attr-defined]
+        assert set(item["binds_ac"]) <= declared, item["id"]
+        commands = " ".join(str(c["check_value"]) for c in item["checks"])
         for test_file in _TEST_FILES:
             assert test_file in commands, (item["id"], test_file)
 
@@ -66,7 +67,7 @@ def test_live_read_is_a_local_done_gate_item_binding_nothing() -> None:
     assert local
     for item in local:
         assert not item.get("binds_ac"), item["id"]
-        command = " ".join(str(item["checks"][0]["check_value"]).split())  # type: ignore[index]
+        command = " ".join(str(item["checks"][0]["check_value"]).split())
         assert "lab-work run" in command
         assert '--omnibase-path "$PWD"' in command
         assert "--bus-lane dev" in command
