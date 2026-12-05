@@ -129,7 +129,10 @@ def _run(args: argparse.Namespace) -> int:
         )
     )
     sys.stdout.write(result.model_dump_json() + "\n")
-    return 1 if result.errors or result.refused else 0
+    # A declared root that is absent or not a directory is a skip the result reports in
+    # ``refused``; nothing was read or removed there, so it is not a failed run. Only an
+    # entry that could not be removed (``errors``) fails the unit.
+    return 1 if result.errors else 0
 
 
 def _schedule(args: argparse.Namespace) -> int:
