@@ -44,7 +44,9 @@ NODE = (
 @pytest.fixture
 async def env() -> AsyncIterator[WorkflowEnvironment]:
     async with await WorkflowEnvironment.start_time_skipping() as environment:
-        yield environment
+        # The steps are real subprocesses: a skipped clock fires the activity timeouts while they still run.
+        with environment.auto_time_skipping_disabled():
+            yield environment
 
 
 def _plan() -> ModelItemOwnerTickPlan:
