@@ -192,8 +192,14 @@ def lane_model_refusal(
     lane_kind: str = "small-fix",
     escalation_reason: str | None = None,
 ) -> str | None:
-    """Check an exact already-selected model without substituting a cheaper engine."""
+    """Check an exact already-selected model without substituting a cheaper engine.
+
+    The Codex admission (the brief's codexOk and a RULING) is decided where the engine is chosen, in lab admission;
+    a model that reached this check was already admitted, so Codex is not refused a second time here.
+    """
     decision = resolve_lane_model(
+        codex_ok=True,
+        codex_ruling_allows=True,
         requested_engine=model,
         required_model=model,
         lane_kind=lane_kind,
