@@ -24,6 +24,7 @@ from omnimarket.nodes.node_lab_alarm.handlers.alarm_route import (
     DIGEST_SENT,
 )
 from omnimarket.nodes.node_lab_alarm.models.model_alarm_severity import (
+    QUEUED_FIELD,
     EnumAlarmDigestOutcome,
     EnumAlarmSeverity,
     ModelAlarmDigestCommand,
@@ -31,7 +32,10 @@ from omnimarket.nodes.node_lab_alarm.models.model_alarm_severity import (
     ModelAlarmDigestResult,
     ModelAlarmSeverityTable,
 )
-from omnimarket.nodes.node_lab_alarm.protocols import ProtocolDigestStore
+from omnimarket.nodes.node_lab_alarm.protocols import (
+    ProtocolCaptureQueueDepth,
+    ProtocolDigestStore,
+)
 from omnimarket.nodes.node_lab_alarm_deliver_effect.protocols import (
     LedgerAppendError,
     ProtocolAlarmChannel,
@@ -100,11 +104,17 @@ def render_fix_cause_status_row(
     actor: str,
     stamp: datetime,
     request_id: str,
+    queued: int | None = None,
 ) -> str:
-    """One STATUS row naming every FIX-CAUSE source and its cause, for the orchestrator to put lanes on."""
+    """One STATUS row naming every FIX-CAUSE source and its cause, for the orchestrator to put lanes on.
+
+    ``queued`` is the live hook capture journal depth; None says it could not be read, never a count.
+    """
     sources = table.of(EnumAlarmSeverity.FIX_CAUSE)
+    count = f"{queued:,} queued" if queued is not None else "queue depth unread"
     listed = "; ".join(
-        f"{s.condition} ({_cell(s.review_name)}): {_cell(s.cause)}" for s in sources
+        f"{s.condition} ({_cell(s.review_name)}): {_cell(s.cause.replace(QUEUED_FIELD, count))}"
+        for s in sources
     )
     status = table.routing.fix_cause_status
     cells = [
@@ -133,6 +143,7 @@ class HandlerAlarmDigest:
         channel: ProtocolAlarmChannel,
         ledger: ProtocolAlarmLedger,
         digest: ProtocolDigestStore,
+        capture_depth: ProtocolCaptureQueueDepth,
         lane: str,
         actor: str,
         request_namespace: str,
@@ -142,6 +153,7 @@ class HandlerAlarmDigest:
         self._channel = channel
         self._ledger = ledger
         self._digest = digest
+        self._capture_depth = capture_depth
         self._lane = lane
         self._actor = actor
         self._namespace = UUID(request_namespace)
@@ -232,6 +244,7 @@ class HandlerAlarmDigest:
             actor=self._actor,
             stamp=now,
             request_id=request_id,
+            queued=self._capture_depth.queued(),
         )
         try:
             status_row = self._ledger.append(request_id=request_id, row=row)

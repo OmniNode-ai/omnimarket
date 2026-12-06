@@ -16,6 +16,10 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+#: The one source whose cause carries a live count, and the placeholder the count fills.
+LIVE_QUEUE_CONDITION = "hook_capture_not_delivering"
+QUEUED_FIELD = "{queued}"
+
 
 class EnumAlarmSeverity(StrEnum):
     """Where one source's new conditions go."""
@@ -55,13 +59,18 @@ class ModelAlarmSource(BaseModel):
     raised_at: str = Field(min_length=1)
     #: The node_lab_alarm CLI operation that raises it (router sources only).
     operation: str | None = None
-    #: The cause as the review gave it; required for a fix-cause source.
+    #: The cause as the review gave it; required for a fix-cause source. ``{queued}`` is filled in as "<n> queued" from the live
+    #: hook capture journal depth when the digest renders the row, never held as a count in the contract.
     cause: str = ""
 
     @model_validator(mode="after")
     def _shape(self) -> ModelAlarmSource:
         if self.severity is EnumAlarmSeverity.FIX_CAUSE and not self.cause.strip():
             raise ValueError(f"fix-cause source {self.condition} names no cause")
+        if self.condition == LIVE_QUEUE_CONDITION and QUEUED_FIELD not in self.cause:
+            raise ValueError(
+                f"source {self.condition} must read its queued count live: its cause names no {QUEUED_FIELD}"
+            )
         if self.posts_via == "router" and not self.operation:
             raise ValueError(
                 f"router source {self.condition} names no node_lab_alarm operation"
