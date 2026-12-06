@@ -104,3 +104,11 @@ dod_evidence:
       - check_type: "command"
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19432 --kind test -- uv run --frozen pytest tests/test_omn19432_provider_key_failover.py -q --no-cov -p no:randomly'
         cwd: "."
+  - id: "dod-omn19432-key-failover-log-line"
+    description: "The failover log line for a refused key carries the key's position and the typed failure, never a key reference, so the code-scanning clear-text logging rule has nothing to read; a positive control in the same test requires the refusal to be logged."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_omn19432_provider_key_failover.py -k log_line -q"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC5"]

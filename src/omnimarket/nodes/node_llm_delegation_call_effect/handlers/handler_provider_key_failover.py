@@ -19,7 +19,8 @@ reference is tenant-shaped, or is not one of the declared house references, is
 made once on that reference and never on a house key. Candidates are house
 references only, so a customer key is never listed as one.
 
-Only key NAMES are carried or logged; no value is read here.
+Key NAMES ride on the result's attempt record; the log line carries only the key's
+position among the declared keys, never a reference or a value.
 """
 
 from __future__ import annotations
@@ -177,7 +178,7 @@ class ProviderKeyFailover:
             return attempt(own_ref), ()
         record: list[ModelProviderKeyAttempt] = []
         result: T | None = None
-        for key in keys:
+        for position, key in enumerate(keys, start=1):
             if self.is_cooling(key):
                 record.append(
                     ModelProviderKeyAttempt(key_name=key, skipped_cooling=True)
@@ -194,9 +195,11 @@ class ProviderKeyFailover:
                 return result, tuple(record)
             self.mark_bad(key)
             logger.warning(
-                "provider key refused, held out for %.0fs: key=%s class=%s status=%s",
+                "provider key refused, held out for %.0fs: key_position=%d of %d "
+                "class=%s status=%s",
                 self._cooldown,
-                key,
+                position,
+                len(keys),
                 failure_class.value if failure_class else None,
                 status,
             )

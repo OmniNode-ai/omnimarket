@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""beta_board: C16 and C30 read from the newest scheduled run's reading, never a cloud job run, and never from one over two hours old.
+"""beta_board: C16 and C30 read from the newest scheduled run's reading, never a cloud job run, and a reading past its declared freshness reads stale.
 
 The probe tick writes a history line per run. A gateway-only check (C16, C30) has no machine half, so its line carries its whole
-verdict as ``gateway_leg``; the board reads that line. A reading older than two hours is ``unread``, not a stale verdict.
+verdict as ``gateway_leg``; the board reads that line. A reading past the probe's declared freshness is ``stale``.
 """
 
 from __future__ import annotations
@@ -81,7 +81,7 @@ def _runtime(check: str):
             "id": f"{check}-probe",
             "repository": "Org/cloudrepo",
             "workflow": "cloud.yml",
-            "max_age_seconds": 86400,
+            "max_age_seconds": 7200,
             "gateway_check": check,
             "events": ["schedule"],
         }
@@ -134,16 +134,64 @@ def test_an_unmeasured_run_is_never_a_pass(
     assert got.state == "unread"
 
 
-@pytest.mark.parametrize(("minutes", "expected"), [(119, "pass"), (121, "unread")])
-def test_a_reading_older_than_two_hours_is_unread(
+@pytest.mark.parametrize(
+    "verdict", [EnumCheckVerdict.NOT_MEASURED, EnumCheckVerdict.PRECONDITION_ABSENT]
+)
+def test_an_unmeasured_newest_run_is_not_hidden_by_an_older_pass(
+    tmp_path: Path, verdict: EnumCheckVerdict
+) -> None:
+    """AC1/AC3: the newest scheduled run decides the row; an older pass inside its freshness never stands in for it."""
+    got = _board_state(
+        tmp_path,
+        "C14",
+        [_result("C14", EnumCheckVerdict.PASS, 70), _result("C14", verdict, 10)],
+    )
+    assert got.state == "unread"
+    assert got.sources[0].ref == "C14 scheduled run run-C14-10"
+
+
+@pytest.mark.parametrize(
+    ("minutes", "expected"), [(119, "pass"), (121, "stale"), (600, "stale")]
+)
+def test_a_reading_older_than_its_declared_freshness_is_stale(
     tmp_path: Path, minutes: int, expected: str
 ) -> None:
+    """AC2: past the probe's max_age_seconds a scheduled run reads stale, never green, red or unread."""
     got = _board_state(
         tmp_path, "C30", [_result("C30", EnumCheckVerdict.PASS, minutes)]
     )
     assert got.state == expected
-    if expected == "unread":
-        assert "two hours" in got.reason
+
+
+def test_a_stale_reading_still_names_its_run_and_time(tmp_path: Path) -> None:
+    got = _board_state(tmp_path, "C30", [_result("C30", EnumCheckVerdict.PASS, 300)])
+    assert got.state == "stale"
+    source = got.sources[0]
+    assert source.ref == "C30 scheduled run run-C30-300"
+    assert source.observed_at == NOW - timedelta(minutes=300)
+
+
+def test_the_rendered_row_shows_run_id_and_time(tmp_path: Path) -> None:
+    """AC1: each delegation row on the page carries its newest scheduled run's id and time."""
+    from omnimarket.nodes.node_beta_board_effect.handlers.render_beta_board import (
+        render_page,
+    )
+
+    rt = _runtime("C16")
+    source = FakeCheckResultSource(
+        records=[
+            _result("C16", EnumCheckVerdict.PASS, 10).model_dump(
+                mode="json", exclude={"emitted"}
+            )
+        ]
+    )
+    reads = refresh_probes(
+        rt, tmp_path, NOW, lambda *_: (0, "", ""), lambda: NOW, check_results=source
+    )
+    board = build_board(rt.overlay, {r.source_id: r for r in reads.reads}, NOW)
+    page = render_page(board, 300)
+    assert "run-C16-10" in page
+    assert (NOW - timedelta(minutes=10)).strftime("%H:%M") in page
 
 
 def test_one_scheduled_run_of_ten_passes_shows_ten_of_ten(tmp_path: Path) -> None:
@@ -196,7 +244,7 @@ def test_one_scheduled_run_of_ten_passes_shows_ten_of_ten(tmp_path: Path) -> Non
 def test_the_board_shows_each_check_the_verdict_of_the_newest_scheduled_run(
     tmp_path: Path,
 ) -> None:
-    """AC3: with a mixed scheduled run on the bus and a stale cloud failure for every check, the board equals the scheduled run, check by check."""
+    """AC3: with a mixed scheduled run on the bus and a stale cloud failure for every check, the board equals the scheduled run, check by check, for a run three hours old inside its declared day of freshness."""
     checks = [f"C{n}" for n in (11, 12, 13, 14, 15, 16, 17, 28, 29, 30)]
     failing = {"C13", "C30"}
     doc = copy.deepcopy(OVERLAY)
@@ -215,7 +263,7 @@ def test_the_board_shows_each_check_the_verdict_of_the_newest_scheduled_run(
             "id": f"{c}-probe",
             "repository": "Org/cloudrepo",
             "workflow": "cloud.yml",
-            "max_age_seconds": 7200,
+            "max_age_seconds": 86400,
             "gateway_check": c,
             "events": ["schedule"],
         }
@@ -231,7 +279,7 @@ def test_the_board_shows_each_check_the_verdict_of_the_newest_scheduled_run(
     }
     source = FakeCheckResultSource(
         records=[
-            _result(c, v, 10).model_dump(mode="json", exclude={"emitted"})
+            _result(c, v, 180).model_dump(mode="json", exclude={"emitted"})
             for c, v in scheduled.items()
         ]
     )

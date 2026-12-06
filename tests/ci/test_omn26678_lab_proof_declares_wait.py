@@ -4,8 +4,7 @@
 
 ``onex lab-work run`` places a unit on a lab host and waits for the receipt, so it
 outlasts the 30 s ceiling of a plain check. The verifier reads the command's own
-``--timeout`` as the item's budget, but only when ``onex lab-work run`` is in command
-position; behind ``uv run`` the command reads as a plain check and is killed at 30 s.
+``--timeout`` as the item's budget when ``onex lab-work run`` launches the proof.
 """
 
 from __future__ import annotations
@@ -33,9 +32,8 @@ def _lab_command() -> str:
     )
 
 
-def test_command_behind_uv_run_declares_no_budget() -> None:
-    """Known bad: behind uv run the command is a plain check on the 30 s ceiling."""
-    bad = "uv run onex lab-work run --bus-lane dev --timeout 600 -- uv run pytest"
+def test_uv_pytest_timeout_declares_no_proof_budget() -> None:
+    bad = "uv run pytest tests/test_lab_work.py --timeout 600"
     assert integration_proof_ceiling_s(bad) is None
 
 

@@ -7,6 +7,7 @@ Fakes only, no network. Key values never appear: keys are named by reference.
 
 from __future__ import annotations
 
+import logging
 from typing import Any, cast
 from uuid import uuid4
 
@@ -141,6 +142,23 @@ def test_first_key_401_then_second_key_answers_and_receipt_names_it(
     assert result.secret_ref == KEY_B
     names = [(a.key_name, a.failure_class) for a in result.key_failover_attempts]
     assert names == [(KEY_A, Failure.PROVIDER_AUTH_FAILED), (KEY_B, None)]
+
+
+def test_refused_key_log_line_carries_no_key_reference(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The code-scanning gate reads a logged secret reference as clear-text logging."""
+    provider = FakeProvider({KEY_A: 401})
+    handler = _handler(monkeypatch, provider, Pool(KEY_A, KEY_B), Clock())
+
+    with caplog.at_level(logging.DEBUG, logger=failover_module.logger.name):
+        result = _run(handler, KEY_A)
+
+    assert result.success
+    assert caplog.records, "positive control: the refusal is still logged"
+    logged = "\n".join(record.getMessage() for record in caplog.records)
+    assert KEY_A not in logged
+    assert KEY_B not in logged
 
 
 def test_all_keys_fail_ends_provider_auth_failed_for_the_chain(
