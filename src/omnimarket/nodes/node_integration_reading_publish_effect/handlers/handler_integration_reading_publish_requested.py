@@ -34,8 +34,8 @@ from omnimarket.models.integration_reading import (
 from omnimarket.nodes.node_integration_projection_compute.handlers import (
     HandlerIntegrationProjection,
 )
-from omnimarket.nodes.node_integration_reading_publish_effect.handlers.handler_integration_reading_publish import (
-    HandlerIntegrationReadingPublish,
+from omnimarket.nodes.node_integration_reading_publish_effect.handlers.integration_reading_publish_pass import (
+    IntegrationReadingPublishPass,
 )
 
 NODE = "node_integration_reading_publish_effect"
@@ -107,7 +107,7 @@ class HandlerIntegrationReadingPublishRequested:
                 reason=f"integration_overlay_unreadable: {exc}"[:500],
             )
         publisher = RuntimeBusEnvelopePublisher(self._bus, _runtime_block()["topic"])
-        handler = HandlerIntegrationReadingPublish(
+        handler = IntegrationReadingPublishPass(
             publisher=publisher,
             producer=f"{NODE}:{self._environ.get('HOSTNAME', '') or os.uname().nodename}",
         )

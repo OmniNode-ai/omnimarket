@@ -26,7 +26,7 @@ from omnimarket.nodes.node_integration_projection_compute.handlers import (
     HandlerIntegrationProjection,
 )
 from omnimarket.nodes.node_integration_reading_publish_effect.handlers import (
-    HandlerIntegrationReadingPublish,
+    IntegrationReadingPublishPass,
 )
 from omnimarket.nodes.node_projection_floor_integration.handlers.handler_floor_integration_writer import (
     FloorIntegrationProjectionWriter,
@@ -53,7 +53,7 @@ def _producer_payload() -> tuple[Any, dict[str, Any]]:
     """The envelope the integration publisher itself puts on the pass event topic."""
     projection = HandlerIntegrationProjection().handle(_batch())
     snapshot, event = InMemoryEnvelopePublisher(), InMemoryEnvelopePublisher()
-    handler = HandlerIntegrationReadingPublish(
+    handler = IntegrationReadingPublishPass(
         publisher=snapshot, producer="golden-chain", event_publisher=event
     )
     asyncio.run(
