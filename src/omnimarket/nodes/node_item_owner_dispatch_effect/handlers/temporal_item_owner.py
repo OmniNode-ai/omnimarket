@@ -24,6 +24,10 @@ from temporalio.exceptions import (
 )
 
 with workflow.unsafe.imports_passed_through():
+    from omnimarket.models.temporal_run_bounds import (
+        ACTIVITY_SCHEDULE_TO_START,
+        DEFAULT_EXECUTION_TIMEOUT,
+    )
     from omnimarket.nodes.node_item_owner_dispatch_effect.handlers.step_runner import (
         run_step_process,
     )
@@ -132,6 +136,7 @@ async def _step(
         ACTIVITY_NAME,
         step.model_dump_json(),
         start_to_close_timeout=timedelta(seconds=plan.step_timeout_seconds),
+        schedule_to_start_timeout=ACTIVITY_SCHEDULE_TO_START,
         heartbeat_timeout=timedelta(seconds=60),
         retry_policy=RetryPolicy(
             maximum_attempts=plan.step_max_attempts,
@@ -191,6 +196,7 @@ class ItemOwnerTickWorkflow:
                     ).model_dump_json(),
                     id=child_id,
                     id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE_FAILED_ONLY,
+                    execution_timeout=DEFAULT_EXECUTION_TIMEOUT,
                 )
             except WorkflowAlreadyStartedError:
                 already.append(child_id)
