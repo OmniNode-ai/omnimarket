@@ -107,7 +107,10 @@ def answer_from_json(
     if answer.get("status") == "refused" and isinstance(refusal, Mapping):
         # The node's typed refusal keeps its reason (OMN-18645), as the bus client's message does.
         return ModelPointAnswer(
-            error=f"node refused the request: {str(refusal.get('suggestion'))[:200]}"
+            error=(
+                "node-error:node refused the request: "
+                f"{str(refusal.get('suggestion'))[:200]}"
+            )
         )
     if answer.get("error") or answer.get("status", "ok") != "ok":
         return ModelPointAnswer(error=f"node-error:{str(answer.get('error'))[:200]}")

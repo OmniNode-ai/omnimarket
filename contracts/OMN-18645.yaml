@@ -31,6 +31,14 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_ruling_lookup_omn18645.py tests/contracts/test_omn18645_contract_binds_ruling_lookup.py -q --no-cov -n 0
+- id: dod-omn18645-reader-refusal-prefix
+  description: A query node refusal read by the reader keeps the node-error prefix its other readers match and the node's reason in the cell; a plain node error is not read as a refusal (positive control).
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_refusal_prefix_omn18645.py tests/nodes/node_factory_floor_publish_effect/test_friction_paging_seam.py -q --no-cov -n 0
 - id: dod-omn18645-integration-proof
   description: 'Run on the dev runtime host: the running omninode-runtime container carries the direct ruling lookup (the query reader''s read_rulings_since), which the dev-lane branch install put there from this branch; the read fails when the installed file lacks it.'
   source: manual
