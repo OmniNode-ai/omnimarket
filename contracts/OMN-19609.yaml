@@ -14,6 +14,11 @@ requirements:
     acceptance:
       - id: "AC1"
         statement: "AC1: a narrowed rows read answers as the whole-window read and the store is asked to narrow -- falsifier: uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_rows_read_narrowed_in_store.py -q"
+  - id: "req-omn19609-reducer-judge-file-guards"
+    statement: "The reducer judge refuses what the file judge refuses, under the same rule names and in the same order, so the database-only write path accepts no row the file judge would have refused."
+    acceptance:
+      - id: "AC6"
+        statement: "AC6: the reducer judge refuses a second RULING on an unacknowledged subject, a TERMINAL asserting friction with no FRICTION row, a repeated operator question and an uncited ruling reference, each under the file judge's rule name -- falsifier: uv run pytest tests/unit/nodes/node_work_ledger_reducer_compute/test_judge_file_guards.py -q -n 0 --no-cov"
 evidence_requirements:
   - kind: "tests"
     description: "AC1: every kind, every lane and every kind-and-lane pair of the fixture answer the same narrowed and whole; a read with no start reads the window whole."
@@ -54,3 +59,11 @@ dod_evidence:
       - check_type: "command"
         check_value: "bash -c 'set -euo pipefail; now=$(date -u +%Y-%m-%dT%H:%M:%SZ); since=$(date -u -d \"36 hours ago\" +%Y-%m-%dT%H:%M:%SZ); printf \"{\\\"query\\\":\\\"rows\\\",\\\"since\\\":\\\"%s\\\",\\\"until\\\":\\\"%s\\\",\\\"kinds\\\":[\\\"STATUS\\\"],\\\"limit\\\":20000,\\\"lane\\\":\\\"work-ledger-parity\\\"}\" \"$since\" \"$now\" | timeout 60 uv run onex ledger query --stdin | python3 -c \"import json,sys; a = json.load(sys.stdin); assert a[\\\"matched\\\"] >= 1 and len(a[\\\"rows\\\"]) == a[\\\"matched\\\"], a[\\\"matched\\\"]\"'"
         cwd: "."
+  - id: dod-omn19609-reducer-judge-file-guards
+    description: "The reducer judge refuses what the file judge refuses: a second RULING on an unacknowledged subject, a TERMINAL asserting friction with no FRICTION row, and the operator-question and ruling-citation cases, each under the file judge's rule name and order. The test file is new to this pull request, so this item is its own evidence and not carried from the merge base."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_work_ledger_reducer_compute/test_judge_file_guards.py -q -n 0 --no-cov --tb=line"
+        cwd: "."
+    binds_ac: ["AC6"]
