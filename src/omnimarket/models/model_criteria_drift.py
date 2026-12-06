@@ -126,6 +126,10 @@ class ModelCriteriaCheck(BaseModel):
             "Items that claim only retired criteria; their results do not count."
         ),
     )
+    live_labels: tuple[str, ...] = Field(
+        default=(),
+        description="The criterion labels the live ticket carries, in reading order.",
+    )
     delegated: bool = Field(
         default=False,
         description=(
@@ -163,6 +167,34 @@ class ModelCriteriaCheck(BaseModel):
             "deleted, added or ambiguous criterion leaves its binding unproven and "
             "its earlier PASS evidence no longer counts until a second lane "
             "re-accepts it; the amendment the contract needs is on the verdict."
+            f"{self._rebind_guidance(ticket_id)}"
+        )
+
+    def _rebind_guidance(self, ticket_id: str) -> str:
+        """The live ids, the exact contract edit and the rebind command (OMN-17372)."""
+        # Imported here: the service module imports this one.
+        from omnimarket.nodes.node_dod_verify.services.criteria_drift import (
+            rebind_command,
+        )
+
+        dropped = [
+            d.label for d in self.drift if d.kind is EnumCriteriaDriftKind.DELETED
+        ]
+        added = [d.label for d in self.drift if d.kind is EnumCriteriaDriftKind.ADDED]
+        if not self.live_labels or not (dropped or added):
+            return ""
+        edit = "; ".join(
+            part
+            for part in (
+                f"drop {', '.join(dropped)}" if dropped else "",
+                f"add {', '.join(added)}" if added else "",
+            )
+            if part
+        )
+        return (
+            f" live ticket AC ids: {', '.join(self.live_labels)}. "
+            f"contract edit: {edit} (requirements acceptance ids). "
+            f"rebind: {rebind_command(ticket_id)}"
         )
 
 
