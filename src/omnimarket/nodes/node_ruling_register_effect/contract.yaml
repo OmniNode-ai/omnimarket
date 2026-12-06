@@ -52,7 +52,9 @@ output_model:
     the row id then the error type.
 
 runtime_dispatch:
-  external_trigger: true
+  external_trigger: Run by the hourly throughput tick, which takes the register readings through the tick facts ports.
+  callers:
+    - path: src/omnimarket/nodes/node_throughput_tick_facts_effect/handlers/tick_facts_ports.py
 
 # The topics by role; the handler reads these and holds no topic string.
 topics:

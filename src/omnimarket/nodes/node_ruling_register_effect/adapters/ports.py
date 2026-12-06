@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import shlex
 import subprocess
+import time
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -34,13 +35,13 @@ from omnimarket.nodes.node_ruling_register_effect.models.model_ruling_register_e
 )
 
 #: The runner of a command read: the argv and the route's timeout to its exit code and stdout.
-Runner = Callable[[list[str], int], tuple[int, str]]
+Runner = Callable[[list[str], float], tuple[int, str]]
 
 #: How much of a refused read's stdout is kept in its reading.
 _STDOUT_LIMIT = 2000
 
 
-def run_argv(argv: list[str], timeout_seconds: int) -> tuple[int, str]:
+def run_argv(argv: list[str], timeout_seconds: float) -> tuple[int, str]:
     """Run the argv and return its exit code and stdout; a timeout raises ``TimeoutExpired``."""
     done = subprocess.run(
         argv, capture_output=True, text=True, check=False, timeout=timeout_seconds
@@ -80,10 +81,21 @@ class CommandRulingReadPort:
         route: ModelRulingRoute,
         runner: Runner = run_argv,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self._route = route
         self._runner = runner
         self._clock = clock
+        self._monotonic = monotonic
+        self._started = monotonic()
+
+    def _bound(self) -> float:
+        """One read's timeout: the route's, cut to what the whole register read has left."""
+        total = self._route.total_timeout_seconds
+        if total is None:
+            return float(self._route.timeout_seconds)
+        left = total - (self._monotonic() - self._started)
+        return min(float(self._route.timeout_seconds), left)
 
     def read(self, row: ModelRulingRow) -> ModelRulingReading:
         host = row.read.host
@@ -97,8 +109,11 @@ class CommandRulingReadPort:
                 for token in self._route.remote_argv_prefix
             ]
             argv = [*prefix, shlex.join(list(row.read.argv))]
+        bound = self._bound()
+        if bound <= 0:
+            return self._unread(row, detail="total timeout spent")
         try:
-            exit_code, stdout = self._runner(argv, self._route.timeout_seconds)
+            exit_code, stdout = self._runner(argv, bound)
         except (
             OSError,
             subprocess.TimeoutExpired,
