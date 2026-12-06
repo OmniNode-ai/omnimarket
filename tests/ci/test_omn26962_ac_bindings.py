@@ -58,3 +58,25 @@ def test_each_added_label_has_one_record_pinned_to_its_statement(label: str) -> 
 def test_the_accepted_item_binds_exactly_the_added_labels() -> None:
     item = next(i for i in _load()["dod_evidence"] if i["id"] == ACCEPTED_ITEM)
     assert item["binds_ac"] == list(ADDED_LABELS)
+
+
+def test_the_lab_fill_queue_the_node_schedules_on_is_the_one_the_worker_unit_serves() -> (
+    None
+):
+    """The registration surface AC2 reads live: the node's task queue is a queue the h051 worker unit declares.
+
+    This proves nothing about the h051 poller list or a completed run (those are live reads after the merge). It
+    fails where the node is absent, so the hosted control at the merge base sees this item fail.
+    """
+    from omnimarket.nodes.node_lab_fill_temporal_effect.runtime_lab_fill_temporal import (
+        load_config,
+    )
+
+    alarm_contract = yaml.safe_load(
+        (
+            CONTRACT_PATH.parents[1]
+            / "src/omnimarket/nodes/node_temporal_health_alarm_effect/contract.yaml"
+        ).read_text(encoding="utf-8")
+    )
+    served = {w["task_queue"] for w in alarm_contract["worker"]["also_serves"]}
+    assert load_config()["task_queue"] in served

@@ -72,7 +72,7 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/nodes/node_lab_fill_temporal_effect/test_handler_lab_fill_run.py tests/test_market_node_runtime_dogfood.py::test_market_node_runtime_dogfood_inventory_classifies_all_entry_points -q --no-cov -p no:randomly
     cwd: .
 - id: dod-omn26962-ac2-ac3-accepted-20261205t2200z
-  description: 'AC2 and AC3 accepted bindings. The live ticket gained AC2 (registration and one scheduled run on h051) and AC3 (retire lab-fill-tick-systemd, omnimarket#6291 closed or rebased) after the contract was written; each now has a record under context.ac_binding_provenance pinned to its criterion hash. This hosted shape test only proves the pins match the contract''s criteria; the h051 poller read, the run history and the list-timers read are live reads still to be made after this change merges, so this change delivers AC1 only.'
+  description: 'AC2 and AC3 accepted bindings. The live ticket gained AC2 (registration and one scheduled run on h051) and AC3 (retire lab-fill-tick-systemd, omnimarket#6291 closed or rebased) after the contract was written; each now has a record under context.ac_binding_provenance pinned to its criterion hash. This hosted test proves the pins match the contract''s criteria and that the lab fill queue the node schedules on is a queue the h051 worker unit declares, and it fails where the node is absent; the h051 poller read, the run history and the list-timers read are live reads still to be made after this change merges, so this change delivers AC1 only.'
   source: manual
   binds_ac:
   - AC2
