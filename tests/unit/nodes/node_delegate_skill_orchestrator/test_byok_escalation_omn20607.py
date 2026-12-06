@@ -30,6 +30,7 @@ from omnimarket.nodes.node_local_secret_store_effect.models.model_local_secret_r
     ModelLocalSecretRequest,
 )
 from tests.chains.local.harness import use_local_store
+from tests.node_overlay_support import isolate_from_host_overlay_store
 
 pytestmark = pytest.mark.unit
 CONFIGS = Path(__file__).parents[4] / "src/omnimarket/configs"
@@ -40,6 +41,7 @@ ANSWER = "### ANSWER\n1. Inspect the current configuration before changing it.\n
 def profile(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     """Use the shipped ladder and real resolver with isolated local/lab endpoints."""
     use_local_store(monkeypatch, tmp_path)
+    isolate_from_host_overlay_store(monkeypatch, tmp_path)
     monkeypatch.setenv("ONEX_DELEGATION_ALLOW_PAID", "true")
     bifrost = yaml.safe_load((CONFIGS / "bifrost_delegation.yaml").read_text())
     for row in bifrost["backends"]:

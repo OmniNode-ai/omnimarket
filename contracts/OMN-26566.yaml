@@ -130,3 +130,12 @@ dod_evidence:
         reason: "OMN-26566 carries no AC4 on the ticket now (AC1, AC2 and AC3 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has."
         retired_by: claude-code-q-close26566v-224500
         retired_at: '2026-11-28T15:19:00Z'
+  - id: dod-omn26566-tenant-key-secret-environment
+    description: "AC2, registration step: a stability tenant key lands where stability reads. onex secret register-tenant-key and revoke-tenant-key take --secret-environment (central store only), and the secret store handler uses it in place of the machine overlay's environment (dev). The tests fail at origin/dev (no such option or parameter) and pass with the change."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run --frozen pytest tests/unit/cli/test_omn26566_tenant_key_secret_environment.py -q --no-cov -n 0 -p no:cacheprovider
+        cwd: .
