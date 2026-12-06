@@ -64,8 +64,6 @@ dod_evidence:
 - id: dod-omn25318-ac4
   description: Every row that names the query service carries the marker (count 8 on the deployed overlay; the names that reach the service are read from the repository) and the cap, chain and cross-process lock tests gate on events. The serial run of the 8 ledger rows is recorded in the Lab comment of the head. The command names the deployed overlay, so only the local Done gate runs it.
   source: manual
-  binds_ac:
-  - AC4
   execution_scope: local_done_gate
   checks:
   - check_type: command
@@ -74,8 +72,6 @@ dod_evidence:
 - id: dod-omn25318-ac5
   description: The tests read the register from the deployed overlay roots a lab run names and print deployed=True with the three values; with no deployed overlay a lab run fails. Run on a lab host that holds the deployed lab_roots, so only the local Done gate runs the unbound check.
   source: manual
-  binds_ac:
-  - AC5
   execution_scope: local_done_gate
   checks:
   - check_type: command
@@ -87,8 +83,6 @@ dod_evidence:
 - id: dod-omn25318-ac6
   description: The AC4 check fails when the dev runtime container carries LAB_WORK_HOST_NAME, and the H201_ROWS entries and the journal variable are compared with the deployed overlay (the command names ONEX_RULING_REGISTER_DEPLOYED_ROOTS, so the tests never read overlay.example.yaml) on a lab host that holds it, which is why only the local Done gate runs it.
   source: manual
-  binds_ac:
-  - AC6
   execution_scope: local_done_gate
   checks:
   - check_type: command
@@ -109,8 +103,6 @@ dod_evidence:
 - id: dod-omn25318-ac8
   description: The PR view carries a Lab comment line naming the head with exit=0 and no non-zero exit, and its title names the tick, the unit and the local read. A PR comment and the watcher state are not readable on the hosted runner, so only the local Done gate runs these checks.
   source: manual
-  binds_ac:
-  - AC8
   execution_scope: local_done_gate
   checks:
   - check_type: command
@@ -151,8 +143,6 @@ dod_evidence:
 - id: dod-omn25318-integration-proof
   description: 'One serial run of the register tick against the deployed lab_roots on a lab host that holds them (the deployed overlay roots are the host''s own ONEX_SKILL_OVERLAY_ROOTS): the 8 rows that run the ledger reader read one after another through the work-ledger query service, the tick ends inside the unit''s 900 s run limit and no row ends unanswered by a timeout. It runs the tick on the live query service, so only the local Done gate runs it. Rows that exit 4 under their own judge (source not yet present) are reported in the output, not hidden. It also reads the register''s record and the dev runtime container on h201 (read only).'
   source: manual
-  binds_ac:
-  - AC4
   execution_scope: local_done_gate
   checks:
   - check_type: command
@@ -195,4 +185,40 @@ dod_evidence:
       container_env=$(on_host docker exec omninode-runtime env)
       if printf "%s\n" "$container_env" | grep -q "^LAB_WORK_HOST_NAME="; then echo "the dev runtime container carries LAB_WORK_HOST_NAME"; exit 1; fi
       '
+    cwd: .
+- id: dod-omn25318-ac4-tests
+  description: The register tick, effect and unit tests run at the pushed head; the local-only check of this criterion runs under the local Done gate, which the hosted runner cannot reach.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_ruling_register_effect/test_ruling_register_tick.py tests/unit/nodes/node_ruling_register_effect/test_ruling_register_effect.py tests/nodes/node_host_installer_registry_units/test_ruling_register_unit.py -q --no-cov -n 0 -p no:randomly -p no:cacheprovider
+    cwd: .
+- id: dod-omn25318-ac5-tests
+  description: The register tick, effect and unit tests run at the pushed head; the local-only check of this criterion runs under the local Done gate, which the hosted runner cannot reach.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_ruling_register_effect/test_ruling_register_tick.py tests/unit/nodes/node_ruling_register_effect/test_ruling_register_effect.py tests/nodes/node_host_installer_registry_units/test_ruling_register_unit.py -q --no-cov -n 0 -p no:randomly -p no:cacheprovider
+    cwd: .
+- id: dod-omn25318-ac6-tests
+  description: The register tick, effect and unit tests run at the pushed head; the local-only check of this criterion runs under the local Done gate, which the hosted runner cannot reach.
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_ruling_register_effect/test_ruling_register_tick.py tests/unit/nodes/node_ruling_register_effect/test_ruling_register_effect.py tests/nodes/node_host_installer_registry_units/test_ruling_register_unit.py -q --no-cov -n 0 -p no:randomly -p no:cacheprovider
+    cwd: .
+- id: dod-omn25318-ac8-tests
+  description: The register tick, effect and unit tests run at the pushed head; the local-only check of this criterion runs under the local Done gate, which the hosted runner cannot reach.
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_ruling_register_effect/test_ruling_register_tick.py tests/unit/nodes/node_ruling_register_effect/test_ruling_register_effect.py tests/nodes/node_host_installer_registry_units/test_ruling_register_unit.py -q --no-cov -n 0 -p no:randomly -p no:cacheprovider
     cwd: .

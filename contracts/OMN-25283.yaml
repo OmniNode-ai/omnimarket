@@ -100,8 +100,6 @@ dod_evidence:
 - id: dod-omn25283-ac8
   description: The PR view carries a Lab comment line naming the head that carries exit=0 and no non-zero exit. A PR comment and the watcher state are not readable on the hosted runner, so only the local Done gate runs this check.
   source: manual
-  binds_ac:
-  - AC8
   execution_scope: local_done_gate
   checks:
   - check_type: command
@@ -134,4 +132,13 @@ dod_evidence:
           sys.exit("the newest Lab comment reports a failed command")
       PY
       '
+    cwd: .
+- id: dod-omn25283-ac8-tests
+  description: The register tick, effect and unit tests run at the pushed head; the local-only check of this criterion runs under the local Done gate, which the hosted runner cannot reach.
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_ruling_register_effect/test_ruling_register_tick.py tests/unit/nodes/node_ruling_register_effect/test_ruling_register_effect.py tests/nodes/node_host_installer_registry_units/test_ruling_register_unit.py -q --no-cov -n 0 -p no:randomly -p no:cacheprovider
     cwd: .
