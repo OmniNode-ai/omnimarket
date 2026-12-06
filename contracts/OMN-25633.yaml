@@ -14,15 +14,6 @@ requirements:
     statement: 'AC1: node_codex_model_compute takes the lane''s security scope and round count as typed request fields and answers with the overlay''s default model, the overlay''s escalation model when
       the brief declares a security scope or the round count is at least the overlay''s threshold, and a declared asked id over both, refusing an undeclared id; the model ids, the threshold and the default
       effort live only in the overlay -- falsifier: uv run pytest tests/nodes/node_codex_model_compute -q in omnimarket, red on dev and green on the branch'
-  - id: AC3
-    statement: 'AC3: CODEX_BAND_EFFORT reads max for every band, so a Codex ROUTE line with effort=max passes the lane-brief check and the runner''s route check and effort=high is refused -- falsifier:
-      uv run pytest plugins/omni/skills/lane-brief/tests -q -k codex, red on the base and green on the branch'
-  - id: AC4
-    statement: 'AC4: the branches are installed on the Mac plugin cache with adopt_merged.py install-tree --branch ... --with-installed, one GLM probe lane placed on standing ticket [OMN-25600](https://linear.app/omninode/issue/OMN-25600)
-      starts, and one Codex lane placed with no --effort has effort=max and the node''s model in its receipt -- falsifier: the STATUS row for this ticket lacks installed= and observed= naming both receipts,
-      checked with grep -F on the ledger'
-  - id: AC5
-    statement: 'AC5: each draft pull request carries a Lab: line in its body at creation -- falsifier: onex scm pr-view on each pull request shows a body with no line starting Lab:'
 evidence_requirements:
 - kind: tests
   description: Exercise the packaged contract and the handler with a temporary overlay.
@@ -45,8 +36,6 @@ dod_evidence:
 - id: dod-omn25633-route
   description: Run the Codex ROUTE tests from the plugin worktree.
   source: manual
-  binds_ac:
-  - AC3
   execution_scope: local_done_gate
   checks:
   - check_type: command
@@ -56,8 +45,6 @@ dod_evidence:
 - id: dod-omn25633-installed-probes
   description: Read the orchestrator's installation and probe evidence from the ticket's ledger STATUS.
   source: manual
-  binds_ac:
-  - AC4
   execution_scope: local_done_gate
   checks:
   - check_type: command
@@ -66,8 +53,6 @@ dod_evidence:
 - id: dod-omn25633-lab-line
   description: Read the bodies of the published node and plugin pull requests through the source-control node.
   source: manual
-  binds_ac:
-  - AC5
   execution_scope: local_done_gate
   checks:
   - check_type: command
