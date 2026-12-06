@@ -29,15 +29,6 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_lab_disk_watermark_effect/test_inode_alarm_omn24562.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
-  supersedes_ac_binding:
-  - item: dod-omn24562-alert-channel-post-policy
-    label: AC13
-    reason_kind: no_longer_applicable
-    reason: 'The live ticket OMN-24562 now carries AC1 only (the ruling mechanism criterion), so AC13 is no longer on it: a criterion this contract declared on its own for a merged or separate change. dod-omn24562-alert-channel-post-policy still runs its own checks.'
-    retired_by: q-redomnima7054-0041c
-    retired_at: '2026-12-06T01:40:00Z'
-
-
 - id: dod-omn24562-integration-proof
   description: the watermark tests run on a lab host at the pushed head; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check
   source: manual
@@ -530,3 +521,17 @@ dod_evidence:
     reason: 'The live ticket OMN-24562 now carries AC1 only (the ruling mechanism criterion), so AC16 is no longer on it: a criterion this contract declared on its own for a merged or separate change. dod-omn24562-alarm-one-sender still runs its own checks.'
     retired_by: q-auto7054-0956
     retired_at: '2026-12-04T10:50:00Z'
+- id: dod-omn24562-silent-failure-post-policy-gate
+  description: 'The silent failure alarm send goes through the declared alert post policy gate (failing control: at the merge base the policy modules do not exist and the test file fails at collection with ImportError). Carries the retirement of dod-omn24562-alert-channel-post-policy from AC13, which the live ticket no longer carries; it binds no criterion itself, so no retirement cycle forms.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_post_policy_gate.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+  supersedes_ac_binding:
+  - item: dod-omn24562-alert-channel-post-policy
+    label: AC13
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 now carries AC1 only (the ruling mechanism criterion), so AC13 is no longer on it: a criterion this contract declared on its own for a merged or separate change. dod-omn24562-alert-channel-post-policy still runs its own checks.'
+    retired_by: q-redomnima7054-0041c
+    retired_at: '2026-12-06T01:40:00Z'
