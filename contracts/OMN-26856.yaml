@@ -33,6 +33,7 @@ dod_evidence:
   - id: dod-omn26856-hop-fields
     description: "The receipt hop record carries backend, model and outcome for every attempt read from the wire receipt shape (backend_id, model_id), so receipt_hops_chain_order has the fields it grades."
     source: manual
+    binds_ac: [AC2]
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_c13_c14_customer_machine_collector.py -k "wire_receipt_shape" -q --no-cov -p no:cacheprovider
