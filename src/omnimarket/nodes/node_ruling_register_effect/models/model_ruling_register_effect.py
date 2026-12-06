@@ -36,6 +36,8 @@ class ModelRulingRoute(BaseModel):
 
     kind: EnumRouteKind
     timeout_seconds: int = Field(ge=1)
+    #: Bound on the whole register read; the deployed overlay carries it (OMN-26984).
+    total_timeout_seconds: int | None = Field(default=None, ge=1)
     remote_argv_prefix: tuple[str, ...]
     local_hosts: tuple[str, ...]
     host_targets: dict[str, str]

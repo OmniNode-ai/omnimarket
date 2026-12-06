@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-26984"
+title: "Dev reds Overlay Main Load and Tests (Split 7/20) on every pull request"
+summary: >-
+  The deployed ruling register route overlay carries total_timeout_seconds, a key ModelRulingRoute refused, and the
+  stage-two ruling bar.json (merged in #6384) carries a lab model id the lab-value ratchet did not list.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn26984-dev-green"
+    statement: >-
+      Dev loads the overlays-main route document and carries no unlisted lab value.
+    acceptance:
+      - id: "AC1"
+        statement: >-
+          AC1: ModelRulingRoute reads total_timeout_seconds -- falsifier: the focused test fails at the merge base
+      - id: "AC2"
+        statement: >-
+          AC2: the lab-value ratchet lists stage2_rulings/bar.json -- falsifier: the OMN-19184 scan test fails at the merge base
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn26984-ac1-route-total-timeout"
+    description: >-
+      AC1: the route model accepts total_timeout_seconds; the test fails at the merge base, where the key is forbidden.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_ruling_register_effect/test_route_total_timeout_omn26984.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn26984-ac2-lab-value-ratchet"
+    description: >-
+      AC2: the scan finds no lab value outside the inventory; it fails at the merge base on stage2_rulings/bar.json.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_no_lab_values_in_product_source_omn19184.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn26984-integration-proof"
+    description: >-
+      The pushed head ran the ruling register effect tests and the lab-value scan on a lab host through the lab work runner and
+      exited 0. Hosted CI cannot reach the lab, so only the local Done gate runs this check.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26984 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_ruling_register_effect tests/ci/test_no_lab_values_in_product_source_omn19184.py -q --no-cov -m "not kafka"'
+        cwd: "."
