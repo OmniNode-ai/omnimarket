@@ -224,7 +224,7 @@ dod_evidence:
   - check_type: command
     check_value: onex scm pr-view OmniNode-ai/omnimarket#6335 | grep -q '"state":"MERGED"'
 - id: dod-omn25856-ac5-hosted-shape
-  description: 'Hosted shape of AC5: the contract reads omnimarket 6335 as merged at the local Done gate and binds no local-gate item to a criterion. The clean-review and h053 alarm-check halves of AC5 stay settled by that pull request and its own checks. The test fails at the merge base, where the test file is absent.'
+  description: 'Hosted shape of AC5: the contract reads omnimarket 6335 as merged at the local Done gate and binds no local-gate item to a criterion. The clean-review and h053 alarm-check halves of AC5 stay settled by that pull request and its own checks. The wiring test fails at the merge base even with the change tests and the ticket contract copied there, because the two pre-commit hooks it reads are absent from the pre-commit config at the merge base.'
   source: manual
   binds_ac:
   - AC5

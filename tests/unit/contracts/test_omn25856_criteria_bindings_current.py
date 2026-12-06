@@ -128,3 +128,28 @@ def test_control_a_missing_or_misscoped_6335_read_is_found() -> None:
         ]
     }
     assert len(_ac5_local_read_defects(planted)) == 2
+
+
+def _hook_ids(config: dict) -> set[str]:
+    return {
+        hook["id"]
+        for repo in config.get("repos", [])
+        for hook in repo.get("hooks", [])
+        if isinstance(hook, dict) and "id" in hook
+    }
+
+
+def test_ac5_hosted_shape_checks_are_wired_as_pre_commit_hooks() -> None:
+    """The checks this contract binds run at commit time, not only in CI.
+
+    A hosted control copies a change's tests and its own ticket contract onto
+    the merge base, so a test that reads only those two always passes there.
+    The hook wiring lives in a file the control does not copy, so this test
+    fails at the merge base, where the hooks are absent.
+    """
+    config = yaml.safe_load((_ROOT / ".pre-commit-config.yaml").read_text())
+    assert {"closer-lab-work-checks", "closer-criteria-bindings"} <= _hook_ids(config)
+
+
+def test_control_ac5_wiring_check_refuses_a_config_without_the_hooks() -> None:
+    assert not {"closer-lab-work-checks"} <= _hook_ids({"repos": [{"hooks": []}]})
