@@ -41,12 +41,12 @@ dod_evidence:
       AC1 and AC2: workspace_root returns the ONEX_WORKSPACE_CONFIG_ROOT root when OMNIBASE_PATH is unset, OMNIBASE_PATH wins,
       and with neither set the lane declaration resolver still refuses with "no workspace root is set". The overlay store
       refresh job's no-workspace-root control names ONEX_WORKSPACE_CONFIG_ROOT away as well, because the fallback now finds
-      a root through it. The first test file does not exist at the merge base, so the bound check fails there.
+      a root through it. The bound check runs the new test file alone, which does not exist at the merge base, so the check fails there as the base control requires; the refresh job test edit is run by the hosted test splits.
     source: "manual"
     binds_ac: ["AC1", "AC2"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/test_overlay_store_bus_opener_workspace_root.py tests/nodes/node_host_installer_registry_units/test_overlay_store_refresh_workspace_root.py -q --no-cov -n 0 -p no:randomly"
+        check_value: "uv run --frozen pytest tests/test_overlay_store_bus_opener_workspace_root.py -q --no-cov -n 0 -p no:randomly"
         cwd: "."
   - id: "dod-omn26853-integration-proof"
     description: >-
