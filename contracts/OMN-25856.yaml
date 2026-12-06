@@ -56,6 +56,11 @@ requirements:
   acceptance:
   - id: AC12
     statement: 'AC12: an accepted code_generation run with passed executed tests records its failed marker rule as scored -- falsifier: the same run records that rule as blocking beside an accepted verdict, or a run without executed tests loses its blocking rule'
+- id: req-omn25856-gate-phase-trace
+  statement: The local Done gate writes one stderr line per phase (ticket read, clone freshness, each item start and end) with elapsed seconds, and a phase past its own bound ends the gate with a typed result naming the phase and the elapsed time, so a stuck gate is never a bare timeout (rc=124).
+  acceptance:
+  - id: AC17
+    statement: 'AC17: a local Done gate whose item hangs past the phase bound ends inside that bound with a SKIPPED gate_phase_bound_exceeded result naming the phase and elapsed seconds, later items are reported unstarted, and every phase writes start and end lines to stderr -- falsifier: a hung item holds the gate past its bound with no phase named, or the later items are reported verified'
 evidence_requirements:
 - kind: tests
   description: The focused regression, failing first with the surviving child process, then passing.
@@ -220,4 +225,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/delegation/test_verifiable_path_rule_enforcement_omn25856.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25856-gate-phase-trace
+  description: The local Done gate writes a start and end line per phase with elapsed seconds, a hung item is cut at its bound with a typed gate_phase_bound_exceeded result naming the phase and elapsed time and the later items are reported unstarted, in-bound items all verify, and the hosted audience writes no phase lines. The hung-item test fails on the base, where nothing bounds an item.
+  source: manual
+  binds_ac:
+  - AC17
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_dod_verify/test_omn_25856_gate_phase_trace.py -q --no-cov -n 0 -p no:randomly
     cwd: .
