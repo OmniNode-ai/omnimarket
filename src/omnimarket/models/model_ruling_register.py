@@ -130,10 +130,16 @@ class ModelRulingRegisterPolicy(BaseModel):
         if self.allowed_commands is None:
             return self
         for row in self.rows:
-            command = row.read.argv[0]
-            if command not in self.allowed_commands:
+            argv = row.read.argv
+            # An entry is one command or a command prefix ("sh -c"); a row runs when its
+            # argv starts, token for token, with one entry.
+            if not any(
+                argv[: len(entry.split())] == tuple(entry.split())
+                for entry in self.allowed_commands
+                if entry.split()
+            ):
                 raise ValueError(
-                    f"row {row.row_id} runs {command}, which is not in allowed_commands"
+                    f"row {row.row_id} runs {argv[0]}, which is not in allowed_commands"
                 )
         return self
 
