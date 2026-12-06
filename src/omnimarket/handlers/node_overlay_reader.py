@@ -19,15 +19,19 @@ import socket
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import yaml
-from omnibase_spi.protocols.storage import ProtocolOverlayStore
 from pydantic import BaseModel, ValidationError
 
 from omnimarket.models.overlay_roots import ModelOverlayRootsRequest
 from omnimarket.nodes.node_overlay_roots_resolve_effect.handlers.handler_overlay_roots_resolve import (
     HandlerOverlayRootsResolve,
 )
+
+if TYPE_CHECKING:
+    # Type-only: a runtime import pulls in omnibase_core, which the budget node must import without.
+    from omnibase_spi.protocols.storage import ProtocolOverlayStore
 
 OVERLAY_ROOTS_ENV = "ONEX_SKILL_OVERLAY_ROOTS"
 OVERLAY_FILE_NAME = "overlay.yaml"
