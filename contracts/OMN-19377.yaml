@@ -31,6 +31,10 @@ dod_evidence:
   source: manual
   binds_ac:
   - AC2
+  ac_bindings:
+  - label: AC2
+    criterion_hash: ac9768b9bb9c571031979554a97248a543c40699b99b1fbccd3c6b36a890dcda
+    proposed_by: lane=q-drift7399-1415c
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/test_omn19377_deploy_effect_skips_repeats.py -q --no-cov -n 0 -p no:randomly
@@ -40,6 +44,10 @@ dod_evidence:
   source: manual
   binds_ac:
   - AC1
+  ac_bindings:
+  - label: AC1
+    criterion_hash: 5e72263a8bb372c9c40d5b85f5596441b57b6d62d645c696b5e85e4e4c803fcc
+    proposed_by: lane=q-drift7399-1415c
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/test_omn19377_deploy_effect_skips_repeats.py::test_ac1_a_repeat_of_an_answered_correlation_is_not_published -q --no-cov
@@ -55,6 +63,10 @@ dod_evidence:
   source: manual
   binds_ac:
   - AC3
+  ac_bindings:
+  - label: AC3
+    criterion_hash: eb41f5166d3599dc546b3d082ed25056c245f4e3178f20b246e7909b4520778a
+    proposed_by: lane=q-drift7399-1415c
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/test_omn19377_deploy_effect_skips_repeats.py::test_ac3_a_skipped_repeat_is_its_own_outcome -q --no-cov
@@ -67,6 +79,10 @@ dod_evidence:
   source: manual
   binds_ac:
   - AC4
+  ac_bindings:
+  - label: AC4
+    criterion_hash: 3c01bd2c9f2530d2bbbcf18a7c0d57e3d425e884d0651c91c348eb5c6871b01b
+    proposed_by: lane=q-drift7399-1415c
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/test_omn19377_deploy_effect_skips_repeats.py::test_ac4_a_command_whose_publish_raised_is_published_on_redelivery -q --no-cov
@@ -80,6 +96,10 @@ dod_evidence:
   execution_scope: local_done_gate
   binds_ac:
   - AC5
+  ac_bindings:
+  - label: AC5
+    criterion_hash: 2ef7a4a83306db437bdbd7e596f6e4a82efa7262f92782202da4cd57358305d1
+    proposed_by: lane=q-drift7399-1415c
   checks:
   - check_type: command
     check_value: ssh omni-201 'rpk topic consume onex.cmd.deploy.rebuild-requested.v1 --offset -24h --format "%k\n" | sort | uniq -c | sort -rn | head'
