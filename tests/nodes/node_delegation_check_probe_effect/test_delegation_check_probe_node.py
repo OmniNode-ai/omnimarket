@@ -508,6 +508,7 @@ def test_the_tick_with_no_collector_exits_1_emits_the_record_and_writes_evidence
         ["--omni-home", str(tmp_path), "--state-dir", str(tmp_path / "state")],
         publisher=pub,
         gateway=FakeGateway(),
+        store_reader=lambda _overlay_id: None,
     )
     assert code == tick.EXIT_FAILED
     assert pub.events[0]["payload"]["verdict"] == "NOT_MEASURED"
@@ -525,6 +526,7 @@ def test_the_tick_with_an_unreadable_responder_row_exits_2(
     code = tick.main(
         ["--omni-home", str(tmp_path), "--state-dir", str(tmp_path / "state")],
         publisher=InMemoryCheckPublisher(),
+        store_reader=lambda _overlay_id: None,
     )
     assert code == tick.EXIT_OVERLAY
 
