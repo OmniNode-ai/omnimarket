@@ -30,6 +30,7 @@ from omnimarket.models.closeout_scope_overlay import (
 )
 from omnimarket.models.runtime_proof.model_runtime_proof_close import (
     ModelProofCloseRequest,
+    ModelRuntimeReceipt,
 )
 from omnimarket.models.ticket_closer import ModelCloserCandidate
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_contract_index import (
@@ -63,6 +64,15 @@ class ProtocolCloserOpenPullRequests(Protocol):
 
     def open_for(self, ticket_ids: frozenset[str]) -> frozenset[str] | None:
         """The subset of the ids that still have an open pull request; None when that
+        cannot be read."""
+        ...
+
+
+class ProtocolCloserRuntimeReceipts(Protocol):
+    """The passing runtime receipts of the build the dev runtime runs (OMN-26906)."""
+
+    def read(self) -> tuple[ModelRuntimeReceipt, ...] | None:
+        """The lab-pass and deploy-agent receipts, read once for the run; None when they
         cannot be read."""
         ...
 
@@ -182,6 +192,7 @@ class ContractCandidateSource:
         open_prs: ProtocolCloserOpenPullRequests,
         eligible_states: frozenset[str],
         scan_limit: int,
+        receipts: ProtocolCloserRuntimeReceipts | None = None,
     ) -> None:
         if scan_limit <= 0:
             raise ValueError("scan_limit must be positive")
@@ -191,9 +202,14 @@ class ContractCandidateSource:
         self._open_prs = open_prs
         self._eligible = frozenset(state.lower() for state in eligible_states)
         self._scan_limit = scan_limit
+        self._receipts = receipts
         self._cursor: int | None = (
             None  # the integer suffix last scanned; None before the first run
         )
+        # Reads of the last run that returned nothing, and why the run was unread
+        # because of them ("" when it was not).
+        self.ticket_read_failed = 0
+        self.unread_cause = ""
 
     def _window(self, ids: list[str]) -> list[str]:
         # ids are newest first; the next window is the ids below the cursor, wrapping
@@ -214,6 +230,8 @@ class ContractCandidateSource:
     def candidates(
         self, now: datetime, limit: int
     ) -> list[ModelCloserCandidate] | None:
+        self.ticket_read_failed = 0
+        self.unread_cause = ""
         ids = sorted(self._contracts.contract_ids(), key=_suffix, reverse=True)
         if not ids:
             return None
@@ -223,12 +241,24 @@ class ContractCandidateSource:
         open_ids = self._open_prs.open_for(frozenset(merges))
         if open_ids is None:
             return None
+        # Receipts of the running build, read once per run. An unreadable reader gives no
+        # receipts, so every merged ticket is held, never closed on a guess.
+        receipts = (self._receipts.read() if self._receipts is not None else None) or ()
         candidates: list[ModelCloserCandidate] = []
+        reads = 0
+        failed = 0
+        first_cause = ""
         for ticket_id, (clone, sha) in merges.items():
             if ticket_id in open_ids:
                 continue  # an open pull request means not all merged
+            reads += 1
             reading = self._tickets.read(ticket_id)
             if reading is None:
+                failed += 1
+                self.ticket_read_failed = failed
+                first_cause = first_cause or str(
+                    getattr(self._tickets, "last_failure", None) or "no answer"
+                )
                 continue
             state, description = reading
             if state.lower() not in self._eligible:
@@ -246,9 +276,15 @@ class ContractCandidateSource:
                         change_merged=True,
                         change_sha=sha,
                         repo_path=clone,
+                        receipts=receipts,
                     ),
                 )
             )
             if len(candidates) >= limit:
                 break
+        # All or over half of the reads failed: the run did not read its tickets, it
+        # did not find none to close.
+        if failed and (failed == reads or failed * 2 > reads):
+            self.unread_cause = f"ticket_read:{first_cause}"
+            return None
         return candidates
