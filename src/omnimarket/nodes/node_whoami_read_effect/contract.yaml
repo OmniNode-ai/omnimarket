@@ -58,6 +58,13 @@ handler_routing:
   max_timeout_seconds: 30
 handler_dependencies:
   - omnimarket.protocols.protocol_http_tenant_identity.ProtocolHttpTenantIdentity
+runtime_dispatch:
+  external_trigger: "An HTTP request to GET /v1/whoami on the runtime's contract-declared HTTP mount, bound to the edge identity resolver."
+  # A caller's HTTP request starts this node; nothing on the bus does.
+  on_demand:
+    command: 'curl -sS -H "Authorization: Bearer <token>" -X GET <runtime-origin>/v1/whoami'
+    owner: OmniNode Platform Team
+
 http_mount:
   factory: "omnimarket.nodes.node_whoami_read_effect.handlers.http_app:create_app"
   path_prefix: "/v1/whoami"

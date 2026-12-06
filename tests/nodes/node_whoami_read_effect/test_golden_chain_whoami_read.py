@@ -8,6 +8,7 @@ resolver does not know, and a resolver that is not bound at all, is refused.
 
 from __future__ import annotations
 
+import httpx
 import pytest
 
 from omnimarket.handlers.container.container_tenant_read_dependencies import (
@@ -31,7 +32,9 @@ NODE = "node_whoami_read_effect"
 PATH = "/v1/whoami"
 
 
-async def _get(headers: dict[str, str], identity: object | None = None) -> object:
+async def _get(
+    headers: dict[str, str], identity: object | None = None
+) -> httpx.Response:
     app = mounted_factory(NODE)(identity=identity or seeded_identity())
     async with client_for(app) as client:
         return await client.get(PATH, headers=headers)
@@ -39,16 +42,16 @@ async def _get(headers: dict[str, str], identity: object | None = None) -> objec
 
 async def test_whoami_returns_the_callers_own_tenant() -> None:
     response = await _get({"x-api-key": KEY_A})
-    assert response.status_code == 200  # type: ignore[attr-defined]
-    assert response.json() == {  # type: ignore[attr-defined]
+    assert response.status_code == 200
+    assert response.json() == {
         "tenant_id": str(TENANT_A),
         "tenant_slug": SLUG_A,
     }
 
 
 async def test_whoami_never_returns_another_tenant() -> None:
-    a = (await _get({"x-api-key": KEY_A})).json()  # type: ignore[attr-defined]
-    b = (await _get({"x-api-key": KEY_B})).json()  # type: ignore[attr-defined]
+    a = (await _get({"x-api-key": KEY_A})).json()
+    b = (await _get({"x-api-key": KEY_B})).json()
     assert b == {"tenant_id": str(TENANT_B), "tenant_slug": SLUG_B}
     assert a != b
     assert str(TENANT_B) not in str(a)
@@ -58,7 +61,7 @@ async def test_whoami_ignores_a_tenant_the_request_names() -> None:
     response = await _get(
         {"x-api-key": KEY_A, "x-tenant-id": str(TENANT_B), "x-tenant-slug": SLUG_B}
     )
-    assert response.json() == {  # type: ignore[attr-defined]
+    assert response.json() == {
         "tenant_id": str(TENANT_A),
         "tenant_slug": SLUG_A,
     }
@@ -66,12 +69,12 @@ async def test_whoami_ignores_a_tenant_the_request_names() -> None:
 
 async def test_whoami_refuses_an_unknown_caller_with_401() -> None:
     response = await _get({"x-api-key": "not-a-key"})
-    assert response.status_code == 401  # type: ignore[attr-defined]
-    assert str(TENANT_A) not in response.text  # type: ignore[attr-defined]
+    assert response.status_code == 401
+    assert str(TENANT_A) not in response.text
 
 
 async def test_whoami_refuses_a_request_with_no_credential() -> None:
-    assert (await _get({})).status_code == 401  # type: ignore[attr-defined]
+    assert (await _get({})).status_code == 401
 
 
 async def test_whoami_refuses_when_the_resolver_fails() -> None:
@@ -79,7 +82,7 @@ async def test_whoami_refuses_when_the_resolver_fails() -> None:
         async def resolve(self, headers: object) -> ModelHttpTenantIdentity | None:
             raise RuntimeError("jwks unreadable")
 
-    assert (await _get({}, Failing())).status_code == 503  # type: ignore[attr-defined]
+    assert (await _get({}, Failing())).status_code == 503
 
 
 async def test_whoami_with_the_same_tenant_control_passes() -> None:
@@ -90,4 +93,4 @@ async def test_whoami_with_the_same_tenant_control_passes() -> None:
             )
         }
     )
-    assert (await _get({"x-api-key": "k"}, identity)).status_code == 200  # type: ignore[attr-defined]
+    assert (await _get({"x-api-key": "k"}, identity)).status_code == 200
