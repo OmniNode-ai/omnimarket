@@ -71,13 +71,6 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_one_bus.py -q --no-cov -n 0 -p no:randomly
     cwd: .
-  supersedes_ac_binding:
-  - item: dod-omn23563-ac5-setting-set-one-bus
-    label: AC5
-    reason_kind: no_longer_applicable
-    reason: OMN-23563 carries no AC5 on the ticket now (AC1 to AC4 remain, about removing the separate HTTP API); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.
-    retired_by: q-auto6794-0513
-    retired_at: '2026-12-06T05:40:00Z'
 - id: dod-omn23563-ac6-bus-refusal
   description: 'The adapter translates InfraConnectionError from the broker into the typed unavailable error that the handler reports as runtime_unreachable; the new test file failed before the change and passes after.'
   source: manual
@@ -87,13 +80,6 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_dev_identity_provision_effect/test_tenant_provisioner_bus_refusal.py -q --no-cov -n 0 -p no:randomly
     cwd: .
-  supersedes_ac_binding:
-  - item: dod-omn23563-ac6-bus-refusal
-    label: AC6
-    reason_kind: no_longer_applicable
-    reason: OMN-23563 carries no AC6 on the ticket now (AC1 to AC4 remain, about removing the separate HTTP API); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.
-    retired_by: q-auto6794-0513
-    retired_at: '2026-12-06T05:40:00Z'
 - id: dod-omn23563-ac7-cleanup-on-exit
   description: 'AC7: against the pre-change handler the four failure-path tests (runtime_unreachable, refused provision, invalid runtime answer, refused sign-in) failed with the created user still in the fake realm; with the change they pass, together with the kept, never-deleted and failed-cleanup cases.'
   source: manual
@@ -103,13 +89,6 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_dev_identity_provision_effect/test_user_cleanup.py -k "leaves_no_user or keeps_the_user or never_deleted or cleanup_that_fails or nothing_to_clean_up or exception_after_the_create" -q --no-cov -n 0 -p no:randomly
     cwd: .
-  supersedes_ac_binding:
-  - item: dod-omn23563-ac7-cleanup-on-exit
-    label: AC7
-    reason_kind: no_longer_applicable
-    reason: OMN-23563 carries no AC7 on the ticket now (AC1 to AC4 remain, about removing the separate HTTP API); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.
-    retired_by: q-auto6794-0513
-    retired_at: '2026-12-06T05:40:00Z'
 - id: dod-omn23563-ac8-lookup-delete
   description: 'AC8: lookup reads a present and an absent user and writes nothing; delete removes only the named user and the read after it answers absent; the overlay user, a protected username and a non-dev lane are refused before any call.'
   source: manual
@@ -119,13 +98,6 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_dev_identity_provision_effect/test_user_cleanup.py -k "lookup or delete" -q --no-cov -n 0 -p no:randomly
     cwd: .
-  supersedes_ac_binding:
-  - item: dod-omn23563-ac8-lookup-delete
-    label: AC8
-    reason_kind: no_longer_applicable
-    reason: OMN-23563 carries no AC8 on the ticket now (AC1 to AC4 remain, about removing the separate HTTP API); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.
-    retired_by: q-auto6794-0513
-    retired_at: '2026-12-06T05:40:00Z'
 - id: dod-omn23563-ac9-runtime-image-workflow
   description: 'AC9: the workflow YAML is dispatch-only, the lineage guard script run in a throwaway repo exits 0 for a main commit and non-zero with an error line for a dev-only commit, the build job needs the guard, and no pinned- tag is pushed.'
   source: manual
@@ -135,13 +107,6 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/ci/test_build_and_push_omnimarket_runtime.py -q --no-cov -n 0 -p no:randomly
     cwd: .
-  supersedes_ac_binding:
-  - item: dod-omn23563-ac9-runtime-image-workflow
-    label: AC9
-    reason_kind: no_longer_applicable
-    reason: OMN-23563 carries no AC9 on the ticket now (AC1 to AC4 remain, about removing the separate HTTP API); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.
-    retired_by: q-auto6794-0513
-    retired_at: '2026-12-06T05:40:00Z'
 - id: dod-omn23563-integration-proof
   description: 'The pushed head ran the node''s tests on a lab host through the lab work runner and exited 0. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check. The node is not run against the live dev runtime in this change: the tenant operator login and the dev roll are the next reading.'
   source: manual
@@ -150,3 +115,34 @@ dod_evidence:
   - check_type: command
     check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23563 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_dev_identity_provision_effect -q --no-cov'
     cwd: .
+  supersedes_ac_binding:
+  - item: dod-omn23563-ac5-setting-set-one-bus
+    label: AC5
+    reason_kind: no_longer_applicable
+    reason: OMN-23563 carries no AC5 on the ticket now (AC1 to AC4 remain, about removing the separate HTTP API); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.
+    retired_by: q-auto6794-0513
+    retired_at: '2026-12-06T05:40:00Z'
+  - item: dod-omn23563-ac6-bus-refusal
+    label: AC6
+    reason_kind: no_longer_applicable
+    reason: OMN-23563 carries no AC6 on the ticket now (AC1 to AC4 remain, about removing the separate HTTP API); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.
+    retired_by: q-auto6794-0513
+    retired_at: '2026-12-06T05:40:00Z'
+  - item: dod-omn23563-ac7-cleanup-on-exit
+    label: AC7
+    reason_kind: no_longer_applicable
+    reason: OMN-23563 carries no AC7 on the ticket now (AC1 to AC4 remain, about removing the separate HTTP API); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.
+    retired_by: q-auto6794-0513
+    retired_at: '2026-12-06T05:40:00Z'
+  - item: dod-omn23563-ac8-lookup-delete
+    label: AC8
+    reason_kind: no_longer_applicable
+    reason: OMN-23563 carries no AC8 on the ticket now (AC1 to AC4 remain, about removing the separate HTTP API); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.
+    retired_by: q-auto6794-0513
+    retired_at: '2026-12-06T05:40:00Z'
+  - item: dod-omn23563-ac9-runtime-image-workflow
+    label: AC9
+    reason_kind: no_longer_applicable
+    reason: OMN-23563 carries no AC9 on the ticket now (AC1 to AC4 remain, about removing the separate HTTP API); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.
+    retired_by: q-auto6794-0513
+    retired_at: '2026-12-06T05:40:00Z'
