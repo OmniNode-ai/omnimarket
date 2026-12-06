@@ -69,6 +69,8 @@ dod_evidence:
 - id: dod-omn26316-regression-scan-runtime-tick
   description: 'The delegation check regression scan accepts the runtime tick the runtime publishes on its subscribed topic: a ModelRuntimeTick payload validates as a scan request (it was refused with six extra_forbidden errors) and the node''s existing regression tests pass unchanged.'
   source: manual
+  binds_ac:
+  - AC4
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/test_regression_runtime_tick.py tests/unit/test_regression_autowire.py tests/unit/test_regression_transition.py -q --no-cov -p no:randomly
