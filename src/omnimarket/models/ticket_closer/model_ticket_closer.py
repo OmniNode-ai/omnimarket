@@ -83,6 +83,15 @@ class ModelTicketCloserScheduleOverlay(BaseModel):
             "keeps the in-memory defaults."
         ),
     )
+    workspace_config_root: str | None = Field(
+        default=None,
+        pattern=r"^/[A-Za-z0-9._/-]*$",
+        description=(
+            "The directory holding config/lab/ci_bus_lanes.yaml in the runtime that runs the node. A runtime "
+            "that mounts the declaration but exports no ONEX_WORKSPACE_CONFIG_ROOT cannot resolve the bus "
+            "lane; a root the environment already names wins."
+        ),
+    )
 
 
 class ModelCloserCandidate(BaseModel):

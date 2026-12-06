@@ -182,16 +182,17 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_lane_work_reducer/test_catalogue_replay.py -m unit -rs -q --no-cov -n 0 -p no:randomly"
         cwd: "."
-  - id: "dod-omn26698-contract-open-criteria-recorded"
+  - id: "dod-omn26698-start-worker-host-defaults-sketch"
     description: >-
-      The epic's open criteria AC1 and AC2 are recorded under context.open_criteria and bound to nothing, and no
-      local_done_gate item carries binds_ac, which the hosted verifier refuses. The test file is new on this pull request
-      and fails at the merge base, where AC1 and AC2 are declared and bound to local_done_gate items.
+      The start_worker host paths: pool_snapshot_path is a declared default in the overlay example, the settings sketch
+      names each key with its default and where the real value lives, a start with the declared defaults and the store-only
+      values is not refused, and a start with a host path removed is refused naming it. The tests are new on this pull request
+      and fail at the merge base, where the settings sketch and the declared default do not exist.
     source: "manual"
     binds_ac: ["AC3"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/unit/nodes/node_lane_work_orchestrator/test_contract_open_criteria_omn26698.py -q --no-cov -n 0 -p no:randomly"
+        check_value: "uv run pytest tests/unit/nodes/node_lane_work_orchestrator/test_worker_start.py -k 'sketch or declared_defaults or host_path_removed' -q --no-cov -n 0 -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
 context:
   open_criteria:

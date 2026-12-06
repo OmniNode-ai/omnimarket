@@ -62,6 +62,7 @@ from omnimarket.models.model_repo_write_io import (
     ModelRepoWriteRequest,
 )
 from omnimarket.models.overlay_documents.model_lane_work_orchestrator_overlay import (
+    ModelLaneWorkerStartSettings,
     ModelLaneWorkOrchestratorOverlay,
     load_orchestrator_overlay,
 )
@@ -339,13 +340,18 @@ class LaneWorkOrchestrator:
         or unknown one refuses the start and no workflow begins (plan 3.5, spike 2 finding 4)."""
         chain = tuple(tier.name for tier in self._overlay.help_tiers)
         if event.worker_tier is not None and event.worker_tier in chain:
-            unset = self._overlay.worker_start.unset()
-            if unset:
+            start_settings = self._overlay.worker_start
+            unset = (
+                start_settings.unset()
+                if start_settings is not None
+                else ("worker_start",)
+            )
+            if start_settings is None or unset:
                 return (
                     f"worker_start_unset: the settings store has no value for {', '.join(unset)}; "
                     "no worker is started"
                 )
-            cap = self._overlay.worker_start.max_live_workers
+            cap = start_settings.max_live_workers
             live = len(self.live_workflows())
             if live >= cap:
                 return (
@@ -456,6 +462,14 @@ class LaneWorkOrchestrator:
             published=self._publish_new((output,)),
         )
 
+    def _required_start_settings(self) -> ModelLaneWorkerStartSettings:
+        """The launch settings a started workflow rests on; a start without them was refused before any workflow began."""
+        settings = self._overlay.worker_start
+        if settings is None:
+            msg = "worker_start is not in the overlay document"
+            raise ValueError(msg)
+        return settings
+
     def _launch_stage(
         self, request: ModelLaneWorkIngress, workflow_id: str, state: ModelLaneWorkState
     ) -> ModelLaneWorkFoldResult:
@@ -482,7 +496,7 @@ class LaneWorkOrchestrator:
             if request.result_kind == RESULT_BRIEF_BUILT:
                 write = ModelWorkerBriefWriteRequest(
                     workflow_id=workflow_id,
-                    directory=str(self._overlay.worker_start.brief_path),
+                    directory=str(self._required_start_settings().brief_path),
                     brief_file_name=str(payload["brief_file_name"]),
                     brief_text=str(payload["brief_text"]),
                     brief_sha256=str(payload["brief_sha256"]),
@@ -930,7 +944,7 @@ class LaneWorkOrchestrator:
         """
         state = record.state
         change = state.change
-        settings = self._overlay.worker_start
+        settings = self._required_start_settings()
         lane = self._worker_lane(state.workflow_id)
         tiers = {tier.name: tier.model for tier in self._overlay.help_tiers}
         fill = {

@@ -125,9 +125,12 @@ class ModelLaneWorkOrchestratorOverlay(BaseModel):
     proof_commands: dict[str, tuple[str, ...]] = Field(
         ..., description="Repository name (or default) to the proof argv."
     )
-    worker_start: ModelLaneWorkerStartSettings = Field(
-        ...,
-        description="How the start_worker step launches a lab worker, and the lane cap.",
+    worker_start: ModelLaneWorkerStartSettings | None = Field(
+        default=None,
+        description=(
+            "How the start_worker step launches a lab worker, and the lane cap. A document that holds none "
+            "(the one on the settings main branch) loads, and a start against it is refused with worker_start_unset."
+        ),
     )
     reducer: ModelLaneWorkReducerSettings = Field(
         default_factory=ModelLaneWorkReducerSettings
