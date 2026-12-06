@@ -8,6 +8,7 @@ The verifier script still owns health, refusal ownership, observation and floor 
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import shlex
@@ -28,6 +29,7 @@ from typing import Literal
 import yaml
 from omnibase_core.validators.no_unguarded_git_subprocess import scrub_git_location_env
 
+from omnimarket.handlers.repository_retirement_policy import load_retirement_policy
 from omnimarket.models.model_clone_lock_policy import ModelCloneLockPolicy
 from omnimarket.models.model_host_reconcile import (
     ModelGatePurityFact,
@@ -64,11 +66,13 @@ from .reconcile_failure_alarm import (
     failure_alert_text,
     failure_friction_row,
 )
-from .retired_repositories import (
-    load_retirement_policy,
-    retired_repository_findings,
-)
+from .retired_repositories import retired_repository_findings
 from .venv_build_lock_facts import venv_build_lock_fact
+from .venv_floor_facts import venv_floor_fact
+
+# What creating or reclaiming the lock raises on a root mounted read-only or
+# denied to the caller.
+_UNWRITABLE_ROOT_ERRNOS = frozenset({errno.EROFS, errno.EACCES, errno.EPERM})
 
 
 def _parse_guard_readback(stdout: str) -> tuple[str, str, int, tuple[str, ...]]:
@@ -172,8 +176,8 @@ class HandlerHostReconcileEffect:
         receipt = reconcile.receipt_path()
         notes: list[str] = []
         failed = append_friction(
-            ledger=command.ledger,
             append_command=command.ledger_append_command,
+            host=result.host,
             row=failure_friction_row(
                 at=datetime.now(UTC),
                 host=result.host,
@@ -411,6 +415,25 @@ class _ReconcilePass:
         return lines[:split], [n for n in lines[split + 1 :] if n != "omnimarket"]
 
     def acquire(self) -> None:
+        try:
+            self._take_lock()
+        except OSError as exc:
+            # A check run mutates nothing, so a registry root it cannot write
+            # (a lane sandbox mounts it read-only) is not a reason to withhold
+            # the host's verdict. Repair mode never reaches this arm: it
+            # mutates the host and must hold the lock, so it still stops.
+            if (
+                self.request.mode != "check"
+                or self.acquired
+                or exc.errno not in _UNWRITABLE_ROOT_ERRNOS
+            ):
+                raise
+            self.say(
+                f"check mode: the host lock {self.lock} cannot be written "
+                f"({exc.strerror}); the check ran without it."
+            )
+
+    def _take_lock(self) -> None:
         try:
             self.lock.mkdir()
         except FileExistsError:
@@ -825,8 +848,6 @@ class _ReconcilePass:
                     repo,
                     "--state-dir",
                     str(self.root / ".onex_state"),
-                    "--ledger",
-                    self.request.ledger,
                     "--lock-age-s",
                     str(self.request.step_timeout_s),
                 ]
@@ -984,6 +1005,9 @@ class _ReconcilePass:
                 )
             else:
                 self.facts.append(lock_fact)
+            floor_fact = venv_floor_fact(sp, market / "pyproject.toml")
+            if floor_fact is not None:
+                self.facts.append(floor_fact)
         gate = self.root / "omnibase_infra/.venv"
         gate_sp = self.site_packages(gate)
         if gate_sp:
@@ -1027,11 +1051,39 @@ class _ReconcilePass:
             return str(moved), f"{shadow} does not resolve to {wrapper} after linking"
         return str(moved), ""
 
+    def absent_shadow_fact(self, shadow: Path, wrapper: Path) -> ModelPathShadowFact:
+        """Create the wrapper link in repair mode when ``~/.local/bin/onex`` is absent (OMN-26890).
+
+        omnibase_core 0.47.85 removed the venv console script and nothing recreated the
+        link, so the bare name resolved to no onex at all. Check mode only reports it.
+        """
+        link_error = ""
+        if self.request.mode == "repair":
+            try:
+                shadow.parent.mkdir(parents=True, exist_ok=True)
+                shadow.symlink_to(wrapper)
+            except OSError as exc:
+                link_error = str(exc)
+        linked = shadow.is_symlink() and shadow.resolve() == wrapper.resolve()
+        return ModelPathShadowFact(
+            shadow=str(shadow),
+            wrapper=str(wrapper),
+            wrapper_resolved=str(wrapper.resolve()),
+            is_symlink=shadow.is_symlink(),
+            resolved=str(shadow.resolve()) if shadow.is_symlink() else "",
+            points_to_wrapper=linked,
+            is_absent=True,
+            created=linked and self.request.mode == "repair",
+            link_error=link_error,
+        )
+
     def guards(self) -> None:
         home = self.env.get("HOME")
         if home:
             shadow, wrapper = Path(home) / ".local/bin/onex", self.scripts / "onex"
-            if shadow.exists() or shadow.is_symlink():
+            if not (shadow.exists() or shadow.is_symlink()) and wrapper.is_file():
+                self.facts.append(self.absent_shadow_fact(shadow, wrapper))
+            elif shadow.exists() or shadow.is_symlink():
                 is_symlink = shadow.is_symlink()
                 # The old guard resolves paths only for a symlink. A regular
                 # shadow must still be reported even if the wrapper cannot resolve.

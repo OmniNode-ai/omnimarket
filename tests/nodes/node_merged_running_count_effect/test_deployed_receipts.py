@@ -90,7 +90,6 @@ def _run(
 ) -> ModelMergedRunningCountRunResult:
     tmp_path.mkdir(parents=True, exist_ok=True)
     (tmp_path / "state.json").write_text(json.dumps(WATCHER))
-    (tmp_path / "ledger.md").write_text(ledger + "\n")
     placement_file = tmp_path / "hosts.json"
     if placement is not None:
         placement_file.write_text(json.dumps(placement))
@@ -103,7 +102,7 @@ def _run(
     )
     sources = SourceLocalFiles(
         watcher_state=tmp_path / "state.json",
-        ledger=tmp_path / "ledger.md",
+        ledger_rows=lambda: ledger.splitlines(),
         labels=LABELS,
         hosts=lambda: hosts_result(HOST_TABLE),
         placement_read=placement_file,
@@ -225,10 +224,9 @@ def test_idle_host_with_no_cap_and_no_advertisement_reads_unread_not_zero(
     tmp_path: Path,
 ) -> None:
     (tmp_path / "state.json").write_text(json.dumps(WATCHER))
-    (tmp_path / "ledger.md").write_text(LEDGER + "\n")
     sources = SourceLocalFiles(
         watcher_state=tmp_path / "state.json",
-        ledger=tmp_path / "ledger.md",
+        ledger_rows=lambda: LEDGER.splitlines(),
         labels=LABELS,
         hosts=lambda: hosts_result({"hosts": [{"name": "h900"}]}),
         placement_read=tmp_path / "none.json",
@@ -302,3 +300,61 @@ def test_the_old_environment_names_are_not_read() -> None:
     source, cause = build_lab_pass_source(_lab_pass_declared(), env)
     assert source is None
     assert cause != ""
+
+
+def test_the_default_fetch_reads_through_the_infrastructure_transport(
+    monkeypatch: Any,
+) -> None:
+    """OMN-26906: the closer reaches this reader, so its HTTP read goes through the contract transport, not a raw client."""
+    from omnibase_infra.gateway.client import gateway_transport_httpx as transport
+
+    seen: list[str] = []
+
+    async def fake_get(
+        self: Any,
+        url: str,
+        timeout: float | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> Any:
+        seen.append(url)
+        return transport.GatewayHttpResponse(200, '{"rows": []}')
+
+    monkeypatch.setattr(transport.GatewayTransportHttpx, "get", fake_get)
+    labels = ModelLabPassLabels(
+        lane="lane-a",
+        repos=("omnimarket",),
+        kind="deployed",
+        source="lane-a lab-pass receipt",
+        pass_result="PASS",
+    )
+    read = SourceLabPassReceipts(
+        url="http://projection.invalid/rows", labels=labels
+    ).read()
+    assert seen == ["http://projection.invalid/rows"]
+    assert read.unread_cause == ""
+    assert read.evidence == ()
+
+
+def test_the_default_fetch_reports_a_refused_status_as_unread(monkeypatch: Any) -> None:
+    from omnibase_infra.gateway.client import gateway_transport_httpx as transport
+
+    async def fake_get(
+        self: Any,
+        url: str,
+        timeout: float | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> Any:
+        return transport.GatewayHttpResponse(503, "down")
+
+    monkeypatch.setattr(transport.GatewayTransportHttpx, "get", fake_get)
+    labels = ModelLabPassLabels(
+        lane="lane-a",
+        repos=("omnimarket",),
+        kind="deployed",
+        source="lane-a lab-pass receipt",
+        pass_result="PASS",
+    )
+    read = SourceLabPassReceipts(
+        url="http://projection.invalid/rows", labels=labels
+    ).read()
+    assert "unreadable" in read.unread_cause

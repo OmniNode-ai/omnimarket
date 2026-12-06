@@ -63,6 +63,8 @@ descriptor:
   timeout_ms: 120000
 runtime_dispatch:
   command_topic: "onex.cmd.omnimarket.remote-lane-host-call-requested.v1"
+  callers:
+    - path: src/omnimarket/nodes/node_remote_lane_start_orchestrator/handlers/handler_remote_lane_start.py
   terminal_events:
     success: "onex.evt.omnimarket.remote-lane-host-call-completed.v1"
     failure: "onex.evt.omnimarket.remote-lane-host-call-failed.v1"
