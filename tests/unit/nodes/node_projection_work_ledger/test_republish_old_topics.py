@@ -10,9 +10,12 @@ and its twin separately is caught by the once-only check.
 
 from __future__ import annotations
 
+import importlib
 from collections import defaultdict
+from pathlib import Path
 
 import pytest
+import yaml
 from omnibase_core.models.events.work.model_work_ledger_render import ROW_TYPE_BY_KIND
 
 from omnimarket.events.enum_ledger_row_type import EnumLedgerRowType
@@ -30,12 +33,12 @@ from omnimarket.models.model_work_ledger_projection_inbound import (
 from omnimarket.nodes.node_projection_work_ledger.contract_topics import (
     ROLLBACK_ROW_TOPICS,
 )
-from omnimarket.nodes.node_work_ledger_accepted_row_relay_effect.handlers.handler_work_ledger_republish_old_topics import (
+from omnimarket.nodes.node_work_ledger_republish_old_topics_effect.handlers.handler_work_ledger_republish_old_topics import (
     HandlerWorkLedgerRepublishOldTopics,
     RepublishRefusedError,
     old_topic_of,
 )
-from omnimarket.nodes.node_work_ledger_accepted_row_relay_effect.models.model_work_ledger_accepted_row_relay import (
+from omnimarket.nodes.node_work_ledger_republish_old_topics_effect.models.model_work_ledger_republish_old_topics import (
     ModelRepublishRequest,
 )
 from tests.nodes.work_ledger_fixtures import records_for_all_ledger_row_types
@@ -244,3 +247,16 @@ def test_republish_old_topics_refuses_a_row_it_cannot_type() -> None:
             ModelRepublishRequest(events=(bad,))
         )
     assert dict(topics.logs) == {}
+
+
+def test_republish_old_topics_handler_is_bound_by_the_node_contract() -> None:
+    """The canonical-file-shape ratchet refuses a handler no contract.yaml binds."""
+    node = importlib.import_module(
+        HandlerWorkLedgerRepublishOldTopics.__module__.split(".handlers.")[0]
+    )
+    contract_path = Path(str(node.__file__)).parent / "contract.yaml"
+    contract = yaml.safe_load(contract_path.read_text(encoding="utf-8"))
+    assert (
+        contract["handler"]["module"] == HandlerWorkLedgerRepublishOldTopics.__module__
+    )
+    assert contract["handler"]["class"] == HandlerWorkLedgerRepublishOldTopics.__name__

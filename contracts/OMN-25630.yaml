@@ -2,7 +2,7 @@
 schema_version: "1.0.0"
 ticket_id: "OMN-25630"
 title: "Every consumer of the old ledger row topics moves to the accepted-row topic, with a republish command back and a bootstrap that holds live events behind the history"
-summary: "The work-ledger projection, the markdown render node and the agent inbox spool subscribe to onex.evt.omnimarket.work-ledger-row-accepted.v1 and to none of the 22 old row topics. The emit node publishes every judged row on its old topic and once on the accepted-row topic. A relay handler publishes history up to the watermark once, marked source=bootstrap in the L3 order, and holds live events until the history is on the partition. A republish handler writes the accepted-row topic back into the 22 old topics for rollback. The in-memory reader of the customer-local bus still reads the old topics because that bus has no judge and so no accepted-row event; the integrated proof on the dev runtime (AC4) is not part of this change."
+summary: "The work-ledger projection, the markdown render node and the agent inbox spool subscribe to onex.evt.omnimarket.work-ledger-row-accepted.v1 and to none of the 22 old row topics. The emit node publishes every judged row on its old topic and once on the accepted-row topic. A relay handler publishes history up to the watermark once, marked source=bootstrap in the L3 order, and holds live events until the history is on the partition. A republish handler, the bound handler of its own node, writes the accepted-row topic back into the 22 old topics for rollback. The in-memory reader of the customer-local bus still reads the old topics because that bus has no judge and so no accepted-row event; the integrated proof on the dev runtime (AC4) is not part of this change."
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -67,6 +67,14 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_projection_work_ledger -k subscriptions_moved -q -n 0 --no-cov"
+        cwd: "."
+  - id: "dod-omn25630-ac2-republish-node-bound"
+    description: "The republish handler is the bound handler of its own node contract, node_work_ledger_republish_old_topics_effect, and no handler of the relay node sits outside a contract, so the canonical-file-shape ratchet accepts the change."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_projection_work_ledger -k 'republish_old_topics and bound_by' -q -n 0 --no-cov"
         cwd: "."
   - id: "dod-omn25630-integration-proof"
     description: >-
