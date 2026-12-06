@@ -16,20 +16,6 @@ handler:
   module: omnimarket.nodes.node_work_ledger_accepted_row_relay_effect.handlers.handler_work_ledger_accepted_row_relay
   class: HandlerWorkLedgerAcceptedRowRelay
 
-handler_routing:
-  routing_strategy: operation_match
-  handlers:
-    - operation: work_ledger_accepted_row_relay
-      handler:
-        name: HandlerWorkLedgerAcceptedRowRelay
-        module: omnimarket.nodes.node_work_ledger_accepted_row_relay_effect.handlers.handler_work_ledger_accepted_row_relay
-      handler_module: omnimarket.nodes.node_work_ledger_accepted_row_relay_effect.handlers.handler_work_ledger_accepted_row_relay
-    - operation: work_ledger_republish_old_topics
-      handler:
-        name: HandlerWorkLedgerRepublishOldTopics
-        module: omnimarket.nodes.node_work_ledger_accepted_row_relay_effect.handlers.handler_work_ledger_republish_old_topics
-      handler_module: omnimarket.nodes.node_work_ledger_accepted_row_relay_effect.handlers.handler_work_ledger_republish_old_topics
-
 input_model:
   name: ModelAcceptedRowRelayRequest
   module: omnimarket.nodes.node_work_ledger_accepted_row_relay_effect.models.model_work_ledger_accepted_row_relay
