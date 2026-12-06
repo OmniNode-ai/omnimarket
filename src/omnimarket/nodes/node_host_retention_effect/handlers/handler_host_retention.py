@@ -452,15 +452,14 @@ def _age_class(
         dest: Path | None = None
         if age.archive:
             if archive_root is None:
-                if dry_run:
-                    # One error per class, not per entry: a dry run removes nothing anyway.
-                    if not archive_unavailable_reported:
-                        out.errors.append(
-                            f"{age.name}: archive root unavailable: a real run would "
-                            "remove nothing"
-                        )
-                        archive_unavailable_reported = True
-                else:
+                # One error per class, not per entry: the dry run and the real run both say so.
+                if not archive_unavailable_reported:
+                    out.errors.append(
+                        f"{age.name}: archive root unavailable: a real run would "
+                        "remove nothing"
+                    )
+                    archive_unavailable_reported = True
+                if not dry_run:
                     out.keep(age.name, path, "archive_unavailable")
                     continue
             else:
