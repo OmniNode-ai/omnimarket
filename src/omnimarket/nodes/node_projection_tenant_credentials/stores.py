@@ -20,6 +20,10 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from omnimarket.models.model_credential_route_write import ModelCredentialRouteWrite
 from omnimarket.models.model_credential_row_write import ModelCredentialRowWrite
+from omnimarket.models.model_local_install_schema import (
+    bounded_store_step,
+    store_step_bound_seconds,
+)
 from omnimarket.protocols.protocol_credential_last_used_write import (
     credential_used_at_instant,
 )
@@ -140,6 +144,16 @@ else:
 
 class CredentialSqliteStore(_SqliteBase):
     """The credential writes and store steps of ``SqliteDatabaseAdapter``."""
+
+    @staticmethod
+    def _run_bounded_step(
+        conn: sqlite3.Connection,
+        step: str,
+        apply: Callable[[sqlite3.Connection], None],
+    ) -> None:
+        """OMN-26739: one store step under its declared bound; past it, fail typed and name the step."""
+        with bounded_store_step(conn, step, store_step_bound_seconds()):
+            apply(conn)
 
     def _ensure_credential_route_columns(self, conn: sqlite3.Connection) -> None:
         self._ensure_columns(

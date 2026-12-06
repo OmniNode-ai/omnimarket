@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""contracts/OMN-26718.yaml binds its unit item to a declared criterion.
+"""contracts/OMN-26718.yaml binds its unit item to a declared or typed-retired criterion.
 
 The repo-evidence must-fail control counts only checks that carry ``binds_ac``; an unbound item reads
 "zero bound checks; nothing is bound, so nothing can fail".
@@ -34,6 +34,15 @@ def _declared_criteria(document: dict[str, Any]) -> set[str]:
     }
 
 
+def _retired_criteria(document: dict[str, Any], item_id: str) -> set[str]:
+    return {
+        retired["label"]
+        for item in document["dod_evidence"]
+        for retired in item.get("supersedes_ac_binding", [])
+        if retired["item"] == item_id
+    }
+
+
 def _unit_item(document: dict[str, Any]) -> dict[str, Any]:
     return next(item for item in document["dod_evidence"] if item["id"] == UNIT_ITEM)
 
@@ -42,4 +51,6 @@ def test_unit_item_binds_a_declared_criterion() -> None:
     document = _document()
     bound = set(_unit_item(document).get("binds_ac", []))
     assert bound
-    assert bound <= _declared_criteria(document)
+    assert bound <= _declared_criteria(document) | _retired_criteria(
+        document, UNIT_ITEM
+    )

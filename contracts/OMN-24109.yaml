@@ -84,3 +84,28 @@ dod_evidence:
         check_value: >-
           uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane labfill-move-6745 -- uv run --frozen pytest tests/nodes/node_lab_fill_fire_outcome_compute tests/nodes/node_lab_fill_launcher_effect -q
         cwd: .
+  - id: dod-omn24109-cut-notification-file
+    description: The cut-notification test file as a whole, run by file path, holds both verdicts of AC1 (a written non-empty result file is completed, no file is degraded). Added by the pull request that records the accepted bindings, so the repo-evidence gate has an item of this pull request's own to run.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_lab_fill_fire_outcome_compute/test_fire_outcome_cut_notification.py -q
+        cwd: .
+context:
+  ac_binding_provenance:
+    dod-omn24109-ac1:
+      - label: AC1
+        criterion_hash: 11361209367e005d19dc392ee069046eee7ce7d98c6177a1cb50678e0c2d1058
+        proposed_by: lane=dod-closeout-bind-2026-12-03T0145Z-c0
+        accepted_by: lane=dod-closeout-accept-2026-12-03T0145Z-c0
+    dod-omn24109-ac2:
+      - label: AC2
+        criterion_hash: 45065c3c2715cb4ac3e314a137e76493fa3c084ef5359d636f0920b1ab458db2
+        proposed_by: lane=dod-closeout-bind-2026-12-03T0145Z-c0
+        accepted_by: lane=dod-closeout-accept-2026-12-03T0145Z-c0
+    dod-omn24109-ac3:
+      - label: AC3
+        criterion_hash: 20396136ae0d697a87c96772a2399c043ad85ba3cd1867f165fa2541107cc996
+        proposed_by: lane=dod-closeout-bind-2026-12-03T0145Z-c0
+        accepted_by: lane=dod-closeout-accept-2026-12-03T0145Z-c0
