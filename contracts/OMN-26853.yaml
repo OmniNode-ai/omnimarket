@@ -35,13 +35,14 @@ dod_evidence:
   - id: "dod-omn26853-workspace-root-fallback"
     description: >-
       AC1 and AC2: workspace_root returns the ONEX_WORKSPACE_CONFIG_ROOT root when OMNIBASE_PATH is unset, OMNIBASE_PATH wins,
-      and with neither set the lane declaration resolver still refuses with "no workspace root is set". The test file does not
-      exist at the merge base, so the bound check fails there.
+      and with neither set the lane declaration resolver still refuses with "no workspace root is set". The overlay store
+      refresh job's no-workspace-root control names ONEX_WORKSPACE_CONFIG_ROOT away as well, because the fallback now finds
+      a root through it. The first test file does not exist at the merge base, so the bound check fails there.
     source: "manual"
     binds_ac: ["AC1", "AC2"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/test_overlay_store_bus_opener_workspace_root.py -q --no-cov -n 0 -p no:randomly"
+        check_value: "uv run pytest tests/test_overlay_store_bus_opener_workspace_root.py tests/nodes/node_host_installer_registry_units/test_overlay_store_refresh_workspace_root.py -q --no-cov -n 0 -p no:randomly"
         cwd: "."
   - id: "dod-omn26853-integration-proof"
     description: >-
@@ -52,15 +53,4 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26853 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_overlay_store_bus_opener_workspace_root.py -q --no-cov -n 0 -p no:randomly'
-        cwd: "."
-  - id: "dod-omn26853-refresh-job-control-follows-fallback"
-    description: >-
-      AC1: the overlay store refresh job's no-workspace-root control names ONEX_WORKSPACE_CONFIG_ROOT away as well as
-      OMNIBASE_PATH, because the documented fallback now finds a root through it; that test failed at the pushed head
-      before this change and passes with it.
-    source: "manual"
-    binds_ac: ["AC1"]
-    checks:
-      - check_type: "test_passes"
-        check_value: "uv run pytest tests/nodes/node_host_installer_registry_units/test_overlay_store_refresh_workspace_root.py -q --no-cov -n 0 -p no:randomly"
         cwd: "."
