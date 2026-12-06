@@ -110,8 +110,15 @@ def test_the_finding_brief_asks_the_lane_to_act_on_the_finding(tmp_path: Path) -
         registry_root=tmp_path,
         brief_dir=tmp_path / "briefs",
         job_finding_exits={LABEL: (1,)},
+        dispatch_command=("/bin/true",),
     )
-    handler = HandlerSilentFailureAlarm(options)
+
+    def assembly(
+        send, _parent, path
+    ):  # OMN-18603: the brief is written by the lane-brief assembly; a stand-in here
+        path.write_text(send["brief"], encoding="utf-8")
+
+    handler = HandlerSilentFailureAlarm(options, brief_preparer=assembly)
     episode = ModelJobExitEpisode(
         episode="ep-20261104T1800Z-floor-alarm-finding",
         label=LABEL,
@@ -121,8 +128,7 @@ def test_the_finding_brief_asks_the_lane_to_act_on_the_finding(tmp_path: Path) -
         cause="finding-exit",
     )
     dispatched, detail = handler._dispatch_job(episode)
-    assert not dispatched
-    assert "dispatch unconfigured" in detail
+    assert dispatched, detail
     brief = (tmp_path / "briefs" / f"{episode.episode}-brief.md").read_text()
     assert "is its declared finding, not a crash" in brief
     assert "never change the job so the finding exits 0" in brief
