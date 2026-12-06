@@ -46,6 +46,9 @@ dod_evidence:
   binds_ac:
   - AC2
   checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_projection_delegation/test_byok_endpoint_fallback_omn26953.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
   - check_type: command
     check_value: 'grep -q ''BYOK call not priced'' src/omnimarket/nodes/node_projection_delegation/handlers/byok_actual_cost.py && test -z "$(git ls-files | grep -i integration-ledger)"'
     cwd: .
