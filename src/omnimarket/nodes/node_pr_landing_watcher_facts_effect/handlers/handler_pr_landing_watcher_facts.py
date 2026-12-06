@@ -29,10 +29,8 @@ from omnimarket.models.landing_decision import (
     EnumLandingPrState,
     EnumLandingSuspension,
     ModelLandingFacts,
-    ModelLandingPrFacts,
-)
-from omnimarket.nodes.node_pr_landing_decision_compute.models.model_landing_lab_line import (
     ModelLandingLabLineFact,
+    ModelLandingPrFacts,
 )
 from omnimarket.nodes.node_pr_landing_watcher_facts_effect.handlers.watcher_facts_errors import (
     WatcherFactsSourceError,
