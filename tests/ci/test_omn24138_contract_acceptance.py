@@ -65,10 +65,11 @@ def test_accepted_items_bind_ac2(item_id: str) -> None:
 def test_accepted_item_runs_a_test_the_merged_fix_makes_pass() -> None:
     """The repo-evidence control reverts the merged fix and expects the bound
     tests to fail. A check that reads only the contract passes with the fix
-    reverted ("always-pass"), so the accepted item also runs the candidate
-    source tests the fix covers."""
+    reverted ("always-pass"), and the revert of the fix does not apply at dev
+    any more, so the control runs at its parent: the accepted item also runs
+    a test of the ticket read failure behaviour the fix added, which fails there."""
     items = {entry["id"]: entry for entry in _load()["dod_evidence"]}
     command = items["dod-omn24138-ac2-accepted-20261203t0145z"]["checks"][0][
         "check_value"
     ]
-    assert "test_contract_candidate_source.py" in command
+    assert "test_ticket_read_failure_acceptance.py" in command
