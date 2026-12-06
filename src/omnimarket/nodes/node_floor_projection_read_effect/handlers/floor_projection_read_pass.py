@@ -23,7 +23,7 @@ from omnimarket.models.floor_projection import (
 )
 
 
-class HandlerFloorProjectionRead:
+class FloorProjectionReadPass:
     """The reads of one pass, over a snapshot source and the overlay's projections."""
 
     def __init__(

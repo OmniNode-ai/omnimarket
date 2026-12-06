@@ -50,7 +50,7 @@ from omnimarket.nodes.node_integration_projection_compute.handlers import (
     HandlerIntegrationProjection,
 )
 from omnimarket.nodes.node_integration_reading_publish_effect.handlers import (
-    HandlerIntegrationReadingPublish,
+    IntegrationReadingPublishPass,
 )
 
 NODE = "node_integration_reading_publish_effect"
@@ -106,7 +106,7 @@ async def run(
     chain = _chain(sink, clock)
     chain.start()
     projection = HandlerIntegrationProjection().handle(batch)
-    handler = HandlerIntegrationReadingPublish(
+    handler = IntegrationReadingPublishPass(
         publisher=publisher, producer=producer, event_publisher=event_publisher
     )
     try:
