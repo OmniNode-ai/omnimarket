@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import logging
 import sqlite3
 from collections.abc import Iterator
@@ -206,9 +207,33 @@ def test_a_key_added_through_onex_models_add_is_in_no_response_and_no_log(
         "omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup.default_evidence_db_path",
         lambda: store,
     )
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 2): a NEW key that fails its
+    # test is not saved, so the first add passes its test and is saved, and the
+    # second (a re-add) fails and leaves the first key in place.
+    calls: list[str] = []
+
+    def pinned(backend_id: str, model: str | None = None) -> tuple[int, str, str]:
+        calls.append(backend_id)
+        if len(calls) > 1:
+            return 1, "", "onex delegate failed: stubbed test delegation"
+        receipt = store.parent / "runs" / "run-1" / "receipt.json"
+        receipt.parent.mkdir(parents=True)
+        receipt.write_text(
+            json.dumps(
+                {
+                    "status": "success",
+                    "backend_id": backend_id,
+                    "model": "openai/gpt-5-nano",
+                    "endpoint": "https://provider.invalid/v1",
+                }
+            ),
+            encoding="utf-8",
+        )
+        return 0, "{}", f"receipt: {receipt}"
+
     monkeypatch.setattr(
         "omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup.run_pinned_delegation",
-        lambda _backend: (1, "", "onex delegate failed: stubbed test delegation"),
+        pinned,
     )
     monkeypatch.setattr(
         "omnimarket.handlers.routing.byok_model_discovery.get_models_json",
@@ -235,13 +260,19 @@ def test_a_key_added_through_onex_models_add_is_in_no_response_and_no_log(
             added.exit_code,
             added.output,
         )
-        # The stubbed test delegation fails, so the terminal exits 1 with the key stored.
-        assert added.exit_code == 1, added.output
-    # F5: the store holds the newest key. Read before the remove: once the row is
+        # The first add's test passes; the re-add's fails, so it exits 1.
+        assert added.exit_code == (0 if key == _FIRST else 1), added.output
+    assert len(calls) == 2  # both adds ran their test
+    # F5: the store holds the saved (first) key. Read before the remove: once the row is
     # deleted its bytes may or may not survive in a freed page.
-    assert _SECOND.encode() in store.read_bytes()
+    assert _FIRST.encode() in store.read_bytes()
     listed = client.get("/models")
     seen["GET /models"] = (listed.status_code, listed.text)
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 2): the saved key's next test
+    # fails, so it is no longer the last usable provider and may be removed.
+    retest = CliRunner().invoke(models_group, ["test", "openrouter"])
+    seen["onex models test openrouter"] = (retest.exit_code, retest.output)
+    assert retest.exit_code == 1, retest.output
     removed = CliRunner().invoke(models_group, ["remove", "openrouter"])
     seen["onex models remove openrouter"] = (removed.exit_code, removed.output)
     assert removed.exit_code == 0, removed.output

@@ -725,8 +725,10 @@ __all__: list[str] = [
     "LOCAL_MODEL_TESTS_FILE",
     "MODEL_CHOSEN_BY_CATALOGUE",
     "MODEL_CHOSEN_BY_CUSTOMER",
+    "SETTINGS_UNREADABLE_START",
     "LocalByokCredentialError",
     "LocalByokCredentialStore",
+    "LocalSettingsUnreadableError",
     "default_evidence_db_path",
     "local_byok_key_test_failed",
     "local_credential_registered_at",
@@ -742,7 +744,50 @@ __all__: list[str] = [
     "resolve_local_byok_model_chooser",
     "revoke_local_byok_credential",
     "set_local_byok_credential_models",
+    "settings_unreadable_words",
 ]
+
+
+#: OMN-26620 AC118: the words a damaged settings file gets, from the onex CLI and
+#: the onex TUI alike. The TUI finds the sentence in the CLI's output by this start.
+SETTINGS_UNREADABLE_START: Final = "onex could not read its settings file"
+
+
+def settings_unreadable_words(db_path: Path) -> str:
+    """The one sentence for a settings file that cannot be read: what happened,
+    what to do and what it costs. Names the file; never SQLite's own words."""
+    try:
+        shown = "~/" + db_path.relative_to(Path.home()).as_posix()
+    except ValueError:
+        shown = str(db_path)
+    return (
+        f"{SETTINGS_UNREADABLE_START} ({shown}). It may be damaged. Move it aside "
+        "and run onex setup again; your keys will need to be added again."
+    )
+
+
+class LocalSettingsUnreadableError(LocalByokCredentialError):
+    """The local settings database is damaged (truncated or not a database).
+
+    A lock held by another process is not this: that stays SQLite's own
+    ``OperationalError`` so a busy file is never called damaged.
+    """
+
+
+def _is_damage(error: sqlite3.DatabaseError) -> bool:
+    said = str(error).lower()
+    return type(error) is sqlite3.DatabaseError or any(
+        word in said for word in ("malformed", "not a database")
+    )
+
+
+def _zero_byte_file_lost_keys(db_path: Path) -> bool:
+    """Whether a file with no bytes once held keys: the saved model tests name one."""
+    try:
+        saved = json.loads(local_model_tests_path(db_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return bool(saved)
 
 
 # OMN-23413: the secret-store I/O boundary stays in this adapter (imperative-contract guard).
@@ -755,7 +800,21 @@ def open_local_credentials(db_path: Path) -> sqlite3.Connection:
     sanctioned boundary for a direct ``sqlite3.connect`` (omnibase_core
     ``node_no_raw_sqlite3_check_compute``).
     """
-    db_path.parent.mkdir(parents=True, exist_ok=True)
+    # OMN-26620 Amendment 23 fixer f10, item 5: ~/.omninode/delegation is 0700.
+    from omnimarket.private_files import make_private_dirs
+
+    make_private_dirs(db_path.parent)
+    # OMN-26620 Amendment 23 items 6 and f9: a file with no bytes is what sqlite
+    # and ``touch`` leave for a moment before the tables are written, so on its own
+    # it is "no providers yet" and is set up below. It is damage only when something
+    # beside it shows keys were stored (the saved model tests), because then the
+    # contents were lost and reading it as empty would hide the lost keys.
+    if (
+        db_path.exists()
+        and db_path.stat().st_size == 0
+        and _zero_byte_file_lost_keys(db_path)
+    ):
+        raise LocalSettingsUnreadableError(settings_unreadable_words(db_path))
     # OMN-18695: make the file owner-only BEFORE a value can be written into
     # it. ``touch(mode=0o600)`` then ``chmod``, rather than tightening after
     # the write: letting sqlite create it at the umask default leaves a window
@@ -768,6 +827,10 @@ def open_local_credentials(db_path: Path) -> sqlite3.Connection:
     # OMN-17427: close on setup failure so its traceback cannot retain a write lock.
     try:
         conn.row_factory = sqlite3.Row
+        # OMN-26620 AC119: a deleted or rolled-back key must not stay readable in
+        # a freed page of the file, so every connection that can write a
+        # credential clears freed pages.
+        conn.execute("PRAGMA secure_delete = ON")
         # OMN-21059: the model list cascades off its credential row, so a delete or
         # a replace of the row can never leave a stale list behind.
         conn.execute("PRAGMA foreign_keys = ON")
@@ -804,7 +867,11 @@ def open_local_credentials(db_path: Path) -> sqlite3.Connection:
             f"(SELECT secret_ref FROM {LOCAL_CREDENTIAL_MODEL_TABLE})"
         )
         conn.commit()
-    except BaseException:
+    except BaseException as error:
         conn.close()
+        if isinstance(error, sqlite3.DatabaseError) and _is_damage(error):
+            raise LocalSettingsUnreadableError(
+                settings_unreadable_words(db_path)
+            ) from error
         raise
     return conn

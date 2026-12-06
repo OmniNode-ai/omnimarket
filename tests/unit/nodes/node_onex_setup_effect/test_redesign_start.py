@@ -99,7 +99,9 @@ async def test_start_screen_is_a_compact_header_not_the_banner(
 @pytest.mark.parametrize(("width", "height"), _SIZES)
 async def test_tips_show_on_the_first_launch_only(width: int, height: int) -> None:
     """D3: the second launch of the same install shows no tips."""
-    tip = tui_design().words["tips_first_launch"]
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 21): the first tip follows
+    # the setup state; models and delegation on read as ready (AC133).
+    tip = tui_design().words["tips_ready"]
     first = OnexTui(load_status=_ready)
     async with first.run_test(size=(width, height)) as pilot:
         await _launch(pilot)
@@ -156,7 +158,7 @@ async def test_the_default_theme_is_onex_dark_on_its_own_background() -> None:
         await _launch(pilot)
         assert str(app.theme) == "onex-dark"
         theme = app.available_themes["onex-dark"]
-        assert theme.background == "#111318"
+        assert theme.background == "#000000"  # AC10, operator 2026-12-05: true black
         assert theme.background != "ansi_default"
 
 

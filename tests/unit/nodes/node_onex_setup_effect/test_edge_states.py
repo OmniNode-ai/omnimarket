@@ -141,7 +141,13 @@ async def test_an_80_column_model_tab_still_shows_each_status() -> None:
 async def test_an_80_column_model_tab_has_no_stray_scrollbar_glyph() -> None:
     """E5."""
     rows = await _tab_rows("/model", (80, 24), long=True)
-    stray = [r for r in rows if any(g in r for g in "▏▎▍▌▋▊▉")]
+    # AC25 amended 2026-12-05: the selected row's bar at its left edge is not
+    # a scrollbar; any other such glyph is.
+    stray = [
+        r
+        for r in rows
+        if any(g in r.lstrip(" │").removeprefix("\u258c") for g in "▏▎▍▌▋▊▉")
+    ]
     assert not stray, "\n".join(rows)
 
 

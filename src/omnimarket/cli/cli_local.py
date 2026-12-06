@@ -30,6 +30,8 @@ the distribution that owns the store, and it is deliberately the only one.
 from __future__ import annotations
 
 import asyncio
+import copy
+import inspect
 import logging
 import os
 import socket
@@ -84,7 +86,7 @@ __all__ = ["dashboard_command", "identity_command", "init_command", "local_group
 
 @click.group("local")
 def local_group() -> None:  # stub-ok: click group, subcommands added below
-    """Manage this local ONEX deployment."""
+    """Manage this local onex deployment."""
 
 
 @local_group.command("init")
@@ -177,14 +179,24 @@ def _free_port(host: str) -> int:
 
 
 def _start_fault(
-    fault: EnumDashboardStartFault, error: BaseException, owned: bool
+    fault: EnumDashboardStartFault,
+    error: BaseException,
+    owned: bool,
+    cause: str | None = None,
 ) -> click.ClickException:
-    """The cause goes to the log; the person reads one plain sentence (AC37)."""
+    """The cause goes to the log; the person reads one plain sentence (AC37).
+
+    ``cause`` is a short plain phrase, such as "port 8790 is in use", said in
+    the log and in the sentence (A23 item 32)."""
     with os.fdopen(open_dashboard_log(), "a") as log:
+        if cause:
+            log.write(f"onex dashboard: could not start: {cause}\n")
         traceback.print_exception(error, file=log)
     if owned:
-        click.echo(DASHBOARD_FAULT_PREFIX + fault.value)
-    return click.ClickException(fault.sentence)
+        click.echo(
+            DASHBOARD_FAULT_PREFIX + fault.value + (f": {cause}" if cause else "")
+        )
+    return click.ClickException(fault.said(cause))
 
 
 def _record_foreground(request: ModelLocalDashboardServeRequest) -> None:
@@ -206,22 +218,66 @@ def _record_foreground(request: ModelLocalDashboardServeRequest) -> None:
         )
 
 
+# A23 item 24 (AC136): `onex dashboard --help` is short customer help; the
+# notes for the people who build onex, and --overlay, show under --help-all.
+_DASHBOARD_NOTES = """
+    With no subcommand, serves this install's projection exposures to the local
+    dashboard in the foreground (OMN-19976). `onex dashboard` is a top-level
+    command (plan T2.3) registered from cli_local, the local deployment surface
+    (canonical file shape, OMN-20304); node_local_dashboard_serve_effect owns the
+    serving. --overlay names a document carrying dashboard.bind (host:port,
+    loopback only).
+"""
+
+
+def _dashboard_help_all(
+    ctx: click.Context, _param: click.Parameter, value: bool
+) -> None:
+    """``--help-all``: every option and the developer notes, on a copy of the group."""
+    if not value or ctx.resilient_parsing:
+        return
+    everything = copy.copy(ctx.command)
+    shown = []
+    for param in ctx.command.params:
+        param = copy.copy(param)
+        if isinstance(param, click.Option):
+            param.hidden = False
+        shown.append(param)
+    everything.params = shown
+    everything.help = (
+        f"{inspect.cleandoc(ctx.command.help or '')}\n\nDeveloper notes\n\n"
+        f"{inspect.cleandoc(_DASHBOARD_NOTES)}"
+    )
+    click.echo(everything.get_help(ctx), color=ctx.color)
+    raise click.exceptions.Exit(0)
+
+
 @click.group("dashboard", invoke_without_command=True)
 @click.option(
     "--overlay",
     "overlay_path",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
     default=None,
+    hidden=True,
     help="Overlay document carrying dashboard.bind (host:port, loopback only).",
+)
+@click.option(
+    "--help-all",
+    is_flag=True,
+    is_eager=True,
+    expose_value=False,
+    callback=_dashboard_help_all,
+    help="Show every option and the notes for developers.",
 )
 @click.pass_context
 def dashboard_command(ctx: click.Context, overlay_path: Path | None) -> None:
-    """Serve this install's projection exposures to the local dashboard (OMN-19976).
+    """Start, stop or open your onex dashboard.
 
-    ``onex dashboard`` is a top-level command (plan T2.3) registered from this
-    module, the local deployment surface, so it adds no new CLI file
-    (canonical file shape, OMN-20304). node_local_dashboard_serve_effect owns
-    the serving.
+    \b
+    Examples:
+      onex dashboard start         start it on this computer
+      onex dashboard open --local  open it in your browser
+      onex dashboard stop          stop it
     """
     if ctx.invoked_subcommand is not None:
         if overlay_path is not None:
@@ -253,7 +309,12 @@ def dashboard_command(ctx: click.Context, overlay_path: Path | None) -> None:
     try:
         pages = ensure_bundle()
     except DashboardBundleError as exc:
-        raise _start_fault(EnumDashboardStartFault.PAGES, exc, owned) from exc
+        raise _start_fault(
+            EnumDashboardStartFault.PAGES,
+            exc,
+            owned,
+            "the dashboard files are missing or damaged",
+        ) from exc
     try:
         identity = read_local_tenant_identity()
     except (LocalTenantIdentityError, sqlite3.Error, OSError) as exc:
@@ -287,7 +348,9 @@ def dashboard_command(ctx: click.Context, overlay_path: Path | None) -> None:
     except DashboardUpgradeError as exc:
         raise _start_fault(EnumDashboardStartFault.UPGRADE, exc, owned) from exc
     except DashboardPortError as exc:
-        raise _start_fault(EnumDashboardStartFault.PORT, exc, owned) from exc
+        raise _start_fault(
+            EnumDashboardStartFault.PORT, exc, owned, f"port {port} is in use"
+        ) from exc
     except sqlite3.Error as exc:
         raise _start_fault(EnumDashboardStartFault.STORE, exc, owned) from exc
 

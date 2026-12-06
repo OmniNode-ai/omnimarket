@@ -97,7 +97,10 @@ async def test_f3_an_error_line_sends_no_control_character(bad: str) -> None:
         await app._delegate("hi")
         await sup.settle(pilot)
         copied = "\n".join(block.plain for block in pane.blocks)
-    assert "broke" in copied
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 1): the CLI's own text no
+    # longer reaches the screen; the plain sentence does, with no control
+    # character (AC113).
+    assert "The task did not run" in copied
     assert bad not in copied
 
 

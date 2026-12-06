@@ -68,7 +68,7 @@ def _dashboard_lifecycle(
             observation = owner.observe(plan)
     except DashboardStartError as error:
         _log_cause(error)
-        raise click.ClickException(error.fault.sentence) from error
+        raise click.ClickException(error.sentence) from error
     except sqlite3.Error as error:
         # OMN-25070: the local store was busy past the read timeout or is damaged.
         _log_cause(error)
@@ -112,21 +112,21 @@ def _log_cause(error: BaseException) -> None:
 @click.command("start")
 @click.option("--json", "json_output", is_flag=True)
 def dashboard_start(json_output: bool) -> None:
-    """Start the authenticated local dashboard, or reuse its healthy process."""
+    """Start your dashboard on this computer, or reuse the one running."""
     _dashboard_lifecycle("start", json_output)
 
 
 @click.command("status")
 @click.option("--json", "json_output", is_flag=True)
 def dashboard_status(json_output: bool) -> None:
-    """Read the dashboard's current process, session and tenant readiness."""
+    """Say whether your dashboard is running and ready."""
     _dashboard_lifecycle("status", json_output)
 
 
 @click.command("stop")
 @click.option("--json", "json_output", is_flag=True)
 def dashboard_stop(json_output: bool) -> None:
-    """Stop only the recorded ONEX dashboard process."""
+    """Stop the dashboard onex started."""
     _dashboard_lifecycle("stop", json_output)
 
 
@@ -169,7 +169,7 @@ def _open_local(json_output: bool, correlation_id: str | None = None) -> None:
         found = HandlerSetupDashboard().open_address(correlation_id)
     except DashboardStartError as error:
         _log_cause(error)
-        raise click.ClickException(error.fault.sentence) from error
+        raise click.ClickException(error.sentence) from error
     except (OSError, RuntimeError, ValueError, httpx.HTTPError) as error:
         raise click.ClickException(
             "The local dashboard could not be read. Stop it and start it again."
@@ -203,7 +203,7 @@ def _open_local(json_output: bool, correlation_id: str | None = None) -> None:
     help="Open this run's Workflow page instead of the front page.",
 )
 def dashboard_open(json_output: bool, correlation_id: str | None, local: bool) -> None:
-    """Open the hosted dashboard for the selected environment in the browser."""
+    """Open your dashboard in the browser (--local: the one on this computer)."""
     if correlation_id is not None:
         correlation_id = correlation_id.strip()
         if not correlation_id:

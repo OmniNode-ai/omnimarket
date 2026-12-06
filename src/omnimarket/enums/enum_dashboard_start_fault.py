@@ -9,6 +9,7 @@ an exception, an error number or a store path; the log they name holds those.
 
 from __future__ import annotations
 
+import re
 from enum import StrEnum, unique
 from typing import Final
 
@@ -38,12 +39,18 @@ class EnumDashboardStartFault(StrEnum):
     @property
     def sentence(self) -> str:
         """What it tripped on, the fix, and where the details are."""
-        return f"{_SENTENCES[self]} Details: {DASHBOARD_LOG_SHOWN}"
+        return self.said()
+
+    def said(self, cause: str | None = None) -> str:
+        """The same, naming the cause in plain words when one is known (A23 item 32)."""
+        template = _WITH_CAUSE.get(self) if cause else None
+        base = template.format(cause=cause) if template else _SENTENCES[self]
+        return f"{base} Details: {DASHBOARD_LOG_SHOWN}"
 
 
 _SENTENCES: Final[dict[EnumDashboardStartFault, str]] = {
     EnumDashboardStartFault.PAGES: (
-        "The dashboard pages could not be loaded. Reinstall onex, then start it again."
+        "The dashboard files are missing: run `onex update`, then start it again."
     ),
     EnumDashboardStartFault.PORT: (
         "The dashboard could not open its local port. Close what is using it, "
@@ -65,14 +72,49 @@ _SENTENCES: Final[dict[EnumDashboardStartFault, str]] = {
         "Another dashboard start is running. Wait for it, then try again."
     ),
     EnumDashboardStartFault.SILENT: (
-        "The dashboard started but did not answer. Run `onex dashboard stop`, "
-        "then start it again."
+        "The dashboard started but did not answer, and onex closed it. Start it "
+        "again; if it repeats, run onex doctor."
     ),
     EnumDashboardStartFault.STOPPED: (
         "The dashboard stopped before it was ready. Start it again; if it "
         "repeats, run onex doctor."
     ),
 }
+
+
+#: The same faults when the cause is known (A23 item 32); ``{cause}`` is a
+#: short plain phrase such as "port 8790 is in use".
+_WITH_CAUSE: Final[dict[EnumDashboardStartFault, str]] = {
+    EnumDashboardStartFault.PORT: (
+        "The dashboard could not open its local port ({cause}). Close what is "
+        "using it, then start it again."
+    ),
+    EnumDashboardStartFault.SILENT: (
+        "The dashboard started but did not answer ({cause}). onex closed it; "
+        "start it again."
+    ),
+}
+
+
+def _cause_pattern(template: str) -> re.Pattern[str]:
+    head, _, tail = template.partition("{cause}")
+    return re.compile(
+        re.escape(head)
+        + r"[^()]+"
+        + re.escape(tail)
+        + re.escape(f" Details: {DASHBOARD_LOG_SHOWN}")
+        + "$"
+    )
+
+
+_CAUSE_PATTERNS: Final = tuple(_cause_pattern(t) for t in _WITH_CAUSE.values())
+
+
+def is_dashboard_sentence(text: str) -> bool:
+    """A failure sentence the lifecycle says, with or without a named cause."""
+    return text in dashboard_sentences() or any(
+        pattern.match(text) for pattern in _CAUSE_PATTERNS
+    )
 
 
 #: Said when reading or stopping the dashboard failed on nothing named above.

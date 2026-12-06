@@ -64,8 +64,14 @@ async def test_docker_plain_names(size: tuple[int, int]) -> None:
         assert set(cards) == {"Self-hosted stack", "What it is"}
         left, right = cards["Self-hosted stack"], cards["What it is"]
         assert right.region.x == left.region.right + 1
-        assert left.region.y == made.screen.query_one("#page-title").region.bottom + 1
-        assert made.screen.query_one("#hint").region.y == left.region.bottom + 1
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 40): below 30 rows
+        # there is no blank row under the title.
+        gap = 1 if size[1] >= 30 else 0
+        assert left.region.y == made.screen.query_one("#page-title").region.bottom + gap
+        # AC78 amended 2026-12-05 ("fit, pairs end together"): both panels end
+        # on one row, where their words end, above the key line.
+        assert right.region.bottom == left.region.bottom
+        assert made.screen.query_one("#hint").region.y >= left.region.bottom + 1
         for panel in cards.values():
             lines = text_in(made, panel).splitlines()
             assert not lines[1].strip(" │")
@@ -92,7 +98,9 @@ async def test_docker_plain_names(size: tuple[int, int]) -> None:
         assert "…" not in text_in(made, left) + text_in(made, right)
         assert (
             screen_lines(made)[-1].strip()
-            == "s stop · enter show log · esc back · ? keys"
+            # Amended 2026-12-06 (OMN-26620 Amendment 23, item 35): r refresh,
+            # a key Docker binds, is in its footer.
+            == "s stop · r refresh · enter show log · esc back · ? keys"
         )
 
 

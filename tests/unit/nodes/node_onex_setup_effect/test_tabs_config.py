@@ -91,7 +91,8 @@ async def test_models_found_line(size: tuple[int, int]) -> None:
     async with app.run_test(size=size) as pilot:
         await _open(pilot, app)
         text = sup.screen_text(app)
-    assert "24 models found · Space to tick" in text, text
+    # Amended 2026-12-06 (operator: key names lowercase in sentences too).
+    assert "24 models found · space to tick" in text, text
 
 
 @pytest.mark.parametrize("size", sup.SIZES)

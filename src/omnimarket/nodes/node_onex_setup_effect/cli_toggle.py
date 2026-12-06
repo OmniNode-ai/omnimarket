@@ -116,7 +116,18 @@ class ToggleSwitch(Static, can_focus=True):
         self.on: bool | None = None
         self.drawn = Text()
 
-    def draw(self, on: bool | None, word: str, paint: Mapping[str, str]) -> None:
+    def draw(
+        self,
+        on: bool | None,
+        word: str,
+        paint: Mapping[str, str],
+        *,
+        phase: int | None = None,
+        toward_on: bool = True,
+    ) -> None:
+        """``phase`` and ``toward_on``: a switch in motion, for a switch that
+        draws one; the pill shows its word."""
+        del phase, toward_on
         self.on = on
         self.drawn = pill(
             on, word, track=paint["track"], knob=paint["knob"], ink=paint["ink"]

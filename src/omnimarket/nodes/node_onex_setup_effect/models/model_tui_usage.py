@@ -75,6 +75,11 @@ class ModelTuiUsage(BaseModel):
     recent: tuple[ModelTuiTask, ...] = ()
     handled_today: int | None = None
     kept_today: int | None = None
+    #: OMN-26620 AC143: today's tasks that failed and did not go back to Claude.
+    failed_today: int | None = None
+    #: OMN-26620 A23 item 33: a read that really failed (a broken store), told
+    #: apart from nothing recorded yet, which is not an error.
+    unreadable: bool = False
     dashboard_since: datetime | None = None
     tested_at: dict[str, datetime] = Field(default_factory=dict)
     tests: dict[str, ModelTuiModelTest] = Field(default_factory=dict)

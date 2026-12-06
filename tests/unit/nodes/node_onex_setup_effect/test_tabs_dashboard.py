@@ -54,7 +54,10 @@ async def test_the_local_panel_says_its_state(size: tuple[int, int]) -> None:
     # AC77 capitalizes the state and puts the address on its line.
     for running, said in ((True, "● Running"), (False, "○ Stopped")):
         text = await _text(size, running)
-        assert text.index("─ Local") < text.index(said), text
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 37): below 30 rows
+        # the local dashboard is one line, "Local dashboard  <state>".
+        local = "─ Local" if size[1] >= 30 else "Local dashboard  "
+        assert text.index(local) < text.index(said), text
 
 
 @pytest.mark.parametrize("size", sup.SIZES)
@@ -190,15 +193,22 @@ async def test_the_cloud_dashboard_is_coming_soon(
     async with app.run_test(size=size) as pilot:
         await sup.open_tab(pilot, app, "dashboard")
         text = sup.screen_text(app)
-        assert text.index("─ Local") < text.index("─ Cloud")
-        assert "○ Coming soon" in text
         assert "cloud.test" not in text
         assert "Open cloud" not in text
         assert "open cloud" not in text
+        assert "? keys" in text
+        if size[1] < 30:
+            # Amended 2026-12-06 (OMN-26620 Amendment 23, item 37): below 30
+            # rows Local and Cloud share one line, Cloud at its right.
+            assert text.index("Local dashboard") < text.index("Cloud: coming soon"), (
+                text
+            )
+            return
+        assert text.index("─ Local") < text.index("─ Cloud")
+        assert "○ Coming soon" in text
         soon = app.screen.query_one("#csoon").region
         assert soon.height == 1
         assert soon.bottom <= app.screen.query_one("#hint").region.y
-        assert "? keys" in text
 
 
 @pytest.mark.parametrize("running", [True, False])

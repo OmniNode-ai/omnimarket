@@ -57,9 +57,11 @@ def test_no_words_name_a_config_tab() -> None:
     said = _strings(tui_design().model_dump())
     old = [s for s in said if re.search(r"\bConfig\b", s)]
     assert not old, old
-    renamed = [s for s in said if "Providers tab" in s]
-    # Counted over every page's words, the retest's key sentence (AC64) included.
-    assert len(renamed) == 6, renamed
+    # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the menu and every hint name /config and /model, not /providers or /models.
+    assert not [s for s in said if "Providers tab" in s]
+    # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the command is /config or /model; /providers and /models are no longer commands.
+    renamed = [s for s in said if "on Providers (/config)" in s]
+    assert len(renamed) >= 6, renamed
 
 
 @pytest.mark.parametrize("size", [(120, 34), (80, 24)])
@@ -79,8 +81,9 @@ async def test_keys_window_lists_the_page_keys(size: tuple[int, int]) -> None:
             await settle(pilot, 3)
             seen += "\n" + "\n".join(screen_lines(the_app))
         assert "Providers" in seen, seen
-        assert re.search(r"pageup\s+scroll the Details up", seen), seen
-        assert re.search(r"pagedown\s+scroll the Details down", seen), seen
+        # Amended 2026-12-05 (key audit 1, 3): pgup, pgdn, lowercase.
+        assert re.search(r"pgup\s+scroll the details up", seen), seen
+        assert re.search(r"pgdn\s+scroll the details down", seen), seen
 
 
 @pytest.mark.parametrize("size", [(120, 34), (80, 24)])

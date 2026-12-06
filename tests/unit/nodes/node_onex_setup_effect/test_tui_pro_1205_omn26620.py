@@ -186,7 +186,10 @@ async def test_the_week_panel_is_as_tall_as_what_it_shows() -> None:
         await _dashboard(pilot)
         week = the_app.screen.query_one("#week-panel").region
         by_model = the_app.screen.query_one("#by-model").region
-    assert week.height <= 15, week
+        tiles = the_app.screen.query_one("#week-tiles")
+        # 2026-12-05: from 40 rows the panel also holds the tiles above the chart.
+        extra = tiles.outer_size.height if tiles.display else 0
+    assert week.height <= 15 + extra, week
     assert by_model.y - week.bottom <= 1, (week, by_model)
 
 

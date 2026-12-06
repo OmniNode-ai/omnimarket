@@ -74,12 +74,30 @@ UPGRADE_SECONDS = 600.0
 _ADDRESS_SECONDS = 180.0
 
 
+def _log_start_cause(home: Path, cause: str) -> None:
+    """The cause, as a plain line in the dashboard log (A23 item 32)."""
+    from omnimarket.nodes.node_local_dashboard_serve_effect.handlers.handler_local_dashboard_serve import (
+        open_dashboard_log,
+    )
+
+    with contextlib.suppress(OSError), os.fdopen(open_dashboard_log(home), "a") as log:
+        log.write(f"onex: the dashboard started but did not answer: {cause}\n")
+
+
 class DashboardStartError(RuntimeError):
     """A start that failed on one named fault (OMN-26620 AC37)."""
 
-    def __init__(self, fault: EnumDashboardStartFault) -> None:
-        super().__init__(fault.sentence)
+    def __init__(
+        self, fault: EnumDashboardStartFault, cause: str | None = None
+    ) -> None:
+        super().__init__(fault.said(cause))
         self.fault = fault
+        self.cause = cause
+
+    @property
+    def sentence(self) -> str:
+        """What a person reads: the fault, with its cause when one is known."""
+        return self.fault.said(self.cause)
 
 
 def mint_dashboard_token() -> SecretStr:
@@ -173,6 +191,33 @@ class HandlerSetupDashboard:
             and answer.get("dashboard_protocol") == DASHBOARD_PROTOCOL
             and (pages is None or answer.get("dashboard_pages") == pages)
         )
+
+    def _why_silent(self, record: ModelSetupDashboardProcess, token: str) -> str:
+        """Why a started server did not answer, in plain words, from one more look."""
+        port = urlsplit(record.url).port
+        try:
+            with httpx.Client(
+                timeout=3, trust_env=False, follow_redirects=False
+            ) as client:
+                response = client.get(
+                    record.url + "/projections",
+                    headers={"authorization": "Bearer " + token},
+                )
+        except httpx.ConnectError:
+            return f"nothing is listening on port {port}"
+        except httpx.HTTPError:
+            return "it took too long to answer"
+        if response.status_code in (401, 403):
+            return "it did not accept this start"
+        if response.status_code != 200:
+            return f"another program answers on port {port}"
+        return "it is an older onex dashboard"
+
+    def running_url(self) -> str | None:
+        """The address of onex's dashboard when it runs and answers, else None
+        (the /doctor row, A23 item 25)."""
+        record = self._read()
+        return record.url if record is not None and self._ready(record) else None
 
     def observe(self, plan: ModelSetupPlan) -> ModelSetupObservation:
         try:
@@ -403,8 +448,12 @@ class HandlerSetupDashboard:
                             self.on_updating()
                         continue
                     if said.startswith(DASHBOARD_FAULT_PREFIX):
-                        fault = said.removeprefix(DASHBOARD_FAULT_PREFIX)
-                        raise DashboardStartError(EnumDashboardStartFault(fault))
+                        fault, _, cause = said.removeprefix(
+                            DASHBOARD_FAULT_PREFIX
+                        ).partition(": ")
+                        raise DashboardStartError(
+                            EnumDashboardStartFault(fault), cause or None
+                        )
                     prefix = b"onex dashboard: "
                     if not line.startswith(prefix):
                         continue
@@ -436,12 +485,16 @@ class HandlerSetupDashboard:
                         except httpx.TransportError:
                             pass  # still starting: retry until the readiness deadline
                         time.sleep(0.1)
-                    raise DashboardStartError(EnumDashboardStartFault.SILENT)
-                raise DashboardStartError(
-                    EnumDashboardStartFault.UPGRADE_UNFINISHED
-                    if upgrading
-                    else EnumDashboardStartFault.SILENT
-                )
+                    cause = self._why_silent(record, token)
+                    _log_start_cause(self._home, cause)
+                    raise DashboardStartError(EnumDashboardStartFault.SILENT, cause)
+                if upgrading:
+                    raise DashboardStartError(
+                        EnumDashboardStartFault.UPGRADE_UNFINISHED
+                    )
+                cause = "it printed no address in 3 minutes"
+                _log_start_cause(self._home, cause)
+                raise DashboardStartError(EnumDashboardStartFault.SILENT, cause)
             except BaseException:
                 if process.poll() is None:
                     process.terminate()

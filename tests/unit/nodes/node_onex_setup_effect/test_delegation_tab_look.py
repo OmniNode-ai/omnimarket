@@ -100,11 +100,10 @@ async def test_the_toggle_stands_out_on_every_theme(delegation: str) -> None:
             await sup.settle(pilot, 3)
             assert isinstance(app.screen, DelegationScreen)
             paint = app.screen.toggle_paint(delegation == "hook")
-            ground = app.screen.query_one("#deleg").styles.background
-            if ground.a == 0:  # the terminal's own ground: dark or light
-                ground = (
-                    Color(0, 0, 0) if app.current_theme.dark else Color(255, 255, 255)
-                )
+            # Amended 2026-12-05 (operator: more contrast): the track now stands
+            # out from the page (3:1, test_delegation_switching_1205 C1), so the
+            # knob and word are measured on the track they sit on.
+            ground = Color.parse(paint["track"])
             for part in ("knob", "ink"):
                 shown = ground + Color.parse(paint[part])
                 gap = abs(shown.brightness - ground.brightness)

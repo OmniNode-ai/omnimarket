@@ -1135,6 +1135,7 @@ def _is_retryable_transport_failure(
 _TYPED_ACCOUNT_OR_MODEL_REFUSALS: frozenset[EnumDelegationFailureClass] = frozenset(
     {
         EnumDelegationFailureClass.PROVIDER_BILLING,
+        EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED,
         EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND,
     }
 )

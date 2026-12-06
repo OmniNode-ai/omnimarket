@@ -38,17 +38,29 @@ def _no_models_dev_list() -> Iterator[None]:
 
 
 @pytest.mark.parametrize(
-    ("provider", "base"),
+    ("provider", "base", "models_url"),
     [
-        ("opencode", "https://opencode.ai/inference/openai/v1"),
-        ("opencode-go", "https://opencode.ai/inference/go/openai/v1"),
+        (
+            "opencode",
+            "https://opencode.ai/inference/openai/v1",
+            # Amended 2026-12-06 (OMN-26620 Amendment 23, item 15): the DOCUMENTED
+            # list URLs (opencode.ai/docs/console/models, opencode.ai/docs/go).
+            "https://opencode.ai/inference/v1/models",
+        ),
+        (
+            "opencode-go",
+            "https://opencode.ai/inference/go/openai/v1",
+            "https://opencode.ai/inference/go/v1/models",
+        ),
     ],
 )
-def test_e1_e3_its_own_addresses_and_key_page(provider: str, base: str) -> None:
+def test_e1_e3_its_own_addresses_and_key_page(
+    provider: str, base: str, models_url: str
+) -> None:
     row = backends.resolve_byok_provider_backend(provider)
     assert row is not None
     assert row.endpoint_url == f"{base}/chat/completions"
-    assert row.models_url == f"{base}/models"
+    assert row.models_url == models_url
     assert row.key_page == "https://opencode.ai/console"
     assert row.customer_chooses_model
 

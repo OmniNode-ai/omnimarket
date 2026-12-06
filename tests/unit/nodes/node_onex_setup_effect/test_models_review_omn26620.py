@@ -150,7 +150,8 @@ async def test_a_failed_model_is_skipped_and_never_first(
     the_app = app(chosen=chosen, reading=reading)
     async with the_app.run_test(size=size) as pilot:
         await _open(pilot)
-        screen = screen_text(the_app)
+        # AC25 amended 2026-12-05: the selected row's bar sits in its first cell.
+        screen = screen_text(the_app).replace("\u258c", " ")
         lines = screen.splitlines()
         heading = next(i for i, s in enumerate(lines) if "SKIPPED" in s)
         failed = next(
@@ -160,7 +161,7 @@ async def test_a_failed_model_is_skipped_and_never_first(
         )
         assert failed > heading, screen
         assert " 1 " not in lines[failed], screen
-        first = _lines(the_app, "aion-3.0", "$")[0]
+        first = _lines(the_app, "aion-3.0", "$")[0].replace("\u258c", " ")
         assert " 1 " in first, screen
 
 
@@ -296,7 +297,8 @@ async def test_the_details_of_a_middle_row_can_be_reached() -> None:
         await pilot.press("pagedown")
         await settle(pilot, 8)
         assert _grid(the_app).cursor_row == at
-        assert _lines(the_app, "╭─ model-01"), screen_text(the_app)
+        # Amended 2026-12-06 (OMN-26620 Amendment 22, AC110): full ids, never cut.
+        assert _lines(the_app, "╭─ vendor/model-01"), screen_text(the_app)
         assert _lines(the_app, "Context"), screen_text(the_app)
         assert _lines(the_app, "per 1M tokens"), screen_text(the_app)
         await pilot.press("pageup")

@@ -24,8 +24,11 @@ _TABS = ["config", "model", "delegation", "dashboard"]
 #: The hint line of each page, written out (amendment 16 AC63), so a wrong word
 #: in tui_design.yaml fails here.
 _FOOTER = {
-    "config": "enter models · t test · k change key · x remove · esc back · ? keys",
-    "model": "enter make 1st · t test · x remove · esc back · ? keys",
+    # Amended 2026-12-05 (key audit 6): ctrl+k changes the key.
+    "config": "enter models · t test · ctrl+k change key · x remove · esc back · ? keys",
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 35): d details, a key
+    # Models binds, is in its footer.
+    "model": "enter make 1st · t test · x remove · d details · esc back · ? keys",
     "delegation": "space turn off · esc back · ? keys",
     "dashboard": "r refresh · esc back · ? keys",
 }
@@ -49,6 +52,9 @@ async def test_footer_is_the_mockups_hint_line(size: tuple[int, int], tab: str) 
         await sup.open_tab(pilot, app, tab)
         # Words out of sight on a short window add how to read them.
         lines = [_inner(line).replace(" · pgdn more", "") for line in _lines(app)]
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 36): below 30 rows
+        # Models shows its details a pgdn away, where d details stands.
+        lines = [line.replace(" · pgdn details", " · d details") for line in lines]
     hits = [line for line in lines if _FOOTER[tab] in line]
     assert len(hits) == 1, (_FOOTER[tab], lines)
 

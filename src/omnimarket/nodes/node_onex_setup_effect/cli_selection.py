@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: MIT
 """The one selection style every list of the onex TUI uses (OMN-26620 AC25).
 
-The selected row is tinted across its width and bold. It has no marker and no
-solid fill, and a status in the row keeps its own colour. The share of the
-accent in the tint is ``selection.tint`` in tui_design.yaml.
+The selected row is tinted across its width and bold, with no solid fill, and
+a status in the row keeps its own colour. The share of the accent in the tint is
+``selection.tint`` in tui_design.yaml. Since the operator's 2026-12-05 pick the
+row also carries ``selection.bar`` in the accent at its left edge, drawn where
+the row's tint starts, so every list gets it from one place.
 """
 
 from __future__ import annotations
@@ -12,9 +14,13 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from rich.segment import Segment
+from rich.style import Style
 from rich.text import Text
 from textual.color import Color
 from textual.coordinate import Coordinate
+from textual.strip import Strip
+from textual.widget import Widget
 from textual.widgets import DataTable, OptionList
 from textual.widgets.option_list import Option
 
@@ -38,10 +44,137 @@ def tint(accent: str, surface: str) -> str:
 
 
 def prefix(selected: bool) -> str:
-    """What a row starts with: the same space selected or not, as AC25 marks a row
-    by its tint alone."""
+    """What a row starts with: the same space selected or not; the bar is drawn
+    over its first cell where the row is tinted (``with_bar``)."""
     del selected
     return INDENT
+
+
+def with_bar(widget: Widget, strip: Strip) -> Strip:
+    """A line of a list: on the tinted row, the bar in the accent on the tint, in
+    the row's first cell when it is a space, else in the margin cell before it."""
+    variables = widget.app.theme_variables
+    tinted, accent = variables.get(TINT), variables.get("accent")
+    if not tinted or not accent:
+        return strip
+    wanted = Color.parse(tinted).hex6.lower()
+    segments = list(strip)
+    margin: int | None = None
+    for at, segment in enumerate(segments):
+        if not segment.text or segment.control:
+            continue
+        ground = segment.style.bgcolor if segment.style else None
+        if ground is None or ground.triplet is None:
+            return strip
+        if ground.triplet.hex.lower() != wanted:
+            if segment.text.strip():
+                return strip  # a row that is not tinted
+            margin = at  # the list's own margin before the row
+            continue
+        mark = Segment(
+            tui_design().selection.bar,
+            Style(color=Color.parse(accent).rich_color, bgcolor=ground),
+        )
+        if segment.text[0] == " ":
+            rest = Segment(segment.text[1:], segment.style)
+            parts = [mark, *([rest] if rest.text else [])]
+            return Strip(
+                [*segments[:at], *parts, *segments[at + 1 :]], strip.cell_length
+            )
+        if margin is None:
+            return strip
+        before = segments[margin]
+        lead = Segment(before.text[:-1], before.style)
+        parts = [*([lead] if lead.text else []), mark]
+        return Strip(
+            [*segments[:margin], *parts, *segments[margin + 1 :]], strip.cell_length
+        )
+    return strip
+
+
+#: The tint an ANSI theme gives: none; the row is reverse video instead.
+ANSI_TINT = "ansi_default"
+#: The selected row in an ANSI theme: the terminal's own colours, swapped, so
+#: it reads on a light terminal and a dark one alike (Amendment 23, item 43).
+_REVERSED = Style(bold=True, reverse=True)
+
+
+def _reversed(strip: Strip, accent: str | None, bar: bool) -> Strip:
+    """The selected row's line in an ANSI theme: every cell in the terminal's
+    own colours swapped, none of the row's own, and on its first line the bar
+    in the accent on the terminal's ground."""
+    out = [
+        segment
+        if segment.control
+        else Segment(
+            segment.text,
+            _REVERSED + Style(meta=segment.style.meta if segment.style else None),
+        )
+        for segment in strip
+    ]
+    if bar and accent and out and out[0].text[:1] == " ":
+        head = out[0]
+        mark = Segment(
+            tui_design().selection.bar, Style(color=Color.parse(accent).rich_color)
+        )
+        out[0:1] = [
+            mark,
+            *([Segment(head.text[1:], head.style)] if head.text[1:] else []),
+        ]
+    return Strip(out, strip.cell_length)
+
+
+class RowBar:
+    """A list whose selected row carries the bar (2026-12-05): on the row's
+    first line only, and not while the list is scrolled sideways, where the
+    row's own left edge is out of sight (review 2026-12-05)."""
+
+    def render_line(self, y: int) -> Strip:
+        strip: Strip = super().render_line(y)  # type: ignore[misc]
+        variables = self.app.theme_variables  # type: ignore[attr-defined]
+        if variables.get(TINT) == ANSI_TINT:
+            selected, first = self._row_at(y)
+            if not selected:
+                return strip
+            bar = first and not getattr(self, "scroll_x", 0)
+            return _reversed(strip, variables.get("accent"), bar)
+        if getattr(self, "scroll_x", 0):
+            return strip
+        if isinstance(self, OptionList):
+            try:
+                _, line = self._lines[self.scroll_offset.y + y]
+            except IndexError:
+                return strip
+            if line:  # a later line of a row that wraps
+                return strip
+        return with_bar(self, strip)  # type: ignore[arg-type]
+
+    def _row_at(self, y: int) -> tuple[bool, bool]:
+        """Whether line ``y`` belongs to the selected row, and is its first."""
+        if isinstance(self, OptionList):
+            try:
+                index, line = self._lines[self.scroll_offset.y + y]
+            except IndexError:
+                return False, False
+            return index == self.highlighted, not line
+        if isinstance(self, DataTable):
+            if not (self.show_cursor and self.cursor_type == "row" and self.row_count):
+                return False, False
+            fixed = self.header_height if self.show_header else 0
+            for at in range(self.fixed_rows):
+                fixed_key = self._row_locations.get_key(at)
+                if fixed_key is not None:
+                    fixed += self.get_row_height(fixed_key)
+            if y >= fixed:
+                y += self.scroll_offset.y
+            try:
+                key, line = self._get_offsets(y)
+            except LookupError:
+                return False, False
+            if key == self._header_row_key:
+                return False, False
+            return self.get_row_index(key) == self.cursor_row, not line
+        return False, False
 
 
 def selection_css() -> str:
@@ -73,7 +206,7 @@ def _marked(label: str | Text, selected: bool) -> Text:
     return Text(f"{prefix(selected)}{label}")
 
 
-class SelectList(OptionList):
+class SelectList(RowBar, OptionList):
     """A list of plain labels with the marker in front of the highlighted one."""
 
     def __init__(
@@ -100,7 +233,7 @@ class SelectList(OptionList):
             self.replace_option_prompt_at_index(at, _marked(label, at == highlighted))
 
 
-class SelectTable(DataTable[object]):
+class SelectTable(RowBar, DataTable[object]):
     """A row table in the selection style.
 
     Its owner sets ``painter``: a row's cells, selected or not, by row key.

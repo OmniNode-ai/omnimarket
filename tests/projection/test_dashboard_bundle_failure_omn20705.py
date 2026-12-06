@@ -114,7 +114,8 @@ def test_an_unreachable_bundle_exits_non_zero_and_names_the_failure_on_stderr(
 
     assert result.exit_code == 1
     # OMN-26620 AC37: a plain sentence on screen, the cause in the log it names.
-    assert "dashboard pages could not be loaded" in result.stderr
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 32): the sentence names the fix, `onex update`.
+    assert "dashboard files are missing" in result.stderr
     assert "~/.onex/logs/dashboard.log" in result.stderr
     assert "could not download the dashboard bundle" in _log(dashboard_env)
     assert "onex dashboard: http" not in result.stdout
@@ -148,7 +149,8 @@ def test_a_bundle_failing_its_checksum_exits_non_zero_and_names_the_failure_on_s
     )
 
     assert result.exit_code == 1
-    assert "dashboard pages could not be loaded" in result.stderr
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 32): the sentence names the fix, `onex update`.
+    assert "dashboard files are missing" in result.stderr
     assert "does not match the pin" in _log(dashboard_env)
     assert "onex dashboard: http" not in result.stdout
     assert len(dashboard_env["serve_calls"]) == 0

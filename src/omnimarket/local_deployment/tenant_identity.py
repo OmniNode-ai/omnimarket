@@ -44,7 +44,6 @@ evidence rows live in. No new store, no new file, no new directory.
 from __future__ import annotations
 
 import sqlite3
-import sys
 import threading
 from datetime import UTC, datetime
 from enum import StrEnum, unique
@@ -56,6 +55,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.handlers.adapter_sqlite_existing_read import connect_existing_for_read
 from omnimarket.handlers.local_identity_mirror import write_mirror_row
+from omnimarket.inference.local_byok_credential_adapter import (
+    LocalSettingsUnreadableError,
+    _is_damage,
+    settings_unreadable_words,
+)
 from omnimarket.models.model_local_identity_fold import apply_local_identity_minted
 from omnimarket.models.model_local_identity_minted import ModelLocalIdentityMinted
 from omnimarket.projection.sqlite_database import (
@@ -200,6 +204,22 @@ class LocalTenantIdentityError(RuntimeError):
         self.refusal = refusal
 
 
+class LocalIdentityStoreUnreadableError(
+    LocalSettingsUnreadableError, LocalTenantIdentityError
+):
+    """The settings file holding the identity is damaged (OMN-26620 Amendment 23
+    item 2). Both kinds on purpose: ``onex delegate`` catches the identity error
+    type and shows the one settings sentence instead of SQLite's own words."""
+
+    def __init__(self, db_path: Path) -> None:
+        refusal = ModelLocalTenantIdentityRefusal(
+            reason=EnumLocalTenantIdentityRefusalReason.IDENTITY_MALFORMED,
+            detail=settings_unreadable_words(db_path),
+        )
+        RuntimeError.__init__(self, settings_unreadable_words(db_path))
+        self.refusal = refusal
+
+
 class ModelLocalTenantIdentity(BaseModel):
     """The identity this install records under."""
 
@@ -285,7 +305,12 @@ def _read_rows_read_only(
     so reading through it changes an older store; this one is query-only (OMN-25070).
     A relation the store does not have reads as zero rows, as the adapter's query gave.
     """
-    conn = connect_existing_for_read(db_path, row_factory=sqlite3.Row)
+    try:
+        conn = connect_existing_for_read(db_path, row_factory=sqlite3.Row)
+    except sqlite3.DatabaseError as exc:
+        if not isinstance(exc, sqlite3.OperationalError) and _is_damage(exc):
+            raise LocalIdentityStoreUnreadableError(db_path) from exc
+        raise
     try:
         clause = " AND ".join(f"{column} = ?" for column in filters)
         try:
@@ -297,7 +322,16 @@ def _read_rows_read_only(
             if "no such table" in str(exc) or "no such column" in str(exc):
                 return []
             raise
-        return [dict(row) for row in cursor.fetchall()]
+        except sqlite3.DatabaseError as exc:
+            if _is_damage(exc):
+                raise LocalIdentityStoreUnreadableError(db_path) from exc
+            raise
+        try:
+            return [dict(row) for row in cursor.fetchall()]
+        except sqlite3.DatabaseError as exc:
+            if _is_damage(exc):
+                raise LocalIdentityStoreUnreadableError(db_path) from exc
+            raise
     finally:
         conn.close()
 
@@ -438,12 +472,9 @@ def resolve_or_mint_local_deployment_tenant_id(
 
     identity = read_local_tenant_identity(db_path=db_path)
     if identity is None:
+        # A23 item 24 (AC136): the new install identity is not said to a person;
+        # `onex local identity` shows it.
         identity = mint_local_tenant_identity(db_path=db_path)
-        if identity.newly_minted:
-            sys.stderr.write(
-                f"onex: minted local tenant identity {identity.tenant_uuid} "
-                "(first delegation on this install)\n"
-            )
     return str(identity.tenant_uuid)
 
 

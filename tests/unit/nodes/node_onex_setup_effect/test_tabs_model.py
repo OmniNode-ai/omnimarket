@@ -34,7 +34,8 @@ def _line(text: str, needle: str) -> str:
     """The list's row for ``needle``; the Details are named for a model too."""
     for line in text.splitlines():
         if needle in line and "$" in line:
-            return line
+            # AC25 amended 2026-12-05: the selected row's bar sits in its first cell.
+            return line.replace("\u258c", " ")
     raise AssertionError(f"no line holds {needle!r}:\n{text}")
 
 
@@ -91,7 +92,8 @@ async def test_rows_follow_the_delegation_order_with_the_first_marked(
     """C3, C4."""
     text = await _text(size)
     rows = [_line(text, name) for name in ("qwen3-27b", "gemini-flash", "glm-5")]
-    positions = [text.index(r) for r in rows]
+    # AC25 amended 2026-12-05: the rows are read without the selected row's bar.
+    positions = [text.replace("\u258c", " ").index(r) for r in rows]
     assert positions == sorted(positions), rows  # the order they are tried in
     # AC73: only the pick is numbered while delegation's order is unread.
     assert [row.split()[1] == "1" for row in rows] == [True, False, False], rows

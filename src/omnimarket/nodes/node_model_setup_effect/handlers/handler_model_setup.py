@@ -72,6 +72,7 @@ from omnimarket.handlers.routing.local_byok_route import (
     local_model_test_failed,
     local_url_backend_id,
 )
+from omnimarket.handlers.routing.openrouter_routers import is_openrouter_router
 from omnimarket.inference.delegation_config_provenance import (
     resolve_bifrost_path_binding,
 )
@@ -82,6 +83,7 @@ from omnimarket.inference.local_byok_credential_adapter import (
     resolve_local_byok_credential_model,
     resolve_local_byok_credential_models,
 )
+from omnimarket.inference.provider_response_error import scrub_secrets
 from omnimarket.models.delegation.llm_cost_routing import ModelLlmModelRegistryLoader
 from omnimarket.models.model_provider_name import DECLARED_PROVIDERS
 from omnimarket.nodes.node_model_setup_effect import credential_read_adapter
@@ -131,7 +133,63 @@ _DEFAULT_MODEL_FIELDS = frozenset(f"{p}_default_model" for p in _DEFAULT_MODEL_E
 OVERLAY_DEFAULT_PROVIDERS: frozenset[str] = frozenset(_DEFAULT_MODEL_ENV)
 
 _TEST_PROMPT = "Reply with exactly one word: hello"
-_TEST_TIMEOUT_S = 300
+# OMN-26620 Amendment 23 fixer f10, item 3: a one-word test answers in seconds; a
+# provider that has not answered in a minute has failed the test, said in plain words.
+_TEST_TIMEOUT_S = 60
+# OMN-26620 Amendment 23 fixer f14, item 1: a model on the customer's own machine or
+# network may be loading cold (a 27B model on llama.cpp takes minutes), so it gets
+# five minutes; a hosted keyed provider still gets one.
+_NEAR_TEST_TIMEOUT_S = 300
+_NEAR_NAME_SUFFIXES = (".localhost", ".local", ".internal", ".lan", ".home.arpa")
+
+
+def _is_near_url(url: str | None) -> bool:
+    """Whether ``url`` names a loopback or private-network (LAN) host."""
+    import ipaddress
+
+    host = urlparse(url).hostname if url else None
+    if not host:
+        return False
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return host == "localhost" or host.endswith(_NEAR_NAME_SUFFIXES)
+    return address.is_loopback or address.is_private or address.is_link_local
+
+
+def test_timeout_seconds() -> int:
+    """How long one hosted provider's model test waits for its answer, in seconds."""
+    return _TEST_TIMEOUT_S
+
+
+def model_test_bound(provider: str | None = None, url: str | None = None) -> int:
+    """How long one model test waits for its answer, in seconds.
+
+    A Local Model, or any provider whose URL is a loopback or LAN address, gets
+    :data:`_NEAR_TEST_TIMEOUT_S`; a hosted provider gets :data:`_TEST_TIMEOUT_S`.
+    """
+    if provider == LOCAL_URL_PROVIDER or _is_near_url(url):
+        return _NEAR_TEST_TIMEOUT_S
+    return _TEST_TIMEOUT_S
+
+
+def _pinned_timeout(backend_id: str) -> int:
+    """The test timeout for the provider ``backend_id`` routes to."""
+    if is_local_url_backend(backend_id):
+        return model_test_bound(LOCAL_URL_PROVIDER)
+    try:
+        from omnimarket.handlers import openai_compatible_endpoint as endpoints
+
+        generic = resolve_byok_provider_backend("openai_compatible")
+        if generic is not None and generic.backend_id == backend_id:
+            return model_test_bound(
+                "openai_compatible", endpoints.stored_base_url("openai_compatible")
+            )
+    except Exception:  # an unreadable store: the hosted bound still holds
+        pass
+    return _TEST_TIMEOUT_S
+
+
 _CONTRACT = Path(__file__).resolve().parents[1] / "contract.yaml"
 
 
@@ -205,8 +263,10 @@ def _proof_lock(path: Path) -> Iterator[None]:
     """Keep concurrent model tests from replacing one another's saved verdicts."""
     import fcntl
 
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.with_suffix(".lock").open("a") as lock:
+    # OMN-26620 Amendment 23 fixer f10, item 5: the lock file is 0600.
+    from omnimarket.private_files import private_append
+
+    with private_append(path.with_suffix(".lock")) as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
 
@@ -320,6 +380,7 @@ def run_pinned_delegation(
     the first; omitted, the model stored first runs.
     """
     model_args = ["--model", model] if model else []
+    limit = _pinned_timeout(backend_id)  # A23 fixer f14, item 1
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
     try:
         done = subprocess.run(
@@ -342,21 +403,141 @@ def run_pinned_delegation(
             text=True,
             cwd=Path.home(),
             env=env,
-            timeout=_TEST_TIMEOUT_S,
+            timeout=limit,
             check=False,
         )
     except subprocess.TimeoutExpired:
-        return 124, "", f"onex delegate failed: no answer within {_TEST_TIMEOUT_S}s"
+        return (
+            124,
+            "",
+            f"onex delegate failed: no_answer: no answer within {limit}s",
+        )
     except OSError as error:
         return 127, "", f"onex delegate failed: could not run onex ({error})"
     return done.returncode, done.stdout, done.stderr
 
 
+def _terminal_payload(stdout: str) -> dict[str, Any]:
+    """The delegation terminal in the ``onex delegate --json`` stdout, or ``{}``.
+
+    OMN-26620 Amendment 23, item 11: a failed run says one plain line on stderr,
+    so the typed cause, the attempts and the run id are read from here.
+    """
+    for line in reversed(stdout.splitlines()):
+        if not line.startswith("{"):
+            continue
+        try:
+            envelope = json.loads(line)
+        except ValueError:
+            continue
+        result = envelope.get("result") if isinstance(envelope, dict) else None
+        terminal = result.get("terminal_payload") if isinstance(result, dict) else None
+        payload = terminal.get("payload") if isinstance(terminal, dict) else None
+        if isinstance(payload, dict):
+            return payload
+    return {}
+
+
+def _json_failure_reason(payload: Mapping[str, Any]) -> str | None:
+    """``cause: reason; error`` from the terminal, as onex words it on stderr."""
+    cause = str(payload.get("terminal_failure_cause") or "").strip()
+    reason = " ".join(str(payload.get("terminal_failure_reason") or "").split())
+    error = " ".join(str(payload.get("error_message") or "").split())
+    if error and error != reason:
+        reason = f"{reason}; {error}" if reason else error
+    if not reason:
+        attempts = [a for a in payload.get("attempts") or [] if isinstance(a, dict)]
+        reason = " ".join(
+            str(a["error_message"]) for a in attempts if a.get("error_message")
+        )
+    if cause in _CREDENTIAL_CAUSES:
+        # OMN-26620 Amendment 23 item 3: the provider's sentence about a refused key
+        # can carry part of the key; the stored reason is onex's own plain words.
+        return f"{cause}: the provider refused the key"
+    if cause and reason:
+        return scrub_secrets(f"{cause}: {reason}")[:300]
+    return scrub_secrets(cause or reason)[:300] or None
+
+
+def _flat_terminal_payload(stdout: str) -> dict[str, Any]:
+    """The terminal as ``onex delegate --json`` prints it: ``result.terminal_payload``
+    is the terminal itself, with no ``payload`` wrapper (OMN-26620 A23 f10, item 2)."""
+    if payload := _terminal_payload(stdout):
+        return payload
+    for line in reversed(stdout.splitlines()):
+        if not line.startswith("{"):
+            continue
+        try:
+            envelope = json.loads(line)
+        except ValueError:
+            continue
+        result = envelope.get("result") if isinstance(envelope, dict) else None
+        terminal = result.get("terminal_payload") if isinstance(result, dict) else None
+        if isinstance(terminal, dict) and terminal.get("status"):
+            return terminal
+    return {}
+
+
+_SERVER_ERROR = re.compile(r"'(5\d\d) [A-Za-z ]+'")
+
+
+def _typed_test_failure(payload: Mapping[str, Any]) -> str | None:
+    """Why a test delegation failed, as a typed cause and onex's own short words.
+
+    OMN-26620 Amendment 23 fixer f10, item 2: a rate limit, a provider error, an
+    unreadable or empty answer and an unreachable server each name their cause. Never
+    the provider's own text (it can echo a key); ``None`` leaves the older readers.
+    """
+    # Only a run that ended without its own typed cause (returned to the caller);
+    # a typed cause keeps the typed reader's words.
+    if not payload or str(payload.get("terminal_failure_cause") or "") not in (
+        "",
+        "returned_to_caller",
+    ):
+        return None
+    attempts = [a for a in payload.get("attempts") or [] if isinstance(a, dict)]
+    last = attempts[-1] if attempts else {}
+    why = str(payload.get("terminal_failure_reason") or "")
+    failure = str(last.get("failure_class") or "")
+    status = last.get("http_status")
+    text = " ".join(
+        str(last.get("error_message") or payload.get("error_message") or "").split()
+    )
+    low = text.lower()
+    if why in ("provider_key_rejected", "credential_rejected") or status in (
+        401,
+        402,
+        403,
+    ):
+        return None
+    if failure == "rate_limited" or status == 429 or why == "every_rung_rate_limited":
+        return "rate_limited: the provider answered HTTP 429"
+    server = _SERVER_ERROR.search(text)
+    if server or (isinstance(status, int) and 500 <= status < 600):
+        code = server.group(1) if server else str(status)
+        return f"provider_error: the provider answered HTTP {code}"
+    if "response is empty" in low or "empty_response" in why:
+        return "empty_answer: the model answered with nothing"
+    if "expecting value" in low or "jsondecodeerror" in low or "not json" in low:
+        return "unreadable_answer: the provider's answer was not readable"
+    if "health probe" in low or "connect" in low:
+        endpoint = str(payload.get("provider") or "")
+        url = endpoint.removesuffix("/chat/completions").removesuffix("/v1")
+        if url.startswith(("http://", "https://")):
+            return f"unreachable_server: could not reach {url}"
+        return "unreachable_server: could not reach the provider"
+    return None
+
+
 def _failure_reason(stdout: str, stderr: str, exit_code: int) -> str:
+    if (typed := _typed_test_failure(_flat_terminal_payload(stdout))) is not None:
+        return typed
+    if (from_json := _json_failure_reason(_terminal_payload(stdout))) is not None:
+        return from_json
     for line in reversed(stderr.splitlines()):
         if line.startswith("onex delegate failed: "):
             reason = line.removeprefix("onex delegate failed: ")
-            return reason.split(" (run ", 1)[0].strip()
+            return scrub_secrets(reason.split(" (run ", 1)[0].strip())
     for line in reversed(stdout.splitlines()):
         if not line.startswith("{"):
             continue
@@ -366,13 +547,15 @@ def _failure_reason(stdout: str, stderr: str, exit_code: int) -> str:
             continue
         for attempt in reversed(attempts):
             if attempt.get("error_message"):
-                return str(attempt["error_message"])[:300]
+                return scrub_secrets(str(attempt["error_message"]))[:300]
     return f"the test delegation exited with status {exit_code}"
 
 
 #: OMN-21464. The typed classes that mean the provider throttled the call.
 _THROTTLE_FAILURE_CLASSES = frozenset({"rate_limited"})
 _THROTTLE_CAUSE_PREFIXES = ("rate_limited:", "provider_quota_exhausted:")
+#: Typed causes that mean the provider refused the key; never a throttle.
+_CREDENTIAL_CAUSES = frozenset({"provider_key_rejected", "provider_auth_failed"})
 
 
 def _was_throttled(stdout: str, stderr: str) -> bool:
@@ -382,6 +565,17 @@ def _was_throttled(stdout: str, stderr: str) -> bool:
     wording of a message. A run that carries a typed credential refusal was
     rejected by the provider and is never a throttle.
     """
+    payload = _terminal_payload(stdout)
+    if payload:
+        cause = str(payload.get("terminal_failure_cause") or "")
+        if cause in _CREDENTIAL_CAUSES:
+            return False
+        attempts = [a for a in payload.get("attempts") or [] if isinstance(a, dict)]
+        failed = [a for a in attempts if a.get("failure_class")]
+        if failed:
+            return str(failed[-1]["failure_class"]) in _THROTTLE_FAILURE_CLASSES
+        if cause:
+            return f"{cause}:".startswith(_THROTTLE_CAUSE_PREFIXES)
     for line in reversed(stdout.splitlines()):
         if not line.startswith("{"):
             continue
@@ -404,7 +598,47 @@ def _was_throttled(stdout: str, stderr: str) -> bool:
     return False
 
 
-def _receipt(stderr: str) -> dict[str, object]:
+_RUN_ID_PATTERN = re.compile(r"[0-9A-Za-z][0-9A-Za-z_-]{0,127}")
+
+
+def _read_receipt(path: Path) -> dict[str, object]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _receipt_from_json(stdout: str) -> dict[str, object]:
+    """The run's ``receipt.json``, found from the run id on stdout.
+
+    A failed ``--json`` run says no path on stderr, so the run folder is
+    ``<state root>/runs/<run_id>``. A run id that is not a plain name is never
+    followed.
+    """
+    for line in reversed(stdout.splitlines()):
+        if not line.startswith("{"):
+            continue
+        try:
+            envelope = json.loads(line)
+        except ValueError:
+            continue
+        run_id = envelope.get("run_id") if isinstance(envelope, dict) else None
+        if not isinstance(run_id, str) or not _RUN_ID_PATTERN.fullmatch(run_id):
+            continue
+        try:
+            from omnibase_infra.cli.receipt_mode import resolve_state_root
+
+            root = resolve_state_root(None)
+        except Exception:  # no resolvable state root names no receipt
+            return {}
+        return _read_receipt(root / "runs" / run_id / "receipt.json")
+    return {}
+
+
+def _receipt(stderr: str, stdout: str = "") -> dict[str, object]:
+    if from_json := _receipt_from_json(stdout):
+        return from_json
     for token in reversed(stderr.split()):
         if token.endswith("/receipt.json"):
             try:
@@ -1046,10 +1280,9 @@ class HandlerModelSetup:
             )
         self._refuse_unread_overlay()
         path = self.overrides_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(text, encoding="utf-8")
-        tmp.replace(path)
+        from omnimarket.private_files import private_write_text  # A23 f10 item 5
+
+        private_write_text(path, text)
 
     def _local_url_entry(self) -> dict[str, Any] | None:
         """The first local model, the one tried first."""
@@ -1144,10 +1377,9 @@ class HandlerModelSetup:
 
     def _write_results(self, results: dict[str, object]) -> None:
         path = self._results_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(results, indent=2, sort_keys=True), encoding="utf-8")
-        tmp.replace(path)
+        from omnimarket.private_files import private_write_text  # A23 f10 item 5
+
+        private_write_text(path, json.dumps(results, indent=2, sort_keys=True))
 
     @staticmethod
     def connection_tests(
@@ -1196,7 +1428,7 @@ class HandlerModelSetup:
         ):
             raise ValueError("The pinned test does not match the named connection")
         code, stdout, stderr = self._run_delegation(backend_id)
-        receipt = _receipt(stderr)
+        receipt = _receipt(stderr, stdout)
         passed = (
             code == 0
             and receipt.get("status") == "success"
@@ -1235,10 +1467,9 @@ class HandlerModelSetup:
                 if isinstance(row, dict) and row.get("backend_id") != backend_id
             ]
             data[key] = [*rows, result.model_dump(mode="json")]
-            path.parent.mkdir(parents=True, exist_ok=True)
-            temporary = path.with_suffix(".tmp")
-            temporary.write_text(json.dumps(data, indent=2, sort_keys=True))
-            temporary.replace(path)
+            from omnimarket.private_files import private_write_text  # A23 f10 item 5
+
+            private_write_text(path, json.dumps(data, indent=2, sort_keys=True))
         return result
 
     def provider_results(self, provider: str) -> dict[str, object]:
@@ -1486,7 +1717,7 @@ class HandlerModelSetup:
                 if not (exit_code != 0 and _was_throttled(stdout, stderr)):
                     every_throttled = ()
                     break
-        receipt = _receipt(stderr)
+        receipt = _receipt(stderr, stdout)
         answered = receipt.get("backend_id")
         if chosen is None:
             chosen = self._chosen_model(provider)
@@ -1494,12 +1725,21 @@ class HandlerModelSetup:
                 chosen = retried
         tested = chosen or retried or self._stored_model(provider)
         answered_model = _text(receipt.get("model"))
+        # OMN-26620 AC111: a router answers from the model OpenRouter picks; the
+        # test passes for the router and names the model that answered.
+        router = tested is not None and is_openrouter_router(tested)
+        router_answer = (
+            answered_model
+            if router and answered_model is not None and answered_model != tested
+            else None
+        )
         if (
             exit_code == 0
             and receipt.get("status") == "success"
             and answered == backend_id
             and chosen is not None
             and answered_model != chosen
+            and not router
         ):
             # OMN-20844: the customer chose this model, so an answer on any
             # other model is not a pass for their choice.
@@ -1521,9 +1761,10 @@ class HandlerModelSetup:
                 status="passed",
                 tested_at=now,
                 backend_id=backend_id,
-                model=_text(receipt.get("model")),
+                model=tested if router else _text(receipt.get("model")),
                 endpoint=_text(receipt.get("endpoint")),
                 duration_ms=_answer_ms(receipt),
+                answered_by=router_answer,
             )
         else:
             reason = _failure_reason(stdout, stderr, exit_code)
@@ -1574,6 +1815,25 @@ class HandlerModelSetup:
         is_first_local = provider == LOCAL_URL_PROVIDER and (
             first or backend_id == self.backend_for_first_local()
         )
+        self._store_result(
+            result,
+            provider,
+            backend_id,
+            is_first_local=is_first_local,
+            primary=primary,
+        )
+        return result
+
+    def _store_result(
+        self,
+        result: ModelModelTestResult,
+        provider: ModelProvider,
+        backend_id: str,
+        *,
+        is_first_local: bool,
+        primary: bool,
+    ) -> None:
+        """Put ``result`` where the pages and routing read a model's last test."""
         with _proof_lock(self._results_path()):
             results = self._read_results()
             if provider == LOCAL_URL_PROVIDER:
@@ -1585,6 +1845,73 @@ class HandlerModelSetup:
             if is_first_local or (provider != LOCAL_URL_PROVIDER and primary):
                 results[provider] = result.model_dump(mode="json")
             self._write_results(results)
+
+    def record_task_failure(
+        self,
+        provider: ModelProvider,
+        model: str,
+        reason: str,
+        *,
+        server_url: str | None = None,
+    ) -> ModelModelTestResult | None:
+        """Record a failed test for ``model`` after a task it was asked to run
+        failed because its key was refused or its server could not be reached
+        (OMN-26620 AC115). It goes through the record ``onex models test`` writes,
+        so the pages and routing agree at once. ``reason`` is onex's own plain
+        words, never the provider's text. ``None`` when the model is not set up.
+        """
+        now = datetime.now(UTC).isoformat(timespec="seconds")
+        if provider == LOCAL_URL_PROVIDER:
+            wanted = (server_url or "").rstrip("/")
+            entry = next(
+                (
+                    e
+                    for e in self._local_url_entries()
+                    if e.get("model_name") == model
+                    and str(e.get("endpoint_url") or "").startswith(wanted)
+                ),
+                None,
+            )
+            if entry is None:
+                return None
+            backend_id = str(entry["backend_id"])
+            result = ModelModelTestResult(
+                provider=provider,
+                status="failed",
+                # Not rounded down: the re-check counts five minutes from it.
+                tested_at=datetime.now(UTC).isoformat(),
+                backend_id=backend_id,
+                model=model,
+                endpoint=str(entry.get("endpoint_url") or "") or None,
+                reason=reason,
+            )
+            self._store_result(
+                result,
+                provider,
+                backend_id,
+                is_first_local=backend_id == self.backend_for_first_local(),
+                primary=True,
+            )
+            return result
+        backend_id_or_none = self.backend_for(provider)
+        if backend_id_or_none is None or not self.is_set_up(provider):
+            return None
+        stored = resolve_local_byok_credential_models(provider)
+        result = ModelModelTestResult(
+            provider=provider,
+            status="failed",
+            tested_at=now,
+            backend_id=backend_id_or_none,
+            model=model,
+            reason=reason,
+        )
+        self._store_result(
+            result,
+            provider,
+            backend_id_or_none,
+            is_first_local=False,
+            primary=not stored or stored[0] == model,
+        )
         return result
 
     def _record_attempt(

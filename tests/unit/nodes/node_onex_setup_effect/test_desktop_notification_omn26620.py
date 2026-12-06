@@ -161,7 +161,9 @@ async def test_notifications_switch_off(monkeypatch: pytest.MonkeyPatch) -> None
             assert words == ["Notifications", expected], words
             if expected == "On":
                 button = the_app.screen.query_one("#settings-notify", Button)
-                assert button.region.height == 1, "the switch is not shown"
+                # Amended 2026-12-06 (OMN-26620 Amendment 23, item 38): a real
+                # button, a rounded box of three rows, as the tabs are.
+                assert button.region.height == 3, "the switch is not shown"
                 button.press()
                 await sup.settle(pilot)
                 words = sup.text_in(the_app, row).split()

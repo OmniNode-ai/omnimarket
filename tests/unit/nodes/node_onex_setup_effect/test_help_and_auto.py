@@ -35,6 +35,7 @@ async def test_help_lists_each_command_on_its_own_row_and_the_keys() -> None:
             await pilot.pause()
         lines = [" ".join(line.split()) for line in _log_text(app).splitlines()]
     hints = tui_design().palette.hints
+    # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the menu and every hint name /config and /model, not /providers or /models.
     for name in (
         "config",
         "model",
@@ -46,9 +47,8 @@ async def test_help_lists_each_command_on_its_own_row_and_the_keys() -> None:
             line for line in lines if f"/{name} " in f"{line} " and hints[name] in line
         ]
         assert len(row) == 1, (name, lines)
-    assert any("ctrl+p palette" in line and "esc close" in line for line in lines), (
-        lines
-    )
+    # Amended 2026-12-05 (key audit 2): esc says back everywhere.
+    assert any("ctrl+p palette" in line and "esc back" in line for line in lines), lines
     assert not any(len(line) > 118 for line in lines), lines
 
 

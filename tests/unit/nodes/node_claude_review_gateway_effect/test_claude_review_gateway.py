@@ -447,12 +447,18 @@ def test_the_gateway_resolves_the_native_plan_and_not_the_default_row() -> None:
 
     native = resolve_byok_provider_backend("anthropic", GATEWAY_PLAN)
     default = resolve_byok_provider_backend("anthropic")
+    compat = resolve_byok_provider_backend("anthropic", "api")
     assert native is not None
     assert default is not None
+    assert compat is not None
     assert native.endpoint_url.endswith("/v1/messages")
     assert native.inference_protocol == "anthropic_messages"
-    assert default.endpoint_url.endswith("/v1/chat/completions")
-    assert default.inference_protocol == "openai_chat"
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 13): the native Messages
+    # row is now the default plan; the OpenAI-compatible row is reached by naming
+    # the plan "api".
+    assert default.backend_id == native.backend_id
+    assert compat.endpoint_url.endswith("/v1/chat/completions")
+    assert compat.inference_protocol == "openai_chat"
 
 
 # --- AC2: 503 and fail-over ---------------------------------------------------

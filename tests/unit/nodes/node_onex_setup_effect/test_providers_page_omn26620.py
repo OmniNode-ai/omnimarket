@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
+# Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the command is /config or /model; /providers and /models are no longer commands.
 """Providers: name, status, list and Last test (OMN-26620 AC67, AC68, AC69, AC72).
 
 The operator 2026-12-04: "rename just config tab to Providers"; "this not needed
@@ -121,7 +122,11 @@ async def test_tab_says_providers(size: tuple[int, int]) -> None:
         assert "Config" not in lines[1], lines[1]
         assert "Models" in lines[1], lines[1]
         title = text_in(the_app, one(the_app, "#page-title"))
-        assert "Providers  keys, and the models they give" in title, title
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 4): when the strip
+        # needs the room, the page's own words go first.
+        about = "Providers  keys, and the models they give"
+        assert (about in title) == (size == WIDE), title
+        assert "Providers" in title, title
 
 
 async def test_config_command_opens_providers() -> None:
@@ -136,7 +141,12 @@ async def test_config_command_opens_providers() -> None:
 
 
 async def test_no_providers_command() -> None:
-    """P2: the page is renamed; no command of that name is added."""
+    """P2: the page is renamed; no command of that name is added.
+
+    Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only):
+    Amendment 23 item 23 made /providers the page's command; the ruling takes it
+    out again, so this is back to its first form.
+    """
     the_app = app()
     async with the_app.run_test(size=WIDE) as pilot:
         await start(pilot)
@@ -144,7 +154,11 @@ async def test_no_providers_command() -> None:
         assert type(the_app.screen).__name__ != "ProvidersScreen"
         design = tui_design()
         named = [tuple(s.path) for s in design.shortcuts]
-        assert ("providers",) not in [*named, *design.customer_commands]
+        assert ("providers",) not in [
+            *named,
+            *design.customer_commands,
+            *design.aliases,
+        ]
         await pilot.press("escape")
         await command(pilot, "config")
         assert "Providers" in text_in(the_app, one(the_app, "#page-title"))
@@ -309,14 +323,16 @@ async def test_details_as_the_picture(page_clock: Mock) -> None:
             "Stored this computer only",
             "Sent to OpenRouter, only for tests",
             "Models",
-            "● gemini-3-flash Ready",
-            "● aion-3.0 Not tested",
-            "● aion-2.0 Not working",
+            # Amended 2026-12-06 (OMN-26620 Amendment 22, AC110): full ids, never cut.
+            "● google/gemini-3-flash Ready",
+            "● aion-labs/aion-3.0 Not tested",
+            "● aion-labs/aion-2.0 Not working",
         ):
             assert words in flat, (words, flat)
         assert "k change key" not in flat, flat
         assert screen_lines(the_app)[-1].strip() == (
-            "enter models · t test · k change key · x remove · esc back · ? keys"
+            # Amended 2026-12-05 (key audit 6): ctrl+k changes the key.
+            "enter models · t test · ctrl+k change key · x remove · esc back · ? keys"
         )
         await _go_to(pilot, the_app, "anthropic")
         assert "Anthropic" in panels(the_app), list(panels(the_app))
@@ -341,7 +357,12 @@ async def test_nothing_cut_and_a_line_per_model(size: tuple[int, int]) -> None:
             if "…" in line.replace("sk-or-v1-…", "") and "••" not in line
         ]
         assert not cut, cut
-        for name in ("gemini-3-flash", "aion-3.0", "aion-2.0"):
+        # Amended 2026-12-06 (OMN-26620 Amendment 22, AC110): full ids, never cut.
+        for name in (
+            "google/gemini-3-flash",
+            "aion-labs/aion-3.0",
+            "aion-labs/aion-2.0",
+        ):
             own = [
                 line
                 for line in seen.splitlines()
@@ -361,17 +382,24 @@ async def test_providers_page_spacing(size: tuple[int, int]) -> None:
         first = one(the_app, "#providers-panel").region
         second = one(the_app, "#details-panel").region
         title = one(the_app, "#page-title").region
-        assert not lines[title.bottom].strip(), lines[title.bottom]
-        assert first.y == title.bottom + 1, (first, title)
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 40): below 30 rows
+        # there is no blank row under the title.
+        gap = 1 if size[1] >= 30 else 0
+        if gap:
+            assert not lines[title.bottom].strip(), lines[title.bottom]
+        assert first.y == title.bottom + gap, (first, title)
         if size == WIDE:
             assert second.x == first.right + 1, (first, second)
         else:
             assert second.y == first.bottom + 1, (first, second)
-        assert second.bottom == len(lines) - 2, (second, len(lines))
+        # P9 amended 2026-12-05 ("fit, pairs end together"): the panels end
+        # where their words end, above the key line.
+        assert second.bottom <= len(lines) - 2, (second, len(lines))
         assert not lines[-2].strip(), lines[-2]
         for panel in (first, second):
             inner = [
-                line[panel.x + 1 : panel.right - 1]
+                # AC25 amended 2026-12-05: the selected row's bar is in the margin.
+                line[panel.x + 1 : panel.right - 1].replace("\u258c", " ")
                 for line in lines[panel.y + 1 : panel.bottom - 1]
             ]
             assert not inner[0].strip(), inner

@@ -33,7 +33,15 @@ from omnimarket.inference.local_byok_credential_adapter import (
     registered_local_byok_providers,
     resolve_local_byok_credential_plan,
 )
-from omnimarket.local_deployment.tenant_identity import require_local_tenant_identity
+from omnimarket.local_deployment.tenant_identity import (
+    LocalTenantIdentityError,
+    require_local_tenant_identity,
+)
+from omnimarket.nodes.node_metering_summary_compute import (
+    HandlerMeteringSummary,
+    ModelMeteringSummaryRequest,
+    ModelMeteringWindow,
+)
 from omnimarket.nodes.node_metering_tenant_records_effect import read_tenant_records
 from omnimarket.nodes.node_onex_setup_effect.cli_history import (
     caller_lane_column,
@@ -49,6 +57,7 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import (
     ModelTuiTask,
     ModelTuiUsage,
 )
+from omnimarket.nodes.node_projection_metering_summary.baseline import resolve_baseline
 from omnimarket.nodes.node_projection_metering_summary.newest_baseline import (
     served_baseline,
 )
@@ -91,27 +100,44 @@ def _model_use(row: dict[str, Any]) -> ModelTuiModelUse:
 
 
 def _day(db: Path, tenant: str, day: date) -> ModelTuiDay:
-    """One UTC day: the stored row when it is current, else only its run count."""
+    """One local day, midnight to midnight in the machine's own zone (OMN-26620
+    Amendment 23 items 7 and f9): the stored row when it is current and the local day
+    is the UTC day; any other day is summed from the per-task records between the two
+    local midnights, so every bar carries tasks, tokens and cost whatever the zone."""
+    first = datetime.combine(day, time.min).astimezone()
+    after = datetime.combine(day + timedelta(days=1), time.min).astimezone()
     start = day.isoformat()
     baseline = served_baseline(None, db, tenant, "day", start)
-    row = read_served_row(db, tenant, "day", start, baseline)
-    refusal = check_row_current(
-        db,
-        row,
-        tenant_id=tenant,
-        window_kind="day",
-        window_start=start,
-        baseline_model=baseline,
-    )
-    if row is None or refusal is not None:
-        first = datetime.combine(day, time.min, tzinfo=UTC)
-        runs = read_tenant_records(tenant, db, first, first + timedelta(days=1))
+    runs = read_tenant_records(tenant, db, first, after)
+    if first.utcoffset() == timedelta(0) and after - first == timedelta(days=1):
+        # The stored UTC-day row is this local day exactly: it is used as it always
+        # was, and a missing or stale row stays "not totalled yet".
+        row = read_served_row(db, tenant, "day", start, baseline)
+        refusal = check_row_current(
+            db,
+            row,
+            tenant_id=tenant,
+            window_kind="day",
+            window_start=start,
+            baseline_model=baseline,
+        )
+        if row is not None and refusal is None:
+            return _stored_day(day, row_payload(row))
         if runs:
             return ModelTuiDay(day=day, tasks=len(runs), untotalled=len(runs))
+    if not runs:
         return ModelTuiDay(
             day=day, tasks=0, tokens=0, spent_usd=Decimal(0), saved_usd=Decimal(0)
         )
-    return _stored_day(day, row_payload(row))
+    summary = HandlerMeteringSummary().handle(
+        ModelMeteringSummaryRequest(
+            window=ModelMeteringWindow(label="day", start=first, end=after),
+            records=runs,
+            baseline=resolve_baseline(baseline),
+            top_models=max(1, len(runs)),
+        )
+    )
+    return _stored_day(day, summary.model_dump(mode="json", exclude={"by_run"}))
 
 
 def _stored_day(day: date, payload: dict[str, Any]) -> ModelTuiDay:
@@ -135,23 +161,37 @@ def _days(db: Path, today: date) -> tuple[ModelTuiDay, ...]:
     )
 
 
-def _today(db: Path, today: date) -> tuple[int, int]:
-    """Today's tasks handled by models and the recorded handoffs to Claude."""
-    handled = kept = 0
+def _today(db: Path, midnight: datetime) -> tuple[int, int, int]:
+    """Tasks since ``midnight``, the person's own local midnight (OMN-26620
+    AC143): the tasks models handled, the recorded handoffs to Claude, and the
+    failures that stayed failures. The stamps are read as instants, so the UTC
+    date never decides which day a task belongs to."""
+    handled = kept = failed = 0
+    # A stamp's date part is at most a day away from the same instant in UTC.
+    coarse = (midnight.astimezone(UTC) - timedelta(days=1)).date().isoformat()
     with closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)) as store:
         _, caller_column = optional_event_columns(store)
         lane_column = caller_lane_column(store)
-        for cause, caller, lane in store.execute(
-            f"select terminal_failure_cause, {caller_column}, {lane_column}"
+        for created, cause, caller, lane in store.execute(
+            f"select created_at, terminal_failure_cause, {caller_column}, {lane_column}"
             " from delegation_events"
-            f" where substr(created_at, 1, 10) = ? and {customer_rows(store)}",
-            (today.isoformat(),),
+            f" where substr(created_at, 1, 10) >= ? and {customer_rows(store)}",
+            (coarse,),
         ):
+            at = _when(created)
+            if at is None:
+                continue
+            if at.tzinfo is None:  # the store writes UTC
+                at = at.replace(tzinfo=UTC)
+            if at < midnight:
+                continue
             if not cause:
                 handled += 1
             elif returned_to_claude(cause, caller, lane):
                 kept += 1
-    return handled, kept
+            else:
+                failed += 1
+    return handled, kept, failed
 
 
 def _recent(db: Path) -> tuple[ModelTuiTask, ...]:
@@ -256,6 +296,10 @@ def _delegation_routes(db: Path) -> tuple[tuple[str, str, str], ...]:
     )
 
 
+#: The reads of the recorded tasks: one that fails is a failed read, not an empty one.
+_TASK_PARTS = frozenset({"history", "today", "days"})
+
+
 def read_usage(
     db_path: Path | None = None,
     *,
@@ -265,20 +309,30 @@ def read_usage(
 ) -> ModelTuiUsage:
     """What this machine has measured. A part that cannot be read stays empty."""
     db = db_path or default_metering_db_path()
-    today = (now or datetime.now(UTC)).astimezone(UTC).date()
+    today = (now or datetime.now(UTC)).astimezone().date()  # the machine's own day
     found: dict[str, Any] = {}
+    broken: list[str] = []
 
     def part(name: str, read: Any) -> None:
         try:
             read()
+        except LocalTenantIdentityError:  # nothing has been recorded here yet
+            pass
         except Exception as error:  # one unreadable source blanks only itself
             _LOG.warning("usage %s could not be read: %r", name, error)
+            # A store with no task table yet has recorded nothing.
+            if name in _TASK_PARTS and "no such table" not in str(error):
+                broken.append(name)
 
     def history() -> None:
         found["recent"] = _recent(db)
 
     def counts() -> None:
-        found["handled_today"], found["kept_today"] = _today(db, today)
+        local = (now or datetime.now(UTC)).astimezone()  # the machine's own zone
+        midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
+        found["handled_today"], found["kept_today"], found["failed_today"] = _today(
+            db, midnight
+        )
 
     def days() -> None:
         found["days"] = _days(db, today)
@@ -303,4 +357,4 @@ def read_usage(
         part("days", days)
     part("tests", tests)
     part("dashboard", dashboard)
-    return ModelTuiUsage(**found)
+    return ModelTuiUsage(**found, unreadable=bool(broken))

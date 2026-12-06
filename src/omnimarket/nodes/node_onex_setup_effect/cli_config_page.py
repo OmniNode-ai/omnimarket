@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 
 from rich.text import Text
 
+from omnimarket.handlers.routing.openrouter_routers import FREE_ROUTER
 from omnimarket.nodes.node_onex_setup_effect.cli_dashboard_page import keys_line
 
 Say = Callable[..., str]
@@ -22,11 +23,19 @@ Style = Callable[[str], str]
 
 @dataclass(frozen=True)
 class GivenModel:
-    """A model a provider gives, and how its last test went."""
+    """A model a provider gives, and how its last test went.
+
+    ``name`` is the full model id. ``label`` is the provider's own name for it,
+    when it gives one (OMN-26620 AC110); ``router`` marks one of OpenRouter's
+    routers and ``answered_by`` names the model that answered it last (AC111).
+    """
 
     name: str
     status: str
     reason: str | None = None
+    label: str | None = None
+    router: bool = False
+    answered_by: str | None = None
 
 
 def places_served(urls: Sequence[str | None]) -> tuple[str, ...]:
@@ -123,12 +132,17 @@ def provider_state(models: Sequence[GivenModel], say: Say) -> tuple[str, str]:
     return say("config_ready"), "success"
 
 
-def short_names(models: Sequence[GivenModel]) -> list[str]:
-    """Each model without its maker's prefix, unless two would then read alike."""
-    short = [model.name.rsplit("/", 1)[-1] for model in models]
-    return [
-        model.name if short.count(name) > 1 else name
-        for model, name in zip(models, short, strict=True)
+def titles(models: Sequence[GivenModel]) -> list[str]:
+    """Each model by its provider's own name, else by its full id; never a cut
+    id (OMN-26620 AC110: "free" was OpenRouter's Free Models Router)."""
+    return [model.label or model.name for model in models]
+
+
+def id_lines(model_id: str, width: int) -> list[str]:
+    """A full model id on lines of ``width`` cells: it has no spaces, so it
+    breaks where the line ends, never at a hyphen, and nothing is cut."""
+    return textwrap.wrap(model_id, width=max(width, 8), break_on_hyphens=False) or [
+        model_id
     ]
 
 
@@ -194,6 +208,8 @@ def details(
     width: int = _WIDTH,
     stored_here: bool = True,
     shown_key: str | None = None,
+    hint: str = "",
+    host: str | None = None,
 ) -> Text:
     """The Details panel of one provider, wrapped to ``width`` so a long line
     keeps its indent and nothing is cut; its name is the panel's title."""
@@ -215,12 +231,23 @@ def details(
             line((" " * _LABEL + part, "foreground"))
 
     if not added:
+        # A23 item 20 (AC132): how to get a key and where it goes; its models
+        # are not counted, as nothing lists them before a key is in.
+        sent = say("card_host", host=host) if host else ""
+        for words, role in (
+            (hint, "foreground"),
+            (sent if hosted else say("card_local"), "foreground"),
+            (say("card_unknown") if hosted else "", "muted"),
+        ):
+            if words:
+                wrapped(words, 0, role)
+        text.append("\n")
         wrapped(say("config_add_it"), 0, "foreground")
         text.rstrip()
         return text
     word, role = provider_state(models, say)
     line(("\u25cf ", role), (word, role))
-    names = short_names(models)
+    names = titles(models)
     failing = [
         (name, model)
         for name, model in zip(names, models, strict=True)
@@ -235,7 +262,7 @@ def details(
         text.append_text(keys_line(say("config_test_again"), say=say, style=style))
         text.append("\n")
     line()
-    fact("model_last_test", last_check or say("config_not_measured"))
+    fact("model_last_test", last_check or say("model_test_unrecorded"))
     if hosted:
         stored = "config_stored_here" if stored_here else "config_stored_team"
         fact("config_stored", say(stored))
@@ -259,7 +286,22 @@ def details(
                 (status, "muted"),
             )
         else:  # a row that does not fit puts its status on a line of its own
-            line((glyph + " ", role), (name, "foreground"))
+            parts = textwrap.wrap(name, width=max(width - 2, 8)) or [name]
+            line((glyph + " ", role), (parts[0], "foreground"))
+            for part in parts[1:]:
+                line(("  " + part, "foreground"))
             line(("  " + status, "muted"))
+        if model.label:  # the full id under the provider's name (AC110)
+            for part in id_lines(model.name, width - 2):
+                line(("  " + part, "muted"))
+        if model.router:  # what a router is, and who answered it last (AC111)
+            said = say(
+                "config_router_free" if model.name == FREE_ROUTER else "config_router"
+            )
+            if model.answered_by:
+                said += " \u00b7 " + say(
+                    "config_router_answered", model=model.answered_by
+                )
+            wrapped(said, 2, "muted")
     text.rstrip()
     return text

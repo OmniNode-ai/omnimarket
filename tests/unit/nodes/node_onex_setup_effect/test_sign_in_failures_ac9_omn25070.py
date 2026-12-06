@@ -377,7 +377,8 @@ async def test_a_logout_the_server_did_not_confirm_says_so(
         assert cli_tui.signed_in_account() is None
         assert isinstance(app.screen, cli_tui.SignInScreen) is gated
         shown = _shown(app)
-        assert "You are signed out on this machine" in shown, shown
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 29): one name each thing: "this computer".
+        assert "You are signed out on this computer" in shown, shown
         assert UNCONFIRMED in shown, shown
         assert "Check your connection" in shown, shown
         text = sup.screen_text(app)

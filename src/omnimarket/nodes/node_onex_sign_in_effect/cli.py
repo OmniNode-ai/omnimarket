@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import webbrowser
 from collections.abc import Callable, Mapping
@@ -87,9 +88,41 @@ _RUN_LOGIN: Final[str] = "Not signed in. Run onex login first."
 _NEXT_SIGN_IN: Final[str] = "Run onex login to sign in."
 
 
+#: `onex login` with no connection: the onex TUI's sentence, with the command;
+#: the service by its name, as no address is written in this code.
+_OFFLINE = (
+    "Could not reach {service}. Check your connection, then run onex login again."
+)
+#: The name a customer knows the service by; never the environment's own name
+#: ("dev") and never an address.
+_SERVICE_NAME: Final[str] = "OmniNode"
+
+
 def _plain(exc: ModelOnexError) -> str:
     """The message a person reads: no error-code prefix, no traceback."""
     return str(exc.message)
+
+
+#: A23 f8 (AC134): a server error or a cancel says what to do, with no
+#: environment name, address or error code.
+_SERVER_ERROR: Final[str] = (
+    "OmniNode could not sign you in just now. Wait a minute, then run onex login again."
+)
+_CANCELLED: Final[str] = (
+    "The sign-in was cancelled. Nothing was stored. Run onex login to try again."
+)
+_SERVER_DOWN = re.compile(
+    r"answered HTTP (?:5\d\d|408|429)|refused the sign-in \((?:5\d\d|408|429)\)"
+)
+
+
+def _login_words(exc: ModelOnexError) -> str:
+    said = _plain(exc)
+    if _SERVER_DOWN.search(said):
+        return _SERVER_ERROR
+    if "cancelled in the browser" in said:
+        return _CANCELLED
+    return f"sign-in failed: {said}"
 
 
 def _onex_home() -> Path:
@@ -347,7 +380,12 @@ def login_command(
                 click.echo("Waiting for you to approve the sign-in...")
                 session = service.finish_device_sign_in(device)
         except ModelOnexError as exc:
-            raise click.ClickException(f"sign-in failed: {_plain(exc)}") from exc
+            if exc.error_code == EnumCoreErrorCode.NETWORK_ERROR:
+                # A23 item 22 (AC134): what to do, not the exception's name.
+                raise click.ClickException(
+                    _OFFLINE.format(service=_SERVICE_NAME)
+                ) from exc
+            raise click.ClickException(_login_words(exc)) from exc
         except KeyboardInterrupt:
             raise click.ClickException(
                 "sign-in cancelled; nothing was stored."
@@ -439,7 +477,7 @@ def _warn_server_sign_out_unconfirmed(reason: str) -> None:
 
 @click.command("logout")
 def logout_command() -> None:
-    """Sign out of OmniNode on this machine and at the sign-in server."""
+    """Sign out of OmniNode on this computer and at the sign-in server."""
     store = _store()
     environment = _current_environment(store)
     try:

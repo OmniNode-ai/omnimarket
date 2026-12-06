@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -47,8 +47,14 @@ def test_model_checks_are_not_past_tasks(tmp_path: Path) -> None:
 
 def test_model_checks_are_not_todays_runs(tmp_path: Path) -> None:
     store = _store(tmp_path / "d.sqlite")
-    today: date = datetime.now(UTC).date()
-    assert _today(store, today) == (1, 0)
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 31): the day starts at a
+    # local midnight, and the count has a third number, the failures.
+    midnight = (
+        datetime.now(UTC)
+        .astimezone()
+        .replace(hour=0, minute=0, second=0, microsecond=0)
+    )
+    assert _today(store, midnight) == (1, 0, 0)
 
 
 def test_an_older_store_without_the_label_is_still_read(tmp_path: Path) -> None:

@@ -16,12 +16,22 @@ import re
 _INTERNAL = re.compile(
     r"returned_to_caller|do the task in this session|backend|tenant|\brung\b"
     r"|\b[a-z]+(?:_[a-z]+)+:|\bOMN-\d+"
+    # A23 fixer f17, item 1: a typed class in capitals and an HTTP status (the coded
+    # refusal machine channels carry, "PROVIDER_BILLING (HTTP 402): ...").
+    r"|\b[A-Z]{2,}(?:_[A-Z]+)+ \((?:HTTP \d{3}|no status)|\bHTTP \d{3}\b"
 )
 _KINDS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("key", re.compile(r"credential_rejected|AUTH_FAILED|HTTP 40[13]|\b401\b")),
+    ("billing", re.compile(r"PROVIDER_BILLING")),
+    ("account", re.compile(r"PROVIDER_ACCOUNT_REFUSED")),
+    (
+        "key",
+        re.compile(r"credential_rejected|key_rejected|AUTH_FAILED|HTTP 40[13]|\b401\b"),
+    ),
     (
         "model",
-        re.compile(r"model_attribution_mismatch|served ids|model_not_found|HTTP 404"),
+        re.compile(
+            r"model_attribution_mismatch|served ids|model_not_found|MODEL_NOT_FOUND|HTTP 404"
+        ),
     ),
     (
         "silent",
@@ -32,7 +42,17 @@ _KINDS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
     ("quality", re.compile(r"quality")),
     ("busy", re.compile(r"HTTP 429|rate_limited|throttl|quota")),
+    # OMN-26620 Amendment 23 fixer f10, item 2: the test's own typed causes.
+    ("provider_error", re.compile(r"\bprovider_error:")),
+    ("unreadable", re.compile(r"\bunreadable_answer:")),
+    ("empty", re.compile(r"\bempty_answer:")),
+    ("unreachable", re.compile(r"\bunreachable_server:")),
 )
+_WITHIN = re.compile(r"no answer within (\d+) ?s")
+_NO_CREDIT = re.compile(
+    r"insufficient_quota|insufficient[ _]credits?|no credit|payment required|\b402\b"
+)
+_REACH = re.compile(r"could not reach (\S+)")
 
 
 def plain_failure(
@@ -44,6 +64,7 @@ def plain_failure(
     headline: bool = False,
     then: str = "",
     app: bool = False,
+    saved: bool = True,
 ) -> str:
     """What failed and what to do about it, for ``label``'s test.
 
@@ -59,6 +80,12 @@ def plain_failure(
     who = (
         (f"the local model at {url}" if url else "the local model") if local else label
     )
+    if not saved and not local and kind == "key":
+        # OMN-26620 Amendment 23 item 4: nothing was kept, so the line names the cause
+        # and the closing sentence (nothing_saved_words) says what to do.
+        return f"{who} refused this key."
+    if not saved and not local and (said := _unsaved_cause(kind, raw, who)):
+        return said
     if kind == "key":
         fix = (
             f"If it needs one, add it{'' if app else ' with --key'}"
@@ -75,13 +102,46 @@ def plain_failure(
             return f"{who} did not respond. Check {check}"
         after = f", then {then}" if then else ""
         return f"No model answered: {who} did not respond. Check {check}{after}."
+    if kind == "billing":
+        return f"{who} says this account has no credit. Add credit with the provider"
+    if kind == "account":
+        return f"{who} refused this account. Check the account with the provider"
     if kind == "quality":
         return f"{who} answered, but not with what the test asked. Try another model"
     if kind == "busy":
         return f"{who} is busy (throttled). Try again shortly"
     if app:
         return f"{who} did not pass the test. Check it, then add it again"
+    if not saved:
+        return f"{who} did not pass the test."
     return f"{who} did not pass the test. Run onex models test --verbose to see why"
+
+
+def _unsaved_cause(kind: str, raw: str, who: str) -> str | None:
+    """The cause of a failed add, in plain words (OMN-26620 A23 fixer f10, item 2).
+
+    Nothing was kept, so only the cause is said; the closing sentence
+    (``nothing_saved_words``) says what to do.
+    """
+    if kind == "billing" or (kind == "busy" and _NO_CREDIT.search(raw)):
+        return f"{who} says this account has no credit."
+    if kind == "account":
+        return f"{who} refused this account."
+    if kind == "busy":
+        return f"{who} is limiting requests right now (rate limited)."
+    if kind == "provider_error":
+        return f"{who} had an error on its side."
+    if kind == "unreadable":
+        return f"{who} sent an answer onex could not read."
+    if kind == "empty":
+        return "the model answered with nothing."
+    if kind == "unreachable":
+        found = _REACH.search(raw)
+        where = found.group(1) if found else who
+        return f"onex could not reach {where}."
+    if kind == "silent" and (within := _WITHIN.search(raw)):
+        return f"{who} did not answer within {within.group(1)} s."
+    return None
 
 
 __all__: list[str] = ["plain_failure"]

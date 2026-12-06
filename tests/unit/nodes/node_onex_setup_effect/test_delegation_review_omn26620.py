@@ -9,7 +9,7 @@ The two target sizes must also preserve model names and shared panel spacing.
 
 import json
 import sqlite3
-from datetime import date
+from datetime import UTC, datetime
 
 import pytest
 
@@ -238,8 +238,9 @@ async def test_claude_handoff_uses_recorded_caller(tmp_path, size):
         await start(pilot)
         await command(pilot, "delegation")
         words = await _task_words(pilot, made, 3)
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 7): ↩ has a colour-emoji form; the hand-back mark is now ←.
         assert any(
-            "handoff" in line and "↩ Claude" in line for line in words.splitlines()
+            "handoff" in line and "← Claude" in line for line in words.splitlines()
         )
         assert all(
             "Claude" not in line for line in words.splitlines() if "other" in line
@@ -249,7 +250,14 @@ async def test_claude_handoff_uses_recorded_caller(tmp_path, size):
 def test_today_counts_only_returns_to_claude(tmp_path):
     _history(tmp_path)
     # One handoff to Claude and one return to a different, identified client.
-    assert _today(tmp_path / "events.db", date(2026, 12, 4)) == (3, 1)
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 31): "today" starts at the
+    # person's local midnight, and a task that failed and did not go back to
+    # Claude is counted as failed: the third number.
+    assert _today(tmp_path / "events.db", datetime(2026, 12, 4, tzinfo=UTC)) == (
+        3,
+        1,
+        1,
+    )
 
 
 async def test_namespaced_first_model_can_be_distinguished():
@@ -366,7 +374,9 @@ def test_legacy_handoff_with_no_caller_matches_today(tmp_path):
             "insert into delegation_events values ('2026-12-04','legacy task','','m','returned_to_caller',0,'measured')"
         )
     assert _recent(path)[0].returned_to_claude
-    assert _today(path, date(2026, 12, 4)) == (0, 1)
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 31): the day starts at a
+    # local midnight (here UTC) and the count has a third number, the failures.
+    assert _today(path, datetime(2026, 12, 4, tzinfo=UTC)) == (0, 1, 0)
 
 
 def test_named_model_removal_preserves_failed_sibling(tmp_path, monkeypatch):

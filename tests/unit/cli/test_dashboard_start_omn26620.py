@@ -224,7 +224,8 @@ def test_start_reports_unfinished_upgrade(
 @pytest.mark.parametrize(
     ("fault", "words"),
     [
-        ("pages", "dashboard pages could not be loaded"),
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 32): the sentence names the fix, `onex update`.
+        ("pages", "dashboard files are missing"),
         ("port", "could not open its local port"),
         ("upgrade", "local data could not be updated"),
     ],
@@ -263,7 +264,10 @@ def test_dashboard_server_errors_are_logged(
 
 
 def test_doctor_lists_dashboard_log(home: Path) -> None:
-    """DS5: a registered check, shown on the Doctor page with the location."""
+    """DS5: a registered check, shown on the Doctor page.
+
+    Amended 2026-12-06 (OMN-26620 Amendment 23, item 25): the row says whether
+    the dashboard runs, not the log's location (it said healthy either way)."""
     import tomllib
 
     from omnimarket.nodes.node_onex_setup_effect.doctor_check_dashboard import (
@@ -278,12 +282,12 @@ def test_doctor_lists_dashboard_log(home: Path) -> None:
     )
     found = CheckDashboard().run()
     assert found.name == "Dashboard"
-    assert LOG in found.message
+    assert found.message.startswith("Not running."), found.message
     assert str(home) not in found.message
-    report = {"total": 1, "passed": 1, "failed": 0, "checks": [found.model_dump()]}
+    report = {"total": 1, "passed": 0, "failed": 0, "checks": [found.model_dump()]}
     report["checks"][0]["status"] = found.status.value
     page = "\n".join(render_doctor_page(report))
-    assert LOG in page, page
+    assert "Not running (starts when you open /dashboard)" in page, page
 
 
 def test_status_sees_foreground_dashboard(home: Path) -> None:

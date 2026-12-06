@@ -309,7 +309,7 @@ def ensure_workspace(workspace: Path | None) -> tuple[Path, bool]:
             "workspace",
             "no workspace root is named, and there is no terminal to ask in",
             "pass --workspace DIR, or export OMNIBASE_PATH=DIR, naming the directory "
-            "your ONEX workspace lives in",
+            "your onex workspace lives in",
         )
     root = workspace.expanduser().resolve()
     existed = root.is_dir()

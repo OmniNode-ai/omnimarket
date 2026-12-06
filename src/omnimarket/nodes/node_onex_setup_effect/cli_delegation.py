@@ -321,10 +321,15 @@ def on_command(replace: bool, prompts: bool, json_output: bool) -> None:
     --no-prompts keeps the plugin enabled and pauses automatic delegation."""
     try:
         runnable = _has_runnable_model()
-        fix = "No model can run tasks yet. Add a provider on the Providers tab."
+        # A23 item 24 (AC136): the onex CLI names its own commands, not a tab
+        # of the onex TUI.
+        fix = (
+            "No model can run tasks yet. Add one with onex models add <provider>, "
+            "or run onex and open /config."
+        )
     except Exception:
         runnable = False
-        fix = "The saved models could not be read. Open the Models tab and try again."
+        fix = "The saved models could not be read. Run onex models list to see why."
     if not runnable:
         failed = ModelSetupObservation(step="models", status="action_required", fix=fix)
         _report(failed, "not_ready", json_output, cause=failed)

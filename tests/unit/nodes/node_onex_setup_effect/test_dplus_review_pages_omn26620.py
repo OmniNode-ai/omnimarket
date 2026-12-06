@@ -98,7 +98,8 @@ async def test_config_is_providers_and_details(theme: str) -> None:
         # the Details of the approved Providers picture.
         assert list(shown) == ["Your providers", "OpenRouter"], list(shown)
         listed = text_in(the_app, shown["Your providers"])
-        lines = [line.strip("│╭╮╰╯─ ") for line in listed.splitlines()]
+        # AC25 amended 2026-12-05: the selected row's bar is in the margin.
+        lines = [line.strip("│╭╮╰╯─ \u258c") for line in listed.splitlines()]
         assert " 2 " in listed.splitlines()[0], listed.splitlines()[0]
         order = [
             next(i for i, line in enumerate(lines) if line.startswith(word))
@@ -184,7 +185,9 @@ async def test_model_details_say_the_measured_answer_time_only() -> None:
             said = " ".join(text_in(the_app, panels(the_app)[QWEN]).split())
             # AC64, AC73: the status is "Ready"; the date is the test's own.
             assert "answered in" not in said, said
-            assert ("Not measured" not in said.split("Provider")[0]) is shown, said
+            # Amended 2026-12-06 (OMN-26620 Amendment 23, item 28): a test with no
+            # record says "not recorded"; "Not measured" is for money.
+            assert ("not recorded" not in said.split("Provider")[0]) is shown, said
             assert "Ready" in said, said
 
 
@@ -249,7 +252,8 @@ async def test_no_chart_when_a_day_has_no_measured_saving() -> None:
     shown = usage()
     days = list(shown.days)
     days[2] = days[2].model_copy(update={"saved_usd": None})
-    said = await _week((140, 40), shown.model_copy(update={"days": tuple(days)}))
+    # 2026-12-05: 39 rows, just under the tiles, where the figures are words.
+    said = await _week((140, 39), shown.model_copy(update={"days": tuple(days)}))
     assert "Not measured" in said, said
     assert "█" in said, said
     assert "$0.00" not in said, said

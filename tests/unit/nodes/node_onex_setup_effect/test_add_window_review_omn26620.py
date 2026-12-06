@@ -36,7 +36,6 @@ from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import _wait_for_models
 from tests.unit.nodes.node_onex_setup_effect.test_provider_add_window_omn26620 import (
     _FIRST,
-    _NEW,
     _app,
     _changes,
     _enter,
@@ -110,8 +109,14 @@ async def test_key_result_is_consumed_without_second_listing():
         assert _FIRST in screen_text(made)
 
 
+# Amended 2026-12-06 (OMN-26620 Amendment 22, AC111): openrouter/free is a
+# router, which may answer from another model, so the strict check is proved on
+# a model that is not one.
+_PLAIN = "google/gemma-4-31b-it:free"
+
+
 @pytest.mark.parametrize(
-    ("answered", "expected"), [(_NEW, "ready"), (_FIRST, "failed")]
+    ("answered", "expected"), [(_PLAIN, "ready"), (_FIRST, "failed")]
 )
 def test_pinned_proof_is_verified_and_survives_reopening(
     tmp_path, monkeypatch, answered, expected
@@ -130,19 +135,19 @@ def test_pinned_proof_is_verified_and_survives_reopening(
     monkeypatch.setattr(handler, "is_set_up", lambda _: True)
     monkeypatch.setattr(handler, "_results_path", lambda: tmp_path / "model_tests.json")
     monkeypatch.setattr(
-        setup, "resolve_local_byok_credential_models", lambda _: (_FIRST, _NEW)
+        setup, "resolve_local_byok_credential_models", lambda _: (_FIRST, _PLAIN)
     )
     request = ModelModelSetupRequest(
-        operation="test", provider="openrouter", models=(_NEW,)
+        operation="test", provider="openrouter", models=(_PLAIN,)
     )
     result = handler.handle(request)
-    assert pins == [_NEW]
+    assert pins == [_PLAIN]
     assert result.tests[0].status == ("passed" if expected == "ready" else "failed")
     status = handler._status("openrouter")
     entries = selected_models([status.model_dump(mode="json")], [], EMPTY_INDEX).entries
     assert {e.model_id: e.status for e in entries} == {
         _FIRST: "untested",
-        _NEW: expected,
+        _PLAIN: expected,
     }
 
 
@@ -278,6 +283,9 @@ async def test_a_failed_replacement_removes_nothing():
     backend._by_command[("models", "add")] = failed
     async with made.run_test() as pilot:
         await _enter(pilot, made, "local")
+        # As a user saves: once the list has loaded. Saving earlier let the
+        # list's late status line replace the warning under load (2026-12-05).
+        await _wait_for_models(pilot)
         window = made.screen
         await window._save_changes((), ("new",), ("local-model",), False)
         await settle(pilot)

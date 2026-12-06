@@ -37,7 +37,9 @@ pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 
 THEMES = ("onex-dark", "onex-light")
 # AC67 renamed the Config tab to Providers.
-STEPS = ("Providers", "Model", "Delegation", "Dashboard")
+# Amended 2026-12-06 (OMN-26620 Amendment 23, item 21): the Setup Guide is one
+# line of three numbered steps in #guide, not four boxes (AC133).
+STEPS = ("Add a provider", "Turn on delegation", "Use Claude Code as usual")
 
 
 @pytest.mark.parametrize(
@@ -49,10 +51,8 @@ async def test_guide_titles_follow_the_theme(order: tuple[str, str]) -> None:
     async with the_app.run_test(size=(140, 44)) as pilot:
         await start(pilot, order[0])
         await start(pilot, order[1])
-        for step, title in zip(
-            ("config", "model", "delegation", "dashboard"), STEPS, strict=False
-        ):
-            rows = lines_of(the_app, the_app.query_one(f"#guide-{step}"))
+        for step, title in zip(("guide",) * len(STEPS), STEPS, strict=True):
+            rows = lines_of(the_app, the_app.query_one(f"#{step}"))
             row = next(r for r in rows if title in text_of(r))
             said = span_of(row, title)
             assert all_in(said, token(order[1], "primary")), (step, said)
@@ -112,7 +112,10 @@ async def test_nothing_is_painted_behind_the_screen(page: str, theme: str) -> No
             await command(pilot, page)
         cells = screen_cells(the_app)
         painted = {c.bg for c in (cells[1][-30], cells[-2][-30], cells[20][1])}
-        wanted = {"#111318"} if theme == "onex-dark" else {"terminal"}
+        # AC10, operator 2026-12-05: true black.
+        # Amended 2026-12-06 (operator approved current vs proposed): onex-light
+        # paints its own white page, so it reads in a dark terminal too.
+        wanted = {"#000000"} if theme == "onex-dark" else {"#ffffff"}
         assert painted == wanted, painted
 
 
@@ -140,6 +143,13 @@ async def test_the_theme_button_is_one_filled_line(theme: str) -> None:
         await start(pilot, theme)
         await command(pilot, "settings")
         button = the_app.screen.query_one("#settings-theme")
-        assert button.region.height == 1, button.region
-        row = text_of(lines_of(the_app, button)[0])
-        assert row.strip() == "Change theme", row
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 38): Settings has
+        # real buttons, rounded boxes of three rows like the tabs; the box is
+        # drawn on purpose, its middle row holds the words.
+        assert button.region.height == 3, button.region
+        top, middle, bottom = (text_of(line) for line in lines_of(the_app, button))
+        assert top.strip().startswith("╭"), top
+        assert top.strip().endswith("╮"), top
+        assert middle.strip(" │") == "Change theme", middle
+        assert bottom.strip().startswith("╰"), bottom
+        assert bottom.strip().endswith("╯"), bottom

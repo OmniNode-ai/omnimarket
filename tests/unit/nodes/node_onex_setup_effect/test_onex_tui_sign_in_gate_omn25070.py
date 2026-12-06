@@ -709,7 +709,8 @@ async def test_a1_a_sign_out_never_says_delegating(
         assert says in line
         # A sign-in waits minutes and can be cancelled; a sign-out takes a moment
         # and reads like a test with a timer (operator 2026-12-01).
-        assert ("esc to cancel" in line) is (command == "login")
+        # Amended 2026-12-06 (key audit 2, review): esc cancel, as everywhere.
+        assert ("esc cancel" in line) is (command == "login")
         assert (re.search(r"\d+s", line) is not None) is (command == "login")
         for word in ("Delegating", "Your task", "best model"):
             assert word not in line

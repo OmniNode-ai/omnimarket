@@ -103,10 +103,14 @@ async def test_every_page_has_the_tab_row(page: str, size: tuple[int, int]) -> N
         assert top.endswith(account), top
         assert len(top) <= size[0] - 1, top
         lines = screen_lines(the_app)
-        assert not lines[3].strip(), lines[3]
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 40): below 30 rows
+        # the blank row between the tabs and the title goes.
+        at = 4 if size[1] >= 30 else 3
+        if at == 4:
+            assert not lines[3].strip(), lines[3]
         # AC67: the Config page is titled Providers.
         title = "Providers" if page == "config" else page.title()
-        assert lines[4].strip().startswith(title), lines[4]
+        assert lines[at].strip().startswith(title), lines[at]
         if size[0] >= 100:
             assert SUBTITLES[page] in lines[4], lines[4]
 
@@ -161,13 +165,15 @@ async def test_both_columns_reach_the_same_line(
         await start(pilot)
         await command(pilot, page)
         a, b = one(the_app, left).region, one(the_app, right).region
-        assert a.bottom == b.bottom, (a, b)
-        bottom = (
-            one(the_app, "#recent-panel").region.bottom
-            if page == "delegation"
-            else a.bottom
-        )
-        assert bottom >= 40 - 2, bottom
+        hint = one(the_app, "#hint").region
+        recent = one(the_app, "#recent-panel").region if page == "delegation" else a
+    assert a.bottom == b.bottom, (a, b)
+    if page == "delegation":  # its history still takes the rest of the window
+        assert recent.bottom >= 40 - 2, recent
+    else:
+        # TB6 amended 2026-12-05 ("fit, pairs end together"): the pair ends
+        # where the taller panel's words end, above the key line.
+        assert a.bottom <= hint.y, (a, hint)
 
 
 def _one_untested() -> ModelTuiSelection:
@@ -358,13 +364,19 @@ async def test_settings_opens_from_slash_and_palette() -> None:
         await pilot.press("question_mark")
         await settle(pilot)
         shown = screen_text(the_app)
-        assert "/settings" in shown, shown
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 35): /settings is
+        # a command, not a key; the keys window opened here is "Keys ·
+        # Settings" and starts with this page's keys.
+        assert "/settings" not in shown, shown
+        assert "Keys · Settings" in shown, shown
         for _ in range(3):
             await pilot.press("escape")
             await settle(pilot)
         await pilot.press("ctrl+p")
         await settle(pilot, 10)
-        for char in "/settings":
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 34): ctrl+p opens
+        # the / menu with its "/" already typed.
+        for char in "settings":
             await pilot.press("slash" if char == "/" else char)
         await settle(pilot, 15)
         await pilot.press("enter")

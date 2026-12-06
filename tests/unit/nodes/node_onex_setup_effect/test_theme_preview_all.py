@@ -30,10 +30,15 @@ async def test_every_listed_theme_previews() -> None:
         for _ in range(6):
             await pilot.pause()
         themes = app.screen.query_one("#tlist", OptionList)
-        names = [themes.get_option_at_index(i).id for i in range(themes.option_count)]
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 44): the list has a
+        # heading row (no id) over each group; only the themes are previewed.
+        listed = [
+            (i, themes.get_option_at_index(i).id) for i in range(themes.option_count)
+        ]
+        names = [name for _, name in listed if name]
         assert "ansi-dark" in names, names
         shown: dict[str, str] = {}
-        for index, name in enumerate(names):
+        for index, name in ((i, name) for i, name in listed if name):
             themes.highlighted = index
             for _ in range(3):
                 await pilot.pause()
@@ -43,7 +48,8 @@ async def test_every_listed_theme_previews() -> None:
         await pilot.press("escape")
     for name, text in shown.items():
         assert text.startswith(name), (name, text)
-        assert "████████" in text, (name, text)
+        # Amended 2026-12-06 (item 44): one strip of short swatches.
+        assert "███" in text, (name, text)
 
 
 @pytest.mark.parametrize("theme", ["ansi-dark", "ansi-light"])

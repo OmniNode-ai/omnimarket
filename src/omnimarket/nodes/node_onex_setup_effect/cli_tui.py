@@ -14,6 +14,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import contextlib
+import dataclasses
 import functools
 import importlib
 import importlib.metadata
@@ -37,7 +38,6 @@ from typing import (
     Any,
     ClassVar,
     Concatenate,
-    Literal,
     Protocol,
     TypeVar,
     cast,
@@ -85,6 +85,7 @@ from textual.visual import VisualType
 from textual.widget import Widget
 from textual.widgets import (
     Button,
+    Collapsible,
     DataTable,
     Input,
     OptionList,
@@ -93,14 +94,15 @@ from textual.widgets import (
     Static,
     Switch,
 )
-from textual.widgets.option_list import Option
+from textual.widgets.option_list import Option, OptionDoesNotExist
 from textual.worker import Worker
 
 from omnimarket.enums.enum_dashboard_start_fault import (
     UPDATING_LOCAL_DATA,
-    dashboard_sentences,
+    is_dashboard_sentence,
 )
 from omnimarket.handlers.model_failure_words import plain_failure
+from omnimarket.handlers.routing.openrouter_routers import is_openrouter_router
 from omnimarket.handlers.routing.provider_feature_flags import provider_turned_off
 from omnimarket.models.model_catalog_entry import Deployment, ModelCatalogEntry
 from omnimarket.models.model_local_server_details import ModelLocalServerDetails
@@ -115,9 +117,11 @@ from omnimarket.nodes.node_onex_setup_effect.cli_config_page import (
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_dashboard_page import (
     bar_chart,
+    big_number,
     keys_line,
     unmeasured_words,
     week_figures,
+    week_tiles,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_delegation_page import (
     switch_box,
@@ -148,14 +152,16 @@ from omnimarket.nodes.node_onex_setup_effect.cli_model_table import (
     ProviderModelTable,
     context_words,
     entry_key,
+    model_title,
     price_pair,
+    provider_name,
     row_status,
-    short_name,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_selection import (
     INDENT,
     SELECT,
     TINT,
+    RowBar,
     SelectList,
     SelectTable,
     prefix,
@@ -175,9 +181,28 @@ from omnimarket.nodes.node_onex_setup_effect.cli_shell import (
 from omnimarket.nodes.node_onex_setup_effect.cli_shell import (
     say as shell_say,
 )
+from omnimarket.nodes.node_onex_setup_effect.cli_state_names import (
+    DASH,
+    DOCKER_STARTING,
+    MODELS_FIRST,
+    PROGRAM,
+    STATE_DONE,
+    STATE_OFF,
+    STATE_ON,
+    STATE_RUNNING,
+    DelegationState,
+)
+from omnimarket.nodes.node_onex_setup_effect.cli_task_failure import task_failure
+from omnimarket.nodes.node_onex_setup_effect.cli_task_mark import marking_cause
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import (
+    ONEX_VARIABLES,
     active_colours,
+    best_ink,
+    built_in_tokens,
     colours_for,
+    legible,
+    measurable,
+    recolour,
     restore_truecolour,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import (
@@ -193,6 +218,7 @@ from omnimarket.nodes.node_onex_setup_effect.doctor_page import (
 )
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command import (
     HandlerOnexCommand,
+    stop_running,
 )
 from omnimarket.nodes.node_onex_setup_effect.metering_page import (
     parse_metering,
@@ -205,6 +231,7 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits 
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
     ModelTuiDelegationAgent,
     ModelTuiFooterKey,
+    ModelTuiTheme,
     tui_design,
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import (
@@ -216,6 +243,8 @@ from omnimarket.nodes.node_onex_setup_effect.plain_messages import (
 )
 
 if TYPE_CHECKING:
+    from textual.geometry import Size
+
     from omnimarket.handlers.model_catalog import ModelsDevIndex
     from omnimarket.handlers.model_removal_undo import ModelRemovalSnapshot
     from omnimarket.handlers.routing.byok_model_listing import (
@@ -235,6 +264,10 @@ _SIGN_IN = "omnimarket.nodes.node_onex_sign_in_effect.cli"
 #: How the TUI signs a person in: a link and a code, with the browser opened.
 _LOGIN_ARGV: tuple[str, ...] = ("login", "--code")
 _LOCAL = "omnimarket.handlers.local_model_details"
+#: The local settings database's adapter: the sentence it says when damaged.
+_BYOK_STORE = "omnimarket.inference.local_byok_credential_adapter"
+#: The setup handler: where a failed test is recorded (the `t` key's own record).
+_MODEL_SETUP = "omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup"
 
 
 def _lazy(module: str) -> Any:
@@ -325,7 +358,7 @@ def _menu_row(
     return row
 
 
-class _CommandMenu(OptionList):
+class _CommandMenu(RowBar, OptionList):
     """The / menu (OMN-26620 AC18, AC25): a row a command, the selected one tinted
     and alone wrapping, and under them how many more there are, never a scrollbar."""
 
@@ -441,9 +474,19 @@ def _is_customer_command(path: tuple[str, ...]) -> bool:
 
     `/delegation on` runs because `delegation` is a customer command.
     """
-    return any(
-        path[: len(command)] == command for command in tui_design().customer_commands
+    return any(path[: len(command)] == command for command in _customer_heads())
+
+
+def _customer_heads() -> tuple[tuple[str, ...], ...]:
+    """The customer commands and the typed aliases of them (operator ruling
+    2026-12-06: /config and /model are the commands, with no other name)."""
+    design = tui_design()
+    named = tuple(
+        (alias,)
+        for alias, target in design.aliases.items()
+        if (target,) in design.customer_commands
     )
+    return (*design.customer_commands, *named)
 
 
 def _alias_paths() -> set[tuple[str, ...]]:
@@ -461,6 +504,20 @@ def _quits(text: str) -> bool:
 
 
 _LOG = logging.getLogger(__name__)
+
+#: Crash text a page never shows (OMN-26620 AC9; A23 f3 item 7).
+_BROKEN_OUTPUT = re.compile(
+    r"^(Traceback \(most recent call last\)|\w*(Error|Exception)\b)|\[Errno \d+\]",
+    re.MULTILINE,
+)
+
+
+def _shows_as_lines(raw_output: str, code: int) -> bool:
+    """Output that is not the /doctor page but ran fine shows as it is (A23 f12);
+    a failed run or crash text gets the plain message instead."""
+    return (
+        code == 0 and bool(raw_output.strip()) and not _BROKEN_OUTPUT.search(raw_output)
+    )
 
 
 def _picker() -> tuple[ModelSetupPickerProvider, ...]:
@@ -494,9 +551,49 @@ def _entry(provider: str) -> ModelSetupPickerProvider | None:
     return next((e for e in _picker() if e.provider == provider), None)
 
 
+def _catalogue_labels() -> dict[str, str]:
+    """The catalogue's name for every provider it names (loaded on use)."""
+    labels: dict[str, str] = _lazy(
+        "omnimarket.handlers.model_provider_labels"
+    ).MODEL_LABELS
+    return labels
+
+
 def _label(provider: str) -> str:
+    # OMN-26620 Amendment 23, item 19: a provider with no picker row (one added by
+    # URL, "openai_compatible") shows the catalogue's name, never its raw id.
     entry = _entry(provider)
-    return entry.label if entry else provider
+    return entry.label if entry else _catalogue_labels().get(provider, provider)
+
+
+def _provider_labels(choices: Iterable[ModelSetupPickerProvider]) -> dict[str, str]:
+    """Provider id to name for the models table: the catalogue's, then the picker's."""
+    return {**_catalogue_labels(), **{e.provider: e.label for e in choices}}
+
+
+def _listing_problem(listing: Any, provider: str) -> str | None:
+    """The sentence for a key test that ended without a list, or None when it listed.
+
+    OMN-26620 Amendment 23, item 5: each outcome has its own words, so a customer
+    whose account has no credit is not told to try again when the provider is
+    reachable. The provider's own text is never used.
+    """
+    outcome = listing.outcome
+    if outcome == "listed":
+        return None
+    label = _label(provider)
+    if outcome == "rejected":
+        return _say("add_bad_key", provider=label)
+    word = {
+        "billing": "add_no_credit",
+        "unsupported": "add_unsupported",
+        "refused": {
+            "moderation": "add_moderation",
+            "subscription": "add_subscription",
+            "suspended": "add_suspended",
+        }.get(listing.refusal or "", "add_account_refused"),
+    }.get(outcome, "add_unreachable")
+    return _say(word, provider=label)
 
 
 def _row_label(provider: str, server: str | None = None) -> str:
@@ -545,10 +642,6 @@ class ModelTuiCommand(BaseModel):
     def label(self) -> str:
         return "/" + " ".join(self.path)
 
-
-#: Claude Code delegation as `onex delegation status` read it; "unknown" when
-#: the read failed (review 2026-11-15).
-DelegationState = Literal["off", "hook", "unknown"]
 
 #: The command groups whose palette commands change what the status bar shows,
 #: so it is read again after them (review 2026-11-15: `/delegation on` left
@@ -599,9 +692,9 @@ def _header_account(status: ModelTuiStatus) -> str | None:
 def _delegation_state(hook: str | None) -> DelegationState:
     """The state `onex delegation status` reports: a failed read is neither on
     nor off (review 2026-11-15: drawn as OFF, an untouched Save switched off)."""
-    if hook == "on":
+    if hook == STATE_ON:
         return "hook"
-    return "off" if hook == "off" else "unknown"
+    return STATE_OFF if hook == STATE_OFF else "unknown"
 
 
 def _delegation_read(
@@ -627,7 +720,7 @@ def _delegation_read(
     for part, allowed in (
         ("skill", ("enabled", "disabled", "not_installed", "unknown")),
         ("profile", ("developer", "customer")),
-        ("plugin", ("on", "off", "unknown")),
+        ("plugin", (STATE_ON, STATE_OFF, "unknown")),
     ):
         value = document.get(part)
         if isinstance(value, str) and value in allowed:
@@ -761,7 +854,7 @@ def command_tree(
     previous = os.environ.get(_CORE_SURFACE_SWITCH)
     os.environ[_CORE_SURFACE_SWITCH] = "1"
     try:
-        walk(root, click.Context(root, info_name="onex"), ())
+        walk(root, click.Context(root, info_name=PROGRAM), ())
     finally:
         if previous is None:
             os.environ.pop(_CORE_SURFACE_SWITCH, None)
@@ -776,8 +869,7 @@ def _runnable(path: tuple[str, ...]) -> bool:
     if design.replaces(path):
         return False
     return any(
-        path[: len(cmd)] == cmd or cmd[: len(path)] == path
-        for cmd in design.customer_commands
+        path[: len(cmd)] == cmd or cmd[: len(path)] == path for cmd in _customer_heads()
     )
 
 
@@ -1386,7 +1478,11 @@ def mount_shell(screen: Screen[Any], current: str) -> None:
         return
     screen.add_class("-shelled")
     screen.mount(
-        PageHead(_page_title(current), tui_design().words.get(f"about_{current}", "")),
+        PageHead(
+            _page_title(current),
+            tui_design().words.get(f"about_{current}", ""),
+            app.summary_parts,
+        ),
         HintLine(_tab_hint(_hint_key(screen, current))),
         TabBar(
             getattr(screen, "SHELL_TAB", "") or current,
@@ -1396,7 +1492,9 @@ def mount_shell(screen: Screen[Any], current: str) -> None:
         before=0,  # the last is drawn on top
     )
     app.read_sections()
-    if hasattr(screen, "usage_read"):  # a page that shows measured numbers
+    # A page that shows measured numbers reads them; any page does once, for
+    # the title row's tasks today.
+    if hasattr(screen, "usage_read") or not app.usage_was_read:
         app.read_usage_again()
 
 
@@ -1423,26 +1521,77 @@ class KeysScreen(ModalScreen[None]):
     KeysScreen.-narrow #keys-columns { grid-size: 1; }
     .keys-group { height: auto; }
     #keys-foot { height: auto; margin-top: 1; color: $muted; }
+    /* The other pages' keys, folded under their names (A23 item 35). */
+    #keys-others { height: auto; margin-top: 1; }
+    KeysScreen Collapsible { height: auto; border: none; padding: 0; margin: 0; background: transparent; }
+    KeysScreen Collapsible > Contents { height: auto; padding: 0 0 0 2; }
+    KeysScreen CollapsibleTitle { padding: 0; color: $muted; background: transparent; }
+    KeysScreen CollapsibleTitle:focus { color: $primary; text-style: bold; background: transparent; }
+    KeysScreen CollapsibleTitle:hover { color: $accent; background: transparent; }
     """
     BINDINGS = [Binding("escape,question_mark", "close", "Back", show=False)]
 
-    def __init__(self, *, picker: bool = False) -> None:
+    def __init__(self, *, picker: bool = False, page: str = "") -> None:
         super().__init__()
         self.picker = picker
+        #: The page ? was pressed on: its keys come first (Amendment 23, 35).
+        self.page = page
+
+    @staticmethod
+    def _rows(title: str | None, rows: Sequence[tuple[str, str]]) -> Static:
+        text = Text(title or "", style=_style("primary", "bold"))
+        for at, (key, words) in enumerate(rows):
+            if title or at:
+                text.append("\n")
+            text.append(f"{key:<11}", style=_style("foreground", "bold"))
+            text.append(words, style=_style("muted"))
+        return Static(text, classes="keys-group")
 
     def compose(self) -> ComposeResult:
         panel = VerticalScroll(id="keys-panel", classes="dp-panel")
-        panel.border_title = _say("keys_title")
+        groups = tui_design().keys
+        mine = next((g for g in groups if self.page and g.page == self.page), None)
+        if self.picker:
+            panel.border_title = _say(
+                "keys_title_page", page=tui_design().picker_keys.title
+            )
+        elif self.page:
+            name = (
+                _say("keys_page_main")
+                if self.page == "main"
+                else _page_title(self.page)
+            )
+            panel.border_title = _say("keys_title_page", page=name)
+        else:
+            panel.border_title = _say("keys_title")
         with panel:
-            with Container(id="keys-columns"):
-                for group in (
-                    (tui_design().picker_keys,) if self.picker else tui_design().keys
-                ):
-                    text = Text(group.title, style=_style("primary", "bold"))
-                    for key, words in group.rows:
-                        text.append(f"\n{key:<11}", style=_style("foreground", "bold"))
-                        text.append(words, style=_style("muted"))
-                    yield Static(text, classes="keys-group")
+            if self.picker:
+                with Container(id="keys-columns"):
+                    yield self._rows(
+                        _say("keys_this_page"), tui_design().picker_keys.rows
+                    )
+            else:
+                # This page, then the keys of everywhere and of the prompt,
+                # then every other page folded under its name.
+                with Container(id="keys-columns"):
+                    if mine is not None:
+                        yield self._rows(_say("keys_this_page"), mine.rows)
+                    for group in groups:
+                        if not group.page or (
+                            group.page == "main" and group is not mine
+                        ):
+                            yield self._rows(group.title, group.rows)
+                with Vertical(id="keys-others"):
+                    for group in groups:
+                        if group.page in ("", "main") or group is mine:
+                            continue
+                        with Collapsible(
+                            title=group.title,
+                            collapsed=True,
+                            collapsed_symbol=_say("keys_folded"),
+                            expanded_symbol=_say("keys_unfolded"),
+                        ):
+                            yield self._rows(None, group.rows)
             yield Static(
                 _say("picker_keys_foot" if self.picker else "keys_foot"),
                 id="keys-foot",
@@ -1485,7 +1634,7 @@ class _TabbedScreen(ModalScreen[_ResultT]):
         # fields; a list or an open picker keeps its own arrows.
         Binding("down", "field(1)", "Next field", show=False),
         Binding("up", "field(-1)", "Previous field", show=False),
-        Binding("question_mark", "keys", "Keys", show=False),
+        Binding("question_mark", "keys", _say("keys_title"), show=False),
     ]
 
     #: The words key of this page's hint line; "" means ``hint_<TAB>``.
@@ -1508,13 +1657,38 @@ class _TabbedScreen(ModalScreen[_ResultT]):
             line.update(_tab_hint(self.hint_key()))
 
     def action_keys(self) -> None:
-        self.app.push_screen(KeysScreen())
+        self.app.push_screen(KeysScreen(page=self.TAB))
 
     #: The part of the tab the setup fills: under a loading indicator
     #: until the first read lands, so the tab itself opens at once.
     BODY: ClassVar[str] = ""
     #: True while the setup this tab shows has not been read yet.
     reading: bool = False
+
+    #: The row of two side-by-side panels that fit their content and end on
+    #: one row (2026-12-05); "" when the page has none.
+    PAIR: ClassVar[str] = ""
+    #: Lists inside a fitted panel, and the rows of panel around each: a list
+    #: longer than the window scrolls inside its panel.
+    PAIR_INNER: ClassVar[dict[str, int]] = {}
+
+    def _fit_pair(self) -> None:
+        """Each panel of the pair may grow to the rows above the key line; the
+        grid row makes the shorter as tall as the taller (2026-12-05)."""
+        if not self.PAIR or not self.query(self.PAIR) or not self.query("#hint"):
+            return
+        row = self.query_one(self.PAIR)
+        fitted = not self.has_class("-stacked")
+        room = (
+            self.query_one("#hint").region.y
+            - row.content_region.y
+            - row.styles.padding.bottom
+        )
+        for panel in row.query(".dp-panel"):
+            panel.styles.max_height = max(room, 6) if fitted else None
+        for selector, frame in self.PAIR_INNER.items():
+            for widget in self.query(selector):
+                widget.styles.max_height = max(room - frame, 3) if fitted else None
 
     #: The smallest window a tab is laid out for; below it the tab's parts
     #: would be cut off, so one sentence says so instead.
@@ -1543,6 +1717,9 @@ class _TabbedScreen(ModalScreen[_ResultT]):
             self.query_one(self.BODY).loading = True
         self.mount(Static("", id="too-small"))
         self._fit_window()
+        self.call_after_refresh(self._fit_pair)
+        self._stretch_ready = True
+        self.call_after_refresh(self._reach_footer)
         self._built = True
         waiting, self._waiting = self._waiting, {}
         for apply in waiting.values():
@@ -1602,6 +1779,8 @@ class _TabbedScreen(ModalScreen[_ResultT]):
 
     def _first_read_shown(self) -> None:
         self._show_selection()
+        self._stretch_ready = True
+        self.call_after_refresh(self._reach_footer)
 
     def action_tab(self, step: int) -> None:
         order: list[str] = [spec.id for spec in tui_design().tabs]
@@ -1621,6 +1800,81 @@ class _TabbedScreen(ModalScreen[_ResultT]):
     def on_resize(self) -> None:
         if self.query("#too-small"):
             self._fit_window()
+        self.call_after_refresh(self._fit_pair)
+        for panel in self._stretched:  # measured again at the new size
+            panel.styles.min_height = None
+        self._stretched = []
+        self.call_after_refresh(self._reach_footer)
+
+    #: The panels ``_reach_footer`` made taller.
+    _stretched: list[Widget] = []
+
+    def _reach_footer(self) -> None:
+        """The page's lowest panels reach the row above the key line, as
+        Delegation's do (Amendment 23, item 40). A page taller than the
+        window scrolls instead, and is left as it is. Run after every layout,
+        it settles on one size whatever order the reads land in."""
+        hints = self.query("#hint")
+        if not hints or self.has_class("-small"):
+            return
+        target = hints.first().region.y - 1
+        shown = [
+            panel
+            for panel in self.query(".dp-panel")
+            if panel.display and panel.region.area and panel.region.y > 3
+        ]
+        if not shown:
+            return
+        lowest = max(panel.region.bottom for panel in shown)
+        room = target - lowest
+        # Never more than the scrolling body has spare, so nothing below the
+        # panel (a note, a hidden panel's margin) is pushed out of sight and
+        # no scrollbar appears; a body that came to scroll gives rows back.
+        low = next(panel for panel in shown if panel.region.bottom == lowest)
+        body = next(
+            (
+                node
+                for node in low.ancestors
+                if isinstance(node, Widget)
+                and node is not self
+                and not isinstance(node, Screen)
+                and node.styles.overflow_y in ("auto", "scroll")
+            ),
+            None,
+        )
+        if body is not None:
+            if body.max_scroll_y > 0:
+                room = -body.max_scroll_y if self._stretched else 0
+            elif body.scroll_y:
+                return
+            else:
+                drawn = [
+                    child.region.bottom + child.styles.margin.bottom
+                    for child in body.children
+                    if isinstance(child, Widget) and child.display and child.region.area
+                ]
+                if drawn:
+                    room = min(room, body.scrollable_content_region.bottom - max(drawn))
+        if not room:
+            return
+        for panel in shown:
+            if panel.region.bottom != lowest or (
+                room < 0 and panel not in self._stretched
+            ):
+                continue
+            wanted = max(1, panel.region.height + room)
+            if getattr(panel.styles.min_height, "value", None) != wanted:
+                panel.styles.min_height = wanted
+            if panel not in self._stretched:
+                self._stretched = [*self._stretched, panel]
+
+    def _refresh_layout(self, size: Size | None = None, scroll: bool = False) -> None:
+        super()._refresh_layout(size, scroll)
+        if not scroll and self._stretch_ready:
+            self.call_after_refresh(self._reach_footer)
+
+    #: Set once the page is first drawn, so layouts before it are left alone.
+    _stretch_ready: bool = False
 
     def _leave(self, target: str) -> None:
         """Swap this tab for another; this one stays up while the next is read."""
@@ -1663,7 +1917,7 @@ class _TabbedScreen(ModalScreen[_ResultT]):
         """A line that carries a raw cause (an errno, a path, an exception or an
         environment name) goes to the log; the screen says what to do instead."""
         plain = text.plain if isinstance(text, Text) else text
-        if plain in dashboard_sentences():  # they name the log (AC37)
+        if is_dashboard_sentence(plain):  # they name the log (AC37)
             return text
         if re.search(tui_design().words["raw_text_pattern"], plain):
             _LOG.warning("tab problem: %s", plain)
@@ -1688,6 +1942,17 @@ class _TabbedScreen(ModalScreen[_ResultT]):
         widget.update(line)
         if self.NOTE_FOLDS:
             widget.display = bool(str(line))
+        self._stretch_again()
+
+    def _stretch_again(self) -> None:
+        """A note that comes or goes changes the room: the stretched panels
+        are measured again, so the note is never pushed out of sight."""
+        if not self._stretched:
+            return
+        for panel in self._stretched:
+            panel.styles.min_height = None
+        self._stretched = []
+        self.call_after_refresh(self._reach_footer)
 
     def _note_widget(self) -> Static | None:
         found = self.query(self.NOTE)
@@ -1704,17 +1969,20 @@ class _TabbedScreen(ModalScreen[_ResultT]):
         action: Callable[[OnexTui], Awaitable[Text | str | None]],
         *,
         job: str = "job_working",
+        spot: Callable[[], Static | None] | None = None,
     ) -> None:
         """Run an action while the tab stays open, then show how it went and
-        what is set up now (OMN-23413: only Esc closes a tab)."""
+        what is set up now (OMN-23413: only Esc closes a tab). With ``spot``,
+        words that already say what runs, the spinner sits there alone: no
+        "working" note and no chip (operator 2026-12-05: one busy sign)."""
         app = self.app
         if self._busy or not isinstance(app, OnexTui):
             return
         self._busy = True
-        self._note(_say("working"))
+        self._note("" if spot else _say("working_note"))
 
         async def go() -> None:
-            slow = _slow_job(self, job, self._note_widget)
+            slow = _slow_job(self, job, spot or self._note_widget, chip=spot is None)
             try:
                 outcome = await action(app)
                 self._selection = await app.load_selection()
@@ -1814,10 +2082,14 @@ class SignInScreen(Screen[None]):
     #gate-box { width: 100%; height: auto; border: round $border; padding: 1 1; margin-top: 1; }
     #gate-title { width: 100%; text-style: bold; color: $primary; }
     #gate-about { width: 100%; }
-    #gate-said { width: 100%; height: auto; padding: 0; margin-top: 1; }
-    #gate-choices { height: auto; max-height: 4; border: none; padding: 0; margin-top: 1; background: $background; }
+    /* Under the box, indented to its text (A23 item 22). */
+    #gate-said { width: 100%; height: auto; padding: 0 2; margin-top: 1; }
+    #gate-choices { height: auto; max-height: 4; border: none; padding: 0 2; margin-top: 1; background: $background; }
+    #gate-keys { width: 100%; height: auto; padding: 0 2; margin-top: 1; color: $text-muted; }
     #gate-choices > .option-list--option { padding: 0; }
     """
+    # No ? here: the sign-in gate wins, no window opens behind it (A23 f12,
+    # test_g1_no_key_gets_past). The other dialogs keep ? (A23 f4, item 1).
     BINDINGS = [Binding("escape", "cancel", show=False)]
 
     def __init__(self, *, again: bool = False) -> None:
@@ -1841,6 +2113,7 @@ class SignInScreen(Screen[None]):
             },
             id="gate-choices",
         )
+        yield Static(_say("gate_keys"), id="gate-keys")
 
     def on_mount(self) -> None:
         self._fit()
@@ -1878,6 +2151,7 @@ class SignInScreen(Screen[None]):
         """The choices are for when no sign-in is waiting."""
         box = self.query_one("#gate-choices", OptionList)
         box.display = shown
+        self.query_one("#gate-keys", Static).display = shown
         if shown:
             box.focus()
 
@@ -1923,7 +2197,9 @@ class SignInScreen(Screen[None]):
 
     def _failed(self) -> None:
         again = cast(OnexTui, self.app).sign_command_failed("login")
-        self._stopped("gate_failed_again" if again else "gate_failed")
+        # A23 item 22 (AC134): a known cause is said as itself, every time.
+        cause = _sign_in_cause("\n".join(self._raw))
+        self._stopped(cause or ("gate_failed_again" if again else "gate_failed"))
 
     async def sign_in(self, runner: ProtocolTuiRunner, argv: tuple[str, ...]) -> None:
         self._heard = []
@@ -1956,6 +2232,36 @@ class SignInScreen(Screen[None]):
         app.sync_gate()
 
 
+#: Why `onex login` failed, read from its own words (sign-in node cli.py and
+#: handler_onex_sign_in.py), first match first: the words key that says it.
+_SIGN_IN_CAUSES = (
+    (
+        "gate_failed_offline",
+        re.compile(
+            r"cannot reach the sign-in server|could not reach"
+            r"|did not answer as a sign-in server",
+            re.I,
+        ),
+    ),
+    ("gate_failed_cancelled", re.compile(r"cancelled|denied", re.I)),
+    ("gate_failed_expired", re.compile(r"code expired", re.I)),
+    (
+        "gate_failed_server",
+        re.compile(
+            r"answered HTTP \d|does not offer|code sign-in failed"
+            r"|refused the sign-in \(5\d\d\)|could not sign you in",
+            re.I,
+        ),
+    ),
+    ("gate_failed_timeout", re.compile(r"timed out|took too long", re.I)),
+)
+
+
+def _sign_in_cause(said: str) -> str | None:
+    """The words key for why a sign-in failed, or None when it is not known."""
+    return next((key for key, found in _SIGN_IN_CAUSES if found.search(said)), None)
+
+
 def _sign_in_wait_hints() -> list[str]:
     """Under a waiting sign-in: how to leave, and over ssh, where the link
     opens (AC44). An ssh session cannot open a browser on this machine."""
@@ -1979,7 +2285,14 @@ class SignedInScreen(ModalScreen[bool]):
     #si-choices { height: auto; max-height: 4; border: none; background: $background; padding: 0; }
     #si-choices > .option-list--option { padding: 0; }
     """
-    BINDINGS = [Binding("escape", "close", show=False)]
+    BINDINGS = [
+        Binding("escape", "close", show=False),
+        Binding("question_mark", "keys", show=False),
+    ]
+
+    def action_keys(self) -> None:
+        # ? works in every window, dialogs too (A23 f4, item 1).
+        self.app.push_screen(KeysScreen(page="main"))
 
     def __init__(self, account: str) -> None:
         super().__init__()
@@ -2027,7 +2340,7 @@ class RemoveProviderScreen(ModalScreen[bool]):
     ]
 
     def action_keys(self) -> None:
-        self.app.push_screen(KeysScreen())
+        self.app.push_screen(KeysScreen(page="config"))
 
     def __init__(
         self, question: str, *, last: bool = False, title: str | None = None
@@ -2093,7 +2406,7 @@ class KeyScreen(ModalScreen[str | None]):
     ]
 
     def action_keys(self) -> None:
-        self.app.push_screen(KeysScreen())
+        self.app.push_screen(KeysScreen(page="config"))
 
     def __init__(
         self,
@@ -2197,6 +2510,7 @@ class KeyScreen(ModalScreen[str | None]):
             return
         self._testing = value
         self._mark(None, _say("add_testing"))
+        failure: str | None = None
         try:
             if _hosted(self._provider):
                 listing = await asyncio.to_thread(
@@ -2206,6 +2520,7 @@ class KeyScreen(ModalScreen[str | None]):
                 count = len(listing.models)
                 ok = listing.outcome == "listed"
                 rejected = listing.outcome == "rejected"
+                failure = _listing_problem(listing, self._provider)
             else:
                 code, out, _ = await self._runner.capture(
                     ("models", "discover", "--url", value, "--json")
@@ -2213,11 +2528,20 @@ class KeyScreen(ModalScreen[str | None]):
                 _, found = _discovered_models(out)
                 tested = tuple(found)
                 count, ok, rejected = len(found), not code and bool(found), False
+                failure = _say("add_server_unreachable")
         except Exception:
             if self.is_mounted and value == self._value():
                 self._save_when_passed = False
                 self._passed = None
-                self._mark("add_not_tested", _say("add_retry"))
+                self._mark(
+                    "add_not_tested",
+                    _say(
+                        "add_unreachable"
+                        if _hosted(self._provider)
+                        else "add_server_unreachable",
+                        provider=_label(self._provider),
+                    ),
+                )
             return
         finally:
             if self._testing == value:
@@ -2241,7 +2565,10 @@ class KeyScreen(ModalScreen[str | None]):
                 "add_refused", _say("add_bad_key", provider=_label(self._provider))
             )
         else:
-            self._mark("add_not_tested", _say("add_retry"))
+            self._mark(
+                "add_not_tested",
+                failure or _say("add_unreachable", provider=_label(self._provider)),
+            )
 
     def _mark(self, word: str | None, said: str) -> None:
         with contextlib.suppress(NoMatches):
@@ -2409,27 +2736,37 @@ class ProvidersScreen(_TabbedScreen[None]):
 
     TAB = "config"
     NOTE = "#note"
+    PAIR = "#form"
+    #: The list: the panel's border, the search line and the row under the list.
+    #: The Details: the border and the rows above and below it.
+    PAIR_INNER: ClassVar[dict[str, int]] = {"#providers": 4, "#details-scroll": 4}
     NOTE_FOLDS = True
     BODY = "#providers"
     AUTO_FOCUS = "#providers"
     PROBLEM = "problem_config"
 
     CSS = """
-    ProvidersScreen.-shelled #form { layout: horizontal; padding: 1 0 1 1; }
-    ProvidersScreen #providers-panel { width: 1fr; }
-    ProvidersScreen #details-panel { width: 1fr; margin-left: 1; }
-    ProvidersScreen.-stacked #form { layout: vertical; padding: 1 0 1 1; }
+    /* Side by side, the two panels fit their content and end on one row (2026-12-05). */
+    ProvidersScreen.-shelled #form { layout: grid; grid-size: 2; grid-columns: 1fr 1fr; grid-rows: auto; grid-gutter: 0 1; height: auto; padding: 1 0 1 1; }
+    ProvidersScreen #providers-panel, ProvidersScreen #details-panel { height: 100%; }
+    ProvidersScreen.-stacked #form { layout: vertical; height: 1fr; padding: 1 0 1 1; }
     ProvidersScreen.-stacked #providers-panel { width: 100%; }
     ProvidersScreen.-stacked #details-panel { width: 100%; height: 1fr; margin: 1 0 0 0; }
     #provider-search { height: 1; border: none; padding: 0 2; background: $background; }
-    #providers { height: 1fr; margin-bottom: 1; background: transparent; scrollbar-size-vertical: 1; scrollbar-color: $border; scrollbar-background: $background; }
+    #providers { height: auto; margin-bottom: 1; background: transparent; scrollbar-size-vertical: 1; scrollbar-color: $border; scrollbar-background: $background; }
+    ProvidersScreen.-stacked #providers { height: 1fr; }
     #note { color: $muted; height: auto; padding: 0 2; margin-bottom: 1; }
-    #details-scroll { height: 1fr; margin: 1 0; scrollbar-size-vertical: 1; scrollbar-color: $border; scrollbar-background: $background; }
+    #details-scroll { height: auto; margin: 1 0; scrollbar-size-vertical: 1; scrollbar-color: $border; scrollbar-background: $background; }
+    ProvidersScreen.-stacked #details-scroll { height: 1fr; }
+    ProvidersScreen #providers-panel.-damaged { border: round $error; border-title-color: $error; border-title-style: bold; column-span: 2; }
+    #damaged { color: $error; height: auto; padding: 1 2; }
     #details { height: auto; padding: 0 2; }
     """
     BINDINGS = [
         Binding("u", "undo_removal", show=False),
         Binding("escape", "cancel", "Back"),
+        # ctrl+k first, before the search box's own (review F3); k as before.
+        Binding("ctrl+k", "change_key", priority=True, show=False),
         Binding("k", "change_key", show=False),
         Binding("t", "test", show=False),
         Binding("r", "refresh", show=False),
@@ -2458,6 +2795,7 @@ class ProvidersScreen(_TabbedScreen[None]):
     def compose(self) -> ComposeResult:
         with Horizontal(id="form"):
             with Panel(_say("config_yours"), id="providers-panel"):
+                yield Static("", id="damaged")
                 # No prompt in it: the picture's blank row, until typed in.
                 yield Input(
                     id="provider-search",
@@ -2508,7 +2846,7 @@ class ProvidersScreen(_TabbedScreen[None]):
         """Stacked, the list takes up to half the room and the Details the rest."""
         panel = self.query_one("#providers-panel", Panel)
         if not self.has_class("-stacked"):
-            panel.styles.height = "1fr"
+            panel.styles.height = "100%"
             return
         half = (self.app.size.height - _STACKED_OUTSIDE) // 2
         rows = self.query_one("#providers", _ProviderRows).row_count
@@ -2572,7 +2910,14 @@ class ProvidersScreen(_TabbedScreen[None]):
 
     def _given(self, provider: str) -> list[GivenModel]:
         return [
-            GivenModel(e.model_id, e.status, e.status_reason)
+            GivenModel(
+                e.model_id,
+                e.status,
+                e.status_reason,
+                label=provider_name(e),
+                router=is_openrouter_router(e.model_id),
+                answered_by=e.router_answered_by,
+            )
             for e in self._entries_of(provider)
         ]
 
@@ -2581,8 +2926,11 @@ class ProvidersScreen(_TabbedScreen[None]):
         name_width = self._widths()[0]
         name = self._names.get(key, "")
         muted = _style("muted")
+        if key == _NONE_ROW:
+            return self._spanning(name)
         if key.startswith("_"):
-            weight = f"bold {muted}" if key == _HEAD_ROW else muted
+            # A heading is the primary colour, bold (2026-12-05).
+            weight = _style("primary", "bold") if key == _HEAD_ROW else muted
             return [Text(INDENT + name, style=weight), Text(""), Text("")]
         mine = key in self._set_up()
         status = Text(
@@ -2611,6 +2959,23 @@ class ProvidersScreen(_TabbedScreen[None]):
     def _name_lines(self, name: str, width: int) -> list[str]:
         return textwrap.wrap(name, width=width - len(INDENT) - 1) or [""]
 
+    def _span_lines(self, words: str) -> list[str]:
+        """``words`` wrapped to the whole row, each line indented."""
+        room = sum(self._widths()) - len(INDENT) - 1
+        return [INDENT + part for part in textwrap.wrap(words, width=room)] or [""]
+
+    def _spanning(self, words: str) -> list[object]:
+        """A sentence across the whole row (A23 item 20, AC132): with no padding
+        between the columns, each line is cut at the column edges and reads on."""
+        lines = self._span_lines(words)
+        cells: list[object] = []
+        start = 0
+        for width in self._widths():
+            part = "\n".join(line[start : start + width] for line in lines)
+            cells.append(Text(part, style=_style("muted")))
+            start += width
+        return cells
+
     def _rows(self, wanted: str) -> list[tuple[str, str]]:
         """(row key, name): yours, then what can be added, each provider listed
         once; a search narrows both lists."""
@@ -2625,19 +2990,38 @@ class ProvidersScreen(_TabbedScreen[None]):
         rows = list(yours)
         if not wanted and not yours:
             rows.append((_NONE_ROW, _say("config_none_added")))
+        # Stacked on a first run, the list is short: the blank rows go, so the
+        # "No providers yet" line stays in sight above the cursor (A23 item 20).
+        gaps = not wanted and not (not yours and self.has_class("-stacked"))
         if rest:
-            if rows and not wanted:
+            if rows and gaps:
                 rows.append((_GAP_ABOVE, ""))
             rows.append((_HEAD_ROW, _say("config_available")))
-            if not wanted:
+            if gaps:
                 rows.append((_GAP_BELOW, ""))
             rows.extend(rest)
         if wanted and not yours and not rest:
             rows.append((_NONE_ROW, _say("config_none_found")))
         return rows
 
+    def _show_damaged(self) -> bool:
+        """A damaged settings file is said in a red panel in place of the list
+        (OMN-26620 AC118); True when it is."""
+        app = self.app
+        sentence = app.settings_damaged if isinstance(app, OnexTui) else None
+        self.query_one("#providers-panel", Panel).set_class(bool(sentence), "-damaged")
+        self.query_one("#damaged", Static).update(
+            Text(sentence or "", style=_style("error"))
+        )
+        self.query_one("#damaged", Static).display = bool(sentence)
+        for selector in ("#provider-search", "#providers", "#details-panel"):
+            self.query_one(selector).display = not sentence
+        return bool(sentence)
+
     def _fill(self) -> None:
         """The rows the search leaves; the cursor stays on its provider."""
+        if self._show_damaged():
+            return
         table = self.query_one("#providers", _ProviderRows)
         was = self._row_key()
         wanted = self.query_one("#provider-search", Input).value.strip().casefold()
@@ -2648,7 +3032,13 @@ class ProvidersScreen(_TabbedScreen[None]):
         for column, width in zip(("name", "count", "status"), widths, strict=True):
             table.add_column(column, key=column, width=width)
         for key, name in rows:
-            tall = 1 if key.startswith("_") else len(self._name_lines(name, widths[0]))
+            tall = (
+                len(self._span_lines(name))
+                if key == _NONE_ROW
+                else 1
+                if key.startswith("_")
+                else len(self._name_lines(name, widths[0]))
+            )
             table.add_row(*self._row_cells(key, False), key=key, height=tall)
         keys = [key for key, _ in rows]
         row = keys.index(was) if was in keys else table.first_row()
@@ -2722,6 +3112,10 @@ class ProvidersScreen(_TabbedScreen[None]):
                 added=added,
                 last_check=self._last_check(provider),
                 address=self._stored_url(provider) if added else None,
+                # A23 item 20: a provider not added yet says how to get its key
+                # and where the key goes.
+                hint=_hint(provider),
+                host=_key_host(provider) if _hosted(provider) else None,
                 servers=[e.server_url for e in self._entries_of(provider)]
                 if self._stored_url(provider)
                 else self._connected_urls(provider),
@@ -3039,7 +3433,7 @@ class SetupScreen(_TabbedScreen[None]):
             yield Static("", id="note")
             yield ModelTable(
                 selectable=True,
-                provider_labels={e.provider: e.label for e in choices},
+                provider_labels=_provider_labels(choices),
                 id="found",
                 layout="found",
             )
@@ -3321,7 +3715,9 @@ class SetupScreen(_TabbedScreen[None]):
             message = listing.message
             accepted = listing.outcome == "listed"
             rejected = listing.outcome == "rejected"
+            problem = _listing_problem(listing, provider)
         else:
+            problem = _say("add_server_unreachable")
             if isinstance(tested, tuple):
                 code, message, found = 0, None, list(tested)
                 index = await asyncio.to_thread(self._load_index)
@@ -3349,9 +3745,7 @@ class SetupScreen(_TabbedScreen[None]):
         if isinstance(self, ProviderModelsScreen) and not accepted:
             self._show_rows([])
             self._note(
-                _say("add_bad_key", provider=_label(provider))
-                if rejected
-                else _say("add_retry"),
+                problem or _say("add_unreachable", provider=_label(provider)),
                 "warning",
             )
             return
@@ -3370,7 +3764,10 @@ class SetupScreen(_TabbedScreen[None]):
         elif rejected:
             self._mark_key("key_rejected")
         if not entries:
-            say = message or _say("none_found")
+            # A failed key says the plain words for its outcome, never the
+            # provider's own text (OMN-26620 Amendment 23, item 5).
+            failed_key = hosted and not accepted and problem
+            say = failed_key or message or _say("none_found")
         elif len(entries) == 1:
             say = _say("models_found_one")
         else:
@@ -3520,7 +3917,9 @@ class ProviderModelsScreen(SetupScreen):
     CSS = (
         SetupScreen.CSS
         + """
-    ProviderModelsScreen { align: center middle; background: $background 60%; }
+    /* Amendment 23, item 42: a flat dimmed margin, nothing of the page
+       beneath shows through it (black stays black in onex-dark). */
+    ProviderModelsScreen { align: center middle; background: $background-darken-1; }
     ProviderModelsScreen #form { width: 96%; max-width: 122; height: 92%; max-height: 34; padding: 1 2; }
     ProviderModelsScreen #picker-head { height: auto; margin-bottom: 1; }
     ProviderModelsScreen #cfg-title { height: 1; width: auto; margin-right: 2; }
@@ -3529,7 +3928,7 @@ class ProviderModelsScreen(SetupScreen):
     ProviderModelsScreen.-compact #picker-head #note { width: 100%; }
     ProviderModelsScreen #note { padding: 0; height: auto; }
     ProviderModelsScreen #note:focus { text-style: underline; }
-    ProviderModelsScreen #basket-view { height: auto; max-height: 3; }
+    ProviderModelsScreen #basket-view { height: auto; max-height: 4; margin-top: 1; }
     ProviderModelsScreen #basket { height: auto; color: $text; }
     ProviderModelsScreen #basket.-empty { color: $text-muted; }
     ProviderModelsScreen #found { margin-top: 1; }
@@ -3540,12 +3939,12 @@ class ProviderModelsScreen(SetupScreen):
     """
     )
     BINDINGS = [
-        Binding("k", "change_key", show=False),
+        Binding("ctrl+k", "change_key", priority=True, show=False),
         Binding("question_mark", "keys", priority=True, show=False),
     ]
 
     def action_keys(self) -> None:
-        self.app.push_screen("picker_keys")
+        self.app.push_screen(KeysScreen(picker=True))
 
     _accepted = False
     _shown_key: str = ""
@@ -3653,11 +4052,16 @@ class ProviderModelsScreen(SetupScreen):
             count = _say(
                 "picker_changes", yours=retained, count=len(new), names=", ".join(new)
             )
-        elif chosen:
+        elif chosen and retained != len(original):  # some were unticked
             count = _say("picker_yours", count=retained)
-        else:
+        elif chosen:  # nothing changed: the header already says how many
+            count = ""
+        elif original:  # every saved model unticked
             count = _say("picker_nothing")
+        else:  # nothing saved, nothing ticked: no change yet (review F2)
+            count = ""
         basket.update(Text(count))
+        self.query_one("#basket-view").display = bool(count)
 
     def _show_step(self) -> None:
         self._paint_basket()
@@ -3683,8 +4087,24 @@ class ProviderModelsScreen(SetupScreen):
         self.set_class(self.app.size.width < 100, "-compact")
 
     def on_mount(self) -> None:
+        # Amendment 23, item 42: a key known to work ticks its steps from
+        # the first frame; the list read after it can still untick them.
+        self._accepted = self._key_known_to_work()
         self._show_rows([])
         self.call_after_refresh(self._show_initial)
+
+    def _key_known_to_work(self) -> bool:
+        """The key window has just proved this key or address, or it is the
+        saved one of a provider with a Ready model (its test passed)."""
+        tested = self._tested_catalog
+        if isinstance(tested, tuple):
+            return bool(tested)
+        if tested is not None:
+            return tested.outcome == "listed"
+        provider = self._provider()
+        if _hosted(provider) and not self._has_saved_key(provider):
+            return False
+        return any(e.status == "ready" for e in self._original().values())
 
     def _show_initial(self) -> None:
         table = self.query_one("#found", ModelTable)
@@ -3693,14 +4113,17 @@ class ProviderModelsScreen(SetupScreen):
     def _problem(self, error: BaseException) -> None:
         self._accepted = False
         self._listed = None
-        self._note(_say("add_retry"), "warning")
+        provider = self._provider()
+        self._note(
+            _say(
+                "add_unreachable" if _hosted(provider) else "add_server_unreachable",
+                provider=_label(provider),
+            ),
+            "warning",
+        )
 
     def action_change_key(self) -> None:
-        if (
-            _hosted(self._provider())
-            and not isinstance(self.focused, Input)
-            and not self._busy
-        ):
+        if _hosted(self._provider()) and not self._busy:
             self._ask_source()
 
     @on(ProviderModelTable.AnotherServer)
@@ -4198,10 +4621,20 @@ class _BoxSwitch(_ClaudeSwitch):
     BINDINGS = [Binding("down", "screen.focus_recent", show=False)]
     DEFAULT_CSS = "_BoxSwitch { width: 14; height: 3; }"
 
-    def draw(self, on: bool | None, word: str, paint: Mapping[str, str]) -> None:
+    def draw(
+        self,
+        on: bool | None,
+        word: str,
+        paint: Mapping[str, str],
+        *,
+        phase: int | None = None,
+        toward_on: bool = True,
+    ) -> None:
         del paint  # outline only: the theme's role colours
         self.on = on
-        self.drawn = switch_box(on, word, _say, _style)
+        self.drawn = switch_box(
+            on, word, _say, _style, phase=phase, toward_on=toward_on
+        )
         self.update(self.drawn)
 
 
@@ -4230,7 +4663,7 @@ class _ClaudePanel(Panel):
                 words.scroll_page_down(animate=False)
 
 
-class _RecentTasks(OptionList):
+class _RecentTasks(RowBar, OptionList):
     """The recent tasks; Up on the first one goes back to the switch."""
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
@@ -4285,6 +4718,12 @@ class _HistoryWatch:
             self._changed()
 
 
+#: The widest the Recent tasks title column grows (Amendment 23, item 39).
+RECENT_TITLE_MAX = 60
+#: The widest model name in Recent tasks; a longer one takes its own line.
+RECENT_MODEL_MAX = 28
+
+
 class DelegationScreen(_TabbedScreen[None]):
     """The agents onex delegates from, each with its own switch (OMN-26688,
     operator 2026-11-26: a picture of an agent list, "do like this", and no
@@ -4305,17 +4744,22 @@ class DelegationScreen(_TabbedScreen[None]):
     #deleg-route { margin-top: 1; }
     #deleg-first { width: 1fr; height: auto; }
     #deleg-models { width: auto; margin-left: 1; color: $accent; }
-    #recent { height: 1fr; border: none; padding: 0; background: $background; scrollbar-size-vertical: 1; }
-    #recent > .option-list--option { padding: 0; }
+    #recent { height: 1fr; border: none; padding: 0; background: $background; scrollbar-size-vertical: 0; }
+    /* A row's own first cell takes the selected row's bar (2026-12-05); the
+       panel gives up that cell, so the text stays where it was. */
+    #recent > .option-list--option { padding: 0 0 0 1; }
+    #recent-empty { padding-left: 1; }
+    #recent-head { height: 1; padding-left: 1; }
     /* The highlighted task's answer, under the list when the panel has room
        (operator 2026-12-05); a short window keeps the list alone. */
-    #deleg-answer { display: none; height: 1fr; margin-top: 1; border-top: solid $border; padding-top: 1; scrollbar-size-vertical: 1; }
+    #deleg-answer { display: none; height: 1fr; margin-top: 1; border-top: solid $border; padding: 1 0 0 1; scrollbar-size-vertical: 1; }
     #deleg-answer-head { height: 1; }
     #deleg-answer-text { height: auto; }
     DelegationScreen.-answered #recent { height: auto; max-height: 8; }
     DelegationScreen.-answered #deleg-answer { display: block; }
     DelegationScreen.-stacked #deleg-route { margin-top: 0; }
-    DelegationScreen.-stacked #deleg { grid-columns: 7fr 3fr; padding: 1 0; }
+    /* Inset one column like the other pages (Amendment 23, item 39). */
+    DelegationScreen.-stacked #deleg { grid-columns: 7fr 3fr; padding: 1 0 1 1; }
     DelegationScreen.-stacked #dsays { margin-left: 1; }
     /* A short window with history: see _fit_tasks. */
     DelegationScreen.-fitted #dsays { overflow-y: auto; scrollbar-size-vertical: 1; }
@@ -4372,8 +4816,18 @@ class DelegationScreen(_TabbedScreen[None]):
         #: Claude Code's state once the check answers; "checking" until then.
         self._claude_state = "checking"
         self._claude_fix = ""
+        #: The state read again disagrees with the switch just made (A23 f3 item 2).
+        self._disagrees = False
         #: A switch Claude Code's toggle started is running (OMN-26688).
         self._switching = False
+        #: The switch's steps while it runs, [key, state] in order; None when
+        #: none show. States: wait, spin, done, fail (operator 2026-12-05).
+        self._steps: list[list[str]] | None = None
+        self._toward_on = True
+        self._frame = 0
+        self._motion: Timer | None = None
+        self._done_moment = False
+        self._done_timer: Timer | None = None
         #: The agents in progress the user switched, as last saved (OMN-26688).
         self._agents = AgentStore.load()
 
@@ -4409,6 +4863,9 @@ class DelegationScreen(_TabbedScreen[None]):
                         yield _BoxSwitch(id="dturn", name=agent.key)
                         with Vertical(id="dsays"):
                             yield Static("", id="dsays-head")
+                            steps = Static("", id="dsteps")
+                            steps.display = False
+                            yield steps
                             yield from self._claude_lines()
                             yield Static("", id="hooks-title")
                 else:
@@ -4441,6 +4898,8 @@ class DelegationScreen(_TabbedScreen[None]):
                 yield Static(
                     Text(_say("deleg_no_recent"), _style("muted")), id="recent-empty"
                 )
+                # The column headings, over their columns (Amendment 23, D39c).
+                yield Static("", id="recent-head")
                 yield _RecentTasks(id="recent", classes=SELECT)
                 with VerticalScroll(id="deleg-answer"):
                     yield Static("", id="deleg-answer-head")
@@ -4491,7 +4950,7 @@ class DelegationScreen(_TabbedScreen[None]):
 
         # The function, not read(): a read cancelled before it starts leaves
         # no coroutine behind that was never awaited.
-        self.run_worker(read, group="deleg-answer", exclusive=True)
+        self.run_worker(read, group="deleg-answer", exclusive=True)  # type: ignore[arg-type]
 
     def _draw_answer(self, task: ModelTuiTask, past: PastTask | None) -> None:
         head = Text()
@@ -4575,6 +5034,13 @@ class DelegationScreen(_TabbedScreen[None]):
         grid.styles.grid_gutter_horizontal = spacing.row_gap
         for panel in grid.query(Panel):
             panel.styles.padding = (spacing.panel_vertical, spacing.panel_horizontal)
+        # The task list's rows hold their first cell themselves (the bar's).
+        self.query_one("#recent-panel").styles.padding = (
+            spacing.panel_vertical,
+            spacing.panel_horizontal,
+            spacing.panel_vertical,
+            spacing.panel_horizontal - 1,
+        )
         self.query_one("#dhead").display = not self._single()
         self._stack()
         self._show_turn()
@@ -4659,23 +5125,28 @@ class DelegationScreen(_TabbedScreen[None]):
             """Lines inside the Claude Code panel."""
             return free - (self._PANEL_LINES + tasks) - self._PANEL_LINES
 
-        wanted = self._TASK_LINES if self.has_class("-has-tasks") else 1
+        # The task rows and their headings (Amendment 23, D39c).
+        wanted = self._TASK_LINES + 1 if self.has_class("-has-tasks") else 1
         margin = 0 if self.has_class("-stacked") else 1
         if words + note_lines + margin + route_lines <= room(wanted):
             self._unfit(capped)
             return
         self.add_class("-fitted")
-        # A missing Claude Code's instruction is read whole, not scrolled to.
-        missing = self._claude_state == "not_installed"
+        # An instruction to install Claude Code or sign it in is read whole,
+        # not scrolled to (2026-12-05).
+        missing = self._claude_state in ("not_installed", "signed_out")
+        # A running switch's steps too, or the running one scrolls away
+        # (R2-2); once it ends they scroll like any words here.
+        whole = missing or self._switching
         enough = min(note_lines, self._NOTE_LINES)
         tasks = wanted
-        if room(tasks) - (words if missing else switch_lines) - route_lines < enough:
+        if room(tasks) - (words if whole else switch_lines) - route_lines < enough:
             tasks = 1
         inside = room(tasks) - route_lines
         # Its heading says what the switch already shows: it goes before a line
         # of the instruction does.
-        head.display = not (missing and words > inside)
-        held = words - (0 if head.display else 1) if missing else switch_lines
+        head.display = not (whole and words > inside)
+        held = words - (0 if head.display else 1) if whole else switch_lines
         note_room = max(0, min(note_lines, inside - held))
         lines = max(switch_lines, inside - note_room)
         box.styles.max_height = note_room
@@ -4795,12 +5266,22 @@ class DelegationScreen(_TabbedScreen[None]):
             if text:
                 text.append("\n" if self.has_class("-stacked") else "\n\n")
             self._append_pair(text, [saved, spent], width)
-        summary.update(text or Text(_say("config_not_measured"), _style("muted")))
+        if not text:
+            app = self.app
+            quiet = (
+                isinstance(app, OnexTui) and app.usage_was_read and not usage.unreadable
+            )
+            text = Text(
+                _say("usage_no_tasks" if quiet else "config_not_measured"),
+                _style("muted"),
+            )
+        summary.update(text)
 
     def _show_recent(self, usage: ModelTuiUsage) -> None:
-        self.query_one("#recent-panel", Panel).set_note(
-            _say("delegation_cost") if usage.recent else ""
-        )
+        # The headings are a row over their columns, not on the border.
+        self.query_one("#recent-panel", Panel).set_note("")
+        head = self.query_one("#recent-head", Static)
+        head.display = bool(usage.recent)
         rows = self.query_one("#recent", _RecentTasks)
         at = rows.highlighted or 0
         rows.clear_options()
@@ -4817,17 +5298,72 @@ class DelegationScreen(_TabbedScreen[None]):
             )
             for task in usage.recent
         ]
+        # "-" under "Cost" for a cost not recorded (Amendment 23, item 39).
         costs = [
-            f"${task.cost_usd:.2f}" if task.cost_usd is not None else ""
+            f"${task.cost_usd:.2f}"
+            if task.cost_usd is not None
+            else _say("delegation_cost_unknown")
             for task in usage.recent
         ]
-        status_width = max((cell_len(value) for value in outcomes), default=0)
-        cost_width = max((cell_len(value) for value in costs), default=0)
-        available = rows.scrollable_content_region.width or self.app.size.width - 8
+        heads = [
+            _say(key)
+            for key in (
+                "delegation_head_task",
+                "delegation_head_model",
+                "delegation_head_status",
+                "delegation_cost",
+            )
+        ]
+        status_width = max(
+            (cell_len(value) for value in [*outcomes, heads[2]]), default=0
+        )
+        # As wide as its heading, so a lone "-" sits under "Cost" (item 39).
+        cost_width = max(
+            (cell_len(value) for value in costs),
+            default=0,
+        )
+        if usage.recent:
+            cost_width = max(cost_width, cell_len(_say("delegation_cost")))
+        # A row is drawn one cell in from the list's edge (the bar's cell).
+        available = (
+            rows.scrollable_content_region.width or self.app.size.width - 8
+        ) - 1
+        # Capped too, so the outcome stands right after it (item AC151).
         model_width = min(
-            max(map(cell_len, names), default=0),
+            max(map(cell_len, [*names, heads[1]]), default=0),
+            RECENT_MODEL_MAX,
             max(14, available - 5 - status_width - cost_width - 4 - 12),
         )
+        # The title column is capped, so the model stands next to the title
+        # on a wide window; the free space goes before the outcome (item 39).
+        title_width = max(
+            1,
+            min(
+                RECENT_TITLE_MAX,
+                max((cell_len(task.title) for task in usage.recent), default=1),
+                # Five gaps of two cells between the six columns (AC151).
+                available - 5 - model_width - status_width - cost_width - 10,
+            ),
+        )
+        heading = Table.grid(expand=True, padding=(0, 1))
+        for width, justify in (
+            (5, "left"),
+            (title_width, "left"),
+            (max(1, model_width), "left"),
+            (status_width, "left"),
+            (max(1, cost_width), "right"),
+        ):
+            heading.add_column(
+                width=width,
+                justify=justify,  # type: ignore[arg-type]
+                no_wrap=True,
+                overflow="ellipsis",
+            )
+        heading.add_column(ratio=1, width=0)
+        heading.add_row(
+            "", *(Text(word, style=_style("muted", "bold")) for word in heads), ""
+        )
+        head.update(heading if usage.recent else "")
         for task, name, outcome, cost in zip(
             usage.recent, names, outcomes, costs, strict=True
         ):
@@ -4854,7 +5390,13 @@ class DelegationScreen(_TabbedScreen[None]):
                 rows.add_option(
                     Option(
                         Group(
-                            Text.assemble(clock, " ", task.title),
+                            Text.assemble(
+                                clock,
+                                " ",
+                                task.title,
+                                no_wrap=True,
+                                overflow="ellipsis",
+                            ),
                             Text(name, style=_style("muted")),
                             last_line,
                         )
@@ -4863,18 +5405,26 @@ class DelegationScreen(_TabbedScreen[None]):
                 continue
             row = Table.grid(expand=True, padding=(0, 1))
             row.add_column(width=5, style=_style("muted"))
-            row.add_column(ratio=1, overflow="fold")
+            # One line each: a long title is cut with an ellipsis at its cap and
+            # the outcome and cost follow the model, the free space after them
+            # (OMN-26620 Amendment 23, AC151).
+            row.add_column(width=title_width, overflow="ellipsis")
             row.add_column(
-                width=max(1, model_width), overflow="fold", style=_style("muted")
+                width=max(1, model_width),
+                no_wrap=True,
+                overflow="ellipsis",
+                style=_style("muted"),
             )
-            row.add_column(width=status_width)
+            row.add_column(width=status_width, no_wrap=True)
             row.add_column(width=max(1, cost_width), justify="right")
+            row.add_column(ratio=1, width=0)
             row.add_row(
                 clock,
-                Text(task.title),
-                Text(name),
+                Text(task.title, no_wrap=True, overflow="ellipsis"),
+                Text(name, no_wrap=True, overflow="ellipsis"),
                 status,
                 Text(cost),
+                Text(""),
             )
             rows.add_option(Option(row))
         if usage.recent:
@@ -4883,7 +5433,13 @@ class DelegationScreen(_TabbedScreen[None]):
     @staticmethod
     def _append_pair(text: Text, pair: list[str], width: int) -> None:
         line = _say("hint_separator").join(pair)
-        text.append(line if cell_len(line) <= width else "\n".join(pair))
+        pieces = [line] if cell_len(line) <= width else pair
+        if width:  # wrap here: a no-break space keeps "Claude Code" in one piece
+            pieces = [
+                "\n".join(textwrap.wrap(piece, width, break_on_hyphens=False)) or piece
+                for piece in pieces
+            ]
+        text.append("\n".join(pieces).replace("\u00a0", " "))
 
     def _show_first(self) -> None:
         order = self._order()
@@ -5014,7 +5570,7 @@ class DelegationScreen(_TabbedScreen[None]):
             return None
         if not plugin:
             return "claude_no_plugin", "warning"
-        if self._hooks.get("plugin") == "on":
+        if self._hooks.get("plugin") == STATE_ON:
             return None  # the panel already says the plugin is enabled
         # Connected is said only of a hook that was read and is there.
         hooks = tui_design().delegation.hooks
@@ -5067,9 +5623,131 @@ class DelegationScreen(_TabbedScreen[None]):
             )
             return
         self.set_all(on)
+        self._begin_steps(on)
         self._switching = True
         self._show_turn()
-        self._run(self._switch)
+        self._run(self._switch, spot=self._no_spot)
+
+    def _no_spot(self) -> Static | None:
+        """A switch shows its own motion and steps: no other spinner or chip."""
+        return None
+
+    def _begin_steps(self, on: bool) -> None:
+        """The real steps of this switch: Claude Code is checked before it is
+        turned on, the onex command runs, the new state is read."""
+        if self._done_timer is not None:
+            self._done_timer.stop()
+        keys = (["check"] if on else []) + ["run", "read"]
+        self._steps = [[key, "wait"] for key in keys]
+        self._steps[0][1] = "spin"
+        self._toward_on = on
+        self._done_moment = False
+        self._frame = 0
+        if self._motion is None:
+            self._motion = self.set_interval(
+                tui_design().spinner.frame_seconds, self._tick_motion
+            )
+
+    def _step_to(self, key: str) -> None:
+        """The running step is done; ``key`` runs now."""
+        if self._steps is None or not self._switching:
+            return  # a save from ctrl+s shows no steps (review R2-1)
+        for step in self._steps:
+            if step[1] == "spin":
+                step[1] = STATE_DONE
+            if step[0] == key:
+                step[1] = "spin"
+        self._show_steps()
+
+    def _running_step(self) -> str | None:
+        return next((k for k, s in self._steps or () if s == "spin"), None)
+
+    def reading_state(self) -> None:
+        """The onex command ran: the new state is being read now (review F4)."""
+        if self._running_step() == "run":
+            self._step_to("read")
+
+    def _tick_motion(self) -> None:
+        self._frame += 1
+        if self._switching:
+            with contextlib.suppress(NoMatches):
+                switch = self.query_one("#dturn", ToggleSwitch)
+                on, word = self._claude_look()
+                switch.draw(
+                    on,
+                    word,
+                    self.toggle_paint(on),
+                    phase=self._frame,
+                    toward_on=self._toward_on,
+                )
+        self._show_steps()
+
+    def _stop_motion(self) -> None:
+        if self._motion is not None:
+            self._motion.stop()
+            self._motion = None
+
+    def _end_steps(self, failed: bool) -> None:
+        """A switch that sent nothing shows no steps (the note says why); one
+        that landed ticks them all and says so for a moment; otherwise the
+        step that was running is marked failed and the steps stay."""
+        if self._steps is None:
+            return
+        if not any(key == "run" and state != "wait" for key, state in self._steps):
+            self._steps = None
+            return
+        landed = (
+            not failed
+            and self._saved in (STATE_OFF, "hook")
+            and (self._saved == "hook") == self._toward_on
+        )
+        if landed:
+            for step in self._steps:
+                step[1] = STATE_DONE
+            self._done_moment = True
+            self._done_timer = self.set_timer(
+                tui_design().delegation.done_seconds, self._after_done
+            )
+            return
+        for step in self._steps:
+            if step[1] == "spin":
+                step[1] = "fail"
+
+    def _after_done(self) -> None:
+        self._done_moment = False
+        self._steps = None
+        self._done_timer = None
+        with contextlib.suppress(NoMatches):
+            self._show_turn()
+
+    def _show_steps(self) -> None:
+        found = self.query("#dsteps")
+        if not found:
+            return
+        widget = found.first(Static)
+        widget.display = self._steps is not None
+        if self._steps is None:
+            return
+        glyphs = tui_design().glyphs
+        frames = tui_design().spinner.frames
+        lines = Text()
+        for key, state in self._steps:
+            name = (
+                f"deleg_step_run_{STATE_ON if self._toward_on else STATE_OFF}"
+                if key == "run"
+                else f"deleg_step_{key}"
+            )
+            mark, mark_style, word_style = {
+                STATE_DONE: (glyphs.done, "success", "muted"),
+                "spin": (frames[self._frame % len(frames)], "primary", "foreground"),
+                "wait": (tui_design().delegation.step_waiting, "muted", "muted"),
+                "fail": (glyphs.failed, "error", "error"),
+            }[state]
+            if lines:
+                lines.append("\n")
+            lines.append(mark, _style(mark_style, "bold"))
+            lines.append(" " + _say(name), _style(word_style))
+        widget.update(lines)
 
     def _flip_agent(self, key: str) -> None:
         """An agent whose integration is in progress: its switch moves and is
@@ -5085,16 +5763,24 @@ class DelegationScreen(_TabbedScreen[None]):
     async def _switch(self, app: OnexTui) -> Text | str | None:
         """Apply the flip; afterwards the toggle shows the state as read, so a
         switch that failed or was refused shows the state it stayed in."""
+        outcome: Text | str | None = None
         try:
             outcome = await self._save(app)
+            glyphs = tui_design().glyphs
+            failed = str(outcome or "").startswith((glyphs.failed, glyphs.warning))
+            if self._running_step() == "run" and not failed:
+                self._step_to("read")
+            # Switching on installs the plugin, so Claude Code reads ready only
+            # now: read it again, or the line under the switch calls the plugin
+            # missing.
+            with contextlib.suppress(NoMatches):  # the user left this tab
+                await self._check_claude()
         finally:
             self._switching = False
+            self._stop_motion()
             self._sync_switches()
+            self._end_steps(str(outcome or "").startswith(tui_design().glyphs.failed))
             self._show_turn()
-        # Switching on installs the plugin, so Claude Code reads ready only now:
-        # read it again, or the line under the switch calls the plugin missing.
-        with contextlib.suppress(NoMatches):  # the user left this tab meanwhile
-            await self._check_claude()
         return outcome
 
     def _sync_switches(self) -> None:
@@ -5228,17 +5914,21 @@ class DelegationScreen(_TabbedScreen[None]):
         theme = tui_design().theme
 
         def colour(name: str) -> str:
-            return found.get(name) or str(getattr(theme, name.replace("-", "_")))
+            return found.get(name) or str(getattr(theme, name.replace(DASH, "_")))
 
+        # 2026-12-05 (more contrast): the tracks stand out from the page, so
+        # the word and knob take whichever of the text colour, white or black
+        # reads best on the track.
+        track = colour("toggle-on" if on else "toggle-off")
+        rule = tui_design().contrast
+        ink = best_ink(track, colour("foreground"), rule.light, rule.dark)
         if on:
-            green = colour("success")
-            return {"track": colour("toggle-on"), "knob": green, "ink": green}
-        muted = colour("muted")
+            return {"track": track, "knob": ink, "ink": ink}
         try:
-            knob = Color.parse(muted).blend(Color.parse(colour("foreground")), 0.35).hex
+            knob = Color.parse(ink).blend(Color.parse(track), rule.knob).hex
         except Exception:  # an ANSI colour has no shade to blend
-            knob = muted
-        return {"track": colour("toggle-off"), "knob": knob, "ink": muted}
+            knob = colour("muted")
+        return {"track": track, "knob": knob, "ink": ink}
 
     def _count_text(self) -> Text:
         """How many agents are switched on, of all listed."""
@@ -5256,19 +5946,26 @@ class DelegationScreen(_TabbedScreen[None]):
         # One line, its ends round where the terminal draws them (cli_toggle).
         switch = self.query_one("#dturn", ToggleSwitch)
         on, word = self._claude_look()
-        switch.draw(on, word, self.toggle_paint(on))
+        moving = self._switching and self._motion is not None
+        switch.draw(
+            on,
+            word,
+            self.toggle_paint(on),
+            phase=self._frame if moving else None,
+            toward_on=self._toward_on,
+        )
         switch.set_class(on is None, "-busy")
         switch.set_class(on is True, "-on")
         switch.set_class(on is False, "-off")
         components = self.query_one("#deleg-components", Static)
         plugin = self._hooks.get("plugin")
-        components.display = plugin in ("on", "off")
+        components.display = plugin in (STATE_ON, STATE_OFF)
         if components.display:
             components.update(
                 Text(
                     _say(
                         "delegation_plugin_on"
-                        if plugin == "on"
+                        if plugin == STATE_ON
                         else "delegation_plugin_off"
                     )
                 )
@@ -5283,24 +5980,29 @@ class DelegationScreen(_TabbedScreen[None]):
         """Beside the one switch: its state, and the key that changes it."""
         if not self.query("#dsays"):
             return
-        head = (
-            f"{_say('deleg_is_unread')} ({word})"
-            if on is None
-            else _say("deleg_is_on" if on else "deleg_is_off")
-        )
-        self.query_one("#dsays-head", Static).update(
-            Text(head, _style("foreground", "bold"))
-        )
+        colour = "foreground"
+        if self._switching:
+            head = _say("deleg_turning_on" if self.any_on() else "deleg_turning_off")
+        elif on is None:
+            head = f"{_say('deleg_is_unread')} ({word})"
+        else:
+            head = _say("deleg_is_on" if on else "deleg_is_off")
+            if self._done_moment:  # the switch landed: said with a tick
+                head = f"{tui_design().glyphs.done} {head}"
+                colour = "success"
+        self.query_one("#dsays-head", Static).update(Text(head, _style(colour, "bold")))
+        self._show_steps()
         about = self.query_one("#hooks-title", Static)
         about.display = (
             on is not None
+            and not self._disagrees  # the amber line says it; nothing contradicts it
             # Off, the tip is for a plugin that is off; a developer's stays on.
             # Without Claude Code there is nothing to turn on: only how to get it.
             and (
                 on
                 or "skill" not in self._hooks
                 or (
-                    self._hooks.get("plugin") == "off"
+                    self._hooks.get("plugin") == STATE_OFF
                     and self._claude_state != "not_installed"
                 )
             )
@@ -5315,7 +6017,7 @@ class DelegationScreen(_TabbedScreen[None]):
             )
 
     def hint_key(self) -> str:
-        state = "on" if self._enabled else "off"
+        state = STATE_ON if self._enabled else STATE_OFF
         app = self.app
         if self.focused is not None and self.focused.id == "deleg-models":
             return "hint_delegation_models"
@@ -5337,6 +6039,13 @@ class DelegationScreen(_TabbedScreen[None]):
 
     def action_save(self) -> None:
         """Switch here and stay; the outcome shows on this tab."""
+        if self._done_timer is not None:  # a last switch's steps go (R2-1)
+            self._done_timer.stop()
+            self._done_timer = None
+        self._done_moment = False
+        self._disagrees = False
+        self._steps = None
+        self._show_steps()
         if self.any_on() and not models_that_can_run(self._selection.entries):
             self._sync_switches()
             self._show_turn()
@@ -5352,7 +6061,7 @@ class DelegationScreen(_TabbedScreen[None]):
         boxes = self._boxes()
         on = any(boxes.values())  # both off is delegation off: the hooks go
         touched = boxes != self._saved_boxes()
-        unread = self._saved not in ("off", "hook")
+        unread = self._saved not in (STATE_OFF, "hook")
         if on or unread:  # the tab may be minutes old: ask again, not the cache
             await self._check_claude()
         if self._saved is None:
@@ -5377,14 +6086,20 @@ class DelegationScreen(_TabbedScreen[None]):
         if on and self._claude_state == "not_installed":  # the user installs it
             line = str(self.query_one("#claude", Static).render())
             return Text(line, style=_style("warning"))
-        if not on:
-            return await app.apply_delegation(
-                ModelTuiDelegationChoice(on=False, commands=words.disable)
+        self._step_to("run")
+        result = await app.apply_delegation(
+            ModelTuiDelegationChoice(
+                on=on, commands=words.enable if on else words.disable
             )
-        # One hook, one switch (OMN-23413 Amendment 14a): on is the hook on.
-        return await app.apply_delegation(
-            ModelTuiDelegationChoice(on=True, commands=words.enable)
         )
+        # One hook, one switch (OMN-23413 Amendment 14a): on is the hook on.
+        said = result.plain if isinstance(result, Text) else str(result or "")
+        if said.endswith(_say("delegation_still_on")) or said.endswith(
+            _say("delegation_still_off")
+        ):
+            self._disagrees = True  # A23 f3 item 2
+            self._show_says(*self._claude_look())
+        return result
 
     def action_cancel(self) -> None:
         self._close()
@@ -5419,7 +6134,7 @@ class RemoveModelScreen(ModalScreen[bool]):
     ]
 
     def action_keys(self) -> None:
-        self.app.push_screen(KeysScreen())
+        self.app.push_screen(KeysScreen(page="model"))
 
     def __init__(self, question: str) -> None:
         super().__init__()
@@ -5493,6 +6208,23 @@ class ModelPickScreen(_TabbedScreen[None]):
 
     TAB = "model"
     NOTE = "#pnote"
+    PAIR = "#pick"
+    #: The table: the panel's border and padding, and the note's rows under it.
+    #: The Details: the border and padding.
+    PAIR_INNER: ClassVar[dict[str, int]] = {"#models DataTable": 6, "#model-scroll": 4}
+
+    def _fit_pair(self) -> None:
+        """The Details take 30% of the row, never under 39 columns."""
+        super()._fit_pair()
+        if not self.query(self.PAIR) or not self.query("#hint"):
+            return
+        row = self.query_one(self.PAIR)
+        if not self.has_class("-stacked") and not self.has_class("-empty"):
+            details = max(39, round(row.content_size.width * 0.3))
+            row.styles.grid_columns = f"1fr {details}"
+        # The Details fold their values to the width they now have.
+        self.call_after_refresh(self._show_details)
+
     NOTE_FOLDS = True
     BODY = "#models"
     PROBLEM = "problem_model"
@@ -5500,14 +6232,16 @@ class ModelPickScreen(_TabbedScreen[None]):
     # Space (AC79): a blank row and two columns inside each panel (the table's
     # own cell padding is one of the two), one column or row between panels.
     CSS = """
-    ModelPickScreen.-shelled #pick { layout: horizontal; padding: 1 0 1 1; overflow: hidden hidden; }
-    ModelPickScreen #models-panel { width: 1fr; height: 1fr; padding: 1 1; }
-    ModelPickScreen #model-details { width: 30%; min-width: 39; margin-left: 1; padding: 1 2; }
-    ModelPickScreen.-stacked #pick { layout: vertical; overflow: hidden auto; scrollbar-size-vertical: 0; }
+    /* Side by side, the two panels fit their content and end on one row (2026-12-05). */
+    ModelPickScreen.-shelled #pick { layout: grid; grid-size: 2; grid-columns: 1fr 39; grid-rows: auto; grid-gutter: 0 1; height: auto; padding: 1 0 1 1; overflow: hidden hidden; }
+    ModelPickScreen #models-panel { height: 100%; padding: 1 1; }
+    ModelPickScreen #model-details { height: 100%; padding: 1 2; }
+    ModelPickScreen.-empty #pick { grid-size: 1; grid-columns: 1fr; }
+    ModelPickScreen.-stacked #pick { layout: vertical; height: 1fr; overflow: hidden auto; scrollbar-size-vertical: 0; }
     ModelPickScreen.-stacked #models-panel { width: 100%; height: auto; }
     ModelPickScreen.-stacked #model-details { width: 100%; height: auto; margin: 1 0 0 0; }
-    ModelPickScreen #models { height: 1fr; }
-    ModelPickScreen #models DataTable { height: 1fr; background: transparent; scrollbar-size-horizontal: 0; scrollbar-size-vertical: 1; }
+    ModelPickScreen #models { height: auto; }
+    ModelPickScreen #models DataTable { height: auto; background: transparent; scrollbar-size-horizontal: 0; scrollbar-size-vertical: 1; }
     /* Column names are quiet, as every other table's: no band (2026-12-05). */
     ModelPickScreen #models DataTable > .datatable--header, ModelPickScreen #models DataTable > .datatable--header-hover { background: transparent; color: $text-muted; text-style: bold; }
     ModelPickScreen.-stacked #models, ModelPickScreen.-stacked #models DataTable { height: auto; }
@@ -5515,9 +6249,13 @@ class ModelPickScreen(_TabbedScreen[None]):
     #pnote { color: $muted; height: auto; padding: 0 1; margin-top: 1; }
     ModelPickScreen.-empty #pnote { margin-top: 0; }
     ModelPickScreen.-empty #models, ModelPickScreen.-empty #model-details { display: none; }
-    #model-scroll { height: 1fr; scrollbar-size-vertical: 1; }
+    #model-scroll { height: auto; scrollbar-size-vertical: 1; }
     #model-text { height: auto; }
     ModelPickScreen.-stacked #model-scroll { height: auto; }
+    /* A short, narrow window (Amendment 23, item 36): no blank rows in Order,
+       and the selected model in one line while its Details are below. */
+    ModelPickScreen.-stacked.-short #models-panel { padding: 0 1; }
+    #model-summary { height: 1; padding: 0 1; margin-top: 1; display: none; }
     """
     BINDINGS = [
         Binding("u", "undo_removal", show=False),
@@ -5526,7 +6264,7 @@ class ModelPickScreen(_TabbedScreen[None]):
         Binding("x,delete", "remove", show=False),
         Binding("pagedown", "see_details", show=False, priority=True),
         Binding("pageup", "see_list", show=False, priority=True),
-        Binding("d", "details", "Details", show=False),
+        Binding("d", "details", _say("config_details"), show=False),
     ]
 
     def __init__(
@@ -5554,10 +6292,11 @@ class ModelPickScreen(_TabbedScreen[None]):
             with Panel(_say("models_order"), id="models-panel"):
                 yield ModelTable(
                     selectable=False,
-                    provider_labels={e.provider: e.label for e in _picker()},
+                    provider_labels=_provider_labels(_picker()),
                     id="models",
                     layout="page",
                 )
+                yield Static("", id="model-summary")
                 note = Static("", id="pnote")
                 note.display = False
                 yield note
@@ -5674,6 +6413,8 @@ class ModelPickScreen(_TabbedScreen[None]):
         super().on_resize()
         if self._built:  # before that, on_mount does it
             self._stack()
+            if self.query_one("#models", ModelTable).compact != self._compact():
+                self._show_page()  # the blank rows come or go (item 36)
 
     def _stack(self) -> None:
         stacked = self.app.size.width < _STACK_WIDTH
@@ -5689,6 +6430,10 @@ class ModelPickScreen(_TabbedScreen[None]):
         """With no models the page says where they come from, and draws no
         empty table or Details (AC75)."""
         empty = not self._selection.entries
+        if empty != self.has_class("-empty"):
+            # The pair's columns follow: one column when empty, else Details
+            # at their share (review 2026-12-05).
+            self.call_after_refresh(self._fit_pair)
         self.set_class(empty, "-empty")
         if empty and self._kept_outcome is None:  # a save's outcome says more
             self._note(_say("model_none"))
@@ -5707,7 +6452,9 @@ class ModelPickScreen(_TabbedScreen[None]):
             return  # not composed yet, or taken down: nothing to show it in
         numbered, rest, failed = self._ordered()
         self._numbered = len(numbered)
-        self.query_one("#models", ModelTable).set_page(
+        table = self.query_one("#models", ModelTable)
+        table.compact = self._compact()
+        table.set_page(
             [*numbered, *rest, *failed],
             ranks={entry_key(e): n for n, e in enumerate(numbered, start=1)},
             skipped={entry_key(e) for e in failed},
@@ -5748,9 +6495,9 @@ class ModelPickScreen(_TabbedScreen[None]):
             tested = seen.get(entry.provider)
         last = _when_words(tested)
         if last is None and entry.status != "untested":
-            last = _say("config_not_measured")
+            last = _say("model_test_unrecorded")
         return ShownModel(
-            name=short_name(entry, self._selection.entries),
+            name=model_title(entry, self._selection.entries),
             provider=entry.provider_label or _label(entry.provider),
             server=urlparse(entry.server_url).netloc if entry.server_url else None,
             status=entry.status,
@@ -5763,6 +6510,97 @@ class ModelPickScreen(_TabbedScreen[None]):
             context=context,
             price=price,
         )
+
+    def _compact(self) -> bool:
+        """Narrow and short: the Details sit under the list, out of sight."""
+        return self.has_class("-stacked") and self.app.size.height < self.SHORT_HEIGHT
+
+    def _summary(self, entry: ModelCatalogEntry) -> RenderableType:
+        """The selected model in one line, and that pgdn shows its Details."""
+        model = self._shown_model(entry)
+        separator = _say("hint_separator")
+        more = Text(_say("model_details_more"), _style("muted"))
+        summaries = self.query("#model-summary")
+        width = (
+            summaries.first().content_region.width if summaries else 0
+        ) or self.app.size.width - 6
+        parts = [_say("model_your_pick")] if model.your_pick else []
+        parts += [price_pair(entry), context_words(entry.context_tokens)]
+        # A name is never cut (W4): the parts after it go first, from the
+        # least important, then the name's provider part.
+        for name in (model.name, model.name.rsplit("/", 1)[-1]):
+            for keep in range(len(parts), -1, -1):
+                line = Text(name, _style("foreground", "bold"), no_wrap=True)
+                line.append(separator, _style("muted"))
+                line.append(f"{model.dot} {model.state}", _style(model.role))
+                for part in parts[:keep]:
+                    line.append(separator + part, _style("muted"))
+                if line.cell_len + 2 + more.cell_len <= width:
+                    row = Table.grid(expand=True, padding=(0, 2))
+                    row.add_column(ratio=1, no_wrap=True)
+                    row.add_column(justify="right", no_wrap=True)
+                    row.add_row(line, more)
+                    return row
+        return Text(model.name.rsplit("/", 1)[-1], _style("foreground", "bold"))
+
+    def _fit_summary(self) -> None:
+        """The summary shows while the Details are cut off below (item 36)."""
+        if not (self.query("#model-summary") and self.query("#pick")):
+            return
+        summary = self.query_one("#model-summary", Static)
+        pick = self.query_one("#pick", ScrollableContainer)
+        if not getattr(self, "_watching_pick", False):
+            self._watching_pick = True  # pgdn details, then pgup list
+            self.watch(pick, "scroll_y", lambda _y: self.show_hint(), init=False)
+        below = pick.max_scroll_y - (1 if summary.display else 0)
+        cut = self.has_class("-stacked") and (below > 0 or self._folded)
+        if cut != summary.display:
+            summary.display = cut
+        self.call_after_refresh(self._fold_details)
+        self.show_hint()
+
+    #: The Details sit a whole window below the list (A23 f4, item 2).
+    _folded: bool = False
+    #: Down was pressed once past the last model of a folded list (A23 f12).
+    _past_once: bool = False
+
+    def _fold_details(self) -> None:
+        """While the summary line shows, Order reaches the row above the key
+        line and the Details start below the fold: no frame is cut, and pgdn
+        shows the Details whole (A23 f4, item 2)."""
+        if not (self.query("#model-summary") and self.query("#pick")):
+            return
+        pick = self.query_one("#pick", ScrollableContainer)
+        order, details = (
+            self.query_one("#models-panel"),
+            self.query_one("#model-details"),
+        )
+        fold = self.query_one("#model-summary").display and self._compact()
+        view = pick.scrollable_content_region.height
+        if fold and view > 0:
+            order.styles.min_height = view
+            details.styles.min_height = view - details.styles.margin.top
+        elif self._folded:
+            order.styles.min_height = details.styles.min_height = None
+        self._folded = bool(fold)
+
+    def show_hint(self) -> None:
+        sentence = _say(self.hint_key())
+        summaries = self.query("#model-summary")
+        if summaries and summaries.first().display:
+            pick = self.query_one("#pick", ScrollableContainer)
+            at_end = pick.scroll_y >= pick.max_scroll_y
+            separator = _say("hint_separator")
+            # pgdn shows the details here, so it stands where d details was.
+            parts = [
+                p for p in sentence.split(separator) if p != _say("model_d_details")
+            ]
+            parts.insert(
+                -2, _say("model_list_more" if at_end else "model_details_more")
+            )
+            sentence = separator.join(parts)
+        for line in self.query(HintLine):
+            line.update(_hint_text(sentence))
 
     def _then(self) -> str:
         """What is tried when 1 fails; "" while the order is not read."""
@@ -5780,6 +6618,8 @@ class ModelPickScreen(_TabbedScreen[None]):
         if entry is None:
             shown.update("")
             return
+        self.query_one("#model-summary", Static).update(self._summary(entry))
+        self.call_after_refresh(self._fit_summary)
         model = self._shown_model(entry)
         # The cells the border has for a title: the panel less its corners.
         width = self.app.size.width - 2 if self.has_class("-stacked") else 39
@@ -5788,7 +6628,12 @@ class ModelPickScreen(_TabbedScreen[None]):
         panel.border_title = model.name if titled else _say("config_details")
         shown.update(
             model_details(
-                model, then=self._then(), say=_say, style=_style, named=not titled
+                model,
+                then=self._then(),
+                say=_say,
+                style=_style,
+                named=not titled,
+                width=shown.content_size.width,
             )
         )
 
@@ -5812,7 +6657,7 @@ class ModelPickScreen(_TabbedScreen[None]):
                 if entry.status in ("failed", "unavailable")
                 else "model_test_first"
             )
-            name = short_name(entry, self._selection.entries)
+            name = model_title(entry, self._selection.entries)
             self._note(_say(word, model=name), "warning")
             return
         picked = (entry.provider, entry.model_id, entry.server_url or "")
@@ -5825,13 +6670,37 @@ class ModelPickScreen(_TabbedScreen[None]):
     def _moved(self) -> None:
         self._show_details()
         if self.has_class("-stacked"):
-            # The table scrolls its own rows; the page goes back to the list.
-            self.query_one("#pick", ScrollableContainer).scroll_home(animate=False)
+            # The page goes back to the list, as far as the cursor row stays in
+            # sight: with the summary line (item 36) the list can be taller
+            # than the window.
+            self.call_after_refresh(self._follow_cursor)
+
+    def _follow_cursor(self) -> None:
+        if not (self.query("#pick") and self.query("#models DataTable")):
+            return
+        pick = self.query_one("#pick", ScrollableContainer)
+        rows = self.query_one("#models DataTable", DataTable)
+        head = rows.header_height if rows.show_header else 0
+        above = sum(r.height for r in rows.ordered_rows[: rows.cursor_row])
+        at = (
+            rows.region.y
+            - pick.region.y
+            + int(pick.scroll_y)
+            + head
+            + above
+            - int(rows.scroll_y)
+        )
+        view = pick.scrollable_content_region.height
+        summary = self.query("#model-summary")
+        if summary and summary.first().display:
+            view -= 2  # the summary and its blank row stay in sight below
+        pick.scroll_to(y=max(0, at + 1 - view), animate=False)
 
     def action_see_details(self) -> None:
         self.query_one("#pick", ScrollableContainer).scroll_end(animate=False)
 
     def action_see_list(self) -> None:
+        self._past_once = False
         self.query_one("#pick", ScrollableContainer).scroll_home(animate=False)
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
@@ -5852,8 +6721,34 @@ class ModelPickScreen(_TabbedScreen[None]):
             rows.scroll_to(y=max(rows.cursor_row - 3, 0), animate=False)
 
     def past_last_row(self) -> None:
-        """Down on the last model of a short window shows the Details below."""
-        self.query_one("#pick", ScrollableContainer).scroll_end(animate=False)
+        """Down on the last model of a short window shows the Details below, as
+        far as the selected row and the column names stay on screen
+        (2026-12-05: scrolled to the end, the whole list went off the top);
+        down again shows the rest of them."""
+        pick = self.query_one("#pick", ScrollableContainer)
+        if self._folded:  # the Details are a whole window below
+            # A23 f12: the list stays in view (2026-12-05); down again shows the
+            # Details whole, as pgdn does, so no frame is cut part way.
+            if self._past_once or pick.scroll_y > 0:
+                pick.scroll_end(animate=False)
+            self._past_once = True
+            return
+        rows = self.query_one("#models DataTable", DataTable)
+        head = rows.header_height if rows.show_header else 0
+        above = sum(r.height for r in rows.ordered_rows[: rows.cursor_row])
+        at = (
+            rows.region.y
+            - pick.region.y
+            + int(pick.scroll_y)
+            + head
+            + above
+            - int(rows.scroll_y)
+        )
+        top = min(int(pick.max_scroll_y), max(0, at - head))
+        if top > pick.scroll_y:
+            pick.scroll_to(y=top, animate=False)
+        else:  # down again: the rest of the Details, by keyboard alone (R8)
+            pick.scroll_end(animate=False)
 
     def outcome(self, line: Text | str) -> None:
         """A save's outcome, from the add-models screen it came from; it
@@ -5876,7 +6771,7 @@ class ModelPickScreen(_TabbedScreen[None]):
         ):
             self._confirm_last_model(entry)
             return
-        name = short_name(entry, self._selection.entries)
+        name = model_title(entry, self._selection.entries)
         label = _label(entry.provider)
         kept = [
             e
@@ -5962,7 +6857,7 @@ class ModelPickScreen(_TabbedScreen[None]):
         self._close()
 
 
-_DOCKER_ACTIVE = {"running", "starting", "paused", "unhealthy"}
+_DOCKER_ACTIVE = {STATE_RUNNING, DOCKER_STARTING, "paused", "unhealthy"}
 
 
 class DockerPanel(Panel):
@@ -5981,7 +6876,14 @@ class StopStackScreen(ModalScreen[bool]):
     StopStackScreen #stop-buttons { height: 1; margin-top: 1; align-horizontal: right; }
     StopStackScreen #stop-buttons Button { height: 1; min-width: 10; border: none; margin: 0 0 0 2; }
     """
-    BINDINGS = [Binding("escape", "keep", show=False)]
+    BINDINGS = [
+        Binding("escape", "keep", show=False),
+        Binding("question_mark", "keys", show=False),
+    ]
+
+    def action_keys(self) -> None:
+        # ? works in every window, dialogs too (A23 f4, item 1).
+        self.app.push_screen(KeysScreen(page="docker"))
 
     def compose(self) -> ComposeResult:
         with Vertical(id="stop-box"):
@@ -6014,7 +6916,14 @@ class QuitWhileBusyScreen(ModalScreen[bool]):
     QuitWhileBusyScreen #quit-buttons { height: 1; margin-top: 1; align-horizontal: right; }
     QuitWhileBusyScreen #quit-buttons Button { height: 1; min-width: 10; border: none; margin: 0 0 0 2; }
     """
-    BINDINGS = [Binding("escape", "keep", show=False)]
+    BINDINGS = [
+        Binding("escape", "keep", show=False),
+        Binding("question_mark", "keys", show=False),
+    ]
+
+    def action_keys(self) -> None:
+        # ? works in every window, dialogs too (A23 f4, item 1).
+        self.app.push_screen(KeysScreen(page="main"))
 
     def compose(self) -> ComposeResult:
         with Vertical(id="quit-box"):
@@ -6064,21 +6973,23 @@ class DockerLogScreen(ModalScreen[None]):
         self.dismiss(None)
 
     def action_keys(self) -> None:
-        self.app.push_screen(KeysScreen())
+        self.app.push_screen(KeysScreen(page="docker"))
 
 
 class DockerScreen(_TabbedScreen[None]):
     """Read and control the optional self-hosted stack."""
 
     TAB = "docker"
+    PAIR = "#dockerbox"
     NOTE = "#xnote"
     PROBLEM = "docker_unreadable"
     NOTE_FOLDS = True
 
     CSS = """
-    DockerScreen.-shelled #dockerbox { padding: 1 0 1 1; layout: horizontal; }
-    #docker-stack { width: 6fr; margin-right: 1; overflow-y: auto; }
-    #docker-about { width: 5fr; }
+    /* The two panels fit their content and end on one row (2026-12-05). */
+    DockerScreen.-shelled #dockerbox { padding: 1 0 1 1; layout: grid; grid-size: 2; grid-columns: 6fr 5fr; grid-rows: auto; grid-gutter: 0 1; height: auto; }
+    #docker-stack { height: 100%; overflow-y: auto; }
+    #docker-about { height: 100%; }
     #xstate, #xnote, #docker-services, #docker-action, #docker-steps { height: auto; }
     #docker-steps Static { height: 1; }
     #docker-services, #docker-action { margin-top: 1; }
@@ -6138,9 +7049,9 @@ class DockerScreen(_TabbedScreen[None]):
             colour = "warning"
         elif self._up and states.intersection({"paused", "unhealthy", "exited"}):
             head, colour = _say("docker_impaired"), "warning"
-        elif "starting" in states:
+        elif DOCKER_STARTING in states:
             head, colour = _say("docker_starting"), "warning"
-        elif "running" in states:
+        elif STATE_RUNNING in states:
             head, colour = _say("docker_running"), "success"
             if app.docker_since is not None:
                 head = _say("docker_running_since", time=f"{app.docker_since:%H:%M}")
@@ -6178,7 +7089,7 @@ class DockerScreen(_TabbedScreen[None]):
         """The end of this session's last start, or that there was none."""
         lines = [line for line in log.splitlines() if line.strip()]
         shown = Text()
-        shown.append(_say("docker_last_start"), style=_style("muted", "bold"))
+        shown.append(_say("docker_last_start"), style=_style("primary", "bold"))
         shown.append("\n")
         shown.append(
             "\n".join(lines[-self._LAST_LINES :]) or _say("docker_last_none"),
@@ -6187,6 +7098,7 @@ class DockerScreen(_TabbedScreen[None]):
         self.query_one("#docker-last", Static).update(shown)
 
     def on_resize(self) -> None:
+        super().on_resize()
         self.call_after_refresh(self._show_services)
 
     def _show_services(self) -> None:
@@ -6200,7 +7112,7 @@ class DockerScreen(_TabbedScreen[None]):
         rows: list[tuple[str, str, str, str]] = []
         for raw, state in states.items():
             key, colour = {
-                "running": ("docker_ready", "success"),
+                STATE_RUNNING: ("docker_ready", "success"),
                 "exited": ("docker_stopped", "muted"),
                 "unhealthy": ("docker_unhealthy", "warning"),
                 "paused": ("docker_paused", "warning"),
@@ -6358,6 +7270,18 @@ class DashboardScreen(_TabbedScreen[None]):
     #usage-totals, #usage-models, #usage-note { height: auto; }
     #usage-problem { height: auto; color: $warning; }
     #week-explanation { height: auto; color: $muted; }
+    #week-tiles { height: auto; margin-bottom: 1; }
+    .dash-tile { width: 1fr; height: auto; border: round $border; border-title-color: $muted; border-subtitle-color: $muted; padding: 0 1; }
+    #tile-tokens { margin: 0 1; }
+    DashboardScreen.-tiles #week-row { layout: vertical; height: auto; }
+    DashboardScreen.-tiles #week-left { width: 100%; height: auto; }
+    DashboardScreen.-tiles #week-chart { width: 100%; height: 7; }
+    /* Below 30 rows (Amendment 23, item 37): the local dashboard and Cloud are
+       one line, the 7-day panel is framed whole, and the page has no
+       scrollbar beside the frames; the key line says pgdn when more is below. */
+    DashboardScreen.-short #local-panel { border: none; padding: 0; width: 1fr; }
+    DashboardScreen.-short #cloud-panel, DashboardScreen.-short #bkeys { display: none; }
+    DashboardScreen.-short.-shelled #board { scrollbar-size-vertical: 0; }
     """
     BINDINGS = [
         Binding("escape", "cancel", _say("button_cancel")),
@@ -6399,6 +7323,11 @@ class DashboardScreen(_TabbedScreen[None]):
                 with Panel(_say("dash_cloud"), id="cloud-panel"):
                     yield Static(Text(words.cloud_soon), id="csoon")
             with Panel(_say("dash_week"), id="week-panel"):
+                # Tiles above a chart as wide as the panel, when the window is
+                # tall enough; else the figures as words beside it (2026-12-05).
+                with Horizontal(id="week-tiles"):
+                    for name in ("tasks", "tokens", "saved"):
+                        yield Static("", id=f"tile-{name}", classes="dash-tile")
                 with Horizontal(id="week-row"):
                     # Figures, then what is not measured, beside the chart: no
                     # gap under the figures as tall as the chart (2026-12-05).
@@ -6413,7 +7342,90 @@ class DashboardScreen(_TabbedScreen[None]):
                 yield Static("", id="usage-note")
 
     async def action_scroll_body(self, action: str) -> None:
-        await self.app.run_action(action, self.query_one("#board"))
+        board = self.query_one("#board")
+        if self.has_class("-short") and action in ("page_down", "page_up"):
+            # Whole panels: By model's top, or the top (A23 f4, item 4).
+            by_model = self.query_one("#by-model")
+            panel_top = by_model.virtual_region.y - by_model.styles.margin.top
+            if action == "page_down" and board.scroll_y < panel_top:
+                board.scroll_to(y=min(panel_top, board.max_scroll_y), animate=False)
+                self.call_after_refresh(self.show_hint)
+                return
+            if action == "page_up" and board.scroll_y <= panel_top:
+                board.scroll_home(animate=False)
+                self.call_after_refresh(self.show_hint)
+                return
+        await self.app.run_action(action, board)
+        self.call_after_refresh(self.show_hint)
+
+    def show_hint(self) -> None:
+        """The key line; below 30 rows, with pgdn while more is below (item 37)."""
+        sentence = _say(self.hint_key())
+        boards = self.query("#board")
+        if (
+            self.has_class("-short")
+            and boards
+            and boards.first().scroll_y < boards.first().max_scroll_y
+        ):
+            separator = _say("hint_separator")
+            parts = sentence.split(separator)
+            parts.insert(-2, _say("hint_more"))
+            sentence = separator.join(parts)
+        elif self.has_class("-short") and boards and boards.first().scroll_y > 0:
+            separator = _say("hint_separator")
+            parts = sentence.split(separator)
+            parts.insert(-2, _say("dash_back_up"))
+            sentence = separator.join(parts)
+        for line in self.query(HintLine):
+            line.update(_hint_text(sentence))
+
+    def _fit_week(self) -> None:
+        """Below 30 rows the 7-day panel reaches the row above the key line, so
+        no frame under it is cut; By model is a pgdn away (item 37)."""
+        if not (self.query("#board") and self.query("#week-panel")):
+            return
+        board, week = self.query_one("#board"), self.query_one("#week-panel")
+        if not getattr(self, "_watching_board", False):
+            self._watching_board = True  # pgdn more goes once the end shows
+            self.watch(board, "scroll_y", lambda _y: self.show_hint(), init=False)
+        if not self.has_class("-short") or self.focus_usage:
+            # /metering opens on By model, whole: the panel above keeps its size.
+            week.styles.min_height = None
+            self.query_one("#by-model").styles.min_height = None
+            return
+        top = week.region.y + round(board.scroll_y) - board.content_region.y
+        room = board.content_region.height - top
+        if room > 0:
+            week.styles.min_height = room
+            # By model fills the next window, so pgdn shows it whole.
+            by_model = self.query_one("#by-model")
+            by_model.styles.min_height = (
+                board.content_region.height - by_model.styles.margin.top
+            )
+        self.call_after_refresh(self.show_hint)
+
+    #: The unread state's line, kept so a resize shows it again (item 37).
+    _unread_line: Text | None = None
+
+    def _compact(self, line: Text) -> RenderableType:
+        """Below 30 rows: "Local dashboard", its state, and Cloud, on one line."""
+        if not self.has_class("-short"):
+            return line
+        left = Text(_say("dash_local") + "  ", _style("foreground", "bold"))
+        left.append_text(line)
+        cloud = Text(_say("dash_cloud_line"), _style("muted"))
+        bstate = self.query("#bstate")
+        width = (
+            bstate.first().content_region.width if bstate else 0
+        ) or self.app.size.width - 3
+        if left.cell_len + 2 + cloud.cell_len > width:
+            # The local state is never cut for Cloud's words: Cloud goes.
+            return left
+        row = Table.grid(expand=True, padding=(0, 2))
+        row.add_column(ratio=1, no_wrap=True, overflow="ellipsis")
+        row.add_column(justify="right", no_wrap=True)
+        row.add_row(left, cloud)
+        return row
 
     def _put_note(self, widget: Static, line: Text | str) -> None:
         super()._put_note(widget, line)
@@ -6472,7 +7484,14 @@ class DashboardScreen(_TabbedScreen[None]):
 
     @_when_built
     def _resized(self) -> None:
+        if self._state is not None:
+            self._show_state(self._state)  # one line or the panels (item 37)
+        else:
+            unread = getattr(self, "_unread_line", None)
+            line = unread.copy() if unread is not None else self._state_line(None)
+            self.query_one("#bstate", Static).update(self._compact(line))
         self._show_week()
+        self.call_after_refresh(self._fit_week)
 
     def _redraw(self) -> None:
         self.usage_read()
@@ -6611,7 +7630,10 @@ class DashboardScreen(_TabbedScreen[None]):
         if not isinstance(app, OnexTui) or not self.query("#week-chart"):
             return
         days = app.usage.days
-        self.query_one("#week-figures").display = bool(days)
+        tiles = self.app.size.height >= tui_design().dashboard.tiles_min_height
+        self.set_class(tiles, "-tiles")
+        self.query_one("#week-tiles").display = tiles and bool(days)
+        self.query_one("#week-figures").display = bool(days) and not tiles
         self._show_by_model()
         problem = self.query_one("#usage-problem", Static)
         missing = any(d.saved_usd is None or d.spent_usd is None for d in days)
@@ -6628,12 +7650,17 @@ class DashboardScreen(_TabbedScreen[None]):
         self.query_one("#week-chart").display = bool(days)
         problem.display = not days or missing
         if not days:
-            key = (
-                "dash_usage_stopped"
-                if self._dash_running is False
-                else "dash_usage_missing"
-            )
-            problem.update(Text(_say(key), style=_style("warning")))
+            if self._dash_running is False:
+                problem.update(
+                    Text(_say("dash_usage_stopped"), style=_style("warning"))
+                )
+            elif app.usage_was_read and not app.usage.unreadable:
+                # A23 item 33: nothing recorded yet is not an error.
+                problem.update(Text(_say("usage_no_tasks"), style=_style("muted")))
+            else:
+                problem.update(
+                    Text(_say("dash_usage_missing"), style=_style("warning"))
+                )
             return
         if missing:
             problem.update(
@@ -6653,6 +7680,8 @@ class DashboardScreen(_TabbedScreen[None]):
         chart = self.query_one("#week-chart", Static)
         width, height = chart.content_size
         days = app.usage.days
+        if self.has_class("-tiles") and days:
+            self._show_tiles()
         chart.update(
             bar_chart(
                 days,
@@ -6663,6 +7692,30 @@ class DashboardScreen(_TabbedScreen[None]):
                 tasks=any(day.saved_usd is None for day in days),
             )
         )
+
+    def _show_tiles(self) -> None:
+        """Each tile's figure: large when the tile has room, else in words."""
+        app = self.app
+        if not isinstance(app, OnexTui):
+            return
+        font = tui_design().dashboard.digits
+        drawn: list[tuple[Static, list[str], str, str]] = []
+        for name, title, figure, role, under in week_tiles(app.usage.days, say=_say):
+            tile = self.query_one(f"#tile-{name}", Static)
+            tile.border_title = title
+            tile.border_subtitle = under
+            rows = big_number(figure, font)
+            room = tile.content_size.width
+            fits = bool(rows) and room > 0 and cell_len(rows[0]) <= room
+            drawn.append((tile, rows if fits else [], figure, role))
+        # One height for all three, so the row of tiles ends on one line.
+        tall = max((len(rows) for _, rows, _, _ in drawn), default=0) or 1
+        for tile, rows, figure, role in drawn:
+            if not rows:
+                above = (tall - 1) // 2
+                rows = [""] * above + [figure] + [""] * (tall - 1 - above)
+            tile.styles.height = tall + 2
+            tile.update(Text("\n".join(rows), style=_style(role, "bold")))
 
     def action_refresh(self) -> None:
         self._note("")
@@ -6717,12 +7770,14 @@ class DashboardScreen(_TabbedScreen[None]):
         self._dash_running = None
         self._state = None
         self.show_hint()
+        # Kept, so a resize (one line below 30 rows, item 37) shows it again.
+        self._unread_line = Text(
+            words.state_unread.format(dot_reading=words.dot_reading),
+            style=_style("warning", "bold"),
+        )
         with contextlib.suppress(NoMatches):
             self.query_one("#bstate", Static).update(
-                Text(
-                    words.state_unread.format(dot_reading=words.dot_reading),
-                    style=_style("warning", "bold"),
-                )
+                self._compact(self._unread_line.copy())
             )
             self.query_one("#bkeys", Static).update("")
             self._note(Text(_say("dash_status_missing"), style=_style("warning")))
@@ -6737,10 +7792,11 @@ class DashboardScreen(_TabbedScreen[None]):
         running = state.get("status") == "success" and bool(found.get("url"))
         self._dash_running = running
         self._state = state
+        self._unread_line = None
         line = self._state_line(state)
         app = self.app
         since = app.usage.dashboard_since if isinstance(app, OnexTui) else None
-        if running and since is not None:
+        if running and since is not None and not self.has_class("-short"):
             local = since.astimezone()
             said = (
                 _say("dash_since_today", time=f"{local:%H:%M}")
@@ -6752,7 +7808,7 @@ class DashboardScreen(_TabbedScreen[None]):
             url = urlparse(str(found["url"]))
             address = f"{url.scheme}://{url.netloc.rsplit('@', 1)[-1]}"
             line.append(_say("hint_separator") + address, _style("foreground"))
-        self.query_one("#bstate", Static).update(line)
+        self.query_one("#bstate", Static).update(self._compact(line))
         self.query_one("#bkeys", Static).update(
             keys_line(
                 _say("dash_keys_running" if running else "dash_keys_stopped"),
@@ -6790,10 +7846,10 @@ class DashboardScreen(_TabbedScreen[None]):
             reason = why.removeprefix("Error: ")
             # The lifecycle's own sentences say what a start tripped on (AC37);
             # open also names the address to open by hand, or the sign-in to do.
-            if reason in dashboard_sentences():
+            if is_dashboard_sentence(reason):
                 # Three lifecycle fixes include a terminal command. Keep the
                 # reason and offer the corresponding action on this page.
-                if "onex doctor" in reason or "`onex dashboard stop`" in reason:
+                if "onex doctor" in reason:
                     said = _say("dash_reason_retry", reason=reason.partition(". ")[0])
                 else:
                     said = reason
@@ -6818,6 +7874,31 @@ class DashboardScreen(_TabbedScreen[None]):
             return line
         if name == "open":
             return Text(words.note_opened, style=_style("success"))
+        if name == "stop":
+            # A23 item 26 (AC138): read again; a stop that answered success while
+            # the dashboard still runs is one amber line, not a tick.
+            _, again_out, _ = await app.capture_command(tuple(words.status))
+            again = _last_json_object(again_out) or {}
+            evidence = again.get("evidence")
+            if (
+                again.get("status") == "success"
+                and isinstance(evidence, Mapping)
+                and evidence.get("url")
+            ):
+                app.remember_dashboard(again)
+                with contextlib.suppress(NoMatches):
+                    self._show_state(again)
+                line = Text(
+                    f"{tui_design().glyphs.warning} {_say('dash_not_stopped')}",
+                    style=_style("warning"),
+                )
+                self.app.notify(
+                    line.plain,
+                    title=_say("toast_failed"),
+                    severity="warning",
+                    timeout=tui_design().toast_seconds,
+                )
+                return line
         # The reply says what is running now: show it at once, rather than
         # "Stopped" until the state is read again (end-to-end pass 2026-11-26).
         app.remember_dashboard(document)
@@ -6938,7 +8019,12 @@ def summary_renderable(status: ModelTuiStatus | None) -> Text:
             style=_style("muted"),
         )
     second = Text(no_wrap=True, overflow="crop")
-    if status.models:
+    if status.models is None and status.problem:
+        # OMN-26620 AC115: the setup could not be read: no count, the next step.
+        second.append(
+            f"{glyphs.warning} {_say('summary_setup_unread')}", style=_style("warning")
+        )
+    elif status.models:
         if status.ready_models is None:
             second.append(
                 _say("home_models_saved", count=status.models), style=_style("muted")
@@ -7125,7 +8211,7 @@ class AgentStore:
     """The agents whose integration is in progress that the user switched on
     or off on the Delegation tab (OMN-26688), kept for the next start."""
 
-    _path = Path.home() / ".config" / "onex" / "tui-agents.json"
+    _path = Path.home() / ".config" / PROGRAM / "tui-agents.json"
 
     @classmethod
     def load(cls) -> dict[str, bool]:
@@ -7219,13 +8305,13 @@ def _spinner_frames() -> tuple[str, ...]:
     activity = design.activity
     if _braille_supported():
         return tuple(activity.frames)
-    return ("|", "/", "-", "\\")
+    return ("|", "/", DASH, "\\")
 
 
 class TaskCard:
     """A delegated task as a card (OMN-26620 AC3, AC9, AC10)."""
 
-    _STATES = ("running", "done", "fallback", "failed")
+    _STATES = (STATE_RUNNING, STATE_DONE, "fallback", "failed")
 
     def __init__(self, recorded: Mapping[str, object]) -> None:
         self._recorded = dict(recorded)
@@ -7236,20 +8322,20 @@ class TaskCard:
 
     @property
     def state(self) -> str:
-        raw = str(self._recorded.get("state", "done")).strip().lower()
+        raw = str(self._recorded.get("state", STATE_DONE)).strip().lower()
         aliases = {
-            "run": "running",
-            "running": "running",
-            "ok": "done",
-            "done": "done",
-            "success": "done",
+            "run": STATE_RUNNING,
+            STATE_RUNNING: STATE_RUNNING,
+            "ok": STATE_DONE,
+            STATE_DONE: STATE_DONE,
+            "success": STATE_DONE,
             "fallback": "fallback",
             "claude": "fallback",
             "failed": "failed",
             "error": "failed",
             "fail": "failed",
         }
-        return aliases.get(raw, "done")
+        return aliases.get(raw, STATE_DONE)
 
     @property
     def model(self) -> str:
@@ -7283,7 +8369,7 @@ class TaskCard:
         glyphs = tui_design().task_card.glyphs
         # The design file names a glyph for every state; an unknown state shows
         # the done one rather than a glyph written here (AC8).
-        return glyphs.get(self.state, glyphs.get("done", ""))
+        return glyphs.get(self.state, glyphs.get(STATE_DONE, ""))
 
     def bar_colour_token(self) -> str:
         card = tui_design().task_card
@@ -7466,7 +8552,9 @@ class PromptInput(Input):
         if event.key == "question_mark" and not self.value:
             event.stop()
             event.prevent_default()
-            await cast("OnexTui", self.app).action_show_help()
+            # One keys window everywhere (Amendment 23, item 35); /help still
+            # writes the help into the conversation.
+            self.app.push_screen(KeysScreen(page="main"))
             return
         await super()._on_key(event)
 
@@ -7492,9 +8580,30 @@ def _plain_words(content: object) -> str:
 class OutputBlock(Static):
     """One written item of the output; its plain words are kept for copying."""
 
-    def __init__(self, content: VisualType, plain: str, classes: str = "") -> None:
+    def __init__(
+        self,
+        content: VisualType,
+        plain: str,
+        classes: str = "",
+        colours: ModelTuiTheme | None = None,
+    ) -> None:
         super().__init__(content, markup=False, classes=classes)
         self.plain = plain
+        #: What was written, and the theme colours it was written in, so a
+        #: theme change draws it again (Amendment 23, item 44).
+        self.source = content
+        self.colours = colours
+
+    def restyle(self, colours: ModelTuiTheme) -> None:
+        """Draw the block again in ``colours`` (a written line, not a layout)."""
+        if (
+            isinstance(self.source, Text)
+            and self.colours is not None
+            and self.colours != colours
+        ):
+            self.source = recolour(self.source, self.colours, colours)
+            self.update(self.source)
+        self.colours = colours
 
 
 class OutputPane(VerticalScroll):
@@ -7533,9 +8642,16 @@ class OutputPane(VerticalScroll):
             OutputBlock(
                 content,
                 plain if plain is not None else _plain_words(content),
-                f"-{kind}" if kind else "",
+                f"{DASH}{kind}" if kind else "",
+                colours=colours_for(self.app),
             )
         )
+
+    def restyle(self) -> None:
+        """The theme changed: every written line in its colours (item 44)."""
+        colours = colours_for(self.app)
+        for block in self.blocks:
+            block.restyle(colours)
 
     def clear(self) -> None:
         self.cursor = None
@@ -7794,7 +8910,13 @@ def flow_renderable(tick: int, stops: Sequence[str]) -> Text:
 
 def _code_colours() -> str:
     """Code colours that can be read on this theme: light text means a dark one."""
-    light_text = Color.parse(_style("foreground")).brightness > 0.5
+    colours = active_colours()
+    if colours.foreground.startswith("ansi_"):
+        # An ANSI theme's text is the terminal's own colour, and style() gives
+        # a Style object there, not a colour (A23 f12): its dark flag decides.
+        light_text = colours.dark
+    else:
+        light_text = Color.parse(colours.foreground).brightness > 0.5
     return _say("code_colours_dark" if light_text else "code_colours_light")
 
 
@@ -7814,7 +8936,7 @@ class _AnswerCode(CodeBlock):
 
 
 class _AnswerHeading(Heading):
-    LEVEL_ALIGN: ClassVar[dict[str, str]] = {}
+    LEVEL_ALIGN = {}
 
 
 class AnswerMarkdown(Markdown):
@@ -7898,7 +9020,7 @@ class RunCard:
         measured = isinstance(cost, float)
         paid = f"${cost:.4f}" if isinstance(cost, float) else none
         loss = self._saved is not None and self._saved < 0
-        sign = "-" if loss else ""
+        sign = DASH if loss else ""
         kept = f"{sign}${abs(self._saved):.4f}" if self._saved else ""
         gain = "warning" if loss else "success"
         plain = "foreground" if measured else "muted"
@@ -7937,7 +9059,7 @@ class RunCard:
         )
         if self._run:
             branch = tui_design().drawing.branch
-            run = _say("card_run", run=self._run)
+            run = _say("card_run", run=self._run.removeprefix("run-"))
             title.append(f"  {branch}  {run}", _style("muted") + " not bold")
         took = (
             _say("card_time", seconds=f"{seconds:.1f}")
@@ -8024,28 +9146,26 @@ def facts_renderable(parts: list[tuple[str, str]], run_label: str = "") -> Text:
     return text
 
 
-def guide_arrow_text() -> Text:
-    """An arrow between two steps: a still line with a head, no moving dot."""
-    return Text(tui_design().drawing.guide_arrow, style=_style("muted"), no_wrap=True)
-
-
-def guide_step_text(step: Any) -> Text:
-    """A box of the Setup Guide: its number and name, then what the feature does."""
-    text = Text(overflow="ellipsis")
-    text.append(step.title + "\n", _style("primary", "bold"))
-    text.append(step.text, _style("muted"))
-    return text
-
-
-class GuideStep(Static):
-    """One clickable box of the Setup Guide."""
-
-    def __init__(self, step_id: str) -> None:
-        super().__init__(id=f"guide-{step_id}", classes="guide-step")
-        self.step_id = step_id
-
-    def on_click(self) -> None:
-        self.app.run_worker(cast("OnexTui", self.app).open_tab(self.step_id))
+def guide_text(status: ModelTuiStatus, width: int) -> Text:
+    """The Setup Guide (A23 item 21, AC133): each step numbered, with its command
+    and, for a step that can be done here, a tick once it is done. One line where
+    it fits, else one line a step."""
+    glyphs = tui_design().glyphs
+    done = {"config": bool(status.models), "delegation": status.delegation == "hook"}
+    parts: list[Text] = []
+    for number, step in enumerate(tui_design().welcome.guide.steps, start=1):
+        part = Text(f"{number} ", style=_style("muted"))
+        part.append(step.title, _style("primary", "bold"))
+        if step.text:
+            part.append(f"  {step.text}", _style("foreground"))
+        if step.id in done:
+            ok = done[step.id]
+            mark = glyphs.done if ok else glyphs.dot_off
+            part.append(f"  {mark}", _style("success" if ok else "muted"))
+        parts.append(part)
+    gap = "     "
+    wide = sum(len(p) for p in parts) + len(gap) * (len(parts) - 1) <= width
+    return Text(gap if wide else "\n").join(parts)
 
 
 def _bar(fraction: float, width: int) -> str:
@@ -8066,57 +9186,73 @@ class SettingsScreen(ModalScreen[None]):
     CSS = """
     SettingsScreen { align: center middle; }
     #sboard { width: 80; max-width: 96%; height: auto; border: round $primary; padding: 0 2; background: $panel; }
-    #stitle { height: 1; margin-bottom: 1; }
-    .srow { height: 1; }
-    #senvs { height: auto; margin: 1 0; }
-    #senvs Static { width: auto; margin-right: 1; }
-    #senvs Button { width: auto; margin-right: 1; }
-    #settings-theme { margin: 1 0; }
-    #settings-notify { margin-bottom: 1; }
-    /* One filled line: the library's raised edges need a painted screen. */
-    #settings-theme, #settings-notify, #senvs Button { height: 1; min-width: 10; border: none; padding: 0 1; background: $chip; color: $foreground; }
-    #settings-theme:focus, #settings-notify:focus, #senvs Button:focus { background: $select-tint; text-style: bold; }
-    #snote { height: auto; }
+    .srow { height: auto; }
+    /* Account and Look side by side, to the row above the key line; real
+       buttons drawn as the tabs are, a rounded box, blue with the keyboard
+       (Amendment 23, item 38). */
+    SettingsScreen.-shelled #sboard { padding: 1 0 1 1; }
+    #spanels { height: 1fr; }
+    #spanels Panel { width: 1fr; height: 100%; padding: 1 2; }
+    #slook { margin-left: 1; }
+    #senvs { height: auto; margin-top: 1; }
+    #senvs Static { width: auto; margin: 1 1 0 0; }
+    #saccount { text-style: bold; }
+    #sdashboard, #senvironment { margin-top: 1; }
+    #snotify { margin-top: 1; }
+    #settings-theme, #settings-notify, #settings-signout, #senvs Button { width: auto; min-width: 12; height: 3; border: round $border; padding: 0 1; background: transparent; color: $foreground; text-style: none; }
+    #settings-theme:focus, #settings-notify:focus, #settings-signout:focus, #senvs Button:focus { border: round $primary; color: $primary; text-style: bold; background: transparent; }
+    #settings-theme:hover, #settings-notify:hover, #settings-signout:hover, #senvs Button:hover { border: round $accent; background: transparent; }
+    #snote { height: auto; display: none; margin-bottom: 1; }
     """
     BINDINGS = [
         Binding("escape", "cancel", _say("button_cancel")),
-        Binding("question_mark", "keys", "Keys", show=False),
+        Binding("question_mark", "keys", _say("keys_title"), show=False),
     ]
 
     def action_keys(self) -> None:
-        self.app.push_screen(KeysScreen())
+        self.app.push_screen(KeysScreen(page="settings"))
 
     def compose(self) -> ComposeResult:
+        # One title: the page's own, in the shell (Amendment 23, item 38).
         with Vertical(id="sboard"):
-            yield Static(
-                Text(_say("settings_title"), style=_style("primary", "bold")),
-                id="stitle",
-            )
-            yield Static(_say("settings_reading"), id="saccount", classes="srow")
-            yield Static("", id="senvironment", classes="srow")
-            yield Horizontal(id="senvs")
-            yield Static("", id="sdashboard", classes="srow")
-            yield Static("", id="stheme", classes="srow")
-            yield Button(_say("settings_theme_button"), id="settings-theme")
-            yield Static("", id="snotify", classes="srow")
-            yield Button("", id="settings-notify")
             yield Static("", id="snote")
+            with Horizontal(id="spanels"):
+                with Panel(_say("settings_account_title"), id="saccount-panel"):
+                    yield Static(
+                        _say("settings_reading"), id="saccount", classes="srow"
+                    )
+                    yield Static("", id="sdashboard", classes="srow")
+                    environment = Static("", id="senvironment", classes="srow")
+                    environment.display = False  # only with a choice (item 38)
+                    yield environment
+                    yield Horizontal(id="senvs")
+                    yield Button(_say("settings_sign_out"), id="settings-signout")
+                with Panel(_say("settings_look_title"), id="slook"):
+                    yield Static("", id="stheme", classes="srow")
+                    yield Button(_say("settings_theme_button"), id="settings-theme")
+                    yield Static("", id="snotify", classes="srow")
+                    yield Button("", id="settings-notify")
 
     def on_mount(self) -> None:
         mount_shell(self, "settings")
+        self.on_resize()
         self._show_notifications()
         self.run_worker(self._read(None), exclusive=True, group="settings")
+
+    def on_resize(self) -> None:
+        """Below 30 rows no blank row around the title (item 40)."""
+        self.set_class(self.app.size.height < _TabbedScreen.SHORT_HEIGHT, "-short")
 
     def _show_notifications(self) -> None:
         """The desktop notification switch (AC28): this machine's own, so it
         shows whether or not the account can be read."""
         on = cast("OnexTui", self.app).desktop_notifications
-        state = _say(f"settings_notifications_{'on' if on else 'off'}")
+        state = _say(f"settings_notifications_{STATE_ON if on else STATE_OFF}")
         self.query_one("#snotify", Static).update(
             _say("settings_notifications", state=state)
         )
         self.query_one("#settings-notify", Button).label = _say(
-            f"settings_notifications_turn_{'off' if on else 'on'}"
+            f"settings_notifications_turn_{STATE_OFF if on else STATE_ON}"
         )
 
     def shown_text(self) -> str:
@@ -8137,21 +9273,25 @@ class SettingsScreen(ModalScreen[None]):
                 words = "settings_read_failed"
                 if cast("OnexTui", self.app).sign_command_failed("settings"):
                     words += "_again"
-            self.query_one("#snote", Static).update(
-                Text(_say(words), style=_style("warning"))
-            )
+            self._settings_note(Text(_say(words), style=_style("warning")))
             return
         cast("OnexTui", self.app).sign_command_worked("settings")
         await self._show(view, said)
         if environment is not None:
             cast("OnexTui", self.app).refresh_status_soon()
 
+    def _settings_note(self, text: Text) -> None:
+        """A note above the panels, taking no row when there is none (item 38)."""
+        note = self.query_one("#snote", Static)
+        note.update(text)
+        note.display = bool(text.plain.strip())
+
     async def _show(self, view: Mapping[str, object], said: list[str]) -> None:
         account = view.get("account") or _say("header_signed_out")
         current = str(view.get("environment") or "")
         label = view.get("environment_label")
         self.query_one("#saccount", Static).update(
-            _say("settings_account", account=account)
+            _say("settings_email", account=account)
         )
         self.query_one("#senvironment", Static).update(
             _say(
@@ -8172,7 +9312,7 @@ class SettingsScreen(ModalScreen[None]):
             elif line.startswith(_UNCONFIRMED_LINE):
                 _LOG.debug("settings: %s", line)
                 notes.append(_say("settings_sign_out_unconfirmed"))
-        self.query_one("#snote", Static).update(Text("\n".join(notes)))
+        self._settings_note(Text("\n".join(notes)))
         envs = self.query_one("#senvs", Horizontal)
         await envs.remove_children()
         names = view.get("environments")
@@ -8181,6 +9321,8 @@ class SettingsScreen(ModalScreen[None]):
             for name in (names if isinstance(names, list) else [])
             if name != current
         ]
+        # The environment shows only when there is another to switch to.
+        self.query_one("#senvironment", Static).display = bool(others)
         if others:
             await envs.mount(Static(_say("settings_switch")))
             await envs.mount_all(Button(name, id=f"env-{name}") for name in others)
@@ -8197,6 +9339,10 @@ class SettingsScreen(ModalScreen[None]):
                 app.toast(_say("settings_notifications_unsaved"), "error")
         elif button == "settings-theme":
             await cast("OnexTui", self.app).open_tab("themes")
+        elif button == "settings-signout":
+            app = cast("OnexTui", self.app)
+            self.dismiss(None)
+            await app.sign_out()
         elif button.startswith("env-"):
             self.run_worker(
                 self._read(button.removeprefix("env-")),
@@ -8212,6 +9358,42 @@ class SettingsScreen(ModalScreen[None]):
 
     def action_cancel(self) -> None:
         self.dismiss(None)
+
+
+class _ThemeList(RowBar, OptionList):
+    """The themes, onex's own first, then the terminal's, then the others A-Z,
+    each group under its name (Amendment 23, item 44)."""
+
+    def fill(self, names: list[str]) -> None:
+        ours: list[str] = [n for n in ("onex-dark", "onex-light") if n in names]
+        ours += sorted(n for n in names if n.startswith("onex-") and n not in ours)
+        terminal = sorted(n for n in names if n.startswith("ansi-"))
+        others = sorted(n for n in names if n not in ours and n not in terminal)
+        self.clear_options()
+        for heading, group in (
+            ("themes_group_onex", ours),
+            ("themes_group_terminal", terminal),
+            ("themes_group_others", others),
+        ):
+            if not group:
+                continue
+            self.add_option(
+                Option(
+                    Text(" " + _say(heading), _style("muted", "bold")), disabled=True
+                )
+            )
+            self.add_options(Option(Text(f"{INDENT}{name}"), id=name) for name in group)
+
+    def show(self, name: str) -> None:
+        """Highlight ``name``, or the first theme when it is not listed."""
+        try:
+            self.highlighted = self.get_option_index(name)
+        except OptionDoesNotExist:
+            self.highlighted = next(
+                at
+                for at in range(self.option_count)
+                if not self.get_option_at_index(at).disabled
+            )
 
 
 class ThemeScreen(_TabbedScreen[None]):
@@ -8241,6 +9423,7 @@ class ThemeScreen(_TabbedScreen[None]):
     #tbody { height: 1fr; margin-top: 1; }
     ThemeScreen.-shelled #tbody { margin-top: 0; }
     #tlist { width: 34; height: 1fr; border: round $border; }
+    #tlist > .option-list--option-disabled { color: $muted; }
     ThemeScreen.-narrow #tlist { width: 28; }
     #tpreview { width: 1fr; height: 1fr; border: round $primary; padding: 1 2; margin-left: 1; overflow-y: auto; }
     #tnote { height: 1; margin-top: 1; }
@@ -8260,7 +9443,7 @@ class ThemeScreen(_TabbedScreen[None]):
             with Horizontal(id="thead"):
                 yield Static(Text(_say("themes_title")), id="ttitle")
             with Horizontal(id="tbody"):
-                yield SelectList(id="tlist")
+                yield _ThemeList(id="tlist", classes=SELECT)
                 yield Static("", id="tpreview")
             note = Static("", id="tnote")
             note.display = False
@@ -8269,12 +9452,11 @@ class ThemeScreen(_TabbedScreen[None]):
     def on_mount(self) -> None:
         self.set_class(self.app.size.width < FULL_WIDTH, "-narrow")
         self._before = str(self.app.theme)
-        themes = self.query_one("#tlist", SelectList)
-        names = sorted(self.app.available_themes)
-        themes.set_labels({name: name for name in names})
+        themes = self.query_one("#tlist", _ThemeList)
+        themes.fill(list(self.app.available_themes))
         themes.border_title = _say("themes_list_title")
         self.query_one("#tpreview", Static).border_title = _say("themes_preview_title")
-        themes.highlighted = names.index(self._before) if self._before in names else 0
+        themes.show(self._before)
         themes.focus()
         self._preview(self._before)
 
@@ -8290,14 +9472,53 @@ class ThemeScreen(_TabbedScreen[None]):
         text.append(f"{name}\n\n", _style("primary", "bold"))
         text.append(_say("themes_sample_heading") + "\n", _style("foreground", "bold"))
         text.append(_say("themes_sample_text") + "\n\n", _style("muted"))
+        # Rows as the pages draw them (Amendment 23, item 44): the selected
+        # model, Ready; one Not working; and a key line.
+        text.append(_say("themes_sample_header") + "\n", _style("muted"))
+        text.append_text(self._sample_row(1, True))
+        text.append("\n")
+        text.append_text(self._sample_row(2, False))
+        text.append("\n\n")
+        text.append_text(_tab_hint("hint_themes"))
+        text.append("\n\n")
         for role in self._SWATCHES:
             colour = getattr(theme, role, None) or theme.primary
             # A theme names colours the Textual way (ansi_blue): Rich takes
             # them converted, or the preview ends onex (T1).
             swatch = Style(color=Color.parse(str(colour)).rich_color)
-            text.append(tui_design().drawing.swatch + "  ", swatch)
-            text.append(f"{role}\n", _style("foreground"))
+            text.append(tui_design().drawing.swatch[:3] + " ", swatch)
         self.query_one("#tpreview", Static).update(text)
+
+    def _sample_row(self, place: int, ready: bool) -> Text:
+        """One row of the Models table, drawn in the theme on screen."""
+        model = _say(
+            "themes_sample_model_ready" if ready else "themes_sample_model_failed"
+        )
+        status = _say("model_row_ready" if ready else "model_row_failed")
+        cells = f"{place}  {set_cell_size(model, 22)} "
+        mark = f"{_say('strip_dot')} {status}"
+        tint = self.app.theme_variables.get(TINT, "")
+        bar = tui_design().selection.bar
+        if not ready:
+            row = Text(f" {cells}")
+            row.append(mark, _style("error"))
+            return row
+        if tint.startswith("ansi"):  # an ANSI theme: reverse video (item 43)
+            row = Text(
+                bar,
+                Style(color=Color.parse(self.app.theme_variables["accent"]).rich_color),
+            )
+            row.append(f"{cells}{mark}", Style(bold=True, reverse=True))
+            return row
+        ground = (
+            Style(bgcolor=Color.parse(tint).rich_color, bold=True)
+            if tint
+            else Style(bold=True)
+        )
+        row = Text(bar, ground + Style.parse(_style("accent")))
+        row.append(cells, ground)
+        row.append(mark, ground + Style.parse(_style("success")))
+        return row
 
     def on_option_list_option_highlighted(
         self, event: OptionList.OptionHighlighted
@@ -8355,6 +9576,15 @@ def _task_row(task: PastTask, width: int) -> Text:
     return row
 
 
+class _ResumeSearch(Input):
+    """? on the empty search is the page's keys key; typed, it is a letter."""
+
+    def check_consume_key(self, key: str, character: str | None) -> bool:
+        if key == "question_mark" and not self.value:
+            return False
+        return super().check_consume_key(key, character)
+
+
 class ResumeScreen(_TabbedScreen[None]):
     """/resume (OMN-26620 AC32): past tasks, newest first, searched as you type.
     Enter shows a task and its answer; nothing is run again."""
@@ -8364,18 +9594,41 @@ class ResumeScreen(_TabbedScreen[None]):
     #rpage { height: 1fr; padding: 1 1; }
     #rpanel { height: 1fr; border: round $accent; border-title-color: $accent; border-title-style: bold; padding: 1 2; }
     #resume-search { height: 1; border: none; padding: 0; background: $surface; margin-bottom: 1; }
-    #resume-list { height: 1fr; border: none; padding: 0; background: $background; }
+    #resume-list { height: 1fr; border: none; padding: 0; background: $background; scrollbar-size-vertical: 0; }
     #resume-card { height: 1fr; display: none; }
     #resume-card Static { height: auto; }
+    #resume-none { height: auto; color: $muted; }
     #rnote { height: auto; margin-top: 1; }
     """
     TAB = "resume"
+    #: The search takes the keyboard only once it shows (Amendment 23, item
+    #: 41): a hidden search must not swallow typed letters ("" and not None:
+    #: None means the app's own choice).
+    AUTO_FOCUS = ""
     #: Past tasks are Delegation's history: its tab shows as open (2026-12-05).
     SHELL_TAB = "delegation"
     NOTE = "#rnote"
     NOTE_FOLDS = True
     PROBLEM = "problem_resume"
-    BINDINGS = [Binding("escape", "cancel", _say("button_cancel"))]
+    BINDINGS = [
+        Binding("escape", "cancel", _say("button_cancel")),
+        Binding("question_mark", "keys_or_type", priority=True, show=False),
+    ]
+
+    def action_keys_or_type(self) -> None:
+        """? opens the keys, as the page's footer says; in typed words it is
+        a letter, as at the task prompt (2026-12-05)."""
+        search = self.query_one("#resume-search", Input)
+        if self.focused is search and search.value:
+            search.insert_text_at_cursor("?")
+        else:
+            self.action_keys()
+
+    def hint_key(self) -> str:
+        cards = self.query("#resume-card")
+        if cards and cards.first().display:  # a task is open (review R2-7)
+            return "hint_resume_open"
+        return "hint_resume" if self._shown_tasks else "hint_resume_empty"
 
     def __init__(self, selection: ModelTuiSelection) -> None:
         super().__init__()
@@ -8386,7 +9639,16 @@ class ResumeScreen(_TabbedScreen[None]):
     def compose(self) -> ComposeResult:
         with Vertical(id="rpage"):
             with Vertical(id="rpanel", classes="dp-panel"):
-                yield Input(placeholder=_say("resume_search"), id="resume-search")
+                # Amendment 23, item 41: no search until there is something
+                # to search; an empty history is said inside the panel.
+                search = _ResumeSearch(
+                    placeholder=_say("resume_search"), id="resume-search"
+                )
+                search.display = False
+                yield search
+                none = Static(_say("resume_empty"), id="resume-none")
+                none.display = False
+                yield none
                 yield SelectList(id="resume-list")
                 with VerticalScroll(id="resume-card"):
                     yield Static(id="resume-text")
@@ -8396,7 +9658,6 @@ class ResumeScreen(_TabbedScreen[None]):
 
     def on_mount(self) -> None:
         self.query_one("#rpanel").border_title = _say("resume_title")
-        self.query_one("#resume-search", Input).focus()
         self.run_worker(self._read(), group="history", exclusive=True)
 
     async def _read(self) -> None:
@@ -8404,10 +9665,16 @@ class ResumeScreen(_TabbedScreen[None]):
             self._tasks = await asyncio.to_thread(read_history)
         except HistoryUnreadableError as error:
             _LOG.warning("the task history could not be read: %r", error)
-            self._note(Text(_say(self.PROBLEM), style=_style("warning")))
+            # Said inside the panel, where an empty history is (item 41).
+            none = self.query_one("#resume-none", Static)
+            none.update(Text(_say(self.PROBLEM), style=_style("warning")))
+            none.display = True
             return
-        if not self._tasks:
-            self._note(_say("resume_empty"))
+        self.query_one("#resume-none").display = not self._tasks
+        search = self.query_one("#resume-search", Input)
+        search.display = bool(self._tasks)
+        if self._tasks:
+            search.focus()
         self._fill()
         app = self.app
         if isinstance(app, OnexTui) and app.resume_open is not None:
@@ -8434,6 +9701,7 @@ class ResumeScreen(_TabbedScreen[None]):
         )
         if self._shown_tasks:
             rows.highlighted = 0
+        self.show_hint()
 
     def on_resize(self) -> None:
         super().on_resize()
@@ -8507,6 +9775,7 @@ class ResumeScreen(_TabbedScreen[None]):
         card = self.query_one("#resume-card", VerticalScroll)
         card.display = True
         card.focus()
+        self.show_hint()
 
     def action_cancel(self) -> None:
         card = self.query_one("#resume-card", VerticalScroll)
@@ -8514,9 +9783,10 @@ class ResumeScreen(_TabbedScreen[None]):
             self._close()
             return
         card.display = False
-        self.query_one("#resume-search").display = True
+        self.query_one("#resume-search").display = bool(self._tasks)
         self.query_one("#resume-list").display = True
         self.query_one("#resume-search").focus()
+        self.show_hint()
 
     def _show_selection(self) -> None:
         """The setup does not change the history: the rows are drawn again."""
@@ -8543,7 +9813,7 @@ class OnexTui(App[int]):
         """A theme change brings that theme's own choice of background."""
         self.ansi_color = _theme_ansi(name, self.get_theme(name))
 
-    TITLE = "onex"
+    TITLE = _say("notify_title")
     CSS = """
     Screen { layout: vertical; }
     ToastRack { dock: top; align: right top; margin-bottom: 0; margin-top: 1; }
@@ -8563,11 +9833,8 @@ class OnexTui(App[int]):
     #diagram { width: 100%; height: auto; margin-top: 1; text-align: center; }
     #guide-wrap { display: none; height: auto; margin-top: 1; }
     #guide-title { width: 100%; text-align: center; text-style: bold; color: $primary; }
-    #guide { width: 100%; height: 6; margin-top: 1; align-horizontal: center; }
-    .guide-step { width: 1fr; max-width: 28; height: 6; border: round $border; padding: 0 1; }
-    .guide-step.-next { border: round $primary; }
-    .guide-step:hover { border: round $accent; }
-    .guide-arrow { width: 6; height: 6; content-align: center middle; }
+    #guide { width: 100%; height: auto; text-align: center; }
+    #guide-compact { display: none; height: auto; padding: 0 2; margin-top: 1; }
     #diagram-title { width: 100%; text-align: center; text-style: bold; color: $primary; margin-top: 1; }
     Screen.-roomy #promptrow { height: 3; border: round $primary; }
     #summary { height: 2; padding: 0 1; margin-top: 1; }
@@ -8594,9 +9861,17 @@ class OnexTui(App[int]):
     /* A page beside the sidebar has no frame of its own and takes the space
        the sidebar leaves (AC22, AC30). */
     .-shelled #form, .-shelled #deleg, .-shelled #board, .-shelled #pick, .-shelled #dockerbox, .-shelled #mboard, .-shelled #tboard, .-shelled #sboard { width: 100%; max-width: 100%; height: 1fr; border: none; padding: 0 0 0 1; background: $background; }
+    /* Below 30 rows no blank row above or below the title: the page starts
+       on the row under it (A23 item 40). */
+    .-short > PageHead { height: 4; padding: 3 1 0 1; }
+    .-short.-shelled #form, .-short.-shelled #deleg, .-short.-shelled #board, .-short.-shelled #pick, .-short.-shelled #dockerbox, .-short.-shelled #tboard, .-short.-shelled #sboard { padding: 0 0 1 1; }
+    .-short.-shelled #rpage { padding: 0 1 1 1; }
     """ + selection_css()
+    #: ctrl+p is onex's own / menu, not Textual's palette (Amendment 23, item 34).
+    ENABLE_COMMAND_PALETTE = False
     BINDINGS = [
         Binding("ctrl+c", "interrupt", "Cancel or quit", priority=True),
+        Binding("ctrl+p", "slash_menu", show=False, priority=True),
         Binding("alt+up", "block_up", "Previous block", show=False, priority=True),
         Binding("alt+down", "block_down", "Next block", show=False, priority=True),
         Binding("escape", "escape", "Close or cancel", show=False),
@@ -8629,6 +9904,8 @@ class OnexTui(App[int]):
         self.recheck_local = _recheck_local
         #: The measured numbers the pages show, as last read.
         self.usage = ModelTuiUsage()
+        #: Whether ``usage`` was read at least once.
+        self.usage_was_read = False
         #: The past task the next /resume opens on: when it ran, and its title.
         self.resume_open: tuple[datetime | None, str] | None = None
         self._stored_key: StoredKey | None = stored_key
@@ -8636,7 +9913,8 @@ class OnexTui(App[int]):
         self._read_server: ReadServer = read_server or _default_read_server
         design = tui_design()
         themes_to_register = [design.theme, *design.themes.values()]
-        for tokens in themes_to_register:
+        for listed in themes_to_register:
+            tokens = legible(listed)  # 2026-12-05: every theme reads
             paint = tokens.paint()  # none of its own where the terminal's shows
             self.register_theme(
                 Theme(
@@ -8661,6 +9939,33 @@ class OnexTui(App[int]):
                         "toggle-off": tokens.toggle_off,
                         "route-cheap": tokens.route_cheap,
                         "route-fallback": tokens.route_fallback,
+                    },
+                )
+            )
+        # Textual's own themes, their colours made legible and onex's own made
+        # from their palettes (operator 2026-12-05: "check all theme and make
+        # it better"). An ANSI theme keeps the terminal's palette.
+        ours = {tokens.name for tokens in themes_to_register}
+        for name, built_in in list(self.available_themes.items()):
+            if name in ours or not measurable(built_in):
+                continue
+            tokens = built_in_tokens(built_in)
+            self.register_theme(
+                dataclasses.replace(
+                    built_in,
+                    primary=tokens.primary,
+                    secondary=tokens.secondary,
+                    accent=tokens.accent,
+                    success=tokens.success,
+                    warning=tokens.warning,
+                    error=tokens.error,
+                    foreground=tokens.foreground,
+                    variables={
+                        **built_in.variables,
+                        **{
+                            variable: getattr(tokens, token)
+                            for variable, token in ONEX_VARIABLES.items()
+                        },
                     },
                 )
             )
@@ -8740,8 +10045,11 @@ class OnexTui(App[int]):
         #: The provider the CLI refused to remove as the last one tasks can
         #: use; x on it again asks the last-provider question (amendment 15).
         self.last_refused: str | None = None
+        #: OMN-26620 AC118: the CLI's sentence when the settings file could not be
+        #: read (damaged), as the last setup read said it; ``None`` when it was read.
+        self.settings_damaged: str | None = None
         #: The setup as last read, so a tab opens at once and refreshes after.
-        self._selection: ModelTuiSelection | None = None
+        self._selection_read: ModelTuiSelection | None = None
         #: The setup read started with the app, so the first tab need not wait
         #: for one (measured 2026-11-13: 5.1 s before the first /model showed).
         self._warming: asyncio.Task[ModelTuiSelection] | None = None
@@ -8768,6 +10076,8 @@ class OnexTui(App[int]):
         self._status_reads = 0
         #: An older delegation setup is repaired once for each opening.
         self._repair_started = False
+        #: The first launch's tip is still to be written (A23 item 21).
+        self._tip_due = False
         #: What each server said, by (URL, models), with when it was asked.
         self._said: dict[
             tuple[str, tuple[str, ...]],
@@ -8782,16 +10092,13 @@ class OnexTui(App[int]):
             yield Static(id="bigmark")
             with Vertical(id="guide-wrap"):
                 yield Static(tui_design().welcome.guide.title, id="guide-title")
-                with Horizontal(id="guide"):
-                    for position, step in enumerate(tui_design().welcome.guide.steps):
-                        if position:
-                            yield Static(classes="guide-arrow")
-                        yield GuideStep(step.id)
+                yield Static(id="guide")
             yield Static(tui_design().welcome.diagram.heading, id="diagram-title")
             yield Static(id="diagram")
         yield Static(id="who")
         yield Static(id="header")
         yield Static(id="summary")
+        yield Static(id="guide-compact")
         with Vertical(id="conversation"):
             yield OutputPane(id="output")
             yield Static(id="activity")
@@ -8806,9 +10113,24 @@ class OnexTui(App[int]):
         yield menu.more
         yield Static(id="status")
 
+    def _watch_hangup(self) -> None:
+        """Closing the terminal (SIGHUP) or ending the process (SIGTERM) stops the
+        running task, as Esc does, and then the TUI exits (OMN-26620 AC121)."""
+        loop = asyncio.get_running_loop()
+        for caught in (signal.SIGHUP, signal.SIGTERM):
+            with contextlib.suppress(NotImplementedError, RuntimeError, ValueError):
+                loop.add_signal_handler(caught, self._hung_up)
+
+    def _hung_up(self) -> None:
+        stop_running()
+        self.cancel_task()
+        self.exit(0)
+
     async def on_mount(self) -> None:
-        if tips_visible(LaunchStore.bump()):
-            self._write(Text(_say("tips_first_launch"), style=_style("muted")))
+        self._watch_hangup()
+        # A23 item 21 (AC133): the first tip follows the setup state, so it is
+        # written when the setup read lands (_first_tip).
+        self._tip_due = tips_visible(LaunchStore.bump())
         self.query_one("#bigmark", Static).update(self._bigmark())
         self.query_one("#diagram", Static).update(_draw_diagram(tui_design(), 0))
         self._layout()
@@ -8816,6 +10138,7 @@ class OnexTui(App[int]):
         if diagram.pulse:
             self.set_interval(diagram.pulse_seconds, self._pulse_welcome)
         self._render_status()
+        self._drawn_colours = colours_for(self)
         self.theme_changed_signal.subscribe(self, self._restyle)
         self.query_one("#prompt", Input).focus()
         self.sync_gate()
@@ -8843,13 +10166,66 @@ class OnexTui(App[int]):
     async def _read_usage(self) -> None:
         try:
             self.usage = await self._load_usage()
+            self.usage_was_read = True
         except Exception as error:  # a page then says "Not measured"
             _LOG.warning("usage could not be read: %r", error)
-            self.usage = self.usage.model_copy(update={"days": ()})
+            self.usage = self.usage.model_copy(
+                update={
+                    "days": (),
+                    "handled_today": None,
+                    "kept_today": None,
+                    "failed_today": None,
+                    "unreadable": True,
+                }
+            )
         for screen in self.screen_stack:
             read = getattr(screen, "usage_read", None)
             if callable(read):
                 read()
+        self.refresh_shell()
+
+    @property
+    def _selection(self) -> ModelTuiSelection | None:
+        """The selected models, as last read."""
+        return self._selection_read
+
+    @_selection.setter
+    def _selection(self, selection: ModelTuiSelection | None) -> None:
+        # Every title row says how many providers and models: a read that
+        # lands after a page is drawn draws them again (review 2026-12-05).
+        self._selection_read = selection
+        if self.is_running:
+            self.refresh_shell()
+
+    def summary_parts(self) -> tuple[str, list[tuple[str, str]]]:
+        """The setup in a few words for every page's title row (2026-12-05):
+        providers, the models' state, delegation and tasks today, as last read;
+        a part not read yet is left out. The dot is the worst state shown."""
+        parts: list[tuple[str, str]] = []
+        states = self.section_states()
+        for name in ("config", "model"):  # the words the tabs' states use
+            if name in states:
+                state = states[name]
+                parts.append((state.word, state.tone or "muted"))
+        if self._status_read and self._status.delegation not in (None, "unknown"):
+            on = self._status.delegation == "hook"
+            parts.append(
+                (
+                    shell_say("strip_delegation_on" if on else "strip_delegation_off"),
+                    "success" if on else "muted",
+                )
+            )
+        handled, kept = self.usage.handled_today, self.usage.kept_today
+        if self.usage_was_read and handled is not None and kept is not None:
+            failed = self.usage.failed_today or 0
+            parts.append(
+                (shell_say("strip_tasks_today", count=handled + kept + failed), "muted")
+            )
+            if failed:  # OMN-26620 AC143: the failures are told apart, in amber
+                parts.append((shell_say("strip_tasks_failed", count=failed), "warning"))
+        roles = {role for _, role in parts}
+        tone = next((r for r in ("error", "warning") if r in roles), "success")
+        return tone, parts
 
     def _restyle(self, _theme: Theme) -> None:
         """The theme changed: the text on screen is drawn again in its colours (AC5)."""
@@ -8863,6 +10239,18 @@ class OnexTui(App[int]):
         )
         self._render_status()
         self._render_guide()
+        main.query_one("#output", OutputPane).restyle()
+        # Lines drawn before the change, the key line of an open window
+        # among them, in the new theme's colours (Amendment 23, AC155).
+        before = getattr(self, "_drawn_colours", None)
+        after = colours_for(self)
+        self._drawn_colours = after
+        if before is not None and before != after:
+            for screen in self.screen_stack:
+                for drawn in screen.query(Static):
+                    content = drawn.content
+                    if isinstance(content, Text):
+                        drawn.update(recolour(content, before, after))
         for screen in self.screen_stack:
             if isinstance(screen, ThemeScreen):
                 screen.restyle()
@@ -8884,6 +10272,20 @@ class OnexTui(App[int]):
                 update={
                     "delegation": "unknown",
                     "hooks": {},
+                    # OMN-26620 AC115: a setup that cannot be read shows no count
+                    # and no model from the last good read. A read that only took
+                    # too long says nothing of the setup: the saved one stays.
+                    **(
+                        {}
+                        if isinstance(error, TimeoutError)
+                        else {
+                            "model": None,
+                            "first_url": None,
+                            "models": None,
+                            "runnable_models": None,
+                            "ready_models": None,
+                        }
+                    ),
                     "problem": str(error) or type(error).__name__,
                     # Read from disk by itself: the failed read says nothing of
                     # it, and a sign-out just before must show.
@@ -8920,10 +10322,26 @@ class OnexTui(App[int]):
         self._status = status
         self._status_read = True
         self._render_status()
+        self._render_guide()
+        self._first_tip(status)
         self.sync_gate()
         for screen in self.screen_stack:
             if isinstance(screen, DelegationScreen):
                 screen.show_state(status.delegation, status.hooks)
+
+    def _first_tip(self, status: ModelTuiStatus) -> None:
+        """The first launch's one tip, once the setup is read (A23 item 21):
+        where to start, then delegation, then that it is ready."""
+        if not self._tip_due or (status.models is None and not status.problem):
+            return
+        self._tip_due = False
+        if status.models == 0:
+            key = "tips_start"
+        elif status.models and status.delegation == STATE_OFF:
+            key = "tips_next"
+        else:
+            key = "tips_ready"
+        self._write(Text(_say(key), style=_style("muted")))
 
     def _forget_delegation(self) -> None:
         """Delegation may have changed: unread until the next read lands."""
@@ -9061,7 +10479,7 @@ class OnexTui(App[int]):
         )
         delegation = {
             "hook": (_say(delegating), _style("success", "bold")),
-            "off": (_say("delegation_off"), _style("muted")),
+            STATE_OFF: (_say("delegation_off"), _style("muted")),
             "unknown": (_say("delegation_unknown"), _style("warning")),
         }.get(
             status.delegation or "",
@@ -9375,6 +10793,40 @@ class OnexTui(App[int]):
         """Themes: a list that previews each theme as it is highlighted."""
         self.push_screen(ThemePickScreen())
 
+    #: A task typed before ctrl+p, given back when esc closes the menu.
+    _before_menu: str = ""
+    #: The page ctrl+p was pressed on: esc goes back to it (A23 f4, item 6).
+    _menu_from: str = ""
+
+    def action_slash_menu(self) -> None:
+        """ctrl+p opens the onex / menu: the same rows in the same order as /
+        (Amendment 23, item 34). From a page it closes the page first; over a
+        dialog or the sign-in it does nothing."""
+        screen = self.screen
+        if isinstance(screen, _TabbedScreen):
+            self._menu_from = screen.TAB
+            screen.close_page()
+        elif isinstance(screen, SettingsScreen):
+            self._menu_from = "settings"
+            screen.dismiss(None)
+        elif screen is not self._main():
+            return
+        else:
+            self._menu_from = ""
+        self.call_after_refresh(self._open_slash_menu)
+
+    def _open_slash_menu(self) -> None:
+        if self.screen is not self._main():  # the page is still busy
+            return
+        prompt = self._main().query_one("#prompt", Input)
+        if prompt.disabled or not prompt.display:
+            return
+        if not prompt.value.startswith("/"):
+            self._before_menu = prompt.value
+            prompt.value = "/"
+        prompt.cursor_position = len(prompt.value)
+        prompt.focus()
+
     async def _palette_run(self, text: str) -> None:
         """A command chosen from ctrl+p runs as if it had been typed."""
         prompt = self._main().query_one("#prompt", Input)
@@ -9403,6 +10855,8 @@ class OnexTui(App[int]):
         palette = self._main().query_one("#palette", _CommandMenu)
         if not event.value.startswith("/"):
             palette.shown(False)
+            if event.value:  # typed past the menu: nothing to give back
+                self._before_menu = ""
         else:
             palette.fill(self._matches(event.value[1:])[:50])
         self._layout()
@@ -9423,8 +10877,16 @@ class OnexTui(App[int]):
         if palette.display:
             palette.shown(False)
             prompt = self.query_one("#prompt", Input)
+            page, self._menu_from = self._menu_from, ""
+            if page:  # ctrl+p from a page: back to it, the task kept
+                prompt.value, self._before_menu = self._before_menu, ""
+                self._layout()
+                self.run_worker(self._shortcut(page))
+                return
             if prompt.value.strip() == "/":  # only the key that opened it
-                prompt.value = ""
+                # ctrl+p over typed words gives them back (item 34).
+                prompt.value, self._before_menu = self._before_menu, ""
+                prompt.cursor_position = len(prompt.value)
             self._layout()
         elif self._active_task is not None:
             self._active_task.cancel()
@@ -9503,15 +10965,15 @@ class OnexTui(App[int]):
         )
 
     def _render_guide(self) -> None:
-        """Draw the Setup Guide: static words about each tab, no live state."""
+        """Draw the Setup Guide with each step's state (A23 item 21)."""
         main = self._main()
-        if not main.query_one("#guide-wrap").display:
-            return
-        guide = tui_design().welcome.guide
-        for spec in guide.steps:
-            main.query_one(f"#guide-{spec.id}", GuideStep).update(guide_step_text(spec))
-        for arrow in main.query(".guide-arrow").results(Static):
-            arrow.update(guide_arrow_text())
+        width = max(self.size.width - 4, 20)
+        for shown, text in (
+            ("#guide-wrap", "#guide"),
+            ("#guide-compact", "#guide-compact"),
+        ):
+            if main.query(shown) and main.query_one(shown).display:
+                main.query_one(text, Static).update(guide_text(self._status, width))
 
     async def capture_command(self, argv: tuple[str, ...]) -> tuple[int, str, str]:
         """Run an onex command and return its exit code, output and error text.
@@ -9536,11 +10998,21 @@ class OnexTui(App[int]):
     def get_css_variables(self) -> dict[str, str]:
         """Our themes define the chip fill; a built-in theme gets the same default."""
         variables = super().get_css_variables()
-        variables.setdefault("chip", tui_design().theme.chip)
-        variables.setdefault("muted", colours_for(self).muted)
-        variables.setdefault("route-cheap", tui_design().theme.route_cheap)
         colours = colours_for(self)
-        variables[TINT] = selection_tint(colours.accent, colours.surface)
+        # 2026-12-05: one set of colours; an ANSI theme's are ANSI names, so
+        # no onex-dark grey stands on a light terminal (Amendment 23, AC155).
+        for variable, token in ONEX_VARIABLES.items():
+            variables[variable] = getattr(colours, token)
+        variables.setdefault("chip", tui_design().theme.chip)
+        variables.setdefault("muted", colours.muted)
+        variables.setdefault("route-cheap", tui_design().theme.route_cheap)
+        variables[TINT] = colours.select_tint or selection_tint(
+            colours.accent, colours.surface
+        )
+        if not measurable(self.current_theme):
+            # An ANSI theme marks the row by reverse video (Amendment 23,
+            # item 43): no tint of onex-dark's behind the terminal's text.
+            variables[TINT] = "ansi_default"
         return variables
 
     def _pulse_welcome(self) -> None:
@@ -9670,6 +11142,13 @@ class OnexTui(App[int]):
         main.query_one("#guide-wrap").display = (
             diagram and self.size.height >= welcome.guide.min_height
         )
+        # A23 f8 (AC133): below the welcome size the guide is still drawn, small.
+        main.query_one("#guide-compact").display = (
+            not roomy
+            and not self._started
+            and not palette_open
+            and self.size.height >= welcome.guide.compact_min_height
+        )
         self._render_guide()
         main.query_one("#header").display = not roomy
         main.query_one("#summary").display = not roomy
@@ -9789,12 +11268,17 @@ class OnexTui(App[int]):
         Only the commands on the path are loaded, and only now (OMN-26688).
         """
         command: click.Command = self._cli_root
-        ctx = click.Context(command, info_name="onex")
+        ctx = click.Context(command, info_name=PROGRAM)
         found = False
         path: tuple[str, ...] = ()
         for word in words:
             path = (*path, word)
-            if not isinstance(command, click.Group) or tui_design().replaces(path):
+            # A command a page shortcut shadows is still a real one: "/config
+            # list" is the onex CLI's, run in a terminal (A23 item 23).
+            shadowed = tui_design().shortcut_for([word]) is not None and len(path) == 1
+            if not isinstance(command, click.Group) or (
+                tui_design().replaces(path) and not shadowed
+            ):
                 break
             if word in getattr(command, "commands", {}):
                 # A lazy extension may already have been loaded by another
@@ -9838,6 +11322,7 @@ class OnexTui(App[int]):
     async def on_input_submitted(self, event: Input.Submitted) -> None:
         if event.input.id != "prompt":  # #key and #url bubble up from a tab
             return
+        self._menu_from = ""  # a command was chosen: no page to go back to
         try:
             await self._run_prompt(event.value)
         finally:  # what it ran is on screen: the held keys go to it
@@ -9908,6 +11393,12 @@ class OnexTui(App[int]):
         self._finish_welcome()  # /doctor and the like print a page: it needs the room
         await self._run(entry, tuple(words))
 
+    def _show_page_top(self, pane: OutputPane, first: int) -> None:
+        """Scroll so the page written from block ``first`` shows from its top."""
+        blocks = pane.blocks
+        if first < len(blocks):
+            pane.scroll_to_widget(blocks[first], top=True, animate=False)
+
     def _in_terminal(self, argv: tuple[str, ...]) -> int:
         # Ctrl+C goes to both foreground processes. A caught signal resets on
         # exec, so the child keeps its normal interrupt and the TUI stays open.
@@ -9963,21 +11454,36 @@ class OnexTui(App[int]):
             # leave room for the output's padding so a title row never wraps
             width = max((getattr(self.size, "width", 0) or 0) - 6, 74)
             parsed = DoctorPage.parse(raw_output)
-            if parsed is None:
-                if collected:
-                    for line in collected:
-                        self._write(Text(str(line)))
-                elif raw_output.strip():
-                    for line in raw_output.splitlines():
-                        self._write(Text(str(line)))
-                if code:
-                    self._write(_say("exit_code", code=code))
+            if parsed is None and _shows_as_lines(raw_output, code):
+                for line in raw_output.splitlines():
+                    self._write(Text(line))
                 return
-            lines = render_doctor_page(text=raw_output, raw=raw_output, width=width)
+            if parsed is None:
+                # A23 f3 item 7: the plain message, never the raw lines or "exit N".
+                if raw_output.strip():
+                    _LOG.warning("raw page output hidden: %s", raw_output)
+                for line in render_doctor_page(
+                    text=raw_output, raw=raw_output, width=width
+                ):
+                    self._write(Text(str(line)))
+                return
+            read = self._selection
+            lines = render_doctor_page(
+                text=raw_output,
+                raw=raw_output,
+                width=width,
+                models=read.entries if read is not None else None,
+                label=_label,
+            )
             if raw_output.strip():
                 _LOG.warning("raw page output hidden: %s", raw_output)
+            pane = self._main().query_one("#output", OutputPane)
+            before = len(pane.blocks)
             for line in lines:
                 self._write(Text(str(line)))
+            # A23 f3 item 1: open at the summary, not at the last row.
+            pane.release_anchor()
+            self.call_after_refresh(self._show_page_top, pane, before)
             return  # the page's own summary says what failed; no exit line
         if entry.needs_terminal:
             code = self._in_terminal(argv)
@@ -9993,6 +11499,10 @@ class OnexTui(App[int]):
     async def open_tab(self, name: str) -> None:
         """Open /config, /model or /delegation from the main screen."""
         await self._shortcut(name)
+
+    async def sign_out(self) -> None:
+        """/logout, as Settings' Sign out button runs it (A23 item 38)."""
+        await self._shortcut("logout")
 
     async def tab_screen(self, name: str) -> Screen[object]:
         """The /config, /model or /delegation screen. After the first read it
@@ -10198,7 +11708,11 @@ class OnexTui(App[int]):
         if failed:
             self._finish_welcome()
             words = "login_failed" if command == "login" else "logout_failed"
-            if self.sign_command_failed(command):
+            again = self.sign_command_failed(command)
+            cause = _sign_in_cause("\n".join(said)) if command == "login" else None
+            if cause:  # A23 f8 (AC134): the cause, in the same words as the gate's
+                words = cause.replace("gate_failed_", "login_failed_")
+            elif again:
                 words += "_again"
             self._write(Text(_say(words), style=_style("warning")))
             self.toast(_say(words), "error")
@@ -10590,9 +12104,21 @@ class OnexTui(App[int]):
         """The selected models, read through the CLI's own JSON (no second engine)."""
         # Taken before the read, so a record saved during it is seen as newer.
         tests_stamp = await asyncio.to_thread(_tests_stamp)
-        (list_code, listed, _), (connection_code, connected, _) = await asyncio.gather(
+        (
+            (list_code, listed, list_said),
+            (connection_code, connected, connection_said),
+        ) = await asyncio.gather(
             self._runner.capture(("models", "list", "--json")),
             self._runner.capture(("models", "connections", "--json")),
+        )
+        damaged_start = _lazy(_BYOK_STORE).SETTINGS_UNREADABLE_START
+        self.settings_damaged = next(
+            (
+                line.strip()
+                for line in f"{list_said}\n{connection_said}".splitlines()
+                if line.strip().startswith(damaged_start)
+            ),
+            None,
         )
         if (list_code or connection_code) and isinstance(
             self.screen, ProviderModelsScreen
@@ -10687,7 +12213,7 @@ class OnexTui(App[int]):
         glyphs = tui_design().glyphs
         outcome: Text | str | None = None
         words = tui_design().delegation
-        state = "on" if choice.on else "off"
+        state = STATE_ON if choice.on else STATE_OFF
         failed = False
         restart = False
         document: dict[str, object] = {}
@@ -10716,7 +12242,19 @@ class OnexTui(App[int]):
                 )
                 done = _say(f"delegation_toast_{profile}_{state}")
             outcome = Text(f"{glyphs.done} {done}", style=_style("success"))
+        if not failed:  # the Delegation tab's steps move on to the read
+            for screen in self.screen_stack:
+                if isinstance(screen, DelegationScreen):
+                    screen.reading_state()
         await self._refresh_status()  # the open tab shows the state just read
+        read = self._status.delegation
+        if not failed and read in (STATE_OFF, "hook") and (read == "hook") != choice.on:
+            # A23 item 26 (AC138): the commands said done, the state read again
+            # says otherwise: one amber line, no tick beside the crossed step.
+            key = "delegation_still_off" if choice.on else "delegation_still_on"
+            return self._warn(
+                Text(f"{glyphs.warning} {_say(key)}", style=_style("warning"))
+            )
         if outcome is not None:
             self._toast(outcome, ok=not failed, fix="fix_doctor")
         if (
@@ -10935,9 +12473,15 @@ class OnexTui(App[int]):
         provider, model, url = picked
         auto = not provider
         argv: tuple[str, ...] = (
-            ("models", "first", "--clear")
+            ("models", MODELS_FIRST, "--clear")
             if auto
-            else ("models", "first", provider, model, *(("--url", url) if url else ()))
+            else (
+                "models",
+                MODELS_FIRST,
+                provider,
+                model,
+                *(("--url", url) if url else ()),
+            )
         )
         code, out, err = await self._runner.capture(argv)
         glyphs = tui_design().glyphs
@@ -10962,6 +12506,35 @@ class OnexTui(App[int]):
         self._toast(outcome, ok=True)
         return outcome
 
+    async def _mark_not_working(self, raw: str, asked: object) -> None:
+        """A task that failed on a refused key or an unreachable server marks
+        its model Not working at once, through the record the `t` key writes, so
+        the pages and routing agree (OMN-26620 AC115). Nothing else marks one:
+        never a rate limit."""
+        cause = marking_cause(raw)
+        if cause is None:
+            return
+        model = str(asked or self._status.model or "")
+        try:
+            chosen = self._selection or await self.load_selection()
+            entry = next((e for e in chosen.entries if e.model_id == model), None)
+            if entry is None or entry.connection_id:
+                return
+            handler = _lazy(_MODEL_SETUP).HandlerModelSetup()
+            await asyncio.to_thread(
+                handler.record_task_failure,
+                entry.provider,
+                entry.model_id,
+                _say("task_marked_key" if cause == "key" else "task_marked_unreached"),
+                server_url=entry.server_url,
+            )
+            await self.load_selection()
+            await self._refresh_status()
+        except (
+            Exception
+        ) as error:  # the failed task is already said; this is a convenience
+            _LOG.warning("the failed model could not be marked: %r", error)
+
     async def _delegate(self, task: str) -> None:
         self._write(task_echo_renderable(task), kind="user")
         started = time.monotonic()
@@ -10970,22 +12543,22 @@ class OnexTui(App[int]):
         document = _last_json_object(out)
         result = document.get("result") if document else None
         if code or not isinstance(result, dict) or not result.get("response"):
-            reason = (_failure_reason(document) if document else None) or (
-                err.strip().splitlines()[-1] if err.strip() else _say("no_answer")
+            # AC113: one plain sentence, the cause and the fix; the CLI's and the
+            # provider's own text go to the log only, and no exit line is drawn.
+            raw = (_failure_reason(document) if document else None) or err.strip()
+            _LOG.warning("task failed (exit %s): %r", code, raw)
+            asked = result.get("model_name") if isinstance(result, dict) else None
+            said = task_failure(
+                _printable(raw),
+                _printable(str(asked or self._status.model or "")),
+                _say,
             )
             self._write(
-                Text(
-                    f"{tui_design().glyphs.failed} "
-                    + _say("delegation_failed", reason=_printable(reason)),
-                    style=_style("error"),
-                )
+                Text(f"{tui_design().glyphs.failed} {said}", style=_style("error"))
             )
-            self._write(Text(_say("exit_code", code=code), style=_style("muted")))
-            said = plain_reason(_printable(reason), tui_design().reason_chars)
-            self.toast(
-                _say("task_failed_toast", reason=said or _say("no_answer")), "error"
-            )
+            self.toast(said, "error")
             self._notify_desktop(title, ok=False, started=started)
+            await self._mark_not_working(_printable(raw), asked)
             return
         self.toast(_say("task_done"), "success")
         self._notify_desktop(title, ok=True, started=started)
@@ -10999,7 +12572,7 @@ class OnexTui(App[int]):
         savings = _finite(metrics.get("cost_savings_usd"))
         record: dict[str, object] = {
             "model": model,
-            "state": "done",
+            "state": STATE_DONE,
             "task": task.strip().splitlines()[0] if task.strip() else "",
             "tokens_in": _whole(metrics.get("input_tokens")),
             "tokens_out": _whole(metrics.get("output_tokens")),

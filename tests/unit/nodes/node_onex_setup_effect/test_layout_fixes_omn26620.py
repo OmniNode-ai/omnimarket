@@ -80,8 +80,12 @@ def _assert_theme_frames(the_app, size: tuple[int, int]) -> None:
     tpreview = one(the_app, "#tpreview")
     hint = one(the_app, "#hint").region
 
-    assert tpreview.region.y == head.bottom + 1, (size, head, tpreview.region)
-    assert not lines[head.bottom].strip(), (size, lines[head.bottom])
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 40): below 30 rows
+    # there is no blank row under the title.
+    gap = 1 if size[1] >= 30 else 0
+    assert tpreview.region.y == head.bottom + gap, (size, head, tpreview.region)
+    if gap:
+        assert not lines[head.bottom].strip(), (size, lines[head.bottom])
     assert tlist.region.bottom == tpreview.region.bottom, (
         size,
         tlist.region,
@@ -104,8 +108,17 @@ def _assert_theme_frames(the_app, size: tuple[int, int]) -> None:
     assert not preview_lines[1].strip("\u2502 "), (size, preview_lines[:3])
     assert not preview_lines[-2].strip("\u2502 "), (size, preview_lines[-3:])
     joined = "\n".join(preview_lines)
-    for role in _SWATCHES:
-        assert role in joined, (size, role, preview_lines)
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 44): the preview shows
+    # rows as the pages draw them and one unnamed strip of swatches, not a
+    # list of named swatches.
+    from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
+        tui_design,
+    )
+
+    words = tui_design().words
+    for word in (words["model_row_ready"], words["model_row_failed"], "esc back"):
+        assert word in joined, (size, word, preview_lines)
+    assert "██" in joined, (size, preview_lines)
 
 
 @pytest.mark.parametrize("size", [(80, 24), (100, 30)])
@@ -141,8 +154,12 @@ async def test_resume_list_and_search_have_one_line_spacing(
         search = one(the_app, "#resume-search").region
         hint = one(the_app, "#hint").region
 
-        assert rpanel.y == head.bottom + 1, (size, head, rpanel)
-        assert not lines[head.bottom].strip(), (size, lines[head.bottom])
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 40): below 30 rows
+        # there is no blank row under the title.
+        gap = 1 if size[1] >= 30 else 0
+        assert rpanel.y == head.bottom + gap, (size, head, rpanel)
+        if gap:
+            assert not lines[head.bottom].strip(), (size, lines[head.bottom])
 
         assert search.y == rpanel.y + 2, (size, rpanel, search)
         assert search.x == rpanel.x + 3, (size, rpanel, search)

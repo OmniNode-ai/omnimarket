@@ -675,7 +675,10 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
         return self._db_path
 
     def _connect(self) -> sqlite3.Connection:
-        self._db_path.parent.mkdir(parents=True, exist_ok=True)
+        # OMN-26620 Amendment 23 fixer f10, item 5: a folder made here is 0700.
+        from omnimarket.private_files import make_private_dirs
+
+        make_private_dirs(self._db_path.parent)
         # This IS the ProtocolProjectionDatabaseSync I/O boundary adapter (the SQLite
         # analog of the deployed Postgres projection adapter that owns its own
         # connection); the connection is the adapter's purpose, not a contract-bypassing

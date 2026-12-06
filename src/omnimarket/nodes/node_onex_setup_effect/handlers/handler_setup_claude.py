@@ -658,7 +658,7 @@ class HandlerSetupClaude:
                 return ModelSetupObservation(
                     step=self.name,
                     status="action_required",
-                    fix="Both customer and developer ONEX plugins are registered. Remove the unwanted profile before retrying; unrelated plugins are preserved.",
+                    fix="The customer and developer profiles of the onex plugin are both registered. Remove the unwanted profile before retrying; unrelated plugins are preserved.",
                 )
             wanted = (
                 "onex@omninode-tools-dev" if plan.developer else "onex@omninode-tools"
@@ -668,7 +668,7 @@ class HandlerSetupClaude:
                 return ModelSetupObservation(
                     step=self.name,
                     status="action_required",
-                    fix="Resolve duplicate user registrations of the selected ONEX plugin.",
+                    fix="Resolve duplicate user registrations of the selected onex plugin.",
                 )
             if not rows:
                 return ModelSetupObservation(
@@ -692,7 +692,7 @@ class HandlerSetupClaude:
                 return ModelSetupObservation(
                     step=self.name,
                     status="unavailable",
-                    fix="Repair the stale ONEX plugin manifest through its marketplace installer.",
+                    fix="Repair the stale onex plugin manifest through its marketplace installer.",
                 )
             evidence = {
                 "plugin": wanted,

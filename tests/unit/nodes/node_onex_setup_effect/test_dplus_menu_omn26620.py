@@ -46,7 +46,7 @@ async def test_the_command_list_is_open(size: tuple[int, int], theme: str) -> No
         assert "Commands" not in "\n".join(lines), lines[0]
         assert not (BOX & set("".join(lines))), lines
         prompt = the_app.query_one("#prompt")
-        first = lines[0]
+        first = lines[0].replace("\u258c", " ")  # AC25 amended 2026-12-05: the bar
         assert len(first) - len(first.lstrip()) == prompt.region.x, (first, prompt)
         assert lines[-1].strip().startswith("↓ "), lines[-1]
         assert lines[-1].strip().endswith("more"), lines[-1]

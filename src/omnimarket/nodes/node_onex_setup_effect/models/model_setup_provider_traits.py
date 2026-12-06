@@ -63,7 +63,9 @@ def _listed_picker() -> tuple[ModelSetupPickerProvider, ...]:
             provider=listed.id,
             label=listed.name,
             hint=(
-                f"Create a key with {listed.name}; its docs are at {listed.doc}."
+                f"Create a key with {listed.name} at {listed.key_page}."
+                if listed.key_page
+                else f"Create a key with {listed.name}; its docs are at {listed.doc}."
                 if listed.doc
                 else f"Create a key with {listed.name}."
             ),

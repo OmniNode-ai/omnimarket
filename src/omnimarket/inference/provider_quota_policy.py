@@ -304,6 +304,48 @@ def _extract_error_message(body: dict[str, Any] | None) -> str:
     return str(error.get("message") or "")
 
 
+def _google_details(body: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """The ``error.details`` entries of a Google error body (google.rpc types)."""
+    error = body.get("error") if isinstance(body, dict) else None
+    details = error.get("details") if isinstance(error, dict) else None
+    if not isinstance(details, list):
+        return []
+    return [d for d in details if isinstance(d, dict)]
+
+
+def _google_quota_ids(body: dict[str, Any] | None) -> list[str]:
+    """Every ``QuotaFailure`` violation's ``quotaId`` (e.g. ...PerMinute...)."""
+    ids: list[str] = []
+    for detail in _google_details(body):
+        if not str(detail.get("@type", "")).endswith("google.rpc.QuotaFailure"):
+            continue
+        for violation in detail.get("violations") or []:
+            if isinstance(violation, dict) and isinstance(
+                violation.get("quotaId"), str
+            ):
+                ids.append(violation["quotaId"])
+    return ids
+
+
+def _google_retry_info(
+    body: dict[str, Any] | None, *, reference: datetime
+) -> datetime | None:
+    """``RetryInfo.retryDelay`` ("37s", "8.33s") as an absolute instant."""
+    for detail in _google_details(body):
+        if not str(detail.get("@type", "")).endswith("google.rpc.RetryInfo"):
+            continue
+        match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)s\s*", str(detail.get("retryDelay")))
+        if match:
+            return reference + timedelta(seconds=float(match.group(1)))
+    return None
+
+
+#: OMN-26620 Amendment 23, item 2 (AC117, fixer f7): a numeric 429 /
+#: RESOURCE_EXHAUSTED that is not a daily quota cools down this long when the
+#: provider states no delay (Retry-After, RetryInfo or the message).
+_PER_MINUTE_FALLBACK_SECONDS = 60
+
+
 def _with_hint(rule: ModelQuotaCodeRule, reason: str) -> str:
     """Append the contract-declared operator hint, when the rule carries one.
 
@@ -352,6 +394,10 @@ def classify_quota_response(
 
     rule = _rule_for(
         provider,
+        # OMN-26620 Amendment 23, item 5: a symbolic error.code (Gemini's
+        # rate_limit_exceeded per minute, quota_exceeded per day) is more
+        # specific than the shared error.status RESOURCE_EXHAUSTED.
+        code if code is not None and not code.isdecimal() else None,
         _extract_error_status(body),
         error_metadata(body).get("limit_source"),
         *re.findall(
@@ -421,6 +467,49 @@ def classify_quota_response(
             ),
         )
 
+    if (
+        rule.disposition is EnumQuotaDisposition.DISABLE_UNTIL_RESET
+        and rule.reset_from == "message_retry_delay"
+        and (rule.code.isdecimal() or rule.code == _extract_error_status(body))
+        and not any("PerDay" in qid for qid in _google_quota_ids(body))
+    ):
+        # OMN-26620 Amendment 23, item 2 (AC117, fixer f7): Google's numeric
+        # 429 / RESOURCE_EXHAUSTED is shared by the per-minute and the daily
+        # limit. Only a QuotaFailure quotaId naming PerDay is the daily quota
+        # (ai.google.dev rate limits); anything else -- a PerMinute quotaId, or
+        # no quotaId at all -- cools down for the provider's stated delay
+        # (Retry-After, then RetryInfo.retryDelay, then "retry in Ns"), else a
+        # minute, instead of blocking the model for the hour fallback.
+        reference = now or datetime.now(UTC)
+        disabled_until = parse_retry_after(headers, reference=reference)
+        source = "Retry-After header"
+        if disabled_until is None:
+            disabled_until = _google_retry_info(body, reference=reference)
+            source = "RetryInfo.retryDelay"
+        if disabled_until is None:
+            disabled_until = parse_retry_delay(
+                _extract_error_message(body), reference=reference
+            )
+            source = "provider-stated retry delay"
+        if disabled_until is None:
+            disabled_until = reference + timedelta(seconds=_PER_MINUTE_FALLBACK_SECONDS)
+            source = f"per-minute fallback of {_PER_MINUTE_FALLBACK_SECONDS}s"
+        return ModelQuotaVerdict(
+            disposition=EnumQuotaDisposition.COOLDOWN,
+            provider_id=provider.provider_id,
+            provider_code=rule.code,
+            disabled_until=disabled_until,
+            alert=rule.alert,
+            scope=rule.scope,
+            http_status=status_code,
+            reason=_with_hint(
+                rule,
+                f"{provider.provider_id} code {rule.code}: not a daily quota; "
+                f"model cooled down until {disabled_until.isoformat()} ({source}), "
+                "next rung taken now",
+            ),
+        )
+
     if rule.disposition is EnumQuotaDisposition.DISABLE_UNTIL_RESET:
         reference = now or datetime.now(UTC)
         disabled_until = (
@@ -436,6 +525,12 @@ def classify_quota_response(
             )
             .reset_at
         )
+        if disabled_until is None:
+            # OMN-26620 Amendment 23, item 2: a daily quota's Retry-After or
+            # RetryInfo.retryDelay is the provider's own reset.
+            disabled_until = parse_retry_after(
+                headers, reference=reference
+            ) or _google_retry_info(body, reference=reference)
         if disabled_until is None:
             # Fail CLOSED: a cap we cannot time is still a cap.
             disabled_until = reference + timedelta(

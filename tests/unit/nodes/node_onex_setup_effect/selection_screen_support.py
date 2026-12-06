@@ -122,7 +122,11 @@ def contrast(one: str, other: str) -> float:
 
 
 def tint(theme: str) -> str:
-    """AC25's selected row: the accent at the design's share over the surface."""
+    """AC25's selected row: the accent at the design's share over the surface,
+    or the tint a theme declares for it (onex-light, 2026-12-05)."""
+    declared = tokens(theme).select_tint
+    if declared:
+        return Color.parse(declared).hex6.lower()
     share = tui_design().selection.tint
     accent, surface = token(theme, "accent"), token(theme, "surface")
     mixed = (

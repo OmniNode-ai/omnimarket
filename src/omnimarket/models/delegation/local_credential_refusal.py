@@ -45,6 +45,7 @@ non-negotiable rather than merely tidier.
 
 from __future__ import annotations
 
+import logging
 from enum import StrEnum, unique
 from typing import Final
 
@@ -167,7 +168,21 @@ class ModelLocalCredentialRefusal(BaseModel):
         customer to check a provider that was never contacted.
         """
         said_by = _DETAIL_SOURCE_BY_REASON[self.reason]
-        detail = f" {said_by}: {self.detail}" if self.detail else ""
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, provider-text ruling): the
+        # provider's own sentence goes to the debug log only; the customer sees
+        # onex's plain line. The secret resolver is onex's own, so its words stay.
+        if (
+            self.detail
+            and self.reason is EnumLocalCredentialRefusalReason.CREDENTIAL_REJECTED
+        ):
+            logging.getLogger(__name__).debug(
+                "provider credential refusal text (%s): %s",
+                self.backend_ref,
+                self.detail,
+            )
+            detail = ""
+        else:
+            detail = f" {said_by}: {self.detail}" if self.detail else ""
         return (
             f"Delegation refused: {self.reason.value} for {self.named_credential} "
             f"on backend {self.backend_ref!r} (model {self.model_id!r}). "

@@ -45,7 +45,8 @@ async def test_signin_wait_hints(
         await _choose(pilot, 0)
         said = _said(app)
     assert "Waiting" in said, said
-    assert "Esc to cancel" in said, said
+    # Amended 2026-12-06 (operator: key names lowercase in sentences too).
+    assert "esc cancel" in said, said
     assert ("any device" in said) is remote, said
 
 
@@ -66,4 +67,5 @@ async def test_esc_hint_shows_before_the_first_line(disk: _Disk) -> None:
         await pilot.pause(0.3)
         await _choose(pilot, 0)
         said = _said(app)
-    assert "Esc to cancel" in said, said
+    # Amended 2026-12-06 (operator: key names lowercase in sentences too).
+    assert "esc cancel" in said, said

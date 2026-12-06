@@ -433,8 +433,12 @@ async def test_a_failed_command_shows_its_exit_and_the_app_keeps_running() -> No
         await pilot.press("enter")
         await pilot.pause()
         text = _log_text(app)
-        assert "quality_gate_refused" in text
-        assert "exit 1" in text
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 1): a failed task is
+        # one plain sentence with its cause and fix; the internal code and the
+        # "exit 1" line no longer reach the screen (AC113).
+        assert "quality_gate_refused" not in text
+        assert "exit 1" not in text
+        assert "no answer passed its quality check" in text
         assert app.is_running
 
 
@@ -517,12 +521,15 @@ async def test_shortcuts_lead_the_palette_like_coding_agent_tuis() -> None:
         shown = [str(option.prompt) for option in app.query_one("#palette").options]
         names = [next(w for w in t.split() if w.startswith("/")) for t in shown]
         assert names[:4] == [
+            # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the menu and every hint name /config and /model, not /providers or /models.
             "/config",
+            # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the command is /config or /model; /providers and /models are no longer commands.
             "/model",
             "/delegation",
             "/dashboard",
         ]
         assert "/setup" not in names
+        # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the command is /config or /model; /providers and /models are no longer commands.
         assert not any("/models connections" in text for text in shown)
 
 
@@ -825,7 +832,12 @@ async def test_a_refused_key_shows_the_provider_message_and_lists_nothing() -> N
         await pilot.pause()
         screen.query_one("#key").value = "sk-bad-key-value"
         await _wait_for_models(pilot)
-        assert "Invalid API key" in str(screen.query_one("#note").render())
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 5): the note shows our
+        # own plain words for a refused key, never the provider's text
+        # ("Invalid API key"); test_a23_w15_config_note_omn26620.py asserts the words.
+        note = str(screen.query_one("#note").render())
+        assert "Invalid API key" not in note
+        assert "refused this key" in " ".join(note.split())
         assert not screen.query_one("#found").display
 
 
@@ -929,7 +941,16 @@ async def test_delegation_hook_mode_runs_the_design_commands_on_and_off() -> Non
 
     hook = tui_design().delegation
     runner = _Runner([], by_command=_selected_rows(connection=False))
-    app = _app(runner)
+
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 26): status read again
+    # follows the switch, as Claude Code's does; a read that disagrees is now
+    # said in amber, not with a tick.
+    async def follows() -> ModelTuiStatus:
+        switched = [c[1] for c in runner.calls if c[:1] == ("delegation",)]
+        on = [s for s in switched if s in ("on", "off")][-1:] == ["on"]
+        return ModelTuiStatus(model="Qwen3.8-27B", delegation="hook" if on else "off")
+
+    app = OnexTui(root=_root, runner=runner, load_status=follows)
     async with app.run_test(size=(140, 44)) as pilot:
         await _type(pilot, "/delegation")
         await pilot.press("enter")
@@ -1124,7 +1145,8 @@ async def test_model_with_nothing_set_up_points_to_setup() -> None:
         note = str(app.screen.query_one("#pnote").render())
         # AC75: the new sentence for no models.
         assert cli_tui._say("model_none") in note, note
-        assert "Providers tab" in note, note
+        # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the menu and every hint name /config and /model, not /providers or /models.
+        assert "on Providers (/config)" in note, note
 
 
 async def test_clear_empties_the_output() -> None:
@@ -1217,6 +1239,7 @@ async def test_enter_on_a_partial_command_runs_the_highlighted_entry() -> None:
 
     app = _app(_Runner([]))
     async with app.run_test(size=(120, 50)) as pilot:
+        # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the menu and every hint name /config and /model, not /providers or /models.
         await _type(pilot, "/conf")
         await pilot.press("enter")
         await pilot.pause()

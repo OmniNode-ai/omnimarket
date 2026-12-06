@@ -62,13 +62,9 @@ from omnimarket.handlers.models_only_command import MODEL_COMMANDS, listed, mode
 from omnimarket.handlers.models_test_output import (
     NOT_ROUTED,
     model_test_words,
+    nothing_saved_words,
     show_detail,
     show_model_test,
-)
-from omnimarket.handlers.routing.byok_model_discovery import (
-    describe_discovery_refusal,
-    discover_byok_model_sync,
-    model_not_chosen_message,
 )
 from omnimarket.handlers.routing.byok_provider_backends import (
     resolve_byok_provider_backend,
@@ -96,6 +92,7 @@ from omnimarket.handlers.secret_environment_option import (
 )
 from omnimarket.inference.local_byok_credential_adapter import (
     LocalByokCredentialStore,
+    LocalSettingsUnreadableError,
     local_credential_registered_at,
 )
 from omnimarket.nodes.node_captured_secret_resolve_effect.handlers.handler_captured_secret_resolve import (
@@ -168,9 +165,7 @@ def _ask_model(provider: str) -> str:
     the model and when no ``--model`` was given. Nothing is picked for them.
     """
     if not _stdin_is_tty():
-        raise click.ClickException(
-            f"{model_not_chosen_message(provider)} Nothing was stored."
-        )
+        raise click.ClickException(model_keys.model_not_chosen_line(provider))
     label = _MODEL_LABELS.get(provider, provider)
     answer = str(
         click.prompt(
@@ -180,9 +175,7 @@ def _ask_model(provider: str) -> str:
         )
     ).strip()
     if not answer:
-        raise click.ClickException(
-            f"{model_not_chosen_message(provider)} Nothing was stored."
-        )
+        raise click.ClickException(model_keys.model_not_chosen_line(provider))
     return answer
 
 
@@ -223,9 +216,21 @@ def _read_value(secret_ref: str) -> str:
     return sys.stdin.read().strip()
 
 
-@click.group("secret")
+class _SecretGroup(click.Group):
+    """``onex secret`` group: a damaged settings file is one sentence, exit 1
+    (OMN-26620 Amendment 23 item 1), as ``onex models`` already does."""
+
+    def invoke(self, ctx: click.Context) -> object:
+        try:
+            return super().invoke(ctx)
+        except LocalSettingsUnreadableError as error:
+            click.echo(str(error), err=True)
+            ctx.exit(1)
+
+
+@click.group("secret", cls=_SecretGroup)
 def secret_group() -> None:  # stub-ok: a click group's body IS its subcommands
-    """Manage the provider credentials this machine resolves references to.
+    """Manage the provider credentials this computer resolves references to.
 
     Values are held in this machine's local store with owner-only file
     permissions. They are NOT encrypted at rest: anyone who can read the file
@@ -943,6 +948,15 @@ def add_model(
     if name == "local":
         if url is None or not model_options:
             raise click.ClickException(_LOCAL_HOW)
+        if not as_json:  # A23 fixer f14, item 1: say the real bound here too
+            from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup import (
+                model_test_bound,
+            )
+
+            click.echo(
+                f"Waiting for {model_options[0]} to answer "
+                f"(up to {model_test_bound('local', url)} s)..."
+            )
         try:
             added = handler.handle(
                 ModelModelSetupRequest(
@@ -958,7 +972,7 @@ def add_model(
         for result in added.tests:
             _show_model_test(result, as_json, verbose=verbose, saved=saved)
         if not saved and not as_json:
-            click.echo("Nothing was saved. Fix it, then add it again.")
+            click.echo(nothing_saved_words(added.tests))
         if any(result.status != "passed" for result in added.tests):
             sys.exit(1)
         return
@@ -971,11 +985,27 @@ def add_model(
             name, key, model_options, url=url, ask_model=_ask_model, echo=click.echo
         )
     except model_keys.ModelKeyRefusedError as refusal:
-        raise _refused(refusal) from None
+        # OMN-26620 Amendment 23 fixer f10, item 1: one plain line with the command
+        # that adds it again, and no "Error:" prefix (as models list words a refusal).
+        said = str(refusal)
+        if said.endswith("then add it again."):
+            said = (
+                said.removesuffix("add it again.")
+                + f"run onex models add {name} again."
+            )
+        click.echo(said, err=True)
+        sys.exit(1)
+    except KeyboardInterrupt:
+        # A23 fixer f10, item 3: Ctrl-C, a closed terminal or a timeout part way.
+        click.echo(
+            "onex models add stopped before the test finished. Nothing was saved.",
+            err=True,
+        )
+        sys.exit(130)
     saved = model_keys.key_was_kept(result.status)
     _show_model_test(result, as_json, verbose=verbose, saved=saved)
     if not saved and not as_json:
-        click.echo("Nothing was saved. Fix it, then add it again.")
+        click.echo(nothing_saved_words([result]))
     if result.status != "passed":
         sys.exit(1)
 
@@ -1072,7 +1102,14 @@ def default_model(provider: str) -> None:
     """
     name = provider.lower()
     if name not in OVERLAY_DEFAULT_PROVIDERS:
-        click.echo(_listed_default_model(name))
+        # A23 fixer f17, item 1: one plain line and no "Error:" prefix, as models add.
+        try:
+            click.echo(
+                model_keys.listed_default_model(name, lambda: _read_model_key(name))
+            )
+        except model_keys.ModelKeyRefusedError as refusal:
+            click.echo(str(refusal), err=True)
+            sys.exit(1)
         return
     request = ModelModelSetupRequest(operation="default_model", provider=name)
     try:
@@ -1080,27 +1117,6 @@ def default_model(provider: str) -> None:
     except ModelSetupRefusedError as refusal:
         raise click.ClickException(str(refusal)) from None
     click.echo(result.models[0])
-
-
-def _listed_default_model(provider: str) -> str:
-    """The best match on the key's own model list, or a refusal naming the way out."""
-    choose = f"Name one with onex models add {provider} --model <model id>"
-    backend = resolve_byok_provider_backend(provider)
-    if backend is None or backend.endpoint_from_registration:
-        raise click.ClickException(
-            f"{_MODEL_LABELS.get(provider, provider)} has no model list to read a "
-            f"default from. {choose}"
-        )
-    discovery = discover_byok_model_sync(backend, _read_model_key(provider))
-    refusal = describe_discovery_refusal(discovery)
-    if refusal is not None:
-        raise click.ClickException(refusal)
-    if discovery.model is None:
-        raise click.ClickException(
-            f"could not read {_MODEL_LABELS[provider]}'s model list just now, so "
-            f"no default can be named. {choose}"
-        )
-    return discovery.model
 
 
 @models_group.command("remove")

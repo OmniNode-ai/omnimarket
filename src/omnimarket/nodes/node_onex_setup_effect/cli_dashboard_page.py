@@ -8,7 +8,7 @@ was not measured is said so and never drawn as zero.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from decimal import Decimal
 
 from rich.cells import cell_len
@@ -91,6 +91,63 @@ def week_figures(
             muted,
         )
     return text
+
+
+def compact_tokens(count: int) -> str:
+    """A token count as the metering table writes it: 950, 10.8k, 1.2M."""
+    # Rounded the way it is shown: 999,950 is "1.0M", never "1000.0k".
+    if round(count / 1_000, 1) >= 1_000:
+        return f"{count / 1_000_000:.1f}M"
+    if count >= 1_000:
+        return f"{count / 1_000:.1f}k"
+    return str(count)
+
+
+def big_number(value: str, font: Mapping[str, Sequence[str]]) -> list[str]:
+    """``value`` in the design's large characters, a cell between each; no rows
+    when a character has no large form."""
+    if not value or not font or any(char not in font for char in value):
+        return []
+    height = len(next(iter(font.values())))
+    return [" ".join(font[char][row] for char in value) for row in range(height)]
+
+
+def week_tiles(
+    days: Sequence[ModelTuiDay], *, say: Say
+) -> list[tuple[str, str, str, str, str]]:
+    """The week as three tiles: (name, title, figure, colour, line under it)."""
+    saved = _amount([day.saved_usd for day in days], say)
+    spent = _amount([day.spent_usd for day in days], say)
+    counts = [day.tokens for day in days]
+    measured = bool(counts) and None not in counts  # as Saved and Spent (F6)
+    tokens = (
+        compact_tokens(sum(c or 0 for c in counts))
+        if measured
+        else say("config_not_measured")
+    )
+    return [
+        (
+            "tasks",
+            say("tile_tasks"),
+            f"{sum(d.tasks for d in days):,}",
+            "foreground",
+            "",
+        ),
+        (
+            "tokens",
+            say("tile_tokens"),
+            tokens,
+            "info" if measured else "muted",
+            "",
+        ),
+        (
+            "saved",
+            say("tile_saved"),
+            saved,
+            "success" if saved[:1] == "$" else "muted",
+            say("tile_spent", amount=spent),
+        ),
+    ]
 
 
 def unmeasured_words(days: Sequence[ModelTuiDay], *, say: Say) -> str:

@@ -69,23 +69,24 @@ _HAS, _LACKS = {"prompt_hook": "installed"}, {"prompt_hook": "missing"}
             {},
             "ready",
             False,
-            "No model can run tasks yet. Add a provider on the Providers tab.",
+            "No model can run tasks yet. Add a provider on Providers (/config).",  # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only).
         ),
         (
             _OFF,
             {},
             "installed",
             False,
-            "No model can run tasks yet. Add a provider on the Providers tab.",
+            "No model can run tasks yet. Add a provider on Providers (/config).",  # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only).
         ),
         (
             _ON,
             _HAS,
             "ready",
             False,
-            "No model can run tasks yet. Add a provider on the Providers tab.",
+            "No model can run tasks yet. Add a provider on Providers (/config).",  # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only).
         ),
-        (_ON, _HAS, "installed", True, "Not ready. The ONEX plugin is missing from"),
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 29): "the onex plugin".
+        (_ON, _HAS, "installed", True, "Not ready. The onex plugin is missing from"),
         ("unknown", {}, "ready", True, "Not ready. Delegation's state could not be"),
         # AC66 gives a plain sign-in step without a terminal command.
         (

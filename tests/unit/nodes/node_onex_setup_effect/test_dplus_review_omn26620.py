@@ -76,9 +76,13 @@ async def test_question_mark_lists_every_key_and_escape_closes(page: str) -> Non
         before = type(the_app.screen)
         await pilot.press("question_mark")
         await settle(pilot)
-        assert "Keys" in panels(the_app), list(panels(the_app))
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, items 34 and 35): the
+        # window is "Keys · <page>", and ctrl+p opens the / menu (no palette).
+        assert any(name.startswith("Keys · ") for name in panels(the_app)), list(
+            panels(the_app)
+        )
         said = screen_text(the_app)
-        for words in ("palette", "back", "commands"):
+        for words in ("/ menu", "back", "commands", "This page"):
             assert words in said, (words, said)
         await pilot.press("escape")
         await settle(pilot)

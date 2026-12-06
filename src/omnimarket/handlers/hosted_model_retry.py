@@ -56,6 +56,7 @@ def next_customer_retry(
     *,
     max_retries_for: Callable[[str], int | None],
     is_blocked: Callable[[str], bool],
+    provider_said_do_not_retry: bool = False,
 ) -> ModelRoutingDecision | ModelRoutingIntent | None:
     """Walk chosen models first; retain the bounded same-model retry afterward.
 
@@ -63,6 +64,10 @@ def next_customer_retry(
     behavior. A new decision always reuses its captured route/key, including
     a same-model reissue: a catalogue refresh must not restart or widen it.
     """
+    # OMN-26620 Amendment 23, item 5: ``x-should-retry: false`` (Anthropic,
+    # Reflection) means asking the same backend again cannot help.
+    if provider_said_do_not_retry:
+        return None
     decision = workflow.routing_decision
     if (
         workflow.current_tier_name != TENANT_OVERLAY_TIER_NAME

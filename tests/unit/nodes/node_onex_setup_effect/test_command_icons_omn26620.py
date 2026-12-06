@@ -29,7 +29,10 @@ _MODES = {"plain": "fallback", "nerd": "nerd", "ascii": "ascii"}
 
 #: The approved set: command -> (plain, Nerd, ASCII).
 _SET = {
-    "config": ("⚙", "", "*"),
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 23): the icons follow the commands' new names (AC135).
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 7): symbols with a colour-emoji form became plain shapes (≡ → ←).
+    # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the menu names /config and /model, not /providers or /models.
+    "config": ("≡", "", "*"),
     "model": ("◈", "", "m"),
     "delegation": ("⇄", "", "g"),
     "dashboard": ("▦", "", "b"),
@@ -39,8 +42,8 @@ _SET = {
     "resume": ("↺", "\uf1da", "r"),  # AC32
     "settings": ("≣", "", "s"),
     "theme": ("◐", "", "t"),
-    "login": ("↪", "", ">"),
-    "logout": ("↩", "", "<"),
+    "login": ("→", "", ">"),
+    "logout": ("←", "", "<"),
     "clear": ("⌫", "", "-"),
     "help": ("?", "", "?"),
     "quit": ("✕", "", "x"),

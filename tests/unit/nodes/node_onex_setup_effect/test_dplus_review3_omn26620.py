@@ -186,7 +186,17 @@ async def test_narrow_models_panel_has_no_spare_row() -> None:
         models, details = panels(the_app)["Order"], panels(the_app)[QWEN]
         # AC73, AC79: four models, the titles, the line, the group heading with
         # its blank rows, and the space inside the border.
-        assert models.region.height == 14, _rows(the_app, models)
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 36): at 80x24 the
+        # blank rows around the group heading go, so the whole list shows.
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, fixer f12): f4's item 2
+        # wins over the old height of 11. Order now reaches the row above the
+        # key line and the Details start below the fold, so no frame is cut.
+        # The list itself keeps no blank rows around the group heading.
+        rows = _rows(the_app, models)
+        heading = next(i for i, row in enumerate(rows) if "SKIPPED" in row.upper())
+        assert rows[heading - 1].strip("│ "), rows
+        assert rows[heading + 1].strip("│ "), rows
+        assert models.region.bottom == NARROW[1] - 2, models.region
         assert details.region.y == models.region.bottom + 1, details.region
 
 
@@ -279,7 +289,13 @@ async def test_recent_tasks_line_up_under_their_heading(size: tuple[int, int]) -
         # AC76 gives the tasks their own border and AC79 fixes its inset.
         rows = _rows(the_app, panels(the_app)["Recent tasks"])
         assert "Recent tasks" in rows[0]
-        assert rows[2].index("16:38") == 3, rows
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, fixer f12): f11 moved the
+        # column names from the border into their own row (#recent-head), so
+        # the first task is one row lower, and each name sits over its column.
+        head, first = rows[2], rows[3]
+        assert first.index("16:38") == 3, rows
+        for name, cell in (("Task", "add a"), ("Model", "Qwen"), ("Status", "✓ Done")):
+            assert head.index(name) == first.index(cell), (name, head, first)
 
 
 @pytest.mark.parametrize("theme", ["onex-dark", "onex-light"])

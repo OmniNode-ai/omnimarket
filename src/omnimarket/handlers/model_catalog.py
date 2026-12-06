@@ -654,6 +654,23 @@ def stored_status_by_model(
     return stored_status(model_id, own or (last if isinstance(last, Mapping) else None))
 
 
+def stored_answered_by(row: Mapping[str, Any], model_id: str) -> str | None:
+    """The model that answered ``model_id``'s last passing test, when that was
+    another model: one of OpenRouter's routers (OMN-26620 AC111)."""
+    own = next(
+        (
+            test
+            for test in row.get("model_tests") or ()
+            if isinstance(test, Mapping) and test.get("model") == model_id
+        ),
+        None,
+    )
+    if own is None or own.get("status") != "passed":
+        return None
+    answered = own.get("answered_by")
+    return str(answered) if answered else None
+
+
 def stored_entries(
     rows: Iterable[Mapping[str, Any]],
     *,
@@ -715,6 +732,9 @@ def stored_entries(
                         status = "failed"
                     elif status == "failed":
                         status, reason = "untested", None
+            answered_by = stored_answered_by(row, model_id) if url is None else None
+            if answered_by in provider_models:
+                answered_by = provider_models[answered_by].name or answered_by
             if model_id in provider_models:
                 entry = listed_catalog_entry(
                     provider,
@@ -723,7 +743,13 @@ def stored_entries(
                     provider_label=label_of(provider, None),
                 )
                 entries.append(
-                    entry.model_copy(update={"status": status, "status_reason": reason})
+                    entry.model_copy(
+                        update={
+                            "status": status,
+                            "status_reason": reason,
+                            "router_answered_by": answered_by,
+                        }
+                    )
                 )
                 continue
             said = (servers or {}).get((provider, model_id, url or ""))
@@ -739,6 +765,11 @@ def stored_entries(
                     status=status,
                     status_reason=reason,
                     server_url=url,
-                ).model_copy(update={"provider_list_expired": expired})
+                ).model_copy(
+                    update={
+                        "provider_list_expired": expired,
+                        "router_answered_by": answered_by,
+                    }
+                )
             )
     return tuple(entries)

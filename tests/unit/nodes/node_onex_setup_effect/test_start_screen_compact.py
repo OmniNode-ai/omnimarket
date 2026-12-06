@@ -59,7 +59,9 @@ async def test_the_start_screen_is_the_compact_header(size: tuple[int, int]) -> 
 
 @pytest.mark.parametrize("size", [(80, 24), (90, 28)])
 async def test_the_tips_show_on_the_first_launch_only(size: tuple[int, int]) -> None:
-    tips = tui_design().words["tips_first_launch"]
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 21): the first tip follows
+    # the setup state; models and delegation on read as ready (AC133).
+    tips = tui_design().words["tips_ready"]
     first, _ = await _start(size)
     second, _ = await _start(size)
     assert tips in first, first

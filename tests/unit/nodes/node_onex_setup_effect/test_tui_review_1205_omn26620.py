@@ -93,7 +93,14 @@ def _store(tmp_path: Path) -> Path:
 def test_refused_in_claude_code_counts_as_handed_to_claude(tmp_path: Path) -> None:
     """R1, R2: today's pair and each row's flag."""
     db = _store(tmp_path)
-    assert cli_usage._today(db, _DAY) == (3, 2)
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 31): the day starts at a
+    # local midnight (here UTC); the third number is the failures: the terminal
+    # run that was refused and did not go back to Claude.
+    assert cli_usage._today(db, datetime(*_DAY.timetuple()[:3], tzinfo=UTC)) == (
+        3,
+        2,
+        1,
+    )
     flags = {task.title: task.returned_to_claude for task in read_history(db)}
     assert flags["What happened with Nvidia CEO?"] is True
     assert flags["write 1k lines about AI?"] is True
@@ -116,7 +123,12 @@ async def _first_after_typing(typed: str) -> str:
 
 
 @pytest.mark.parametrize(
-    ("typed", "first"), [("de", "/delegation"), ("mo", "/model"), ("da", "/dashboard")]
+    ("typed", "first"),
+    [
+        ("de", "/delegation"),
+        ("mo", "/model"),
+        ("da", "/dashboard"),
+    ],  # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only).
 )
 async def test_the_command_that_starts_with_the_typed_letters_comes_first(
     typed: str, first: str

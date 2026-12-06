@@ -140,6 +140,7 @@ async def test_a_task_with_no_model_set_up_says_so_and_runs_nothing() -> None:
     assert not [call for call in runner.calls if call[:1] == ("delegate",)], (
         runner.calls
     )
+    # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the menu and every hint name /config and /model, not /providers or /models.
     assert "/config" in shown, shown
     assert "ONEX_CORE" not in shown
     assert tui_design().words["task_no_model"].split(".")[0] in " ".join(shown.split())
@@ -150,7 +151,8 @@ def test_the_model_tab_points_to_the_config_tab() -> None:
     words = cli_tui._say("nothing_set_up")
     assert "Type /config" not in words, words
     # AC67 renamed the Config tab to Providers.
-    assert "Providers tab" in words, words
+    # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the menu and every hint name /config and /model, not /providers or /models.
+    assert "on Providers (/config)" in words, words
 
 
 def test_the_cli_refusal_on_a_new_install_reads_as_never_used(tmp_path) -> None:

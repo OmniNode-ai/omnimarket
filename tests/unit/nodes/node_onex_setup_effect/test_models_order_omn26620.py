@@ -51,7 +51,9 @@ __all__ = ["offline"]
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 
 _SIZE = (120, 34)
-_LINE = "1 is your pick. 2 and 3 are delegation's own order."
+# Amended 2026-12-06 (OMN-26620 Amendment 23, item 27): the line says what is
+# tried after 1, as delegation does it (selected_model_routes, then Claude Code).
+_LINE = "1 is your pick. If it fails, 2 is tried, then 3, then Claude Code."
 
 
 def _reordered():
@@ -111,7 +113,8 @@ async def test_models_show_delegation_order() -> None:
         head = _row(shown, "Provider")
         at = [head.index(w) for w in ("#", "Model", "Provider", "Price / 1M", "Status")]
         assert at == sorted(at), head
-        lines = shown.splitlines()
+        # AC25 amended 2026-12-05: the selected row's bar sits in its first cell.
+        lines = shown.replace("\u258c", " ").splitlines()
         numbered = [
             (line.split()[1], line.split()[2])
             for line in lines
@@ -120,8 +123,9 @@ async def test_models_show_delegation_order() -> None:
         ]
         assert numbered == [
             ("1", QWEN),
-            ("2", "gemini-3-flash"),
-            ("3", "aion-3.0"),
+            # Amended 2026-12-06 (OMN-26620 Amendment 22, AC110): full ids, never cut.
+            ("2", "google/gemini-3-flash"),
+            ("3", "aion-labs/aion-3.0"),
         ], shown
         assert _LINE in shown, shown
         assert "$3.00 / $6.00" in _row(shown, "aion-3.0"), shown
@@ -143,7 +147,8 @@ async def test_failed_models_under_skipped() -> None:
         row = lines[head + 2]
         assert "aion-2.0" in row, lines
         assert "Not working" in row, lines
-        assert row.strip(" │").startswith("aion-2.0"), row
+        # Amended 2026-12-06 (OMN-26620 Amendment 22, AC110): full ids, never cut.
+        assert row.strip(" │").startswith("aion-labs/aion-2.0"), row
         assert not any("aion-2.0" in s for s in lines[:head]), lines
 
 
@@ -165,7 +170,10 @@ async def test_no_skipped_group_when_all_work() -> None:
         await _open(pilot)
         shown = _order_panel(the_app)
         assert "SKIPPED" not in shown, shown
-        assert "1 is your pick. 2 is delegation's own order." in shown, shown
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 27).
+        assert "1 is your pick. If it fails, 2 is tried, then Claude Code." in shown, (
+            shown
+        )
 
 
 async def test_no_pick_and_no_order_are_said_honestly() -> None:
@@ -188,7 +196,10 @@ async def test_no_pick_and_no_order_are_said_honestly() -> None:
         await _open(pilot)
         shown = _order_panel(the_app)
         assert "delegation's own order." not in shown, shown
-        assert _row(shown, "gemini-3-flash").split()[1] == "gemini-3-flash", shown
+        # Amended 2026-12-06 (OMN-26620 Amendment 22, AC110): full ids, never cut.
+        assert _row(shown, "gemini-3-flash").split()[1] == "google/gemini-3-flash", (
+            shown
+        )
         assert "If 1 fails" not in _details(the_app)
 
 
@@ -201,8 +212,10 @@ async def test_only_ready_can_be_first() -> None:
         await _go_to(pilot, the_app, AION3)
         await pilot.press("enter")
         await settle(pilot, 12)
-        assert "Test aion-3.0 first: press t. Only a Ready model can be 1st." in _note(
-            the_app
+        # Amended 2026-12-06 (OMN-26620 Amendment 22, AC110): full ids, never cut.
+        assert (
+            "Test aion-labs/aion-3.0 first: press t. Only a Ready model can be 1st."
+            in _note(the_app)
         )
         await _go_to(pilot, the_app, AION2)
         await pilot.press("enter")
@@ -234,8 +247,10 @@ async def test_models_has_no_key_actions() -> None:
             await settle(pilot, 4)
             assert type(the_app.screen).__name__ == "ModelPickScreen", key
         assert [c for c in backend.calls[before:] if c[0] == "models"] == []
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 35): d details, a
+        # key Models binds, is in its footer.
         assert screen_lines(the_app)[-1].strip() == (
-            "enter make 1st · t test · x remove · esc back · ? keys"
+            "enter make 1st · t test · x remove · d details · esc back · ? keys"
         )
         said = _details(the_app)
         assert (
@@ -266,7 +281,9 @@ async def test_details_say_the_facts_without_a_raw_error() -> None:
         assert "● Ready · your pick" in said, said
         assert "Address 127.0.0.1:8000" in said, said
         assert "Last test today 09:12" not in said, said  # no local record
-        assert "Last test Not measured" in said, said
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 28): "Not measured" is
+        # for money; a test with no record is "not recorded".
+        assert "Last test not recorded" in said, said
         assert "Context 131k tokens" in said, said
         assert "Price $0, this computer" in said, said
         await _go_to(pilot, the_app, AION2)
@@ -351,7 +368,8 @@ async def test_a_refused_removal_is_plain() -> None:
         await pilot.click("#rm-yes")
         await settle(pilot, 16)
         assert "onex models" not in screen_text(the_app)
-        assert "Providers tab" in _note(the_app), _note(the_app)
+        # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the menu and every hint name /config and /model, not /providers or /models.
+        assert "on Providers (/config)" in _note(the_app), _note(the_app)
 
 
 @pytest.mark.parametrize("size", [(120, 34), (80, 24)])
@@ -362,7 +380,8 @@ async def test_no_models_says_where_they_come_from(size: tuple[int, int]) -> Non
         await _open(pilot)
         flat = " ".join(screen_text(the_app).replace("│", " ").split())
         assert (
-            "No models yet. Add a provider on the Providers tab, and its models "
+            # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the menu and every hint name /config and /model, not /providers or /models.
+            "No models yet. Add a provider on Providers (/config), and its models "
             "show here." in flat
         ), flat
         assert "Details" not in flat, flat
@@ -390,11 +409,17 @@ async def test_models_fit_and_line_up(size: tuple[int, int]) -> None:
     async with the_app.run_test(size=size) as pilot:
         await _open(pilot)
         assert "…" not in screen_text(the_app), screen_text(the_app)
-        lines = _order_panel(the_app).splitlines()
+        # AC25 amended 2026-12-05: the selected row's bar sits in its first cell.
+        lines = _order_panel(the_app).replace("\u258c", " ").splitlines()
         # One blank row inside the top border, two columns in from the side.
-        assert not lines[1].strip(" │"), lines
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 36): not below 30
+        # rows on a narrow window, where Order keeps no blank rows.
+        if size[1] >= 30:
+            assert not lines[1].strip(" │"), lines
         assert all(s[1:3] == "  " for s in lines[1:-1]), lines
-        dots = {s.index("●") for s in lines if "●" in s}
+        # Amended 2026-12-06 (Amendment 23, item 36): the one-line summary of
+        # the selected model (with "pgdn details") is not a row of the table.
+        dots = {s.index("●") for s in lines if "●" in s and "pgdn details" not in s}
         head = next(s for s in lines if "Status" in s)
         assert dots == {head.index("Status")}, lines
         flat = "".join(

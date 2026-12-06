@@ -298,13 +298,14 @@ class TestAnthropicIsACustomerOnlyProvider:
             for (provider, _plan), row in load_byok_plan_catalog().items()
             if provider == "anthropic"
         ]
-        # OMN-20910: the compatibility row is the default plan; the native
-        # Messages row is a second plan on the same account.
+        # OMN-20910: two plans on the same account. Amended 2026-12-06 (OMN-26620
+        # Amendment 23, item 13): the native Messages row is now the default
+        # plan; the OpenAI-compatible row is named explicitly ("api").
         assert [row.backend_id for row in rows] == [
             "byok-anthropic",
             "byok-anthropic-native",
         ]
-        assert [row.default_plan for row in rows] == [True, False]
+        assert [row.default_plan for row in rows] == [False, True]
         assert all(row.mirrors_house_rung is False for row in rows)
         assert all(row.customer_routable is True for row in rows)
 

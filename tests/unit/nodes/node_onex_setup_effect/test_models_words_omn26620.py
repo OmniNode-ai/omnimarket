@@ -234,7 +234,9 @@ async def test_the_keys_list_names_the_page_as_it_is() -> None:
         ("x", "remove the model"),
         ("u", "undo a removal, for 8 s"),
         ("d", "model details"),
-        ("pgdn pgup", "details below, list above"),
+        # Amended 2026-12-05 (key audit 1): one key per row.
+        ("pgdn", "details below"),
+        ("pgup", "list above"),
     )
 
 

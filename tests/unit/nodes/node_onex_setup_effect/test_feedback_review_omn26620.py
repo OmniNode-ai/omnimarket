@@ -109,7 +109,10 @@ async def test_a_slow_dashboard_start_has_a_chip() -> None:
         assert await _chip_after_a_while(the_app, pilot)
 
 
-async def test_a_slow_delegation_switch_has_a_chip() -> None:
+async def test_a_slow_delegation_switch_spins_on_its_running_step() -> None:
+    """Amended 2026-12-05 (operator: one busy sign, then "live steps"): the
+    switch and its heading say what runs, so the one spinner sits on the step
+    that is running and the bottom line has no chip (AC27's spot-only case)."""
     backend = _Dashboard()
     the_app = sup.app(backend)
     async with the_app.run_test(size=(120, 34)) as pilot:
@@ -117,7 +120,11 @@ async def test_a_slow_delegation_switch_has_a_chip() -> None:
         await sup.command(pilot, "delegation")
         backend.delay = 1.5
         await pilot.press("space")
-        assert await _chip_after_a_while(the_app, pilot)
+        chips = await _chip_after_a_while(the_app, pilot)
+        steps = sup.text_in(the_app, the_app.screen.query_one("#dsteps"))
+    assert not chips, chips
+    frames = tui_design().spinner.frames
+    assert sum(any(f in line for f in frames) for line in steps.splitlines()) == 1
 
 
 async def test_a_slow_task_has_a_chip_at_the_right_of_the_bottom_line() -> None:

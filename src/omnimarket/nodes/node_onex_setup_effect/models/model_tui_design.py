@@ -17,7 +17,9 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-_COLOUR = re.compile(r"^#[0-9a-fA-F]{6}$")
+#: #rrggbb, or an ANSI name (ansi_green) for a theme drawn in the
+#: terminal's own colours (OMN-26620 Amendment 23, AC155).
+_COLOUR = re.compile(r"^(#[0-9a-fA-F]{6}|ansi_[a-z_]+)$")
 
 EnumTuiAction = Literal[
     "config",
@@ -60,8 +62,9 @@ class ModelTuiTheme(BaseModel):
 
     name: str
     dark: bool
-    #: Whose background the screen shows: the terminal's own, or this theme's.
-    ground: Literal["terminal", "black"] = "terminal"
+    #: Whose background the screen shows: the terminal's own, or this theme's
+    #: ("black" for onex-dark, "own" for a light theme's own page).
+    ground: Literal["terminal", "black", "own"] = "terminal"
     primary: str
     secondary: str
     accent: str
@@ -90,6 +93,9 @@ class ModelTuiTheme(BaseModel):
     #: A task card's bar for a cheap model, and for the Claude fallback.
     route_cheap: str
     route_fallback: str
+    #: The selected row's colour where the design's tint would leave a word
+    #: short of contrast in this theme (2026-12-05); None: the design's tint.
+    select_tint: str | None = None
 
     @field_validator(
         "primary",
@@ -161,6 +167,16 @@ class ModelTuiShortcut(BaseModel):
     path: tuple[str, ...] = Field(min_length=1)
     action: EnumTuiAction
     help: str
+
+
+class ModelTuiChangelogEntry(BaseModel):
+    """One onex release's notes, as the docs Changelog page shows them (OMN-26768 B9)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    version: str = Field(pattern=r"^\d+\.\d+\.\d+(?:\.post\d+)?$")
+    summary: str = Field(min_length=1)
+    changes: tuple[str, ...] = Field(min_length=1)
 
 
 class ModelTuiGlyphs(BaseModel):
@@ -375,6 +391,10 @@ class ModelTuiDelegation(BaseModel):
     no_models: str
     glyph_on: str = Field(min_length=1)
     glyph_off: str = Field(min_length=1)
+    #: How long a switch that landed says so with a tick, in seconds.
+    done_seconds: float = Field(default=2.0, gt=0)
+    #: The mark of a switch's step not reached yet.
+    step_waiting: str = Field(min_length=1)  # tui_design.yaml says it
     state_on: str
     state_off: str
     state_pending: str
@@ -444,6 +464,10 @@ class ModelTuiDashboard(BaseModel):
     note_stopped: str
     could_not: str
     could_not_read: str
+    #: The window rows from which the week shows tiles (2026-12-05).
+    tiles_min_height: int = Field(ge=24)
+    #: A figure's characters drawn large in the week's tiles (2026-12-05).
+    digits: dict[str, tuple[str, ...]] = Field(min_length=1)
 
 
 class ModelTuiDocker(BaseModel):
@@ -600,6 +624,42 @@ class ModelTuiIcon(BaseModel):
         return self.ascii if mode == "ascii" else self.fallback
 
 
+class ModelTuiContrastDerive(BaseModel):
+    """Shares of the second colour over the first, for a theme without onex's
+    own colours: muted (ground to text), chip (panel to text), open_tab (panel
+    to accent), toggle_on (ground to success), toggle_off (ground to text)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    muted: float = Field(gt=0, lt=1)
+    chip: float = Field(gt=0, lt=1)
+    open_tab: float = Field(gt=0, lt=1)
+    toggle_on: float = Field(gt=0, lt=1)
+    toggle_off: float = Field(gt=0, lt=1)
+
+
+class ModelTuiContrast(BaseModel):
+    """The contrast every theme is held to (operator 2026-12-05)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: Words on whatever they sit on (WCAG 1.4.3).
+    text: float = Field(ge=4.5)
+    #: Borders, switch tracks and route marks on the page (WCAG 1.4.11).
+    marks: float = Field(ge=3.0)
+    light: str
+    dark: str
+    #: How far a colour moves toward light or dark at each try.
+    step: float = Field(gt=0, le=0.25)
+    #: Aimed this far above each floor, for the shift Textual paints with.
+    margin: float = Field(ge=0, le=1)
+    #: The faintest the selected row's tint is made for a theme.
+    least_tint: float = Field(gt=0, lt=1)
+    derive: ModelTuiContrastDerive
+    #: An off switch's knob: its word this far toward the track.
+    knob: float = Field(gt=0, lt=1)
+
+
 class ModelTuiSelectionStyle(BaseModel):
     """How the selected row of every list is drawn (OMN-26620 AC25)."""
 
@@ -607,6 +667,8 @@ class ModelTuiSelectionStyle(BaseModel):
 
     #: The share of the accent in the row's tint over the surface.
     tint: float = Field(ge=0.20, le=0.30)
+    #: The mark in the accent at the selected row's left edge (2026-12-05).
+    bar: str = Field(min_length=1, max_length=1)
 
 
 class ModelTuiIcons(BaseModel):
@@ -662,6 +724,16 @@ class ModelTuiDoctorPage(BaseModel):
     missing: str = Field(min_length=1)
     settings: dict[str, str] = Field(default_factory=dict)
     fallback: str = Field(min_length=1)
+    #: A23 item 25 (AC137): the fix for a problem the page knows no fix for,
+    #: and each provider row's fix.
+    fix_unknown: str = Field(min_length=1)
+    provider_fix_key: str = Field(min_length=1)
+    provider_fix_test: str = Field(min_length=1)
+    #: The checks delegation does not need, listed apart under this heading and
+    #: not counted; and the checks left out until a model is set up.
+    heading_optional: str = Field(min_length=1)
+    optional: list[str] = Field(default_factory=list)
+    wait_for_model: list[str] = Field(default_factory=list)
 
 
 class ModelTuiMeteringPage(BaseModel):
@@ -700,7 +772,8 @@ class ModelTuiGuideStep(BaseModel):
 
     id: str = Field(pattern=r"^[a-z]+$")
     title: str = Field(min_length=1)
-    text: str = Field(min_length=1)
+    #: The command that does the step; none for the last one (A23 item 21).
+    text: str = ""
 
 
 class ModelTuiGuide(BaseModel):
@@ -710,7 +783,9 @@ class ModelTuiGuide(BaseModel):
 
     title: str = Field(min_length=1)
     min_height: int = Field(ge=30)
-    steps: tuple[ModelTuiGuideStep, ...] = Field(min_length=4, max_length=4)
+    #: The least height at which the small guide is drawn below the welcome size.
+    compact_min_height: int = Field(ge=8)
+    steps: tuple[ModelTuiGuideStep, ...] = Field(min_length=3, max_length=4)
 
 
 class ModelTuiWelcome(BaseModel):
@@ -756,6 +831,9 @@ class ModelTuiKeyGroup(BaseModel):
 
     title: str = Field(min_length=1)
     rows: tuple[tuple[str, str], ...] = Field(min_length=1)
+    #: The page these keys belong to ("main" for the start screen's prompt);
+    #: "" for keys that work everywhere (Amendment 23, item 35).
+    page: str = ""
 
 
 class ModelTuiSpacing(BaseModel):
@@ -789,6 +867,7 @@ class ModelTuiDesign(BaseModel):
     icons: ModelTuiIcons = Field(default_factory=ModelTuiIcons)
     palette: ModelTuiPalette
     selection: ModelTuiSelectionStyle
+    contrast: ModelTuiContrast
     wordmark: ModelTuiWordmark
     shortcuts: tuple[ModelTuiShortcut, ...] = Field(min_length=1)
     aliases: dict[str, str]
@@ -797,6 +876,8 @@ class ModelTuiDesign(BaseModel):
     #: The only commands `/` lists and the TUI runs, in this order; every other
     #: CLI command stays in the CLI; the TUI has no list-everything switch.
     customer_commands: tuple[tuple[str, ...], ...] = Field(min_length=1)
+    # Release notes, newest first; the docs Changelog page is built from them (OMN-26768 B9).
+    changelog: tuple[ModelTuiChangelogEntry, ...] = Field(min_length=1)
     model_table: ModelTuiModelTable
     delegation: ModelTuiDelegation
     dashboard: ModelTuiDashboard

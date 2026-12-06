@@ -186,7 +186,10 @@ def metering_refresh_lock(db_path: Path) -> Iterator[None]:
     """
     lock_path = db_path.with_name(db_path.name + ".metering-refresh.lock")
     deadline = time.monotonic() + METERING_REFRESH_LOCK_TIMEOUT_SECONDS
-    with lock_path.open("a") as handle:
+    # OMN-26620 Amendment 23 fixer f10, item 5: the lock file is 0600.
+    from omnimarket.private_files import private_append
+
+    with private_append(lock_path) as handle:
         while True:
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)

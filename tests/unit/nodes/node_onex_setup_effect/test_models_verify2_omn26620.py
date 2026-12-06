@@ -128,7 +128,13 @@ async def test_a_blank_row_stands_before_skipped_with_nothing_above(
         lines = screen_lines(made)
         at = next(i for i, line in enumerate(lines) if "SKIPPED" in line)
         above = lines[at - 1].split("│")[1]  # the Order panel's own cells
-        assert not above.strip(), "\n".join(lines)
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 36): below 30 rows
+        # on a narrow window the Order panel keeps no blank rows; the column
+        # names stand right above the heading.
+        if size[1] < 30:
+            assert "Model" in above, "\n".join(lines)
+        else:
+            assert not above.strip(), "\n".join(lines)
 
 
 async def test_a_model_id_never_touches_its_context() -> None:
@@ -143,10 +149,14 @@ async def test_a_model_id_never_touches_its_context() -> None:
         )
         await settle(pilot, 5)
         shown = screen_text(made)
+        lines = shown.splitlines()
         for name in names:
-            line = next(line for line in shown.splitlines() if name in line)
-            assert f"{name} " in line, shown
-            assert "200k" in line, shown
+            at = next(i for i, line in enumerate(lines) if name in line)
+            assert f"{name} " in lines[at], shown
+            # Amended 2026-12-06 (OMN-26620 Amendment 22, AC110): full ids, never cut.
+            # The id is the dim line under the provider's name; the context is
+            # on the name's line, and still never touches the id.
+            assert "200k" in lines[at - 1], shown
 
 
 async def test_the_status_needs_no_sideways_scroll() -> None:
@@ -165,7 +175,9 @@ async def test_the_status_needs_no_sideways_scroll() -> None:
         assert rows.show_vertical_scrollbar
         assert rows.virtual_size.width <= rows.scrollable_content_region.width
         shown = screen_text(made)
-        assert "working: test" in shown, shown
+        # Amended 2026-12-05 (operator approved fix 2): the status is one line,
+        # "● Not working"; the reason is in the model's details.
+        assert "● Not working" in shown, shown
 
 
 @pytest.fixture

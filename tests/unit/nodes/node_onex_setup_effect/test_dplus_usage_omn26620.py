@@ -13,6 +13,7 @@ Failure modes:
 from __future__ import annotations
 
 import json
+import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -38,8 +39,22 @@ def _read(db: Path, tests: Path | None = None):
     return read_usage(db, tests_path=tests or db.parent / "model_tests.json", now=AS_OF)
 
 
-def test_days_are_the_served_rows(tmp_path: Path) -> None:
+def test_days_are_the_served_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """U1, U4."""
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 7): the chart's days are the
+    # machine's local days now, so the stored UTC-day rows are used only in UTC.
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    try:
+        _days_are_the_served_rows(tmp_path)
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+def _days_are_the_served_rows(tmp_path: Path) -> None:
     db, tenant = _install(tmp_path, refresh=False)
     baseline = pricing.resolve_baseline_model(overlay={}, store={}).model
     sqlite_metering_summary.refresh_metering_summary(db, tenant, baseline, AS_OF)
@@ -74,8 +89,21 @@ def test_no_store_measures_nothing(tmp_path: Path) -> None:
     assert not (tmp_path / "delegation.sqlite").exists()
 
 
-def test_a_day_with_runs_and_no_row_shows_no_figure(tmp_path: Path) -> None:
-    """U3: the runs are counted; nothing is computed here."""
+def test_a_day_with_runs_and_no_row_shows_no_figure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """U3: the runs are counted; nothing is computed here (in UTC, where the stored
+    row is the day; any other zone sums its own days from the records, fixer f9)."""
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    try:
+        _a_day_with_runs_and_no_row(tmp_path)
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+def _a_day_with_runs_and_no_row(tmp_path: Path) -> None:
     db = tmp_path / "delegation.sqlite"
     _seed_events(db)
     today = _read(db).days[-1]

@@ -56,7 +56,10 @@ async def test_a_server_elsewhere_is_named(page: str, size: tuple[int, int]) -> 
         await start(pilot)
         await command(pilot, page)
         if page == "model" and size == (80, 24):  # AC65: Details are below
-            await pilot.press("down")
+            # Amended 2026-12-06 (OMN-26620 Amendment 23, fixer f12): the Details
+            # now start a whole window below (f4, item 2) and the first down past
+            # the last model keeps the list in view; pgdn shows the Details whole.
+            await pilot.press("pagedown")
             for _ in range(8):
                 await pilot.pause()
         said = _said(the_app)

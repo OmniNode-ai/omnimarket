@@ -1,5 +1,9 @@
 """OMN-26620: the Setup Guide is a static welcome guide.
 
+Amended 2026-12-06 (OMN-26620 Amendment 23, item 21): the guide is now one line of
+three numbered steps with their state (test_a23_lane4_first_run_omn26620.py); the
+box, arrow and step-number checks below hold vacuously and are kept as history.
+
 Four boxes (Providers, Model, Delegation, Dashboard) each say what the feature does. They show
 no live status: those tabs already report it. A click or the keys 1 to 4 on an empty prompt
 open the matching tab. The guide comes first, the diagram below it under its own heading, and

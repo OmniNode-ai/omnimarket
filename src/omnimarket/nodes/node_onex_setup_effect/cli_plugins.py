@@ -87,7 +87,7 @@ class _PluginCommands(click.Group):
 
 plugins_group = click.Group(
     "plugins",
-    help="Manage ONEX capability plugins; Claude bundles keep their host's format.",
+    help="Manage onex capability plugins; Claude bundles keep their host's format.",
 )
 
 
@@ -178,7 +178,7 @@ def _install(
         ]
         if not owned:
             raise click.ClickException(
-                "The installed package declares no onex.setup capability. It was installed, but no ONEX plugin was enabled; inspect or remove it with onex uninstall."
+                "The installed package declares no onex.setup capability. It was installed, but no onex plugin was enabled; inspect or remove it with onex uninstall."
             )
         click.echo(
             "Plugin registry validated. Review onex plugins list and enable the desired capability."

@@ -229,7 +229,8 @@ _EVERY = "Tested every model of OpenRouter."
         (
             "failed",
             "HTTP 401",
-            f"{_EVERY} Key refused: change the key on the Providers tab.",
+            # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the menu and every hint name /config and /model, not /providers or /models.
+            f"{_EVERY} Key refused: change the key on Providers (/config).",
         ),
         ("throttled", "HTTP 429", f"{_EVERY} 1 did not pass: press t to try again."),
     ],
@@ -281,5 +282,6 @@ async def test_k_on_a_local_server_says_it_needs_no_key() -> None:
         await pilot.press("k")
         await settle(pilot)
         note = " ".join(str(one(the_app, "#note").render()).split())
-        assert note == "Local Model needs no key. Enter opens its models.", note
+        # Amended 2026-12-06 (operator: key names lowercase in sentences too).
+        assert note == "Local Model needs no key. Press enter to open its models.", note
         assert type(the_app.screen).__name__ == "ProvidersScreen"

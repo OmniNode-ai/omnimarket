@@ -108,9 +108,11 @@ def test_no_counted_sentence_lacks_a_singular() -> None:
 
 def test_doctor_says_one_needs_attention() -> None:
     """CA2: and "need" for more than one."""
-    check = {"name": "Docker", "status": "unhealthy", "message": "not running"}
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 25): the page counts its
+    # rows, and only the checks delegation needs (Docker is listed apart).
+    check = {"name": "Python version", "status": "unhealthy", "message": "too old"}
     for failed, words in ((1, "1 needs attention"), (2, "2 need attention")):
-        report = {"total": 2, "passed": 2 - failed, "failed": failed, "checks": [check]}
+        report = {"total": 2, "passed": 0, "failed": failed, "checks": [check] * failed}
         shown = render_doctor_page(report)[0]
         assert words in shown, shown
 

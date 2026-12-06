@@ -23,7 +23,10 @@ from textual.geometry import Region
 from textual.strip import Strip
 from textual.widgets import Static
 
-from omnimarket.nodes.node_onex_setup_effect.cli_theme import style
+from omnimarket.nodes.node_onex_setup_effect.cli_theme import (
+    style,
+    terminal_palette,
+)
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
     tui_design,
 )
@@ -108,7 +111,13 @@ class TabBar(Horizontal):
             here = name == self._current
             edge = style("primary" if here else "border")
             inside = " " * (len(word) + 2)
-            fill = f" on {style('tab_open_fill')}" if here else ""
+            # An ANSI theme's open tab is its blue border and bold name, with no
+            # fill of onex-dark's behind the terminal's text (Amendment 23, 43).
+            fill = (
+                f" on {style('tab_open_fill')}"
+                if here and not terminal_palette()
+                else ""
+            )
             lead = " " * self.GAP if at == 0 else ""
             top, middle, under = (Text(lead, no_wrap=True) for _ in range(3))
             top.append("\u256d" + "\u2500" * len(inside) + "\u256e", style=edge)
@@ -147,8 +156,15 @@ class TabBar(Horizontal):
         )
 
 
+#: The setup in a few words: the dot's colour, then (words, colour) parts,
+#: the most important first.
+Summary = Callable[[], tuple[str, list[tuple[str, str]]]]
+
+
 class PageHead(Static):
-    """The page's title and what it is for."""
+    """The page's title and what it is for; at its right, the setup in a few
+    words (2026-12-05). A part that does not fit is left out whole, from the
+    least important."""
 
     DEFAULT_CSS = """
     /* Docked rows share the top edge: the padding is where the three lines
@@ -156,19 +172,79 @@ class PageHead(Static):
     PageHead { dock: top; height: 5; padding: 4 1 0 1; text-wrap: nowrap; text-overflow: ellipsis; }
     """
 
-    def __init__(self, title: str, about: str) -> None:
+    def __init__(self, title: str, about: str, summary: Summary | None = None) -> None:
         super().__init__(id="page-title")
         self._title = title
         self._about = about
+        self._summary = summary
 
     def on_mount(self) -> None:
         self.show()
 
+    def on_resize(self) -> None:
+        self.show()
+
+    def _right(self, tone: str, parts: list[tuple[str, str]]) -> Text:
+        """The dot and ``parts``, as drawn at the right of the title row."""
+        right = Text(no_wrap=True)
+        right.append(say("strip_dot") + " ", style=style(tone))
+        for at, (words, role) in enumerate(parts):
+            if at:
+                right.append(say("hint_separator"), style=style("muted"))
+            right.append(words, style=style(role))
+        return right
+
     def show(self) -> None:
         title = Text(no_wrap=True, overflow="ellipsis")
         title.append(self._title, style=style("foreground", "bold"))
-        if self._about:
-            title.append("  " + self._about, style=style("muted"))
+        about = "  " + self._about if self._about else ""
+        room = self.content_size.width
+        right: Text | None = None
+        if self._summary is not None and room > 0:
+            tone, parts = self._summary()
+            # A part drawn in the dot's own warning or error colour is what the
+            # dot means: it is never left out while the dot is shown (AC116).
+            explains = {
+                at
+                for at, (_, role) in enumerate(parts)
+                if tone != "success" and role == tone
+            }
+            shown = list(range(len(parts)))
+            # The page's own words go first; then the counts that are fine,
+            # the least important first.
+            tries = [(True, list(shown)), (False, list(shown))]
+            while True:
+                loose = [at for at in shown if at not in explains]
+                if not loose:
+                    break
+                shown = [at for at in shown if at != loose[-1]]
+                tries.append((False, list(shown)))
+            if not explains:
+                tries.append((False, []))
+            for with_about, kept in tries:
+                if not kept:
+                    break  # nothing explains the dot: no dot either
+                candidate = self._right(tone, [parts[at] for at in kept])
+                text_cells = title.cell_len + (len(about) if with_about else 0)
+                if text_cells + 2 + candidate.cell_len <= room:
+                    right = candidate
+                    if with_about:
+                        title.append(about, style=style("muted"))
+                    break
+            else:
+                right = None
+            if right is None and explains:
+                # Not even the words that explain the dot fit beside the whole
+                # title: the title is cut, those words are not.
+                right = self._right(tone, [parts[at] for at in sorted(explains)])
+                title.truncate(max(room - right.cell_len - 2, 1), overflow="ellipsis")
+            if right is not None:
+                title.append(" " * max(room - title.cell_len - right.cell_len, 1))
+                title.append_text(right)
+            else:  # no strip to make room for: the page's own words stay
+                title.append(about, style=style("muted"))
+        else:
+            title.append(about, style=style("muted"))
         self.update(title)
 
 
@@ -190,7 +266,8 @@ class Panel(Vertical):
     """
 
     DEFAULT_CSS = """
-    Panel { height: 1fr; border: round $border; border-title-color: $foreground; border-title-style: none; padding: 0; background: $background; }
+    /* A panel without the keyboard keeps its title quiet (2026-12-05). */
+    Panel { height: 1fr; border: round $border; border-title-color: $muted; border-title-style: none; padding: 0; background: $background; }
     Panel:focus-within { border: round $accent; border-title-color: $accent; border-title-style: bold; }
     """
 

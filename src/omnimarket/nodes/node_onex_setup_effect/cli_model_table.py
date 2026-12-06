@@ -19,6 +19,7 @@ from urllib.parse import urlparse
 from rich.cells import cell_len
 from rich.padding import Padding
 from rich.segment import Segment
+from rich.style import StyleType
 from rich.text import Text
 from textual import events, on
 from textual.app import ComposeResult
@@ -93,6 +94,61 @@ def _named(entry: ModelCatalogEntry) -> str:
     return (
         tui_design().words["model_on_server"].format(model=entry.model_id, server=host)
     )
+
+
+def provider_name(entry: ModelCatalogEntry) -> str | None:
+    """The provider's own name for the model, when it gives one (OMN-26620
+    AC110); a model listed only by its id has none."""
+    name = (entry.display_name or "").strip()
+    return name if name and name != entry.model_id else None
+
+
+def _name_text(
+    entry: ModelCatalogEntry,
+    style: StyleType,
+    *,
+    indent: int = 0,
+    server: bool = True,
+) -> Text:
+    """The provider's name, and the full id on a dim line under it (AC110); a
+    model with no provider name is its id alone."""
+    model_id = _named(entry) if server else entry.model_id
+    named = provider_name(entry)
+    if named is None:
+        return Text(model_id, style=style)
+    text = Text(named, style=style)
+    text.append("\n" + " " * indent + model_id, style=_colour("muted"))
+    return text
+
+
+def _folded(text: Text) -> Text:
+    """``text`` that folds a line too long for its cell onto the next (AC85)."""
+    text.overflow = "fold"
+    return text
+
+
+def _widest(cell: object) -> int:
+    """The cells the widest line of ``cell`` takes."""
+    return max((cell_len(part) for part in str(cell).split("\n")), default=0)
+
+
+def _fold(line: Text, room: int) -> Text:
+    """``line`` on lines of ``room`` cells, broken at spaces where it has them
+    and inside an id where it has none, its colours kept (AC79, AC110)."""
+    plain = line.plain
+    pieces = textwrap.wrap(plain, width=max(room, 1), break_on_hyphens=False)
+    if len(pieces) < 2:
+        return line
+    offsets: list[int] = []
+    at = 0
+    for piece in pieces:
+        start = plain.find(piece, at)
+        offsets.append(start)
+        at = start + len(piece)
+    parts = line.divide(offsets[1:])
+    for part in parts:
+        part.rstrip()
+    return Text("\n").join(parts)
 
 
 def _say_expired(text: Text, entry: ModelCatalogEntry) -> None:
@@ -220,13 +276,11 @@ def why_word(entry: ModelCatalogEntry) -> str:
     return why(entry.status_reason)
 
 
-def short_name(entry: ModelCatalogEntry, entries: Sequence[ModelCatalogEntry]) -> str:
-    """The model's name without its maker's prefix, unless two models would
-    then read the same; its server where the list holds more than one."""
-    name = entry.model_id.rsplit("/", 1)[-1]
-    alike = {e.model_id for e in entries if e.model_id.rsplit("/", 1)[-1] == name}
-    if len(alike) > 1:
-        name = entry.model_id
+def model_title(entry: ModelCatalogEntry, entries: Sequence[ModelCatalogEntry]) -> str:
+    """How a message or a details title names the model: the provider's own
+    name, else its full id, never a cut one (OMN-26620 AC110); its server where
+    the list holds more than one."""
+    name = provider_name(entry) or entry.model_id
     if entry.server_url and len({e.server_url for e in entries if e.server_url}) > 1:
         host = urlparse(entry.server_url).netloc or entry.server_url
         return tui_design().words["model_on_server"].format(model=name, server=host)
@@ -408,6 +462,10 @@ _NAME_FLOOR = 14
 class ModelTable(Widget):
     """Search, filter and sort a model list; optionally tick any number of rows."""
 
+    #: A page on a short window keeps no blank rows between its parts
+    #: (Amendment 23, item 36).
+    compact: bool = False
+
     DEFAULT_CSS = """
     ModelTable { height: 1fr; }
     /* a row of space between the search box and the column names (M3) */
@@ -430,7 +488,7 @@ class ModelTable(Widget):
     """
     BINDINGS = [
         Binding("space", "tick", "Tick", show=False),
-        Binding("i", "details", tui_design().words["config_details"], show=False),
+        Binding("d,i", "details", tui_design().words["config_details"], show=False),
         Binding("f", "filter", "Filter", show=False),
         Binding("s", "sort", tui_design().words["picker_sort"], show=False),
         Binding("slash", "search", "Search", show=False),
@@ -483,6 +541,11 @@ class ModelTable(Widget):
     def on_mount(self) -> None:
         rows = self.query_one("#mt-rows", _Rows)
         rows.painter = self._row_cells
+        # The rows are not Statics: drawn again in a new theme's colours, or
+        # onex-dark's pale words stay on a light terminal (Amendment 23).
+        self.app.theme_changed_signal.subscribe(
+            self, lambda _theme: self.call_after_refresh(self._redraw)
+        )
         if self._layout is not None:
             spec = _table().tab_table.layouts[self._layout]
             rows.show_header = spec.header and not spec.ruled
@@ -589,7 +652,7 @@ class ModelTable(Widget):
         return sorted(shown, key=lambda e: _sort_key(e, self._sort))
 
     def _tab_cells(
-        self, entry: ModelCatalogEntry, position: int, name_style: str
+        self, entry: ModelCatalogEntry, position: int, name_style: StyleType
     ) -> list[object]:
         """A row of a tab layout: plain words, no coloured pills."""
         words = _table().tab_table
@@ -606,7 +669,7 @@ class ModelTable(Widget):
                         )
                     )
             elif key == "model":
-                named = Text(_named(entry), style=name_style)
+                named = _name_text(entry, name_style)
                 _say_expired(named, entry)
                 cells.append(named)
             elif key == "model_numbered":
@@ -615,25 +678,26 @@ class ModelTable(Widget):
                 # 80-column window keeps the status whole.
                 # Assembled: a base style would colour the selected name too.
                 number = f"{position:>{self._digits}} "
-                named = Text.assemble(
-                    (number, _colour("muted")), (_named(entry), name_style)
-                )
+                named = Text(number, style=_colour("muted"))
+                named.append_text(_name_text(entry, name_style, indent=len(number)))
                 _say_expired(named, entry)
                 cells.append(named)
             elif key == "model_marked":
                 first = entry_key(entry) == self._first
                 mark = (words.marker_first if first else words.marker_other) + " "
-                marked = Text.assemble(
-                    (mark, _colour("primary" if first else "muted")),
-                    (_named(entry), name_style),
-                )
+                marked = Text(mark, style=_colour("primary" if first else "muted"))
+                marked.append_text(_name_text(entry, name_style, indent=len(mark)))
                 _say_expired(marked, entry)
                 cells.append(marked)
             elif key == "rank":
                 rank = self._ranks.get(entry_key(entry))
                 cells.append(Text(str(rank or ""), style=_colour("muted")))
             elif key == "model_first":
-                cells.append(Text(short_name(entry, self._entries), style=name_style))
+                # The provider's name, and the full id under it, dim (AC110).
+                title = Text(model_title(entry, self._entries), style=name_style)
+                if provider_name(entry) is not None:
+                    title.append("\n" + entry.model_id, style=_colour("muted"))
+                cells.append(title)
             elif key == "provider_name":
                 muted = name_style and _colour("muted")
                 named = Text(self._label(entry), style=muted)
@@ -686,7 +750,9 @@ class ModelTable(Widget):
                 return cells
         return None
 
-    def _classic_cells(self, entry: ModelCatalogEntry, name_style: str) -> list[object]:
+    def _classic_cells(
+        self, entry: ModelCatalogEntry, name_style: StyleType
+    ) -> list[object]:
         words = _table()
         cells: list[object] = []
         for column in words.columns:
@@ -742,7 +808,7 @@ class ModelTable(Widget):
         others = sum(
             max(
                 [cell_len(column.title)]
-                + [cell_len(str(cells[i])) for cells in built if i < len(cells)]
+                + [_widest(cells[i]) for cells in built if i < len(cells)]
             )
             + pad
             for i, column in enumerate(columns)
@@ -761,14 +827,16 @@ class ModelTable(Widget):
         column, room = self._name_cut
         for cells in built:
             name = cells[column]
-            if not isinstance(name, Text) or name.cell_len <= room:
+            if not isinstance(name, Text) or _widest(name) <= room:
                 continue
+            lines = name.split("\n")
             if self._layout == "page":  # onto its own lines, never "…" (AC79)
-                folded = Text("\n".join(textwrap.wrap(name.plain, width=room)))
-                folded.style = name.style
-                cells[column] = folded
+                cells[column] = Text("\n").join(_fold(line, room) for line in lines)
             else:
-                cells[column] = _cut_middle(name, room)
+                cells[column] = Text("\n").join(
+                    _cut_middle(line, room) if line.cell_len > room else line
+                    for line in lines
+                )
 
     def _redraw(self) -> None:
         # A read can land before the rows are composed or after they are taken
@@ -796,7 +864,11 @@ class ModelTable(Widget):
             self._add_page_rows(rows, visible, built)
         else:
             for entry, cells in zip(visible, built, strict=True):
-                rows.add_row(*cells, key=entry_key(entry))
+                tall = max(
+                    (c.plain.count("\n") + 1 for c in cells if isinstance(c, Text)),
+                    default=1,
+                )
+                rows.add_row(*cells, key=entry_key(entry), height=tall)
         words = _table()
         ticked = (
             words.bar_ticked.format(count=len(self._ticked)) if self._selectable else ""
@@ -849,13 +921,16 @@ class ModelTable(Widget):
 
         models(False)
         if rows.row_count and self._line:
-            words("_gap_line", "", "muted")
+            if not self.compact:
+                words("_gap_line", "", "muted")
             words("_line", self._line, "muted")
         if self._skipped:
             # Also under the column names, when no model stands above (AC79).
-            words("_gap_head", "", "muted")
+            if not self.compact:
+                words("_gap_head", "", "muted")
             words("_head", tui_design().words["model_skipped"], "muted")
-            words("_gap_rows", "", "muted")
+            if not self.compact:
+                words("_gap_rows", "", "muted")
             models(True)
         # The cursor starts on a model, not on the words above the skipped ones.
         first = rows.model_row(-1, 1)
@@ -1119,13 +1194,25 @@ class ProviderModelTable(ModelTable, inherit_bindings=False):
             return None
         return self._picker_cells(entry, selected=selected)
 
+    def _picker_name(self, entry: ModelCatalogEntry, *, selected: bool) -> Text:
+        """The provider's name and the full id under it, broken to the column
+        here so the row is as tall as its lines and nothing is cut (AC85,
+        AC110). One cell is kept free, so a long id never touches its context."""
+        named = _name_text(
+            entry, "" if selected else _colour("foreground"), server=False
+        )
+        room = getattr(self, "_column_widths", {}).get("model")
+        if not room or room < 3:
+            return _folded(named)
+        return Text("\n").join(_fold(line, room - 1) for line in named.split("\n"))
+
     def _picker_cells(
         self, entry: ModelCatalogEntry, *, selected: bool
     ) -> list[object]:
         key = entry_key(entry)
         status = ""
         if key in self.saved:
-            status = _picker_status(entry)
+            status = _picker_status(entry, short=True)
         caps = [c.lower() for c, v in entry.capabilities.items() if v == "yes"]
         cells: dict[str, Text | Padding | str] = {
             "pick": prefix(selected)
@@ -1135,16 +1222,13 @@ class ProviderModelTable(ModelTable, inherit_bindings=False):
                 else _table().tab_table.unticked
             ),
             # One cell kept free, so a long id never touches its context (AC85).
-            "model": Padding(
-                Text(
-                    entry.model_id,
-                    style="" if selected else _colour("foreground"),
-                    overflow="fold",
-                ),
+            "model": Padding(self._picker_name(entry, selected=selected), (0, 1, 0, 0)),
+            "context": picker_context(entry.context_tokens),
+            "capabilities": Padding(
+                # Amendment 23, item 42: unknown capabilities read "-".
+                Text(", ".join(caps) or _table().unknown_mark, overflow="fold"),
                 (0, 1, 0, 0),
             ),
-            "context": picker_context(entry.context_tokens),
-            "capabilities": Text(", ".join(caps), overflow="fold"),
             "status": Text(
                 status,
                 style=_colour("success" if entry.status == "ready" else "warning"),
@@ -1158,6 +1242,65 @@ class ProviderModelTable(ModelTable, inherit_bindings=False):
             )
         return [cells[col] for col in self._column_widths]
 
+    def _fit(
+        self,
+        rows: DataTable[object],
+        labels: Mapping[str, str],
+        *,
+        compact: bool,
+        visible: Sequence[ModelCatalogEntry],
+    ) -> dict[str, int]:
+        """Each column its widest cell or title and one free cell, so no two
+        columns touch and a row stays one line (operator 2026-12-05); the
+        name takes the rest. The scroll bar's cells stay free (AC85)."""
+        gap = 2  # titles read apart: "Context  In $/1M"
+        cells: dict[str, list[str]] = {
+            "context": [picker_context(e.context_tokens) for e in visible],
+            "price_in": [price_in_words(e, output=False) for e in visible],
+            "price_out": [price_in_words(e, output=True) for e in visible],
+            "status": [
+                _picker_status(e, short=True)
+                for e in visible
+                if entry_key(e) in self.saved
+            ],
+        }
+        if not compact:
+            cells["capabilities"] = [
+                ", ".join(c.lower() for c, v in e.capabilities.items() if v == "yes")
+                or _table().unknown_mark
+                for e in visible
+            ]
+        widths = {"pick": 6, "model": 0}
+        for column in ("context", "price_in", "price_out", "capabilities", "status"):
+            if column not in cells:
+                continue
+            widest = max(map(cell_len, cells[column]), default=0)
+            if column.startswith("price_"):  # aligned on the point
+                whole = self._price_digits[column]
+                widest = max(
+                    (
+                        whole + cell_len(c) - cell_len(c.split(".")[0])
+                        for c in cells[column]
+                    ),
+                    default=0,
+                )
+            widths[column] = max(widest, cell_len(labels[column])) + gap
+        bar = rows.styles.scrollbar_size_vertical
+        room = rows.size.width - bar - sum(widths.values())
+        if room < _PICKER_NAME_ROOMY:  # a tight window: one free cell, not two
+            for column in widths.keys() - {"pick", "model"}:
+                widths[column] -= 1
+                room += 1
+        if room < _PICKER_NAME_LEAST and "capabilities" in widths:
+            # Only when the name is at its least do the capabilities give way.
+            give = min(
+                _PICKER_NAME_LEAST - room, widths["capabilities"] - _PICKER_CAPS_LEAST
+            )
+            widths["capabilities"] -= max(give, 0)
+            room += max(give, 0)
+        widths["model"] = max(12, room)
+        return widths
+
     def _redraw(self) -> None:
         rows = self.query_one("#mt-rows", _PickerRows)
         if not rows.is_mounted:
@@ -1166,18 +1309,6 @@ class ProviderModelTable(ModelTable, inherit_bindings=False):
         compact = self.app.size.width < 100
         self.set_class(compact, "-compact")
         words = tui_design().words
-        # Reserve cells for the fixed columns; the remaining width wraps model ids.
-        widths = {"pick": 6, "model": 0, "context": 10, "price_in": 11, "price_out": 12}
-        if compact:  # each still holds its sorted column name
-            widths.update(price_in=10, price_out=11)
-        if not compact:
-            widths["capabilities"] = 21
-        widths["status"] = 13
-        # The scroll bar's cells are always left free, so the last column never
-        # goes behind it when the list grows (AC85).
-        bar = rows.styles.scrollbar_size_vertical
-        widths["model"] = max(12, rows.size.width - bar - sum(widths.values()))
-        self._column_widths = widths
         self._price_digits = {
             key: max(
                 (
@@ -1196,11 +1327,14 @@ class ProviderModelTable(ModelTable, inherit_bindings=False):
         }
         labels["status"] = words["picker_status"]
         labels["model"] = words["picker_name"]
-        for column, width in widths.items():
-            label = labels[column]
+        for column, label in labels.items():
             if self._SORT_COLUMNS.get(column) == self._sort:
-                label = words["picker_sorted"].format(column=label)
-            rows.add_column(Text(label), key=column, width=width)
+                labels[column] = words["picker_sorted"].format(column=label)
+        self._column_widths = widths = self._fit(
+            rows, labels, compact=compact, visible=self._visible()
+        )
+        for column, width in widths.items():
+            rows.add_column(Text(labels[column]), key=column, width=width)
         visible = self._visible()
         group = None
         first_key = None
@@ -1243,15 +1377,31 @@ class ProviderModelTable(ModelTable, inherit_bindings=False):
             )
 
 
-def _picker_status(entry: ModelCatalogEntry) -> str:
+#: The least the name keeps before the capabilities give way, and the least
+#: the capabilities keep (they fold beyond it). The name folds first: the
+#: capabilities stay on one line (operator 2026-12-05, review F1).
+_PICKER_NAME_LEAST = 12
+#: Below this much room for the name, columns keep one free cell, not two.
+_PICKER_NAME_ROOMY = 24
+_PICKER_CAPS_LEAST = 14
+
+
+def _picker_status(entry: ModelCatalogEntry, *, short: bool = False) -> str:
+    """The status in the design's words; short, one line, for the list."""
+    word = _picker_status_word(entry)
+    words = tui_design().words
+    return words.get(word + "_short", words[word]) if short else words[word]
+
+
+def _picker_status_word(entry: ModelCatalogEntry) -> str:
     reason = (entry.status_reason or "").casefold()
     if entry.status == "failed" and (
         re.search(r"\b401\b|\bunauthorized\b|\binvalid_api_key\b", reason)
         or ("key" in reason and ("refus" in reason or "invalid" in reason))
     ):
-        return tui_design().words["picker_status_refused"]
+        return "picker_status_refused"
     state = "untested" if entry.status == "listed" else entry.status
-    return tui_design().words["picker_status_" + state]
+    return "picker_status_" + state
 
 
 def _detail_rows(
@@ -1331,15 +1481,17 @@ class ModelDetailsScreen(ModalScreen[None]):
     """Everything known about one model, with where each value came from."""
 
     CSS = """
-    ModelDetailsScreen { align: center middle; }
-    #md { width: 80; height: auto; max-height: 90%; border: round $accent; padding: 1 2; background: $panel; }
+    /* A flat dimmed margin like the picker window's; the page beneath does
+       not show through (A23 f4, item 3). */
+    ModelDetailsScreen { align: center middle; background: $background-darken-1; }
+    #md { width: 96%; max-width: 80; height: auto; max-height: 90%; border: round $accent; border-title-color: $accent; border-title-style: bold; padding: 1 2; background: $panel; }
     #md Horizontal { height: auto; }
     #md .mdv { width: 1fr; height: auto; }
     #md .mdk { width: 14; color: $text-muted; }
     ModelDetailsScreen.-page #md-title { margin-bottom: 1; }
     """
     BINDINGS = [
-        Binding("escape,i,q", "close", tui_design().words["button_close"]),
+        Binding("escape,d,i,q", "close", tui_design().words["button_close"]),
         Binding("question_mark", "keys", show=False),
     ]
 
@@ -1390,7 +1542,10 @@ class ModelDetailsScreen(ModalScreen[None]):
                     yield Static(value, classes="mdv", markup=False)
 
     def on_mount(self) -> None:
-        self.query_one("#md", VerticalScroll).focus()
+        box = self.query_one("#md", VerticalScroll)
+        # The window says which model it is about (A23 f4, item 3).
+        box.border_title = self._entry.display_name or self._entry.model_id
+        box.focus()
 
     def action_close(self) -> None:
         self.dismiss(None)

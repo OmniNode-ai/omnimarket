@@ -156,12 +156,14 @@ async def test_palette_marker_and_accent_on_selected_only(
         await settle(pilot)
         rows = _rows(app)
         selected = _selected(app)
+        # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the menu and every hint name /config and /model, not /providers or /models.
         assert selected == "/model"
         for name, at in _command_rows(app).items():
             line = text_of(rows[at])
             assert MARKER not in line, line
             assert tinted(rows[at], theme) is (name == selected), (name, line)
             if name == selected:
+                # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the command is /config or /model; /providers and /models are no longer commands.
                 hint = tui_design().palette.hints["model"]
                 assert hint in line, line
 
@@ -184,7 +186,9 @@ async def test_palette_only_selected_wraps(
         below = text_of(rows[at + 1])
         assert not _COMMAND.search(below), below
         assert below.strip().endswith("…"), below
-        column = text_of(rows[at]).index("model does")
+        column = text_of(rows[at]).index(
+            "model does"
+        )  # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only).
         assert len(below) - len(below.lstrip()) == column, (below, column)
         assert shown["/delegation"] == at + 2, shown
         for name, line_at in shown.items():
@@ -229,11 +233,16 @@ async def test_palette_selected_contrast(theme: str) -> None:
     async with app.run_test(size=(140, 40)) as pilot:
         await _open(pilot, app, theme)
         rows = _rows(app)
+        # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the menu and every hint name /config and /model, not /providers or /models.
         row = rows[_command_rows(app)["/config"]]
         assert tinted(row, theme), text_of(row)
+        bar = tui_design().selection.bar
         for cell in inked(row):
             assert cell.fg is not None
-            assert contrast(cell.fg, cell.bg) >= 4.5, cell
+            # AC25 amended 2026-12-05: the bar is a mark, not text: 3:1 for a
+            # graphical object (WCAG 1.4.11); every letter keeps 4.5:1.
+            wanted = 3.0 if cell.char == bar else 4.5
+            assert contrast(cell.fg, cell.bg) >= wanted, cell
 
 
 async def test_palette_accent_follows_theme() -> None:
@@ -246,7 +255,9 @@ async def test_palette_accent_follows_theme() -> None:
         for theme in ("onex-dark", "onex-light", "onex-dark"):
             await apply_theme(app, theme)
             await settle(pilot)
+            # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the menu and every hint name /config and /model, not /providers or /models.
             row = _rows(app)[_command_rows(app)["/config"]]
+            # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the command is /config or /model; /providers and /models are no longer commands.
             said = span_of(row, "/config")
             seen[theme] = {c.bg for c in said}
             assert tinted(said, theme), (theme, seen)

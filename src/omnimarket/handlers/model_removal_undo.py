@@ -128,6 +128,8 @@ def put_back(snapshot: ModelRemovalSnapshot) -> bool:
         if snapshot.before.rows != snapshot.after.rows:
             conn = sqlite3.connect(store_path)
             try:
+                # OMN-26620 AC119: a replaced row may hold a key; clear what it frees.
+                conn.execute("PRAGMA secure_delete = ON")
                 for table, row in snapshot.before.rows:
                     columns = ", ".join(name for name, _ in row)
                     marks = ", ".join("?" for _ in row)

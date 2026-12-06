@@ -40,7 +40,8 @@ __all__ = ["offline"]
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 #: A model the stub provider listing holds.
 _PICKED = "qwen/qwen3.8-27b"
-_WARNING = "No model can run tasks yet. Add a provider on the Providers tab."
+# Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the menu and every hint name /config and /model, not /providers or /models.
+_WARNING = "No model can run tasks yet. Add a provider on Providers (/config)."
 
 
 class _Store(Backend):

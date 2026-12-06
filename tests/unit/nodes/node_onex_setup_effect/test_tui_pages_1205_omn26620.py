@@ -165,13 +165,14 @@ async def test_each_task_row_has_a_coloured_mark(history) -> None:
     async with the_app.run_test(size=(180, 46)) as pilot:
         await _delegation(pilot)
         shown = " ".join(screen_text(the_app).split())
-        done, back = _colours_of(the_app, "✓"), _colours_of(the_app, "↩")
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 7): ↩ has a colour-emoji form; the hand-back mark is now ←.
+        done, back = _colours_of(the_app, "✓"), _colours_of(the_app, "←")
         success, warning = _colour(the_app, "success"), _colour(the_app, "warning")
     assert "✓ Done" in shown, shown
-    assert "↩ Claude" in shown, shown
+    assert "← Claude" in shown, shown
     assert done, "no ✓ on screen"
     assert all(_near(c, success) for c in done), done
-    assert back, "no ↩ on screen"
+    assert back, "no ← on screen"
     assert all(_near(c, warning) for c in back), back
 
 
@@ -235,7 +236,8 @@ async def test_a_provider_you_can_add_says_what_enter_does() -> None:
         await settle(pilot, 12)
         await pilot.press("down", "down")  # past the heading, onto Anthropic
         await settle(pilot, 6)
-        lines = screen_text(the_app).splitlines()
+        # AC25 amended 2026-12-05: the selected row's bar is in the margin.
+        lines = screen_text(the_app).replace("\u258c", " ").splitlines()
     # The list row, not the details panel titled "Anthropic" beside it.
     anthropic = next(line for line in lines if "│  Anthropic " in line)
     assert "add a key" in anthropic, anthropic

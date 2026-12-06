@@ -194,9 +194,11 @@ async def test_each_switch_is_the_pill_in_the_theme_colours(theme: str) -> None:
     assert "ON" in claude.drawn.plain
     assert "OFF" in codex.drawn.plain
     assert on_paint["track"] == found["toggle-on"], on_paint
-    assert on_paint["knob"] == on_paint["ink"] == found["success"], on_paint
+    # Amended 2026-12-05 (operator: more contrast): the tracks stand out from
+    # the page, so the word and knob take the colour that reads best on them
+    # (measured in test_delegation_switching_1205 C1), not green and grey.
+    assert on_paint["knob"] == on_paint["ink"], on_paint
     assert off_paint["track"] == found["toggle-off"], off_paint
-    assert off_paint["ink"] == found["muted"], off_paint
     assert off_paint["knob"] not in (off_paint["ink"], off_paint["track"]), off_paint
 
 
@@ -209,9 +211,11 @@ async def test_the_window_is_the_size_of_the_other_tabs(size: tuple[int, int]) -
         for tab in ("config", "model", "delegation", "dashboard"):
             await sup.open_tab(pilot, app, tab)
             box = app.screen.query_one("#deleg, #form, #pick, #board")
-            boxes[tab] = (box.outer_size.width, box.outer_size.height)
+            boxes[tab] = (box.outer_size.width, box.region.y)
             app.pop_screen()
             await sup.settle(pilot, 3)
+    # A9 amended 2026-12-05 ("fit, pairs end together"): every tab starts in one
+    # place at one width; a page that fits its words ends where they end.
     assert len(set(boxes.values())) == 1, boxes
 
 

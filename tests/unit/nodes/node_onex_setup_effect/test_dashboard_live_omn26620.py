@@ -223,7 +223,9 @@ async def test_the_week_panel_has_no_empty_gap(size: tuple[int, int]) -> None:
         await start(pilot)
         await command(pilot, "dashboard")
         screen = the_app.screen
-        figures = screen.query_one("#week-figures").region
+        # 2026-12-05: from 40 rows the figures are tiles; the line sits under them.
+        tiles = screen.query_one("#week-tiles")
+        figures = (tiles if tiles.display else screen.query_one("#week-figures")).region
         problem = screen.query_one("#usage-problem").region
         # 2026-12-05: the chart draws tasks beside them; the line sits right under.
         assert screen.query_one("#week-chart").display

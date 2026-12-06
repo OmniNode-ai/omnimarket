@@ -468,6 +468,11 @@ _REFERENCE_RECOVERY = {
         "Run onex delegation on, or switch it on in onex under /delegation.",
         "step failed; run onex delegation on again.",
         "review onex delegation status before retrying off.",
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 24): the onex CLI names
+        # its own commands, not a tab of the onex TUI (AC136); models is a
+        # customer group in omnibase_core since OMN-26615.
+        "Add one with onex models add <provider>,",
+        "Run onex models list to see why.",
     },
     "omnimarket/nodes/node_onex_setup_effect/handlers/handler_setup_claude.py": {
         "then run onex delegation on again.",

@@ -108,7 +108,10 @@ def _assert_kept(made: Any, height: int, rows: int) -> None:
     claude, today = cards["Claude Code"].region, cards["Today"].region
     recent = cards["Recent tasks"].region
     lines = screen_lines(made)
-    assert not lines[claude.y - 1].strip(), screen_text(made)  # under the title
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 40): below 30 rows
+    # there is no blank row under the title.
+    if height >= 30:
+        assert not lines[claude.y - 1].strip(), screen_text(made)  # under the title
     assert recent.y == max(claude.bottom, today.bottom) + 1, screen_text(made)
     assert recent.bottom == height - 2, screen_text(made)
     assert "Recent tasks" in screen_text(made)
@@ -136,7 +139,10 @@ async def test_a_refusal_keeps_the_tasks_and_the_spacing(
         assert "was not switched off" in _words(made)
         assert "████" in screen_text(made)  # the switch
         seen = _left_panel(made)
-        for _ in range(4):
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 39): the page is
+        # inset one column like the others, so the long fix wraps to one more
+        # line and takes one more page at 80x24.
+        for _ in range(6):
             await pilot.press("pagedown")
             await settle(pilot, 2)
             seen += " " + _left_panel(made)

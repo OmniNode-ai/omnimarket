@@ -83,7 +83,11 @@ async def test_typing_on_the_list_searches():
         assert table.query_one("#mt-search").value == "qwen"
         assert "1 of 2" in screen_text(made)
         await pilot.press("z")
-        assert "No model matches 'qwenz'. Esc clears the search." in screen_text(made)
+        # Amended 2026-12-06 (operator: key names lowercase in sentences too).
+        assert (
+            "No model matches 'qwenz'. Press esc to clear the search."
+            in screen_text(made)
+        )
         await pilot.press("escape", "k", "7")
         assert table.query_one("#mt-search").value == "k7"
         await pilot.press("ctrl+s")
@@ -150,10 +154,16 @@ async def test_your_models_first_ticked_with_status():
             < shown.index("ALL MODELS")
             < shown.index(_NEW)
         )
-        assert "Ready" in next(line for line in shown.splitlines() if _FIRST in line)
+        # Amended 2026-12-06 (OMN-26620 Amendment 22, AC110): full ids, never cut.
+        # The status is on the provider's name, the line above the full id.
+        lines = shown.splitlines()
+        at = next(i for i, line in enumerate(lines) if _FIRST in line)
+        assert "Ready" in lines[at - 1] or "Ready" in lines[at], lines[at - 1 : at + 1]
         assert [e.model_id for e in table.ticked] == [_FIRST]
         made.screen.query_one("#note").focus()
-        await pilot.press("k")
+        # Amended 2026-12-05 (operator chose ctrl+k): a letter on the list
+        # searches, so the key is changed with ctrl+k from anywhere.
+        await pilot.press("ctrl+k")
         assert made.screen.query("#ks-field")
 
 
@@ -193,7 +203,9 @@ async def test_show_filter_free():
 async def test_picker_tidy_words():
     async with _picker(existing=False) as (pilot, made, table, _):
         shown = screen_text(made)
-        assert "Nothing ticked yet" in shown
+        # Amended 2026-12-06 (operator fix 4, 2026-12-05): the bottom line
+        # shows only after a change; nothing is saved or ticked here yet.
+        assert "Nothing ticked yet" not in shown
         assert "$0.035" in shown
         assert "1.0M" not in shown
         assert "models found" not in shown

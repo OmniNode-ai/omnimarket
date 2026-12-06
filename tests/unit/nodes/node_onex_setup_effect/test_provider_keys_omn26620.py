@@ -66,16 +66,19 @@ async def test_available_provider_hint_shows_only_working_keys(
         await start(pilot)
         await command(pilot, "config")
         assert _hint(the_app) == (
-            "enter models · t test · k change key · x remove · esc back · ? keys"
+            # Amended 2026-12-05 (key audit 6, operator approved): ctrl+k changes the key.
+            "enter models · t test · ctrl+k change key · x remove · esc back · ? keys"
         )
         await _select_provider(pilot, the_app, "anthropic")
         hint = _hint(the_app)
         assert hint == "enter add · esc back · ? keys", hint
-        for inactive in ("t test", "k change key", "x remove", "enter models"):
+        # Amended 2026-12-05 (key audit 6, operator approved): ctrl+k changes the key.
+        for inactive in ("t test", "ctrl+k change key", "x remove", "enter models"):
             assert inactive not in hint, (inactive, hint)
         await _select_provider(pilot, the_app, "openrouter")
         assert _hint(the_app) == (
-            "enter models · t test · k change key · x remove · esc back · ? keys"
+            # Amended 2026-12-05 (key audit 6, operator approved): ctrl+k changes the key.
+            "enter models · t test · ctrl+k change key · x remove · esc back · ? keys"
         )
 
 
@@ -88,7 +91,8 @@ async def test_empty_providers_row_hint_hides_row_actions() -> None:
         await command(pilot, "config")
         hint = _hint(the_app)
         assert hint == "enter add · esc back · ? keys", hint
-        for inactive in ("t test", "k change key", "x remove"):
+        # Amended 2026-12-05 (key audit 6, operator approved): ctrl+k changes the key.
+        for inactive in ("t test", "ctrl+k change key", "x remove"):
             assert inactive not in hint, (inactive, hint)
         await _select_provider(pilot, the_app, "anthropic")
         assert _hint(the_app) == "enter add · esc back · ? keys"
@@ -103,7 +107,8 @@ async def test_local_provider_hint_omits_change_key() -> None:
         await _select_provider(pilot, the_app, "local")
         hint = _hint(the_app)
         assert hint == "enter models · t test · x remove · esc back · ? keys", hint
-        assert "k change key" not in hint, hint
+        # Amended 2026-12-05 (key audit 6, operator approved): ctrl+k changes the key.
+        assert "change key" not in hint, hint  # ctrl+k since 2026-12-05
 
 
 @pytest.mark.parametrize("size", _SIZES)

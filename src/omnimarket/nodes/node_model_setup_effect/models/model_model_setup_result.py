@@ -36,6 +36,9 @@ class ModelModelTestResult(BaseModel):
     #: How long the model took to answer, as the run's receipt measured it
     #: (OMN-26620 AC33); ``None`` when it was not measured.
     duration_ms: int | None = Field(default=None, gt=0)
+    #: OMN-26620 AC111: for one of OpenRouter's routers, the model OpenRouter
+    #: picked to answer the test; ``None`` for every other model.
+    answered_by: str | None = None
 
 
 class ModelModelLocalModel(BaseModel):

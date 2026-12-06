@@ -176,6 +176,7 @@ from omnimarket.inference.provider_quota_state import (
     read_provider_quota_snapshot,
 )
 from omnimarket.inference.provider_response_error import (
+    NO_RETRY_MARKER,
     provider_failure_class_from_error_message,
 )
 from omnimarket.inference.task_class_authority import (
@@ -947,6 +948,8 @@ def _inference_error_failure_class(error_message: str) -> EnumDelegationFailureC
     # sentence can contain "unavailable" or a status number.
     if EnumDelegationFailureClass.PROVIDER_BILLING.value in normalized:
         return EnumDelegationFailureClass.PROVIDER_BILLING
+    if EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED.value in normalized:
+        return EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED
     if EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND.value in normalized:
         return EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND
     # OMN-20154: a status the provider actually answered outranks any word in
@@ -3900,8 +3903,13 @@ class HandlerDelegationWorkflow:
             # may still escalate to the next responder (INV-063).
             typed_account_or_model_refusal = failure_class in (
                 EnumDelegationFailureClass.PROVIDER_BILLING,
+                EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED,
                 EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND,
             )
+            # OMN-26620 Amendment 23, item 5: a provider that sent
+            # ``x-should-retry: false`` (Anthropic, Reflection) said asking again
+            # cannot help; the call path carries that as a marker in the text.
+            provider_said_do_not_retry = NO_RETRY_MARKER in response.error_message
             if typed_account_or_model_refusal:
                 customer_route = (
                     resolve_byok_backend_by_id(
@@ -3922,6 +3930,7 @@ class HandlerDelegationWorkflow:
                     attempt_cost_usd,
                     prompt_tokens=response.prompt_tokens,
                     completion_tokens=response.completion_tokens,
+                    provider_said_do_not_retry=provider_said_do_not_retry,
                 )
                 if customer_retry_intents is not None:
                     return customer_retry_intents
@@ -3933,7 +3942,11 @@ class HandlerDelegationWorkflow:
             # ``next_eligible_tier`` walks to the next (possibly paid/cloud)
             # tier below. A no-answer response can also move to a different
             # responder; it says nothing about whether that responder can answer.
-            if error_retryable and not typed_account_or_model_refusal:
+            if (
+                error_retryable
+                and not typed_account_or_model_refusal
+                and not provider_said_do_not_retry
+            ):
                 sibling_retry_intents = self._maybe_retry_sibling_backend(
                     workflow,
                     failed_backend_ref=workflow.routing_decision.selected_backend_ref,
@@ -5178,6 +5191,7 @@ class HandlerDelegationWorkflow:
         *,
         prompt_tokens: int,
         completion_tokens: int,
+        provider_said_do_not_retry: bool = False,
     ) -> list[BaseModel] | None:
         """Advance the captured customer model list, then bounded same-model retry."""
 
@@ -5206,6 +5220,7 @@ class HandlerDelegationWorkflow:
             workflow,
             max_retries_for=byok_backend_max_retries,
             is_blocked=is_blocked,
+            provider_said_do_not_retry=provider_said_do_not_retry,
         )
         if retry is None:
             return None

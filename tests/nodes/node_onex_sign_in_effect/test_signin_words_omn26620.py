@@ -99,7 +99,9 @@ def test_an_unreachable_server_is_named_in_words(
         lambda: httpx.Client(transport=httpx.MockTransport(refuse)),
     )
     said = _said(login_command, "--code", "--timeout", "10")
-    assert _SERVICE in said
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 22): no connection now
+    # names the service by its plain name, OmniNode, not the environment.
+    assert "Could not reach OmniNode." in said
     _no_bare_dev(said)
 
 

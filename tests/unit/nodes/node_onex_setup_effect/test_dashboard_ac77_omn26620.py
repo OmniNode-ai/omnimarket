@@ -52,7 +52,8 @@ __all__ = ["offline"]
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 
-SAVED = "Saved = what Claude would have cost, minus what your models cost."
+# Amended 2026-12-06 (OMN-26620 Amendment 23, item 29): Claude Code, one name.
+SAVED = "Saved = what Claude Code would have cost, minus what your models cost."
 
 
 def _metering(*rows: tuple[str, int, int, str | None, str | None]) -> Backend:
@@ -108,9 +109,15 @@ async def test_saved_sentence_whole(size: tuple[int, int]) -> None:
         await command(pilot, "dashboard")
         local = the_app.screen.query_one("#local-panel").region
         cloud = the_app.screen.query_one("#cloud-panel").region
-        assert cloud.y == local.y
-        assert cloud.x == local.right + 1
-        assert cloud.width * 2 < local.width
+        if size == (80, 24):
+            # Amended 2026-12-06 (OMN-26620 Amendment 23, item 37): below 30
+            # rows Cloud is said on the local dashboard's one line, no panel.
+            assert not cloud.area
+            assert "Cloud: coming soon" in screen_lines(the_app)[local.y]
+        else:
+            assert cloud.y == local.y
+            assert cloud.x == local.right + 1
+            assert cloud.width * 2 < local.width
         week = panels(the_app)["Last 7 days"]
         if size == (80, 24):
             # AC48 made the page longer, so scroll to the panel, not by a page.
@@ -231,7 +238,10 @@ async def test_unreadable_week_keeps_definition() -> None:
         await command(pilot, "dashboard")
         body = text_in(the_app, panels(the_app)["Last 7 days"])
         assert SAVED in body
-        assert body.index(SAVED) > body.index("Press r")
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 33): nothing recorded
+        # yet is calm ("No tasks yet"), not the "Press r" error; the definition
+        # is still the last sentence.
+        assert body.index(SAVED) > body.index("No tasks yet")
 
 
 async def test_narrow_chart_large_amounts_are_legible() -> None:

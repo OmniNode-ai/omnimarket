@@ -113,8 +113,50 @@ def box(
     panel.line((indent + bottom_left + flat * width + bottom_right, "muted"))
 
 
+#: Where a long value may fold inside a run of letters: after one of these.
+_FOLD_AFTER = ".:/·,"
+
+
+def _chars_in(text: str, cells: int) -> int:
+    """How many of ``text``'s first letters fit in ``cells`` cells."""
+    used = 0
+    for at, char in enumerate(text):
+        used += cell_len(char)
+        if used > cells:
+            return at
+    return len(text)
+
+
+def fold(value: str, room: int) -> list[str]:
+    """``value`` in lines of at most ``room`` cells (2026-12-05: an address was
+    cut mid-word at the panel's edge). A line ends at a space when one falls at
+    least half way along it, else after a "." ":" "/" "·" or "," that fits;
+    with neither, at the room."""
+    pieces: list[str] = []
+    rest = value
+    while cell_len(rest) > room > 0:
+        fits = max(1, _chars_in(rest, room))  # in cells: wide letters (R2-9)
+        head = rest[: fits + 1]  # a space just past the room still ends the line
+        space = head.rfind(" ")
+        mark = max(
+            (at + 1 for at, char in enumerate(rest[:fits]) if char in _FOLD_AFTER),
+            default=0,
+        )
+        cut = space if space >= fits // 2 else mark or fits
+        pieces.append(rest[:cut].rstrip())
+        rest = rest[cut:].lstrip()
+    pieces.append(rest)
+    return pieces
+
+
 def details(
-    model: ShownModel, *, then: str, say: Say, style: Style, named: bool = False
+    model: ShownModel,
+    *,
+    then: str,
+    say: Say,
+    style: Style,
+    named: bool = False,
+    width: int = 0,
 ) -> Text:
     """The Details panel (OMN-26620 AC73, AC75); ``then`` is the sentence on
     what is tried after the first, "" while delegation's order is not read."""
@@ -135,7 +177,11 @@ def details(
     panel.line()
 
     def fact(name: str, value: str) -> None:
-        panel.line((say(name).ljust(_LABEL), "muted"), (value, "foreground"))
+        room = width - _LABEL if width > _LABEL + 8 else 0
+        first, *more = fold(value, room) if room else [value]
+        panel.line((say(name).ljust(_LABEL), "muted"), (first, "foreground"))
+        for piece in more:  # under the value, not under the label
+            panel.line((" " * _LABEL, "muted"), (piece, "foreground"))
 
     fact("model_last_test", model.last_test or say("model_never_tested"))
     fact("model_provider", model.provider)

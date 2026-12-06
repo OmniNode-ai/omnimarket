@@ -60,7 +60,8 @@ async def test_delegation_names_first_model(size: tuple[int, int]) -> None:
         warning = text_in(the_app, the_app.screen.query_one("#dnote"))
         assert (
             " ".join(warning.split())
-            == "No model can run tasks yet. Add a provider on the Providers tab."
+            # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the menu and every hint name /config and /model, not /providers or /models.
+            == "No model can run tasks yet. Add a provider on Providers (/config)."
         )
         await pilot.click("#deleg-models")
         await settle(pilot)
@@ -97,7 +98,11 @@ async def test_task_outcome_words(size: tuple[int, int]) -> None:
             task_line = next(line for line in words.splitlines() if task.title in line)
             task_line = task_line[: rows.scrollable_content_region.width]
             outcome = "Done" if task.ok else "Failed"
-            assert task_line.rstrip().endswith(outcome), task_line
+            # Amended 2026-12-06 (OMN-26620 Amendment 23, item 39): a cost not
+            # recorded shows "-" under Cost, after the outcome.
+            assert task_line.rstrip().removesuffix("-").rstrip().endswith(outcome), (
+                task_line
+            )
             status_columns.add(task_line.index(outcome))
             # 2026-12-05: each outcome carries its own mark, nothing else.
             assert ("✓ Done" if task.ok else "✗ Failed") in task_line, task_line
@@ -110,12 +115,12 @@ async def test_task_outcome_words(size: tuple[int, int]) -> None:
         await settle(pilot)
         wrapped = text_in(the_app, rows)
         assert "Preserve the entire" in wrapped, wrapped
-        # On a short screen the continuation of a long row is scrollable.
-        rows.scroll_end(animate=False)
-        await settle(pilot)
-        continuation = text_in(the_app, rows)
-        assert "word" in continuation.split(), continuation
-        assert "…" not in wrapped + continuation
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, AC151): a long title
+        # is one line cut with "…", its outcome whole after the model.
+        (long_row,) = [ln for ln in wrapped.splitlines() if "Preserve" in ln]
+        assert "…" in long_row, long_row
+        assert "word" not in long_row.split(), long_row
+        assert "✓ Done" in long_row, long_row
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -132,7 +137,10 @@ async def test_no_seven_days_on_delegation(size: tuple[int, int]) -> None:
         # AC76 uses the same handoff label in Today and Recent tasks.
         for phrase in (
             "8 by your models",
-            "5 back to Claude",
+            # Amended 2026-12-06 (OMN-26620 Amendment 23, item 6): "Claude Code"
+            # is kept in one piece, so a narrow panel wraps before it.
+            "5 back to",
+            "Claude Code",
             "$0.79 saved",
             "$0.08 spent",
         ):
@@ -142,8 +150,11 @@ async def test_no_seven_days_on_delegation(size: tuple[int, int]) -> None:
         assert recent.right == cards["Today"].region.right == size[0]
         assert recent.y == cards["Today"].region.bottom + 1
         assert recent.bottom == size[1] - 2
-        for card in cards.values():
-            assert card.styles.padding == (1, 2, 1, 2)
+        for name, card in cards.items():
+            # AC25 amended 2026-12-05: Recent tasks gives its first cell to the
+            # selected row's bar, so its words stay two cells in.
+            left = 1 if name == "Recent tasks" else 2
+            assert card.styles.padding == (1, 2, 1, left), name
         assert screen_lines(the_app)[-1].rstrip().endswith("esc back · ? keys")
 
 

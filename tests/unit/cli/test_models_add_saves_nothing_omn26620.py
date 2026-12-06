@@ -130,7 +130,13 @@ class _Pinned:
         )
         tested = model or local
         if tested is None:
-            provider = backend_id.removeprefix("byok-").replace("-", "_")
+            # Amended 2026-12-06 (OMN-26620 Amendment 23, item 13): Anthropic's
+            # default row is the native one, backend id "byok-anthropic-native".
+            provider = (
+                backend_id.removeprefix("byok-")
+                .removesuffix("-native")
+                .replace("-", "_")
+            )
             tested = resolve_local_byok_credential_models(provider)[0]
         if tested in self.failing:
             return 1, "", self.failing[tested]
