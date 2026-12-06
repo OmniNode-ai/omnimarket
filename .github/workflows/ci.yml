@@ -2731,13 +2731,8 @@ jobs:
           fi
           uv run python -m omnimarket.nodes.node_effect_bypass_scan_effect check "${args[@]}"
 
-  # OMN-16344: release-identity gate — the mechanism that keeps dev's
-  # project.version permanently ahead of the last published tag, matching
-  # omnibase_core (OMN-13411) and omnibase_infra (OMN-13412). omnimarket had no
-  # such gate, which is why dev sat at 0.4.8 — identical to the published
-  # v0.4.8 tag — while carrying seven commits of src/ changes, so one version
-  # string named two distinct code states and a release could not be cut
-  # without a manual hand-bump first.
+  # OMN-26770: release-identity compares versions on release refs and release PRs.
+  # A branch and a feature PR can change packaged source at the published version.
   #
   # fetch-depth: 0 is REQUIRED, not incidental, and OMN-18443 made it doubly so.
   # The gate resolves the latest published version from the tags REACHABLE FROM
@@ -2770,15 +2765,43 @@ jobs:
       - name: No code merged onto a published version without a bump (OMN-16344)
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref || 'dev' }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref || '' }}
+          # Match the pull request predicate in auto-tag-on-merge.yml before it merges.
+          RELEASE_PR: >-
+            ${{ contains(github.event.pull_request.labels.*.name, 'release') ||
+                startsWith(github.event.pull_request.title, 'release:') ||
+                startsWith(github.event.pull_request.title, 'chore: release') ||
+                startsWith(github.event.pull_request.title, 'chore(release)') }}
         run: |
           set -euo pipefail
           BASE="${BASE_REF}"
           git fetch --quiet origin "${BASE}" || true
-          # OMN-21940: omnibase_core's runtime, at the tag the pre-commit hook
-          # 'check-release-identity' pins.
-          uv run --no-project --with 'omnibase-core @ git+https://github.com/OmniNode-ai/omnibase_core@dev-20261101023710-a66b5ff79cc0' \
+          # SYNC with the pre-commit hook 'check-release-identity', which runs in branch context.
+          CONTEXT=branch
+          case "${GITHUB_REF}" in
+            refs/tags/*|refs/heads/main|refs/heads/release/*) CONTEXT=release ;;
+          esac
+          if [[ "${BASE}" == main || "${HEAD_REF}" == release/* || "${RELEASE_PR:-false}" == true ]]; then
+            CONTEXT=release
+          fi
+          echo "release-identity context: ${CONTEXT}"
+          # OMN-21940: omnibase_core's runtime, at the rev the pre-commit hook
+          # 'check-release-identity' pins. OMN-26770: that rev is the omnibase_core
+          # commit that adds --context, read from .pre-commit-config.yaml so the
+          # hook and this gate cannot drift apart.
+          REV="$(uv run --no-project --with pyyaml python -c '
+          import yaml
+          config = yaml.safe_load(open(".pre-commit-config.yaml"))
+          print(next(
+              repo["rev"]
+              for repo in config["repos"]
+              for hook in repo.get("hooks") or []
+              if hook["id"] == "check-release-identity"
+          ))
+          ')"
+          uv run --no-project --with "omnibase-core @ git+https://github.com/OmniNode-ai/omnibase_core@${REV}" \
             python -m omnibase_core.nodes.node_release_identity_check_compute.runtime_release_identity_check \
-            --root . --base "origin/${BASE}"
+            --root . --base "origin/${BASE}" --context "${CONTEXT}"
 
   wire-compatibility-gate:
     name: Wire Compatibility Gate

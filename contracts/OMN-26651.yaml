@@ -108,3 +108,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_model_setup_effect/test_omn26867_local_url_written_where_test_reads.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26651-stage-two-bar-guard-clean
+  description: With dev merged a third time, the memory pilot's stage-two bar names the lab chat and embedding models by role, not by id, so the guard reads no new finding in it and the lab-value inventory test passes; the freeze listing is hashed over the reworded bar and the pilot's frozen-hash tests pass.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/ci/test_omn26651_hardcoded_model_config_wiring.py -q --no-cov -n 0 -p no:randomly -k "stage_two"
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/ci/test_no_lab_values_in_product_source_omn19184.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
