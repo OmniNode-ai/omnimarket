@@ -124,3 +124,43 @@ def test_memory_effect_schema_refs_resolve_to_canonical_classes(node_name: str) 
         _resolve(schema_ref).__module__.startswith("omnimemory.")
         for schema_ref in schema_refs
     )
+
+
+@pytest.mark.unit
+def test_memory_retrieval_response_topic_carries_the_response_schema() -> None:
+    """The retrieval node's published response topic is bound to the canonical response model."""
+    response_topic = "onex.evt.omnimemory.memory-retrieval-response.v1"
+    contract_path = Path(
+        resources.files("omnimarket.nodes")  # type: ignore[arg-type]
+        / "node_memory_retrieval_effect"
+        / "contract.yaml"
+    )
+    event_bus = yaml.safe_load(contract_path.read_text())["event_bus"]
+
+    assert response_topic in event_bus["publish_topics"]
+    schema_ref = event_bus["publish_topic_metadata"][response_topic]["schema_ref"]
+    assert _resolve(schema_ref).__name__ == "ModelMemoryRetrievalResponse"
+
+
+REMOVED_SHIM_MODULES = (
+    "model_handler_db_mock_config",
+    "model_handler_graph_mock_config",
+    "model_handler_memory_retrieval_config",
+    "model_handler_qdrant_mock_config",
+)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("module_name", REMOVED_SHIM_MODULES)
+def test_shims_for_modules_omnimemory_removed_are_gone(module_name: str) -> None:
+    """omninode-memory 0.18.18 removed these modules; no omnimarket shim may remain."""
+    models_dir = (
+        Path(__file__).resolve().parents[1]
+        / "src"
+        / "omnimarket"
+        / "nodes"
+        / "node_memory_retrieval_effect"
+        / "models"
+    )
+
+    assert not (models_dir / f"{module_name}.py").exists()
