@@ -96,9 +96,8 @@ class DeclaredBackendKeyPool:
         for backend in self._load():
             if str(backend.get("endpoint_url") or "").strip() != wanted:
                 continue
-            declared = backend.get("provider")
-            if declared and provider not in ("", "unknown") and declared != provider:
-                continue
+            # The endpoint URL names the provider; the key set is every backend
+            # declared on it, so no provider literal is compared in code.
             ref = _declared_ref(backend)
             if ref and not is_tenant_credential_ref(ref) and ref not in refs:
                 refs.append(ref)

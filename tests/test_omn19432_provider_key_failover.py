@@ -309,3 +309,24 @@ def test_refusal_log_line_carries_no_key_reference(
     lines = [r.getMessage() for r in caplog.records]
     assert lines, "a refused key must still be logged"
     assert all(KEY_A not in line and KEY_B not in line for line in lines)
+
+
+def test_failover_handler_adds_no_route_selecting_comparison() -> None:
+    """The deployment-fact gate counts route-selecting comparisons; the handler carries none.
+
+    The route is chosen by declared configuration, never by a literal in code, so the key
+    pool must not branch on a provider literal.
+    """
+    from pathlib import Path
+
+    from omnimarket.nodes.node_deployment_fact_gate_effect.handlers.handler_routing_in_code import (
+        routing_branches,
+    )
+
+    rel = (
+        "src/omnimarket/nodes/node_llm_delegation_call_effect/handlers/"
+        "handler_provider_key_failover.py"
+    )
+    root = Path(__file__).resolve().parents[1]
+    found = routing_branches([(rel, (root / rel).read_text(encoding="utf-8"))])
+    assert dict(found) == {}, dict(found)

@@ -104,3 +104,11 @@ dod_evidence:
       - check_type: "command"
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19432 --kind test -- uv run --frozen pytest tests/test_omn19432_provider_key_failover.py -q --no-cov -p no:randomly'
         cwd: "."
+  - id: "dod-omn19432-key-failover-no-route-compare"
+    description: "The key failover handler carries no route-selecting comparison, counted by the deployment-fact gate's own routing_branches over the handler source."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_omn19432_provider_key_failover.py -q -k route_selecting"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC5"]
