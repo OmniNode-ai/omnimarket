@@ -65,6 +65,13 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_ticket_closer_scheduled_effect/test_contract_candidate_source.py -k "unread" -q --no-cov -n 0
         cwd: .
+  - id: dod-omn26878-lab-value-gate-green
+    description: "The stage-two memory pilot bar carries no lab model name, so the lab-values-in-product-source gate passes on this branch (Tests split 15 was red on it); the freeze listing is regenerated in the same change and the freeze check still passes."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/ci/test_no_lab_values_in_product_source_omn19184.py -q --no-cov -n 0
+        cwd: .
   - id: dod-omn26878-integration-proof
     description: "The change runs on a lab host at the pushed head through the node's own tests and the sibling contract lookup, and the watcher merge index names the 2026-12-03 merge tickets from the live watcher state; hosted CI cannot reach the lab, so the local Done gate runs this unbound check after the branch install on dev."
     source: manual
