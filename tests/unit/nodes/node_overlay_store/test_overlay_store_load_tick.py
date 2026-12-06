@@ -76,6 +76,11 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     git(clone, "commit", "-q", "-m", "x")
     git(clone, "update-ref", "refs/remotes/origin/main", "HEAD")
     monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(clone / "overlays"))
+    # The resolver also reads the registry's own overlay roots from OMNI_HOME, OMNIBASE_PATH and HOME; a runner that
+    # sets them (the repo-evidence job does) would hand the tick that registry's overlay, so none may reach it.
+    monkeypatch.delenv("OMNI_HOME", raising=False)
+    monkeypatch.delenv("OMNIBASE_PATH", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     return root
 
 
