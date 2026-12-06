@@ -52,7 +52,10 @@ output_model:
     the row id then the error type.
 
 runtime_dispatch:
-  external_trigger: true
+  external_trigger: An operator or a reader runs the register read by hand; nothing on the bus starts this node.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_ruling_register_effect --help
+    owner: OmniNode Platform Team
 
 # The topics by role; the handler reads these and holds no topic string.
 topics:
