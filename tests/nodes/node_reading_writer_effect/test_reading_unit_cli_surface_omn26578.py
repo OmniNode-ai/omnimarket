@@ -195,3 +195,22 @@ def test_a_window_with_one_failing_piece_appends_no_friction_row() -> None:
 
     _outcomes, friction = _run(OneLaneFails(healthy_ledger()))
     assert friction == []
+
+
+def test_the_contract_binds_the_reading_unit_evidence_to_a_criterion() -> None:
+    """The hosted receipt gate controls only bound items; an unbound item leaves every bound one carried unchanged."""
+    import yaml
+
+    contract = yaml.safe_load(
+        (Path(__file__).parents[3] / "contracts" / "OMN-26578.yaml").read_text()
+    )
+    item = next(
+        i
+        for i in contract["dod_evidence"]
+        if i["id"] == "dod-omn26578-reading-writer-unit-surface"
+    )
+    declared = {
+        ac["id"] for req in contract["requirements"] for ac in req["acceptance"]
+    }
+    assert item["binds_ac"]
+    assert set(item["binds_ac"]) <= declared

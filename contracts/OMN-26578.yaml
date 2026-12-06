@@ -34,6 +34,8 @@ dod_evidence:
 - id: dod-omn26578-reading-writer-unit-surface
   description: 'The reading writer unit carries the command surface switch when its read or append command runs onex, a non-zero read exit keeps the click usage error line, and a window whose every piece fails on one read error appends one FRICTION row.'
   source: manual
+  binds_ac:
+  - AC1
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_reading_writer_effect/test_reading_unit_cli_surface_omn26578.py -q -n 0 --no-cov -p no:cacheprovider
