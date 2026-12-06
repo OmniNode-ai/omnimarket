@@ -1,9 +1,12 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The pull request titled OMN-24562 binds its customer-key work in OMN-24562's own contract.
+"""OMN-24562's contract no longer carries the customer-key criterion the ticket never had.
 
-repo-evidence / dod-verify refuses a pull request whose ticket contract carries only
-evidence items already on dev. This pins the new criterion and its evidence item.
+The ticket carries only AC1. The contract's customer-key requirement and its evidence item
+were rebound to AC1 by a declared retirement (``supersedes_ac_binding``), so this pins that
+the requirement row is gone and the evidence item's binding is retired by a declared
+rebinding, never left half bound.
+The key tests themselves still run in the suite on their own paths.
 """
 
 from __future__ import annotations
@@ -13,6 +16,8 @@ from pathlib import Path
 import yaml
 
 CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "OMN-24562.yaml"
+REQUIREMENT_ID = "req-omn24562-customer-key-removal"
+EVIDENCE_ID = "dod-omn24562-customer-key-removal"
 KEY_TESTS = (
     "tests/test_credential_publisher.py",
     "tests/unit/cli/test_omn24562_revoke_tenant_key_command.py",
@@ -20,75 +25,32 @@ KEY_TESTS = (
 )
 
 
-REQUIREMENT_ID = "req-omn24562-customer-key-removal"
-EVIDENCE_ID = "dod-omn24562-customer-key-removal"
-
-
 def _contract() -> dict:
     return yaml.safe_load(CONTRACT.read_text())
 
 
-def _by_id(rows: list[dict], row_id: str) -> dict:
-    """The one row with this id; a missing or repeated id is a failure, not a guess."""
-    found = [r for r in rows if r.get("id") == row_id]
-    assert len(found) == 1, (
-        f"expected exactly one row with id {row_id}, got {len(found)}"
-    )
-    return found[0]
-
-
-def _key_tests_missing(contract: dict) -> list[str]:
-    """Key tests the customer-key evidence item (picked by its id) does not run.
-
-    The item is picked by its id and never by position or by an acceptance id: other
-    changes append items and take acceptance ids on the shared contract.
-    """
-    item = _by_id(contract["dod_evidence"], EVIDENCE_ID)
-    commands = " ".join(c["check_value"] for c in item["checks"])
-    return [path for path in KEY_TESTS if path not in commands]
-
-
-def test_contract_declares_the_customer_key_removal_criterion() -> None:
-    requirement = _by_id(_contract()["requirements"], REQUIREMENT_ID)
-    assert requirement.get("acceptance"), (
-        "the customer-key requirement has no criterion"
-    )
-
-
-def test_the_evidence_item_binds_a_criterion_of_the_requirement() -> None:
-    contract = _contract()
-    requirement = _by_id(contract["requirements"], REQUIREMENT_ID)
-    item = _by_id(contract["dod_evidence"], EVIDENCE_ID)
-    declared = {ac["id"] for ac in requirement["acceptance"]}
-    assert item.get("binds_ac")
-    assert set(item["binds_ac"]) <= declared
-
-
-def test_a_new_evidence_item_binds_it_to_the_key_tests() -> None:
-    assert _key_tests_missing(_contract()) == []
-
-
-def test_an_item_with_the_right_id_but_without_the_key_tests_fails() -> None:
-    contract = _contract()
-    item = _by_id(contract["dod_evidence"], EVIDENCE_ID)
-    item["checks"] = [
-        {
-            "check_type": "test_passes",
-            "check_value": "uv run pytest tests/unit/test_unrelated.py -q",
-            "cwd": ".",
-        }
+def _retirements(contract: dict) -> list[dict]:
+    return [
+        r
+        for item in contract["dod_evidence"]
+        for r in item.get("supersedes_ac_binding", [])
+        if r.get("item") == EVIDENCE_ID
     ]
-    assert _key_tests_missing(contract) == list(KEY_TESTS)
 
 
-def test_a_later_item_bound_to_the_same_criterion_does_not_change_the_pick() -> None:
+def test_the_customer_key_requirement_is_not_left_on_the_contract() -> None:
+    ids = [r.get("id") for r in _contract()["requirements"]]
+    assert REQUIREMENT_ID not in ids
+
+
+def test_the_customer_key_evidence_item_is_retired_by_a_declared_binding() -> None:
     contract = _contract()
-    item = _by_id(contract["dod_evidence"], EVIDENCE_ID)
-    contract["dod_evidence"].append(
-        {
-            "id": "dod-omn24562-appended-later",
-            "binds_ac": list(item["binds_ac"]),
-            "checks": [{"check_type": "test_passes", "check_value": "uv run pytest x"}],
-        }
-    )
-    assert _key_tests_missing(contract) == []
+    retirements = _retirements(contract)
+    assert len(retirements) == 1
+    assert retirements[0]["reason_kind"] == "no_longer_applicable"
+    assert retirements[0]["reason"]
+
+
+def test_the_key_tests_still_exist_to_run_on_their_own_paths() -> None:
+    root = CONTRACT.parents[1]
+    assert [p for p in KEY_TESTS if not (root / p).is_file()] == []
