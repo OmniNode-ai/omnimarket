@@ -446,10 +446,12 @@ def test_contract_change_still_selects_the_repo_wide_gate_dir() -> None:
     This is the RED that wiring closes.
     """
     # OMN-23719: node_dispatch_worker reaches tests/conftest.py through the import
-    # graph, so its change now takes the full suite; this node's change narrows.
+    # graph, so its change now takes the full suite; this node's change narrows with room
+    # under the narrowed bound (node_remote_lane_compute's contract sat 3 seconds
+    # under it and tipped over when a change added test files).
     sel = compute_selection(
         changed_files=[
-            "src/omnimarket/nodes/node_remote_lane_compute/contract.yaml",
+            "src/omnimarket/nodes/node_work_state_projection_scheduled_effect/contract.yaml",
         ],
         adjacency_path=ADJACENCY_PATH,
         ref_name="jonah/feature",
@@ -533,7 +535,7 @@ def test_node_contract_change_selects_the_node_inventory_test() -> None:
     """
     sel = compute_selection(
         changed_files=[
-            "src/omnimarket/nodes/node_remote_lane_compute/contract.yaml",
+            "src/omnimarket/nodes/node_work_state_projection_scheduled_effect/contract.yaml",
         ],
         adjacency_path=ADJACENCY_PATH,
         ref_name="jonah/feature",

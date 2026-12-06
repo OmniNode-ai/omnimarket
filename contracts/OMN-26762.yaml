@@ -103,3 +103,10 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26762 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_idle_slot_fill_effect/test_lab_fill_ticket_source_protocol.py tests/nodes/node_idle_slot_fill_effect/test_lab_fill_coordination.py tests/nodes/node_lab_fill_selection_compute/test_lab_fill_selection_rules_overlay.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26762-selection-fixtures-narrow
+  description: 'The two change-aware selection fixtures name a contract whose change still narrows on this branch, so the tests exercise the narrowed path and not the full-suite escalation the added test files had pushed the old fixture into.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/scripts/test_detect_test_paths.py -k 'contract_change_still_selects_the_repo_wide_gate_dir or node_contract_change_selects_the_node_inventory_test' -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
