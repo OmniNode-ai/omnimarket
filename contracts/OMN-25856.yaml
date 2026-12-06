@@ -219,7 +219,6 @@ dod_evidence:
   description: 'First half of AC5, read at the local Done gate: omnimarket 6335 reads merged. The clean-review and h053 alarm-check halves are settled by that pull request and its own checks; this item reads red until 6335 merges.'
   source: manual
   execution_scope: local_done_gate
-  binds_ac: []
   checks:
   - check_type: command
     check_value: onex scm pr-view OmniNode-ai/omnimarket#6335 | grep -q '"state":"MERGED"'
