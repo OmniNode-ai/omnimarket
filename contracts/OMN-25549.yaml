@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-25549"
+title: "The cloud ingest slice's two seams hold the recorded event shape, and the forward receipt names every refusal reason"
+summary: >-
+  The lab proof of the customer-to-cloud HTTPS ingest slice (2026-12-06) sent one recorded event from a lab host through the
+  forwarder's HTTPS publisher and the batch ingest door onto the dev bus and read it back. It found two gaps: the forwarder's
+  receipt named only the first refusal reason of a run, hiding the sender's own refusal of the event (a recorded event carries ten
+  headers) behind the command topic's allow-list refusal, and no test held the recorded header shape against the sender and door
+  limits or held the wire record the door gives the producer against what the lab reader validates.
+is_seam_ticket: true
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn25549-receipt-names-every-refusal"
+    statement: >-
+      The forward receipt detail names every distinct refusal reason of the run, in the order met.
+    acceptance:
+      - id: "AC1"
+        statement: >-
+          AC1: a run with one event refused by the topic allow-list and one refused by the publisher reads both reasons in the receipt detail -- falsifier: the focused test in tests/unit/nodes/node_runtime_bus_forward_effect/test_runtime_bus_forward.py fails at the merge base, where only the first reason is named
+  - id: "req-omn25549-ingest-seams"
+    statement: >-
+      The sender-to-door and door-to-bus seams of the ingest slice each have a test that fails when either side changes shape.
+    acceptance:
+      - id: "AC2"
+        statement: >-
+          AC2: a runtime-local run's recorded header shape (ten names, none of them message-id) goes from the real PublisherHttps through the real door application with the shared event id, and the producer receives the wire record with the four stamps the lab reader validates, appended after the sender's own headers in order -- falsifier: a sender or door header limit below the recorded count refuses the event and publishes nothing, which the same test file asserts
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn25549-ac1-receipt-reasons"
+    description: >-
+      AC1: the receipt detail lists each distinct refusal reason; the test fails at the merge base, where the detail names the first only.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_runtime_bus_forward_effect/test_runtime_bus_forward.py -q --no-cov -k every_distinct"
+        cwd: "."
+  - id: "dod-omn25549-ac2-ingest-seams"
+    description: >-
+      AC2: the sender-to-door and door-to-bus seam tests pass, including the two refusal controls.
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_gateway_batch_ingest_effect/test_sender_door_seam.py -q --no-cov"
+        cwd: "."
