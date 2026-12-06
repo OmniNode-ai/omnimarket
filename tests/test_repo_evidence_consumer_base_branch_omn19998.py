@@ -72,6 +72,17 @@ def test_umbrella_evidence_line_is_in_the_form_the_prerequisite_hook_accepts() -
     assert umbrella_evidence("Body\n\nUmbrella evidence:\nTicket: OMN-26854\n") is None
 
 
+def test_umbrella_line_names_a_change_the_tree_carries() -> None:
+    """The line says the PR adds its own evidence for OMN-26854; the tree must carry that change.
+
+    A line that parses is true of any tree, so on its own it passes at the merge base and the
+    must-fail control refuses it. Tying it to the consumer filters makes it fail there.
+    """
+    assert "OMN-26854" in UMBRELLA_LINE
+    for name in CONSUMERS:
+        assert _pull_request_filter(name).get("branches") == ["dev", "main"], name
+
+
 def test_ac3_evidence_runs_a_repo_test_not_a_live_pull_request_read() -> None:
     contract = yaml.safe_load(CONTRACT.read_text())
     ac3 = next(i for i in contract["dod_evidence"] if i["binds_ac"] == ["AC3"])

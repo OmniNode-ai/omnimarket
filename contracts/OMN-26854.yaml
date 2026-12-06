@@ -44,7 +44,7 @@ dod_evidence:
         check_value: uv run pytest tests/test_repo_evidence_consumer_base_branch_omn19998.py -q --no-cov -k "known_good or known_bad"
         cwd: .
   - id: dod-omn26854-ac3-umbrella-line
-    description: "The Umbrella evidence line carried in the commit message and PR body parses in the form the ticket-contract-prerequisite hook accepts, and a line with no reason does not; fails on the base."
+    description: "The Umbrella evidence line carried in the commit message and PR body parses in the form the ticket-contract-prerequisite hook accepts, a line with no reason does not, and the line names a change the tree carries (both consumer filters); fails on the base because the consumer filters are absent there."
     source: manual
     binds_ac: [AC3]
     checks:
