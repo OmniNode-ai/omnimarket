@@ -192,6 +192,7 @@ class _InMemoryHookTables:
             "cache_read_input_tokens",
             "assistant_message_count",
             "producer_seq",
+            "actor",
         )
         assert len(params) == len(columns)
         row = dict(zip(columns, params, strict=True))
