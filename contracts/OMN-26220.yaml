@@ -123,10 +123,10 @@ dod_evidence:
       Hosted shape test bound to AC1, AC3, AC4 and AC5 (AC2 stays on dod-omn26220-ac2): the contract carries all five live
       criteria of OMN-26220 and binds each to a hosted test item. The live reads of AC1, AC3, AC4 and AC5 (plugin grep, dev
       delegation_events rows, lab install) are not run by this pull request, which changes the house-tenant overlay
-      resolution and does not finish the ticket.
+      resolution and does not finish the ticket. The check also runs this pull request's own house-sentinel test, which fails at the merge base, so the hosted must-fail control sees this item fail there; the contract-shape test alone passes against the overlaid head contract at any base.
     source: manual
     binds_ac: [AC1, AC3, AC4, AC5]
     checks:
       - check_type: test_passes
-        check_value: uv run --frozen pytest tests/ci/test_omn26220_ac_bindings.py -q -n 0 --no-cov -p no:cacheprovider
+        check_value: uv run --frozen pytest tests/ci/test_omn26220_ac_bindings.py tests/nodes/node_delegation_routing_reducer/test_omn26220_house_work_never_takes_byok_sentinel.py -q -n 0 --no-cov -p no:cacheprovider
         cwd: .
