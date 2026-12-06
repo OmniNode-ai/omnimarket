@@ -78,22 +78,22 @@ dod_evidence:
     check_value: uv run pytest tests/nodes/node_idle_slot_fill_effect/test_lab_fill_coordination.py -k done_requires_the_declared_gate
     cwd: .
 - id: dod-ac3-hosted-proxy
-  description: 'Hosted proxy for AC3: the idle slot fill tests pass (free slots are filled from generated items, one per ticket with no live claim); the dev-lane run and its receipt with ticket ids and hosts are recorded on the ticket and the pull request, not run by hosted CI.'
+  description: 'Hosted proxy for AC3: the idle slot fill tests that exist only on this branch pass (a granted claim places a worker, a refused claim sends nothing, a ticket with an open blocker is not sent); the dev-lane run and its receipt with ticket ids and hosts are recorded on the ticket and the pull request, not run by hosted CI.'
   source: manual
   binds_ac:
   - AC3
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/nodes/node_idle_slot_fill_effect/test_idle_slot_fill_node.py -k "generated or backlog or free_slots" -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/nodes/node_idle_slot_fill_effect/test_idle_slot_fill_node.py -k lab_fill_coordination_a_ -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-ac4-hosted-proxy
-  description: 'Hosted proxy for AC4: the idle slot fill tests pass with no queue file read; the session tick prompt naming the lab fill run and the removal of the scratch queue file are session readings recorded on the ticket, not run by hosted CI.'
+  description: 'Hosted proxy for AC4: the default sources read no snapshot or queue file (a test that exists only on this branch); the session tick prompt naming the lab fill run and the removal of the scratch queue file are session readings recorded on the ticket, not run by hosted CI.'
   source: manual
   binds_ac:
   - AC4
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/nodes/node_idle_slot_fill_effect/test_idle_slot_fill_node.py -k "generated or backlog or free_slots" -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/nodes/node_idle_slot_fill_effect/test_lab_fill_ticket_source_protocol.py -k default_sources_reads_no_snapshot_file -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26762-integration-proof
   description: 'Hosted CI cannot reach a lab host, so only the local Done gate runs this unbound check: the focused tests of the ticket source and selection rules run at the sha on a lab host.'
