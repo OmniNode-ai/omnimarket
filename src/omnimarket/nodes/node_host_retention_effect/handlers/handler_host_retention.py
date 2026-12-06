@@ -403,6 +403,8 @@ def _age_class(
     protected = [re.compile(pattern) for pattern in age.protected_name_patterns]
     archive_root = archive.root() if age.archive else None
     archive_unavailable_reported = False
+    unavailable_kept = 0
+    unavailable_bytes = 0
     for entry in sorted(root.iterdir(), key=lambda item: item.name):
         if out.spent():
             out.errors.append(f"{age.name}: time budget spent")
@@ -461,6 +463,9 @@ def _age_class(
                         )
                         archive_unavailable_reported = True
                 else:
+                    # Counted here, reported once per class after the loop.
+                    unavailable_kept += 1
+                    unavailable_bytes += tree_bytes(entry)
                     out.keep(age.name, path, "archive_unavailable")
                     continue
             else:
@@ -508,6 +513,11 @@ def _age_class(
             out.errors.append(f"{entry}: {describe_error(exc)}")
             continue
         out.done(age.name, size, path)
+    if unavailable_kept:
+        out.errors.append(
+            f"{age.name}: archive root unavailable: kept {unavailable_kept} "
+            f"entries ({unavailable_bytes} bytes), removed nothing"
+        )
 
 
 def _runner_mount(
