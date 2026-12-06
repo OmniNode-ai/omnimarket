@@ -64,10 +64,10 @@ permissions:
 
 jobs:
   repo-evidence:
-    uses: OmniNode-ai/omnibase_core/.github/workflows/receipt-gate.yml@dev-20261122081426-c5dc44467b01 # omnibase_core dev-merge tag
+    uses: OmniNode-ai/omnibase_core/.github/workflows/receipt-gate.yml@dev-20261201095312-8d3e8407c315 # omnibase_core dev-merge tag
     with:
       evidence-source: caller
-      verifier-tag: dev-20261101000200-949993edf3b7
+      verifier-tag: dev-20261205222247-749417562ef5
       compare-with-occ: "false"
       # OMN-21977: the verifier per-check default is 30 s, which five dev
       # PRs exceeded on whole-tree pytest collection and on a network
