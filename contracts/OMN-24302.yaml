@@ -1,0 +1,47 @@
+---
+schema_version: "1.0.0"
+ticket_id: OMN-24302
+title: "OMN-24302: content.captured is published whole, with no redaction step"
+summary: "The omnimarket slice of OMN-24302 under operator RULING 2026-12-06T22:19:23Z: the emit registry routes content.captured as passthrough, so the full payload crosses unchanged. The omniclaude registry projection follows in its own change."
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn24302-full-payload
+    statement: Team hook capture stores the full payload of every hook event, with no redaction step.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the emit registry publishes content.captured with the full payload, a planted credential-shaped span crossing unchanged -- falsifier: the routed transform for content.captured replaces the span with a marker, stamps redaction_state or hashes the field"
+evidence_requirements:
+  - kind: tests
+    description: "The routed-transform tests fail on a redacted or digest-only payload and pass with the passthrough route."
+    command: uv run pytest tests/unit/nodes/node_event_emit_effect/test_content_redact_before_emit_omn24062.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn24302-full-payload-route
+    description: "The route the emit path resolves for content.captured is passthrough, and every planted credential fixture, a command and a 70,000-character item cross unchanged with no marker, no redaction_state and no digest."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_event_emit_effect/test_content_redact_before_emit_omn24062.py tests/unit/nodes/test_golden_chain_session_content_omn19550.py -q --no-cov
+        cwd: .
+  - id: dod-omn24302-deploy-checkout
+    description: "Deploy-gate evidence: the change edits one registry entry and tests; no topic, migration or image is added. The route tests run at the checkout on a hosted runner."
+    source: manual
+    execution_scope: hosted_and_local
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_event_emit_effect/test_content_capture_omn19550.py -q --no-cov
+        cwd: .
+  - id: dod-omn24302-integration-proof
+    description: "Run the full-payload route tests on a lab host at the pushed head; the local Done gate runs this unbound check."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24302 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_event_emit_effect/test_content_redact_before_emit_omn24062.py tests/unit/nodes/test_golden_chain_session_content_omn19550.py -q --no-cov
+        cwd: .
