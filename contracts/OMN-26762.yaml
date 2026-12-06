@@ -1,0 +1,112 @@
+schema_version: 1.0.0
+ticket_id: OMN-26762
+title: The lab fill takes its work from Linear through the ticket service protocol, with the adapter chosen by an overlay
+summary: Lab fill reads open launch work through ProtocolTicketService (adapter named by the selection overlay) and holds its per-ticket selection rules as overlay data.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn26762-lab-fill-ticket-source
+  statement: The lab fill takes its work from Linear through the ticket service protocol, with the adapter chosen by an overlay, and holds its selection rules, dependencies, claim lock and done gate as declared data.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: the lab fill reads open launch work through ProtocolTicketService, with the Linear adapter selected by a declared overlay key (a second adapter, for example an in-memory one for tests, swaps in by the overlay alone) and no snapshot file -- falsifier: uv run pytest tests -k lab_fill_ticket_source_protocol'
+  - id: AC2
+    statement: 'AC2: the per-ticket selection rules the session used (skip a ticket with a live worker or one placed within the cooldown, skip a ticket the done gate reads proven, one worker per ticket) live in the selection compute''s overlay as data, never code literals -- falsifier: uv run pytest tests -k lab_fill_selection_rules_overlay'
+  - id: AC3
+    statement: 'AC3: one lab fill run on the dev lane places workers on open launch tickets that have none, read from its receipt with the ticket ids and hosts -- falsifier: onex run of the lab fill orchestrator on the dev lane, receipt read'
+  - id: AC4
+    statement: 'AC4: the orchestrator session''s floor tick calls the lab fill instead of its scratch script, and the scratch queue file is removed -- falsifier: the session''s tick prompt names the lab fill run and no scratch queue file exists after one tick'
+  - id: AC5
+    statement: 'AC5: work items carry their dependencies read from Linear through the ticket protocol (blocked-by relations and the change a ticket waits on); the selection compute never places a worker on an item whose dependency is still open, and the item becomes eligible by itself the tick its dependency closes or merges -- falsifier: uv run pytest tests -k lab_fill_dependency_unblock'
+  - id: AC6
+    statement: 'AC6: a worker claims an item under a lock in the shared state (the ledger claim or a bus-backed lock, never a local file), so two placements can never take the same item at once, and a claim ends with the worker''s terminal -- falsifier: uv run pytest tests -k lab_fill_claim_lock_race'
+  - id: AC7
+    statement: 'AC7: a worker''s move of its item to done passes a declared quality gate first (the done gate''s own checks, run as the transition''s gate) and a refused gate returns the item with the refusal named -- falsifier: uv run pytest tests -k lab_fill_transition_gate'
+evidence_requirements:
+- kind: ci
+  description: CI passes on merge PR
+  command: onex scm pr-checks
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-ac1-ticket-source-protocol
+  description: 'AC1: the lab fill reads open launch work through ProtocolTicketService, adapter chosen by the overlay key, no snapshot file'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_idle_slot_fill_effect/test_lab_fill_ticket_source_protocol.py -k lab_fill_ticket_source_protocol
+    cwd: .
+- id: dod-ac2-selection-rules-overlay
+  description: 'AC2: the per-ticket selection rules live in the selection compute overlay as data'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_fill_selection_compute/test_lab_fill_selection_rules_overlay.py -k lab_fill_selection_rules_overlay
+    cwd: .
+- id: dod-ac5-dependencies-from-linear
+  description: 'AC5: a ticket''s open blockers are read from Linear on each read and the ticket unblocks itself when its blocker closes'
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_idle_slot_fill_effect/test_lab_fill_coordination.py -k 'dependency or linear_relations or marks_blocked'
+    cwd: .
+- id: dod-ac6-shared-claim-lock
+  description: 'AC6: placements take an item through a claim lock the overlay names, a shared ledger lock and never a local file'
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_idle_slot_fill_effect/test_lab_fill_coordination.py tests/nodes/node_idle_slot_fill_effect/test_idle_slot_fill_node.py -k 'lab_fill_coordination and (claim or ledger)'
+    cwd: .
+- id: dod-ac7-done-gate
+  description: 'AC7: the move to Done is refused unless the overlay''s declared items read VERIFIED on the local done-gate receipt'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_idle_slot_fill_effect/test_lab_fill_coordination.py -k done_requires_the_declared_gate
+    cwd: .
+- id: dod-ac3-hosted-proxy
+  description: 'Hosted proxy for AC3: the idle slot fill tests that exist only on this branch pass (a granted claim places a worker, a refused claim sends nothing, a ticket with an open blocker is not sent); the dev-lane run and its receipt with ticket ids and hosts are recorded on the ticket and the pull request, not run by hosted CI.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_idle_slot_fill_effect/test_idle_slot_fill_node.py -k lab_fill_coordination_a_ -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-ac4-hosted-proxy
+  description: 'Hosted proxy for AC4: the default sources read no snapshot or queue file (a test that exists only on this branch); the session tick prompt naming the lab fill run and the removal of the scratch queue file are session readings recorded on the ticket, not run by hosted CI.'
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_idle_slot_fill_effect/test_lab_fill_ticket_source_protocol.py -k default_sources_reads_no_snapshot_file -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26762-integration-proof
+  description: 'Hosted CI cannot reach a lab host, so only the local Done gate runs this unbound check: the focused tests of the ticket source and selection rules run at the sha on a lab host.'
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26762 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_idle_slot_fill_effect/test_lab_fill_ticket_source_protocol.py tests/nodes/node_idle_slot_fill_effect/test_lab_fill_coordination.py tests/nodes/node_lab_fill_selection_compute/test_lab_fill_selection_rules_overlay.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26762-selection-fixtures-narrow
+  description: 'The two change-aware selection fixtures name a contract whose change still narrows on this branch, so the tests exercise the narrowed path and not the full-suite escalation the added test files had pushed the old fixture into.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/scripts/test_detect_test_paths.py -k 'contract_change_still_selects_the_repo_wide_gate_dir or node_contract_change_selects_the_node_inventory_test' -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
