@@ -1,0 +1,106 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_agent_performance_review_start_orchestrator
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: "0.1.0"
+node_type: ORCHESTRATOR_GENERIC
+lifecycle: experimental
+runtime_profiles: [effects]
+description: Record the start of one agent task for a local human performance review.
+input_model:
+  name: ModelAgentPerformanceReviewStartRequest
+  module: omnimarket.models.agent_performance_review.model_agent_performance_review_requests
+output_model:
+  name: ModelAgentPerformanceReviewStartResult
+  module: omnimarket.nodes.node_agent_performance_review_start_orchestrator.models.model_agent_performance_review_start
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: start_task
+      topic: onex.cmd.omnimarket.agent-performance-review-start-requested.v1
+      handler:
+        name: HandlerLocalStartTask
+        module: omnimarket.nodes.node_agent_performance_review_start_orchestrator.handlers.handler_local_start_task
+handler:
+  module: omnimarket.nodes.node_agent_performance_review_start_orchestrator.handlers.handler_local_start_task
+  class: HandlerLocalStartTask
+  input_model: omnimarket.models.agent_performance_review.model_agent_performance_review_requests.ModelAgentPerformanceReviewStartRequest
+  output_model: omnimarket.nodes.node_agent_performance_review_start_orchestrator.models.model_agent_performance_review_start.ModelAgentPerformanceReviewStartResult
+protocol_dependencies:
+  - name: STO
+    protocol: omnimarket.protocols.protocol_agent_performance_review_store:ProtocolAgentPerformanceReviewStore
+    bind_as: store
+    required: true
+  - name: FRM
+    protocol: omnimarket.protocols.protocol_agent_performance_review_form_host:ProtocolAgentPerformanceReviewFormHost
+    bind_as: form_host
+    required: true
+  - name: CLK
+    protocol: omnibase_spi.protocols.core.protocol_clock:ProtocolClock
+    bind_as: clock
+    required: true
+  - name: DLN
+    protocol: omnimarket.protocols.protocol_call_deadline:ProtocolCallDeadline
+    bind_as: deadline
+    required: true
+dependencies:
+  - name: omnimarket.nodes.node_agent_performance_review_store_effect
+    dependency_type: internal
+    required: true
+    description: The task store.
+  - name: omnimarket.nodes.node_agent_performance_review_form_effect
+    dependency_type: internal
+    required: true
+    description: The loopback form host.
+runtime:
+  build: omnimarket.nodes.node_agent_performance_review_start_orchestrator.runtime_agent_performance_review_start:build_handler
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.agent-performance-review-start-requested.v1
+  terminal_events:
+    success: onex.evt.omnimarket.agent-performance-review-start-completed.v1
+    failure: onex.evt.omnimarket.agent-performance-review-start-failed.v1
+event_bus:
+  subscribe_topics:
+    - onex.cmd.omnimarket.agent-performance-review-start-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.agent-performance-review-start-completed.v1
+    - onex.evt.omnimarket.agent-performance-review-start-failed.v1
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.agent-performance-review-start-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.agent-performance-review-start-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.agent-performance-review-start-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.agent-performance-review-start-completed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.agent-performance-review-start-failed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.agent-performance-review-start-failed.v1, operation: DESCRIBE}
+terminal_event: onex.evt.omnimarket.agent-performance-review-start-completed.v1
+published_events:
+  - event_type: TaskStartCompleted
+    topic: onex.evt.omnimarket.agent-performance-review-start-completed.v1
+  - event_type: TaskStartFailed
+    topic: onex.evt.omnimarket.agent-performance-review-start-failed.v1
+descriptor:
+  node_archetype: orchestrator
+  purity: effectful
+  runtime_profiles: [effects]
+  idempotent: true
+  timeout_ms: 30000
+mcp:
+  expose: true
+  tools:
+    - tool_name: start_task
+      description: >-
+        Call only when the user asks to review this task. At kickoff, capture their goal and criteria; for an opt-in after delivery, record the available goal with baseline_missing true.
+        Returns a review_url to show the user as a "Rate this task" link that points at the review_url after delivery. Never submits a review.
+      timeout_seconds: 30
+      input_model: omnimarket.models.agent_performance_review.model_agent_performance_review_requests.ModelAgentPerformanceReviewStartRequest
+      output_model: omnimarket.nodes.node_agent_performance_review_start_orchestrator.models.model_agent_performance_review_start.ModelAgentPerformanceReviewStartResult
+      command_topic: onex.cmd.omnimarket.agent-performance-review-start-requested.v1
+      completed_topic: onex.evt.omnimarket.agent-performance-review-start-completed.v1
+      failed_topic: onex.evt.omnimarket.agent-performance-review-start-failed.v1
+metadata:
+  description: Record the start of one agent task for a local human performance review.
+  author: OmniNode Team
+  license: MIT
+  tags: [orchestrator, agent-performance-review]

@@ -25,8 +25,8 @@ pytestmark = pytest.mark.unit
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LOCK_PATH = REPO_ROOT / "uv.lock"
 INFRA_LOCK_URL = (
-    "omnibase_infra.git?tag=dev-20261129072310-5e0a666bc857"
-    "#5e0a666bc8574ae3420cc6d9070b7599d65f5852"
+    "omnibase_infra.git?tag=dev-20261130193341-306a044050b5"
+    "#306a044050b567f7d464861330a037dd80677156"
 )
 CONTRACTS_GLOB = "src/omnimarket/configs/work_contracts/contracts/*.yaml"
 LOCK_PIN_MARKER = "path: uv.lock"
