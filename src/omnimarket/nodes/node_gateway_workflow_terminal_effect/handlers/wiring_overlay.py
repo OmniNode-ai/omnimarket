@@ -30,7 +30,7 @@ def build_ports_from_overlay() -> tuple[
     database = overlay.database
     pool = GatewayTerminalPostgresPool(
         secret_resolver_config_path=database.secret_resolver_config_path,
-        dsn_secret=database.dsn_secret,
+        dsn_secret=database.dsn_logical_name,
         max_size=database.pool_max_size,
         query_timeout_seconds=database.query_timeout_seconds,
     )
