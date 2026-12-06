@@ -66,6 +66,19 @@ def brew_python(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(LAB_HOSTS_FILE_ENV, raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _no_host_overlay_store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Read no overlay the host the test runs on holds (OMN-25487).
+
+    The overlay resolver adds the host's own overlay store (under ``HOME``, ``OMNI_HOME`` and
+    ``OMNIBASE_PATH``) to the roots a shell declares, so a lab host with an overlays clone served the host
+    table to the test whose only declared table is the retired copy.
+    """
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("OMNI_HOME", raising=False)
+    monkeypatch.delenv("OMNIBASE_PATH", raising=False)
+
+
 def install_dry_run(tmp_path: Path):
     registry = tmp_path / "registry"
     make_checkout(registry / "omnimarket")

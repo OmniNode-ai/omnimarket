@@ -29,6 +29,18 @@ pytestmark = pytest.mark.unit
 
 
 @pytest.fixture(autouse=True)
+def _no_host_overlay_store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Read no overlay the host the test runs on holds (OMN-25487).
+
+    The overlay resolver adds the host's own overlay store (under ``HOME``, ``OMNI_HOME`` and
+    ``OMNIBASE_PATH``) to the declared roots, so the probe tests that declare no root found the host's overlay.
+    """
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("OMNI_HOME", raising=False)
+    monkeypatch.delenv("OMNIBASE_PATH", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def linux_host(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         f"{base.HANDLER}.interpreter_present", lambda path: path == base.LINUX_PYTHON
