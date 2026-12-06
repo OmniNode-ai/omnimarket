@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import click
@@ -55,6 +56,20 @@ def _rows(text: str) -> list[dict[str, object]]:
             except json.JSONDecodeError:
                 continue
     return [row for row in found if isinstance(row, dict)]
+
+
+def _created_at(row: dict[str, object]) -> datetime | None:
+    """The container creation time from a compose ps row, or None when it gives none."""
+    stamp = row.get("Created")
+    if isinstance(stamp, int) and not isinstance(stamp, bool) and stamp > 0:
+        return datetime.fromtimestamp(stamp, UTC)
+    text = row.get("CreatedAt")
+    if isinstance(text, str):
+        try:
+            return datetime.strptime(text[:25], "%Y-%m-%d %H:%M:%S %z")
+        except ValueError:
+            return None
+    return None
 
 
 def engine_problem(code: int, error: str) -> str | None:
@@ -123,20 +138,17 @@ def status_command(json_output: bool) -> None:
         if code:
             report["problem"] = engine_problem(code, err) or "unreadable"
         else:
-            # Compose ps has a humanised uptime but no exact start time.
-            ids = [
-                str(row["ID"])
+            # Compose ps has no start time; the container's creation time it
+            # reports is the honest stand-in (a compose up creates and starts together).
+            created = [
+                moment
                 for row in rows
-                if row.get("ID") and row.get("State") == "running"
+                if row.get("State") == "running"
+                for moment in [_created_at(row)]
+                if moment is not None
             ]
-            if ids:
-                rc, _, times = asyncio.run(
-                    run_compose(
-                        ["docker", "inspect", "--format", "{{.State.StartedAt}}", *ids]
-                    )
-                )
-                if rc == 0 and times.strip():
-                    report["started_at"] = min(times.split())
+            if created:
+                report["started_at"] = min(created).isoformat()
         click.echo(json.dumps(report))
         return
     for service in services:
