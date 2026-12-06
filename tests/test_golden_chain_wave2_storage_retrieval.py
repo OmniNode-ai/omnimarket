@@ -80,13 +80,11 @@ class TestMemoryRetrievalNode:
 
     def test_models_importable(self) -> None:
         from omnimarket.nodes.node_memory_retrieval_effect import (
-            ModelHandlerMemoryRetrievalConfig,
             ModelMemoryRetrievalRequest,
             ModelMemoryRetrievalResponse,
             ModelSearchResult,
         )
 
-        assert ModelHandlerMemoryRetrievalConfig is not None
         assert ModelMemoryRetrievalRequest is not None
         assert ModelMemoryRetrievalResponse is not None
         assert ModelSearchResult is not None
