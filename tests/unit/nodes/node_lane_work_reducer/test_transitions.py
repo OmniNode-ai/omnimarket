@@ -36,7 +36,7 @@ EDGE_TABLE = [
         {"worker_tier": "claude-medium"},
         {},
         "awaiting_worker",
-        "arm_worker_deadline",
+        "start_worker",
         "node",
     ),
     (
