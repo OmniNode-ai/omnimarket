@@ -20,10 +20,11 @@ def _contract() -> dict:
 
 
 def test_each_live_criterion_is_pinned_at_its_live_hash() -> None:
+    provenance = _contract()["context"]["ac_binding_provenance"]
     pins = {
-        (item["id"], rec["label"]): rec["criterion_hash"]
-        for item in _contract()["dod_evidence"]
-        for rec in item.get("ac_bindings", [])
+        (item_id, rec["label"]): rec["criterion_hash"]
+        for item_id, records in provenance.items()
+        for rec in records
     }
     for label, digest in LIVE.items():
         assert digest in {h for (_, lab), h in pins.items() if lab == label}
