@@ -115,6 +115,8 @@ class ModelSilentFailureAlarmOptions(BaseModel):
     job_exit_threshold: int = Field(default=1, gt=0)
     job_cooldown_minutes: int = Field(default=120, ge=0)
     job_max_opened: int = Field(default=6, gt=0)
+    # New fix lanes one run sends in all (OMN-18603): 88 open episodes are worked three a run, one lane per job label.
+    job_max_dispatched: int = Field(default=3, gt=0)
     # Seconds between fires for calendar jobs, which launchd prints no run interval for. An
     # interval job's own "run interval" line is read from launchctl print; a key here overrides it.
     job_intervals: dict[str, int] = Field(

@@ -57,9 +57,13 @@ def _rows(tmp_path: Path, dispatch_command: tuple[str, ...] | None) -> tuple[str
             "brief_dir": tmp_path / "briefs",
         }
     )
-    result = HandlerSilentFailureAlarm(options).handle(
-        ModelSilentFailureAlarmRequest(now=HOST_NOW, apply=True)
-    )
+    # OMN-18603: the brief is built through the lane-brief assembly; this test is about the row, so the assembly is a stand-in.
+    result = HandlerSilentFailureAlarm(
+        options,
+        brief_preparer=lambda send, _parent, path: (
+            path.write_text(send["brief"]) and None
+        ),
+    ).handle(ModelSilentFailureAlarmRequest(now=HOST_NOW, apply=True))
     return tuple(row for row in result.rows if "class=job-exit" in row)
 
 

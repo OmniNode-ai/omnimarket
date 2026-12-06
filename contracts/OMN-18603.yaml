@@ -1,0 +1,62 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: 1.0.0
+ticket_id: OMN-18603
+title: The silent-failure alarm writes its job-exit brief through the lane-brief assembly, names a refusal in the row, caps dispatch and writes one unset-dispatch row a day
+summary: The alarm held 88 open failing-job episodes and sent no lane because its plain-text brief was refused by the remote-lane runner; this change builds the brief through prepare_brief, puts the typed refusal in the FRICTION row, sends at most 3 new lanes a run with one lane per job label, and records the unset dispatch command once a day.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn18603-alarm-dispatch
+  statement: The silent-failure alarm dispatches fix lanes for open job-exit episodes with a brief the runner accepts.
+  acceptance:
+  - id: DoD1
+    statement: 'DoD1: a job-exit brief the alarm writes goes through the lane-brief assembly and passes the lane-brief check before the runner is called'
+  - id: DoD2
+    statement: 'DoD2: a refused brief lands its typed refusal in the episode FRICTION row'
+  - id: DoD3
+    statement: 'DoD3: one open lane per job label and 3 new lanes per run'
+  - id: DoD4
+    statement: 'DoD4: one unset-dispatch FRICTION row per day'
+evidence_requirements:
+- kind: tests
+  description: The job-exit brief, refusal, cap and daily-row tests.
+  command: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_job_exit_brief_checked_omn18603.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn18603-d1d2
+  description: The brief handed to the runner passes the check and a refusal lands in the row; the test file is absent at the merge base so the check fails there (must-fail control).
+  source: manual
+  binds_ac:
+  - DoD1
+  - DoD2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_job_exit_brief_checked_omn18603.py -q -n 0 --no-cov -p no:cacheprovider -k 'passes_the_lane_brief_check or typed_refusal'
+- id: dod-omn18603-d3d4
+  description: The cap holds with 88 open streaks and an unset dispatch writes one row a day.
+  source: manual
+  binds_ac:
+  - DoD3
+  - DoD4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_job_exit_brief_checked_omn18603.py -q -n 0 --no-cov -p no:cacheprovider -k 'cap_holds or unset_dispatch'
+- id: dod-omn18603-integration-proof
+  description: The pushed head ran the alarm effect's tests on a lab host through the lab work runner and exited 0. Hosted CI cannot reach the lab, so only the local Done gate runs this check.
+  source: manual
+  execution_scope: local_done_gate
+  binds_ac:
+  - DoD1
+  - DoD2
+  - DoD3
+  - DoD4
+  checks:
+  - check_type: command
+    check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-18603 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_silent_failure_alarm_effect/test_job_exit_brief_checked_omn18603.py -q --no-cov -m "not kafka"'
+    cwd: .

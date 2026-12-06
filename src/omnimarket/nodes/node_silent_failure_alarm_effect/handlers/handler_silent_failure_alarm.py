@@ -69,6 +69,10 @@ from omnimarket.nodes.node_silent_failure_alarm_compute import (
     HandlerTickLivenessAlarm,
     host_id,
 )
+from omnimarket.nodes.node_silent_failure_alarm_effect.handlers.job_exit_brief import (
+    BriefPreparer,
+    default_brief_preparer,
+)
 
 from ..host_table import read_unavailable_hosts
 from ..models import (
@@ -239,9 +243,11 @@ class HandlerSilentFailureAlarm:
         host_watches: Mapping[str, ProtocolDrainerWatch] | None = None,
         unavailable_hosts: Callable[[], tuple[frozenset[str], str]] | None = None,
         ledger: ProtocolAlarmLedger | None = None,
+        brief_preparer: BriefPreparer | None = None,
     ) -> None:
         options = options or ModelSilentFailureAlarmOptions.from_environment()
         self._options = options
+        self._brief_preparer: BriefPreparer = brief_preparer or default_brief_preparer
         self._ledger: ProtocolAlarmLedger = ledger or BusAlarmLedger()
         # The hosts the lab host table declares unavailable take no lane, so the quiet-host reading skips
         # them when the options ask (OMN-22778). Injected so a test supplies the table; the default reads
@@ -646,18 +652,16 @@ class HandlerSilentFailureAlarm:
         job_streaks = {item.label: item for item in jobs.streaks}
         if jobs.opened:
             alarms.append(JOB_EXIT)
-        for episode, cells in zip(jobs.opened, jobs.friction_cells, strict=True):
-            row = f"{_stamp(now)} | {cells}"
-            rows.append(row)
-            if not request.apply:
-                friction = "dry-run"
-                continue
-            appended, detail = self._ledger.append(row)
-            friction = "appended" if appended else "append-failed"
-            if not appended:
-                warnings.append(
-                    f"silent_failure_alarm: job-exit ledger append failed: {detail}"
-                )
+        sent_this_run = 0
+        deferred = f"dispatch deferred: {options.job_max_dispatched} lanes already sent this run"
+        configured = options.dispatch_command is not None
+        reading_of = {item.label: item for item in readings}
+
+        def attempt(episode: ModelJobExitEpisode) -> tuple[bool, str]:
+            nonlocal sent_this_run
+            if configured and sent_this_run >= options.job_max_dispatched:
+                return False, deferred
+            sent_this_run += 1
             dispatched, detail = self._dispatch_job(episode)
             if dispatched:
                 job_streaks[episode.label] = job_streaks[episode.label].model_copy(
@@ -665,6 +669,11 @@ class HandlerSilentFailureAlarm:
                 )
             else:
                 warnings.append(f"silent_failure_alarm: job-exit {detail}")
+            return dispatched, detail
+
+        def status_row(
+            episode: ModelJobExitEpisode, dispatched: bool, detail: str
+        ) -> None:
             # The dispatch is an action, so it leaves its own row: the ledger's bus dual write
             # publishes it as an event, and a lane that never started reads as dispatched=no.
             status = (
@@ -679,11 +688,71 @@ class HandlerSilentFailureAlarm:
                 )
             )
             rows.append(status)
-            appended, detail = self._ledger.append(status)
+            appended, problem = self._ledger.append(status)
             if not appended:
                 warnings.append(
-                    f"silent_failure_alarm: job-exit status append failed: {detail}"
+                    f"silent_failure_alarm: job-exit status append failed: {problem}"
                 )
+
+        for episode, cells in zip(jobs.opened, jobs.friction_cells, strict=True):
+            if not request.apply:
+                rows.append(f"{_stamp(now)} | {cells}")
+                friction = "dry-run"
+                continue
+            dispatched, detail = attempt(episode)
+            if configured and not dispatched:
+                # The row names why no lane was sent: the typed refusal, not the host's unset command.
+                cells = cells.replace(
+                    f"lane {episode.lane_kind} dispatched for episode {episode.episode}",
+                    f"no lane sent for episode {episode.episode}: {detail}",
+                )
+            row = f"{_stamp(now)} | {cells}"
+            rows.append(row)
+            appended, problem = self._ledger.append(row)
+            friction = "appended" if appended else "append-failed"
+            if not appended:
+                warnings.append(
+                    f"silent_failure_alarm: job-exit ledger append failed: {problem}"
+                )
+            if configured:
+                status_row(episode, dispatched, detail)
+        if request.apply and configured:
+            # Episodes opened on an earlier tick whose lane was never sent: one per job label, at most
+            # the run's cap of new lanes in all.
+            opened_now = {item.episode for item in jobs.opened}
+            for streak in sorted(job_streaks.values(), key=lambda item: item.label):
+                if sent_this_run >= options.job_max_dispatched:
+                    break
+                if (
+                    streak.episode is None
+                    or streak.dispatched
+                    or streak.episode in opened_now
+                    or streak.cause is None
+                    or streak.episode in cited
+                ):
+                    continue
+                reading = reading_of.get(streak.label)
+                retry = ModelJobExitEpisode(
+                    episode=streak.episode,
+                    label=streak.label,
+                    lane_kind=options.job_lanes.get(streak.label, "job-exit-fix"),
+                    streak=streak.streak,
+                    last_exit=streak.last_exit,
+                    cause=streak.cause,
+                    stdout_path=reading.stdout_path if reading else None,
+                    stderr_path=reading.stderr_path if reading else None,
+                )
+                dispatched, detail = attempt(retry)
+                status_row(retry, dispatched, detail)
+        if (
+            request.apply
+            and not configured
+            and any(
+                item.episode is not None and not item.dispatched
+                for item in job_streaks.values()
+            )
+        ):
+            self._record_dispatch_unset(now, text, job_streaks, rows, warnings)
         if request.apply:
             for alert in jobs.alert_text:
                 delivered, detail, _ = self._deliver("job_exit_alarm", alert)
@@ -1079,9 +1148,56 @@ class HandlerSilentFailureAlarm:
                 temporary.unlink(missing_ok=True)
         return ""
 
+    def _record_dispatch_unset(
+        self,
+        now: datetime,
+        text: str,
+        job_streaks: Mapping[str, ModelJobExitStreak],
+        rows: list[str],
+        warnings: list[str],
+    ) -> None:
+        """One FRICTION row of the alarm itself per day while no dispatch command is set (OMN-18603).
+
+        The per-job rows said the same thing once per job; the day's one row names how many open episodes
+        have no lane and where the command is set.
+        """
+        day = f"{now:%Y-%m-%d}"
+        for line in text.splitlines():
+            if line.startswith(day) and "class=dispatch-unset" in line:
+                return
+        waiting = sum(
+            1
+            for item in job_streaks.values()
+            if item.episode is not None and not item.dispatched
+        )
+        row = (
+            f"{_stamp(now)} | FRICTION | lane=silent-failure-alarm | ticket=OMN-19998 | "
+            "actor=launchd:silent-failure-alarm | class=dispatch-unset | "
+            f"episodes_without_lane={waiting} | cost=est ~{waiting * 10} minutes of failing "
+            "jobs with no fix lane sent | the alarm sends no fix lane: dispatch_command is unset "
+            "in the alarm configuration named by ONEX_SILENT_FAILURE_ALARM_CONFIG; this row is "
+            "written once per day, not once per job"
+        )
+        rows.append(row)
+        appended, problem = self._ledger.append(row)
+        if not appended:
+            warnings.append(
+                f"silent_failure_alarm: dispatch-unset ledger append failed: {problem}"
+            )
+
     def _dispatch_job(self, episode: ModelJobExitEpisode) -> tuple[bool, str]:
-        """Write the episode's brief and start one detached remote-lane run for it."""
+        """Build the episode's brief through the lane-brief assembly and start one detached remote-lane run for it.
+
+        None of this runs for a host with no dispatch command, and the runner is never called for a brief the
+        assembly's check refused: the refusal's own words are the detail (OMN-18603).
+        """
         options = self._options
+        if options.dispatch_command is None:
+            return (
+                False,
+                "dispatch unconfigured (dispatch_command unset in the alarm configuration "
+                "named by ONEX_SILENT_FAILURE_ALARM_CONFIG)",
+            )
         try:
             options.brief_dir.mkdir(parents=True, exist_ok=True)
             brief = options.brief_dir / f"{episode.episode}-brief.md"
@@ -1098,7 +1214,7 @@ class HandlerSilentFailureAlarm:
                 if episode.cause == "finding-exit"
                 else f"Find why {episode.label} {what} and fix the cause through a pull request"
             )
-            brief.write_text(
+            text = (
                 f"Job-exit alarm\n\nEpisode: {episode.episode}\nLabel: {episode.label}\n"
                 f"Cause: {episode.cause}\n"
                 f"streak: {episode.streak}\nlast exit: {episode.last_exit}\n\n"
@@ -1106,15 +1222,22 @@ class HandlerSilentFailureAlarm:
                 f"{task}; "
                 f"cite episode={episode.episode} in your CLAIM. A cause that lives only on the "
                 f"operator host (a credential, a login, a missing file) is reported in your final "
-                f"message with this log as evidence, not worked around.\n",
-                encoding="utf-8",
+                f"message with this log as evidence, not worked around.\n"
             )
-            if options.dispatch_command is None:
-                return (
-                    False,
-                    "dispatch unconfigured (dispatch_command unset in the alarm configuration "
-                    "named by ONEX_SILENT_FAILURE_ALARM_CONFIG)",
-                )
+            short = re.sub(r"[^a-z0-9-]", "-", episode.episode[-24:].lower())
+            send = {
+                "kind": "job-exit",
+                "lane": f"{episode.lane_kind}-{short}",
+                "ticket": "OMN-19998",
+                "model": options.dispatch_model,
+                "effort": "high",
+                "repo": "",
+                "brief": text,
+            }
+            refused = self._brief_preparer(send, "orchestrator", brief)
+            if refused is not None:
+                why = one_line(refused, "refused").replace("|", "/")[:300]
+                return False, f"brief refused by the lane-brief check: {why}"
             absent = [
                 part
                 for part in options.dispatch_command
@@ -1125,7 +1248,6 @@ class HandlerSilentFailureAlarm:
                     False,
                     f"dispatch command names a path that is absent: {absent[0]}",
                 )
-            short = re.sub(r"[^a-z0-9-]", "-", episode.episode[-24:].lower())
             log = options.brief_dir / f"{episode.episode}-dispatch.log"
             with log.open("ab") as output:
                 subprocess.Popen(
