@@ -2,33 +2,34 @@
 # SPDX-License-Identifier: MIT
 """Resolve requested prices from the canonical manifest."""
 
+import contextlib
+import contextvars
 from collections.abc import Iterator
-from contextlib import contextmanager
-from contextvars import ContextVar
 from decimal import Decimal
+from typing import cast
 
 from omnibase_infra.models.pricing.model_pricing_table import ModelPricingTable
 
 from omnimarket.nodes.node_metering_summary_compute import ModelCounterfactualBaseline
 
-#: The prices already read inside a ``pinned_baselines`` block.
-_PINNED: ContextVar[dict[str, ModelCounterfactualBaseline | None] | None] = ContextVar(
-    "pinned_baselines", default=None
+_pass_cache: contextvars.ContextVar[dict[object, object] | None] = (
+    contextvars.ContextVar("baseline_resolution_cache", default=None)
 )
 
 
-@contextmanager
-def pinned_baselines() -> Iterator[None]:
-    """Read each model's price once inside the block (OMN-26620 AC35).
+@contextlib.contextmanager
+def baseline_resolution_cache() -> Iterator[None]:
+    """OMN-26739: within this block each baseline selection and price is resolved once.
 
-    For one pass over many stored runs, which must all be priced alike:
-    every ``resolve_baseline`` otherwise reads the manifest again.
+    A resolution reads and parses the pricing manifest (about 150 ms), so a pass
+    that figures every stored run (the store's savings recompute) holds one.
+    Outside the block every call reads the manifest, as before.
     """
-    token = _PINNED.set({})
+    token = _pass_cache.set({})
     try:
         yield
     finally:
-        _PINNED.reset(token)
+        _pass_cache.reset(token)
 
 
 def resolve_baseline(model_id: str) -> ModelCounterfactualBaseline | None:
@@ -39,15 +40,16 @@ def resolve_baseline(model_id: str) -> ModelCounterfactualBaseline | None:
     against a baseline nobody asked for is worse than no figure, because it
     looks like the one that was asked for.
     """
-    held = _PINNED.get()
-    if held is None:
-        return _read_baseline(model_id)
-    if model_id not in held:
-        held[model_id] = _read_baseline(model_id)
-    return held[model_id]
+    held = _pass_cache.get()
+    if held is not None and model_id in held:
+        return cast("ModelCounterfactualBaseline | None", held[model_id])
+    resolved = _resolve_from_manifest(model_id)
+    if held is not None:
+        held[model_id] = resolved
+    return resolved
 
 
-def _read_baseline(model_id: str) -> ModelCounterfactualBaseline | None:
+def _resolve_from_manifest(model_id: str) -> ModelCounterfactualBaseline | None:
     table = ModelPricingTable.from_yaml()
     entry = table.get_entry(model_id)
     if entry is None:
