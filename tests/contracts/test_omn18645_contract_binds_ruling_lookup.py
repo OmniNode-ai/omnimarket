@@ -67,7 +67,7 @@ def test_hosted_test_item_binds_a_declared_criterion() -> None:
 
 def test_declared_criterion_is_the_live_ticket_line_not_a_widened_one() -> None:
     declared = _criteria()
-    assert set(declared) == {"AC1"}
+    assert set(declared) == {"AC1", "AC2", "AC3", "AC4", "AC5", "AC6"}
     assert declared["AC1"].startswith(_AC1_HEAD)
 
 
@@ -76,3 +76,9 @@ def test_live_read_is_a_local_done_gate_item_binding_nothing() -> None:
     assert local
     for item in local:
         assert not item.get("binds_ac"), item["id"]
+
+
+def test_criteria_this_change_does_not_prove_stay_unbound() -> None:
+    bound = {label for item in _items() for label in item.get("binds_ac", [])}
+    assert bound == {"AC1"}
+    assert set(_criteria()) - bound == {"AC2", "AC3", "AC4", "AC5", "AC6"}
