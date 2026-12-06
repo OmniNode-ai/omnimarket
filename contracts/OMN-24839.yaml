@@ -96,6 +96,15 @@ dod_evidence:
       src/omnimarket/nodes/node_job_log_filler_effect/runtime_job_log_filler_tick.py
       src/omnimarket/nodes/node_overlay_store_load_effect/runtime_overlay_store_load_tick.py
     cwd: .
+- id: dod-overlay-tick-no-faulthandler-exit-ac2
+  description: The tick source arms no faulthandler.dump_traceback_later with a truthy exit, selected by the criterion's own -k no_faulthandler_exit selector; the detector tests in the same module are the positive control.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_overlay_store_refresh_watchdog.py -q --no-cov -n 0 -p no:randomly -p no:cacheprovider -k no_faulthandler_exit
+    cwd: .
 - id: dod-overlay-tick-real-tree-ac4
   description: The hosted test compares every timer file in the source tree with the existing disarm coverage and rejects a planted timer file without coverage. The ledger inventory and producer are read separately.
   source: manual
