@@ -20,28 +20,32 @@ emergency_bypass:
   follow_up_ticket_id: ""
 dod_evidence:
   - id: "dod-001"
-    binds_ac: []
+    binds_ac:
+      - AC1
     description: "A request naming workspace_path and repo or commit_sha is refused, and a session with neither is refused"
     source: "generated"
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_llm_delegation_call_effect/test_workspace_path_target.py -k 'excludes or needs or model_targets_refuse_workspace_path'"
   - id: "dod-002"
-    binds_ac: []
+    binds_ac:
+      - AC2
     description: "A workspace outside, equal to, symlinked out of, or missing under the declared roots is refused before any run directory exists"
     source: "generated"
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_llm_delegation_call_effect/test_workspace_path_target.py -k 'outside or no_declared'"
   - id: "dod-003"
-    binds_ac: []
+    binds_ac:
+      - AC3
     description: "A validated workspace is the session's working directory"
     source: "generated"
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_llm_delegation_call_effect/test_workspace_path_target.py -k validated_workspace"
   - id: "dod-omn26221-git-receipt-replay"
-    binds_ac: []
+    binds_ac:
+      - AC1
     description: "A redelivered workspace request replays its saved receipt, and the same request ID with a different workspace_path is refused."
     source: "generated"
     checks:
