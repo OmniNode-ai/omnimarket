@@ -66,11 +66,13 @@ def _envelope(projection_id: str) -> ModelFloorProjectionEnvelope:
     )
 
 
-def test_the_contract_reads_the_integration_snapshot_topic_without_a_runtime_subscription() -> (
-    None
-):
+def test_the_contract_subscribes_to_the_pass_event_not_the_snapshot_topic() -> None:
     contract = _contract()
-    assert contract["event_bus"]["subscribe_topics"] == []
+    # The snapshot topic carries no message category the runtime can dispatch; the pass event carries the same envelope.
+    assert contract["event_bus"]["subscribe_topics"] == [
+        "onex.evt.omnimarket.floor-integration-pass.v1"
+    ]
+    assert TOPIC not in contract["event_bus"]["subscribe_topics"]
     assert TOPIC in contract["snapshot_reads"]
     assert contract["terminal_event"] in contract["event_bus"]["publish_topics"]
     assert contract["terminal_event"] == "onex.evt.omnimarket.floor-projection-read.v1"
