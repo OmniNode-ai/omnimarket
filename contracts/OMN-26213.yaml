@@ -80,6 +80,13 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_pr_landing_decision_compute -k shared_red_6486 -q -n 0 --no-cov"
         cwd: "."
+  - id: "dod-omn26213-base-red-lab-value"
+    description: "The stage-two memory pilot bar no longer carries a lab model id, so the no-lab-values-in-product-source test passes on this head; it failed on the merge base and held Tests (Split 13/20) red on every open pull request."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_no_lab_values_in_product_source_omn19184.py tests/nodes/node_memory_pilot_effect/test_stage2_graphiti_candidate.py -q -n 0 --no-cov"
+        cwd: "."
   - id: "dod-omn26213-ac5-measurement"
     description: "Unbound local evidence for AC5, which stays open on the ticket. Read on 2026-11-21 by the morning pass on the launching host: the controller decision log holds an update_branch row for each of the four pull requests. The merges-per-hour comparison with the 11:10Z rate is read by the same pass."
     source: "manual"
