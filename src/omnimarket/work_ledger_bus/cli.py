@@ -6,14 +6,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import fcntl
 import json
 import logging
 import re
 import shlex
 import signal
 import sys
-import time
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
@@ -68,8 +66,12 @@ from omnimarket.nodes.node_work_ledger_append_effect import (
 from omnimarket.nodes.node_work_ledger_append_effect.adapters.database_flip import (
     ServeModeFollower,
 )
+from omnimarket.nodes.node_work_ledger_append_effect.adapters.ledger_export import (
+    export_command,
+)
 from omnimarket.nodes.node_work_ledger_append_effect.local_serve import (
     local_serve_handler,
+    take_serve_lock,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.protocols import (
     LocalLedgerAppendCommand,
@@ -86,6 +88,9 @@ from omnimarket.work_ledger_bus.bus import (
 def work_ledger_group(ctx: click.Context) -> None:
     """Append exact lab-host rows to the ledger host over the declared bus."""
     ctx.ensure_object(dict)
+
+
+work_ledger_group.add_command(export_command)
 
 
 def _writer_principals(
@@ -164,20 +169,7 @@ def serve_command(
     # One serve process per ledger file: a second one (or an old one still
     # finishing after a rebalance) would let two check-then-append steps overlap
     # (model review, the ledger bus append model's REVIEW.md).
-    lock_path = ledger.with_name(ledger.name + ".work-ledger-serve.lock")
-    try:
-        lock_file = lock_path.open("a+")
-    except OSError as exc:
-        click.echo(f"serve lock {lock_path}: {exc}", err=True)
-        sys.exit(73)
-    try:
-        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        click.echo(
-            f"another work-ledger serve process holds {lock_path}; refusing to start",
-            err=True,
-        )
-        sys.exit(75)
+    take_serve_lock(ledger)
     append_runner = LocalLedgerAppendCommand(argv)
     handler = local_serve_handler(
         append_runner, ledger, host_name, writer_principal, operator_principal
@@ -249,59 +241,6 @@ def serve_command(
     except LabRunBusError as exc:
         click.echo(f"bus: {exc}", err=True)
         sys.exit(69)
-
-
-@work_ledger_group.command("export")
-@click.option(
-    "--ledger",
-    type=click.Path(dir_okay=False, path_type=Path),
-    required=True,
-    help="The ledger file the database is exported to (read-only, this command its one writer).",
-)
-@click.option(
-    "--interval-s",
-    type=click.FloatRange(min=0.5),
-    default=5.0,
-    show_default=True,
-)
-@click.option("--once", is_flag=True, help="Export one pass and exit.")
-def export_command(ledger: Path, interval_s: float, once: bool) -> None:
-    """Keep the ledger file a read-only export of work_ledger_rows (OMN-19609).
-
-    The watermark is written by the serve's handover; with none this exits 78 and exports nothing."""
-    from omnimarket.nodes.node_work_ledger_append_effect.adapters.database_flip import (
-        WorkLedgerDbConfigError,
-        resolve_db_url,
-    )
-    from omnimarket.nodes.node_work_ledger_append_effect.adapters.ledger_export import (
-        ExportWatermarkMissingError,
-        LedgerExporter,
-        PostgresExportRows,
-    )
-
-    logging.basicConfig(
-        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s"
-    )
-    log = logging.getLogger("omnimarket.work_ledger_bus.export")
-    try:
-        exporter = LedgerExporter(PostgresExportRows(resolve_db_url()), ledger)
-    except WorkLedgerDbConfigError as exc:
-        click.echo(f"export: {exc}", err=True)
-        sys.exit(78)
-    while True:
-        try:
-            count = exporter.export_once()
-        except ExportWatermarkMissingError as exc:
-            click.echo(f"export: {exc}", err=True)
-            sys.exit(78)
-        except Exception:  # a database fault is retried on the next pass, loudly
-            log.exception("export pass failed")
-            count = 0
-        if count:
-            log.info("exported %d rows; watermark %s", count, exporter.watermark())
-        if once:
-            return
-        time.sleep(interval_s)
 
 
 @work_ledger_group.command("append")

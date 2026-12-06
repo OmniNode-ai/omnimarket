@@ -23,7 +23,9 @@ import asyncio
 import contextlib
 import fcntl
 import hashlib
+import logging
 import os
+import sys
 import tempfile
 import time
 from collections.abc import Awaitable, Callable, Iterator
@@ -31,6 +33,7 @@ from pathlib import Path
 from typing import Protocol
 
 import asyncpg
+import click
 
 LOCK_DIRNAME = ".ledger_locks"
 LOCK_SUFFIX = ".flock"
@@ -215,3 +218,51 @@ __all__: list[str] = [
     "read_export_watermark",
     "write_export_watermark",
 ]
+
+
+@click.command("export")
+@click.option(
+    "--ledger",
+    type=click.Path(dir_okay=False, path_type=Path),
+    required=True,
+    help="The ledger file the database is exported to (read-only, this command its one writer).",
+)
+@click.option(
+    "--interval-s",
+    type=click.FloatRange(min=0.5),
+    default=5.0,
+    show_default=True,
+)
+@click.option("--once", is_flag=True, help="Export one pass and exit.")
+def export_command(ledger: Path, interval_s: float, once: bool) -> None:
+    """Keep the ledger file a read-only export of work_ledger_rows (OMN-19609).
+
+    The watermark is written by the serve's handover; with none this exits 78 and exports nothing."""
+    from omnimarket.nodes.node_work_ledger_append_effect.adapters.database_flip import (
+        WorkLedgerDbConfigError,
+        resolve_db_url,
+    )
+
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s"
+    )
+    log = logging.getLogger("omnimarket.work_ledger_export")
+    try:
+        exporter = LedgerExporter(PostgresExportRows(resolve_db_url()), ledger)
+    except WorkLedgerDbConfigError as exc:
+        click.echo(f"export: {exc}", err=True)
+        sys.exit(78)
+    while True:
+        try:
+            count = exporter.export_once()
+        except ExportWatermarkMissingError as exc:
+            click.echo(f"export: {exc}", err=True)
+            sys.exit(78)
+        except Exception:  # a database fault is retried on the next pass, loudly
+            log.exception("export pass failed")
+            count = 0
+        if count:
+            log.info("exported %d rows; watermark %s", count, exporter.watermark())
+        if once:
+            return
+        time.sleep(interval_s)
