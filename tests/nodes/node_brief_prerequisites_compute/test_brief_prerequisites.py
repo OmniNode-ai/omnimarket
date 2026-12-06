@@ -49,3 +49,39 @@ def test_invalid_prerequisites_refuse(brief, pin, error):
         NodeBriefPrerequisitesCompute().handle(
             ModelBriefPrerequisitesRequest(brief, pin)
         )
+
+
+REPORT = ".claude_scratch/reports/5w-retarch.md"
+CITED = f"Read {REPORT} first, then fix."
+INLINE = "## Problem\nA lane cannot read it.\n## Root cause\nNo file field.\n## Smallest fix\nRefuse the brief.\n"
+
+
+@pytest.mark.parametrize(
+    "brief",
+    [
+        f"Task: {CITED}",
+        "Task: read /Users/someone/.claude_scratch/reports/x.md first.",
+        f"Required host: host-a\nTask: {CITED}",
+        f"Task: {CITED}\n## Problem\nonly one section\n",
+        pytest.param(f"Task: {CITED}\n{INLINE}" + "x" * 6000, id="over-cap"),
+    ],
+)
+def test_cited_local_report_without_inline_sections_refuses(brief):
+    with pytest.raises(ValueError, match="cites a local report"):
+        NodeBriefPrerequisitesCompute().handle(
+            ModelBriefPrerequisitesRequest(brief, None)
+        )
+
+
+@pytest.mark.parametrize(
+    "brief",
+    [
+        f"Task: {CITED}\n{INLINE}",
+        f"Required host: host-a\nHost-local inputs: host-a:/x/{REPORT}\nTask: {CITED}",
+        "Task: a report under the reports directory, no path named.",
+        f"```text\n{CITED}\n```\nWork.",
+        "Task: write to $OMNI_HOME/.claude_scratch/reports/<lane>-<stamp>.md",
+    ],
+)
+def test_cited_local_report_with_content_or_host_passes(brief):
+    NodeBriefPrerequisitesCompute().handle(ModelBriefPrerequisitesRequest(brief, None))
