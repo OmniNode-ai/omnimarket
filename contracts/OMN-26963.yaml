@@ -41,6 +41,13 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/nodes/node_c16_check_trigger_effect -q --no-cov -p no:cacheprovider
         cwd: .
+  - id: dod-omn26963-arch-lint-topic-digits
+    description: "The architectural lint's contract-topic rule accepts digits in a topic name, as every canonical topic validator does; a topic with a digit passes and a malformed one is still flagged. Supports AC1 (the C16 command topic is fixed by the merged consumer)."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/workflows/test_pr_arch_review_topic_digits_omn26963.py -q --no-cov -p no:cacheprovider
+        cwd: .
   - id: dod-omn26963-ac2-five-readings
     description: "AC2, all five checks: each scheduled trigger has run on a lab host and left its reading. This change delivers the C16 trigger only, so this falsifier fails until the C11, C12, C28 and chain canary triggers exist and have ticked; the board's own read is not yet wired. Read on a lab host, so only the local Done gate runs it."
     source: manual
