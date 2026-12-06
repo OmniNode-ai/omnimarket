@@ -86,3 +86,11 @@ dod_evidence:
         reason: The ticket's AC3 is now nightly shards and per-PR selection; the HANDLERS line criterion this item bound is gone from the ticket, and this change does not carry the new AC3.
         retired_by: q-auto7082-0641
         retired_at: '2026-12-04T07:10:00Z'
+  - id: dod-omn26337-generator-no-host-env
+    description: The generator names, rather than raises on, an input model whose default reads an unset host variable; hosted CI sets no registry root, so the same file is run with it unset.
+    source: manual
+    execution_scope: hosted_and_local
+    checks:
+      - check_type: test_passes
+        check_value: env -u OMNI_HOME uv run --frozen pytest tests/ci/test_handler_exercise_generated_event_per_handler.py -q --no-cov
+        cwd: .

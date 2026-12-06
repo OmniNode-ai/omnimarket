@@ -124,7 +124,7 @@ def _payload(
     for example in row.examples:
         try:
             model.model_validate(example.payload)
-        except ValidationError:
+        except (ValidationError, KeyError, OSError, RuntimeError):
             continue
         return dict(example.payload), EnumPayloadSource.CONTRACT_EXAMPLE
     schema = model.model_json_schema()
@@ -136,6 +136,9 @@ def _payload(
         model.model_validate(built)
     except ValidationError as error:
         return f"built payload refused by the model: {error.error_count()} error(s)"
+    except (KeyError, OSError, RuntimeError) as error:
+        # A default that reads the host (an unset variable, a path) raises outside validation.
+        return f"model default raised {type(error).__name__}: {error}"
     return built, EnumPayloadSource.INPUT_MODEL_SCHEMA
 
 

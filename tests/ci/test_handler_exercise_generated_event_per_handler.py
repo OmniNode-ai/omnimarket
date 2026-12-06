@@ -9,10 +9,12 @@ as a control, against a result with one row removed, which it must report.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterable
 from pathlib import Path
 
 import pytest
+from pydantic import BaseModel, Field
 
 from omnimarket.models.model_code_graph_handlers import (
     EnumHandlerReference,
@@ -28,6 +30,7 @@ from omnimarket.nodes.node_code_graph_effect.handlers.code_graph_index import (
 from omnimarket.nodes.node_code_graph_effect.handlers.graph_compute import GraphRules
 from omnimarket.nodes.node_handler_exercise_generator_compute.handlers.handler_handler_exercise_generator import (
     HandlerHandlerExerciseGenerator,
+    _payload,
 )
 from omnimarket.nodes.node_handler_exercise_generator_compute.models.model_handler_exercise import (
     EnumNoEventReason,
@@ -132,3 +135,18 @@ def test_generated_event_per_handler_reports_a_row_with_no_event(
     assert handlers_with_no_generated_event(rows, dropped) == [
         (victim.contract, victim.operation)
     ]
+
+
+class _ModelWhoseDefaultReadsTheEnvironment(BaseModel):
+    """A typed input whose default factory raises a non-validation error, as a host-bound default does."""
+
+    name: str = Field(default_factory=lambda: os.environ["OMN26337_UNSET_VARIABLE"])
+
+
+def test_generated_event_per_handler_names_a_model_whose_default_raises(
+    rows: tuple[ModelHandlerRow, ...],
+) -> None:
+    row = next(r for r in rows if r.route is not EnumHandlerRoute.NO_ROUTE)
+    outcome = _payload(row, _ModelWhoseDefaultReadsTheEnvironment)
+    assert isinstance(outcome, str)
+    assert "KeyError" in outcome
