@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import ast
 from importlib import import_module, resources
 from pathlib import Path
 from typing import Any
@@ -13,11 +14,7 @@ import yaml
 
 DTO_IMPORTS = {
     "omnimarket.nodes.node_memory_retrieval_effect.models.model_embedding_client_config.ModelEmbeddingClientConfig": "omnimemory.nodes.node_memory_retrieval_effect.models.model_embedding_client_config.ModelEmbeddingClientConfig",
-    "omnimarket.nodes.node_memory_retrieval_effect.models.model_handler_db_mock_config.ModelHandlerDbMockConfig": "omnimemory.nodes.node_memory_retrieval_effect.models.model_handler_db_mock_config.ModelHandlerDbMockConfig",
-    "omnimarket.nodes.node_memory_retrieval_effect.models.model_handler_graph_mock_config.ModelHandlerGraphMockConfig": "omnimemory.nodes.node_memory_retrieval_effect.models.model_handler_graph_mock_config.ModelHandlerGraphMockConfig",
-    "omnimarket.nodes.node_memory_retrieval_effect.models.model_handler_memory_retrieval_config.ModelHandlerMemoryRetrievalConfig": "omnimemory.nodes.node_memory_retrieval_effect.models.model_handler_memory_retrieval_config.ModelHandlerMemoryRetrievalConfig",
     "omnimarket.nodes.node_memory_retrieval_effect.models.model_handler_qdrant_config.ModelHandlerQdrantConfig": "omnimemory.nodes.node_memory_retrieval_effect.models.model_handler_qdrant_config.ModelHandlerQdrantConfig",
-    "omnimarket.nodes.node_memory_retrieval_effect.models.model_handler_qdrant_mock_config.ModelHandlerQdrantMockConfig": "omnimemory.nodes.node_memory_retrieval_effect.models.model_handler_qdrant_mock_config.ModelHandlerQdrantMockConfig",
     "omnimarket.nodes.node_memory_retrieval_effect.models.model_memory_retrieval_request.ModelMemoryRetrievalRequest": "omnimemory.nodes.node_memory_retrieval_effect.models.model_memory_retrieval_request.ModelMemoryRetrievalRequest",
     "omnimarket.nodes.node_memory_retrieval_effect.models.model_memory_retrieval_response.ModelMemoryRetrievalResponse": "omnimemory.nodes.node_memory_retrieval_effect.models.model_memory_retrieval_response.ModelMemoryRetrievalResponse",
     "omnimarket.nodes.node_memory_retrieval_effect.models.model_memory_retrieval_response.ModelSearchResult": "omnimemory.nodes.node_memory_retrieval_effect.models.model_memory_retrieval_response.ModelSearchResult",
@@ -44,11 +41,44 @@ def test_memory_dto_market_paths_reexport_omnimemory_classes(
     assert market_model.__module__.startswith("omnimemory.")
 
 
+def _omnimemory_imports_in_src() -> list[tuple[str, str, str]]:
+    """Every `from omnimemory... import X` in src/omnimarket as (file, module, name)."""
+    src_root = Path(__file__).resolve().parents[1] / "src" / "omnimarket"
+    found: list[tuple[str, str, str]] = []
+    for path in sorted(src_root.rglob("*.py")):
+        tree = ast.parse(path.read_text())
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.ImportFrom)
+                and node.level == 0
+                and node.module is not None
+                and (
+                    node.module == "omnimemory" or node.module.startswith("omnimemory.")
+                )
+            ):
+                found.extend(
+                    (str(path.relative_to(src_root)), node.module, alias.name)
+                    for alias in node.names
+                )
+    return found
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("source_file", "module_name", "attr"), _omnimemory_imports_in_src()
+)
+def test_every_omnimemory_import_resolves_against_installed_release(
+    source_file: str, module_name: str, attr: str
+) -> None:
+    """Each omnimemory module omnimarket imports must exist in the resolved release."""
+    module = import_module(module_name)
+    assert hasattr(module, attr), f"{source_file}: {module_name}.{attr} is missing"
+
+
 @pytest.mark.unit
 def test_memory_dto_package_exports_reexport_omnimemory_classes() -> None:
     """Node-level exports keep compatibility while returning canonical classes."""
     from omnimarket.nodes.node_memory_retrieval_effect import (
-        ModelHandlerMemoryRetrievalConfig,
         ModelMemoryRetrievalRequest,
         ModelMemoryRetrievalResponse,
         ModelSearchResult,
@@ -59,7 +89,6 @@ def test_memory_dto_package_exports_reexport_omnimemory_classes() -> None:
     )
 
     exported_models = [
-        ModelHandlerMemoryRetrievalConfig,
         ModelMemoryRetrievalRequest,
         ModelMemoryRetrievalResponse,
         ModelSearchResult,
