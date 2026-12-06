@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-26853"
+title: "The landing controller's goal-rule read finds its workspace root from ONEX_WORKSPACE_CONFIG_ROOT, so tickets are admitted again"
+summary: >-
+  The overlay store bus opener's workspace_root returns the root named by ONEX_WORKSPACE_CONFIG_ROOT when OMNIBASE_PATH is
+  unset, so the landing controller's goal-rule read locates the lane declaration. OMNIBASE_PATH still wins and neither value
+  set still refuses by name. No broker address is read from the environment. The live reading after merge (AC3) is pending.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn26853-goal-rule-workspace-root"
+    statement: >-
+      The goal-rule read finds its workspace root from ONEX_WORKSPACE_CONFIG_ROOT.
+    acceptance:
+      - id: "AC1"
+        statement: >-
+          AC1: the three red test splits of omnimarket#7312 pass at the pushed head, and any existing test that expected a
+          refusal when only ONEX_WORKSPACE_CONFIG_ROOT is set is changed to the documented fallback behaviour -- falsifier: uv
+          run pytest on the three failing splits at the exact head, run on a lab host
+      - id: "AC2"
+        statement: >-
+          AC2: a known-good run (ONEX_WORKSPACE_CONFIG_ROOT set) resolves the workspace root and a known-bad run (neither
+          value set) still refuses with a named error -- falsifier: uv run pytest on a test with both cases for
+          bus_opener.workspace_root
+      - id: "AC3"
+        statement: >-
+          AC3: one landing tick after merge shows GOAL-RULE-UNREAD gone and ticket admissions above zero -- falsifier: read of
+          one landing tick line after the merge
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn26853-workspace-root-fallback"
+    description: >-
+      AC1 and AC2: workspace_root returns the ONEX_WORKSPACE_CONFIG_ROOT root when OMNIBASE_PATH is unset, OMNIBASE_PATH wins,
+      and with neither set the lane declaration resolver still refuses with "no workspace root is set". The test file does not
+      exist at the merge base, so the bound check fails there.
+    source: "manual"
+    binds_ac: ["AC1", "AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_overlay_store_bus_opener_workspace_root.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
