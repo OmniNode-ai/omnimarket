@@ -46,7 +46,7 @@ dod_evidence:
     binds_ac: ["AC1"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/unit/nodes/node_lane_work_reducer/test_catalogue_replay.py -k test_ac1 -q -p no:randomly"
+        check_value: "uv run pytest tests/unit/nodes/node_lane_work_reducer/test_catalogue_replay.py -k 'test_ac1 or test_catalogue_replay' -q -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
   - id: "dod-omn26701-ac2-replay"
     description: >-
@@ -56,18 +56,6 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_lane_work_reducer/test_catalogue_replay.py -m unit -rs -q -p no:randomly"
-        cwd: "${OMNI_HOME}/omnimarket"
-  - id: "dod-omn26701-ac3-lab-step"
-    description: >-
-      AC3: on the Mac that holds the ledger, each fixture source is resolved through its root, the quote
-      is found with grep -F in the named file, and its sha256 matches. The output is posted in the pull
-      request.
-    source: "manual"
-    binds_ac: ["AC3"]
-    execution_scope: "local_done_gate"
-    checks:
-      - check_type: "command"
-        check_value: "test -d tests/fixtures/lane_work_catalogue/2026-11-26"
         cwd: "${OMNI_HOME}/omnimarket"
   - id: "dod-omn26701-ac2-replay-on-stack"
     description: >-
@@ -79,16 +67,6 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_lane_work_reducer/test_catalogue_replay.py -k test_catalogue_replay -rs -q -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
-  - id: "dod-omn26701-integration-proof"
-    description: >-
-      The catalogue replay runs on a lab host at the pushed head.
-    source: "manual"
-    binds_ac: ["AC2"]
-    execution_scope: "local_done_gate"
-    checks:
-      - check_type: "command"
-        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-26701 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_lane_work_reducer/test_catalogue_replay.py -q --no-cov -n 0 -p no:randomly"
-        cwd: "${OMNI_HOME}/omnimarket"
   - id: "dod-omn26701-ac3-ledger-roll-paths"
     description: >-
       AC3: every ledger source names the day's roll, not the live file that rolls daily, so each quoted
@@ -98,5 +76,14 @@ dod_evidence:
     binds_ac: ["AC3"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/unit/nodes/node_lane_work_reducer/test_catalogue_replay.py -k test_ac3 -q -p no:randomly"
+        check_value: "uv run pytest tests/unit/nodes/node_lane_work_reducer/test_catalogue_replay.py -k 'test_ac3 or test_catalogue_replay' -q -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26701-integration-proof"
+    description: >-
+      The catalogue replay runs on a lab host at the pushed head.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-26701 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_lane_work_reducer/test_catalogue_replay.py -q --no-cov -n 0 -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"

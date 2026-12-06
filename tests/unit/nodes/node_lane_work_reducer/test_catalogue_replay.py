@@ -186,6 +186,33 @@ def _core(state: Any, last_head_change: datetime | None) -> ModelLaneWorkState:
     )
 
 
+def _bootstrap_classifier(classifier_mod: Any) -> Any:
+    """The classifier over its own bootstrap overlay and red kind rules.
+
+    A host that binds a deployment overlay (``ONEX_SKILL_OVERLAY_ROOTS``, or a root
+    under the registry or home directory) would otherwise change what the replay
+    judges; the catalogue judges the rules the node ships.
+    """
+    overlay_mod = importlib.import_module(
+        "omnimarket.nodes.node_lane_work_event_classify_compute.models."
+        "model_lane_work_classify_overlay"
+    )
+    red_kind_mod = importlib.import_module(
+        "omnimarket.nodes.node_ci_red_kind_rule_compute.handlers."
+        "handler_ci_red_kind_rule"
+    )
+    node_dir = Path(classifier_mod.__file__).resolve().parents[1]
+    overlay = overlay_mod.ModelLaneWorkClassifyOverlay.model_validate(
+        yaml.safe_load((node_dir / "overlay.example.yaml").read_text())
+    )
+    return classifier_mod.HandlerLaneWorkEventClassify(
+        load_overlay=lambda: overlay,
+        red_kind_rule=red_kind_mod.HandlerCiRedKindRule(
+            lambda: overlay.red_kind_bootstrap
+        ),
+    )
+
+
 @pytest.mark.parametrize("case", CASES)
 def test_catalogue_replay(case: str) -> None:
     """Raw results go through the classifier, events through the reducer, ticks
@@ -202,7 +229,7 @@ def test_catalogue_replay(case: str) -> None:
     """
     classifier_mod = _need(CLASSIFIER_MODULE, "task 4 (the event classifier)")
     reducer_mod = _need(REDUCER_MODULE, "task 3 (the lane work reducer)")
-    classifier = classifier_mod.HandlerLaneWorkEventClassify()
+    classifier = _bootstrap_classifier(classifier_mod)
     reducer = reducer_mod.HandlerLaneWorkReducer()
 
     fx = load(case)
