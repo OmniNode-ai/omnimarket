@@ -18,6 +18,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -34,11 +35,10 @@ from omnimarket.nodes.node_standup_milestone_effect.models.model_standup_milesto
 Item = dict[str, Any]
 Runner = Callable[[list[str]], tuple[int, str, str]]
 Fetch = Callable[[str, float], tuple[int, str, str]]
-LinearFetch = Callable[[str, str], tuple[int, str, str]]
+LinearFetch = Callable[[list[str], dict[str, str]], dict[str, list[str]]]
 LedgerFetch = Callable[[list[str], str], tuple[int, str, str]]
 
 ORG = "OmniNode-ai"
-LINEAR_URL = "https://api.linear.app/graphql"
 LINEAR_KEY_ENV = "LINEAR_API_KEY"
 FAILURES = {"FAILURE", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE", "ACTION_REQUIRED"}
 MILESTONE_OVERLAY = "standup_milestone"
@@ -57,8 +57,12 @@ SETTING_REQUIRED = (
 DATE_SOURCES = ("ledger_ruling", "linear_target_date")
 TICKET_ID_RE = re.compile(r"[A-Z]{2,6}-\d+")
 LEDGER_ROW_RE = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z) \| RULING \| (.*)")
-ANCESTOR_DEPTH = 12
+ANCESTOR_DEPTH = 12  # a chain this long may be longer than the read can report
 LINEAR_CHUNK = 40
+
+
+class LinearUnavailableError(RuntimeError):
+    """Linear did not answer the ancestry read."""
 
 
 class OverlayError(ValueError):
@@ -240,24 +244,33 @@ def ledger_runner(reader: list[str], grep: str) -> tuple[int, str, str]:
     return done.returncode, done.stdout, done.stderr
 
 
-def linear_graphql(query: str, key: str) -> tuple[int, str, str]:
-    """One Linear GraphQL read, the key sent only to Linear. (status, body, error)."""
-    request = urllib.request.Request(
-        LINEAR_URL,
-        data=json.dumps({"query": query}).encode("utf-8"),
-        headers={"Authorization": key, "Content-Type": "application/json"},
-    )
+def linear_ancestry(tickets: list[str], env: dict[str, str]) -> dict[str, list[str]]:
+    """Each ticket's chain of identifiers (itself first), read through the Linear snapshot node, the one node that asks Linear."""
+    command = [
+        sys.executable,
+        "-B",
+        "-m",
+        "omnimarket.nodes.node_linear_snapshot_effect",
+        "--ancestry",
+        ",".join(tickets),
+    ]
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            return (
-                response.status,
-                response.read(4_000_000).decode("utf-8", "replace"),
-                "",
-            )
-    except urllib.error.HTTPError as error:
-        return error.code, error.read(1_000_000).decode("utf-8", "replace"), ""
-    except (urllib.error.URLError, OSError, ValueError) as error:
-        return 0, "", str(getattr(error, "reason", error))
+        done = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+            env={**os.environ, **env},
+        )
+        chains = json.loads(done.stdout) if done.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError) as error:
+        raise LinearUnavailableError(str(error)) from error
+    if not isinstance(chains, dict):
+        raise LinearUnavailableError(
+            done.stderr.strip()[-300:] or f"exit {done.returncode}"
+        )
+    return {str(t): [str(i) for i in chain] for t, chain in chains.items()}
 
 
 def _json_path(data: Any, path: str) -> Any:
@@ -469,24 +482,6 @@ def read_milestone_date(
     return {"source": source, "ref": key, "value": best[1], "ruling": best[0]}
 
 
-def _chain_selection(depth: int) -> str:
-    """The GraphQL selection of a ticket and its ancestors, ``depth`` levels up."""
-    return (
-        "identifier"
-        if depth == 0
-        else f"identifier parent {{ {_chain_selection(depth - 1)} }}"
-    )
-
-
-def _ancestors(node: Any) -> list[str]:
-    """The identifiers from a ticket up through its parents, from a nested Linear answer."""
-    chain: list[str] = []
-    while isinstance(node, dict) and node.get("identifier"):
-        chain.append(str(node["identifier"]))
-        node = node.get("parent")
-    return chain
-
-
 def link_work(
     setting: dict[str, Any],
     request: ModelStandupMilestoneRequest,
@@ -528,25 +523,14 @@ def link_work(
     unread: list[str] = []
     for start in range(0, len(tickets), LINEAR_CHUNK):
         chunk = tickets[start : start + LINEAR_CHUNK]
-        selection = _chain_selection(ANCESTOR_DEPTH)
-        query = (
-            "query { "
-            + " ".join(
-                f'a{i}: issue(id: "{t}") {{ {selection} }}' for i, t in enumerate(chunk)
-            )
-            + " }"
-        )
-        status, body, error = linear(query, key)
         try:
-            data = json.loads(body).get("data") or {}
-        except (ValueError, AttributeError):
-            data = {}
-        if not data:
-            work["error"] = f"Linear did not answer ({status or error})"
+            chains = linear(chunk, env)
+        except LinearUnavailableError as error:
+            work["error"] = f"Linear did not answer ({error})"
             errors.append(f"milestone work: {work['error']}")
             return work
-        for i, ticket in enumerate(chunk):
-            chain = _ancestors(data.get(f"a{i}"))
+        for ticket in chunk:
+            chain = chains.get(ticket, [])
             hit = next((c for c in chain if c in roots), None)
             if hit:
                 linked[ticket] = hit
@@ -711,7 +695,7 @@ class HandlerStandupMilestone:
     ) -> None:
         self._runner = runner or gh_runner
         self._fetch = fetch or http_fetch
-        self._linear = linear or linear_graphql
+        self._linear = linear or linear_ancestry
         self._ledger = ledger or ledger_runner
 
     def _rulings(
