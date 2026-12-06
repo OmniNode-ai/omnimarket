@@ -205,6 +205,20 @@ def test_gate_refuses_a_document_answer_that_misses_its_contract() -> None:
 # -- the bus-less port ---------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _no_host_overlay_store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Read no overlay the host the test runs on holds (OMN-26656).
+
+    The overlay resolver puts the host's own overlay store (under ``HOME``) and
+    the overlay roots the environment names ahead of the
+    test's fixture root, so a lab host's measured input ceilings shadowed the
+    fixture and the document test failed there while it passed on a bare runner.
+    """
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("OMNI_HOME", raising=False)
+    monkeypatch.delenv("OMNIBASE_PATH", raising=False)
+
+
 def _no_escalation(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         port_mod, "resolve_delegation_backend", lambda *_a, **_k: _LOCAL_BACKEND
@@ -534,3 +548,51 @@ def test_seven_day_count_counts_only_recent_accepted_contract_governed_code(
     _run_dir(tmp_path, "d", "code_generation", "failed", True, 1)
     _run_dir(tmp_path, "e", "code_generation", "success", True, 30)
     assert count_governed_code_answers(tmp_path / ".onex_state" / "runs") == 1
+
+
+def _add_rules(root: Path, name: str, rules: list[dict[str, Any]]) -> None:
+    path = root / ".onex_state" / "runs" / name / "receipt.json"
+    receipt = json.loads(path.read_text())
+    receipt["receipt"] = {
+        "result": {"terminal_payload": {"payload": {"rule_evaluations": rules}}}
+    }
+    stamp = path.stat().st_mtime
+    path.write_text(json.dumps(receipt))
+    import os
+
+    os.utime(path, (stamp, stamp))
+
+
+def test_seven_day_count_splits_untested_from_tested_and_names_its_source(
+    tmp_path: Path, capsys: Any
+) -> None:
+    from omnimarket.nodes.node_delegation_orchestrator.governed_code_count import (
+        count_governed_code_answers_by_outcome,
+        main,
+    )
+
+    runs = tmp_path / ".onex_state" / "runs"
+    _run_dir(tmp_path, "a", "code_generation", "success", True, 1)  # no verdict
+    _run_dir(tmp_path, "b", "code_generation", "success", True, 1)
+    _add_rules(
+        tmp_path, "b", [{"rule": "passes_existing_tests", "passed": True, "detail": ""}]
+    )
+    _run_dir(tmp_path, "c", "code_generation", "success", True, 1)
+    _add_rules(
+        tmp_path,
+        "c",
+        [
+            {
+                "rule": "passes_existing_tests",
+                "passed": True,
+                "detail": "UNTESTED: none named",
+            }
+        ],
+    )
+    counts = count_governed_code_answers_by_outcome(runs)
+    assert (counts.governed, counts.untested) == (3, 2)
+    assert main([str(runs)]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert "accepted_code_governed_by_contract=3" in out
+    assert "accepted_code_governed_untested=2" in out
+    assert f"source={runs}" in out

@@ -63,6 +63,22 @@ class ModelDodSweepOrchestratorRequest(BaseModel):
             "or the current working directory."
         ),
     )
+    contract_roots: tuple[str, ...] = Field(
+        default=(),
+        description=(
+            "Further roots containing contracts/, one per repository. A ticket whose "
+            "criteria are bound across several repositories has a contract in each; "
+            "the contract and receipt checks read the ticket's contract from "
+            "contract_root and every root here and merge their bindings."
+        ),
+    )
+    registry_contract_roots: bool = Field(
+        default=False,
+        description=(
+            "When true, every repository directly under OMNI_HOME that carries the "
+            "ticket's contract is read too, besides contract_root and contract_roots."
+        ),
+    )
     dry_run: bool = Field(
         default=False,
         description="When true, compute the receipt path but do not write it.",

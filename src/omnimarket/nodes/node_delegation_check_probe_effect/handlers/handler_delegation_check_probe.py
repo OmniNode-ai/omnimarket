@@ -14,15 +14,19 @@ from __future__ import annotations
 
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Final
 
 import yaml
 
 from omnimarket.handlers.routing.delegation_check_responder_chain import (
     ModelChainResolution,
     resolve_chain,
+)
+from omnimarket.models.overlay_documents.model_delegation_check_probe_overlay import (
+    ModelFallThroughSettings,
 )
 from omnimarket.models.overlay_documents.model_delegation_check_responders_overlay import (
     ModelDelegationCheckResponder,
@@ -40,11 +44,14 @@ from omnimarket.nodes.node_delegation_check_probe_effect.handlers.grade_delegati
     grade_c13,
     grade_c14,
     grade_c17,
+    grade_chain_tier_order,
+    grade_fall_through,
 )
 from omnimarket.nodes.node_delegation_check_probe_effect.models.model_delegation_check_probe import (
-    CAUSE_LAB_MODEL,
     CAUSE_PRODUCT,
+    CheckId,
     EnumCheckVerdict,
+    ModelChainSource,
     ModelCheckPrecondition,
     ModelDelegationCheckReading,
     ModelDelegationCheckRequest,
@@ -55,6 +62,7 @@ from omnimarket.nodes.node_delegation_check_probe_effect.protocols.protocol_dele
     ProtocolCheckResultPublisher,
     ProtocolCustomerMachine,
     ProtocolDashboardMachine,
+    ProtocolFallThroughMachine,
     ProtocolGatewayClient,
     ProtocolResponderReader,
 )
@@ -70,8 +78,27 @@ def contract_topics() -> tuple[str, ...]:
     return tuple(str(t) for t in contract["event_bus"]["publish_topics"])
 
 
+def contract_fall_through() -> ModelFallThroughSettings | None:
+    """The fall-through setting the node's contract declares (OMN-26043); None when the contract declares none."""
+    contract = yaml.safe_load(
+        (Path(__file__).parent.parent / "contract.yaml").read_text(encoding="utf-8")
+    )
+    declared = contract.get("fall_through")
+    return (
+        None if declared is None else ModelFallThroughSettings.model_validate(declared)
+    )
+
+
 def _new_run_id(check_id: str, now: datetime) -> str:
     return f"{check_id.lower()}-{now.strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}"
+
+
+#: Checks that run a delegation through the responder chain: the serving tier must be the chain's pick (OMN-26043).
+CHAIN_ROUTED_CHECKS: Final[frozenset[str]] = frozenset(
+    {"C13", "C14", "C15", "C16", "C28", "C30"}
+)
+#: Checks that run under the tenant's own key: only the provider the tenant chose may answer.
+OWN_KEY_CHECKS: Final[frozenset[str]] = frozenset({"C29"})
 
 
 class HandlerDelegationCheckProbe:
@@ -86,7 +113,10 @@ class HandlerDelegationCheckProbe:
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         run_id_factory: Callable[[str, datetime], str] = _new_run_id,
         gateway: ProtocolGatewayClient | None = None,
+        chain_gateway: ProtocolGatewayClient | None = None,
         gateway_settings: GatewayRunSettings | None = None,
+        chain_source: ModelChainSource | None = None,
+        fall_through_checks: Collection[CheckId] = (),
         sleep: Callable[[float], None] = time.sleep,
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -98,9 +128,24 @@ class HandlerDelegationCheckProbe:
         self._clock = clock
         self._run_id = run_id_factory
         self._gateway = gateway
+        # The keyless tenant's client: the chain-routed checks act through it, so the gateway walks the chain for them.
+        self._chain_gateway = chain_gateway
         self._gateway_settings = gateway_settings or GatewayRunSettings()
+        self._chain_source = chain_source
+        # The checks the overlay's declared fall_through setting turns the leg on for; none by default.
+        self._fall_through_checks = frozenset(fall_through_checks)
         self._sleep = sleep
         self._monotonic = monotonic
+
+    def _absent_reading(self, name: str, detail: str) -> ModelDelegationCheckReading:
+        assert self._gateway is not None
+        return ModelDelegationCheckReading(
+            endpoint=self._gateway.gateway_url,
+            tenant_slug=self._gateway.tenant_slug,
+            preconditions=(
+                ModelCheckPrecondition(name=name, present=False, detail=detail),
+            ),
+        )
 
     def _gateway_check(
         self, request: ModelDelegationCheckRequest
@@ -116,13 +161,34 @@ class HandlerDelegationCheckProbe:
                     ),
                 )
             )
+        client = self._gateway
+        chain_tier: str | None = None
+        own_key_provider: str | None = None
+        if request.check_id in CHAIN_ROUTED_CHECKS:
+            if self._responders is None:
+                return self._absent_reading(
+                    "responders_row",
+                    "the settings store serves no delegation_check_responders row, so the tier the chain picks is unknown",
+                )
+            chain_tier = resolve_chain(self._responders, self._reader.read).tier
+            if self._chain_gateway is not None:
+                client = self._chain_gateway
+        elif request.check_id in OWN_KEY_CHECKS:
+            own_key_provider = self._gateway.chosen_provider
+            if own_key_provider is None:
+                return self._absent_reading(
+                    "chosen_provider",
+                    "the delegation_check_gateway row names no chosen_provider, so which provider the tenant's own key must reach is unknown",
+                )
         try:
             return run_gateway_check(
                 request.check_id,
-                self._gateway,
+                client,
                 self._gateway_settings,
                 sleep=self._sleep,
                 monotonic=self._monotonic,
+                chain_tier=chain_tier,
+                own_key_provider=own_key_provider,
             )
         except CollectorAbsentError as exc:
             # The row was read; the run keeps the address and the tenant beside the credential that is absent.
@@ -190,6 +256,38 @@ class HandlerDelegationCheckProbe:
             )
         return ModelDelegationCheckReading(**head, clauses=clauses)
 
+    def _fall_through_leg(
+        self, reading: ModelDelegationCheckReading, request: ModelDelegationCheckRequest
+    ) -> ModelDelegationCheckReading:
+        """C13 and C14: one task with the local rung unusable for the run, and the chain's declared fall-through read."""
+        if self._responders is None:
+            return reading
+        if not isinstance(self._machine, ProtocolFallThroughMachine):
+            # The leg is the machine's to offer: a machine without the collector keeps its reading as it was, and no clause
+            # of the leg is claimed (the clean-install machine gains the collector with the declared CLI override).
+            return reading
+        resolution = resolve_chain(
+            self._responders, self._reader.read, local_unusable=True
+        )
+        try:
+            observation = self._machine.run_fall_through(request.check_id, resolution)
+        except CollectorAbsentError as exc:
+            absent = ModelCheckPrecondition(
+                name=exc.name, present=False, detail=exc.detail
+            )
+            return reading.model_copy(
+                update={"preconditions": (*reading.preconditions, absent)}
+            )
+        return reading.model_copy(
+            update={
+                "clauses": (
+                    *reading.clauses,
+                    *grade_fall_through(observation, resolution),
+                ),
+                "fall_through_attempts": resolution.attempts,
+            }
+        )
+
     def _surface_check(self) -> ModelDelegationCheckReading:
         observation = self._machine.collect_surface()
         # An install that did not complete installed no core to read: that is the install clause failing, which must read FAIL
@@ -206,6 +304,28 @@ class HandlerDelegationCheckProbe:
         )
         return ModelDelegationCheckReading(
             clauses=grade_c17(observation), preconditions=(precondition,)
+        )
+
+    def _chain_order_leg(
+        self, reading: ModelDelegationCheckReading
+    ) -> ModelDelegationCheckReading:
+        """C15: the chain it was handed is asserted in tier order beside the gateway run."""
+        if self._responders is None:
+            absent = ModelCheckPrecondition(
+                name="responders_row",
+                present=False,
+                detail="the settings store serves no delegation_check_responders row, so the chain's tier order is unread",
+            )
+            return reading.model_copy(
+                update={"preconditions": (*reading.preconditions, absent)}
+            )
+        return reading.model_copy(
+            update={
+                "clauses": (
+                    *reading.clauses,
+                    grade_chain_tier_order(self._responders),
+                )
+            }
         )
 
     def _dashboard_leg(
@@ -260,6 +380,10 @@ class HandlerDelegationCheckProbe:
                 "clauses": (*reading.clauses, *leg.clauses),
                 "preconditions": (*reading.preconditions, *leg.preconditions),
                 "not_measured": reading.not_measured or leg.not_measured,
+                # A machine reading that was not measured keeps its own cause; else the gateway leg's.
+                "not_measured_cause": reading.not_measured_cause
+                if reading.not_measured
+                else leg.not_measured_cause,
                 "endpoint": leg.endpoint,
                 "tenant_slug": leg.tenant_slug,
             }
@@ -270,6 +394,8 @@ class HandlerDelegationCheckProbe:
     ) -> ModelDelegationCheckReading:
         if request.check_id in GATEWAY_ONLY_CHECKS:
             reading = self._gateway_check(request)
+            if request.check_id == "C15":
+                reading = self._chain_order_leg(reading)
             if request.check_id == "C30":
                 reading = self._dashboard_leg(reading)
         else:
@@ -287,6 +413,8 @@ class HandlerDelegationCheckProbe:
                         ),
                     )
                 )
+            if request.check_id in self._fall_through_checks:
+                reading = self._fall_through_leg(reading, request)
             reading = self._with_gateway_leg(reading, request)
         return reading.model_copy(update={"versions": self._machine.versions()})
 
@@ -313,7 +441,7 @@ class HandlerDelegationCheckProbe:
             error = "no clause was graded and nothing was absent"
         cause = {
             EnumCheckVerdict.FAIL: CAUSE_PRODUCT,
-            EnumCheckVerdict.NOT_MEASURED: CAUSE_LAB_MODEL,
+            EnumCheckVerdict.NOT_MEASURED: reading.not_measured_cause,
         }.get(verdict)
         result = ModelDelegationCheckResult(
             correlation_id=request.correlation_id,
@@ -329,6 +457,7 @@ class HandlerDelegationCheckProbe:
             clauses=reading.clauses,
             preconditions=reading.preconditions,
             chain=reading.chain,
+            fall_through_attempts=reading.fall_through_attempts,
             chosen_tier=reading.chosen_tier,
             chosen_responder=reading.chosen_responder,
             served_model=reading.served_model,
@@ -336,6 +465,7 @@ class HandlerDelegationCheckProbe:
             versions=reading.versions,
             gateway_url=reading.endpoint,
             tenant_slug=reading.tenant_slug,
+            chain_source=self._chain_source,
             error=error
             or (
                 reading.not_measured
