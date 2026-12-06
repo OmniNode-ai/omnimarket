@@ -1,0 +1,82 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: NodeAuthProvisionEffect
+#
+# POST /v1/auth/provision, served from the runtime's contract-declared HTTP mount. The caller
+# comes from the verified Keycloak subject the edge binds (bearer token, the same
+# overlay the other /v1 tenant reads use); an unbound resolver refuses every request.
+name: "node_auth_provision_effect"
+contract_name: "node_auth_provision_effect"
+node_name: "node_auth_provision_effect"
+node_type: "EFFECT_GENERIC"
+runtime_profiles:
+  - effects
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_version: "0.1.0"
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles:
+    - effects
+  idempotent: true
+description: >
+  Serve POST /v1/auth/provision: first sign-in creates the caller's tenant from the verified Keycloak subject; a retry returns the same tenant.
+input_model:
+  name: "ModelAuthProvisionRequest"
+  module: "omnimarket.nodes.node_auth_provision_effect.models.model_auth_provision"
+  description: "The verified Keycloak subject."
+event_bus:
+  version:
+    major: 1
+    minor: 0
+    patch: 0
+  subscribe_topics: []
+  publish_topics: []
+handler_routing:
+  routing_strategy: "operation_match"
+  handlers:
+    - operation: "auth_provision.create"
+      event_model:
+        name: "ModelAuthProvisionRequest"
+        module: "omnimarket.nodes.node_auth_provision_effect.models.model_auth_provision"
+      event_type: "auth_provision.create"
+      message_category: "COMMAND"
+      handler:
+        name: "HandlerAuthProvision"
+        module: "omnimarket.nodes.node_auth_provision_effect.handlers.handler_auth_provision"
+      supported_operations:
+        - "auth_provision.create"
+      description: "Serve POST /v1/auth/provision: first sign-in creates the caller's tenant from the verified Keycloak subject; a retry returns the same tenant."
+  execution_mode: "single"
+  max_timeout_seconds: 30
+handler_dependencies:
+  - omnimarket.protocols.protocol_bearer_subject_resolver.ProtocolBearerSubjectResolver
+  - omnimarket.protocols.protocol_provision_store.ProtocolProvisionStore
+http_mount:
+  factory: "omnimarket.nodes.node_auth_provision_effect.handlers.http_app:create_app"
+  path_prefix: "/v1/auth/provision"
+http_route:
+  handler:
+    name: HandlerAuthProvision
+    module: omnimarket.nodes.node_auth_provision_effect.handlers.handler_auth_provision
+  path: "/v1/auth/provision"
+  methods: [POST]
+capabilities:
+  - name: "auth_provision.create"
+    description: "Serve POST /v1/auth/provision: first sign-in creates the caller's tenant from the verified Keycloak subject; a retry returns the same tenant."
+metadata:
+  lifecycle: experimental
+  description: "Serve POST /v1/auth/provision: first sign-in creates the caller's tenant from the verified Keycloak subject; a retry returns the same tenant."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-06"
+  ticket: "OMN-22160"
+  tags:
+    - "effect"
+    - "http"
+    - "tenant"
