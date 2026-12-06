@@ -454,6 +454,38 @@ def test_an_allowed_commands_register_refuses_a_row_outside_it_and_accepts_one_i
     assert unrestricted.allowed_commands is None
 
 
+def test_an_allowed_command_may_name_a_head_of_several_words() -> None:
+    """``sh -c`` allows a row whose argv starts with those two words and no other ``sh``."""
+    shell = row("row-shell", argv=("sh", "-c", "uptime"))
+    accepted = ModelRulingRegisterPolicy(
+        max_reading_age_seconds=600, rows=(shell,), allowed_commands=("sh -c",)
+    )
+    assert accepted.allowed_commands == ("sh -c",)
+    with pytest.raises(ValueError, match="row row-bare runs sh"):
+        ModelRulingRegisterPolicy(
+            max_reading_age_seconds=600,
+            rows=(row("row-bare", argv=("sh", "script.sh")),),
+            allowed_commands=("sh -c",),
+        )
+
+
+def test_the_route_total_timeout_bounds_one_read_and_may_be_absent() -> None:
+    bounded = route().model_copy(
+        update={"timeout_seconds": 25, "total_timeout_seconds": 10}
+    )
+    seen: list[int] = []
+
+    def runner(argv: list[str], timeout_seconds: int) -> tuple[int, str]:
+        seen.append(timeout_seconds)
+        return 0, ""
+
+    CommandRulingReadPort(bounded, runner=runner, clock=lambda: NOW).read(
+        row("row-local", argv=("uptime",))
+    )
+    assert seen == [10]
+    assert route().total_timeout_seconds is None
+
+
 # ---- the CLI -------------------------------------------------------------------------------------
 
 

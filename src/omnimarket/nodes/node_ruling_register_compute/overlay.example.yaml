@@ -5,7 +5,8 @@ max_reading_age_seconds: 600
 # One verdict detail is folded to one printable line of at most this many characters,
 # so a read's output can carry no tick line of its own.
 max_detail_chars: 120
-# The register refuses a row whose read.argv[0] is not in allowed_commands; drop the
+# The register refuses a row whose read.argv does not start with an allowed command (an
+# entry is one or more words, such as "sh -c"); drop the
 # comment to restrict what a deployment's rows may run. None restricts nothing.
 # allowed_commands: [example-census-command, example-queue-count]
 rows:
