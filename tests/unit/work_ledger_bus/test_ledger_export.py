@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from omnimarket.work_ledger_bus.db_export import (
+from omnimarket.nodes.node_work_ledger_append_effect.adapters.ledger_export import (
     ExportWatermarkMissingError,
     LedgerExporter,
     ledger_lock_path,

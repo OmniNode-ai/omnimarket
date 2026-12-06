@@ -26,7 +26,7 @@ import hashlib
 import os
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import Protocol
 
@@ -85,13 +85,15 @@ class PostgresExportRows:
         *,
         ledger_id: str = "rolling-work-ledger",
         schema: str = "omninode_internal",
+        connect: Callable[[str], Awaitable[asyncpg.Connection]] = asyncpg.connect,
     ) -> None:
         self._dsn = dsn
+        self._connect = connect
         self._ledger_id = ledger_id
         self._rows = f"{schema}.work_ledger_rows"
 
     async def _fetch(self, sql: str, *args: object) -> list[asyncpg.Record]:
-        conn = await asyncpg.connect(self._dsn)
+        conn = await self._connect(self._dsn)
         try:
             return list(await conn.fetch(sql, *args))
         finally:

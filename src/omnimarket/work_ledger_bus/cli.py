@@ -65,6 +65,9 @@ from omnimarket.nodes.node_work_ledger_append_effect import (
     EnumWorkLedgerAppendStatus,
     ModelWorkLedgerAppendRequest,
 )
+from omnimarket.nodes.node_work_ledger_append_effect.adapters.database_flip import (
+    ServeModeFollower,
+)
 from omnimarket.nodes.node_work_ledger_append_effect.local_serve import (
     local_serve_handler,
 )
@@ -76,7 +79,6 @@ from omnimarket.work_ledger_bus.bus import (
     WorkLedgerAppendHost,
     load_work_ledger_append_topics,
 )
-from omnimarket.work_ledger_bus.db_flip import ServeModeFollower
 
 
 @click.group("work-ledger")
@@ -267,14 +269,14 @@ def export_command(ledger: Path, interval_s: float, once: bool) -> None:
     """Keep the ledger file a read-only export of work_ledger_rows (OMN-19609).
 
     The watermark is written by the serve's handover; with none this exits 78 and exports nothing."""
-    from omnimarket.work_ledger_bus.db_export import (
+    from omnimarket.nodes.node_work_ledger_append_effect.adapters.database_flip import (
+        WorkLedgerDbConfigError,
+        resolve_db_url,
+    )
+    from omnimarket.nodes.node_work_ledger_append_effect.adapters.ledger_export import (
         ExportWatermarkMissingError,
         LedgerExporter,
         PostgresExportRows,
-    )
-    from omnimarket.work_ledger_bus.db_flip import (
-        WorkLedgerDbConfigError,
-        resolve_db_url,
     )
 
     logging.basicConfig(

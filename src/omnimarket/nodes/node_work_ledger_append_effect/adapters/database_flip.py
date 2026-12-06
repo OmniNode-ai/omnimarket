@@ -29,7 +29,7 @@ import logging
 import os
 import re
 import time
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
@@ -155,8 +155,10 @@ class PostgresLedgerStore:
         ledger_id: str = LEDGER_ID,
         source: str = SOURCE,
         schema: str = SCHEMA,
+        connect: Callable[[str], Awaitable[asyncpg.Connection]] = asyncpg.connect,
     ) -> None:
         self._dsn = dsn
+        self._connect = connect
         self._rows = f"{schema}.work_ledger_rows"
         self._latest_row_types = latest_row_types
         self._window_hours = window_hours
@@ -164,7 +166,7 @@ class PostgresLedgerStore:
         self._source = source
 
     async def _fetch(self, sql: str, *args: object) -> list[asyncpg.Record]:
-        conn = await asyncpg.connect(self._dsn)
+        conn = await self._connect(self._dsn)
         try:
             return list(await conn.fetch(sql, *args))
         finally:
@@ -199,7 +201,7 @@ class PostgresLedgerStore:
         return _run(self._append(request_id, blocks))
 
     async def _append(self, request_id: UUID, blocks: list[str]) -> ModelBusAppend:
-        conn = await asyncpg.connect(self._dsn)
+        conn = await self._connect(self._dsn)
         try:
             async with conn.transaction():
                 await conn.execute(ADVISORY_LOCK, f"work-ledger:{self._ledger_id}")
@@ -396,7 +398,7 @@ def handover_check(
                 f"after {wait_seconds:g}s (first row_id {missing[0]}); backfill them, then flip again"
             )
         if ledger is not None:
-            from omnimarket.work_ledger_bus.db_export import (
+            from omnimarket.nodes.node_work_ledger_append_effect.adapters.ledger_export import (
                 read_export_watermark,
                 write_export_watermark,
             )
@@ -454,7 +456,9 @@ class ServeModeFollower:
         self._task: asyncio.Task[None] | None = None
 
     def _bind(self, window_hours: int) -> PostgresLedgerStore:
-        from omnimarket.work_ledger_bus.row_event_journal import JournalAcceptedSink
+        from omnimarket.nodes.node_work_ledger_append_effect.adapters.row_event_journal import (
+            JournalAcceptedSink,
+        )
 
         if self._store is None:
             store = PostgresLedgerStore(
