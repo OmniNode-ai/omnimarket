@@ -114,6 +114,11 @@ class GitCloneMergeReader:
         self._overlay = overlay
         self._horizon_days = horizon_days
         self._max_git_processes = max_git_processes
+        # The repositories the last ``merge_many`` could not read, in scan order.
+        self.unread_repositories: tuple[str, ...] = ()
+
+    # One repository's log that takes longer is unread, not waited on.
+    _GIT_TIMEOUT_SECONDS = 60.0
 
     @staticmethod
     def _git(clone: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -123,6 +128,7 @@ class GitCloneMergeReader:
             text=True,
             check=False,
             env=scrub_git_location_env(os.environ),
+            timeout=GitCloneMergeReader._GIT_TIMEOUT_SECONDS,
         )
 
     def _index(self, clone: Path, ref: str) -> dict[str, tuple[int, str]] | None:
@@ -149,6 +155,8 @@ class GitCloneMergeReader:
         """The (clone path, merge sha) of each id's newest merge; ids with none absent."""
         wanted = frozenset(ticket_ids)
         newest: dict[str, tuple[int, str, Path]] = {}
+        unread: list[str] = []
+        self.unread_repositories = ()
         spawned = 0
         for repository in self._overlay.pr_repositories:
             clone = clone_path(self._home, repository)
@@ -157,8 +165,13 @@ class GitCloneMergeReader:
             if spawned >= self._max_git_processes:
                 break
             spawned += 1
-            index = self._index(clone, f"origin/{repository.default_branch}")
+            try:
+                index = self._index(clone, f"origin/{repository.default_branch}")
+            except subprocess.TimeoutExpired:
+                index = None
             if index is None:
+                unread.append(repository.name)
+                self.unread_repositories = tuple(unread)
                 continue
             for ticket_id in wanted & index.keys():
                 when, sha = index[ticket_id]
@@ -210,6 +223,9 @@ class ContractCandidateSource:
         # because of them ("" when it was not).
         self.ticket_read_failed = 0
         self.unread_cause = ""
+        # The repositories whose merges the last run could not read; the run goes on
+        # with the rest and names them.
+        self.unread_repositories: tuple[str, ...] = ()
 
     def _window(self, ids: list[str]) -> list[str]:
         # ids are newest first; the next window is the ids below the cursor, wrapping
@@ -232,11 +248,20 @@ class ContractCandidateSource:
     ) -> list[ModelCloserCandidate] | None:
         self.ticket_read_failed = 0
         self.unread_cause = ""
+        self.unread_repositories = ()
         ids = sorted(self._contracts.contract_ids(), key=_suffix, reverse=True)
         if not ids:
             return None
         window = self._window(ids)
         found = self._merges.merge_many(window)
+        self.unread_repositories = tuple(
+            getattr(self._merges, "unread_repositories", ())
+        )
+        if self.unread_repositories and not found:
+            # Nothing was found while a repository was unread: the run did not read
+            # its merges, it did not find none.
+            self.unread_cause = "merge_read:" + ",".join(self.unread_repositories)
+            return None
         merges = {t: found[t] for t in window if t in found}
         open_ids = self._open_prs.open_for(frozenset(merges))
         if open_ids is None:

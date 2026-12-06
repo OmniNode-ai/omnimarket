@@ -161,6 +161,8 @@ class ModelTicketCloserResult(BaseModel):
     unread_reason: str = ""
     # The one-line report of the run, present on every run including a refused or unread one.
     status_line: str = ""
+    # Repositories whose merges the run could not read; it went on with the rest.
+    unread_repositories: tuple[str, ...] = ()
 
 
 def closer_status_line(
@@ -168,6 +170,7 @@ def closer_status_line(
     candidates_read: bool,
     outcomes: Sequence[ModelCloserTicketOutcome],
     unread_reason: str,
+    unread_repositories: Sequence[str] = (),
 ) -> str:
     """The one STATUS line one closer run publishes: what it read and how every outcome counts."""
     counts = {
@@ -187,6 +190,11 @@ def closer_status_line(
         f"held={counts[EnumCloserAction.HELD]} "
         f"verify_not_run={counts[EnumCloserAction.VERIFY_NOT_RUN]} "
         f"write_refused={counts[EnumCloserAction.WRITE_REFUSED]} unread={unread}"
+        + (
+            f" unread_repositories={','.join(unread_repositories)}"
+            if unread_repositories
+            else ""
+        )
     )
 
 

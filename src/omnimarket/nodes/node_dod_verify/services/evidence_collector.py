@@ -800,6 +800,8 @@ _PNPM_INVOCATION_RE = re.compile(
 _LAB_WORK_INVOCATION_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<![\w./-])onex\s+lab-work(?![\w-])"
 )
+# OMN-26878: any command check that runs ``onex`` (not only ``onex lab-work``) resolves it.
+_ONEX_INVOCATION_RE: Final[re.Pattern[str]] = re.compile(r"(?<![\w./-])onex(?![\w./-])")
 LAB_WORK_BUS_LANE_ENV: Final[str] = "ONEX_LAB_WORK_BUS_LANE"
 _VERIFIER_BUS_LANE_ENV: Final[str] = "ONEX_DOD_VERIFY_SCM_BUS_LANE"
 _VERIFIER_DEFAULT_BUS_LANE: Final[str] = "dev"
@@ -6874,6 +6876,23 @@ class EvidenceCollector:
                 ]
             )
             run_cwd = str(node_stage_path)
+
+        # OMN-26878: a check that runs ``onex`` finds it where the verifier's own
+        # interpreter lives. The verifier runs under a minimal PATH on some hosts (the
+        # integration proof failed on h201 with ``onex`` unresolvable), and the console
+        # script is installed beside the interpreter that runs this code. Bound before the
+        # shape guard so the guard and the command resolve against the same PATH; a PATH
+        # that already resolves ``onex`` is left alone.
+        if _ONEX_INVOCATION_RE.search(cmd_str) is not None:
+            base_path = (
+                staged_path if staged_path is not None else os.environ.get("PATH", "")
+            )
+            onex_bin = Path(sys.executable).parent
+            if (
+                shutil.which("onex", path=base_path) is None
+                and (onex_bin / "onex").is_file()
+            ):
+                staged_path = os.pathsep.join([str(onex_bin), base_path])
 
         # OMN-15382: reject prose masquerading as a command BEFORE ever
         # shelling out (see module-level comment above
