@@ -84,7 +84,17 @@ overlay:
 capabilities:
   - name: "auth_provision.provision"
     description: "Serve POST /v1/auth/provision."
+endpoints:
+  keycloak_token:
+    path: /realms/{realm}/protocol/openid-connect/token
+    method: POST
+    description: "Admin client credentials token for the Keycloak user-attribute write."
+  keycloak_user:
+    path: /admin/realms/{realm}/users/{sub}
+    method: PUT
+    description: "Read then write the user's tenant attributes, then read back to verify."
 metadata:
+  transport_type: database
   lifecycle: experimental
   description: "Serve POST /v1/auth/provision: first sign-in creates the tenant, a retry returns it."
   author: "OmniNode Team"
