@@ -13,7 +13,7 @@ tests/conftest.py.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import asyncpg
@@ -74,7 +74,7 @@ async def test_run_completed_event_writes_rows_once(
         for name in _TABLES:
             await conn.execute((_MIGRATIONS / name).read_text(encoding="utf-8"))
         writer = DelegationEvalProjectionWriter()
-        writer._db = _ConnectionDb(conn)  # type: ignore[assignment]
+        writer._db = cast(Any, _ConnectionDb(conn))
         payload = _run_payload(_gate_items())
         meta = MessageMeta(partition=0, offset=0, fallback_id="omn26336")
         first = await writer._project_run(payload, meta)
