@@ -88,6 +88,13 @@ class ModelCriteriaPins(BaseModel):
         default=(),
         description="Claims a supersedes_ac_binding entry withdrew outright.",
     )
+    delivers: tuple[str, ...] = Field(
+        default=(),
+        description=(
+            "Canonical labels the contract's own delivers field names (OMN-26963). "
+            "Empty means the change delivers every live criterion of its ticket."
+        ),
+    )
     retired_if_absent: tuple[ModelCriterionClaim, ...] = Field(
         default=(),
         description=(
