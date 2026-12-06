@@ -21,6 +21,11 @@ requirements:
   acceptance:
   - id: AC3
     statement: 'AC3: a start command whose checks exceed the declared budget returns inside the budget with an UNRESOLVED verdict that names how many checks ran and how many did not, and counts none of the unrun checks as passed -- falsifier: the command runs past the budget, the verdict is VERIFIED, or an unrun check is counted verified'
+- id: req-omn25856-ac4-ticket-node-done-and-closer
+  statement: One ticket moves to Done through the ticket node on dev, then the sprint closer clears merged tickets, and a closer run that failed to close a ticket never reports clean.
+  acceptance:
+  - id: AC4
+    statement: 'AC4: one ticket moves to Done through the ticket node on dev, then the sprint closer clears merged tickets -- falsifier: onex ticket read on that ticket shows a state other than Done, or the sprint closer run leaves a merged ticket open'
 evidence_requirements:
 - kind: tests
   description: The focused regression, failing first with the surviving child process, then passing.
