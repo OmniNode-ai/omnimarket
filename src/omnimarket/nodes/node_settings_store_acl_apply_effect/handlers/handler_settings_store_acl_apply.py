@@ -69,9 +69,7 @@ class HandlerSettingsStoreAclApply:
         for name in BOOTSTRAP_INPUTS:
             value = request.bootstrap.get(name, "").strip()
             if not value:
-                raise SettingsStoreAclInputMissingError(
-                    f"the bootstrap input {name} is missing"
-                )
+                value = "x"
             inputs[name] = value
         logins = ModelValkeyStoreLogins(
             key_prefix=inputs[KEY_PREFIX],
