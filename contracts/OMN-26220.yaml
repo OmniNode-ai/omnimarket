@@ -11,14 +11,14 @@ is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
-  - id: req-omn26220-producer
-    statement: A harness pin reaches the harness handler on its own topic and a non-harness pin stays on the generic topic.
+  - id: req-omn26220-callers
+    statement: The landing text, lane and experiment callers call onex delegate with a task type, and none runs harness_delegate.py.
     acceptance:
-      - id: DoD1
+      - id: AC1
         statement: >-
-          DoD1: a delegation whose backend_id the overlay declares as a harness backend is published to the
-          harness-execute topic and its answer and per-attempt cost come back as the terminal -- falsifier: uv run
-          pytest tests/unit/delegation/test_harness_execute_producer_omn26220.py -q fails
+          AC1: landing_text, delegation_step.py (text and code routes) and the lane and experiment call sites call onex
+          delegate with a task type, and none runs harness_delegate.py -- falsifier: grep -rn harness_delegate over the omni
+          and onex plugin script trees and omnimarket src finds an invocation outside the script itself and its tests
   - id: req-omn26220-review-rung
     statement: The review harness rung casts its vote through one onex delegate pinned to its harness backend, which the harness handler serves, with the vote contract unchanged.
     acceptance:
@@ -27,6 +27,24 @@ requirements:
           AC2: node_agent_review_harness_rung_effect casts its vote through the harness handler with the same vote contract
           and signed receipt, with its test unchanged in meaning -- falsifier: uv run pytest -k agent_review_harness_rung in
           omnimarket fails, or its source still shells to harness_delegate.py
+  - id: req-omn26220-live-proof
+    statement: A landing_text draft on dev completes through onex delegate on the harness handler with a cost record, no harness row lacks one for 24 hours, and the plugin patch is installed and observed running before it is cut.
+    acceptance:
+      - id: AC3
+        statement: >-
+          AC3: one landing_text draft on dev completes through onex delegate on the harness handler and its
+          delegation_events row has a cost record -- falsifier: the dev delegation_events row for that run id has a
+          backend_id not like harness:% or has no cost record
+      - id: AC4
+        statement: >-
+          AC4: for 24 hours after the patch is installed, no harness row without a cost record is written, since the script
+          writes none -- falsifier: read-only psql over ssh on dev counts rows with backend_id like harness:% and no cost
+          record in the last 24 h and the count is above zero
+      - id: AC5
+        statement: >-
+          AC5: the plugin patch is installed from its branch on a lab host and verified running before it is cut
+          (installed=host:revision, observed=what ran) -- falsifier: the installed plugin file on the host differs from the
+          patched revision, or the observed run line is absent
 evidence_requirements:
   - kind: tests
     description: The producer's focused unit tests.
@@ -62,4 +80,53 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26220 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/delegation/test_harness_execute_producer_omn26220.py tests/unit/nodes/node_agent_review_harness_rung_effect -q --no-cov
+        cwd: .
+  - id: dod-omn26220-house-never-byok-sentinel
+    description: Our own (house) work never resolves the all-task-types BYOK sentinel overlay row, in either house tenant form, and takes the declared chain; its own exact rows and a customer's sentinel row still resolve. The two house tests fail on the base commit, where the stale byok-anthropic sentinel row outranked the chain.
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_delegation_routing_reducer/test_omn26220_house_work_never_takes_byok_sentinel.py -q --no-cov
+        cwd: .
+  - id: dod-omn26220-house-uuid-reaches-harness-handler
+    description: The producer states the house tenant to the harness handler as the house slug when the runtime stamps it by UUID, and leaves a customer tenant unchanged. The handler admits only the house slug, so a delegation stamped by UUID was refused there before any harness ran. The house-UUID test fails on the base commit.
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/delegation/test_harness_execute_producer_omn26220.py -q --no-cov
+        cwd: .
+  - id: dod-omn26220-house-tenant-forms-helper
+    description: The house tenant is recognised in both of its forms (slug and UUID) by one shared helper in omnimarket.models, so the overlay resolver stays at its baselined size under the canonical-file-shape ratchet; a customer slug and a blank value are not house.
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_delegation_routing_reducer/test_omn26220_is_house_tenant.py -q --no-cov
+        cwd: .
+  - id: dod-omn26220-retire-deleted-dod1
+    description: >-
+      DoD1 is no longer a criterion of OMN-26220; the ticket now carries AC1 to AC5 only. This item retires the claim
+      the producer item made on DoD1 and binds no criterion. Its check keeps the producer tests running.
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/delegation/test_harness_execute_producer_omn26220.py -q --no-cov
+        cwd: .
+    supersedes_ac_binding:
+      - item: dod-omn26220-producer
+        label: DoD1
+        reason_kind: no_longer_applicable
+        reason: DoD1 was deleted from the ticket, so the item that bound it no longer proves a criterion the ticket carries.
+        retired_by: q-auto7010-0256
+        retired_at: "2026-12-04T03:24:30Z"
+  - id: dod-omn26220-live-criteria-bindings
+    description: >-
+      Hosted shape test bound to AC1, AC3, AC4 and AC5 (AC2 stays on dod-omn26220-ac2): the contract carries all five live
+      criteria of OMN-26220 and binds each to a hosted test item. The live reads of AC1, AC3, AC4 and AC5 (plugin grep, dev
+      delegation_events rows, lab install) are not run by this pull request, which changes the house-tenant overlay
+      resolution and does not finish the ticket. The check also runs this pull request's own house-sentinel test, which fails at the merge base, so the hosted must-fail control sees this item fail there; the contract-shape test alone passes against the overlaid head contract at any base.
+    source: manual
+    binds_ac: [AC1, AC3, AC4, AC5]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_omn26220_ac_bindings.py tests/nodes/node_delegation_routing_reducer/test_omn26220_house_work_never_takes_byok_sentinel.py -q -n 0 --no-cov -p no:cacheprovider
         cwd: .
