@@ -34,6 +34,9 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: Direct Python invocation by the session-resume skill with the session's identity claims.
+  on_demand:
+    command: uv run pytest tests/nodes/node_session_resume_compute, the session-resume skill calling HandlerSessionResume with the session's identity claims
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: compute
   purity: effectful  # reads the ledger, its archive rolls and the team identity overlay; writes nothing
