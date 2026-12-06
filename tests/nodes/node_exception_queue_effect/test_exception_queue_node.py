@@ -35,6 +35,7 @@ def row(cls="lab-fill-backlog-empty", key="host-a", decision=False, **kw):
         "evidence": "MISSING lab-fill-backlog | 14 free slots",
         "tried": "filled from the pillar backlog; it was spent",
         "proposed_fix": "queue the M4 board reds",
+        "ticket": "OMN-30003",
         **kw,
     }
     return models.ModelExceptionRow(cls=cls, key=key, decision=decision, **fields)
@@ -108,15 +109,20 @@ def test_the_second_occurrence_of_a_class_dispatches_one_mechanize_lane_through_
     tmp_path,
 ):
     runner, seen = fake_runner(tmp_path)
-    emit(tmp_path, row(key="host-a"), runner)
-    second = emit(tmp_path, row(key="host-b"), runner, now="2026-10-19T00:50:00Z")
+    emit(tmp_path, row(key="host-a", ticket="OMN-30003"), runner)
+    second = emit(
+        tmp_path,
+        row(key="host-b", ticket="OMN-30003"),
+        runner,
+        now="2026-10-19T00:50:00Z",
+    )
     assert second.occurrence == 2
     assert second.mechanize == "sent:mechanize-lab-fill-backlog-empty"
     argv = [json.loads(line) for line in seen.read_text().splitlines()]
     assert len(argv) == 1
     assert argv[0][:2] == ["run", "--detach"]
     assert argv[0][argv[0].index("--lane") + 1] == "mechanize-lab-fill-backlog-empty"
-    assert argv[0][argv[0].index("--ticket") + 1] == "OMN-17427"
+    assert argv[0][argv[0].index("--ticket") + 1] == "OMN-30003"
     assert argv[0][argv[0].index("--parent") + 1] == "orchestrator-bb1a"
     brief = Path(argv[0][argv[0].index("--brief") + 1]).read_text()
     for needed in (
@@ -205,6 +211,8 @@ def test_the_cli_reads_the_class_from_the_ticket_text_file(tmp_path):
                         "t",
                         "--proposed-fix",
                         "f",
+                        "--ticket",
+                        "OMN-30003",
                         "--ticket-text-file",
                         str(text),
                     ]
@@ -330,6 +338,8 @@ def test_the_cli_handler_emits_lists_and_resolves_through_the_node(
         "t",
         "--proposed-fix",
         "p",
+        "--ticket",
+        "OMN-30003",
         "--parent",
         "orchestrator-test",
     ]
@@ -397,3 +407,54 @@ def test_an_unreadable_queue_is_a_line_not_a_crash_of_the_read(tmp_path):
     (tmp_path / "q").mkdir()
     (tmp_path / "q" / handler.QUEUE_FILE).write_text("{not json\n")
     assert read(tmp_path).line.startswith("exceptions unreadable: ")
+
+
+def _ticket_of(seen: Path) -> str:
+    argv = [json.loads(line) for line in seen.read_text().splitlines()]
+    assert len(argv) == 1
+    return argv[0][argv[0].index("--ticket") + 1]
+
+
+def test_a_mechanize_lane_runs_under_the_ticket_its_class_rows_carry(tmp_path):
+    runner, seen = fake_runner(tmp_path)
+    emit(tmp_path, row(key="host-a", ticket="OMN-30001"), runner)
+    second = emit(
+        tmp_path,
+        row(key="host-b", ticket="OMN-30001"),
+        runner,
+        now="2026-10-19T00:50:00Z",
+    )
+    assert second.mechanize == "sent:mechanize-lab-fill-backlog-empty"
+    assert _ticket_of(seen) == "OMN-30001"
+    brief = (
+        tmp_path / "q" / "briefs" / "mechanize-lab-fill-backlog-empty.md"
+    ).read_text()
+    assert "OMN-30001" in brief
+    assert "OMN-17427" not in brief.split("Authority:")[0]
+
+
+def test_a_class_without_a_row_ticket_reuses_the_ticket_recorded_in_its_state(
+    tmp_path,
+):
+    runner, seen = fake_runner(tmp_path)
+    q = tmp_path / "q"
+    q.mkdir()
+    (q / handler.MECHANIZE_FILE).write_text(
+        json.dumps({"lab-fill-backlog-empty": {"ticket": "OMN-30002", "sent": False}})
+    )
+    emit(tmp_path, row(key="host-a", ticket=""), runner)
+    emit(tmp_path, row(key="host-b", ticket=""), runner, now="2026-10-19T00:50:00Z")
+    assert _ticket_of(seen) == "OMN-30002"
+    record = json.loads((q / handler.MECHANIZE_FILE).read_text())
+    assert record["lab-fill-backlog-empty"]["ticket"] == "OMN-30002"
+    assert record["lab-fill-backlog-empty"]["sent"] is True
+
+
+def test_a_class_with_no_ticket_anywhere_is_never_sent_under_the_umbrella(tmp_path):
+    runner, seen = fake_runner(tmp_path)
+    emit(tmp_path, row(key="host-a", ticket=""), runner)
+    second = emit(
+        tmp_path, row(key="host-b", ticket=""), runner, now="2026-10-19T00:50:00Z"
+    )
+    assert second.mechanize.startswith("unsent:no-ticket")
+    assert not seen.exists()

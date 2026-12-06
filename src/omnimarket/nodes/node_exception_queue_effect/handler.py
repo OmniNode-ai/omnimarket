@@ -69,7 +69,6 @@ if TYPE_CHECKING:
 
 QUEUE_FILE = "exception-queue.jsonl"
 MECHANIZE_FILE = "exception-queue.mechanize.json"
-TICKET = "OMN-17427"
 AUDIENCES = ("operator", "orchestrator")
 # The remote-lane runner is the file ONEX_EXCEPTION_RUNNER names; with none set the queue starts no dispatch.
 RUNNER: Path | None = None
@@ -142,18 +141,26 @@ def _single_line(value: object) -> str:
     return " ".join(str(value).replace("|", " ").splitlines())
 
 
+def _class_ticket(rows: list[dict[str, Any]], previous: dict[str, Any]) -> str:
+    """The ticket a mechanize lane runs under: the newest row of the class that carries one, else the one recorded
+    in the class state on an earlier run. Never the umbrella ticket; empty when the class has neither."""
+    from_rows = next((r["ticket"] for r in reversed(rows) if r.get("ticket")), "")
+    return str(from_rows or previous.get("ticket") or "")
+
+
 def _brief(
     request: ModelExceptionEmitRequest,
     lane: str,
     rows: list[dict[str, Any]],
     model: str,
+    ticket: str = "",
 ) -> Path:
     cls = request.row.cls
     repo = next((r["repo"] for r in reversed(rows) if r.get("repo")), "")
     lines = [
-        f"# Lane {lane}: mechanize exception class {cls} ({TICKET})",
+        f"# Lane {lane}: mechanize exception class {cls} ({ticket})",
         f"ROUTE: model={model} effort=high",
-        f"Parent: {request.parent or 'orchestrator'}. Ticket: {TICKET}. "
+        f"Parent: {request.parent or 'orchestrator'}. Ticket: {ticket}. "
         f"Repo: {repo or 'the class names it'}.",
         *([f"Opens PR in: {repo}"] if repo else []),
         'Authority: Operator 2026-10-18 ~22:30Z: "need to make the process as mechanical as possible, '
@@ -239,7 +246,23 @@ def _mechanize(request: ModelExceptionEmitRequest, rows: list[dict[str, Any]]) -
         return f"already:{previous['lane']}"
     lane = "mechanize-" + request.row.cls[:48].rstrip("-")
     model = require_lane_model(lane_kind="mechanize")
-    brief = _brief(request, lane, rows, model)
+    ticket = _class_ticket(rows, previous)
+    if not ticket and request.runner is not None:
+        records[request.row.cls] = {
+            **previous,
+            "lane": lane,
+            "at": request.now,
+            "sent": False,
+            "detail": "no-ticket",
+        }
+        (request.state_dir / MECHANIZE_FILE).write_text(
+            json.dumps(records) + "\n", encoding="utf-8"
+        )
+        return (
+            f"unsent:no-ticket: class {request.row.cls} carries no ticket; give a row --ticket or record "
+            f"a child ticket under 'ticket' for the class in {request.state_dir / MECHANIZE_FILE}"
+        )
+    brief = _brief(request, lane, rows, model, ticket or "none")
     repo = next((row["repo"] for row in reversed(rows) if row.get("repo")), "")
     sent, detail = False, "no-runner"
     if request.runner is not None:
@@ -256,7 +279,7 @@ def _mechanize(request: ModelExceptionEmitRequest, rows: list[dict[str, Any]]) -
             "--lane",
             lane,
             "--ticket",
-            TICKET,
+            ticket,
             "--model",
             model,
             "--effort",
@@ -290,6 +313,7 @@ def _mechanize(request: ModelExceptionEmitRequest, rows: list[dict[str, Any]]) -
         except OSError as exc:
             detail = _single_line(exc)[-200:]
     records[request.row.cls] = {
+        "ticket": ticket,
         "lane": lane,
         "at": request.now,
         "sent": sent,
