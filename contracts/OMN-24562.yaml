@@ -334,6 +334,102 @@ dod_evidence:
     check_value: uv run pytest tests/nodes/node_lab_alarm_deliver_effect/test_post_policy.py tests/nodes/node_silent_failure_alarm_effect/test_post_policy_gate.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
   supersedes_ac_binding:
+  - item: dod-omn24562-unit-file-scoped-root-detect-paths
+    label: AC8
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 now carries AC1 only (the ruling mechanism criterion), so AC8 is no longer on it: a criterion this contract declared on its own for a merged or separate change. dod-omn24562-unit-file-scoped-root-detect-paths still runs its own checks.'
+    retired_by: q-redomnima7054-0041c
+    retired_at: '2026-12-06T01:40:00Z'
+  - item: dod-omn24562-unit-file-scoped-root-reference-cache
+    label: AC8
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 now carries AC1 only (the ruling mechanism criterion), so AC8 is no longer on it: a criterion this contract declared on its own for a merged or separate change. dod-omn24562-unit-file-scoped-root-reference-cache still runs its own checks.'
+    retired_by: q-redomnima7054-0041c
+    retired_at: '2026-12-06T01:40:00Z'
+  - item: dod-omn24562-customer-key-removal
+    label: AC8
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 now carries AC1 only (the ruling mechanism criterion), so AC8 is no longer on it: a criterion this contract declared on its own for a merged or separate change. dod-omn24562-customer-key-removal still runs its own checks.'
+    retired_by: q-redomnima7054-0041c
+    retired_at: '2026-12-06T01:40:00Z'
+  - item: dod-omn24562-windowed-read-every-exposure
+    label: AC8
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 now carries AC1 only (the ruling mechanism criterion), so AC8 is no longer on it: a criterion this contract declared on its own for a merged or separate change. dod-omn24562-windowed-read-every-exposure still runs its own checks.'
+    retired_by: q-redomnima7054-0041c
+    retired_at: '2026-12-06T01:40:00Z'
+  - item: dod-omn24562-fixture-readers-on
+    label: AC9
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 now carries AC1 only (the ruling mechanism criterion), so AC9 is no longer on it: a criterion this contract declared on its own for a merged or separate change. dod-omn24562-fixture-readers-on still runs its own checks.'
+    retired_by: q-redomnima7054-0041c
+    retired_at: '2026-12-06T01:40:00Z'
+  - item: dod-omn24562-additive-latency-no-wall-clock
+    label: AC10
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 now carries AC1 only (the ruling mechanism criterion), so AC10 is no longer on it: a criterion this contract declared on its own for a merged or separate change. dod-omn24562-additive-latency-no-wall-clock still runs its own checks.'
+    retired_by: q-redomnima7054-0041c
+    retired_at: '2026-12-06T01:40:00Z'
+  - item: dod-omn24562-outbox-flush-store-scratch-pg
+    label: AC12
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 now carries AC1 only (the ruling mechanism criterion), so AC12 is no longer on it: a criterion this contract declared on its own for a merged or separate change. dod-omn24562-outbox-flush-store-scratch-pg still runs its own checks.'
+    retired_by: q-redomnima7054-0041c
+    retired_at: '2026-12-06T01:40:00Z'
+  - item: dod-omn24562-outbox-flush-autowires-bare
+    label: AC12
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 now carries AC1 only (the ruling mechanism criterion), so AC12 is no longer on it: a criterion this contract declared on its own for a merged or separate change. dod-omn24562-outbox-flush-autowires-bare still runs its own checks.'
+    retired_by: q-redomnima7054-0041c
+    retired_at: '2026-12-06T01:40:00Z'
+  - item: dod-omn24562-outbox-flush-refusals-by-name
+    label: AC12
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 now carries AC1 only (the ruling mechanism criterion), so AC12 is no longer on it: a criterion this contract declared on its own for a merged or separate change. dod-omn24562-outbox-flush-refusals-by-name still runs its own checks.'
+    retired_by: q-redomnima7054-0041c
+    retired_at: '2026-12-06T01:40:00Z'
+  - item: dod-omn24562-outbox-flush-strict-composed-wiring
+    label: AC12
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 now carries AC1 only (the ruling mechanism criterion), so AC12 is no longer on it: a criterion this contract declared on its own for a merged or separate change. dod-omn24562-outbox-flush-strict-composed-wiring still runs its own checks.'
+    retired_by: q-redomnima7054-0041c
+    retired_at: '2026-12-06T01:40:00Z'
+  - item: dod-omn24562-dupguard-lane-token
+    label: AC11
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 now carries AC1 only (the ruling mechanism criterion), so AC11 is no longer on it: a criterion this contract declared on its own for a merged or separate change. dod-omn24562-dupguard-lane-token still runs its own checks.'
+    retired_by: q-redomnima7054-0041c
+    retired_at: '2026-12-06T01:40:00Z'
+  - item: dod-omn24562-outbox-flush-overlay-and-entry
+    label: AC12
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 now carries AC1 only (the ruling mechanism criterion), so AC12 is no longer on it: a criterion this contract declared on its own for a merged or separate change. dod-omn24562-outbox-flush-overlay-and-entry still runs its own checks.'
+    retired_by: q-redomnima7054-0041c
+    retired_at: '2026-12-06T01:40:00Z'
+  - item: dod-omn24562-flush-schedule-overlay-model
+    label: AC12
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 now carries AC1 only (the ruling mechanism criterion), so AC12 is no longer on it: a criterion this contract declared on its own for a merged or separate change. dod-omn24562-flush-schedule-overlay-model still runs its own checks.'
+    retired_by: q-redomnima7054-0041c
+    retired_at: '2026-12-06T01:40:00Z'
+  - item: dod-omn24562-reader-bus-session-lane-resolution
+    label: AC13
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 now carries AC1 only (the ruling mechanism criterion), so AC13 is no longer on it: a criterion this contract declared on its own for a merged or separate change. dod-omn24562-reader-bus-session-lane-resolution still runs its own checks.'
+    retired_by: q-redomnima7054-0041c
+    retired_at: '2026-12-06T01:40:00Z'
+  - item: dod-omn24562-silent-alarm-append-bus-command
+    label: AC13
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 now carries AC1 only (the ruling mechanism criterion), so AC13 is no longer on it: a criterion this contract declared on its own for a merged or separate change. dod-omn24562-silent-alarm-append-bus-command still runs its own checks.'
+    retired_by: q-redomnima7054-0041c
+    retired_at: '2026-12-06T01:40:00Z'
+  - item: dod-omn24562-alert-channel-post-policy
+    label: AC13
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 now carries AC1 only (the ruling mechanism criterion), so AC13 is no longer on it: a criterion this contract declared on its own for a merged or separate change. dod-omn24562-alert-channel-post-policy still runs its own checks.'
+    retired_by: q-redomnima7054-0041c
+    retired_at: '2026-12-06T01:40:00Z'
   - item: dod-omn24562-guard-exit69-retry
     label: AC16
     reason_kind: no_longer_applicable
