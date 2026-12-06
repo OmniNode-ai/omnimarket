@@ -52,7 +52,10 @@ output_model:
     the row id then the error type.
 
 runtime_dispatch:
-  external_trigger: true
+  external_trigger: An operator or a reader runs the register read by hand; nothing on the bus starts this node.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_ruling_register_effect --help
+    owner: OmniNode Platform Team
 
 # The topics by role; the handler reads these and holds no topic string.
 topics:
@@ -77,7 +80,7 @@ overlay:
 # would gate nothing. The port executes argv without a shell and a remote argv
 # travels as one shlex-quoted argument, so a deployment that wants a restriction
 # sets allowed_commands on the register policy in its overlay and the register
-# refuses a row whose read.argv[0] is outside it.
+# refuses a row whose read.argv does not start with an allowed command.
 
 metadata:
   ticket: OMN-24478

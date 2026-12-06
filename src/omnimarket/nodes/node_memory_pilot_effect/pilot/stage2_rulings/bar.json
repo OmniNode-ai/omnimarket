@@ -9,7 +9,7 @@
  },
  "models": {
   "allowed": "lab models only",
-  "chat": "the lab chat model served on the pool GPU host (Qwen3.8-27B at freeze time)",
+  "chat": "the lab chat model served on the pool GPU host (named by the contract overlay)",
   "embeddings": "the lab embedding model (text-embedding-qwen3, 1024 dimensions)",
   "cloud_model": "none",
   "vendor_account": "none"
