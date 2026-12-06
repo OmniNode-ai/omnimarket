@@ -99,7 +99,9 @@ async def read_from_the_runtime(
 ) -> dict[tuple[str, str], str | None]:
     """For each identity, the mount prefix that answered it, or None on a fall-through."""
     monkeypatch.setattr(
-        AsgiMounts, "_build", staticmethod(lambda mount: stand_in(mount.path_prefix))
+        AsgiMounts,
+        "_build",
+        staticmethod(lambda mount, _path=None: stand_in(mount.path_prefix)),
     )
     manifest = discover_contracts_from_paths(list(contract_paths))
     assert manifest.total_errors == 0

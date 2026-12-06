@@ -13,6 +13,7 @@ import os
 import secrets
 import socket
 import stat
+import sys
 import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -32,7 +33,8 @@ if TYPE_CHECKING:
 def control_socket_path(settings: Settings) -> Path:
     """Return a short deterministic canonical path suitable for sandbox policy."""
     digest = hashlib.sha256(str(settings.store.data_dir).encode()).hexdigest()[:24]
-    return Path("/private/tmp") / f"onex-apr-{os.geteuid()}" / f"{digest}.sock"
+    base = Path("/private/tmp") if sys.platform == "darwin" else Path("/tmp")
+    return base / f"onex-apr-{os.geteuid()}" / f"{digest}.sock"
 
 
 def _proof(key: bytes, nonce: str, pid: int, port: int, startup: str) -> str:
