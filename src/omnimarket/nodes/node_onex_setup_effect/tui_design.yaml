@@ -459,9 +459,9 @@ dashboard:
     "7": ["▀▀█", "  █", "  ▀"]
     "8": ["█▀█", "█▀█", "▀▀▀"]
     "9": ["█▀█", "▀▀█", "▀▀▀"]
-    # The dollar is the real "$" in the top row, a currency sign beside the
-    # large figures; drawn from half blocks it read as a barred C (2026-12-06).
-    "$": ["$", " ", " "]
+    # A large S with the stem through the top and the bottom (operator
+    # choice 2026-12-06); the earlier half-block form read as a barred C.
+    "$": ["▄█▄", "▀▄▄", "▀█▀"]
     ".": [" ", " ", "▀"]
     ",": [" ", " ", "▘"]
     "k": ["█  ", "█▄▀", "▀ ▀"]
