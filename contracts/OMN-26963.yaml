@@ -24,7 +24,6 @@ requirements:
         statement: "AC2: one scheduled run of each on the lab publishes a pass or a named failure that the beta board reads -- falsifier: the board's published read for each check carries a reading newer than the rebuild"
       - id: AC3
         statement: "AC3: the five GitHub workflows are removed only after AC2 holds -- falsifier: git ls-files .github/workflows in omnibase_infra lists none of them and the board still reads all five"
-delivers: [AC1]
 evidence_requirements:
   - kind: tests
     description: The trigger tests fail at origin/dev (the node is absent) and pass at the pushed head.
@@ -49,6 +48,24 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/workflows/test_pr_arch_review_topic_digits_omn26963.py -q --no-cov -p no:cacheprovider
         cwd: .
+  - id: dod-omn26963-ac2-five-readings
+    description: "AC2, all five checks: each scheduled trigger has run on a lab host and left its reading. This change delivers the C16 trigger only, so this falsifier fails until the C11, C12, C28 and chain canary triggers exist and have ticked; the board's own read is not yet wired. Read on a lab host, so only the local Done gate runs it."
+    source: manual
+    execution_scope: local_done_gate
+    binds_ac: [AC2]
+    checks:
+      - check_type: command
+        check_value: test "$(ls "$HOME"/.local/state/omni/c11-negative-paths-check/last-run.json "$HOME"/.local/state/omni/c12-provider-catalogue-check/last-run.json "$HOME"/.local/state/omni/c16-receipt-identity-check/last-run.json "$HOME"/.local/state/omni/c28-consumer-flow-check/last-run.json "$HOME"/.local/state/omni/chain-canary-check/last-run.json | wc -l)" -eq 5
+        cwd: .
+  - id: dod-omn26963-ac3-workflows-removed
+    description: "AC3: the five chain canary workflows are gone from the infra clone. This change removes none of them, so this falsifier fails until AC2 holds and they are removed. It reads another repository's clone, so only the local Done gate runs it."
+    source: manual
+    execution_scope: local_done_gate
+    binds_ac: [AC3]
+    checks:
+      - check_type: command
+        check_value: test -z "$(git -C "${OMNI_HOME:?}/omnibase_infra" ls-files .github/workflows | grep chain-canary)"
+        cwd: .
   - id: dod-omn26963-verifier-reads-delivers
     description: "The dod-verify node reads the ticket contract's delivers field (omnibase_core ModelTicketContract.delivers, OMN-26961): a known good delivers (AC1, bound here) passes the criteria-drift check and the unbound-criteria rule, a known bad one (naming a criterion no item binds) is refused, and an absent or malformed delivers holds the change to every criterion. Supports AC1 and AC2/AC3 handling: once this contract can declare delivers, AC2 and AC3 need no failing placeholder item."
     source: manual
@@ -63,4 +80,11 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26963 --kind test -- uv run --frozen pytest tests/unit/nodes/node_c16_check_trigger_effect tests/test_golden_chain_c16_check_trigger_effect.py -q --no-cov
+        cwd: .
+  - id: dod-omn26566-contract-verifier-compat
+    description: "The ticket contract reads under the pinned repo-evidence verifier (OMN-26566): it declares no delivers key, which the verifier's older omnibase_core forbids, and every acceptance criterion is bound by an item. A contract carrying delivers, or leaving AC2 or AC3 unbound, fails this test."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/contracts/test_omn26963_contract_verifier_compat.py -q --no-cov -p no:cacheprovider
         cwd: .

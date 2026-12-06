@@ -10,7 +10,7 @@ resolution-markers = [
 
 [manifest]
 overrides = [
-    { name = "omnibase-core", git = "https://github.com/OmniNode-ai/omnibase_core.git?tag=dev-20261206105256-8641939dc9c2" },
+    { name = "omnibase-core", git = "https://github.com/OmniNode-ai/omnibase_core.git?tag=dev-20261129034636-6b3bad5d9476" },
     { name = "omnibase-infra", git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261129072310-5e0a666bc857" },
     { name = "omnibase-spi", git = "https://github.com/OmniNode-ai/omnibase_spi.git?tag=dev-20261108170744-52946639a23a" },
 ]
@@ -3062,8 +3062,8 @@ wheels = [
 
 [[package]]
 name = "omnibase-core"
-version = "0.47.90.dev1+g8641939d"
-source = { git = "https://github.com/OmniNode-ai/omnibase_core.git?tag=dev-20261206105256-8641939dc9c2#8641939dc9c2c11cc292505a64a7b9d5cd1db0dc" }
+version = "0.47.82.dev6+g6b3bad5d"
+source = { git = "https://github.com/OmniNode-ai/omnibase_core.git?tag=dev-20261129034636-6b3bad5d9476#6b3bad5d94763853c17b93c155378ca310fe4f55" }
 dependencies = [
     { name = "blake3" },
     { name = "click" },
@@ -3229,7 +3229,7 @@ requires-dist = [
     { name = "graphifyy", marker = "extra == 'dep-health'", specifier = "==0.8.2" },
     { name = "httpx", specifier = ">=0.27.0" },
     { name = "jsonschema", specifier = ">=4.18.0" },
-    { name = "omnibase-core", git = "https://github.com/OmniNode-ai/omnibase_core.git?tag=dev-20261206105256-8641939dc9c2" },
+    { name = "omnibase-core", git = "https://github.com/OmniNode-ai/omnibase_core.git?tag=dev-20261129034636-6b3bad5d9476" },
     { name = "omnibase-infra", git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261129072310-5e0a666bc857" },
     { name = "omnibase-spi", git = "https://github.com/OmniNode-ai/omnibase_spi.git?tag=dev-20261108170744-52946639a23a" },
     { name = "omninode-memory", git = "https://github.com/OmniNode-ai/omnimemory.git?tag=dev-20261202100933-83d95419c354" },
