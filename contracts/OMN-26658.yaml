@@ -113,3 +113,23 @@ dod_evidence:
       reason: "The live ticket OMN-26658 carries AC1 to AC5 only, so DoD4 is no longer on it; dod-omn26658-projection-actor-roundtrip still runs its own checks. The silent-install alert is now bound to AC4 by dod-omn26658-silent-install-alert-ac4."
       retired_by: "q-auto6880-0526n"
       retired_at: "2026-12-04T06:10:00Z"
+- id: dod-omn26658-undelivered-criteria
+  description: Pins AC1, AC2, AC3 and AC5 of the live ticket to their current text so the contract is not drifted from them. This change delivers none of the four, so the item binds none through binds_ac and the ticket cannot close on it; it re-runs the install emission node tests it sits beside.
+  source: manual
+  ac_bindings:
+  - label: AC1
+    criterion_hash: c944ca58144626fe8df632740f5c6ce37ca38436807246d63221b2e2e7731d05
+    proposed_by: q-drift6880-0310c
+  - label: AC2
+    criterion_hash: e15e9db6e15a8f89c1877aeb99423b48c77bbd014a721c12f45607822c3bda3a
+    proposed_by: q-drift6880-0310c
+  - label: AC3
+    criterion_hash: 9e24f105e6256a6cd919d833fdf6d9c75fe6cf97b4f903c9664f98ca409d8875
+    proposed_by: q-drift6880-0310c
+  - label: AC5
+    criterion_hash: 734aedf292a661b8572c0545bb6958d93250aadbfbf247dca91b39d8fd5f4e30
+    proposed_by: q-drift6880-0310c
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_hook_install_emission_compute -q --no-cov
+    cwd: .
