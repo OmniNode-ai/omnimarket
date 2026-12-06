@@ -6,8 +6,8 @@ title: "The landing controller's goal-rule read finds its workspace root from ON
 summary: >-
   The overlay store bus opener's workspace_root returns the root named by ONEX_WORKSPACE_CONFIG_ROOT when OMNIBASE_PATH is
   unset, so the landing controller's goal-rule read locates the lane declaration. OMNIBASE_PATH still wins and neither value
-  set still refuses by name. No broker address is read from the environment. This contract lists the two criteria this change delivers (AC1, AC2); AC3, one landing tick read after the merge, is not
-  delivered by this change and stays on the ticket.
+  set still refuses by name. No broker address is read from the environment. This contract binds the three criteria the live ticket carries. AC1 and AC2 are delivered by this change; AC3, one
+  landing tick read after the merge, is bound to a local Done-gate item that can only pass after the merge.
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -26,6 +26,10 @@ requirements:
           AC2: a known-good run (ONEX_WORKSPACE_CONFIG_ROOT set) resolves the workspace root and a known-bad run (neither
           value set) still refuses with a named error -- falsifier: uv run pytest on a test with both cases for
           bus_opener.workspace_root
+      - id: "AC3"
+        statement: >-
+          AC3: one landing tick after merge shows GOAL-RULE-UNREAD gone and ticket admissions above zero -- falsifier: read of
+          one landing tick line after the merge
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -53,4 +57,16 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26853 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_overlay_store_bus_opener_workspace_root.py -q --no-cov -n 0 -p no:randomly'
+        cwd: "."
+  - id: "dod-omn26853-landing-tick-read"
+    description: >-
+      AC3: one landing tick line read after the merge shows GOAL-RULE-UNREAD gone. The check reads the newest line of the
+      landing controller's ticks.jsonl and fails while the line still carries GOAL-RULE-UNREAD. Hosted CI cannot read the
+      landing controller's state, so only the local Done gate runs it, after the merge.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "command"
+        check_value: 'python3 -c "import os,sys; p=os.path.expanduser(os.environ[\"LANDING_TICKS_JSONL\"]); l=open(p).read().strip().splitlines()[-1]; sys.exit(1 if \"GOAL-RULE-UNREAD\" in l else 0)"'
         cwd: "."
