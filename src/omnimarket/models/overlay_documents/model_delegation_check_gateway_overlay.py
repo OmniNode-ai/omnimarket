@@ -15,7 +15,7 @@ import ipaddress
 from typing import Literal
 from urllib.parse import urlparse
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from omnimarket.models.secret_store.model_secret_store_overlay import (
     ModelSecretStoreOverlay,
@@ -43,6 +43,18 @@ class ModelDelegationCheckGatewayOverlay(BaseModel):
     # The provider the tenant's own key reaches; the own-key check reads the receipt's provider against it. With none the
     # own-key check reads PRECONDITION-ABSENT.
     chosen_provider: Literal["local", "openrouter", "claude_api"] | None = None
+    # The keyless tenant the chain-routed checks act as: a tenant with no own provider key, so the gateway walks the responder
+    # chain for it. Both cells are named together or neither is; with neither the chain-routed checks act as ``tenant_slug``.
+    chain_tenant_slug: str | None = Field(default=None, min_length=1)
+    chain_secret_name: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def _chain_tenant_named_whole(self) -> ModelDelegationCheckGatewayOverlay:
+        if (self.chain_tenant_slug is None) != (self.chain_secret_name is None):
+            raise ValueError(
+                "chain_tenant_slug and chain_secret_name are named together or not at all"
+            )
+        return self
 
     @field_validator("gateway_url")
     @classmethod

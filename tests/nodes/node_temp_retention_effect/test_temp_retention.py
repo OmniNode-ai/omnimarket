@@ -16,14 +16,21 @@ import stat
 import subprocess
 import time
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 import pytest
 
+from omnimarket.nodes.node_temp_retention_effect import runtime_temp_retention
+from omnimarket.nodes.node_temp_retention_effect.handlers import handler_temp_retention
 from omnimarket.nodes.node_temp_retention_effect.handlers.handler_temp_retention import (
+    NODE_DIR,
     ProcessReferences,
     RefusalError,
+    host_row,
     load_bounds,
+    load_overlay,
+    load_schedule,
     read_process_references,
     run_pass,
 )
@@ -33,6 +40,7 @@ from omnimarket.nodes.node_temp_retention_effect.models.model_temp_retention imp
     ModelRetentionWindows,
     ModelStoreCeiling,
     ModelTempRetentionHost,
+    ModelTempRetentionOverlay,
     ModelTempRoot,
 )
 
@@ -60,7 +68,11 @@ def age(path: Path, hours: float) -> None:
 
 
 def host(
-    tmp_path: Path, *, patterns: tuple[str, ...] = (), ceiling_mib: int = 1
+    tmp_path: Path,
+    *,
+    temp_root: Path | None = None,
+    patterns: tuple[str, ...] = (),
+    ceiling_mib: int = 1,
 ) -> ModelTempRetentionHost:
     return ModelTempRetentionHost(
         name="pool-a",
@@ -68,7 +80,8 @@ def host(
         windows=WINDOWS,
         temp_roots=(
             ModelTempRoot(
-                path=str(tmp_path / "runs" / ".tmp"), protected_name_patterns=patterns
+                path=str(temp_root or tmp_path / "runs" / ".tmp"),
+                protected_name_patterns=patterns,
             ),
         ),
         store_ceilings=(
@@ -125,6 +138,169 @@ def test_old_unheld_entry_directly_under_tmp_is_removed(tmp_path: Path) -> None:
     assert report.removed == (str(old),)
     assert report.removed_count == 1
     assert report.freed_mib >= 0
+
+
+@pytest.mark.parametrize(
+    ("budget_seconds", "removed_count"),
+    [(2.0, 2), (None, 5)],
+    ids=["budget", "no-budget"],
+)
+def test_pass_budget_stops_between_entries(
+    tmp_path: Path, budget_seconds: float | None, removed_count: int
+) -> None:
+    root = make_tmp(tmp_path)
+    entries = [root / f"old-{index}" for index in range(5)]
+    for entry in entries:
+        entry.mkdir()
+        age(entry, 72)
+
+    def clock() -> float:
+        assert budget_seconds is not None
+        return float(sum(not entry.exists() for entry in entries))
+
+    report = run_pass(
+        host(tmp_path),
+        bounds(),
+        now=NOW,
+        uid=UID,
+        references=nothing_held,
+        used_percent=used(10.0),
+        budget_seconds=budget_seconds,
+        clock=clock,
+    )
+
+    assert sorted(root.iterdir()) == entries[removed_count:]
+    assert report.removed_count == removed_count
+    assert report.deferred_count == 5 - removed_count
+    assert report.budget_exhausted is (budget_seconds is not None)
+    assert not report.errors
+
+
+@pytest.mark.parametrize("first_root_pending", [0, 1])
+def test_exhausted_budget_skips_later_roots_and_stores(
+    tmp_path: Path, first_root_pending: int
+) -> None:
+    root = make_tmp(tmp_path)
+    first = root / "first"
+    first.mkdir()
+    age(first, 72)
+    if first_root_pending:
+        pending = root / "pending"
+        pending.mkdir()
+        age(pending, 72)
+    later = root.with_name("tmp") / "old"
+    later.mkdir(parents=True)
+    age(later, 72)
+    store = root.with_name(".pnpm-store")
+    fill_store(store, 3)
+    h = host(tmp_path)
+    h = h.model_copy(
+        update={"temp_roots": (*h.temp_roots, ModelTempRoot(path=str(later.parent)))}
+    )
+
+    def first_root_usage(path: Path) -> float:
+        assert path == root
+        return 85.0
+
+    report = run_pass(
+        h,
+        bounds(),
+        now=NOW,
+        uid=UID,
+        references=nothing_held,
+        used_percent=first_root_usage,
+        budget_seconds=1.0,
+        clock=lambda: float(not first.exists()),
+    )
+
+    assert report.removed == (str(first),)
+    assert later.is_dir()
+    assert (store / "v11").is_dir()
+    assert report.deferred_count == first_root_pending + 1
+    assert report.budget_exhausted
+    assert report.stores == (f"{store}: skipped, the pass budget ended",)
+    assert not report.errors
+
+
+@pytest.mark.parametrize(
+    ("budget_override", "removed_count"),
+    [(None, 1), ("0", 2), ("1.5", 0)],
+    ids=["default", "disabled", "overridden"],
+)
+def test_run_applies_the_pass_budget(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    budget_override: str | None,
+    removed_count: int,
+) -> None:
+    root = make_tmp(tmp_path)
+    for name in ("first", "second"):
+        entry = root / name
+        entry.mkdir()
+        age(entry, 72)
+    h = host(tmp_path).model_copy(update={"store_ceilings": ()})
+    overlay = tmp_path / "overlay.json"
+    overlay.write_text(ModelTempRetentionOverlay(hosts=(h,)).model_dump_json())
+    default_budget = 0.8 * load_schedule().cadence.timeout_start_seconds
+    clock = iter((0.0, default_budget - 0.01, default_budget)).__next__
+    monkeypatch.setattr(
+        handler_temp_retention, "run_pass", partial(run_pass, clock=clock)
+    )
+    monkeypatch.setattr(
+        runtime_temp_retention,
+        "HandlerTempRetention",
+        partial(
+            handler_temp_retention.HandlerTempRetention,
+            now=lambda: NOW,
+            references=nothing_held,
+        ),
+    )
+
+    argv = ["run", "--host", h.name, "--overlay", str(overlay), "--dry-run"]
+    if budget_override is not None:
+        argv.extend(["--budget-seconds", budget_override])
+    assert runtime_temp_retention.main(argv) == 0
+    report = ModelRetentionPass.model_validate_json(capsys.readouterr().out)
+    assert report.removed_count == removed_count
+    assert report.deferred_count == 2 - removed_count
+    assert report.budget_exhausted is (removed_count < 2)
+    assert not report.errors
+
+
+def test_old_unheld_run_under_a_pytest_root_is_removed(tmp_path: Path) -> None:
+    root = tmp_path / "pytest-of-someone"
+    old = root / "pytest-3"
+    new = root / "pytest-4"
+    old.mkdir(parents=True)
+    new.mkdir()
+    age(old, 20)
+    age(new, 1)
+
+    report = go(host(tmp_path, temp_root=root))
+
+    assert not old.exists()
+    assert new.is_dir()
+    assert report.removed == (str(old),)
+    assert report.windows[str(root)] == 12.0
+
+
+@pytest.mark.parametrize("leaf_name", ["pytest-of-", "pytest-off-someone"])
+def test_a_root_with_an_invalid_pytest_leaf_name_is_refused(
+    tmp_path: Path, leaf_name: str
+) -> None:
+    root = tmp_path / leaf_name
+    root.mkdir()
+
+    with pytest.raises(RefusalError) as exc_info:
+        go(host(tmp_path, temp_root=root))
+
+    assert "leaf names ('tmp', '.tmp')" in str(exc_info.value)
+    assert "leaf patterns ('pytest-of-?*',)" in str(exc_info.value)
+
+
+def test_the_contract_loads_the_pytest_root_leaf_pattern() -> None:
+    assert load_bounds().temp_root_leaf_patterns == ("pytest-of-?*",)
 
 
 def test_old_unheld_entry_with_a_read_only_directory_inside_is_removed(
@@ -432,3 +608,272 @@ def test_a_store_whose_leaf_name_the_contract_does_not_allow_is_refused(
     with pytest.raises(RefusalError):
         go(h, percent=85.0)
     assert (other / "v11").exists()
+
+
+def test_entry_whose_mtime_is_old_but_ctime_is_fresh_is_kept(tmp_path: Path) -> None:
+    """os.utime sets mtime back 30 h but updates ctime to the real now; with now=time.time() the entry is kept."""
+    root = make_tmp(tmp_path)
+    entry = root / "fresh-ctime"
+    entry.mkdir()
+    (entry / "file.txt").write_text("x")
+    real_now = time.time()
+    old_stamp = real_now - 30 * HOUR
+    os.utime(entry, (old_stamp, old_stamp))
+    os.utime(entry / "file.txt", (old_stamp, old_stamp))
+    report = run_pass(
+        host(tmp_path),
+        bounds(),
+        now=real_now,
+        uid=UID,
+        dry_run=False,
+        references=nothing_held,
+        used_percent=used(10.0),
+    )
+    assert entry.exists()
+    assert report.kept_count >= 1
+
+
+def test_entry_removed_once_now_moves_past_its_ctime(tmp_path: Path) -> None:
+    """The same entry is removed once now is moved past ctime + window."""
+    root = make_tmp(tmp_path)
+    entry = root / "fresh-ctime"
+    entry.mkdir()
+    (entry / "file.txt").write_text("x")
+    real_now = time.time()
+    old_stamp = real_now - 30 * HOUR
+    os.utime(entry, (old_stamp, old_stamp))
+    os.utime(entry / "file.txt", (old_stamp, old_stamp))
+    later = real_now + 13 * HOUR
+    report = run_pass(
+        host(tmp_path),
+        bounds(),
+        now=later,
+        uid=UID,
+        dry_run=False,
+        references=nothing_held,
+        used_percent=used(10.0),
+    )
+    assert not entry.exists()
+    assert report.removed_count == 1
+
+
+def recheck_host(root: Path) -> ModelTempRetentionHost:
+    return ModelTempRetentionHost(
+        name="pool-a",
+        scheduler="systemd-user",
+        windows=WINDOWS,
+        temp_roots=(ModelTempRoot(path=str(root)),),
+    )
+
+
+def test_a_process_that_opens_an_entry_during_the_scan_keeps_it(tmp_path: Path) -> None:
+    """The first read holds nothing; every later read names the entry: it is busy at removal and survives."""
+    root = make_tmp(tmp_path)
+    entry = root / "held-late"
+    entry.mkdir()
+    age(entry, 72)
+    reads = {"n": 0}
+
+    def refs() -> ProcessReferences:
+        reads["n"] += 1
+        if reads["n"] == 1:
+            return ProcessReferences(directories=[], blobs=[])
+        return ProcessReferences(directories=[entry], blobs=[])
+
+    report = run_pass(
+        recheck_host(root),
+        bounds(),
+        now=NOW,
+        uid=UID,
+        references=refs,
+        used_percent=used(10.0),
+    )
+    assert entry.exists()
+    assert report.busy == (str(entry),)
+    assert report.removed_count == 0
+
+
+def test_a_dry_run_reads_the_processes_once_and_removes_nothing(
+    tmp_path: Path,
+) -> None:
+    """A dry run screens the whole root with the one initial read of the live processes and removes
+    nothing, so it never reads again: reading again just before the removal is a real removal's check."""
+    root = make_tmp(tmp_path)
+    reads = {"n": 0}
+
+    def refs() -> ProcessReferences:
+        reads["n"] += 1
+        return ProcessReferences(directories=[], blobs=[])
+
+    first = root / "one"
+    second = root / "two"
+    for entry in (first, second):
+        entry.mkdir()
+        age(entry, 72)
+    report = go(recheck_host(root), dry_run=True, refs=refs)
+    assert reads["n"] == 1
+    assert report.removed == (str(first), str(second))
+    assert report.removed_count == 2
+    assert first.exists()
+    assert second.exists()
+    assert report.dry_run is True
+
+
+def test_a_process_that_opens_an_entry_between_removals_keeps_it(
+    tmp_path: Path,
+) -> None:
+    """The shipped h053 policy keeps an entry opened after the preceding removal's holder read."""
+    shipped = host_row(load_overlay(str(NODE_DIR / "overlay.yaml")), "h053")
+    root = make_tmp(tmp_path)
+    row = shipped.model_copy(
+        update={
+            "temp_roots": (
+                shipped.temp_roots[0].model_copy(update={"path": str(root)}),
+            ),
+            "store_ceilings": (),
+        }
+    )
+    unheld = root / "a-unheld"
+    held_late = root / "b-held-late"
+    unheld.mkdir()
+    held_late.mkdir()
+    age(unheld, 72)
+    age(held_late, 72)
+    reads = {"n": 0}
+
+    def refs() -> ProcessReferences:
+        reads["n"] += 1
+        if reads["n"] == 3:
+            return ProcessReferences(directories=[held_late], blobs=[])
+        return ProcessReferences(directories=[], blobs=[])
+
+    report = run_pass(
+        row,
+        bounds(),
+        now=NOW,
+        uid=UID,
+        references=refs,
+        used_percent=used(10.0),
+    )
+    assert report.removed == (str(unheld),)
+    assert report.removed_count == 1
+    assert held_late.exists()
+    assert report.busy == (str(held_late),)
+    assert report.busy_count == 1
+    assert reads["n"] == 3
+
+
+def test_used_percent_returns_larger_of_bytes_and_inode_percent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """used_percent returns the larger of the bytes percent and the inode percent."""
+    from omnimarket.nodes.node_temp_retention_effect.handlers import (
+        handler_temp_retention as handler_module,
+    )
+
+    class FakeDiskUsage:
+        used = 100
+        total = 1000
+
+    class FakeStatvfs:
+        f_files = 100
+        f_ffree = 8
+
+    monkeypatch.setattr(
+        handler_module.shutil, "disk_usage", lambda _path: FakeDiskUsage()
+    )
+    monkeypatch.setattr(handler_module.os, "statvfs", lambda _path: FakeStatvfs())
+    result = handler_module.used_percent(Path("/tmp"))
+    assert result == 92.0
+
+
+def lock_host(root: Path, patterns: tuple[str, ...]) -> ModelTempRetentionHost:
+    return ModelTempRetentionHost(
+        name="pool-a",
+        scheduler="systemd-user",
+        windows=WINDOWS,
+        temp_roots=(ModelTempRoot(path=str(root), lock_name_patterns=patterns),),
+    )
+
+
+def test_an_entry_holding_a_lock_file_is_kept_and_without_the_pattern_it_is_not(
+    tmp_path: Path,
+) -> None:
+    root = make_tmp(tmp_path)
+    entry = root / "job"
+    (entry / "state").mkdir(parents=True)
+    (entry / "state" / "build.lock").write_text("")
+    age(entry, 72)
+    kept = run_pass(
+        lock_host(root, (r".*\.lock",)),
+        bounds(),
+        now=NOW,
+        uid=UID,
+        references=nothing_held,
+        used_percent=used(10.0),
+    )
+    assert entry.exists()
+    assert kept.removed_count == 0
+    assert kept.kept_count == 1
+    # The failing control: the same tree under a row with no lock pattern is removed.
+    control = run_pass(
+        lock_host(root, ()),
+        bounds(),
+        now=NOW,
+        uid=UID,
+        references=nothing_held,
+        used_percent=used(10.0),
+    )
+    assert not entry.exists()
+    assert control.removed_count == 1
+
+
+def test_a_file_with_a_kernel_lock_keeps_its_entry(tmp_path: Path) -> None:
+    root = make_tmp(tmp_path)
+    entry = root / "job"
+    entry.mkdir()
+    target = entry / "data"
+    target.write_text("x")
+    age(entry, 72)
+    info = target.lstat()
+
+    def locked() -> ProcessReferences:
+        return ProcessReferences(
+            directories=[], blobs=[], locks=frozenset({(info.st_dev, info.st_ino)})
+        )
+
+    kept = go(lock_host(root, ()), refs=locked)
+    assert entry.exists()
+    assert kept.kept_count == 1
+    assert go(lock_host(root, ())).removed_count == 1
+    assert not entry.exists()
+
+
+def test_the_real_process_read_lists_a_file_locked_with_flock(tmp_path: Path) -> None:
+    import fcntl
+
+    target = tmp_path / "held.lock"
+    with target.open("w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        info = target.lstat()
+        refs = read_process_references()
+        assert refs is not None
+        assert (info.st_dev, info.st_ino) in refs.locks
+    refs_after = read_process_references()
+    assert refs_after is not None
+    assert (info.st_dev, info.st_ino) not in refs_after.locks
+
+
+def test_an_unreadable_kernel_lock_table_refuses_the_process_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    read_text = Path.read_text
+
+    def refuse_locks(path: Path, *, encoding: str | None = None) -> str:
+        if path == Path("/proc/locks"):
+            raise PermissionError(path)
+        return read_text(path, encoding=encoding)
+
+    monkeypatch.setattr(Path, "read_text", refuse_locks)
+    refused = read_process_references() is None
+    assert refused

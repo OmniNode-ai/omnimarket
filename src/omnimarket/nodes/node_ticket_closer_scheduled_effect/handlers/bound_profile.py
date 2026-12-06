@@ -31,6 +31,9 @@ from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.contract_cand
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.dod_verify_reading import (
     DodVerifyReader,
 )
+from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.lab_pass_receipts import (
+    build_runtime_receipts,
+)
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_bus_call import (
     bus_ticket_call,
 )
@@ -101,6 +104,7 @@ def bound_closer_parts(
     call = bus_ticket_call(
         bus_lane=schedule.bus_lane,
         timeout_s=schedule.ticket_timeout_seconds,
+        workspace_config_root=schedule.workspace_config_root,
     )
     source = ContractCandidateSource(
         contracts=GitCloneContractIndex(root, scope),
@@ -111,6 +115,7 @@ def bound_closer_parts(
         ),
         eligible_states=frozenset(scope.eligible_states),
         scan_limit=schedule.scan_limit,
+        receipts=build_runtime_receipts(environ),
     )
     verifier = DodVerifyReader()
     writer = BusTicketDoneWriter(call)
