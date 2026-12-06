@@ -1958,7 +1958,8 @@ omnibase-core = { git = "https://github.com/OmniNode-ai/omnibase_core.git", tag 
 omnibase-spi = { git = "https://github.com/OmniNode-ai/omnibase_spi.git", tag = "dev-20261108170744-52946639a23a" }
 # OMN-26286: omnimemory moves to dev-20261120144838-db14a337f1ab, which locks the core tag above (omnibase-core dev-20261120075721-2a9efbda3548).
 # OMN-26615: omnimemory moves to dev-20261202100933-83d95419c354, which locks the core tag above (omnibase-core dev-20261129034636-6b3bad5d9476, omnimemory#757); the tag it replaces locked dev-20261120075721-2a9efbda3548 and uv refused the two as conflicting URLs for omnibase-core.
-omninode-memory = { git = "https://github.com/OmniNode-ai/omnimemory.git", tag = "dev-20261202100933-83d95419c354" }
+# OMN-26983: omnimemory moves to dev-20261206040143-929fc201ae75, which drops the unused supabase dependency (omnimemory#759); realtime, the package that required websockets<16, leaves the lock so the patched websockets can resolve.
+omninode-memory = { git = "https://github.com/OmniNode-ai/omnimemory.git", tag = "dev-20261206040143-929fc201ae75" }
 # OMN-13878: omnibase-core now resolves from PyPI (its git-source override was
 # removed). The version-range overrides below already target the released
 # artifacts: core>=0.46.7,<0.47.0.

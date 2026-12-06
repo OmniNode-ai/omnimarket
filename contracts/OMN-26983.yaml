@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-26983"
+title: "omnimarket locks the omnimemory that no longer depends on supabase, so websockets 17.4 locks and the Dependency Security Scan clears"
+summary: >-
+  The omnimarket half of the supabase removal: the omninode-memory pin moves to the dev tag that drops supabase, uv.lock
+  resolves websockets 17.4 with no supabase, realtime, postgrest or storage3 package, and the expired websockets
+  exception leaves the safety policy.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn26983-lock-patched-websockets"
+    statement: >-
+      uv.lock names no package that requires websockets<16 and resolves the patched websockets.
+    acceptance:
+      - id: "AC1"
+        statement: >-
+          AC1 (omnimarket lock): uv.lock holds websockets 17.4 and no supabase package -- falsifier: the focused test under tests/ci fails at the merge base lock
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn26983-lock-websockets-no-supabase"
+    description: >-
+      AC1: the lock test passes at this head and refuses the pre-fix lock (websockets 15.0.1 with supabase 2.31.0).
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_websockets_lock_no_supabase_omn26983.py -q --no-cov"
+        cwd: "."
