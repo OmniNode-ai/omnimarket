@@ -17,15 +17,9 @@ requirements:
       dod_verify hands an onex lab-work item the workspace root the CLI declares it reads.
     acceptance:
       - id: "AC1"
-        statement: >-
-          dod_verify passes the workspace root (OMNIBASE_PATH or the declared equivalent) into each
-          check subprocess, so an onex lab-work run --bus-lane dev item runs -- falsifier: the
-          verifier test whose check runs a bus-lane command with no OMNIBASE_PATH in the parent
-          environment fails on today's verifier
+        statement: 'AC1: dod_verify passes the workspace root (OMNIBASE_PATH or the declared equivalent) into each check subprocess, so an onex lab-work run --bus-lane dev item runs -- falsifier: uv run pytest on a node_dod_verify test whose check runs a bus-lane command with no OMNIBASE_PATH in the parent environment, failing on today''s verifier'
       - id: "AC2"
-        statement: >-
-          dod_verify OMN-26117 on h201 reads dod-omn26117-c11-integration-proof-dev-lane verified --
-          falsifier: the node_dod_verify run output for OMN-26117 lists that item failed
+        statement: 'AC2: dod_verify [OMN-26117](https://linear.app/omninode/issue/OMN-26117) on h201 reads dod-omn26117-c11-integration-proof-dev-lane verified -- falsifier: the node_dod_verify run output for [OMN-26117](https://linear.app/omninode/issue/OMN-26117) lists that item failed'
 evidence_requirements: []
 emergency_bypass:
   enabled: false
