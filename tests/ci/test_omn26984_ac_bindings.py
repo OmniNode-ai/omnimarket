@@ -60,3 +60,18 @@ def test_a_gone_binding_without_an_entry_is_found() -> None:
         for e in item.get("supersedes_ac_binding", [])
     }
     assert ("x", "AC3") not in retired
+
+
+def test_the_pins_ride_with_the_lock_floor_they_ship_beside() -> None:
+    """The pins live in the contract of the change that lifts websockets to 17.4.
+
+    At the merge base the lock still holds websockets 15.0.1, so this fails there.
+    """
+    import tomllib
+
+    lock = tomllib.loads((CONTRACT.parents[1] / "uv.lock").read_text())
+    versions = [p["version"] for p in lock["package"] if p["name"] == "websockets"]
+    assert versions
+    for version in versions:
+        parts = [int(x) for x in version.split(".")[:3]]
+        assert parts + [0] * (3 - len(parts)) >= [17, 4, 0]
