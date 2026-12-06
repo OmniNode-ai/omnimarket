@@ -53,10 +53,8 @@ tiers:
     # the overlay input ceiling can still fill the window. The router drops a member
     # whose bound is below the prompt's token upper bound
     # (omnimarket.handlers.routing.input_token_bound, LOCAL_MEMBER_INPUT_BOUNDS):
-    # local-coder and local-heavy-reasoning read a 131072-token window with
-    # 65536 reserved for output (131072 - 65536 - 1024 wrapper margin = 64512);
-    # the spread peer local-omnipc2-chat has 65536 tokens per slot and a 16384
-    # output reserve (65536 - 16384 - 1024 = 48128). The bound lives in code, not
+    # local-primary reads a 65536-token window with 16384 reserved for output
+    # (65536 - 16384 - 1024 wrapper margin = 48128). The bound lives in code, not
     # in this file, so a ladder mounted without it is still bounded, and a local
     # member the table does not list takes the smallest bound.
     # OMN-13234: typed per-tier cost model. local is served on owned GPUs
@@ -66,135 +64,31 @@ tiers:
     cost:
       cost_type: free_local
     models:
-      # OMN-16419: was "Qwen3.6-35B-A3B" — repointed to match the corrected
-      # bifrost_delegation.yaml local-coder model_name (live-verified served id
-      # "Qwen3.6-35B-A3B" at .201:8000). Keeping this id in sync with the backend's
-      # model_name is required for the task_model_overrides id-match escape
-      # hatch in task_class_contracts.v1.yaml to resolve (see that file's
-      # header comment) — a mismatch here would strand routing.
-      - id: Qwen3.8-27B
-        backend_id: local-coder
-        # OMN-23631: no packaged window. The rung's input window is the largest ceiling the code budget overlay names for
-        # this backend (delegation.code_budget.input_ceilings.local-coder.*), read when this file is parsed; an overlay that
-        # names none is a typed refusal naming that key.
-        # OMN-13599 (SUPERSEDED by OMN-16442 for `test`): local-coder was the
-        # CODE backend only; `test` and `research` were removed here so the
-        # code-only fast_path_threshold did not bleed local-coder into task
-        # types the local-reasoner rung owned. That rung is GONE — OMN-16442
-        # deleted the local-reasoner entry because its endpoint (.201:8001) is
-        # the RTX 4090 slot physically removed for RMA (OMN-16407; re-probed
-        # 2026-08-28: `curl .201:8001/v1/models` → exit 7
-        # "Couldn't connect to server"). `test` was left with ZERO local rung
-        # by that deletion, so it is restored here rather than demoted to the
-        # metered cheap_cloud tier. This is not a reversal of OMN-13599's
-        # reasoning: bifrost_delegation.yaml's `test` routing_rule ALREADY
-        # declares backend_ids [local-coder, cloud-gemini-2-5-flash], so the two
-        # surfaces now agree instead of contradicting each other. `research`
-        # is deliberately NOT restored here — it keeps the live local rung
-        # local-heavy-reasoning without local-coder.
-        #
-        # OMN-15630: validator_generation added — its DoD (compiles_without_errors,
-        # final_artifact_only, passes_existing_tests) is an exact match for
-        # code_generation's, and required_capabilities is {code_completion}, a
-        # subset of code_generation's. Before this the class had NO local server
-        # (task_class_contracts.v1.yaml declares it with no task_model_overrides
-        # entry, so unpinned selection returned None on every local-tier model —
-        # a routing-completeness gap, not a deliberate cloud-only class).
+      # OMN-26905: the one local rung (operator ruling 2026-12-06T16:45Z: all
+      # local delegation routes to Qwen4-35B-A3B). It replaces the two
+      # Qwen3.8-27B rungs (local-coder, local-heavy-reasoning) and the
+      # Inkling-2-Mini spread peer, and carries every class they served. The
+      # backend's model_name and endpoint come from the lane overlay.
+      - id: Qwen4-35B-A3B
+        backend_id: local-primary
+        # OMN-23631: no packaged window; the overlay's per-class input ceiling
+        # (delegation.code_budget.input_ceilings.local-primary.*) is the limit.
         use_for:
           - code_generation
-          # OMN-17427: code_review REMOVED -- withheld from delegation, see
-          # task_class_contracts.v1.yaml code_review.routing_availability
           - refactor
           - validator_generation
-          # OMN-16442: restored — see the block comment above.
           - test
-        # OMN-13599: AI-PC local-coder is the preferred local code backend when
-        # its Tailscale hostname overlay is present. OMN-23631: the packaged
-        # fast-path threshold is gone; the overlay's per-class ceiling is the one input limit.
-      # OMN-16442: the `local-reasoner` rung (id Qwen3.6-27B-MTP-IQ4_XS.gguf,
-      # .201:8001) was DELETED here. That endpoint is the RTX 4090 slot
-      # physically removed from .201 for RMA (OMN-16407); re-probed 2026-08-28
-      # against the canonical inventory (omni_home/docs/reference/
-      # AI_LAB_HARDWARE.md, "Last verified: 2026-08-28"), `curl
-      # .201:8001/v1/models` returns exit 7 "Couldn't connect
-      # to server" and the inventory marks the slot DEAD / RETIRED. It was the
-      # FIRST unpinned pick for test/research/reasoning/planning/review/
-      # document/documentation/summarization (OMN-16442's defect report), so
-      # every one of those requests paid a health-probe-then-fallback round
-      # trip to reach a live backend. Its task types are rehomed, not dropped:
-      # `test` -> local-coder above; documentation + summarization ->
-      # local-heavy-reasoning below; research/reasoning/planning/review/
-      # document were already served by local-heavy-reasoning. Proof that no
-      # task_type lost its last backend is the
-      # before/after resolution table on OMN-16442 and
-      # test_no_task_type_loses_its_last_local_backend_omn16442.
-      # OMN-16419: was "Qwen3.6-35B-A3B" — same repoint as local-coder above
-      # (same .201:8000 SGLang endpoint, live-verified served id "Qwen3.6-35B-A3B").
-      # OMN-16442 re-probe 2026-08-28: GET .201:8000/v1/models still reports
-      # id "Qwen3.6-35B-A3B" with max_model_len 131072. The endpoint currently permits
-      # ONE running generation request, so concurrency must be queued ABOVE
-      # the model server — a second concurrent delegation to this backend
-      # queues rather than parallelizes. local-coder and local-heavy-reasoning
-      # are the SAME physical endpoint, so that single-slot budget is shared
-      # across both rungs.
-      - id: Qwen3.8-27B
-        backend_id: local-heavy-reasoning
-        # OMN-23631: no packaged window; see the local-coder rung above (key ...input_ceilings.local-heavy-reasoning.*).
-        use_for:
           - research
           - reasoning
           - complex_reasoning
           - planning
           - review
           - document
-          # OMN-16811: escalation added. Before this the escalation class's
-          # ENTIRE ladder was one rung — claude/cloud-gemini-2-5-flash — the only
-          # admitted class with no credential-free fallback, so a
-          # quota-exhausted or unreachable Gemini stranded it while every
-          # other class kept routing on the owned GPUs (dev-lane matrix: 11 of
-          # 13 classes terminated, escalation did not). This backend already
-          # serves ``complex_reasoning``, the hardest reasoning class in the
-          # taxonomy, so serving escalation's declared ``reasoning`` capability
-          # is not a new claim. escalation's other declared capability,
-          # ``context_window_large``, stays mechanically honoured rather than
-          # asserted: the overlay's input ceiling excludes this model
-          # from selection for any prompt that does not fit, which escalates to
-          # the large-window rungs below / the ceiling instead.
           - escalation
-          # OMN-17427: evidence_comment, the internal class that drafts
-          # done-evidence comments from a lane report. Local only (its
-          # cloud_routing_policy is blocked); the same prose family as
-          # `document`, which this backend already serves.
           - evidence_comment
-          # OMN-16442: documentation and summarization rehomed here from the
-          # deleted local-reasoner rung. Both are the prose family OMN-15630
-          # placed alongside `document`, which this backend already serves with
-          # the identical required_capabilities/pricing/latency profile — so
-          # this inherits an existing placement rather than making a new
-          # capability claim. Without it both classes would have had NO local
-          # rung at all, which the OMN-15630 routing-completeness gate rejects:
-          # both declare `local` in their escalation_policy.tier_order, and a
-          # declared tier that serves none of a class's capabilities is exactly
-          # the decorative/unreachable rung that gate exists to forbid.
-          #
-          # Known consequence, made explicit because it flips a behaviour that
-          # only ever held by accident: `documentation` becomes genuinely
-          # local-routable for the first time. OMN-16868's
-          # test_documentation_is_not_a_substitute_for_document asserted
-          # `first_eligible_tier("documentation") != "local"` — but that was
-          # never a contract, it was the observable effect of `documentation`'s
-          # ONLY local declarant (local-reasoner, added by OMN-15630) pointing
-          # at .201:8001, which was already dead. The class was declared local
-          # and un-routable at the same time. Repairing the endpoint side of
-          # that makes the declared contract true; the OMN-16868 assertion is
-          # rewritten to guard the exact-token trap it actually cares about
-          # (`document` and `documentation` are DISTINCT classes with distinct
-          # contracts) rather than a tier accident.
           - documentation
           - summarization
-          # OMN-17427: lane brief drafting, the same prose profile as `document`.
           - brief_drafting
-          # OMN-17427: context-pack model roles share summarization's local Qwen rung.
           - extraction_proposer
           - tail_summary
           - context_selection

@@ -58,6 +58,16 @@ entries:
     provenance: "Local vLLM (NVFP4) on owned GPU (.201:8000); zero marginal api cost means marginal API cost only, not total infra cost."
     usage_source: estimated
     cost_basis: zero_marginal_api_cost
+  # OMN-26905: Qwen4-35B-A3B, the one local rung, served by llama.cpp on an owned
+  # lab GPU (h201 :8112, read 2026-12-06). ADDED beside the Qwen3.8 rows above.
+  - provider: local
+    model_id: Qwen4-35B-A3B
+    input_token_price: "0"
+    output_token_price: "0"
+    currency: USD
+    provenance: "Local llama.cpp on owned GPU; zero marginal api cost means marginal API cost only, not total infra cost."
+    usage_source: estimated
+    cost_basis: zero_marginal_api_cost
   # OMN-25856: Inkling-2-Mini on an owned lab GPU, ADDED beside the Qwen rows.
   # Before this row the cost contract named no price for this model (lookup raised MissingCostPricingError).
   - provider: local

@@ -51,9 +51,7 @@ MAPPING_SEGMENT: Final[str] = "{}"
 #: The joiner a routing order is rendered with, so one order is one value.
 ORDER_JOINER: Final[str] = " > "
 
-_LOCAL_BACKENDS: Final[frozenset[str]] = frozenset(
-    {"local-coder", "local-heavy-reasoning", "local-embedding"}
-)
+_LOCAL_BACKENDS: Final[frozenset[str]] = frozenset({"local-primary", "local-embedding"})
 _LOCAL_TIERS: Final[frozenset[str]] = frozenset({"local"})
 
 #: Values a packaged file may carry in a marked field. A routing order is

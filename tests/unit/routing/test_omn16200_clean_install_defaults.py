@@ -157,10 +157,7 @@ def test_the_probe_writes_the_customer_file_the_refusal_names() -> None:
     probe = _load_probe()
     overlay = yaml.safe_load(probe.customer_overlay_yaml(18741))
 
-    assert {entry["backend_id"] for entry in overlay["backends"]} == {
-        "local-coder",
-        "local-heavy-reasoning",
-    }
+    assert {entry["backend_id"] for entry in overlay["backends"]} == {"local-primary"}
     for entry in overlay["backends"]:
         assert entry["model_name"] == probe.SERVED_MODEL
         assert entry["endpoint_url"].startswith("http://127.0.0.1:18741/")
@@ -192,7 +189,7 @@ def test_the_probe_declares_one_rung_for_the_two_word_step() -> None:
         probe.customer_overlay_yaml(18741, (probe.SINGLE_DECLARED_RUNG,))
     )
 
-    assert [entry["backend_id"] for entry in overlay["backends"]] == ["local-coder"]
+    assert [entry["backend_id"] for entry in overlay["backends"]] == ["local-primary"]
     assert probe.TWO_WORD_PROMPT == "say ok"
     assert probe.TWO_WORD_REPLY.endswith(probe.TWO_WORD_ANSWER)
 

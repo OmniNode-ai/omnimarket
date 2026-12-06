@@ -78,7 +78,7 @@ TWO_WORD_ANSWER: Final[str] = "ok"
 TWO_WORD_REPLY: Final[str] = f"### ANSWER\n{TWO_WORD_ANSWER}"
 
 #: The one local rung the no-model refusal's example declares.
-SINGLE_DECLARED_RUNG: Final[str] = "local-coder"
+SINGLE_DECLARED_RUNG: Final[str] = "local-primary"
 
 #: The env keys a clean install must NOT need. Checked against the environment
 #: every onex command actually ran under.
@@ -209,7 +209,7 @@ class _StubModel:
 
 def customer_overlay_yaml(
     port: int,
-    backend_ids: tuple[str, ...] = ("local-coder", "local-heavy-reasoning"),
+    backend_ids: tuple[str, ...] = ("local-primary",),
 ) -> str:
     """The customer's one file: their model, on the named shipped local rungs."""
     endpoint = f"http://127.0.0.1:{port}/v1/chat/completions"  # url-authority-ok: the probe's own loopback stub model

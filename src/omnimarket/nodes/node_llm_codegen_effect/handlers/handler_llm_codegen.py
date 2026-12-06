@@ -35,7 +35,7 @@ from omnimarket.inference.protocol_config import ModelInferenceProtocolSelection
 _DEFAULT_MODEL_KEY = "codegen"
 _DEFAULT_TIMEOUT_SECONDS = 120.0
 # The delegation routing contract's lab-hosted backend this node generates with.
-_LAB_BACKEND_ID = "local-coder"
+_LAB_BACKEND_ID = "local-primary"
 # The routing contract declares a complete request URL; the bridge appends this
 # path to a base URL itself.
 _CHAT_COMPLETIONS_SUFFIX = "/chat/completions"

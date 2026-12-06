@@ -31,127 +31,36 @@ schema_version: "bifrost_delegation.v1"
 # embeds site-specific model identifiers.
 backends:
   # Local backends (vLLM on .201) — capability-named, model_name resolved via overlay
-  - backend_id: local-coder
+  - backend_id: local-primary
     provider: local
-    # OMN-18278: measured 2026-10-01 on the lab vLLM endpoint serving
-    # Qwen3.8-27B with no reasoning parser: reasoning arrives inline in
-    # message.content. A llama.cpp endpoint with a reasoning parser returns
-    # it in reasoning_content instead; its lane overlay sets this to null.
-    inline_reasoning_terminator: "</think>"
-    endpoint_url_env: BIFROST_LOCAL_CODER_ENDPOINT_URL
+    # OMN-26905: the one local rung. Qwen4-35B-A3B is served on h201 port 8112
+    # (the lab host row's extra_model_ports); the lane overlay supplies the
+    # COMPLETE endpoint URL at the PC's Tailscale address and the served model
+    # id. It replaces local-coder and local-heavy-reasoning (Qwen3.8-27B) and
+    # the Inkling-2-Mini spread peer: operator ruling 2026-12-06T16:45Z, all
+    # local delegation routes to Qwen4-35B-A3B. Ordinary rung, not
+    # explicit_pin_only. response_format json_schema support and an inline
+    # reasoning terminator are not declared: neither is probed on this endpoint.
+    endpoint_url_env: BIFROST_LOCAL_PRIMARY_ENDPOINT_URL
     endpoint_url: null
-    # The lane overlay declares the local served model id; omnibase_infra renders it.
-    # probe_served_models in node_llm_delegation_call_effect checks the endpoint.
     model_name: null
     tier: local
-    # OMN-13170: timeout_ms is sized to the 65536-token output budget below — a
-    # 64k-token code-generation artifact at local vLLM throughput exceeds 60s and
-    # was failing with error="request timed out" / output_tokens=0 once OMN-13170
-    # deleted the hardcoded 120s transport cap. 300000 ms (5 min) gives the model
-    # room to finish a full module + tests. Overlay-overridable per deploy lane.
+    # Read 2026-12-06 from GET :8112/v1/models (n_ctx 65536) and /props
+    # (total_slots 2): a 65536-token window, so the output budget is 16384, not
+    # the 65536 the 131072-token Qwen3.8-27B rungs carried. 5 minute ceiling as
+    # before (OMN-13170).
     timeout_ms: 300000
-    # OMN-13161: per-backend output-token ceiling. The served model (Qwen3.6-35B-A3B,
-    # OMN-16419) reports max_model_len=131072; a 64k output budget stays well
-    # within range for code-generation artifacts.
-    max_tokens: 65536
-    # OMN-18297 -- grounding budget, NOT the context window. Live readback of
-    # this endpoint's /v1/models on 2026-09-13 reports max_model_len 131072, and
-    # an 18245-token prompt was accepted without complaint; the answer then cited
-    # eight pull requests occurring nowhere in it, and the quality gate scored it
-    # 1.0. Measured grounding on this backend the same session: clean at 577, 898,
-    # 1030 and 2381 input tokens (zero ungrounded identifiers across four tasks),
-    # ungrounded at 18245. The honest measured bracket is therefore (2381, 18245];
-    # 8000 is a declared bound INSIDE that bracket, chosen to sit above every
-    # observed success and well under the only observed failure. It is NOT itself
-    # a measured degradation point, and narrowing it needs a bisection run that
-    # has not been done. The identifier-grounding check is what actually catches a
-    # fabricated citation; this budget is the coarse pre-emptive bound that keeps
-    # an oversized prompt off a rung that cannot hold it.
-    # OMN-23631: no packaged budget. The local input limit is the overlay value
-    # delegation.code_budget.input_ceilings.<backend>.<task_class>; a pair it does not name is a typed refusal.
+    max_tokens: 16384
+    # OMN-23631: no packaged budget; the local input limit is the overlay value
+    # delegation.code_budget.input_ceilings.<backend>.<task_class>.
     capabilities:
       - code_generation
       - refactoring
       - documentation
-    # OMN-17427 -- LIVE-PROBED 2026-10-03 on the same endpoint
-    # local-heavy-reasoning reads (BIFROST_LOCAL_CODER_ENDPOINT_URL,
-    # Qwen3.8-27B). Without the directive the code-edit loop's turns were
-    # refused no_schema_conforming_json on 234 of 747 local-coder attempts
-    # in 24 h (prose or empty content instead of the JSON object); with the
-    # json_schema directive 20 of 20 replayed failing turns extracted.
-    # Re-probe after an endpoint redeploy.
-    supports_response_format_json_schema: true
-  # OMN-16442: the `local-reasoner` backend (model_name
-  # Qwen3.6-27B-MTP-IQ4_XS.gguf, endpoint_url_env
-  # BIFROST_LOCAL_REASONER_ENDPOINT_URL → .201:8001) was DELETED. OMN-16419
-  # left it wired ONLY because routing_rules.research still referenced it and
-  # a routing-table change was out of that ticket's bounded scope; this ticket
-  # IS that routing-table change, so the reference is removed below and the
-  # definition goes with it. The endpoint is the RTX 4090 slot physically
-  # removed from .201 for RMA (OMN-16407) — re-probed 2026-08-28, `curl
-  # .201:8001/v1/models` returns exit 7 "Couldn't connect to
-  # server", and the canonical inventory
-  # (omni_home/docs/reference/AI_LAB_HARDWARE.md, verified 2026-08-28) marks
-  # the slot DEAD / RETIRED. Restore a reasoner rung by REGISTERING the
-  # replacement hardware, never by reviving this backend_id against a slot
-  # that no longer exists.
-  - backend_id: local-heavy-reasoning
-    provider: local
-    # OMN-18278: measured 2026-10-01 on the lab vLLM endpoint serving
-    # Qwen3.8-27B with no reasoning parser: reasoning arrives inline in
-    # message.content. A llama.cpp endpoint with a reasoning parser returns
-    # it in reasoning_content instead; its lane overlay sets this to null.
-    inline_reasoning_terminator: "</think>"
-    endpoint_url_env: BIFROST_LOCAL_CODER_ENDPOINT_URL
-    endpoint_url: null
-    # The lane overlay declares the local served model id; omnibase_infra renders it.
-    # probe_served_models in node_llm_delegation_call_effect checks the endpoint.
-    model_name: null
-    tier: local
-    # OMN-13170: same 65536-token budget as local-coder → same 300000 ms ceiling so
-    # large deep-reasoning/research outputs are not killed at 60s.
-    timeout_ms: 300000
-    # OMN-13161: same Qwen3.6-35B-A3B model as local-coder (OMN-16419) → 64k output budget.
-    max_tokens: 65536
-    # OMN-18297 -- grounding budget, NOT the context window. Live readback of
-    # this endpoint's /v1/models on 2026-09-13 reports max_model_len 131072, and
-    # an 18245-token prompt was accepted without complaint; the answer then cited
-    # eight pull requests occurring nowhere in it, and the quality gate scored it
-    # 1.0. Measured grounding on this backend the same session: clean at 577, 898,
-    # 1030 and 2381 input tokens (zero ungrounded identifiers across four tasks),
-    # ungrounded at 18245. The honest measured bracket is therefore (2381, 18245];
-    # 8000 is a declared bound INSIDE that bracket, chosen to sit above every
-    # observed success and well under the only observed failure. It is NOT itself
-    # a measured degradation point, and narrowing it needs a bisection run that
-    # has not been done. The identifier-grounding check is what actually catches a
-    # fabricated citation; this budget is the coarse pre-emptive bound that keeps
-    # an oversized prompt off a rung that cannot hold it.
-    # OMN-23631: no packaged budget. The local input limit is the overlay value
-    # delegation.code_budget.input_ceilings.<backend>.<task_class>; a pair it does not name is a typed refusal.
-    capabilities:
       - deep_reasoning
       - reasoning
       - research
       - classification
-      - documentation
-    # OMN-18989 -- LIVE-PROBED, not read off a vendor page. This endpoint
-    # honours OpenAI-style `response_format: {"type": "json_schema", ...}`.
-    # Measured 2026-09-21 against the served Qwen3.8-27B: the same prompt
-    # asking in prose for one of two labels returned the corrupted token
-    # INSTRUMENTEMENT_DEFECT three times out of three, scoring 1.0 each time,
-    # while the identical request carrying a json_schema enum over those two
-    # labels returned valid members only. Correlations
-    # a75a211c-0828-4714-ad7e-610f226529fe and
-    # 582e957c-d2bf-49c8-83e7-5e545d0e7765.
-    #
-    # This is the capability field the response-contract renderer said had to
-    # exist before the provider-native path could be taken. It is per-backend
-    # BECAUSE the hazard is per-backend: a provider that ignores the directive
-    # silently loses the constraint, and one that rejects it turns a gradeable
-    # near-miss into an HTTP 400. Do not set this on another backend without
-    # probing that backend, and re-probe after an endpoint redeploy -- this
-    # binding's model_name has already flipped twice under exactly that.
-    supports_response_format_json_schema: true
   # OMN-16442: model_name was the literal string "local-embedding" — the
   # backend_id echoed into the served-model field, not a served id at all.
   # Live readback 2026-08-28, GET .201:8002/v1/models:
@@ -706,7 +615,7 @@ routing_rules:
       - code_generation
     latency_sla_ms: 30000
     backend_ids:
-      - local-coder
+      - local-primary
     fallback_policy:
       action: escalate_to_next_tier
       max_retries: 2
@@ -728,7 +637,7 @@ routing_rules:
       - code_generation
     latency_sla_ms: 60000
     backend_ids:
-      - local-coder
+      - local-primary
     fallback_policy:
       action: escalate_to_next_tier
       max_retries: 1
@@ -748,7 +657,7 @@ routing_rules:
       - documentation
     cost_ceiling_usd_per_1k_tokens: 0.004
     backend_ids:
-      - local-coder
+      - local-primary
     fallback_policy:
       action: escalate_to_next_tier
       max_retries: 1
@@ -770,9 +679,9 @@ routing_rules:
     # note on the backends block above. This rule referencing it was the sole
     # reason OMN-16419 could not delete the backend definition. `research`
     # keeps its live local rung via routing_tiers.yaml
-    # (local-heavy-reasoning); vendor fallbacks belong to the overlay.
+    # (local-primary); vendor fallbacks belong to the overlay.
     backend_ids:
-      - local-heavy-reasoning
+      - local-primary
     fallback_policy:
       action: escalate_to_next_tier
       max_retries: 2
@@ -781,9 +690,8 @@ routing_rules:
 # Default fallback when no routing rule matches.
 # Attempts backends in order.
 default_backends:
-  - local-coder
   # Vendor fallback choices belong to the deployment overlay.
-  - local-heavy-reasoning
+  - local-primary
 # Provider quota policy (OMN-16891) — how to read a 429 from each provider.
 #
 # A 429 is not one failure class. Retrying the same tier on a quota-exhaustion
@@ -1073,9 +981,9 @@ provider_quota_policy:
 
 # Saturation policy (OMN-16891) — bounded-wait-then-escalate.
 #
-# The local backends share ONE physical endpoint (.201:8000 serves both
-# local-coder and local-heavy-reasoning). It runs up to four sequences at once
-# (vLLM --max-num-seqs 4, OMN-19447), and the delegate-skill orchestrator admits
+# The local backend is ONE physical endpoint (local-primary, h201 :8112, two
+# slots). The figure below (four, vLLM --max-num-seqs 4, OMN-19447) was read
+# on the retired Qwen3.8-27B endpoint, and the delegate-skill orchestrator admits
 # four records, so a fifth concurrent local delegation waits in the lane.
 # Two failure modes bound the correct behavior:
 #   * never queue on local indefinitely — a saturated local rung must be able

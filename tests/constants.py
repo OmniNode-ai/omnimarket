@@ -35,6 +35,8 @@ MODEL_OPENROUTER_NEMOTRON_ULTRA: str = "openrouter-nemotron-ultra"
 # 2026-09-17T20:17Z: GET .201:8000/v1/models -> http=200, exactly
 # {"Qwen3.8-27B"}, owned_by "vllm", max_model_len 131072.
 MODEL_LOCAL_201_SERVED_ID: str = "Qwen3.8-27B"
+# OMN-26905: the one local rung's served id (h201 :8112, read 2026-12-06).
+MODEL_LOCAL_QWEN4_SERVED_ID: str = "Qwen4-35B-A3B"
 MODEL_QWEN3_27B_MTP: str = "Qwen3.6-27B-MTP-IQ4_XS.gguf"
 
 # Convenience aliases for the most common test pairings

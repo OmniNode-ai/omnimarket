@@ -85,7 +85,7 @@ def write_bifrost_overrides(home: Path, port: int) -> None:
             f"  - backend_id: {backend}\n"
             f'    endpoint_url: "http://127.0.0.1:{port}/v1/chat/completions"\n'
             f'    model_name: "{MODEL}"\n'
-            for backend in ("local-coder", "local-heavy-reasoning")
+            for backend in ("local-primary",)
         ),
         encoding="utf-8",
     )
@@ -257,7 +257,7 @@ def main() -> int:
         passed(f"port={port}; request counts in {work / 'stub.log'}")
         stage = "overrides"
         write_bifrost_overrides(home, port)
-        passed("configured local-coder and local-heavy-reasoning")
+        passed("configured local-primary")
 
         stage = "delegate"
         run_dir = work / "run"

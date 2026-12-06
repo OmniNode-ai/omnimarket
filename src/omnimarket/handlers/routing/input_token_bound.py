@@ -51,27 +51,20 @@ __all__ = [
 ]
 
 LOCAL_TIER_NAME = "local"
-# What each local member serves, read from the endpoint it names: the rungs'
-# vLLM serves Inkling-2-Mini on port 8111 of the 5090 host and reports max_model_len
-# 334848 (GET /v1/models, 2026-11-29, OMN-26775; a chat request of 267943 prompt
-# tokens with max_tokens 65536 answered 200); the spread peer's llama.cpp
-# (read 2026-11-17) reports one 131072-token KV pool over two slots, so a slot
-# is guaranteed 65536 tokens. The output reserve is the backend's own max_tokens (rungs 65536,
-# peer 16384), and the wrapper is 221 to 429 metered tokens over the 19 local
-# classes (fixtures/metered_token_readings.json), inside a 1024-token margin.
+# What each local member serves, read from the endpoint it names: local-primary is
+# llama.cpp serving Qwen4-35B-A3B on h201 port 8112, which reports n_ctx 65536
+# (GET /v1/models and /props, 2026-12-06, OMN-26905). The output reserve is the
+# backend's own max_tokens (16384), and the wrapper is 221 to 429 metered tokens
+# over the 19 local classes (fixtures/metered_token_readings.json), inside a
+# 1024-token margin.
 WRAPPER_MARGIN_TOKENS = 1024
 LOCAL_MEMBER_WINDOWS: Mapping[str, int] = {
-    "local-coder": 334848,
-    "local-heavy-reasoning": 334848,
-    "local-omnipc2-chat": 65536,
+    "local-primary": 65536,
 }
 LOCAL_MEMBER_OUTPUT_RESERVES: Mapping[str, int] = {
-    "local-coder": 65536,
-    "local-heavy-reasoning": 65536,
-    "local-omnipc2-chat": 16384,
+    "local-primary": 16384,
 }
-# 334848 - 65536 - 1024 = 268288 for each rung; 65536 - 16384 - 1024 = 48128 for
-# the peer.
+# 65536 - 16384 - 1024 = 48128.
 LOCAL_MEMBER_INPUT_BOUNDS: Mapping[str, int] = {
     ref: LOCAL_MEMBER_WINDOWS[ref]
     - LOCAL_MEMBER_OUTPUT_RESERVES[ref]

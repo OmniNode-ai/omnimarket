@@ -11,7 +11,7 @@ policies:
   coder:
     tier: local
     fallback_tier: cloud
-    bifrost_backend_id: local-coder
+    bifrost_backend_id: local-primary
     max_tokens: 4096
     context_window: 64000
     timeout_seconds: 120.0

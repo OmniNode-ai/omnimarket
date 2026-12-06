@@ -62,8 +62,7 @@ config:
     - "# Laptop profile model overlay TEMPLATE"
   # The base contract's local rungs the overlay rebinds to the developer's model.
   rebound_backends:
-    - local-coder
-    - local-heavy-reasoning
+    - local-primary
   # Used when a request names a URL and states no ceiling or timeout.
   default_max_tokens: 8192
   default_timeout_ms: 300000

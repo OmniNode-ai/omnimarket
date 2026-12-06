@@ -337,10 +337,10 @@ def counter_after(url: str, before: float, *, wait_s: float = 15.0) -> float:
 
 
 def declare_model(base_url: str, model: str) -> None:
-    """The guide's option A: the model server's complete chat-completions address, for both local rungs."""
+    """The guide's option A: the model server's complete chat-completions address, for the local rung."""
     endpoint = base_url.rstrip("/") + "/v1/chat/completions"
     lines = ["backends:"]
-    for backend in ("local-coder", "local-heavy-reasoning"):
+    for backend in ("local-primary",):
         lines += [
             f"  - backend_id: {backend}",
             f"    endpoint_url: {json.dumps(endpoint)}",

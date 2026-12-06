@@ -147,6 +147,7 @@ x-tool-use-criteria: &tool_use_criteria
     # ran 5 runs at max 230 s without running its own tests; 600 s leaves room
     # for the test run its writable mode now allows (OMN-20273).
     max_wall_time_ms_by_engine:
+      Qwen4-35B-A3B: 1800000
       Qwen3.8-27B: 1800000
       glm-5.3: 600000
 

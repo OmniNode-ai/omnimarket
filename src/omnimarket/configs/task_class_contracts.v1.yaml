@@ -94,7 +94,7 @@ version: "1.0"
 # .201:8000 (the stale label was never running post-reboot; see bifrost_delegation.yaml
 # local-coder/local-heavy-reasoning and routing_tiers.yaml for the matching backend
 # model ids this id-match escape hatch resolves against).
-default_task_model_ref: "Qwen3.8-27B"
+default_task_model_ref: "Qwen4-35B-A3B"
 # OMN-17427 / RULING 2026-10-08T23:48:01Z (OMN-20422): lab models first for
 # appropriate tasks, with a scoring rubric. This is the rubric.
 #
@@ -121,13 +121,13 @@ lab_first_policy:
 task_model_overrides:
   # OMN-17427 / RULING 2026-10-01T15:49:37Z: ordinary code tasks start on
   # the local served model. Gemini remains declared for backend-id tests only.
-  code_generation: "Qwen3.8-27B"
-  test: "Qwen3.8-27B"
-  refactor: "Qwen3.8-27B"
-  reasoning: "Qwen3.8-27B"
-  complex_reasoning: "Qwen3.8-27B"
-  planning: "Qwen3.8-27B"
-  review: "Qwen3.8-27B"
+  code_generation: "Qwen4-35B-A3B"
+  test: "Qwen4-35B-A3B"
+  refactor: "Qwen4-35B-A3B"
+  reasoning: "Qwen4-35B-A3B"
+  complex_reasoning: "Qwen4-35B-A3B"
+  planning: "Qwen4-35B-A3B"
+  review: "Qwen4-35B-A3B"
   # OMN-15961: the OMN-15503 agent_delegation override REMOVED. It pinned
   # agent_delegation to local-reasoner via this EXPLICIT override map, which
   # (per _select_model_for_task's id-match escape hatch) bypasses use_for
@@ -142,7 +142,7 @@ task_model_overrides:
   # wired (WS-4/C6).
   # OMN-17427: code_review override REMOVED; see its withheld
   # routing_availability declaration below. An explicit pin bypasses use_for.
-  research: "Qwen3.8-27B"
+  research: "Qwen4-35B-A3B"
 # ── OMN-16932: request-scoped response shape ──────────────────────────────────
 #
 # A task class's definition_of_done describes the CLASS, not the request. When a

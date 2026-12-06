@@ -96,7 +96,7 @@ _BASE_REGISTRY: dict[str, dict[str, str]] = {
 
 # Legacy policy keys remain aliases; the contract owns URLs and served models.
 _CONTRACT_BACKENDS = {
-    _MODEL_NAMES.get("coder_model"): "local-coder",
+    _MODEL_NAMES.get("coder_model"): "local-primary",
     _MODEL_NAMES.get("glm_model"): "cloud-glm",
 }
 

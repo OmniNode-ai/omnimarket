@@ -147,7 +147,7 @@ def test_overrides_shape(tmp_path: Path) -> None:
                 "endpoint_url": "http://127.0.0.1:12345/v1/chat/completions",
                 "model_name": "canary-stub-model",
             }
-            for backend in ("local-coder", "local-heavy-reasoning")
+            for backend in ("local-primary",)
         ]
     }
 

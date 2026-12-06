@@ -309,7 +309,7 @@ def build_endpoint_configs() -> dict[EnumModelTier, ModelEndpointConfig]:
         )
 
     # Local coder is configured by the same Bifrost contract/overlay.
-    coder = resolve_bifrost_backend("local-coder")
+    coder = resolve_bifrost_backend("local-primary")
     if coder is not None and coder.endpoint_url and coder.model_name:
         _add_endpoint_config(
             configs,

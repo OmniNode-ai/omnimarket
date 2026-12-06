@@ -78,10 +78,7 @@ _DEFAULT_JUDGE_BACKEND_ID = "openrouter-nemotron-ultra"
 # own overlay binds (the shipped contract declares them with no endpoint), and
 # a fallback candidate that itself declares a credential this machine cannot
 # resolve is skipped, so the fallback never binds a credential either.
-_LOCAL_REVIEWER_BACKEND_IDS: tuple[str, ...] = (
-    "local-heavy-reasoning",
-    "local-coder",
-)
+_LOCAL_REVIEWER_BACKEND_IDS: tuple[str, ...] = ("local-primary",)
 
 
 class JudgeReviewerUnboundError(RuntimeError):

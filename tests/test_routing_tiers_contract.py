@@ -19,7 +19,7 @@ from omnimarket.validators.routing_tier_backend_bindability import (
     find_unbindable_tier_backends,
     format_findings,
 )
-from tests.constants import MODEL_LOCAL_201_SERVED_ID, MODEL_QWEN3_27B_MTP
+from tests.constants import MODEL_LOCAL_QWEN4_SERVED_ID, MODEL_QWEN3_27B_MTP
 
 _ROUTING_TIERS_PATH = Path("src/omnimarket/configs/routing_tiers.yaml")
 
@@ -73,14 +73,15 @@ def test_routing_tiers_declares_live_local_served_model_ids() -> None:
 
     OMN-16442: the ``MODEL_QWEN3_27B_MTP`` membership assertion was REMOVED —
     that id is the retired local-reasoner artifact (see the test above). The
-    surviving positive assertion is the live SGLang served id at .201:8000,
-    re-probed 2026-08-28: GET /v1/models -> id "qwen3.8", max_model_len 122880.
+    surviving positive assertion is the live served id of the one local rung,
+    h201 :8112 (OMN-26905, 2026-12-06): GET /v1/models -> id "Qwen4-35B-A3B".
     """
     config = _load_config()
 
     by_id = {model.id: model for tier in config.tiers for model in tier.models}
 
-    assert MODEL_LOCAL_201_SERVED_ID in by_id
+    assert MODEL_LOCAL_QWEN4_SERVED_ID in by_id
+    assert "Qwen3.8-27B" not in by_id
     assert "qwen3-coder-30b" not in by_id
     assert "deepseek-r1-14b" not in by_id
 

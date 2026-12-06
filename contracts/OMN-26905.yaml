@@ -1,7 +1,7 @@
 schema_version: 1.0.0
 ticket_id: OMN-26905
 title: Delegation routing picks Qwen4-35B-A3B on the PC for real local tasks
-summary: First rung of OMN-26905 - the lab host row accepts extra serving ports beside model_port, so a host can declare :8112 beside :8111. The routing overlay rung that delivers AC1 to AC4 follows in a later change, which carries those bindings; this contract declares AC1 for the prerequisite item to bind and finishes none of AC1 to AC4.
+summary: OMN-26905 - the lab host row accepts extra serving ports beside model_port (:8112 beside :8111), and the packaged delegation routing declares Qwen4-35B-A3B (backend local-primary) as the one ordinary local rung, replacing the Qwen3.8-27B and Inkling-2-Mini local rungs (operator ruling 2026-12-06T16:45Z). AC1 is bound to the rung test; AC2 to AC4 need the rolled dev lane and are bound to their own read-back commands, which run at the local Done gate.
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -11,6 +11,12 @@ requirements:
   acceptance:
   - id: AC1
     statement: "AC1: the delegation routing declaration carries Qwen4-35B-A3B as an ordinary (not pin-only) local rung on dev, reached at the PC's Tailscale address -- falsifier: the rendered dev routing has no rung for it, or marks it explicit_pin_only"
+  - id: AC2
+    statement: "AC2: an ordinary delegated text task on dev, with no model pin, is answered by Qwen4-35B-A3B and its receipt names that model -- falsifier: no unpinned run on dev names it within an hour of the roll"
+  - id: AC3
+    statement: "AC3: when the PC does not answer, routing falls through to the next rung and the task still completes -- falsifier: a task fails or hangs while the PC is unreachable"
+  - id: AC4
+    statement: "AC4: the ten delegation checks still pass in the scheduled run after the change -- falsifier: the count of ten drops after the roll"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -32,4 +38,37 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26905 --kind test --timeout 3000 -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/models/test_lab_host_row_extra_model_ports_omn26905.py tests/unit/models/test_lab_host_row_volumes_root_omn22788.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26905-ac1-qwen4-rung
+  description: The packaged routing declares Qwen4-35B-A3B as the one local rung (backend local-primary, tier local, not explicit_pin_only, endpoint left to the lane overlay), no Qwen3.8-27B or Inkling-2-Mini local backend is declared, and every routing rule and the default list name local-primary.
+  source: manual
+  binds_ac: [AC1]
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/routing/test_qwen4_local_rung_omn26905.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26905-ac2-unpinned-receipt
+  description: A run receipt under the delegation state root names Qwen4-35B-A3B with no backend pin requested. Read-back of the rolled dev lane, so it runs at the local Done gate only.
+  source: manual
+  binds_ac: [AC2]
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: python3 -I -c "import glob,json,os,sys; r=[json.load(open(f)) for f in glob.glob(os.environ['OMNI_HOME']+'/.onex_state/runs/*/receipt.json')]; sys.exit(0 if any(x.get('model')=='Qwen4-35B-A3B' and not x.get('requested_backend_id') for x in r) else 1)"
+    cwd: .
+- id: dod-omn26905-ac3-unreachable-host-falls-through
+  description: A backend whose host refuses connections is skipped by ordinary routing and the ladder moves on (the existing unreachable-host test, which names no rung of its own, so it holds for the new local rung). The live read-back with the PC unreachable follows the roll.
+  source: manual
+  binds_ac: [AC3]
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_unreachable_host_skipped_omn20910.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26905-ac4-ten-checks-still-ten
+  description: The ten delegation checks are still the ten the graders cover after the routing change. The scheduled-run result itself is read after the roll.
+  source: manual
+  binds_ac: [AC4]
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_golden_answers_graders.py -q --no-cov -n 0 -p no:randomly -k ten_checks
     cwd: .

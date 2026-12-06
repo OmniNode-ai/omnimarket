@@ -59,12 +59,10 @@ BIFROST_CONTRACT_PATH: Final[Path] = _CONFIGS_DIR / "bifrost_delegation.yaml"
 #: Every entry carries the live readback that admitted it. Re-probe before
 #: adding one; a backend whose endpoint refuses a connection cannot join it.
 #:
-#:   local-coder / local-heavy-reasoning -> .201:8000, the SGLang slot. Probed
-#:   2026-09-10: ``GET .201:8000/v1/models`` -> HTTP 200. Bound
-#:   ``serving: true`` by the dev, judge and lakshman lane overlays.
-LANE_BOUND_LOCAL_BACKENDS: Final[frozenset[str]] = frozenset(
-    {"local-coder", "local-heavy-reasoning"}
-)
+#:   local-primary -> h201 :8112, llama.cpp serving Qwen4-35B-A3B. Probed
+#:   2026-12-06 (OMN-26905): ``GET :8112/v1/models`` -> HTTP 200 at the PC's
+#:   Tailscale address. Each lane binds it in its routing declaration.
+LANE_BOUND_LOCAL_BACKENDS: Final[frozenset[str]] = frozenset({"local-primary"})
 
 
 def _load_yaml_mapping(path: Path) -> dict[str, object]:
