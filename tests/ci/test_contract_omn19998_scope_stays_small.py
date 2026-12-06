@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 
-"""OMN-19998: the alarm digest evidence is one item that claims no criterion the ticket lacks.
+"""OMN-19998: the alarm digest evidence is one item that binds one criterion of its own.
 
 The repo evidence gate verifies the items a change adds or changes, plus every item that
 names, or is named by, one of them, and runs the same set a second time at the merge base as
@@ -43,10 +43,29 @@ def _item() -> dict[str, Any]:
     return next(item for item in _items() if item["id"] == _ITEM_ID)
 
 
-def test_the_alarm_digest_item_claims_no_criterion() -> None:
+def _criteria() -> dict[str, str]:
+    contract: dict[str, Any] = yaml.load(
+        (REPO_ROOT / "contracts" / "OMN-19998.yaml").read_text(encoding="utf-8"),
+        Loader=_CONTRACT_LOADER,
+    )
+    return {
+        acceptance["id"]: acceptance["statement"]
+        for requirement in contract["requirements"]
+        for acceptance in requirement["acceptance"]
+    }
+
+
+def test_the_alarm_digest_item_binds_exactly_one_criterion_it_proves() -> None:
+    """An item that binds nothing leaves the base control with zero bound checks."""
     item = _item()
-    assert not item.get("binds_ac"), item.get("binds_ac")
     assert not item.get("ac_bindings"), item.get("ac_bindings")
+    bound = item.get("binds_ac")
+    assert isinstance(bound, list), bound
+    assert len(bound) == 1, bound
+    statement = _criteria()[bound[0]]
+    check = item["checks"][0]["check_value"]
+    falsifier = statement.split("-- falsifier:")[1].strip()
+    assert set(shlex.split(falsifier)) & set(shlex.split(check)), (falsifier, check)
 
 
 def test_the_alarm_digest_item_names_no_other_item() -> None:
