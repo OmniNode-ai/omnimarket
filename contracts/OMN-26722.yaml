@@ -19,13 +19,13 @@ requirements:
     acceptance:
       - id: "AC1"
         statement: >-
-          the first responder is the tier above the worker, and a Claude large worker goes straight to blocked -- falsifier: a test parametrised over the eight tiers
+          AC1: the first responder is the tier above the worker, and a Claude large worker goes straight to blocked -- falsifier: a test parametrised over the eight tiers
       - id: "AC2"
         statement: >-
-          the chain is read from the settings store and from the overlay file only for bootstrap, and a workflow keeps the chain it started with -- falsifier: test_help_tiers_store_overlay.py asserts a store chain wins over the file, and a test changes the store between two help requests of one workflow
+          AC2: the chain is read from the settings store and from the overlay file only for bootstrap, and a workflow keeps the chain it started with -- falsifier: test_help_tiers_store_overlay.py asserts a store chain wins over the file, and a test changes the store between two help requests of one workflow
       - id: "AC3"
         statement: >-
-          every help request is pinned to a tier's backend and model, and every help receipt carries asking tier, answering tier, executed backend and model, effort and outcome -- falsifier: a request test asserts backend_id on every request, and a receipt model test
+          AC3: every help request is pinned to a tier's backend and model, and every help receipt carries asking tier, answering tier, executed backend and model, effort and outcome -- falsifier: a request test asserts backend_id on every request, and a receipt model test
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -40,7 +40,7 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_lane_work_orchestrator/test_help.py -k test_first_responder -q -p no:randomly"
-        cwd: "${OMNI_HOME}/omnimarket"
+        cwd: "."
   - id: "dod-omn26722-ac2"
     description: >-
       AC2: the chain is read from the store first and a workflow keeps its chain.
@@ -49,7 +49,7 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_lane_work_orchestrator/test_help_tiers_store_overlay.py -q -p no:randomly"
-        cwd: "${OMNI_HOME}/omnimarket"
+        cwd: "."
   - id: "dod-omn26722-ac3"
     description: >-
       AC3: every request is pinned and every receipt carries the measured cells.
@@ -58,7 +58,7 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_lane_work_orchestrator/test_help.py -q -p no:randomly"
-        cwd: "${OMNI_HOME}/omnimarket"
+        cwd: "."
   - id: "dod-omn26722-help-loop"
     description: >-
       Review round 3 of the plan (sections 12.3, 3.5 and 3.6): the orchestrator's help message reaches the help handler, which sends exactly one pinned delegate-skill request and one ledger MSG row for it, a stub answer moves the workflow, a failed top-tier answer ends blocked, a top-tier worker needing help ends blocked with nothing sent, and a crash between the handler's two writes or after both leaves one of each.
@@ -67,7 +67,7 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/integration/nodes/node_lane_work_orchestrator/test_help_loop.py -q --no-cov -n 0 -p no:randomly"
-        cwd: "${OMNI_HOME}/omnimarket"
+        cwd: "."
   - id: "dod-omn26722-no-suppression"
     description: >-
       The lane work files carry no suppression comment: the orchestrator's contract and overlay reads, the intake claim read, the projection test stubs and the contract topic tests pass typed, with the canonical file shape ratchet reading zero suppression growth.
@@ -76,7 +76,7 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_projection_lane_work tests/test_golden_chain_projection_lane_work.py tests/unit/nodes/node_lane_work_orchestrator/test_contract_topics.py -q --no-cov -p no:randomly"
-        cwd: "${OMNI_HOME}/omnimarket"
+        cwd: "."
   - id: "dod-omn26722-help-suites-on-rebased-dev"
     description: >-
       The help step's unit suites and the help loop pass together on this branch rebased onto current dev, where the help handler and its tier chain already live: the eight-tier first-responder test, the store-over-overlay test and the pinned-request and receipt tests.
@@ -85,7 +85,7 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_lane_work_orchestrator/test_help.py tests/unit/nodes/node_lane_work_orchestrator/test_help_tiers_store_overlay.py tests/integration/nodes/node_lane_work_orchestrator/test_help_loop.py -q --no-cov -n 0 -p no:randomly"
-        cwd: "${OMNI_HOME}/omnimarket"
+        cwd: "."
   - id: "dod-omn26722-integration-proof"
     description: >-
       The node's unit tests pass on a lab host at the pushed head.
