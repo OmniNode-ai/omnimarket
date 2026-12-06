@@ -52,7 +52,25 @@ def test_every_ticket_label_has_a_bound_item() -> None:
         for item in contract["dod_evidence"]
         for label in item.get("binds_ac") or []
     }
+    bound |= {
+        entry["label"]
+        for item in contract["dod_evidence"]
+        for entry in item.get("delivered_by") or []
+    }
     assert set(TICKET_LABELS) <= bound
+
+
+def test_no_local_done_gate_item_binds_a_criterion_through_binds_ac() -> None:
+    # repo-evidence / dod-verify base_control runs every binds_ac item at the merge
+    # base on a hosted runner, which never runs a local_done_gate item: such a bound
+    # item is "the control could not run" and fails the job (head e90fd39a9faa).
+    contract = yaml.safe_load(CONTRACT.read_text())
+    offenders = [
+        item["id"]
+        for item in contract["dod_evidence"]
+        if item.get("execution_scope") == "local_done_gate" and item.get("binds_ac")
+    ]
+    assert offenders == []
 
 
 def test_seeded_control_a_stray_label_is_read_as_drift() -> None:
