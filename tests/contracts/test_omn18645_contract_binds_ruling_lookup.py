@@ -62,12 +62,21 @@ def test_hosted_test_item_binds_a_declared_criterion() -> None:
     for item in bound:
         assert set(item["binds_ac"]) <= set(declared), item["id"]
         commands = " ".join(str(c["check_value"]) for c in item["checks"])
-        assert _TEST_FILE in commands, item["id"]
+        named = [
+            t for t in commands.split() if t.startswith("tests/") and t.endswith(".py")
+        ]
+        assert named, item["id"]
+        for test_file in named:
+            assert (_CONTRACT.parents[1] / test_file).is_file(), (item["id"], test_file)
+    bound_commands = " ".join(
+        str(c["check_value"]) for item in bound for c in item["checks"]
+    )
+    assert _TEST_FILE in bound_commands
 
 
 def test_declared_criterion_is_the_live_ticket_line_not_a_widened_one() -> None:
     declared = _criteria()
-    assert set(declared) == {"AC1"}
+    assert set(declared) == {"AC1", "AC2", "AC3", "AC4", "AC5", "AC6"}
     assert declared["AC1"].startswith(_AC1_HEAD)
 
 
