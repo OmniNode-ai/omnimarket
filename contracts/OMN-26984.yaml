@@ -58,6 +58,13 @@ dod_evidence:
         reason: "The live ticket OMN-26984 carries AC1 and AC2 only, so AC3 is no longer on it; omnimarket:dod-omn26984-websockets-lock-floor still runs its own checks."
         retired_by: "q-drift7429-0810cn"
         retired_at: "2026-12-06T08:50:00Z"
+  - id: dod-omn26984-unblock-market-dev
+    description: "The one change that carries the websockets lock floor and the composed-boot fixes together. The boot loop-hold bound is declared 2.0 s in the node contract and its tests hold the loop 2.5 s; the delegation eval run write test carries no suppression comment; the workflow action ref golden names the sampler upload step; the stage-two bar names no lab model id."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/ci/test_composed_boot_loop_hold_check.py tests/ci/test_boot_holds_libyaml_and_eval_lazy_omn26336.py tests/ci/test_omn20558_ratchet_burndown_characterization.py tests/ci/test_no_lab_values_in_product_source_omn19184.py tests/nodes/node_memory_pilot_effect/test_baseline_and_frozen_files.py tests/test_uv_lock_security_floors_omn17427.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn26984-integration-proof
     description: "The 70 work contracts that pin uv.lock record the digest of the relocked lock. Run the pin tests on a lab host at the pushed head. Hosted CI cannot reach the lab hosts, so only the local Done gate runs this unbound check."
     source: manual

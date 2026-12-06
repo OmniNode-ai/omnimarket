@@ -19,6 +19,10 @@ from uuid import UUID
 import asyncpg
 import pytest
 
+from omnimarket.adapters.asyncpg_adapter import AsyncpgAdapter
+from omnimarket.models.model_projection_derived_write import (
+    ModelProjectionDerivedWrite,
+)
 from omnimarket.nodes.node_projection_delegation_eval.handlers.handler_delegation_eval_writer import (
     DelegationEvalProjectionWriter,
 )
@@ -45,10 +49,11 @@ _TABLES = (
 )
 
 
-class _ConnectionDb:
+class _ConnectionDb(AsyncpgAdapter):
     """The writer's db seam over one open connection, so the rows stay inside the rolled-back transaction."""
 
     def __init__(self, conn: asyncpg.Connection) -> None:
+        super().__init__(dsn="unused-the-connection-is-already-open")
         self._conn = conn
 
     async def connect(self) -> None:
@@ -58,7 +63,11 @@ class _ConnectionDb:
         return None
 
     async def execute(
-        self, query: str, *params: Any, tenant: str | None = None
+        self,
+        query: str,
+        *params: Any,
+        tenant: str | None = None,
+        derived_write: ModelProjectionDerivedWrite | None = None,
     ) -> list[dict[str, Any]]:
         return [dict(row) for row in await self._conn.fetch(query, *params)]
 
@@ -74,7 +83,7 @@ async def test_run_completed_event_writes_rows_once(
         for name in _TABLES:
             await conn.execute((_MIGRATIONS / name).read_text(encoding="utf-8"))
         writer = DelegationEvalProjectionWriter()
-        writer._db = _ConnectionDb(conn)  # type: ignore[assignment]
+        writer._db = _ConnectionDb(conn)
         payload = _run_payload(_gate_items())
         meta = MessageMeta(partition=0, offset=0, fallback_id="omn26336")
         first = await writer._project_run(payload, meta)
