@@ -141,7 +141,7 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/nodes/node_ticket_closer_scheduled_effect/test_run_budget.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26316-live-criteria-bound
-  description: 'The contract declares the live AC1 to AC4 word for word and binds each label by item; the test reads the contract against the ticket body and fails when a requirement is reworded or a label is unbound. It proves the alignment of the contract with the ticket, not the criteria themselves: the startup health answer (AC1 to AC3) is delivered by omnibase_infra#6131 and the live read of AC4 by omnibase_infra#6437, each proven by the contract of that repository.'
+  description: 'The contract declares the live AC1 to AC4 word for word and binds each label by item; the test reads the contract against the ticket body and fails when a requirement is reworded or a label is unbound. It proves the alignment of the contract with the ticket, not the criteria themselves: the startup health answer (AC1 to AC3) is delivered by omnibase_infra#6131 and the live read of AC4 by omnibase_infra#6437, each proven by the contract of that repository. The contract-only test cannot fail at the merge base on its own (the hosted control applies the contract with the tests), so the check also runs the run-budget tests, which need this change''s product code and fail at the merge base.'
   source: manual
   binds_ac:
   - AC1
@@ -150,7 +150,7 @@ dod_evidence:
   - AC4
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/contracts/test_omn26316_contract_matches_ticket_criteria.py -q --no-cov -n 0 -p no:randomly
+    check_value: uv run --frozen pytest tests/contracts/test_omn26316_contract_matches_ticket_criteria.py tests/nodes/node_ticket_closer_scheduled_effect/test_run_budget.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26316-deleted-criteria-retired
   description: 'The ticket carries AC1 to AC4 only; AC5 to AC8 were deleted from it. This item carries the typed retirement of every binding to them, and its test checks that the contract retires exactly those.'
