@@ -58,6 +58,11 @@ handler_routing:
   max_timeout_seconds: 30
 handler_dependencies:
   - omnimarket.protocols.protocol_http_tenant_identity.ProtocolHttpTenantIdentity
+runtime_dispatch:
+  external_trigger: A signed-in caller sends GET /v1/whoami to the runtime's /v1 gateway; nothing on the bus starts this node.
+  on_demand:
+    command: "GET /v1/whoami on the runtime's contract-declared HTTP mount, bearer-authenticated; the app factory builds the handler in process"
+    owner: OmniNode Platform Team
 http_mount:
   factory: "omnimarket.nodes.node_whoami_read_effect.handlers.http_app:create_app"
   path_prefix: "/v1/whoami"

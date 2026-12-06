@@ -1,0 +1,36 @@
+{
+  "cleanup": [],
+  "masks": {
+    "/request/headers/authorization": "credential",
+    "/request/headers/content-type": "private_text",
+    "/response/body/tenant_id": "identifier",
+    "/response/body/tenant_slug": "identity",
+    "/response/headers/content-length": "private_text",
+    "/response/headers/content-type": "private_text",
+    "/response/headers/date": "volatile"
+  },
+  "method": "GET",
+  "path": "/v1/whoami",
+  "request": {
+    "body": null,
+    "headers": {
+      "authorization": "<MASK:credential>",
+      "content-type": "<MASK:private_text>"
+    },
+    "method": "GET",
+    "path": "/v1/whoami",
+    "query": {}
+  },
+  "response": {
+    "body": {
+      "tenant_id": "<MASK:identifier>",
+      "tenant_slug": "<MASK:identity>"
+    },
+    "headers": {
+      "content-length": "<MASK:private_text>",
+      "content-type": "<MASK:private_text>",
+      "date": "<MASK:volatile>"
+    },
+    "status": 200
+  }
+}

@@ -18,6 +18,7 @@ from uuid import UUID
 import asyncpg
 
 from omnimarket.nodes.node_auth_provision_effect.models.model_auth_provision import (
+    ModelEffectiveDatabaseRole,
     ModelProvisionTenantRow,
 )
 
@@ -33,6 +34,10 @@ INSERT INTO tenants (tenant_slug, slug, name, owner_email, created_by_sub, provi
 VALUES ($1, $1, $1, $2, $3, 'NEEDS_KC_PATCH')
 ON CONFLICT (created_by_sub) WHERE created_by_sub IS NOT NULL DO NOTHING
 RETURNING {_COLUMNS}, name, created_at
+"""
+_EFFECTIVE_ROLE = """
+SELECT rolname AS role_name, rolsuper AS is_superuser, rolbypassrls AS bypasses_rls
+FROM pg_roles WHERE rolname = current_user
 """
 _DEFAULT_PLAN = "SELECT code FROM plan_tiers WHERE is_default ORDER BY code LIMIT 1"
 _INSERT_PLAN = """
@@ -128,6 +133,28 @@ class AuthProvisionPostgres:
         if self._pool is not None:
             await self._pool.close()
             self._pool = None
+
+    async def effective_role(self) -> ModelEffectiveDatabaseRole:
+        """The role this runtime's connection runs as, read from the database session itself."""
+        try:
+            pool = await self._get_pool()
+            record = await pool.fetchrow(_EFFECTIVE_ROLE)
+        except AuthProvisionStoreUnavailableError:
+            raise
+        except (
+            asyncpg.PostgresError,
+            asyncpg.InterfaceError,
+            OSError,
+            TimeoutError,
+        ) as exc:
+            raise AuthProvisionStoreUnavailableError(type(exc).__name__) from None
+        if record is None:
+            raise AuthProvisionStoreUnavailableError("effective role unreadable")
+        return ModelEffectiveDatabaseRole(
+            role_name=record["role_name"],
+            is_superuser=record["is_superuser"],
+            bypasses_rls=record["bypasses_rls"],
+        )
 
     async def find_by_sub(self, sub: str) -> ModelProvisionTenantRow | None:
         try:

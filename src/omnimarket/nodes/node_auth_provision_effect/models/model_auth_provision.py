@@ -32,6 +32,21 @@ class ModelProvisionTenantRow(BaseModel):
     kc_patch_attempt_count: int = 0
 
 
+class ModelEffectiveDatabaseRole(BaseModel):
+    """The role the runtime's own connection runs as, read from inside the runtime (``current_user``)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    role_name: str
+    is_superuser: bool
+    bypasses_rls: bool
+
+    @property
+    def enforces_row_level_security(self) -> bool:
+        """A superuser or ``BYPASSRLS`` role is never bound by a row-level-security policy."""
+        return not (self.is_superuser or self.bypasses_rls)
+
+
 class ModelAuthProvisionResponse(BaseModel):
     """The 200 body, with the same four keys the onex-api route answered."""
 
@@ -56,5 +71,6 @@ __all__: list[str] = [
     "ModelAuthProvisionRequest",
     "ModelAuthProvisionResponse",
     "ModelAuthProvisionResult",
+    "ModelEffectiveDatabaseRole",
     "ModelProvisionTenantRow",
 ]

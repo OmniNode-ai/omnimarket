@@ -1,0 +1,42 @@
+{
+  "cleanup": [
+    "cleanup-provision-readback"
+  ],
+  "masks": {
+    "/request/headers/authorization": "credential",
+    "/request/headers/content-type": "private_text",
+    "/response/body/bootstrap_token": "credential",
+    "/response/body/bootstrap_token_expires_at": "credential",
+    "/response/body/tenant_id": "identifier",
+    "/response/body/tenant_slug": "identity",
+    "/response/headers/content-length": "private_text",
+    "/response/headers/content-type": "private_text",
+    "/response/headers/date": "volatile"
+  },
+  "method": "POST",
+  "path": "/v1/auth/provision",
+  "request": {
+    "body": null,
+    "headers": {
+      "authorization": "<MASK:credential>",
+      "content-type": "<MASK:private_text>"
+    },
+    "method": "POST",
+    "path": "/v1/auth/provision",
+    "query": {}
+  },
+  "response": {
+    "body": {
+      "bootstrap_token": "<MASK:credential>",
+      "bootstrap_token_expires_at": "<MASK:credential>",
+      "tenant_id": "<MASK:identifier>",
+      "tenant_slug": "<MASK:identity>"
+    },
+    "headers": {
+      "content-length": "<MASK:private_text>",
+      "content-type": "<MASK:private_text>",
+      "date": "<MASK:volatile>"
+    },
+    "status": 200
+  }
+}

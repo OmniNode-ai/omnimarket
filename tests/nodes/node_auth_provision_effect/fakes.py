@@ -12,6 +12,7 @@ from typing import Any
 from uuid import UUID
 
 from omnimarket.nodes.node_auth_provision_effect.models.model_auth_provision import (
+    ModelEffectiveDatabaseRole,
     ModelProvisionTenantRow,
 )
 from omnimarket.nodes.node_auth_provision_effect.protocols.protocol_keycloak_user_patcher import (
@@ -50,6 +51,11 @@ class FakeStore:
 
     def by_id(self, tenant_id: UUID) -> dict[str, Any]:
         return next(r for r in self.rows.values() if r["tenant_id"] == tenant_id)
+
+    async def effective_role(self) -> ModelEffectiveDatabaseRole:
+        return ModelEffectiveDatabaseRole(
+            role_name="fake", is_superuser=False, bypasses_rls=False
+        )
 
     async def find_by_sub(self, sub: str) -> ModelProvisionTenantRow | None:
         await asyncio.sleep(0)

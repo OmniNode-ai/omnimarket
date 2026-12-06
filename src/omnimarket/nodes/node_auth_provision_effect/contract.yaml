@@ -62,6 +62,11 @@ handler_dependencies:
   - omnimarket.nodes.node_auth_provision_effect.protocols.protocol_verified_claims.ProtocolVerifiedClaims
   - omnimarket.nodes.node_auth_provision_effect.protocols.protocol_auth_provision_store.ProtocolAuthProvisionStore
   - omnimarket.nodes.node_auth_provision_effect.protocols.protocol_keycloak_user_patcher.ProtocolKeycloakUserPatcher
+runtime_dispatch:
+  external_trigger: A signed-in caller sends POST /v1/auth/provision to the runtime's /v1 gateway; nothing on the bus starts this node.
+  on_demand:
+    command: "POST /v1/auth/provision on the runtime's contract-declared HTTP mount, bearer-authenticated; the app factory builds the handler in process"
+    owner: OmniNode Platform Team
 http_mount:
   factory: "omnimarket.nodes.node_auth_provision_effect.handlers.http_app:create_app"
   path_prefix: "/v1/auth/provision"

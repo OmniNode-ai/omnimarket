@@ -168,12 +168,18 @@ async def replay(node: str, pair: dict[str, Any]) -> list[str]:
     app = mounted_factory(node)(identity=identity, reader=reader)
     async with client_for(app) as client:
         live = await client.get(path + query, headers={"x-api-key": KEY_A})
+    return unmasked_differences(live.status_code, live.json(), pair)
+
+
+def unmasked_differences(
+    live_status: int, live_body: Any, pair: dict[str, Any]
+) -> list[str]:
+    """Compare a live answer with the recorded pair after the pair's own masks; every difference outside them."""
     differences: list[str] = []
     recorded = pair["response"]
-    if live.status_code != recorded["status"]:
-        differences.append(f"status {live.status_code} != {recorded['status']}")
-    masks = pair.get("masks", {})
-    masked_body = _mask_body(live.json(), recorded["body"], masks)
+    if live_status != recorded["status"]:
+        differences.append(f"status {live_status} != {recorded['status']}")
+    masked_body = _mask_body(live_body, recorded["body"], pair.get("masks", {}))
     if masked_body != recorded["body"]:
         differences.append(f"body {masked_body!r} != {recorded['body']!r}")
     return differences

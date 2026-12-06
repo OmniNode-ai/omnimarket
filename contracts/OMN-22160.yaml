@@ -4,8 +4,9 @@ schema_version: "1.0.0"
 ticket_id: "OMN-22160"
 title: "T18d Port the 49 private onex-api routes into the private node package with an idempotent signup (one-runtime plan)"
 summary: >-
-  The first two private routes of T18d, ported as runtime nodes on the /v1 gateway: GET /v1/whoami and POST /v1/auth/provision.
-  The remaining private routes and the T18b fixture replay of these two are separate changes.
+  The first two private routes of T18d, ported as runtime nodes on the /v1 gateway: GET /v1/whoami and POST /v1/auth/provision,
+  with the T18b recorded pair of each replayed against the mounted app, a cross-tenant and same-tenant test of the provision
+  route, and the effective database role read from inside the runtime. The remaining private routes are separate changes.
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -17,6 +18,20 @@ requirements:
       - id: "AC2"
         statement: >-
           AC2: a signup whose response is lost and retried yields exactly one tenant -- falsifier: a pytest that plants a lost response on signup, retries, and fails unless the tenant count is one
+  - id: "req-omn22160-t18b-replay"
+    statement: >-
+      The recorded T18b pairs of the two ported routes replay against the runtime with no unmasked difference.
+    acceptance:
+      - id: "AC1"
+        statement: >-
+          AC1: the T18b fixture subset for the private routes replays against the runtime with no unmasked difference -- falsifier: a pytest replay of the private subset of the T18b recorded set that fails on any unmasked difference
+  - id: "req-omn22160-tenant-isolation"
+    statement: >-
+      One tenant's request never reads or writes another tenant's rows, and the runtime reads its own effective database role.
+    acceptance:
+      - id: "AC3"
+        statement: >-
+          AC3: a request from tenant A cannot read or write tenant B's rows and the same-tenant control passes, with the effective database role read from inside the runtime -- falsifier: a pytest with two seeded tenants that fails on a cross-tenant read or write and on a failing same-tenant control
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -32,6 +47,32 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_auth_provision_effect/test_golden_chain_auth_provision.py -q --no-cov -k 'lost or concurrent or second_sign_in'"
+        cwd: "."
+  - id: "dod-omn22160-ac1-t18b-replay-subset"
+    description: >-
+      AC1: the recorded T18b pairs of GET /v1/whoami and POST /v1/auth/provision (carried in tests/fixtures/t18b_tenant_reads)
+      replay against the mounted apps of node_whoami_read_effect and node_auth_provision_effect with no unmasked difference;
+      each replay test fails on zero recorded pairs, on an unmasked change and on a different status. The two recorded pairs
+      already in that directory replay with their own nodes in the same run.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_whoami_read_effect/test_t18b_replay.py tests/nodes/node_auth_provision_effect/test_t18b_replay.py tests/nodes/node_tenant_savings_read_effect/test_t18b_replay.py tests/nodes/node_tenant_delegations_read_effect/test_t18b_replay.py -q --no-cov"
+        cwd: "."
+  - id: "dod-omn22160-ac3-tenant-isolation-role"
+    description: >-
+      AC3: with two tenants provisioned through POST /v1/auth/provision into the SQL store, no statement of tenant A's request
+      carries tenant B's sub or tenant id and B's row is unchanged, and A's own retry (the same-tenant control) returns A's
+      tenant; the store reads its effective database role (current_user, rolsuper, rolbypassrls) from inside the runtime and
+      reports a superuser or BYPASSRLS role as not bound by row-level security. The tests run against a statement-level
+      stand-in of the tenants tables; the database-enforced policy itself (row-level security on tenants) is not part of
+      this change and not proven by it.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_auth_provision_effect/test_tenant_isolation.py tests/nodes/node_whoami_read_effect/test_golden_chain_whoami_read.py -q --no-cov"
         cwd: "."
   - id: "dod-omn22160-whoami-own-tenant-only"
     description: >-
