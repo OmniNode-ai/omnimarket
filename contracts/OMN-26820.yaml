@@ -1,0 +1,64 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-26820"
+title: "The four worker host paths are declared as node contract defaults with a settings document sketch"
+summary: >-
+  The lane work orchestrator's worker_start block declares the launch config, ledger, pool snapshot and brief file paths
+  as defaults read from the remote-lane launcher's lab layout, with no sha or host literal in code, and a settings
+  document sketch names each key, its default and where the real value lives. The commit sha stays a settings store value.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn26820-worker-host-paths-declared"
+    statement: >-
+      The worker host paths are node defaults (the start overlay path, the ledger path and the sha are settings store values), shown in a settings document sketch.
+    acceptance:
+      - id: "AC1"
+        statement: >-
+          the four canonical paths are declared as contract defaults and example overlay values read from the real launcher layout, with no sha or host literal in code -- falsifier: uv run pytest on the node contract test fails when a literal is added and a grep of the handler for the sha finds none
+      - id: "AC2"
+        statement: >-
+          worker_start_unset no longer fires with defaults plus the sketch values in the lab test -- falsifier: the lab run of the worker_start test fails with the sketch values removed and passes with them
+      - id: "AC3"
+        statement: >-
+          a settings document sketch lists each key, its default and where the real value lives, and the pull request is updated, ready and handed off -- falsifier: grep the ledger for the handoff MSG naming omnimarket#7296 and its head
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn26820-host-paths-declared-and-sketched"
+    description: >-
+      The overlay example declares the pool snapshot and brief paths as environment references, settings.sketch.yaml lists each
+      key (the sha, the start overlay path and the ledger path have no default) with its default and where the real value lives and matches the
+      declared defaults, the start node's path flags expand environment references, no 40-hex sha literal sits in the handler, overlay example, sketch
+      or contract, and a start with the defaults plus the sketch's sha is not refused while one with the sha or a path unset
+      is refused with worker_start_unset. The tests are new on this pull request.
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_lane_work_orchestrator/test_worker_start.py -k 'declared or sha or host_path' -q --no-cov -n 0 -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+      - check_type: "test_passes"
+        check_value: "uv run pytest src/omnimarket/nodes/node_remote_lane_start_orchestrator/tests/test_remote_lane_start_path_flags.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26820-host-paths-integration-proof"
+    description: >-
+      Run the worker_start tests and the start node's path flag tests on a lab host at the pushed head. This local
+      completion proof carries no hosted AC bindings.
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: >-
+          env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}"
+          --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)"
+          --lane dod-integration-proof-26820-paths --kind test --timeout 600 --
+          uv run --frozen --no-editable pytest tests/unit/nodes/node_lane_work_orchestrator/test_worker_start.py
+          src/omnimarket/nodes/node_remote_lane_start_orchestrator/tests/test_remote_lane_start_path_flags.py
+          -q -n 0 --no-cov --refuse-skips -o pythonpath=
+        cwd: "."

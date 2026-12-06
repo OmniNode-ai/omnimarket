@@ -161,3 +161,43 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_lane_work_orchestrator/test_worker_start.py -k 'launch or unset or settings' -q --no-cov -n 0 -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26698-ac1-children-done"
+    description: >-
+      The epic closes only when its nine child tickets are Done with their pull requests merged. This local completion
+      check runs at the epic's Done gate and not on this pull request, which finishes none of the epic's criteria. It binds no criterion here.
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: >-
+          uv run --frozen --no-editable python -c "raise SystemExit('AC1 open: the nine child tickets are not all Done; the epic closer replaces this check with the children listing')"
+        cwd: "."
+  - id: "dod-omn26698-ac2-catalogue-replay"
+    description: >-
+      The eight catalogue fixtures reach their expected state and action with no skipped case. This local completion
+      check runs at the epic's Done gate and not on this pull request, which adds no catalogue replay test.
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_lane_work_reducer/test_catalogue_replay.py -m unit -rs -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn26698-start-worker-host-defaults-sketch"
+    description: >-
+      The start_worker host paths: pool_snapshot_path is a declared default in the overlay example, the settings sketch
+      names each key with its default and where the real value lives, a start with the declared defaults and the store-only
+      values is not refused, and a start with a host path removed is refused naming it. The tests are new on this pull request
+      and fail at the merge base, where the settings sketch and the declared default do not exist.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_lane_work_orchestrator/test_worker_start.py -k 'sketch or declared_defaults or host_path_removed' -q --no-cov -n 0 -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
+context:
+  open_criteria:
+    AC1: 'AC1: all nine child tickets are Done, each with its pull request merged and its lab step posted -- falsifier: list_issues(parentId=this epic) shows nine children, every one with status Done'
+    AC2: 'AC2: the eight catalogue fixtures reach their expected state and action with no skipped case -- falsifier: uv run pytest tests/unit/nodes/node_lane_work_reducer/test_catalogue_replay.py -m unit -rs in omnimarket reports 8 passed and 0 skipped'
+  open_criteria_reason: >-
+    AC1 needs all nine child tickets Done and AC2 needs the catalogue replay test, neither of which this change finishes.
+    They are recorded here and bound to nothing, so no check passes while they are open.
