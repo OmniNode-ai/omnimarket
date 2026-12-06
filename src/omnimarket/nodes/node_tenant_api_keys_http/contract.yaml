@@ -52,6 +52,12 @@ config:
 tenant_identity:
   database:
     dsn_env: TENANT_IDENTITY_DATABASE_DSN
+runtime_dispatch:
+  external_trigger: true
+  # A request to the runtime's HTTP mount starts this node; no topic, timer or host unit does.
+  on_demand:
+    command: an HTTP request to the runtime mount at /v1/api-keys (POST /v1/api-keys, GET /v1/api-keys, DELETE /v1/api-keys/{key_id})
+    owner: OmniNode Platform Team
 # Runtime-owned HTTP boundary. The mounted app sees the request path unchanged, so the routes below carry the prefix.
 http_mount:
   factory: "omnimarket.nodes.node_tenant_api_keys_http.handlers.http_app:create_app"

@@ -14,6 +14,7 @@ import importlib
 import json
 import logging
 import re
+from collections.abc import Mapping
 from pathlib import Path
 
 import httpx
@@ -65,7 +66,7 @@ def _app(store: FakeKeyStore) -> FastAPI:
 
 
 class _NoBearer:
-    async def resolve(self, headers):  # type: ignore[no-untyped-def]
+    async def resolve(self, headers: Mapping[str, str]) -> None:
         return None
 
 
@@ -73,6 +74,19 @@ def _client(store: FakeKeyStore) -> httpx.AsyncClient:
     return httpx.AsyncClient(
         transport=httpx.ASGITransport(app=_app(store)), base_url="http://runtime"
     )
+
+
+def test_contract_declares_an_on_demand_trigger_for_the_http_mount() -> None:
+    dispatch = yaml.safe_load(CONTRACT.read_text())["runtime_dispatch"]
+    assert dispatch["external_trigger"] is True
+    assert PREFIX in dispatch["on_demand"]["command"]
+    assert dispatch["on_demand"]["owner"]
+
+
+def test_test_module_carries_no_suppression_comment() -> None:
+    source = Path(__file__).read_text()
+    assert "type: " + "ignore" not in source
+    assert "no" + "qa" not in source
 
 
 def test_contract_declares_the_mount_the_routes_and_a_resolvable_handler() -> None:

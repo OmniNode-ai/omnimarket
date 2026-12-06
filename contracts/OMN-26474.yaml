@@ -92,6 +92,8 @@ dod_evidence:
 - id: dod-omn26474-api-keys-http-routes
   description: 'POST, GET and DELETE /v1/api-keys are served by node_tenant_api_keys_http on the same tenant credentials as POST /v1/workflows: create stores the digest only and returns the key once, list carries no secret material, revoke is tenant-scoped, and another tenant key id answers 404 with no row changed.'
   source: manual
+  binds_ac:
+  - AC5
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_tenant_api_keys_http tests/integration/onex_api_fold -q -n 0 --no-cov -p no:cacheprovider
