@@ -10,7 +10,7 @@ node_version:
   major: 1
   minor: 0
   patch: 0
-description: Deterministic narrative standup draft checks and ordered advisory warnings.
+description: Deterministic narrative standup draft checks and ordered advisory warnings. Every report opens with the Milestone paragraph (its name and state match the facts, a stated date is the recorded one and not past, no sprint name, no missed goal), groups of work are only the milestone's own work (no group counts more changes than the facts link to the milestone), the M4 sentence quotes the scheduled runs only, and Still blocked is read live.
 handler_routing:
   routing_strategy: operation_match
   handlers:
@@ -37,7 +37,11 @@ inputs:
   facts:
     type: dict
     required: false
-    description: Optional fact sheet for milestone transition warnings.
+    description: Optional fact sheet (current_milestone, milestone_work, m4_delegation, blockers, milestone transitions) the draft is checked against.
+  today:
+    type: str
+    required: false
+    description: The caller's date as YYYY-MM-DD; a stated date is judged past only against it (the node reads no clock).
 outputs:
   ok:
     type: bool
