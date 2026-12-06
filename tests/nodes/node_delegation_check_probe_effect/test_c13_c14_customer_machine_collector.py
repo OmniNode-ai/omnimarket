@@ -664,3 +664,47 @@ def test_a_setting_with_no_model_is_a_collector_absent_and_launches_nothing(
         machine.run_fall_through("C13", RESPONDER)
     assert raised.value.name == "fall_through_model"
     assert runner.calls == []
+
+
+def test_attempts_in_the_wire_receipt_shape_name_backend_model_and_outcome_per_hop(
+    tmp_path: Path,
+) -> None:
+    """The receipt's attempt record names its backend and model as ``backend_id`` and ``model_id``; every hop must carry them."""
+    attempts = [
+        {
+            "tier": "local",
+            "backend_id": "local-omnipc2-chat",
+            "model_id": MODEL,
+            "acceptance_decision": "reject",
+        },
+        {
+            "tier": "cheap_frontier",
+            "provider_id": "openrouter",
+            "backend_id": "openrouter-chain",
+            "model_id": "vendor/frontier-model",
+            "acceptance_decision": "accept",
+        },
+    ]
+    run_dir = _write_run(
+        tmp_path,
+        receipt={
+            "correlation_id": "corr-1",
+            "result": {"attempts": attempts, "escalation_count": 1},
+            "runtime_identity": {"packages": {}},
+        },
+    )
+    hops = driver.read_run(run_dir)["attempt_hops"]
+    assert hops == [
+        {
+            "tier": "local",
+            "backend": "local-omnipc2-chat",
+            "model": MODEL,
+            "outcome": "reject",
+        },
+        {
+            "tier": "openrouter",
+            "backend": "openrouter-chain",
+            "model": "vendor/frontier-model",
+            "outcome": "accept",
+        },
+    ]
