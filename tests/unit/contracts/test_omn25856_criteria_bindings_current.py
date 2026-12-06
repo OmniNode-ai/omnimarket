@@ -128,3 +128,36 @@ def test_control_a_missing_or_misscoped_6335_read_is_found() -> None:
         ]
     }
     assert len(_ac5_local_read_defects(planted)) == 2
+
+
+_WIRING_CI_STEP = "name: Closer criteria bindings"
+_WIRING_HOOK = "id: closer-criteria-bindings"
+
+
+def _ac5_wiring_defects(ci_text: str, precommit_text: str) -> list[str]:
+    """The AC5 hosted shape is a gate only while CI and pre-commit both run it.
+
+    The hosted verifier lays the head's contracts and tests over the merge base,
+    so a test that reads only those files passes there too; ci.yml and the
+    pre-commit configuration are not laid over it, so reading them gives the
+    verifier's control a base-side failure.
+    """
+    defects = []
+    if _WIRING_CI_STEP not in ci_text:
+        defects.append("ci.yml has no Closer criteria bindings step")
+    if _WIRING_HOOK not in precommit_text:
+        defects.append(
+            "the pre-commit configuration has no closer-criteria-bindings hook"
+        )
+    return defects
+
+
+def test_ac5_hosted_shape_is_wired_into_ci_and_pre_commit() -> None:
+    ci = (_ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    pre_commit = (_ROOT / ".pre-commit-config.yaml").read_text()
+    assert _ac5_wiring_defects(ci, pre_commit) == []
+
+
+def test_control_ac5_unwired_ci_and_pre_commit_are_found() -> None:
+    assert len(_ac5_wiring_defects("jobs: {}", "repos: []")) == 2
+    assert _ac5_wiring_defects(_WIRING_CI_STEP, "x " + _WIRING_HOOK) == []
