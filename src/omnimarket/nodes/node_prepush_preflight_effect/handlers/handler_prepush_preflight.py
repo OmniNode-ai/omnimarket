@@ -19,6 +19,9 @@ import os
 import re
 import signal
 import subprocess
+import sys
+import tempfile
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -56,18 +59,44 @@ class _Block:
     exit_code: int | None = None
     lines: list[str] = field(default_factory=list)
 
-    def refusal(self, finding_lines: int) -> ModelPrepushRefusal:
+    def refusal(
+        self, finding_lines: int, memory_cap: int, peak: int | None
+    ) -> ModelPrepushRefusal:
         kept = [ln.rstrip() for ln in self.lines if ln.strip()]
         return ModelPrepushRefusal(
             hook_id=self.hook_id or self.name,
             name=self.name,
             exit_code=self.exit_code,
             finding="\n".join(kept[:finding_lines]),
+            kind="memory" if _is_memory(self, memory_cap, peak) else "finding",
+            peak_rss_bytes=peak,
         )
 
 
+# A hook the kernel's OOM killer (or the lane guard) ends exits 137 through a shell, -9 directly.
+_KILLED_EXIT_CODES: Final[frozenset[int]] = frozenset({-9, 137})
+_MEMORY_TEXT: Final[tuple[str, ...]] = (
+    "MemoryError",
+    "Cannot allocate memory",
+    "Out of memory",
+)
+
+
+def _is_memory(block: _Block, memory_cap: int, peak: int | None) -> bool:
+    """A failed hook is a memory refusal when the kill signal ended it, it printed an allocation failure, or
+    the run's measured peak reached the lane cap."""
+    return (
+        block.exit_code in _KILLED_EXIT_CODES
+        or any(t in ln for ln in block.lines for t in _MEMORY_TEXT)
+        or (peak is not None and peak >= memory_cap)
+    )
+
+
 def parse_refusals(
-    output: str, finding_lines: int = 20
+    output: str,
+    finding_lines: int = 20,
+    memory_cap: int = 8 * 1024**3,
+    peak: int | None = None,
 ) -> tuple[ModelPrepushRefusal, ...]:
     """The failed hooks of a ``pre-commit run`` transcript, in order, each with the lines it printed.
 
@@ -93,38 +122,56 @@ def parse_refusals(
             block.exit_code = int(exit_code["rc"])
         elif not META_RE.match(line):
             block.lines.append(line)
-    return tuple(b.refusal(finding_lines) for b in blocks)
+    return tuple(b.refusal(finding_lines, memory_cap, peak) for b in blocks)
+
+
+def _peak_bytes(maxrss: int) -> int:
+    """``ru_maxrss`` is kilobytes on Linux and bytes on macOS."""
+    return maxrss if sys.platform == "darwin" else maxrss * 1024
 
 
 def _run_group(
     argv: Sequence[str], cwd: Path, timeout_s: float, env: Mapping[str, str]
-) -> tuple[int | None, str]:
-    """Run ``argv`` in its own process group; None for the exit code when ``timeout_s`` ended it (the group is killed)."""
-    proc = subprocess.Popen(
-        list(argv),
-        cwd=cwd,
-        env=dict(env),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        stdin=subprocess.DEVNULL,
-        text=True,
-        errors="replace",
-        start_new_session=True,
-    )
-    try:
-        out, _ = proc.communicate(timeout=timeout_s)
-    except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)
-        out, _ = proc.communicate()
-        return None, out or ""
-    return proc.returncode, out or ""
+) -> tuple[int | None, str, int | None]:
+    """Run ``argv`` in its own process group; (exit code, output, peak resident bytes).
+
+    The exit code is None when ``timeout_s`` ended it (the group is killed) and negative when a signal did. The
+    peak is the ``wait4`` rusage of the run, the largest resident set of it and every process it waited for.
+    """
+    with tempfile.TemporaryFile(mode="w+", errors="replace") as sink:
+        proc = subprocess.Popen(
+            list(argv),
+            cwd=cwd,
+            env=dict(env),
+            stdout=sink,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        deadline = time.monotonic() + timeout_s
+        while True:
+            pid, status, usage = os.wait4(proc.pid, os.WNOHANG)
+            if pid:
+                break
+            if time.monotonic() >= deadline:
+                os.killpg(proc.pid, signal.SIGKILL)
+                _, status, usage = os.wait4(proc.pid, 0)
+                sink.seek(0)
+                return None, sink.read(), _peak_bytes(usage.ru_maxrss)
+            time.sleep(0.05)
+        sink.seek(0)
+        return (
+            os.waitstatus_to_exitcode(status),
+            sink.read(),
+            _peak_bytes(usage.ru_maxrss),
+        )
 
 
 class HandlerPrepushPreflight:
     """Evaluate the pre-push stage hooks of a worktree against the range its push would carry."""
 
     def __init__(
-        self, run_group: Callable[..., tuple[int | None, str]] = _run_group
+        self, run_group: Callable[..., tuple[int | None, str, int | None]] = _run_group
     ) -> None:
         self._run_group = run_group
 
@@ -210,7 +257,7 @@ class HandlerPrepushPreflight:
             if k not in _BYPASS_ENV
         }
         env["PYTHONDONTWRITEBYTECODE"] = "1"
-        code, output = self._run_group(
+        code, output, peak = self._run_group(
             [
                 "pre-commit",
                 "run",
@@ -234,16 +281,29 @@ class HandlerPrepushPreflight:
                 range_from=origin,
                 range_to=tip,
                 error_tail=f"timeout after {request.timeout_s:g} s\n{tail}",
+                peak_rss_bytes=peak,
             )
-        refusals = parse_refusals(output, request.finding_lines)
+        refusals = parse_refusals(
+            output, request.finding_lines, request.memory_cap_bytes, peak
+        )
         if refusals:
             return ModelPrepushPreflightResult(
-                status="refused", range_from=origin, range_to=tip, refusals=refusals
+                status="refused",
+                range_from=origin,
+                range_to=tip,
+                refusals=refusals,
+                peak_rss_bytes=peak,
             )
         if (
             code != 0
         ):  # pre-commit itself failed with no hook refusing: it could not run the stage
             return ModelPrepushPreflightResult(
-                status="error", range_from=origin, range_to=tip, error_tail=tail
+                status="error",
+                range_from=origin,
+                range_to=tip,
+                error_tail=tail,
+                peak_rss_bytes=peak,
             )
-        return ModelPrepushPreflightResult(status="ok", range_from=origin, range_to=tip)
+        return ModelPrepushPreflightResult(
+            status="ok", range_from=origin, range_to=tip, peak_rss_bytes=peak
+        )
