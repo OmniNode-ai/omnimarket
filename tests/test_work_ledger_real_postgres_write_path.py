@@ -583,3 +583,54 @@ async def test_latest_backfill_of_the_migration_equals_the_writers_state() -> No
         ]
         assert written
         assert backfilled == written
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_the_serve_database_writer_sequences_rows_and_their_state() -> None:
+    """OMN-19609: on the database the serve lands each request with the next ledger_seq and its state,
+    through the projection's own persistence, and finds it again by its req= cell."""
+    import asyncio
+    from uuid import UUID
+
+    from omnimarket.nodes.node_work_ledger_append_effect.adapters.database_flip import (
+        PostgresLedgerStore,
+        file_row_ids,
+        projection_latest_row_types,
+    )
+
+    async with _migrated() as (_writer, connection, schema):
+        await connection.execute(
+            f"INSERT INTO {schema}.work_ledger_rows (row_id, ledger_id, row_ts, row_type, raw_row, "
+            "source, projected_at, ledger_seq) VALUES ('seed', 'rolling-work-ledger', now(), 'STATUS', "
+            "'seed', 'onex-ledger', now(), 41)"
+        )
+        store = PostgresLedgerStore(
+            _dsn(),
+            latest_row_types=projection_latest_row_types(),
+            window_hours=24,
+            schema=schema,
+        )
+        first = UUID("00000000-0000-4000-8000-0000000000a1")
+        claim = f"{CLAIM} | req={first}"
+        landed = await asyncio.to_thread(store.append, first, 1, claim + "\n")
+        assert landed.ledger_seqs == (42,)
+        state = await connection.fetchrow(
+            f"SELECT entity_key, is_open FROM {schema}.work_ledger_state"
+        )
+        assert state is not None
+        assert state["entity_key"] == "claim:alpha"
+        assert state["is_open"] is True
+        second = UUID("00000000-0000-4000-8000-0000000000a2")
+        terminal = f"{TERMINAL} | req={second}\n{HOLD} | req={second}"
+        again = await asyncio.to_thread(store.append, second, 2, terminal + "\n")
+        assert again.ledger_seqs == (43, 44)
+        held = await asyncio.to_thread(store.lookup, first)
+        assert held is not None
+        assert held.ledger_seqs == (42,)
+        assert await asyncio.to_thread(store.lookup, UUID(int=7)) is None
+        assert await asyncio.to_thread(store.missing_row_ids, file_row_ids(claim)) == []
+        source = await connection.fetchval(
+            f"SELECT source FROM {schema}.work_ledger_rows WHERE ledger_seq = 42"
+        )
+        assert source == "work-ledger-serve"

@@ -3,6 +3,7 @@
 """Validate, deduplicate and append ledger rows; no bus code (OMN-20275)."""
 
 import hashlib
+import logging
 import re
 import socket
 import time
@@ -43,6 +44,8 @@ from omnimarket.nodes.node_work_ledger_append_effect.protocols import (
     ProtocolLedgerReader,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.protocols.bus_ledger_store import (
+    ProtocolBusAcceptedSink,
+    ProtocolBusLedgerJudge,
     ProtocolBusLedgerStore,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.writer_principals import (
@@ -53,6 +56,8 @@ from omnimarket.protocols.protocol_work_ledger_judge_acceptance import (
     ProtocolJudgeAcceptanceRecorder,
     ProtocolJudgeSequenceSource,
 )
+
+logger = logging.getLogger(__name__)
 
 _ROW_START = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z \| ([^|\r\n]+) \| ")
 VIA_BUS_PREFIX = "via=bus:"
@@ -143,10 +148,16 @@ class HandlerWorkLedgerAppendEffect:
         sequence_source: ProtocolJudgeSequenceSource | None = None,
         fence: LedgerFlipFence | None = None,
         bus_store: ProtocolBusLedgerStore | None = None,
+        bus_judge: ProtocolBusLedgerJudge | None = None,
+        bus_accepted: ProtocolBusAcceptedSink | None = None,
     ) -> None:
         # OMN-23154: the fence says where an accepted row lands. A handler given none stays on the file.
         self._fence = fence if fence is not None else LedgerFlipFence()
         self._bus_store = bus_store
+        # OMN-19609: on the database the file judge is not called, so the database judges; a handler with
+        # no judge bound refuses to flip and never lands an unjudged row.
+        self._bus_judge = bus_judge
+        self._bus_accepted = bus_accepted
         self._flip_file_sha256: str | None = None
         # OMN-23152: the judge records each row it accepts, with the sequence it gave, so the emit
         # gate can refuse a row the judge never saw. A bare construction records nothing.
@@ -210,6 +221,21 @@ class HandlerWorkLedgerAppendEffect:
     @property
     def mode(self) -> EnumLedgerAppendMode:
         return self._fence.mode
+
+    def bind_bus(
+        self,
+        store: ProtocolBusLedgerStore,
+        judge: ProtocolBusLedgerJudge,
+        accepted: ProtocolBusAcceptedSink | None = None,
+    ) -> None:
+        """Bind the database the serve appends to after a flip, its judge and the sink of accepted rows.
+
+        The serve binds them only when the settings store first selects the database, so a serve on the
+        file never reads the database on its write path."""
+        with self._append_lock.hold():
+            self._bus_store = store
+            self._bus_judge = judge
+            self._bus_accepted = accepted
 
     def handle(
         self,
@@ -484,7 +510,7 @@ class HandlerWorkLedgerAppendEffect:
         # Every row of one request carries the same req= cell, so the request is
         # complete only when all of them are on the ledger. A partial count is an
         # error a person must reconcile, never a silent duplicate (model review,
-        # omnibase_internal tla/ledger_bus_append/REVIEW.md).
+        # the ledger bus append model's REVIEW.md).
         text = self._file_text()
         landed = _request_lines(text, cell)
         if len(landed) == len(rows):
@@ -593,8 +619,28 @@ class HandlerWorkLedgerAppendEffect:
                     f"already present: a row carries {id_cell}",
                     present,
                 )
+        judge = self._bus_judge
+        if judge is None:
+            return receipt(
+                EnumWorkLedgerAppendStatus.ERROR,
+                70,
+                "the serve stands on the database with no judge bound; nothing was written",
+            )
+        refusal = judge.refusal(stamped_rows)
+        if refusal is not None:
+            return receipt(EnumWorkLedgerAppendStatus.REFUSED, 65, refusal)
         landed = store.append(request.request_id, len(rows), stamped_rows)
         self._record_bus_acceptance(request, stamped_rows, cell, landed)
+        if self._bus_accepted is not None:
+            try:
+                self._bus_accepted.accepted(landed)
+            except (
+                Exception
+            ):  # the database holds the row; a lost event shows as a parity gap
+                logger.exception(
+                    "work-ledger request %s: accepted rows not handed on",
+                    request.request_id,
+                )
         return receipt(
             EnumWorkLedgerAppendStatus.ACCEPTED,
             0,
@@ -623,16 +669,25 @@ class HandlerWorkLedgerAppendEffect:
                 )
             )
 
-    def flip_to_bus(self, drain_timeout_s: float) -> ModelFlipResult:
+    def flip_to_bus(
+        self,
+        drain_timeout_s: float,
+        *,
+        handover_check: Callable[[str | None], str | None] | None = None,
+    ) -> ModelFlipResult:
         """Fence new commands, wait for every in-flight append, then take the bus.
 
         A command that arrives meanwhile gets a retry receipt. When the in-flight appends do not drain
-        within ``drain_timeout_s`` the handler goes back to where it began and nothing has changed."""
-        if self._bus_store is None:
+        within ``drain_timeout_s`` the handler goes back to where it began and nothing has changed.
+        ``handover_check`` reads the drained file's text and names why the database cannot take over
+        (a row of the file it does not hold), or None; a reason keeps the serve on the file."""
+        if self._bus_store is None or self._bus_judge is None:
             return ModelFlipResult(
                 flipped=False,
                 mode=self._fence.mode,
-                reason="no bus ledger store is bound, so the serve keeps appending to the file",
+                reason=(
+                    "no bus ledger store and judge are bound, so the serve keeps appending to the file"
+                ),
                 in_flight_at_start=self._fence.in_flight,
             )
         prior, in_flight = self._fence.begin_handover()
@@ -654,6 +709,16 @@ class HandlerWorkLedgerAppendEffect:
                 in_flight_at_start=in_flight,
             )
         text = self._file_text_or_none()
+        if handover_check is not None:
+            why = handover_check(text)
+            if why is not None:
+                self._fence.settle(prior)
+                return ModelFlipResult(
+                    flipped=False,
+                    mode=prior,
+                    reason=f"handover refused, the serve stays on the file: {why}",
+                    in_flight_at_start=in_flight,
+                )
         self._flip_file_sha256 = (
             None if text is None else hashlib.sha256(text.encode("utf-8")).hexdigest()
         )
