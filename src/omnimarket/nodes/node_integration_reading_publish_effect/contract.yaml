@@ -43,6 +43,7 @@ descriptor:
   purity: effectful
   idempotent: true
   timeout_ms: 30000
+  runtime_profiles: [effects]
   side_effects:
     - publishes the integration projection on the integration snapshot topic
     - appends a start and a success or a typed failure to the floor emission journal under the registry home
