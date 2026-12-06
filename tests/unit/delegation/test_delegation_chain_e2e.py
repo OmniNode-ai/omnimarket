@@ -69,7 +69,7 @@ _BIFROST_CONTRACT = (
     "config_version: '2.0.0'\n"
     "schema_version: bifrost_delegation.v1\n"
     "backends:\n"
-    "  - backend_id: local-coder\n"
+    "  - backend_id: local-primary\n"
     "    provider: local\n"
     '    endpoint_url: "http://test-coder:8000"\n'
     '    model_name: "cyankiwi/Qwen3-Coder-30B-A3B-Instruct-AWQ-4bit"\n'
@@ -91,14 +91,14 @@ _BIFROST_CONTRACT = (
     '    backend_policy_version: "2.0.0"\n'
     "    match_operation_types: [chat_completion]\n"
     "    match_capabilities: [research]\n"
-    "    backend_ids: [local-coder, local-reasoner]\n"
+    "    backend_ids: [local-primary, local-reasoner]\n"
     "    fallback_policy:\n"
     "      action: escalate_to_next_tier\n"
     "      max_retries: 1\n"
     "      on_exhaust: return_error\n"
     '    shadow_policy_id: "22222222-2222-4222-8222-222222222222"\n'
     "default_backends:\n"
-    "  - local-coder\n"
+    "  - local-primary\n"
     "  - local-reasoner\n"
     "circuit_breaker:\n"
     "  failure_threshold: 5\n"

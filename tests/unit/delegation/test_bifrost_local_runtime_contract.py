@@ -27,17 +27,13 @@ _CONTRACT_PATH = (
 
 
 @pytest.mark.unit
-def test_only_local_qwen_backends_declare_inline_reasoning(tmp_path: Path) -> None:
+def test_no_packaged_backend_declares_inline_reasoning(tmp_path: Path) -> None:
+    """OMN-26905: the one local rung (llama.cpp) declares none; no probe says it inlines."""
     overlay = tmp_path / "empty.yaml"
     overlay.write_text("backends: []\n", encoding="utf-8")
     config = load_bifrost_delegation_config(_CONTRACT_PATH, overlay)
     for backend in config.backends:
-        expected = (
-            "</think>"
-            if backend.backend_id in {"local-coder", "local-heavy-reasoning"}
-            else None
-        )
-        assert backend.inline_reasoning_terminator == expected, backend.backend_id
+        assert backend.inline_reasoning_terminator is None, backend.backend_id
 
 
 @pytest.mark.unit
@@ -68,9 +64,7 @@ def test_reasoning_parser_lane_overlay_clears_inline_reasoning(tmp_path: Path) -
     overlay = tmp_path / "parser.yaml"
     overlay.write_text(
         "backends:\n"
-        "  - backend_id: local-coder\n"
-        "    inline_reasoning_terminator: null\n"
-        "  - backend_id: local-heavy-reasoning\n"
+        "  - backend_id: local-primary\n"
         "    inline_reasoning_terminator: null\n",
         encoding="utf-8",
     )
@@ -100,16 +94,14 @@ def test_local_delegation_backends_declare_renderable_endpoint_envs(
     contract = yaml.safe_load(_CONTRACT_PATH.read_text(encoding="utf-8"))
     backends = {backend["backend_id"]: backend for backend in contract["backends"]}
     expected_envs = {
-        "local-coder": "BIFROST_LOCAL_CODER_ENDPOINT_URL",
-        "local-heavy-reasoning": "BIFROST_LOCAL_CODER_ENDPOINT_URL",
+        "local-primary": "BIFROST_LOCAL_PRIMARY_ENDPOINT_URL",
     }
     for backend_id, env in expected_envs.items():
         assert backends[backend_id]["endpoint_url_env"] == env
     for retired in ("local-reasoner", "local-coder-mlx"):
         assert retired not in backends
     served_ids = {
-        "local-coder": "Qwen3.8-27B",
-        "local-heavy-reasoning": "Qwen3.8-27B",
+        "local-primary": "Qwen4-35B-A3B",
         "local-embedding": "text-embedding-qwen3",
     }
     assert all(backends[backend_id]["model_name"] is None for backend_id in served_ids)
