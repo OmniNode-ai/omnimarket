@@ -1356,3 +1356,653 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/test_omn19998_read_only_file_tools.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn19998-retire-criteria-the-ticket-dropped
+    description: The live ticket now carries only AC1 to AC3, which describe the landing controller. Every earlier claim on a criterion the ticket no longer carries is retired here as no_longer_applicable, including the read-only file tools claim on AC151. This item runs the read-only file tools test as its own scoped proof and does not assert AC1 to AC3.
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_omn19998_read_only_file_tools.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+    supersedes_ac_binding:
+      - item: dod-omn19998-smoke-pinned-core
+        label: AC147
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-floor-current-gate
+        label: AC12
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-floor-current-gate-deploy
+        label: AC12
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-floor-stop-ownership
+        label: AC11
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-floor-stop-ownership-deploy
+        label: AC11
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-remote-ref-before-send
+        label: AC13
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-ledger-detail-reference-retention
+        label: AC12
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-ledger-detail-retention-wiring
+        label: AC12
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-lane-failure-class
+        label: AC12
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-lane-failure-class
+        label: AC11
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-lane-failure-class
+        label: AC13
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-lane-failure-runtime
+        label: AC12
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-lane-failure-runtime
+        label: AC11
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-lab-host-toolchain
+        label: AC11
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-lab-host-toolchain-deploy
+        label: AC11
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-ruling-failed-recovery
+        label: AC11
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-ruling-failed-recovery-deploy
+        label: AC11
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-job-log-accounting
+        label: AC10
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-job-log-accounting-deploy
+        label: AC10
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-prepush-missing-base
+        label: AC10
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-prepush-missing-base-deploy
+        label: AC10
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-floor-publish-interval
+        label: AC10
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-floor-publish-wiring
+        label: AC10
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-job-exit-finding
+        label: AC11
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-publish-recovery
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-publish-recovery-deploy
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-morning-readme-heading
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-plan-ticket-window
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-plan-ticket-window-deploy
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-host-model-serving
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-host-model-serving-deploy
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-snapshot-record-boundary
+        label: AC5
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-workspace-lab-hosts
+        label: AC5
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-workspace-lab-hosts-deploy
+        label: AC5
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-pool-probe-overlay
+        label: AC4
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-pool-probe-overlay-deploy
+        label: AC4
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-snapshot-record-deploy
+        label: AC5
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-quiet-host-repair
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-quiet-host-deploy
+        label: AC9
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-delegation-floor-read
+        label: AC7
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-delegation-floor-read
+        label: AC6
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-delegation-floor-publish
+        label: AC6
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-delegation-floor-deploy
+        label: AC7
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-error-normalizer
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-error-corpus
+        label: AC9
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-error-normalizer-deploy
+        label: AC10
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-checkpoint-prior-drivers
+        label: AC6
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-checkpoint-prior-drivers-deploy
+        label: AC6
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-install-only-preserve
+        label: AC6
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-install-only-preserve-deploy
+        label: AC6
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-cloud-limit-ending
+        label: AC6
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-cloud-limit-deploy
+        label: AC6
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-process-range
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-process-range-deploy
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-capture-provenance
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-floor-source-wiring
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-floor-source-deploy
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-finished-clone-retention
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-finished-clone-retention-deploy
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-floor-cloud-source
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-floor-worker-occupancy
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-floor-worker-occupancy-deploy
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-floor-phoenix-timer-env
+        label: AC11
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-automatic-fix-install
+        label: AC10
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-automatic-fix-install-deploy
+        label: AC11
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-brief-frozen-destinations
+        label: AC132
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-brief-frozen-destinations-deploy
+        label: AC132
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-delegation-daily-cap
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-delegation-daily-cap-dispatch
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-brief-input-placement
+        label: AC13
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-auto-wire-test-budget
+        label: AC14
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-auto-wire-test-budget-deploy
+        label: AC14
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-heal-read-truncated-body
+        label: AC15
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-job-log-404-hold
+        label: AC16
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-job-log-404-hold-deploy
+        label: AC16
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-h053-tmp-retention
+        label: AC17
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-h053-tmp-retention-deploy
+        label: AC17
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-baseline-cluster-ticket
+        label: AC14
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-duplicate-guard-added-lines
+        label: AC133
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-evidence-binding-check-type
+        label: AC134
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-lab-agent-local-rung
+        label: AC135
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-bare-cache-origin
+        label: AC136
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-serve-restart-behind-clone
+        label: AC136
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-serve-launchd-path
+        label: AC136
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-hmac-key-store
+        label: AC137
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-key-check-store
+        label: AC138
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-key-check-store-passthrough
+        label: AC139
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-scratch-postgres-packaged-binaries
+        label: AC140
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-tick-units-no-sync
+        label: AC141
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-inference-lazy-exports
+        label: AC142
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-tui-prompt-changed-off-main
+        label: AC144
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-venv-floor-reconcile
+        label: AC145
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-closer-space-list-selector
+        label: AC141
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-hook-parse-probe-short-tmp-root
+        label: AC141
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-topic-provision-apply-timer
+        label: AC141
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-gw-named-tests-no-file-refused
+        label: AC141
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-lane-chain-escalation
+        label: AC143
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-tui-enter-in-flight-search
+        label: AC146
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-alarm-unit-runtime-imports
+        label: AC147
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-code-ref-pin-form
+        label: AC143
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-externally-consumed-topic-apply
+        label: AC148
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-landing-venv-retention
+        label: AC143
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-uv-retention-failed-tick
+        label: AC148
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-dodverify-symlink-containment
+        label: AC148
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-retention-overlay-host-independent
+        label: AC149
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-pool-ssh-transport-retry
+        label: AC150
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
+      - item: dod-omn19998-read-only-file-tools
+        label: AC151
+        reason_kind: no_longer_applicable
+        reason: the ticket no longer carries this criterion; AC1 to AC3 replaced it
+        retired_by: q-auto7220-1626
+        retired_at: '2026-12-04T17:15:00Z'
