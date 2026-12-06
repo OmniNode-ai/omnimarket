@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Literal
+from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -23,11 +23,15 @@ from omnimarket.models.overlay_documents.model_delegation_check_probe_overlay im
     CheckId,
     ModelDelegationCheckProbeOverlay,
 )
+from omnimarket.models.overlay_documents.model_delegation_check_responders_overlay import (
+    ModelDelegationCheckResponder,
+)
 
 __all__ = ["CheckId", "ModelDelegationCheckProbeOverlay"]
 
 CAUSE_PRODUCT = "product"
 CAUSE_LAB_MODEL = "lab-model"
+CAUSE_GATEWAY = "gateway"
 
 
 class _Frozen(BaseModel):
@@ -42,16 +46,55 @@ class EnumCheckVerdict(StrEnum):
     ERROR = "ERROR"
 
 
+class ModelChainSource(_Frozen):
+    """Where the responder chain a check resolved came from: the settings store or an overlay, with the declared rows.
+
+    ``source_ref`` and ``loaded_at`` are the store record's own; an overlay carries a ref naming the overlay and no stamp.
+    """
+
+    source: Literal["store", "overlay"]
+    source_ref: str = Field(min_length=1)
+    loaded_at: datetime | None = None
+    rows: tuple[ModelDelegationCheckResponder, ...]
+
+
 class ModelCheckClause(_Frozen):
     name: str = Field(min_length=1)
     ok: bool
     detail: str
 
 
+#: The clause-name prefix of every gateway leg clause (``gateway_delegation_completes``, ``gateway_routed_run_completes`` ...).
+GATEWAY_LEG_PREFIX: Final = "gateway_"
+
+
+def gateway_leg_verdict(
+    clauses: tuple[ModelCheckClause, ...],
+) -> Literal["pass", "fail", "unmeasured"]:
+    """The verdict of a customer-local check's gateway leg alone, from its clauses (the beta board reads it, OMN-26043).
+
+    ``pass`` when every gateway clause held, ``fail`` when one did not, ``unmeasured`` when no gateway clause was graded (the
+    gateway did not answer or its credential was absent): a leg nobody graded is never a pass. Machine clauses do not count.
+    """
+    leg = [c for c in clauses if c.name.startswith(GATEWAY_LEG_PREFIX)]
+    if not leg:
+        return "unmeasured"
+    return "pass" if all(c.ok for c in leg) else "fail"
+
+
 class ModelCheckPrecondition(_Frozen):
     name: str = Field(min_length=1)
     present: bool
     detail: str
+
+
+class ModelDelegationHop(_Frozen):
+    """One hop the responder chain tried for a delegation, as the run's receipt records it (OMN-26043)."""
+
+    tier: str
+    backend: str | None = None
+    model: str | None = None
+    outcome: str | None = None
 
 
 class ModelDelegateObservation(_Frozen):
@@ -67,6 +110,8 @@ class ModelDelegateObservation(_Frozen):
     receipt_endpoint: str | None = None
     # The tier of each attempt on the receipt's ladder, in order; the last is the accepted rung when ``accepted_last``.
     attempt_tiers: tuple[str, ...] = ()
+    # Every hop the chain tried (tier, backend, model, outcome), in order, read from the receipt's attempts.
+    attempt_hops: tuple[ModelDelegationHop, ...] = ()
     accepted_last: bool = False
     escalated: bool = False
     cost_usd: float = 0.0
@@ -111,6 +156,8 @@ class ModelSurfaceObservation(_Frozen):
     guides_lead_with_local: bool = False
     install_rc: int | None = None
     install_interpreter_matches: bool = False
+    # False when the install line exited 0 but linked no ``onex`` into the tool bin directory: nothing was installed to read.
+    install_linked_onex: bool = True
     help_answers: bool = False
     parameter_findings: tuple[str, ...] = ()
     parameter_controls_caught: bool = False
@@ -133,6 +180,8 @@ class ModelDashboardObservation(_Frozen):
     start_rc: int | None = None
     # The local credential store holds the dashboard's session token: a bare dashboard's one-time token is never stored.
     token_in_store: bool = False
+    # Why the read found no token (a missing module, an absent database); never a value.
+    token_unread_cause: str | None = None
     # The store file is readable by its owner alone.
     store_owner_only: bool = False
     delegation_rc: int | None = None
@@ -157,12 +206,16 @@ class ModelDelegationCheckReading(_Frozen):
     clauses: tuple[ModelCheckClause, ...] = ()
     preconditions: tuple[ModelCheckPrecondition, ...] = ()
     chain: tuple[ModelResponderAttempt, ...] = ()
+    # The attempt list of the fall-through leg of C13 and C14: the local rungs made unusable, then the cloud tiers (OMN-26043).
+    fall_through_attempts: tuple[ModelResponderAttempt, ...] = ()
     chosen_tier: str | None = None
     chosen_responder: str | None = None
     served_model: str | None = None
     window: int | None = None
     # NOT_MEASURED: the task never reached a local responder that answered.
     not_measured: str | None = None
+    # NOT_MEASURED by the gateway (a timeout or refusal on a request to it) names ``gateway``; absent, a lab model.
+    not_measured_cause: Literal["lab-model", "gateway"] = "lab-model"
     versions: dict[str, str] = Field(default_factory=dict)
     # A gateway-graded check names the gateway address it talked to and the tenant it acted as (OMN-26642).
     endpoint: str | None = None
@@ -194,10 +247,12 @@ class ModelDelegationCheckResult(_Frozen):
     status: Literal["completed", "errored"]
     conclusion: Literal["success", "failure"]
     verdict: EnumCheckVerdict
-    cause_class: Literal["product", "lab-model"] | None = None
+    cause_class: Literal["product", "lab-model", "gateway"] | None = None
     clauses: tuple[ModelCheckClause, ...] = ()
     preconditions: tuple[ModelCheckPrecondition, ...] = ()
     chain: tuple[ModelResponderAttempt, ...] = ()
+    # The attempt list of the fall-through leg of C13 and C14: the local rungs made unusable, then the cloud tiers (OMN-26043).
+    fall_through_attempts: tuple[ModelResponderAttempt, ...] = ()
     chosen_tier: str | None = None
     chosen_responder: str | None = None
     served_model: str | None = None
@@ -209,6 +264,8 @@ class ModelDelegationCheckResult(_Frozen):
     gateway_url: str | None = None
     tenant_slug: str | None = None
     runner: str = "omnimarket-node"
+    # Where the chain this check resolved was declared; None when no responders row was served at all.
+    chain_source: ModelChainSource | None = None
 
     @model_validator(mode="after")
     def _aware_and_consistent(self) -> ModelDelegationCheckResult:

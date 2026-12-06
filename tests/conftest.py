@@ -232,6 +232,17 @@ def _ensure_omni_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _declared_dod_verify_start_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Declare the overlay's dod-verify start budget for every test (OMN-25856).
+
+    A hosted dod-verify-start command refuses to start without the budget the
+    overlay declares, so a test of the verifier declares the overlay's 540 s the
+    way the runtime does. A test of the refusal removes it in its own body.
+    """
+    monkeypatch.setenv("DOD_VERIFY_START_BUDGET_S", "540")
+
+
+@pytest.fixture(autouse=True)
 def _no_real_models_dev_price_reads(
     monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
 ) -> None:
@@ -1436,3 +1447,17 @@ def host_capacity_overlay(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Pa
     target.write_text(example.read_text(encoding="utf-8"), encoding="utf-8")
     monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(root))
     return target
+
+
+@pytest.fixture
+def operator_command_surface(monkeypatch: pytest.MonkeyPatch) -> None:
+    """OMN-26706: list and run the operator commands (`onex setup`, `onex models`).
+
+    omnibase_core#2362 hides the INTERNAL command groups unless
+    ``ONEX_CLI_SHOW_ALL_COMMANDS`` is on, and a locked core that carries it
+    answers ``No such command 'setup'`` to every test that drives the setup walk.
+    A test that needs the operator surface names it through this fixture instead
+    of inheriting whatever the host environment carries; a subprocess it starts
+    inherits the switch too.
+    """
+    monkeypatch.setenv("ONEX_CLI_SHOW_ALL_COMMANDS", "1")
