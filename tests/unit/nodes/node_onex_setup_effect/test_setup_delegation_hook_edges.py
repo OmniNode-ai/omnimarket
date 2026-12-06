@@ -262,7 +262,9 @@ def test_on_stops_before_installing_when_the_shell_mask_keeps_it_off(
     code, doc, switched = _run(monkeypatch, tmp_path, claude, "on")
     assert code == 1
     assert doc["status"] == "not_ready"
-    assert "ONEX_HOOKS_MASK" in str(doc["fix"])
+    # Amended 2026-12-06 (OMN-26620, operator: plain plugin words): the variable goes to the log.
+    assert "ONEX_HOOKS_MASK" not in str(doc["fix"])
+    assert "A setting in your shell keeps delegation off." in str(doc["fix"])
     assert "claude-hooks" not in claude.applied
     assert switched == []
 

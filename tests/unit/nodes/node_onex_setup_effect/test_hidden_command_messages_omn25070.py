@@ -239,7 +239,8 @@ def test_h1_a_refused_off_gives_the_reference_step(
     monkeypatch.setattr(_Step, "remove_legacy_delegation", refuse_migration)
     said = _said(["off"])
     # AC102 reports only a plain remediation if the old install cannot be removed.
-    assert "Open Claude Code and review its plugins and hook settings." in said
+    # Amended 2026-12-06 (OMN-26620, operator: plain plugin words)
+    assert "Open Claude Code and review its plugins, then try again." in said
     assert "private diagnostic" not in said
 
 

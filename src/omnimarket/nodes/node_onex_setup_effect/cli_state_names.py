@@ -13,7 +13,15 @@ word lives here, not in ``cli_tui.py``.
 
 from __future__ import annotations
 
+import re
 from typing import Final, Literal
+
+#: Internal names a customer never reads on the Delegation page or from
+#: `onex delegation` (operator 2026-12-06: "just write plugin as we are
+#: using onex plugin"): a sentence naming one is said in plain words.
+INTERNAL_WORDS: Final = re.compile(
+    r"(?i)\bhooks?\b|\bdeveloper\b|\bskills?\b|POST_SKILL|ENFORCER|HOOKS_MASK|\bmask\b"
+)
 
 #: A switch's state, as ``onex delegation status`` and the hook read report it.
 STATE_ON: Final = "on"

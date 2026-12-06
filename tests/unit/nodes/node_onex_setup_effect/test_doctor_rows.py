@@ -88,7 +88,8 @@ def test_only_what_config_fixes_points_to_config() -> None:
         render_doctor_page(text=_REPORT, width=100)[1:], "Delegation local model"
     )
     # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the command is /config or /model; /providers and /models are no longer commands.
-    assert "fix: /config" in local, local
+    # Amended 2026-12-06 (OMN-26620, screen review R1-20)
+    assert "Fix: run /config." in local, local
 
 
 def test_names_and_sentences_line_up() -> None:

@@ -47,9 +47,11 @@ __all__ = ["offline"]
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 
 _SIZES = [(80, 24), (100, 30)]
+# Amended 2026-12-06 (OMN-26620, operator: plain plugin words): the refusal the
+# command gives now names only the onex plugin.
 _DEFAULT = (
-    "The delegate skill could not be changed. Open Claude Code and check its "
-    "plugins, then try again."
+    "onex could not change the onex plugin in Claude Code. Open Claude Code and "
+    "check its plugins, then try again."
 )
 #: The walkthrough's refusal: the default four times, then its last words.
 _LONG = " ".join([_DEFAULT] * 4 + ["Last words of the fix."])
@@ -136,7 +138,8 @@ async def test_a_refusal_keeps_the_tasks_and_the_spacing(
         _assert_kept(made, size[1], 2)
         await _flip(pilot)
         _assert_kept(made, size[1], 1 if size[1] == 24 else 2)
-        assert "was not switched off" in _words(made)
+        # Amended 2026-12-06 (OMN-26620, operator report and screen review R1: one plain sentence, the switch agrees)
+        assert "onex could not change the onex plugin" in _words(made)
         assert "████" in screen_text(made)  # the switch
         seen = _left_panel(made)
         # Amended 2026-12-06 (OMN-26620 Amendment 23, item 39): the page is

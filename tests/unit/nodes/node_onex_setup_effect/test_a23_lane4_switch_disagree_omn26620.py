@@ -23,14 +23,11 @@ from tests.unit.nodes.node_onex_setup_effect import dplus_support as d
 
 pytestmark = pytest.mark.unit
 
-STILL_ON = (
-    "! onex turned delegation off, but Claude Code still reports it on. "
-    "Restart Claude Code, then reopen this tab."
-)
-STILL_OFF = (
-    "! onex turned delegation on, but Claude Code still reports it off. "
-    "Restart Claude Code, then reopen this tab."
-)
+# Amended 2026-12-06 (OMN-26620, operator report and screen review R1: one plain sentence, the switch agrees) (R1-04):
+# the switch, heading and words agree on what the command made, and ask
+# for a restart, with no amber line and no tick.
+STILL_ON = "Delegation is off. Restart Claude Code to stop using it."
+STILL_OFF = "Delegation is on. Restart Claude Code to start using it."
 NOT_STOPPED = "! The dashboard did not stop. Press s to try again, or run /doctor."
 
 

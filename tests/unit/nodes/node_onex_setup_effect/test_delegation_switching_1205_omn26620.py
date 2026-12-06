@@ -146,16 +146,17 @@ async def test_the_knob_slides_while_the_switch_runs() -> None:
         (
             "off",
             [
+                # Amended 2026-12-06 (OMN-26620, operator: plain plugin words)
                 ("done", "Checking Claude Code"),
-                ("spin", "Turning on the onex plugin and hook"),
-                ("wait", "Reading the new state"),
+                ("spin", "Turning on the onex plugin"),
+                ("wait", "Checking it worked"),
             ],
         ),
         (
             "hook",
             [
-                ("spin", "Turning off the onex plugin and hook"),
-                ("wait", "Reading the new state"),
+                ("spin", "Turning off the onex plugin"),
+                ("wait", "Checking it worked"),
             ],
         ),
     ],
@@ -203,10 +204,11 @@ async def test_a_switch_that_lands_ticks_every_step_then_folds_them() -> None:
         # the onex command failed: its step is marked
         (
             f"{tui_design().glyphs.failed} not turned on",
-            "Turning on the onex plugin and hook",
+            # Amended 2026-12-06 (OMN-26620, operator: plain plugin words)
+            "Turning on the onex plugin",
         ),
         # it ran, but the state read is not what was asked: the read is marked
-        ("", "Reading the new state"),
+        ("", "Checking it worked"),
     ],
 )
 async def test_a_switch_that_did_not_land_marks_the_step_that_failed(

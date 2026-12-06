@@ -17,7 +17,10 @@ theme:
   accent: "#60A5FA"
   success: "#4ADE80"
   info: "#22D3EE"
-  warning: "#FBBF24"
+  # Orange: yellow and gold belong to the welcome's Faster results card alone
+  # (operator 2026-12-06; screen review R1-01).
+  warning: "#FB923C"
+  faster: "#FBBF24"
   error: "#F87171"
   foreground: "#E8EAF0"
   muted: "#9AA1B1"
@@ -33,6 +36,8 @@ theme:
   toggle_off: "#5C6475"
   route_cheap: "#22D3EE"
   route_fallback: "#F472B6"
+  # The welcome's violet cards (operator design 2026-12-06).
+  violet: "#A78BFA"
 
 # The two-row ONEX wordmark on the start screen (OMN-26620 AC2).
 wordmark:
@@ -54,30 +59,43 @@ welcome:
   order: "ONEX"
   # ONE in white, the X in blue (operator 2026-12-05).
   letter_styles: [foreground, foreground, foreground, primary]
-  # The routing diagram: your task goes through ONEX and comes out as three outcomes.
+  # How it works (operator design 2026-12-06): your task, into onex, out along a
+  # branch to three outcome cards; one line where the drawing does not fit.
   diagram:
     heading: "How it works"
-    task: "Your Task"
-    hub_title: "ONEX"
-    hub_subtitle: "Smart Routing"
+    task: "Your task"
+    # Icon names under icons.glyphs.
+    task_icon: flow_task
+    hub_title: "onex"
+    hub_subtitle: "Smart routing"
     hub_tagline: "cost · speed · fit"
-    outcome_icons: ["$", "ϟ", "◎"]
-    outcomes: ["Lower Cost", "Faster Results", "Right Model"]
-    # The dots on the connectors travel slowly; false keeps them still.
+    outcome_icons: [flow_cost, flow_speed, flow_model]
+    # Each outcome card's colour; faster (yellow) is for Faster results only
+    # (operator exception to the no-gold rule, 2026-12-06).
+    outcome_roles: [success, faster, violet]
+    outcomes: ["Lower cost", "Faster results", "Right model"]
+    compact_task: "your task"
+    compact_outcomes: ["lower cost", "faster", "right model"]
+    # One loop of the dot (14 frames) takes about two seconds (operator
+    # request 2026-12-06, E5); false keeps it still on the junction.
     pulse: true
-    pulse_seconds: 0.2
-  # The Setup Guide (A23 item 21, AC133): three numbered steps on one line, each
-  # with the command that does it and a tick once it is done; shown whenever the
-  # welcome is (it fits at 34 rows).
+    pulse_seconds: 0.15
+  # The Setup guide (A23 item 21, AC133; operator design 2026-12-06): four
+  # numbered cards joined by arrows, each with its icon, its command and a tick
+  # once it is done; two rows of two, then one line a step, where they do not fit.
   guide:
-    title: "Setup Guide"
+    title: "Setup guide"
     min_height: 34
     # Below the welcome size the guide is drawn small, under the header.
     compact_min_height: 16
+    numbers: ["①", "②", "③", "④"]
+    # role: the card's colour, for its border, number, icon and title (operator
+    # review 2026-12-06, E6); icon_off: the icon while the step is not done.
     steps:
-      - {id: config, title: "Add a provider", text: "/config"}
-      - {id: delegation, title: "Turn on delegation", text: "/delegation"}
-      - {id: claude, title: "Use Claude Code as usual"}
+      - {id: config, title: "Add provider", text: "/config", icon: step_config, role: primary}
+      - {id: model, title: "Choose models", text: "/model", icon: step_model, role: secondary}
+      - {id: delegation, title: "Turn on delegation", text: "/delegation", icon: step_delegation, icon_off: step_delegation_off, role: success}
+      - {id: claude, title: "Use Claude Code", text: "code as usual", icon: step_claude, role: violet}
   letters:
     O: [".###.", "#...#", "#...#", "#...#", ".###."]
     N: ["#...#", "##..#", "#.#.#", "#..##", "#...#"]
@@ -165,11 +183,13 @@ drawing:
   arrow: "›"
   # The routing diagram's branch to the three outcomes.
   branch: "│"
-  branch_top: "┌"
-  branch_bottom: "└"
+  branch_top: "╭"
+  branch_bottom: "╰"
   junction: "┼"
   # Between two steps of the Setup Guide.
   guide_arrow: "─────›"
+  # Between two Setup guide cards and along the How it works flow.
+  flow_arrow: "→"
   # A usage bar: whole cells, then an eighth-cell step (a space for none).
   bar_full: "█"
   bar_eighths: " ▏▎▍▌▋▊▉"
@@ -389,7 +409,7 @@ delegation:
   glyph_unknown: "◌"
   state_reading: "Reading status"
   state_unread: "status could not be read"
-  hooks_title: "Delegation runs through one hook in Claude Code; switching it off removes the hook."
+  hooks_title: "Delegation runs through the onex plugin in Claude Code."
   # OMN-26688 (operator 2026-11-26): the agents onex delegates from, in the
   # order of the operator's picture. Claude Code is live; the others'
   # integration is in progress, so their switches send nothing yet.
@@ -417,7 +437,7 @@ delegation:
   hooks:
     - key: prompt_hook
       label: Delegate prompts
-      name: Prompt hook
+      name: onex plugin
       what: every prompt goes to delegation first
       switch: prompts
       pause_flag: --no-prompts
@@ -575,13 +595,13 @@ words:
 
     Needs Docker running.
   # AC78
-  docker_problem: "● {reason}"
+  docker_problem: "✗ {reason}"
   docker_unavailable: "Docker isn't running. Open Docker Desktop, or get it at docker.com, then press s."
   docker_permission: |-
     Docker refused access.
     Ask for access to Docker.
     Press s to retry.
-  docker_impaired: "● Not working: service not ready"
+  docker_impaired: "✗ Not working: service not ready"
   docker_starting: "○ Starting"
   docker_unreadable: "Couldn't read the stack. Open Docker Desktop, then press s to retry."
   docker_stop_failed: "The stack did not stop. Open Docker Desktop, then press s to retry."
@@ -590,8 +610,8 @@ words:
   docker_stopped: "○ Stopped"
   docker_ready: "● Ready"
   docker_not_tested: "○ Not tested"
-  docker_unhealthy: "● Not working: service unhealthy"
-  docker_paused: "● Not working: service paused"
+  docker_unhealthy: "✗ Not working: service unhealthy"
+  docker_paused: "✗ Not working: service paused"
   docker_start_key: "s start"
   docker_stop_key: "s stop"
   docker_stop_title: "Stop the stack?"
@@ -606,9 +626,21 @@ words:
   docker_use_redpanda: "events"
   docker_engine_ok: "● Docker is running"
   docker_engine_off: "○ Docker isn't running"
-  docker_engine_denied: "● Docker refused access"
+  docker_engine_denied: "✗ Docker refused access"
   docker_last_start: "Last start"
   docker_last_none: "None yet in this session."
+  # One plain word for the state docker prints after a container; any other is shown lower case.
+  docker_state_error: "did not start"
+  docker_state_exited: "stopped"
+  docker_state_dead: "did not start"
+  # Why a start failed, said by onex with its fix; docker's own text is never shown (f35).
+  docker_cause_port: "Port {port} is already in use. Stop the program using it, then start again."
+  docker_cause_port_any: "A port the stack needs is already in use. Stop the program using it, then start again."
+  docker_cause_disk: "Your disk is full. Free some space, then start again."
+  docker_cause_network: "Docker could not download the stack. Check your internet connection, then start again."
+  docker_cause_limit: "Docker Hub is limiting downloads. Wait a few minutes, then start again."
+  docker_cause_image: "Part of the stack could not be downloaded. Run onex update, then start again."
+  docker_cause_conflict: "An old copy of the stack is in the way. Stop the stack, then start again."
   docker_log_empty: "No start output yet."
   docker_log_hint: "esc back · ? keys"
   about_settings: "account, look and notifications"
@@ -778,14 +810,17 @@ words:
   deleg_is_on: "Delegation is on"
   deleg_is_off: "Delegation is off"
   deleg_is_unread: "Delegation's state is not read yet"
+  # Screen review R1-06 (2026-12-06): one sentence, wrapped in the panel.
+  deleg_state_unread: "onex could not read the delegation state. Reopen this tab to try again."
   # While the switch runs (operator 2026-12-05: one busy sign, not four).
   deleg_turning_on: "Turning delegation on…"
   deleg_turning_off: "Turning delegation off…"
   # The real steps of a switch, shown while it runs (operator 2026-12-05).
   deleg_step_check: "Checking Claude Code"
-  deleg_step_run_on: "Turning on the onex plugin and hook"
-  deleg_step_run_off: "Turning off the onex plugin and hook"
-  deleg_step_read: "Reading the new state"
+  # Operator 2026-12-06: the onex plugin only, never its parts.
+  deleg_step_run_on: "Turning on the onex plugin"
+  deleg_step_run_off: "Turning off the onex plugin"
+  deleg_step_read: "Checking it worked"
   deleg_space_off: "space turns it off"
   deleg_space_on: "space turns it on"
   deleg_handled: "handled by your models"
@@ -875,8 +910,13 @@ words:
   keys_foot: "esc back · ? keys"
   hint_add_models: "space tick · ctrl+s save · esc back · ? keys"
   hint_model: "enter make 1st · t test · x remove · d details · esc back · ? keys"
+  # Screen review R1-13 (2026-12-06): no row keys while there are no rows.
+  hint_model_none: "esc back · ? keys"
   hint_delegation_on: "space turn off · esc back · ? keys"
   hint_delegation_off: "space turn on · esc back · ? keys"
+  # Screen review R1-05: no model, so space has nothing to turn on.
+  hint_delegation_no_models: "esc back · ? keys"
+  hint_delegation_tasks_no_models: "enter open task · esc back · ? keys"
   hint_dashboard_running: "enter open in browser · s stop · r refresh · esc back · ? keys"
   hint_dashboard_stopped: "s start · r refresh · esc back · ? keys"
   hint_docker_stopped: "s start · r refresh · enter show log · esc back · ? keys"
@@ -983,9 +1023,29 @@ words:
   key_saved: "Saved: {models}"
   fix_test: "Check the key on Providers (/config), then test again."
   fix_doctor: "Run /doctor to see what is wrong, then try again."
-  # A23 item 26 (AC138): the switch said done, the state read again disagrees.
-  delegation_still_on: "onex turned delegation off, but Claude Code still reports it on. Restart Claude Code, then reopen this tab."
-  delegation_still_off: "onex turned delegation on, but Claude Code still reports it off. Restart Claude Code, then reopen this tab."
+  # A23 item 26 (AC138) as amended by screen review R1-04 (2026-12-06): the
+  # command made the switch and the read after it has not caught up; the
+  # switch shows what the command made and asks for a restart.
+  delegation_restart_on: "Delegation is on. Restart Claude Code to start using it."
+  delegation_restart_off: "Delegation is off. Restart Claude Code to stop using it."
+  # Operator report 2026-12-06: a failed switch says why once, in the card;
+  # these are the plain sentences when the command gave no plain fix.
+  delegation_not_on: "onex could not turn on the onex plugin in Claude Code. Run onex doctor to see why, then try again."
+  delegation_not_off: "onex could not turn off the onex plugin in Claude Code. Run onex doctor to see why, then try again."
+  # The onex doctor row for the last delegation change: the cause stays in
+  # ~/.onex/logs/delegation.log; the row says it plainly, with its fix.
+  doctor_deleg_failed: "Turning delegation {state} did not work on {day}."
+  doctor_deleg_worked: "The last change worked."
+  doctor_deleg_none: "No change has failed."
+  doctor_deleg_unreadable: "Could not read the delegation log."
+  doctor_deleg_fix_shell_on: "Remove the setting that keeps delegation off from your shell profile, then turn delegation on again."
+  doctor_deleg_fix_shell_off: "Remove the setting that keeps delegation on from your shell profile, then turn delegation off again."
+  doctor_deleg_fix_write: "Make sure onex can write to its settings folder, then turn delegation {state} again."
+  doctor_deleg_fix_claude: "Install Claude Code, then turn delegation {state} again."
+  doctor_deleg_fix_slow: "Wait until Claude Code is not busy, then turn delegation {state} again."
+  doctor_deleg_fix_again: "Turn delegation {state} again. If it still does not work, run onex update."
+  # Screen review R1-05: space with no model to send tasks to.
+  delegation_add_model_first: "Add a model first with /config"
   dash_not_stopped: "The dashboard did not stop. Press s to try again, or run /doctor."
   # Desktop notifications (AC28).
   notify_title: "onex"
@@ -1001,6 +1061,10 @@ words:
   settings_notifications_turn_on: "Turn notifications on"
   settings_notifications_turn_off: "Turn notifications off"
   settings_notifications_unsaved: "The switch could not be saved. Choose it again to retry."
+  # The welcome's animation (operator request 2026-12-06, E5).
+  settings_motion: "Motion         {state}"
+  settings_motion_turn_on: "Turn motion on"
+  settings_motion_turn_off: "Turn motion off"
   # Pop-up titles after an action.
   toast_done: Done
   toast_failed: Failed
@@ -1211,6 +1275,8 @@ words:
   # Under the provider list (operator 2026-11-26: "show count too").
   provider_count: "{total} providers"
   provider_count_shown: "{shown} of {total}"
+  # Screen review R1-14 (2026-12-06): a list taller than its panel.
+  list_more_below: "{count} more below"
   key_box: Key
   url_box: Address
   key_valid: "✓ valid"
@@ -1228,17 +1294,19 @@ words:
   tried_first_auto: "Tried first: {mark} Auto picks per task"
   # Delegation tab (mockup page 6).
   # OMN-26620 AC76 — the Delegation tab.
-  delegation_about: "Now you can delegate from Claude Code."
+  delegation_about: "Claude Code sends tasks to your models through the onex plugin."
   # AC100: the customer plugin carries both the skill and the prompt hook.
   delegation_plugin_on: "onex plugin enabled"
   delegation_plugin_off: "onex plugin disabled"
-  delegation_toast_customer_on: "Delegation is on: the onex plugin is enabled in Claude Code."
-  delegation_toast_customer_off: "Delegation is off: the onex plugin is disabled in Claude Code."
-  delegation_toast_developer_on: "Delegation is on: the automatic hook is on. The developer plugin stays on."
-  delegation_toast_developer_off: "Delegation is off: the automatic hook is off. The developer plugin stays on."
+  # Operator report 2026-12-06 ("just write plugin"): the same words for a
+  # developer's setup and a customer's; a toast is two short lines.
+  delegation_toast_on: "Delegation is on"
+  delegation_toast_off: "Delegation is off"
+  delegation_toast_not_on: "Delegation was not turned on"
+  delegation_toast_not_off: "Delegation was not turned off"
   delegation_repair: "Turn delegation on to repair it."
   delegation_restart: "Restart Claude Code, or run /reload-plugins, to apply this."
-  delegation_off_tip: "Turn it on to delegate from Claude Code."
+  delegation_off_tip: "Claude Code does the work itself. Turn it on to send tasks to your models."
   delegation_first: "Tasks try {model} first."
   delegation_order_unknown: "First model not available."
   hint_delegation_models: "enter open Models · esc back · ? keys"
@@ -1280,7 +1348,7 @@ words:
   agent_in_progress_mark: "ⓘ"
   agent_on_note: "{agent} is on · integration in progress: onex starts delegating from it when that lands."
   agent_off_note: "{agent} is off."
-  hook_label: Hook
+  hook_label: onex plugin
   hook_state_installed: "✓ installed in Claude Code"
   hook_state_missing: "! not installed"
   hook_state_paused: "! paused"
@@ -1349,10 +1417,14 @@ words:
   settings_sign_out: Sign out
   settings_email: "{account}"
   settings_account: "Account      {account}"
-  settings_environment: "Environment  {environment}"
+  settings_environment: "Environment    {environment}"
   settings_switch: "Switch to"
-  settings_dashboard: "Dashboard    {dashboard}"
+  settings_dashboard: "Dashboard      {dashboard}"
   settings_theme: "Theme          {theme}"
+  # A theme by its plain name; the others by their own, in words (screen review R1-16).
+  theme_name_onex_dark: "Dark"
+  theme_name_onex_light: "Light"
+  theme_name_terminal: "Terminal"
   settings_theme_button: Change theme
   settings_reading: Reading your sign-in...
   settings_read_failed: Your settings could not be read. Press esc, then open /settings again.
@@ -1373,9 +1445,12 @@ words:
   delegation_unknown: "delegation status unknown"
   # The start screen's status block and first-launch tip (OMN-26620 AC2).
   # The first launch's tip follows the setup state (A23 item 21, AC133).
-  tips_start: "Start here: type /config to add a provider and its key."
-  tips_next: "Next: type /delegation and turn it on, so Claude Code can use your models."
-  tips_ready: "Type a task and press enter, or keep working in Claude Code."
+  # The welcome's next-step line, one for each setup state, every launch (screen review R1-10, R1-11).
+  next_none: "Start here: type /config to add a provider and its key."
+  next_provider: "Next: type /model to choose which models onex tries first."
+  next_models: "Next: type /delegation and turn it on, so Claude Code can use your models."
+  next_ready: "You're set. Use Claude Code as usual."
+  next_signed_out: "Sign in with /login to start."
   summary_on: "Delegation on"
   summary_on_note: "Claude Code sends tasks to your models"
   summary_off: "Delegation off"
@@ -1409,7 +1484,7 @@ words:
   unreadable_command: "could not read that command: {error}"
   exit_code: "exit {code}"
   not_a_tui_command: "That is an onex CLI command: run onex {command} in a terminal."
-  no_match: "no onex command matches '/{command}'; type / to list them"
+  no_match: "No command called /{command}. Type / to see the list."
   setup_ready: "Ready: {provider} · {models}. Type a task to try it, or /model to choose which goes first."
   # One delegated task's facts, and the status bar's note of the last one.
   run_unknown_model: "unknown model"
@@ -1421,7 +1496,7 @@ words:
   claude_no_model: "Not ready. Add a model on Providers (/config) first."
   claude_no_plugin: "Not ready. The onex plugin is missing from Claude Code; turn this off and on again."
   claude_state_unread: "Not ready. Delegation's state could not be read. Reopen this tab to try again."
-  claude_installed: "Ready to connect. Turning it on adds the onex plugin and its hook."
+  claude_installed: "Ready to connect. Turning it on adds the onex plugin."
   claude_signed_out: "Claude Code is not signed in. Open Claude Code and sign in, then turn this on."
   claude_missing: "Not ready. Claude Code is not installed. Install it yourself from claude.com/claude-code, then turn this on."
   claude_unknown: "Not ready. Claude Code could not be reached. Open Claude Code and try again."
@@ -1466,7 +1541,9 @@ header:
   # The model's part of the second line, left out while no model is known.
   model_slot: "{model} · "
   version: "v{version}"
-  packages: [omninode-onex, omnimarket]
+  # Only the customer package: an internal package's number (omnimarket
+  # 0.4.x) was shown when it was missing (2026-12-06).
+  packages: [omninode-onex]
   home: "~"
   ellipsis: "…"
   compact: true
@@ -1647,7 +1724,8 @@ themes:
     accent: "#235FE1"
     success: "#166534"
     info: "#0D6F8A"
-    warning: "#92400E"
+    warning: "#B93A0A"
+    faster: "#92400E"
     error: "#B91C1C"
     foreground: "#171A21"
     muted: "#4F5666"
@@ -1665,12 +1743,50 @@ themes:
     toggle_off: "#7C8293"
     route_cheap: "#0E7490"
     route_fallback: "#BE185D"
+    violet: "#6D28D9"
 
 # Icons (OMN-26620 AC6): Unicode symbols by default, Nerd Font glyphs only when
 # mode is nerd, plain ASCII when mode is ascii. Each icon carries all three.
 icons:
   mode: plain
   glyphs:
+    # The welcome's Setup guide cards and How it works flow (operator design 2026-12-06).
+    step_config:
+      nerd: "\uf0c9"
+      fallback: "≡"
+      ascii: "="
+    step_model:
+      nerd: "\uf1b2"
+      fallback: "⬡"
+      ascii: "#"
+    step_delegation:
+      nerd: "\uf205"
+      fallback: "━●"
+      ascii: "-o"
+    step_delegation_off:
+      nerd: "\uf204"
+      fallback: "●━"
+      ascii: "o-"
+    step_claude:
+      nerd: "\uf069"
+      fallback: "✳"
+      ascii: "*"
+    flow_task:
+      nerd: "\uf120"
+      fallback: "▸_"
+      ascii: ">_"
+    flow_cost:
+      nerd: "\uf155"
+      fallback: "$"
+      ascii: "$"
+    flow_speed:
+      nerd: "\uf0e7"
+      fallback: "↯"
+      ascii: "!"
+    flow_model:
+      nerd: "\uf1b2"
+      fallback: "⬡"
+      ascii: "#"
     ask:
       nerd: "\uf120"
       fallback: "❯"
@@ -1688,48 +1804,48 @@ icons:
       fallback: "›"
       ascii: ">"
     nav_config:
-      nerd: "\uf013"
-      fallback: "◆"
-      ascii: "*"
+      nerd: "\uf0c9"
+      fallback: "≡"
+      ascii: "="
     nav_model:
-      nerd: "\uf2db"
-      fallback: "◈"
-      ascii: "m"
+      nerd: "\uf1b2"
+      fallback: "⬡"
+      ascii: "#"
     nav_delegation:
-      nerd: "\uf0ec"
-      fallback: "⇄"
-      ascii: "g"
+      nerd: "\uf205"
+      fallback: "━●"
+      ascii: "-o"
     nav_dashboard:
-      nerd: "\uf0e4"
-      fallback: "▤"
+      nerd: "\uf00a"
+      fallback: "▦"
       ascii: "b"
     nav_docker:
       nerd: "\uf308"
-      fallback: "▦"
+      fallback: "◫"
       ascii: "k"
     nav_settings:
-      nerd: "\uf013"
-      fallback: "≡"
+      nerd: "\uf007"
+      fallback: "≣"
       ascii: "s"
     cmd_config:
-      nerd: "\uf013"
+      nerd: "\uf0c9"
       fallback: "≡"
-      ascii: "*"
+      ascii: "="
     cmd_model:
-      nerd: "\uf2db"
-      fallback: "◈"
-      ascii: "m"
+      nerd: "\uf1b2"
+      fallback: "⬡"
+      ascii: "#"
     cmd_delegation:
-      nerd: "\uf0ec"
-      fallback: "⇄"
-      ascii: "g"
+      nerd: "\uf205"
+      fallback: "━●"
+      ascii: "-o"
     cmd_dashboard:
-      nerd: "\uf0e4"
+      nerd: "\uf00a"
       fallback: "▦"
       ascii: "b"
     cmd_docker:
       nerd: "\uf308"
-      fallback: "⬡"
+      fallback: "◫"
       ascii: "k"
     cmd_doctor:
       nerd: "\uf0f1"
@@ -1837,13 +1953,15 @@ palette:
 doctor_page:
   title: "Setup check"
   # Counted over the checks delegation needs only (A23 item 25, AC137).
-  summary_all_good: "✓ all good · {passed} passed · {skipped} skipped"
-  summary_attention: "{problems} need attention · {passed} passed · {skipped} skipped"
-  summary_attention_one: "{problems} needs attention · {passed} passed · {skipped} skipped"
+  summary_all_good: "✓ all good · {passed} passed{skipped_note}"
+  summary_attention: "{problems} need attention · {passed} passed{skipped_note}"
+  summary_attention_one: "{problems} needs attention · {passed} passed{skipped_note}"
+  # Said only when something was skipped.
+  summary_skipped: " · {skipped} skipped"
   status_ok: "✓ ok"
   status_attention: "! needs attention"
   status_skipped: "– skipped"
-  fix_prefix: "fix:"
+  fix_prefix: "Fix:"
   # Where a check's message turns from the reason to its own fix wording.
   fix_marker: "Fix:"
   # A23 f3 item 5: a skipped check's reason, without the word the mark says.
@@ -1856,7 +1974,7 @@ doctor_page:
   # A23 item 25: "Delegation API key" is the OmniNode gateway's key, which
   # /config does not store, so it offers no fix there.
   fixes:
-    "Delegation local model": /config
+    "Delegation local model": run /config
     # A23 f3 item 3: the identity is made when a key is stored or a task runs.
     "Delegation identity": add a model on /config, then run a task
   # A check's fault code, said plainly (its own text holds a URL or path).
@@ -1889,10 +2007,13 @@ doctor_page:
     LINEAR_API_KEY: "Linear key (only Linear features use it)"
   # A row that needs attention never shows no reason at all, nor no fix.
   fallback: "This check did not pass."
-  fix_unknown: "onex update, then /doctor again"
+  fix_unknown: "run onex update, then /doctor again"
+  # Check names that are not plain words as onex doctor gives them.
+  names:
+    sign-in: "Sign-in"
   # Each provider's row, from its models' last tests.
-  provider_fix_key: /config
-  provider_fix_test: /model
+  provider_fix_key: run /config
+  provider_fix_test: run /model
   # Not needed to delegate: listed apart and not counted (A23 item 25).
   heading_optional: "Not needed to delegate:"
   optional:

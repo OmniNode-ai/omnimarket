@@ -65,7 +65,13 @@ async def test_recent_tasks_title_is_capped_and_cost_is_a_dash(
         end = row.index(TITLE) + len(TITLE)
         model = row.index(QWEN, end) if QWEN in row[end:] else -1
         assert model > 0, row
-        assert model - end <= 62 - len(TITLE) + 2, row
+        # Amended 2026-12-06 (OMN-26620, operator: do all review items, R1-18
+        # columns use the panel width): the task takes the spare width, the
+        # model stands at least two cells after it and the cost ends at the
+        # panel's inner edge.
+        assert model - end >= 2, row
+        panel = one(the_app, "#recent-panel").region
+        assert len(row.rstrip(" │▌")) >= panel.right - 4, (row, panel)
         # The last cell under "Cost": "-" for a cost not recorded.
         cells = row.rstrip(" │▌").split()
         assert cells[-1] == "-", row

@@ -283,8 +283,10 @@ async def test_unreadable_week_footer_spacing(size: tuple[int, int]) -> None:
         await settle(pilot)
         panel = panels(the_app)["Last 7 days"]
         rows = screen_lines(the_app)
-        assert "╰" in rows[-3]
-        assert panel.region.bottom == size[1] - 2
+        # Amended 2026-12-06 (OMN-26620, screen review R1-13): with nothing
+        # measured the week fits its content, so it ends at or above the row
+        # over the blank row, never under it.
+        assert panel.region.bottom <= size[1] - 2
         assert not rows[-2].strip()
         assert rows[-1].rstrip().endswith("esc back · ? keys")
 

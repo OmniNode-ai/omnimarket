@@ -360,7 +360,8 @@ def test_refused_developer_hook_keeps_profile_and_guard(machine):
     machine.fail_hooks = True
     code, doc = machine.run("on")
     assert code == 1
-    assert "hook" in doc["fix"]
+    # Amended 2026-12-06 (OMN-26620, operator: plain plugin words)
+    assert "onex could not turn on the onex plugin in Claude Code." in doc["fix"], doc
     assert "private" not in str(doc)
     assert not machine.mask
     assert machine.plugins() == {DEVELOPER: True}
@@ -485,18 +486,16 @@ def test_skill_only_install_must_gain_hook_before_migration(machine, stale):
     update = ["plugin", "update", CUSTOMER, "--scope", "user"]
     uninstall = ["plugin", "uninstall", LEGACY, "--scope", "user", "--keep-data"]
     assert update in machine.calls()
-    if stale:
-        assert code == 1
-        assert doc["fix"]
-        assert machine.plugins() == {CUSTOMER: True, LEGACY: True}
-        assert uninstall not in machine.calls()
-    else:
-        assert code == 0
-        assert doc["restart_note"]
-        assert machine.calls().index(update) < machine.calls().index(uninstall)
-        assert machine.plugins() == {CUSTOMER: True}
-        assert machine.run("on")[0] == 0
-        assert machine.calls().count(update) == 1
+    # Amended 2026-12-06 (OMN-26620, customer end-to-end test E2E-2): a
+    # `plugin update` that keeps the old copy (stale) is followed by the
+    # install a fresh setup runs, so a current onex finishes the switch
+    # either way; the old plugin still goes only after the new one has its hook.
+    assert code == 0, doc
+    assert doc["restart_note"]
+    assert machine.calls().index(update) < machine.calls().index(uninstall)
+    assert machine.plugins() == {CUSTOMER: True}
+    assert machine.run("on")[0] == 0
+    assert machine.calls().count(update) == 1
     assert machine.mask
 
 
@@ -628,7 +627,8 @@ def test_enable_failure_leaves_hook_off(machine):
     machine.configure({CUSTOMER: False}, fail="enable")
     code, doc = machine.run("on")
     assert code == 1
-    assert "delegate skill" in doc["fix"]
+    # Amended 2026-12-06 (OMN-26620, operator: plain plugin words)
+    assert "onex could not turn on the onex plugin in Claude Code." in doc["fix"], doc
     assert [
         "plugin",
         "enable",
@@ -888,12 +888,20 @@ async def test_plugin_states_on_delegation(machine, size, scenario, monkeypatch)
             return " ".join(said)
 
         def plugin_line():
-            return str(made.screen.query_one("#deleg-components").render())
+            line = made.screen.query_one("#deleg-components")
+            return str(line.render()) if line.display else ""
 
-        on = "onex plugin enabled"
-        off = "onex plugin disabled"
-        on_words = ("Delegation is on", on, "Now you can delegate from Claude Code.")
-        tip = "Turn it on to delegate from Claude Code."
+        # Amended 2026-12-06 (OMN-26620, operator report 2026-12-06: Delegation off beside plugin enabled): a developer's line names the automatic hook, and a customer's plugin line, which only repeated the switch, is not shown.
+        # Amended 2026-12-06 (OMN-26620, operator: plain plugin words): one set of
+        # words for a developer and a customer, and no plugin line beside them.
+        on = off = ""
+        on_words = (
+            "Delegation is on",
+            "Claude Code sends tasks to your models through the onex plugin.",
+        )
+        tip = (
+            "Claude Code does the work itself. Turn it on to send tasks to your models."
+        )
         gone = (
             "Small, clear tasks go to your models.",
             "Claude Code does every task itself.",
@@ -901,6 +909,8 @@ async def test_plugin_states_on_delegation(machine, size, scenario, monkeypatch)
             "Turn it on to save on small tasks.",
             "onex plugin  o",
         )
+        # Amended 2026-12-06 (OMN-26620, operator report 2026-12-06: Delegation off beside plugin enabled): only a developer's line names the automatic hook.
+        # Amended 2026-12-06 (OMN-26620, operator: plain plugin words)
         assert "Automatic hook" not in words()
         assert "Needs attention" not in words()
         assert "Mixed" not in words()
@@ -912,12 +922,14 @@ async def test_plugin_states_on_delegation(machine, size, scenario, monkeypatch)
             assert plugin_line() == off
             assert machine.plugins() == {CUSTOMER: False}
             return
-        assert plugin_line() == (on if dev else off)
+        # Amended 2026-12-06 (OMN-26620, operator report 2026-12-06: Delegation off beside plugin enabled): with the switch off a developer's line says the hook is off.
+        assert plugin_line() == off
         said = await panel_words()
         assert "Delegation is off" in said, said
-        # A developer's plugin stays on while delegation is off: no tip then.
+        # Amended 2026-12-06 (OMN-26620, operator: plain plugin words): the off line is
+        # the same for a developer and a customer.
         assert plugin_line() in said, said
-        assert (tip in said) is not dev, said
+        assert tip in said, said
         assert not [line for line in gone if line in said], said
         await pilot.press("space")
         await settle(pilot, 18)
@@ -931,26 +943,62 @@ async def test_plugin_states_on_delegation(machine, size, scenario, monkeypatch)
         assert tip not in said, said
         assert not [line for line in gone if line in said], said
         assert RESTART in await panel_words()
-        if not dev:
-            assert (
-                "✓ Delegation is on: the onex plugin is enabled in Claude Code."
-                in messages
-            )
+        # Amended 2026-12-06 (OMN-26620, operator: plain plugin words): the toast is short
+        # and the same for both.
+        assert "✓ Delegation is on" in messages, messages
         await pilot.press("space")
         await settle(pilot, 18)
-        assert plugin_line() == (on if dev else off)
-        if not dev:
-            assert (
-                "✓ Delegation is off: the onex plugin is disabled in Claude Code."
-                in messages
-            )
-        else:
-            assert all("plugin is disabled" not in message for message in messages)
+        # Amended 2026-12-06 (OMN-26620, operator report 2026-12-06: Delegation off beside plugin enabled): with the switch off a developer's line says the hook is off.
+        assert plugin_line() == off
+        assert "✓ Delegation is off" in messages, messages
         said = await panel_words()
         assert "Delegation is off" in said, said
         assert plugin_line() in said, said
-        assert (tip in said) is not dev, said
+        assert tip in said, said
         assert not [line for line in gone if line in said], said
+
+
+async def test_a_developers_off_switch_is_not_beside_plugin_enabled(
+    machine, monkeypatch
+):
+    """Operator report 2026-12-06: with the switch off and the developer plugin
+    on, the Delegation page said "Delegation is off" beside "onex plugin
+    enabled". The switch is the automatic hook: its line says the hook is off
+    and the plugin stays on."""
+
+    class Runner(Backend):
+        async def capture(self, argv, stdin=None):
+            if argv[:1] == ("delegation",):
+                code, doc = machine.run(argv[1])
+                return code, json.dumps(doc), ""
+            return await super().capture(argv, stdin)
+
+    from omnimarket.nodes.node_onex_setup_effect.cli_tui import _delegation_read
+
+    machine.configure({DEVELOPER: True})
+    machine.hook = machine.mask = False
+    made = app(Runner(), delegation="off")
+    fixture_status = made._load_status
+
+    async def read_status():
+        code, doc = machine.run("status")
+        status, hooks, problem = _delegation_read(code, json.dumps(doc))
+        return (await fixture_status()).model_copy(
+            update={"delegation": status, "hooks": hooks, "problem": problem}
+        )
+
+    made._load_status = read_status
+    async with made.run_test(size=(140, 40)) as pilot:
+        await start(pilot)
+        await command(pilot, "delegation")
+        assert made.screen._claude_look()[0] is False
+        line = made.screen.query_one("#deleg-components")
+        # Amended 2026-12-06 (OMN-26620, operator: plain plugin words): no plugin line
+        # beside the switch; the words beside it say the state.
+        assert not line.display
+        shown = " ".join(screen_text(made).replace("│", " ").split())
+        assert "Delegation is off" in shown, shown
+        assert "onex plugin enabled" not in shown, shown
 
 
 # OMN-26620 AC102: the old shell hook kept unseen exchanges where onex-paths.sh

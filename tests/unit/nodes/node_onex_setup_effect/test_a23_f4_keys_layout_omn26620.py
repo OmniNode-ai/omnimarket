@@ -69,7 +69,9 @@ def cut_frames(lines: list[str]) -> list[tuple[int, int, str]]:
                 continue
             step, want = (1, "╰") if ch == "╭" else (-1, "╭")
             at = y + step
-            while 0 <= at < len(lines) and x < len(lines[at]) and lines[at][x] == "│":
+            # Amended 2026-12-06 (OMN-26620, operator design 2026-12-06: welcome cards and tab icons): the How it works branch runs through its junction.
+            # Amended 2026-12-06 (OMN-26620, welcome motion): the moving dot travels the branch.
+            while 0 <= at < len(lines) and x < len(lines[at]) and lines[at][x] in "│┼●":
                 at += step
             if not (
                 0 <= at < len(lines) and x < len(lines[at]) and lines[at][x] == want

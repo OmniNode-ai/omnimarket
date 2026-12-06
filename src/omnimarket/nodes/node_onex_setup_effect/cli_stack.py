@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -18,8 +19,105 @@ from omnibase_infra.nodes.node_setup_local_provision_effect.handlers.handler_loc
     compose_base_command,
     run_compose,
 )
+from rich.cells import cell_len
+
+from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
+    tui_design,
+)
 
 COMPOSE_FILE = Path(__file__).parent / "stack" / "compose.yaml"
+
+#: One line of docker compose's start output about a container.
+_CONTAINER_LINE = re.compile(r"^\s*Container\s+(\S+)\s+(\S+)\s*$")
+_PROJECT_PREFIX = re.compile(r"^onex(?:[-_]self[-_]hosted)?[-_]")
+_REPLICA_SUFFIX = re.compile(r"[-_]\d+$")
+
+
+def _service_name(container: str) -> str:
+    """A container's plain name: the design's name for a service it knows, else
+    its own name cleaned of the project prefix and replica number."""
+    base = _PROJECT_PREFIX.sub("", _REPLICA_SUFFIX.sub("", container))
+    for key, plain in tui_design().docker.names.items():
+        if base == key or base.endswith(f"-{key}"):
+            return plain
+    words = base.replace("-", " ").replace("_", " ").strip()
+    return words[:1].upper() + words[1:] if words else container
+
+
+def _state_word(word: str) -> str:
+    lowered = word.lower()
+    return tui_design().words.get(f"docker_state_{lowered}", lowered)
+
+
+#: Why a start failed, by what docker said, and the words that say it plainly.
+_PORT_TAKEN = re.compile(r"port is already allocated|address already in use", re.I)
+_PORT_NUMBER = re.compile(
+    r"(?:\d{1,3}(?:\.\d{1,3}){3}|\[?::\]?|localhost)?:(\d{2,5})\b"
+)
+_CAUSES = (
+    (re.compile(r"no space left on device", re.I), "docker_cause_disk"),
+    (re.compile(r"toomanyrequests|pull rate limit", re.I), "docker_cause_limit"),
+    (
+        re.compile(
+            r"manifest unknown|pull access denied|repository does not exist", re.I
+        ),
+        "docker_cause_image",
+    ),
+    (
+        re.compile(
+            r"TLS handshake timeout|i/o timeout|no such host|"
+            r"temporary failure in name resolution|network is unreachable",
+            re.I,
+        ),
+        "docker_cause_network",
+    ),
+    (re.compile(r"is already in use by container", re.I), "docker_cause_conflict"),
+)
+
+
+def start_cause(log: str) -> str | None:
+    """Why a start failed, as one plain onex sentence with its fix, when docker
+    said a cause onex knows; None otherwise. Docker's own text is never kept."""
+    for line in log.splitlines():
+        taken = _PORT_TAKEN.search(line)
+        if taken:
+            port = _PORT_NUMBER.search(line[: taken.start()])
+            if port:
+                return (
+                    tui_design().words["docker_cause_port"].format(port=port.group(1))
+                )
+            return tui_design().words["docker_cause_port_any"]
+    for pattern, key in _CAUSES:
+        if pattern.search(log):
+            return tui_design().words[key]
+    return None
+
+
+def plain_start_lines(log: str, fallback: str = "") -> list[str]:
+    """The last start in onex's words. A failure with a known cause is that one
+    sentence and its fix; otherwise one plain line per service ("Database
+    running", "Database  did not start"), the state columns aligned. Docker's
+    other lines are never shown: with no service line, ``fallback`` (onex's
+    own sentence for the start) is; with no fallback, the log is taken to be
+    onex's own words."""
+    cause = start_cause(log)
+    if cause:
+        return [cause]
+    states: dict[str, str] = {}
+    for line in log.splitlines():
+        found = _CONTAINER_LINE.match(line)
+        if found:
+            states[_service_name(found.group(1))] = _state_word(found.group(2))
+    if not states:
+        if fallback:
+            return [fallback]
+        return [line.strip() for line in log.splitlines() if line.strip()]
+    width = max(cell_len(name) for name in states)
+    return [
+        f"{name}{' ' * (width - cell_len(name))}  {state}"
+        for name, state in states.items()
+    ]
+
 
 _STARTING = {"created", "restarting", "starting"}
 _EXITED = {"exited", "dead", "removing"}

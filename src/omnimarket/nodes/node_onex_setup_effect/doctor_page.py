@@ -208,6 +208,24 @@ def provider_rows(
     return rows
 
 
+def _plain_name(raw: str) -> str:
+    """A check's name in one style: a first capital, the rest lower case except
+    acronyms and product names ("Local model", "Python", "OpenRouter"); a
+    name the page lists is said as listed ("Sign-in")."""
+    known = _table("names")
+    if raw in known:
+        return known[raw]
+    text = raw
+    if text == text.lower() and any(mark in text for mark in "-_"):
+        text = text.replace("-", " ").replace("_", " ")
+    words = [
+        word.lower() if at and word[:1].isupper() and word[1:].islower() else word
+        for at, word in enumerate(text.split(" "))
+    ]
+    said = " ".join(words)
+    return said[:1].upper() + said[1:]
+
+
 def _rank(status: str) -> int:
     """0 for a row that needs attention, 1 skipped, 2 passed."""
     if status in ("unhealthy", "degraded"):
@@ -290,7 +308,10 @@ def render_doctor_page(
     if attention:
         key = "summary_attention_one" if attention == 1 else "summary_attention"
     summary = _g(key).format(
-        problems=attention, passed=passed, skipped=skipped, total=len(needed)
+        problems=attention,
+        passed=passed,
+        skipped_note=_g("summary_skipped").format(skipped=skipped) if skipped else "",
+        total=len(needed),
     )
 
     # Pad title and summary apart like the mockup.
@@ -298,7 +319,7 @@ def render_doctor_page(
     lines: list[str] = [title + (" " * gap) + summary]
 
     rows = [
-        (_mark_for(status), name, sentence, fix)
+        (_mark_for(status), _plain_name(name), sentence, fix)
         for status, name, sentence, fix in [*needed, *apart]
     ]
     optional_from = len(needed)
@@ -314,7 +335,7 @@ def render_doctor_page(
         if at == optional_from:
             lines.extend(["", _g("heading_optional")])
         # A no-break space keeps "fix: /config" in one piece when it wraps.
-        fix_said = f"{fix_prefix}\u00a0{fix}" if fix else ""
+        fix_said = f"{fix_prefix}\u00a0{fix.rstrip('.')}." if fix else ""
         said = "  ".join(part for part in (sentence, fix_said) if part)
         head = f"{mark:<{mark_width}}  {name:<{name_width}}  "
         if len(head) + len(said) <= width or room < 20:

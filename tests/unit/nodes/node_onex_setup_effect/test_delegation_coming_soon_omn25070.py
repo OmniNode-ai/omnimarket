@@ -61,9 +61,22 @@ _HAS, _LACKS = {"prompt_hook": "installed"}, {"prompt_hook": "missing"}
     ("delegation", "hooks", "claude", "models", "said"),
     [
         # AC76 explains what Claude does while delegation is off.
-        (_OFF, {}, "ready", True, "Turn it on to delegate from Claude Code."),
+        # Amended 2026-12-06 (OMN-26620, operator: plain plugin words)
+        (
+            _OFF,
+            {},
+            "ready",
+            True,
+            "Claude Code does the work itself. Turn it on to send tasks to your models.",
+        ),
         (_OFF, {}, "installed", True, "Ready to connect. Turning it on adds"),
-        (_ON, _HAS, "ready", True, "Now you can delegate from Claude Code."),
+        (
+            _ON,
+            _HAS,
+            "ready",
+            True,
+            "Claude Code sends tasks to your models through the onex plugin.",
+        ),
         (
             _OFF,
             {},
@@ -87,7 +100,8 @@ _HAS, _LACKS = {"prompt_hook": "installed"}, {"prompt_hook": "missing"}
         ),
         # Amended 2026-12-06 (OMN-26620 Amendment 23, item 29): "the onex plugin".
         (_ON, _HAS, "installed", True, "Not ready. The onex plugin is missing from"),
-        ("unknown", {}, "ready", True, "Not ready. Delegation's state could not be"),
+        # Amended 2026-12-06 (OMN-26620, operator report and screen review R1: one plain sentence, the switch agrees)
+        ("unknown", {}, "ready", True, "onex could not read the delegation state."),
         # AC66 gives a plain sign-in step without a terminal command.
         (
             _OFF,
@@ -130,9 +144,11 @@ async def test_every_state_says_ready_or_what_is_missing(
         if w in shown
     ]
     # Ready says no more than the switch and its explanation do.
+    # Amended 2026-12-06 (OMN-26620, operator: plain plugin words)
     ready = said in (
-        "Now you can delegate from Claude Code.",
-        "Turn it on to delegate from Claude Code.",
+        "Claude Code sends tasks to your models through the onex plugin.",
+        "Claude Code does the work itself. Turn it on to send tasks to your models.",
+        "onex could not read the delegation state.",
     )
     assert len(states) == (0 if ready else 1), states
     assert all(shown.count(state) == 1 for state in states), shown
@@ -177,13 +193,22 @@ async def test_the_message_follows_the_switch() -> None:
         screen.show_state("hook", dict(_HAS))
         await sup.settle(pilot)
         said = _panel_words(app)
-        assert "Now you can delegate from Claude Code." in said, said
+        # Amended 2026-12-06 (OMN-26620, operator: plain plugin words)
+        assert (
+            "Claude Code sends tasks to your models through the onex plugin." in said
+        ), said
         assert "Small, clear tasks" not in said, said
         screen.show_state("off", {})
         await sup.settle(pilot)
         said = _panel_words(app)
-        assert "Turn it on to delegate from Claude Code." in said, said
-        assert "Now you can delegate from Claude Code." not in said, said
+        assert (
+            "Claude Code does the work itself. Turn it on to send tasks to your models."
+            in said
+        ), said
+        assert (
+            "Claude Code sends tasks to your models through the onex plugin."
+            not in said
+        ), said
         assert "Claude Code does every task itself." not in said, said
 
 
@@ -217,10 +242,10 @@ async def test_the_message_agrees_with_the_note_when_there_is_no_model() -> None
         await pilot.press("space")
         await sup.settle(pilot)
         shown = _panel_words(app)
-    assert tui_design().delegation.no_models in shown
+    # Amended 2026-12-06 (OMN-26620, operator report and screen review R1: one plain sentence, the switch agrees) (R1-05: space says what to do)
+    assert "Add a model first with /config" in shown
     assert "Ready to connect" not in shown
-    # AC76 names the fix once in the no-model warning.
-    assert shown.count("No model can run tasks yet.") == 1
+    assert shown.count("Add a model first with /config") == 1
 
 
 async def test_switching_on_does_not_call_the_plugin_it_installed_missing() -> None:
@@ -252,5 +277,8 @@ async def test_switching_on_does_not_call_the_plugin_it_installed_missing() -> N
         shown = _panel_words(app)
     assert installed["done"], shown
     assert "missing from Claude Code" not in shown, shown
-    assert "Now you can delegate from Claude Code." in shown, shown
+    # Amended 2026-12-06 (OMN-26620, operator: plain plugin words)
+    assert "Claude Code sends tasks to your models through the onex plugin." in shown, (
+        shown
+    )
     assert "Small, clear tasks" not in shown, shown

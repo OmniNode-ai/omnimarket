@@ -140,7 +140,8 @@ def test_d3_a_row_that_needs_attention_gives_its_reason() -> None:
     )
     assert "No model is set up, local or hosted." in row, row
     # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the menu and every hint name /config and /model, not /providers or /models.
-    assert "fix: /config" in row, row
+    # Amended 2026-12-06 (OMN-26620, screen review R1-20)
+    assert "Fix: run /config." in row, row
     assert "`" not in row, row
 
 

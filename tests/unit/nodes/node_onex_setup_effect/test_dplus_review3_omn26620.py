@@ -98,7 +98,10 @@ async def test_delegation_says_what_turning_it_on_does(
             await pilot.pause()
             said += " " + " ".join(text_in(the_app, one(the_app, "#dsays")).split())
         assert "Delegation is on" in said, said
-        assert "Now you can delegate from Claude Code." in said, said
+        # Amended 2026-12-06 (OMN-26620, operator: plain plugin words)
+        assert (
+            "Claude Code sends tasks to your models through the onex plugin." in said
+        ), said
         assert "Small, clear tasks go to your models." not in said, said
         assert "Planning and review stay in Claude." not in said, said
         assert "your models first" not in said, said

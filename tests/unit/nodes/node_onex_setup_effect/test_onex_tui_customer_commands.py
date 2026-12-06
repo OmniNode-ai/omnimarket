@@ -83,7 +83,8 @@ def test_first_launch_tip_does_not_promise_every_command() -> None:
     """C1: the first-launch tip must not say 'every command' when only nine are listed."""
     # Amended 2026-12-06 (OMN-26620 Amendment 23, item 21): three tips, one per
     # setup state (AC133); none of them promises every command.
-    for key in ("tips_start", "tips_next", "tips_ready"):
+    # Amended 2026-12-06 (OMN-26620, screen review R1-10): the tips are the next-step line, one per setup state.
+    for key in ("next_none", "next_provider", "next_models", "next_ready"):
         tip = tui_design().words[key]
         assert tip
         assert "every command" not in tip
@@ -135,6 +136,7 @@ async def test_a_typed_hidden_command_runs_nothing_and_says_so() -> None:
         assert _commands(runner) == []
         assert runner.terminal_calls == []
         # Amended 2026-12-06 (OMN-26620 Amendment 23, item 7): "onex CLI command".
+        # Amended 2026-12-06 (OMN-26620, integration: orchestrator decision 2026-12-06: a real onex CLI command typed in the TUI is sent to the terminal with its full words)
         assert (
             "That is an onex CLI command: run onex models list in a terminal."
             in _log_text(app)
@@ -150,7 +152,10 @@ async def test_a_command_that_does_not_exist_is_still_no_match() -> None:
         await pilot.press("enter")
         await pilot.pause()
         assert "That is an onex CLI command" not in _log_text(app)
-        assert "no onex command matches '/nosuchcommand'" in _log_text(app)
+        # Amended 2026-12-06 (OMN-26620, screen review R1-19)
+        assert "No command called /nosuchcommand. Type / to see the list." in _log_text(
+            app
+        )
 
 
 async def test_no_environment_switch_widens_the_list_or_runs_hidden_commands(
@@ -170,6 +175,7 @@ async def test_no_environment_switch_widens_the_list_or_runs_hidden_commands(
         await pilot.press("enter")
         await pilot.pause()
         assert _commands(runner) == []
+        # Amended 2026-12-06 (OMN-26620, integration: orchestrator decision 2026-12-06: a real onex CLI command typed in the TUI is sent to the terminal with its full words)
         assert (
             "That is an onex CLI command: run onex models connections in a terminal."
             in _log_text(app)

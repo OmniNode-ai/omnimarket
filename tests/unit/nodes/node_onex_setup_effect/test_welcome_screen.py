@@ -122,7 +122,8 @@ def _frames(count: int) -> list[object]:
 
 
 def test_each_outcome_box_lights_up_in_turn_and_never_two_at_once() -> None:
-    words = ("Lower Cost", "Faster Results", "Right Model")
+    # Amended 2026-12-06 (OMN-26620, operator design 2026-12-06: welcome cards and tab icons): the outcome words are sentence case.
+    words = ("Lower cost", "Faster results", "Right model")
     lit_ever = dict.fromkeys(words, False)
     for frame in _frames(24 * 3 + 2):
         lit = [word for word in words if _box_is_lit(frame, word)]
@@ -133,7 +134,8 @@ def test_each_outcome_box_lights_up_in_turn_and_never_two_at_once() -> None:
 
 
 def test_the_dot_reaches_a_box_before_the_box_lights_up() -> None:
-    words = ("Lower Cost", "Faster Results", "Right Model")
+    # Amended 2026-12-06 (OMN-26620, operator design 2026-12-06: welcome cards and tab icons): the outcome words are sentence case.
+    words = ("Lower cost", "Faster results", "Right model")
     frames = _frames(24 * 3 + 2)
     for word in words:
         first = next(i for i, f in enumerate(frames) if _box_is_lit(f, word))
@@ -147,7 +149,8 @@ def test_the_dot_reaches_a_box_before_the_box_lights_up() -> None:
 
 def test_at_rest_no_box_is_lit_while_the_dot_is_still_on_the_first_connector() -> None:
     frame = _frames(1)[0]
-    for word in ("Lower Cost", "Faster Results", "Right Model"):
+    # Amended 2026-12-06 (OMN-26620, operator design 2026-12-06: welcome cards and tab icons): the outcome words are sentence case.
+    for word in ("Lower cost", "Faster results", "Right model"):
         assert not _box_is_lit(frame, word), word
 
 

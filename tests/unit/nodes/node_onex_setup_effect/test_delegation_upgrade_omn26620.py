@@ -134,13 +134,17 @@ def test_on_repairs_the_old_setup(machine, hook):
 
 
 def test_an_update_that_leaves_the_old_version_is_refused(machine):
+    # Amended 2026-12-06 (OMN-26620, customer end-to-end test E2E-2): an update
+    # that keeps the old version is followed by the install a fresh setup runs,
+    # so the switch ends on with the shipped plugin. The refusal when that
+    # install fails too is test_a_plugin_update_that_fails_names_it_and_keeps_
+    # the_working_setup in test_delegation_plain_plugin_omn26620.py.
     machine.configure({CUSTOMER: True}, stale_update=True)
     _ships(machine)
     _installed(machine, "0.3.3", hook=True)
     code, doc = machine.run("on")
-    assert code == 1, doc
-    assert doc["fix"]
-    assert machine.run("status")[1]["status"] == "off"
+    assert code == 0, doc
+    assert machine.run("status")[1]["status"] == "on"
 
 
 class _Runner(Backend):

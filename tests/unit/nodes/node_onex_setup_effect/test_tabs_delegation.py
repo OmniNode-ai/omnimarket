@@ -68,7 +68,8 @@ async def test_one_line_explanation(size: tuple[int, int]) -> None:
         await sup.open_tab(pilot, app, "delegation")
         text = sup.screen_text(app)
         about = " ".join(str(app.screen.query_one("#hooks-title").render()).split())
-    assert about == "Now you can delegate from Claude Code."
+    # Amended 2026-12-06 (OMN-26620, operator: plain plugin words)
+    assert about == "Claude Code sends tasks to your models through the onex plugin."
     for old in (
         "Delegation runs through one hook",
         "Claude Code is the fallback",
@@ -100,12 +101,16 @@ async def test_one_toggle_and_no_save(size: tuple[int, int]) -> None:
 @pytest.mark.parametrize("size", sup.SIZES)
 async def test_hook_line_only_when_something_is_wrong(size: tuple[int, int]) -> None:
     """D4."""
+    # Amended 2026-12-06 (OMN-26620, operator: plain plugin words): the line is the onex plugin's.
     on = await _text(size)
-    assert "Hook" not in on, on
+    assert "! not installed" not in on, on
     off = await _text(size, delegation="off", hooks={"prompt_hook": "missing"})
-    assert "Hook" not in off, off
-    broken = _line(await _text(size, hooks={"prompt_hook": "missing"}), "Hook")
-    assert "! not installed" in broken, broken
+    assert "! not installed" not in off, off
+    broken = _line(
+        await _text(size, hooks={"prompt_hook": "missing"}), "! not installed"
+    )
+    assert "onex plugin" in broken, broken
+    assert "Hook" not in broken, broken
 
 
 @pytest.mark.parametrize("how", ["space", "click"])
@@ -156,4 +161,7 @@ async def test_no_raw_error_on_screen_when_saving_fails(
         note = str(app.screen.query_one("#dnote").render())
     sup.assert_no_raw(text, tmp_path)
     # AC66 gives a plain next action in the warning.
-    assert "Could not change delegation. Try the switch again." in note, note
+    # Amended 2026-12-06 (OMN-26620, operator report and screen review R1: one plain sentence, the switch agrees) (R1-03)
+    assert "onex could not turn off the onex plugin in Claude Code." in " ".join(
+        note.split()
+    ), note

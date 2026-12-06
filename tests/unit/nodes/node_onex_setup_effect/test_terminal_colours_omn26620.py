@@ -39,7 +39,9 @@ THEMES = ("onex-dark", "onex-light")
 # AC67 renamed the Config tab to Providers.
 # Amended 2026-12-06 (OMN-26620 Amendment 23, item 21): the Setup Guide is one
 # line of three numbered steps in #guide, not four boxes (AC133).
-STEPS = ("Add a provider", "Turn on delegation", "Use Claude Code as usual")
+# Amended 2026-12-06 (OMN-26620, operator design 2026-12-06: welcome cards and tab icons): four cards, each bold title in its card's colour (E6).
+STEPS = ("Add provider", "Choose models", "Turn on delegation", "Use Claude Code")
+ROLES = ("primary", "secondary", "success", "violet")
 
 
 @pytest.mark.parametrize(
@@ -55,7 +57,8 @@ async def test_guide_titles_follow_the_theme(order: tuple[str, str]) -> None:
             rows = lines_of(the_app, the_app.query_one(f"#{step}"))
             row = next(r for r in rows if title in text_of(r))
             said = span_of(row, title)
-            assert all_in(said, token(order[1], "primary")), (step, said)
+            role = ROLES[STEPS.index(title)]
+            assert all_in(said, token(order[1], role)), (step, said)
 
 
 @pytest.mark.parametrize(

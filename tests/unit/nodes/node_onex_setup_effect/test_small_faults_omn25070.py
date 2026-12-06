@@ -67,7 +67,8 @@ def test_f1_while_the_models_are_read_none_is_not_said() -> None:
 def test_f1_control_once_read_none_is_said() -> None:
     said = _Said("installed", False, [])
     cli_tui.DelegationScreen._flip_claude(said)
-    assert said.notes == [tui_design().delegation.no_models]
+    # Amended 2026-12-06 (OMN-26620, operator report and screen review R1: one plain sentence, the switch agrees) (R1-05)
+    assert said.notes == [tui_design().words["delegation_add_model_first"]]
 
 
 @pytest.mark.parametrize(

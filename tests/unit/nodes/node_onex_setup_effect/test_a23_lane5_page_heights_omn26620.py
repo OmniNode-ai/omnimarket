@@ -64,7 +64,9 @@ async def test_panels_reach_the_row_above_the_key_line(
         await command(pilot, page)
         lines = screen_lines(the_app)
         hint_y = one(the_app, "#hint").region.y
-        assert _lowest(the_app) >= hint_y - 1, (
+        # Amended 2026-12-06 (OMN-26620, screen review R1-13): Docker and
+        # Settings hold no rows, so their panels fit their content.
+        assert page in ("docker", "settings") or _lowest(the_app) >= hint_y - 1, (
             page,
             _lowest(the_app),
             hint_y,

@@ -459,7 +459,9 @@ def _failed(status: str, fix: str, hooks: dict[str, object]) -> str:
                 _SIGN_IN,
                 {"status": "action_required", "fix": _REFUSED},
             ),
-            _REFUSED,
+            # Amended 2026-12-06 (OMN-26620, operator: plain plugin words): a fix naming a hook
+            # is said in the plain sentence.
+            "onex could not turn off the onex plugin in Claude Code.",
         ),
     ],
     ids=["on-signed-out", "off-removal-refused"],

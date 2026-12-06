@@ -102,7 +102,8 @@ async def _refuses(entries):
         await settle(pilot)
         assert store.writes() == []
         assert the_app.screen.query_one("#dturn").on is False
-        assert _WARNING in " ".join(
+        # Amended 2026-12-06 (OMN-26620, operator report and screen review R1: one plain sentence, the switch agrees) (R1-05)
+        assert "Add a model first with /config" in " ".join(
             text_in(the_app, the_app.screen.query_one("#dnote")).split()
         )
         the_app.screen.set_all(True)
@@ -258,7 +259,8 @@ async def test_failed_hook_removal_reports_the_partial_result():
         assert store.enabled
         note = str(the_app.screen.query_one("#note").render())
         assert "removed" in note
-        assert "not switched off" in note
+        # Amended 2026-12-06 (OMN-26620, operator report and screen review R1: one plain sentence, the switch agrees)
+        assert "could not turn off" in note
 
 
 async def _untick_in_picker(pilot, the_app):

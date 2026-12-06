@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from rich.cells import cell_len
 from rich.segment import Segment
 from rich.style import Style
 from rich.text import Text
@@ -25,7 +26,6 @@ from textual.widgets import Static
 
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import (
     style,
-    terminal_palette,
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
     tui_design,
@@ -36,6 +36,9 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
 SECTIONS = ("config", "model", "delegation", "dashboard", "docker")
 #: Below this width a page is narrow.
 FULL_WIDTH = 100
+#: Columns the tab row leaves the account before the tabs give up their
+#: second space inside (operator design 2026-12-06).
+ACCOUNT_ROOM = 14
 
 
 @dataclass(frozen=True)
@@ -52,6 +55,29 @@ def say(name: str, **parts: object) -> str:
     if parts.get("count") == 1:
         name = f"{name}_one" if f"{name}_one" in words else name
     return words[name].format(**parts)
+
+
+def tab_icon(name: str) -> str:
+    """A tab's icon in the form the icon mode picks (operator design 2026-12-06)."""
+    icons = tui_design().icons
+    spec = icons.glyphs.get(f"nav_{name}")
+    return spec.shown(icons.mode) if spec is not None else ""
+
+
+#: Cells of a tab's icon field. Fonts draw some icons (the ambiguous-width and
+#: Nerd Font ones) one cell wide and some two; the field is two cells either way,
+#: and one space follows it, so a glyph drawn wide still leaves a visible space
+#: before the name (operator screenshot 2026-12-06, W7).
+ICON_FIELD = 2
+
+
+def tab_label(name: str) -> str:
+    """A tab's icon, in a field of two cells, one space, then its name."""
+    mark = tab_icon(name)
+    word = say(f"nav_{name}")
+    if not mark:
+        return word
+    return f"{mark}{' ' * max(ICON_FIELD - cell_len(mark), 0)} {word}"
 
 
 class TabBar(Horizontal):
@@ -106,28 +132,42 @@ class TabBar(Horizontal):
         if not self.query("#tab-who"):
             return
         used = 0
+        # Two spaces inside each tab where the row has room, else one: the
+        # padding goes before an icon does (operator design 2026-12-06).
+        roomy = sum(cell_len(tab_label(name)) + 6 for name in SECTIONS)
+        roomy += self.GAP * (len(SECTIONS) + 1)
+        # Down to none: the padding gives way before the icon field does, so
+        # the account keeps its dot at 80 columns (W7).
+        snug = roomy - 2 * len(SECTIONS)  # one space inside each side
+        width = self.app.size.width
+        if roomy + ACCOUNT_ROOM <= width:
+            pad = "  "
+        elif snug + 2 <= width:
+            pad = " "
+        else:
+            pad = ""
         for at, name in enumerate(SECTIONS):
-            word = say(f"nav_{name}")
+            label = tab_label(name)
             here = name == self._current
             edge = style("primary" if here else "border")
-            inside = " " * (len(word) + 2)
-            # An ANSI theme's open tab is its blue border and bold name, with no
-            # fill of onex-dark's behind the terminal's text (Amendment 23, 43).
-            fill = (
-                f" on {style('tab_open_fill')}"
-                if here and not terminal_palette()
-                else ""
-            )
+            inside = " " * (cell_len(label) + 2 * len(pad))
+            # The open tab is its accent border and bold accent name, with no
+            # fill behind it in any theme (operator review 2026-12-06, E7).
+            fill = ""
             lead = " " * self.GAP if at == 0 else ""
             top, middle, under = (Text(lead, no_wrap=True) for _ in range(3))
             top.append("\u256d" + "\u2500" * len(inside) + "\u256e", style=edge)
             middle.append("\u2502", style=edge)
-            middle.append(" ", style=fill.strip())
+            middle.append(pad, style=fill.strip())
             middle.append(
-                word,
-                style=(style("primary", "bold") + fill) if here else style("muted"),
+                label,
+                style=(
+                    (style("primary", "bold") + fill)
+                    if here
+                    else style("muted", "bold")
+                ),
             )
-            middle.append(" ", style=fill.strip())
+            middle.append(pad, style=fill.strip())
             middle.append("\u2502", style=edge)
             under.append("\u2570" + "\u2500" * len(inside) + "\u256f", style=edge)
             for row in (top, middle, under):
@@ -307,3 +347,56 @@ class Panel(Vertical):
             ]
         )
         return lines
+
+
+#: The Settings rows that show a label and its value (f35, items 3 and 5).
+_SETTING_KEYS = (
+    "settings_dashboard",
+    "settings_environment",
+    "settings_theme",
+    "settings_notifications",
+    "settings_motion",
+)
+
+
+def setting_column() -> int:
+    """Where every Settings value starts, in every panel: past the longest label."""
+    words = tui_design().words
+    return max(cell_len(words[key].split()[0]) for key in _SETTING_KEYS) + 2
+
+
+class SettingRow(Horizontal):
+    """One Settings row: its label in the shared label column and its value
+    beside it, which wraps inside its own column instead of being cut."""
+
+    DEFAULT_CSS = """
+    SettingRow { height: auto; }
+    SettingRow > .slabel { height: auto; }
+    SettingRow > .svalue { width: 1fr; height: auto; }
+    """
+
+    def __init__(self, *, id: str | None = None, classes: str | None = None) -> None:
+        super().__init__(id=id, classes=classes)
+        self._said = ""
+
+    def compose(self) -> ComposeResult:
+        label = Static("", classes="slabel")
+        label.styles.width = setting_column()
+        yield label
+        yield Static("", classes="svalue")
+
+    def on_mount(self) -> None:
+        self.update(self._said)
+
+    def update(self, said: str) -> None:
+        """Show ``said``, a label and its value as the design writes them."""
+        self._said = str(said)
+        label, _, value = self._said.strip().partition(" ")
+        if not self.is_mounted or not self.query(".slabel"):
+            return
+        self.query_one(".slabel", Static).update(label)
+        self.query_one(".svalue", Static).update(value.strip())
+
+    def render_text(self) -> str:
+        """The row as the person reads it."""
+        return self._said

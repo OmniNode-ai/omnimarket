@@ -99,7 +99,9 @@ async def test_panels_fit_their_content_and_pairs_end_together(page, size) -> No
         left, right = (one(the_app, s).region for s in PAIRS[page])
         hint = one(the_app, "#hint").region
     assert left.bottom == right.bottom, (page, left, right)
-    if size == ROOMY:
+    # Amended 2026-12-06 (OMN-26620, screen review R1-13): Docker holds no
+    # rows, so its pair fits its content instead of reaching the key line.
+    if size == ROOMY and page != "docker":
         # Amended 2026-12-06 (OMN-26620 Amendment 23, item 40): every page's
         # panels now reach the row above the key line, as Delegation's do,
         # instead of leaving plain ground under them.

@@ -513,7 +513,10 @@ async def test_saving_delegation_keeps_delegation_open_and_shows_the_outcome() -
         # Amended 2026-12-06 (OMN-26620 Amendment 23, item 26): this fake Claude
         # Code still reads delegation as off after the command said done, so the
         # tab now says so in one amber line instead of "delegation is on" (AC138).
-        assert "still reports it off" in str(app.screen.query_one("#dnote").render())
+        # Amended 2026-12-06 (OMN-26620, operator report and screen review R1: one plain sentence, the switch agrees) (R1-04)
+        assert "Restart Claude Code to start using it" in str(
+            app.screen.query_one("#dnote").render()
+        )
 
 
 async def test_saving_config_keeps_config_open_and_shows_the_outcome() -> None:

@@ -98,7 +98,8 @@ async def test_the_stack_panel_shows_the_last_start() -> None:
         await _open(pilot)
         stack = _flat(text_in(made, panels(made)["Self-hosted stack"]))
     assert "Last start" in stack, stack
-    assert "Container onex-postgres Started" in stack, stack
+    # Amended 2026-12-06 (OMN-26620, screen review R1-17)
+    assert "Database started" in stack, stack
 
 
 async def test_no_start_yet_is_said() -> None:

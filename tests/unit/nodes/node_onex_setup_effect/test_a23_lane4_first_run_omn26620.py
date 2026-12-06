@@ -96,7 +96,8 @@ STATES = (
         "off",
         "Next: type /delegation and turn it on, so Claude Code can use your models.",
     ),
-    (2, "hook", "Type a task and press enter, or keep working in Claude Code."),
+    # Amended 2026-12-06 (OMN-26620, screen review R1-10): all done says so.
+    (2, "hook", "You're set. Use Claude Code as usual."),
 )
 
 
@@ -113,39 +114,34 @@ async def test_the_first_tip_follows_the_setup_state(
         assert "try /config or /doctor" not in shown
 
 
+# Amended 2026-12-06 (OMN-26620, operator design 2026-12-06: welcome cards and tab icons): four numbered cards; each card's second line is its command and state mark.
 GUIDE = (
-    (
-        0,
-        "off",
-        # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the command is /config or /model; /providers and /models are no longer commands.
-        ("1 Add a provider  /config  ○", "2 Turn on delegation  /delegation  ○"),
-    ),
-    (
-        2,
-        "off",
-        # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the command is /config or /model; /providers and /models are no longer commands.
-        ("1 Add a provider  /config  ✓", "2 Turn on delegation  /delegation  ○"),
-    ),
-    (
-        2,
-        "hook",
-        # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the command is /config or /model; /providers and /models are no longer commands.
-        ("1 Add a provider  /config  ✓", "2 Turn on delegation  /delegation  ✓"),
-    ),
+    (0, "off", ("/config  ○", "/model  ○", "/delegation  ○")),
+    (2, "off", ("/config  ✓", "/model  ✓", "/delegation  ○")),
+    (2, "hook", ("/config  ✓", "/model  ✓", "/delegation  ✓")),
 )
 
 
 @pytest.mark.parametrize(("models", "delegation", "steps"), GUIDE)
 async def test_the_setup_guide_shows_at_34_rows_with_each_steps_state(
-    models: int, delegation: str, steps: tuple[str, str]
+    models: int, delegation: str, steps: tuple[str, str, str]
 ) -> None:
     the_app = _first_run(models, delegation)
     async with the_app.run_test(size=(120, 34)) as pilot:
         await start(pilot)
         shown = screen_text(the_app)
+        for title in (
+            "① ≡",
+            "Add provider",
+            "② ⬡",
+            "Choose models",
+            "Turn on delegation",
+        ):
+            assert title in shown, shown
         for step in steps:
             assert step in shown, shown
-        assert "3 Use Claude Code as usual" in shown, shown
+        for words in ("④ ✳", "Use Claude Code", "code as usual"):
+            assert words in shown, shown
         # The guide, the diagram and the tip all fit above the prompt.
         prompt = one(the_app, "#prompt")
         assert prompt.region.bottom <= 34

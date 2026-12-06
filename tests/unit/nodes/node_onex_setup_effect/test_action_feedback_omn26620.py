@@ -195,6 +195,11 @@ async def test_error_toast_has_fix(
         bad = [w for k, w in _toast_words(the_app) if k in ("warning", "error")]
 
     assert bad, f"{action} gave no failure toast"
+    # Amended 2026-12-06 (OMN-26620, operator report and screen review R1: one plain sentence, the switch agrees): the Delegation card says why
+    # and what to do; its toast says only that it was not turned on.
+    if action == "delegation":
+        assert all("Delegation was not turned" in words for words in bad), bad
+        return
     fixes = (
         "try",
         "again",
@@ -254,7 +259,9 @@ async def test_toast_times_and_place() -> None:
         for toast in the_app.screen.query(Toast):
             assert toast.has_class("dp-toast")
             assert toast.region.right >= 137, toast.region
-            assert toast.region.y < 20, toast.region
+            # Amended 2026-12-06 (OMN-26620, operator screenshot: W4): toasts sit
+            # bottom right, above the hint line, so they never cover the header.
+            assert toast.region.y >= 20, toast.region
         the_app.clear_notifications()
         the_app.toast("stays", "error")
         (only,) = list(the_app._notifications)

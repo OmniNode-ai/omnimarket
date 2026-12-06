@@ -68,6 +68,7 @@ def test_item6_each_word_names_the_command_that_does_it() -> None:
 
 
 def test_item7_a_cli_only_command_is_called_an_onex_cli_command() -> None:
+    # Amended 2026-12-06 (OMN-26620, integration: orchestrator decision 2026-12-06: a real onex CLI command typed in the TUI is sent to the terminal with its full words)
     said = _say("not_a_tui_command", command="models add openai")
     assert said == (
         "That is an onex CLI command: run onex models add openai in a terminal."
@@ -186,13 +187,17 @@ async def test_item2_the_setup_guide_shows_wherever_it_fits(
     async with the_app.run_test(size=size) as pilot:
         await start(pilot)
         shown = screen_text(the_app)
+        # Amended 2026-12-06 (OMN-26620, operator design 2026-12-06: welcome cards and tab icons): the cards say Add provider, Choose models and Use Claude Code.
         for words in (
-            "Add a provider",
+            "Add provider",
+            "Choose models",
+            "/model",
             # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the command is /config or /model; /providers and /models are no longer commands.
             "/config",
             "Turn on delegation",
             "/delegation",
-            "Use Claude Code as usual",
+            "Use Claude Code",
+            "code as usual",
         ):
             assert words in shown, f"{size}\n{shown}"
         assert one(the_app, "#prompt").region.bottom <= size[1]
@@ -202,7 +207,8 @@ async def test_item2_a_task_sent_gives_the_room_back_to_the_conversation() -> No
     the_app = _first_run(2, "hook")
     async with the_app.run_test(size=(80, 24)) as pilot:
         await start(pilot)
-        assert "Use Claude Code as usual" in screen_text(the_app)
+        # Amended 2026-12-06 (OMN-26620, operator design 2026-12-06: welcome cards and tab icons): the last card says Use Claude Code.
+        assert "Use Claude Code" in screen_text(the_app)
         the_app._finish_welcome()
         await sup.settle(pilot, 2)
-        assert "Use Claude Code as usual" not in screen_text(the_app)
+        assert "Use Claude Code" not in screen_text(the_app)

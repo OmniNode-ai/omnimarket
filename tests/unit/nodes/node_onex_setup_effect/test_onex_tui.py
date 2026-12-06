@@ -1321,7 +1321,8 @@ async def test_setup_is_not_a_tui_command_config_is() -> None:
         await pilot.press("backspace", "enter")
         await pilot.pause()
         assert not isinstance(app.screen, SetupScreen)
-        assert "no onex command matches '/setup'" in _log_text(app)
+        # Amended 2026-12-06 (OMN-26620, screen review R1-19)
+        assert "No command called /setup. Type / to see the list." in _log_text(app)
         assert not [call for call in runner.calls if call[0] == "setup"]
 
 
@@ -1673,8 +1674,9 @@ async def test_a_failed_switch_prints_one_line_with_the_step_and_its_fix() -> No
         text = _log_text(app)
         # The outcome shows on the tab: read it as plain text, wrap undone.
         flat = " ".join(str(app.screen.query_one("#dnote").render()).split())
-        assert "not switched on: claude-plugin" in flat
-        assert "Install or repair the customer asset bundle" in flat
+        # Amended 2026-12-06 (OMN-26620, operator report and screen review R1: one plain sentence, the switch agrees) (R1-03)
+        assert "onex could not turn on the onex plugin in Claude Code." in flat, flat
+        assert "Install or repair the customer asset bundle" not in flat
         assert "Welcome To OmniNode" not in text
         assert "The rest" not in text
 

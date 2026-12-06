@@ -32,11 +32,12 @@ _SET = {
     # Amended 2026-12-06 (OMN-26620 Amendment 23, item 23): the icons follow the commands' new names (AC135).
     # Amended 2026-12-06 (OMN-26620 Amendment 23, item 7): symbols with a colour-emoji form became plain shapes (≡ → ←).
     # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the menu names /config and /model, not /providers or /models.
-    "config": ("≡", "", "*"),
-    "model": ("◈", "", "m"),
-    "delegation": ("⇄", "", "g"),
-    "dashboard": ("▦", "", "b"),
-    "docker": ("⬡", "", "k"),
+    # Amended 2026-12-06 (OMN-26620, screen review R1-08): each command wears its tab's icon.
+    "config": ("≡", "", "="),
+    "model": ("⬡", "", "#"),
+    "delegation": ("━●", "", "-o"),
+    "dashboard": ("▦", "", "b"),
+    "docker": ("◫", "", "k"),
     "doctor": ("✚", "", "+"),
     # AC48: /metering is no longer listed; it opens the Dashboard's Usage panel.
     "resume": ("↺", "\uf1da", "r"),  # AC32
@@ -87,7 +88,12 @@ def test_icons_one_cell_wide(mode: str) -> None:
     """CI3."""
     icons = _icons(_MODES[mode])
     assert len(icons) == len(_names()), icons
-    wide = {name: glyph for name, glyph in icons.items() if cell_len(glyph) != 1}
+    # Amended 2026-12-06 (OMN-26620, screen review R1-08): the delegation tab's icon is two cells; the column holds it.
+    wide = {
+        name: glyph
+        for name, glyph in icons.items()
+        if cell_len(glyph) != (2 if name == "delegation" else 1)
+    }
     assert not wide, wide
 
 

@@ -93,6 +93,12 @@ class ModelTuiTheme(BaseModel):
     #: A task card's bar for a cheap model, and for the Claude fallback.
     route_cheap: str
     route_fallback: str
+    #: The welcome's violet cards (operator design 2026-12-06); a theme that
+    #: does not set it takes this.
+    violet: str = "#A78BFA"
+    #: The one yellow: the welcome's Faster results card (operator exception,
+    #: 2026-12-06). No other role is yellow or gold (screen review R1-01).
+    faster: str = "#FBBF24"
     #: The selected row's colour where the design's tint would leave a word
     #: short of contrast in this theme (2026-12-05); None: the design's tint.
     select_tint: str | None = None
@@ -117,6 +123,8 @@ class ModelTuiTheme(BaseModel):
         "tab_open_fill",
         "route_cheap",
         "route_fallback",
+        "violet",
+        "faster",
     )
     @classmethod
     def _is_colour(cls, value: str) -> str:
@@ -225,6 +233,8 @@ class ModelTuiDrawing(BaseModel):
     branch_bottom: str = Field(min_length=1, max_length=1)
     junction: str = Field(min_length=1, max_length=1)
     guide_arrow: str = Field(min_length=1)
+    #: Between two Setup guide cards and along the How it works flow.
+    flow_arrow: str = Field(min_length=1, max_length=1)
     bar_full: str = Field(min_length=1, max_length=1)
     #: No step, then one to seven eighths of a cell.
     bar_eighths: str = Field(min_length=8, max_length=8)
@@ -759,8 +769,15 @@ class ModelTuiDiagram(BaseModel):
     hub_title: str = Field(min_length=1)
     hub_subtitle: str = Field(min_length=1)
     hub_tagline: str = Field(min_length=1)
+    #: Icon names under icons.glyphs: the task's and each outcome's.
+    task_icon: str = Field(min_length=1)
     outcome_icons: tuple[str, str, str]
+    #: Each outcome card's colour role.
+    outcome_roles: tuple[str, str, str]
     outcomes: tuple[str, str, str]
+    #: The one-line flow's words for the task and the outcomes.
+    compact_task: str = Field(min_length=1)
+    compact_outcomes: tuple[str, str, str]
     pulse: bool = True
     pulse_seconds: float = Field(default=0.3, gt=0.05, le=2.0)
 
@@ -772,8 +789,13 @@ class ModelTuiGuideStep(BaseModel):
 
     id: str = Field(pattern=r"^[a-z]+$")
     title: str = Field(min_length=1)
-    #: The command that does the step; none for the last one (A23 item 21).
+    #: The command that does the step, or what to do (A23 item 21).
     text: str = ""
+    #: The icon (under icons.glyphs), and the one while the step is not done.
+    icon: str = ""
+    icon_off: str = ""
+    #: The card's colour role: its border, number, icon and title.
+    role: str = "primary"
 
 
 class ModelTuiGuide(BaseModel):
@@ -785,6 +807,8 @@ class ModelTuiGuide(BaseModel):
     min_height: int = Field(ge=30)
     #: The least height at which the small guide is drawn below the welcome size.
     compact_min_height: int = Field(ge=8)
+    #: The card numbers, one a step.
+    numbers: tuple[str, ...] = Field(min_length=3, max_length=4)
     steps: tuple[ModelTuiGuideStep, ...] = Field(min_length=3, max_length=4)
 
 

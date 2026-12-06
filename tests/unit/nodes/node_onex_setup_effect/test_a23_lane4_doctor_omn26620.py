@@ -123,7 +123,8 @@ def _row(lines: list[str], name: str) -> str:
 def test_optional_checks_are_listed_apart_and_not_counted() -> None:
     lines = render_doctor_page(_fresh(_not_running()), width=120, models=())
     shown = "\n".join(lines)
-    assert "1 needs attention · 1 passed · 0 skipped" in lines[0], shown
+    # Amended 2026-12-06 (OMN-26620, screen review R1-20)
+    assert "1 needs attention · 1 passed" in lines[0], shown
     apart = lines.index("Not needed to delegate:")
     for name in (
         "Kafka/Redpanda",
@@ -159,18 +160,22 @@ def test_each_provider_has_a_row_from_its_last_test_with_a_fix() -> None:
     )
     shown = "\n".join(lines)
     assert "Ready" in _row(lines, "OpenRouter"), shown
-    assert "fix:" not in _row(lines, "OpenRouter"), shown
+    # Amended 2026-12-06 (OMN-26620, screen review R1-20)
+    assert "Fix:" not in _row(lines, "OpenRouter"), shown
     failed = _row(lines, "OpenAI")
     assert failed.startswith("!"), shown
     assert "1 of 1 not working" in failed, shown
     # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the command is /config or /model; /providers and /models are no longer commands.
-    assert "fix: /model" in failed, shown
+    # Amended 2026-12-06 (OMN-26620, screen review R1-20)
+    assert "Fix: run /model." in failed, shown
     untested = _row(lines, "Anthropic")
     assert "not tested" in untested, shown
     # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the command is /config or /model; /providers and /models are no longer commands.
-    assert "fix: /model" in untested, shown
+    # Amended 2026-12-06 (OMN-26620, screen review R1-20)
+    assert "Fix: run /model." in untested, shown
     # identity and local model (this fixture has no identity) plus two providers
-    assert "4 need attention · 2 passed · 0 skipped" in lines[0], shown
+    # Amended 2026-12-06 (OMN-26620, screen review R1-20)
+    assert "4 need attention · 2 passed" in lines[0], shown
 
 
 def test_every_problem_has_a_fix_and_none_sends_you_to_onex_doctor() -> None:
@@ -187,7 +192,8 @@ def test_every_problem_has_a_fix_and_none_sends_you_to_onex_doctor() -> None:
     assert "onex doctor" not in shown, shown
     for line in lines:
         if line.startswith("!"):
-            assert "fix:" in line, line
+            # Amended 2026-12-06 (OMN-26620, screen review R1-20)
+            assert "Fix:" in line, line
 
 
 @pytest.mark.parametrize("size", [(80, 24), (120, 34)])

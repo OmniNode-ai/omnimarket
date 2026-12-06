@@ -27,6 +27,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import pytest
+from rich.cells import cell_len
 
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     ModelTuiSelection,
@@ -63,6 +64,16 @@ pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 
 # AC67 renamed the first tab from Config to Providers.
 TABS = ("Providers", "Models", "Delegation", "Dashboard", "Docker")
+# Amended 2026-12-06 (OMN-26620, operator design 2026-12-06: welcome cards and tab icons): each tab's icon, left of its name.
+TAB_ICONS = {
+    "config": "≡",
+    "model": "⬡",
+    "delegation": "━●",
+    "dashboard": "▦",
+    "docker": "◫",
+}
+#: Spaces inside a tab each side, set by the test that draws them.
+_PAD = [1]
 #: Settings is a page with the row, and no tab of its own.
 PAGES = ("config", "model", "delegation", "dashboard", "docker", "settings")
 SIZES = [(140, 40), (80, 24)]
@@ -94,11 +105,15 @@ async def test_every_page_has_the_tab_row(page: str, size: tuple[int, int]) -> N
         await command(pilot, page)
         assert not list(the_app.screen.query("#sidebar"))
         top = _names(the_app)
-        assert top.lstrip(" \u2502").startswith("Providers"), top
+        # Amended 2026-12-06 (OMN-26620, operator design 2026-12-06: welcome cards and tab icons): each tab name follows its icon.
+        # Amended 2026-12-06 (OMN-26620, operator screenshot: W7): the icon sits in a two-cell field, one space follows it.
+        assert top.lstrip(" \u2502").startswith("\u2261  Providers"), top
         at = [top.index(name) for name in TABS]
         assert at == sorted(at), top
         # AC67: "Providers" is three cells wider than "Config", so at 80 columns
         # the account is the first name.
+        # Amended 2026-12-06 (OMN-26620, operator design 2026-12-06: welcome cards and tab icons): with the tab icons, at 80 columns the account gives way to its dot.
+        # Amended 2026-12-06 (OMN-26620, operator screenshot: W7): with no padding inside a tab at 80 columns, the account keeps its first name.
         account = "● Sample" if size[0] == 80 else "● Sample Person"
         assert top.endswith(account), top
         assert len(top) <= size[0] - 1, top
@@ -203,7 +218,8 @@ async def test_no_tab_has_a_dot(
         await command(pilot, "config")
         for name in PAGES[:-1]:
             for row in lines_of(the_app, one(the_app, f"#tab-{name}")):
-                shown = text_of(row)
+                # Amended 2026-12-06 (OMN-26620, operator design 2026-12-06: welcome cards and tab icons): the Delegation tab's toggle icon is not a state dot.
+                shown = text_of(row).replace("\u2501\u25cf", "")
                 assert "●" not in shown, (name, shown)
                 assert "○" not in shown, (name, shown)
 
@@ -217,8 +233,8 @@ async def test_signed_out_is_said(size: tuple[int, int]) -> None:
         await command(pilot, "model")
         if not list(the_app.screen.query("#tab-bar")):
             pytest.skip("the sign-in screen is up")
-        # AC67: at 80 columns the longer tab leaves room for the short form.
-        said = "○ signed out" if size[0] == 80 else "○ not signed in"
+        # Amended 2026-12-06 (OMN-26620, operator design 2026-12-06: welcome cards and tab icons): with the tab icons, at 80 columns the account gives way to its dot.
+        said = "○" if size[0] == 80 else "○ not signed in"
         assert _names(the_app).endswith(said), _names(the_app)
 
 
@@ -250,9 +266,10 @@ async def test_tab_row_has_no_brand_or_settings(
         assert names == [f"tab-{page}" for page in PAGES[:-1]], names
 
 
+# Amended 2026-12-06 (OMN-26620, operator design 2026-12-06: welcome cards and tab icons): a tab holds its icon and name, with two spaces inside where the row has room.
 def _box(rows: list, word: str) -> tuple[str, str, str]:
     """A tab's three lines, without the gap after the box."""
-    width = len(word) + 4
+    width = len(word) + 2 + 2 * _PAD[0]
     texts = [text_of(row) for row in rows]
     start = len(texts[1]) - len(texts[1].lstrip())
     return tuple(t[start : start + width] for t in texts)
@@ -266,16 +283,23 @@ async def test_every_tab_is_a_rounded_box(page: str, size: tuple[int, int]) -> N
     async with the_app.run_test(size=size) as pilot:
         await start(pilot)
         await command(pilot, page)
+        # Amended 2026-12-06 (OMN-26620, operator screenshot: W7): at 80 columns the padding inside a tab goes before the icon field or the account's dot does.
+        _PAD[0] = 2 if size[0] >= 140 else 0
+        pad = " " * _PAD[0]
         for key, word in zip(PAGES[:-1], TABS, strict=True):
+            # Amended 2026-12-06 (OMN-26620, operator screenshot: W7): the icon sits in a two-cell field, one space follows it.
+            icon = TAB_ICONS[key]
+            word = f"{icon}{' ' * (2 - cell_len(icon))} {word}"
             rows = lines_of(the_app, one(the_app, f"#tab-{key}"))
             top, middle, under = _box(rows, word)
-            dash = "\u2500" * (len(word) + 2)
+            dash = "\u2500" * (len(word) + 2 * len(pad))
             assert top == f"\u256d{dash}\u256e", (key, top)
-            assert middle == f"\u2502 {word} \u2502", (key, middle)
+            assert middle == f"\u2502{pad}{word}{pad}\u2502", (key, middle)
             assert under == f"\u2570{dash}\u256f", (key, under)
         line = _names(the_app)
         assert "\u2502\u2502" not in line, line
         assert line.count("\u2502 \u2502") == len(TABS) - 1, line
+        _PAD[0] = 1
 
 
 @pytest.mark.parametrize("theme", THEMES)
@@ -297,8 +321,10 @@ async def test_open_tab_is_blue_on_its_fill(theme: str, size: tuple[int, int]) -
             assert all_in(edge, primary), (theme, edge)
         name = span_of(rows[1], "Models")
         assert all_in(name, primary), name
-        assert all(same_colour(cell.bg, fill) for cell in name), name
-        assert contrast(primary, fill) >= 4.5, (theme, contrast(primary, fill))
+        # Amended 2026-12-06 (OMN-26620, operator design 2026-12-06: welcome cards and tab icons): E7: the open tab is its accent border and bold accent name, with no fill.
+        assert not any(same_colour(cell.bg, fill) for cell in name), name
+        ground = token(theme, "background")
+        assert contrast(primary, ground) >= 4.5, (theme, contrast(primary, ground))
 
 
 @pytest.mark.parametrize("theme", THEMES)
@@ -334,7 +360,8 @@ async def test_tab_says_models() -> None:
     async with the_app.run_test(size=(140, 40)) as pilot:
         await start(pilot)
         await command(pilot, "model")
-        assert "\u2502 Models \u2502" in _names(the_app), _names(the_app)
+        # Amended 2026-12-06 (OMN-26620, operator design 2026-12-06: welcome cards and tab icons): the tab shows its icon and two spaces inside at 140 columns.
+        assert "\u2502  \u2b21  Models  \u2502" in _names(the_app), _names(the_app)
         assert screen_lines(the_app)[4].strip().startswith("Models"), screen_lines(
             the_app
         )[4]

@@ -28,7 +28,7 @@ from textual.screen import Screen
 from textual.timer import Timer
 from textual.widget import Widget
 from textual.widgets import Static
-from textual.widgets._toast import Toast
+from textual.widgets._toast import Toast, ToastRack
 
 from omnimarket.nodes.node_onex_setup_effect.cli_shell import HintLine
 
@@ -82,6 +82,7 @@ class ToastStack:
     ) -> None:
         for glyph in (*self._strip, self._glyphs[kind]):
             words = words.removeprefix(f"{glyph} ")
+        words = self._short(words)
         if seconds is None:
             seconds = self._seconds.get(kind, _UNTIL_ESC)
         note = Notification(
@@ -117,9 +118,29 @@ class ToastStack:
         self._app._notifications.add(note)
         self._app._refresh_notifications()
 
+    def _short(self, words: str) -> str:
+        """At most two lines of the toast's width, an ellipsis where it is cut."""
+        line = max(min(60, self._app.size.width // 2) - 6, 12)
+        room = 2 * line - 3
+        if len(words) <= room:
+            return words
+        return words[: room - 1].rstrip() + "\u2026"
+
+    def _seat(self) -> None:
+        """Seat the rack bottom right, just above the hint line or the prompt box."""
+        screen = self._app.screen
+        foot = next(iter(screen.query("#hint")), None) or next(
+            iter(screen.query("#promptrow")), None
+        )
+        racks = screen.query(ToastRack)
+        if foot is not None and racks:
+            above = max(screen.size.height - foot.region.y, 1)
+            racks.first().styles.margin = (0, 0, above, 0)
+
     def mark(self, tries: int = 20) -> None:
         """Give each drawn toast the classes that say what it is. Textual mounts
         a toast some refreshes after it is raised, so look again until it has."""
+        self._seat()
         marked = set()
         for toast in self._app.screen.query(Toast):
             kind = self._kinds.get(toast._notification.identity)
@@ -336,15 +357,39 @@ class NotificationStore:
         return not (isinstance(saved, dict) and saved.get("desktop") is False)
 
     @classmethod
-    def save(cls, on: bool) -> bool:
+    def _saved(cls) -> dict[str, object]:
+        try:
+            saved = json.loads(cls._path().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return saved if isinstance(saved, dict) else {}
+
+    @classmethod
+    def _write(cls, key: str, on: bool) -> bool:
+        """Keep ``key`` beside the other switches saved in the same file."""
         path = cls._path()
+        saved = {**cls._saved(), key: on}
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps({"desktop": on}), encoding="utf-8")
+            path.write_text(json.dumps(saved), encoding="utf-8")
         except OSError:
-            _LOG.warning("could not save the notification switch", exc_info=True)
+            _LOG.warning("could not save the %s switch", key, exc_info=True)
             return False
         return True
+
+    @classmethod
+    def save(cls, on: bool) -> bool:
+        return cls._write("desktop", on)
+
+    @classmethod
+    def load_motion(cls) -> bool:
+        """Settings' Motion switch (operator request 2026-12-06, E5): on unless
+        it was turned off."""
+        return cls._saved().get("motion") is not False
+
+    @classmethod
+    def save_motion(cls, on: bool) -> bool:
+        return cls._write("motion", on)
 
 
 __all__ = [

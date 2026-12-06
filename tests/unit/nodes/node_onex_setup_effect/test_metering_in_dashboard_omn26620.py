@@ -34,6 +34,7 @@ from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     settle,
     start,
     text_in,
+    usage,
 )
 
 __all__ = ["offline"]
@@ -148,7 +149,9 @@ async def test_usage_panel_says_empty_or_unreadable(
 ) -> None:
     """M2. One plain sentence, and `r` reads again."""
     backend = _backend(answer, fail=fail)
-    the_app = app(backend)
+    # Amended 2026-12-06 (OMN-26620, screen review R1-15): with a readable
+    # week By model shows the week, so the failed read is told with no week.
+    the_app = app(backend, reading=lambda: usage().model_copy(update={"days": ()}))
     async with the_app.run_test(size=(120, 34)) as pilot:
         await start(pilot)
         await command(pilot, "metering")

@@ -151,13 +151,18 @@ async def test_long_recent_title_is_one_line_with_outcome_beside_it(size):
         rows = [ln for ln in listed if LONG[:20] in ln]
         assert len(rows) == 1, "\n".join(lines)
         (row,) = rows
-        assert "…" in row, row
-        assert LONG[60:] not in row, row
-        # The model, then the whole outcome and the cost, right after the title.
+        # Amended 2026-12-06 (OMN-26620, operator: do all review items, R1-18
+        # columns use the panel width): the task takes the spare width, so a
+        # title that fits is whole and one that does not is cut with "…".
+        whole = LONG in row
+        assert whole or "…" in row, row
+        assert whole == (size == (200, 50)), (size, row)
+        # The model, then the whole outcome and the cost, after the title.
         assert "✓ Done " in row, row
         done = row.index("Done")
-        title_end = max(row.index("…"), row.index(LONG[:20]))
-        assert done - title_end <= 60, row
+        title_end = row.index(LONG[:20]) + (len(LONG) if whole else 0)
+        if not whole:
+            title_end = max(row.index("…"), row.index(LONG[:20]))
         assert QWEN in row[title_end:done], row
         # No scrollbar thumb in the list: the page says how many more there are.
         assert recent.styles.scrollbar_size_vertical == 0, (
@@ -204,7 +209,10 @@ async def test_panels_reach_the_key_line_at_29_and_30_rows(page, size):
         await command(pilot, page)
         lines = screen_lines(the_app)
         hint_y = one(the_app, "#hint").region.y
-        assert _lowest(the_app) >= hint_y - 1, (page, size, "\n".join(lines))
+        # Amended 2026-12-06 (OMN-26620, screen review R1-13): Docker and
+        # Settings hold no rows, so their panels fit their content.
+        if page not in ("docker", "settings"):
+            assert _lowest(the_app) >= hint_y - 1, (page, size, "\n".join(lines))
         assert not lines[hint_y - 1].strip(), (page, lines[hint_y - 1])
 
 

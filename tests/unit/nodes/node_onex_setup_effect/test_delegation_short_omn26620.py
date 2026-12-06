@@ -39,9 +39,11 @@ pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 
 _RESTART = "Restart Claude Code, or run /reload-plugins, to apply this."
 #: The fix delegation gives when it has nothing better to say.
+# Amended 2026-12-06 (OMN-26620, operator: plain plugin words): the refusal the
+# command gives now names only the onex plugin.
 _REFUSED = (
-    "The delegate skill could not be changed. Open Claude Code and check its "
-    "plugins, then try again."
+    "onex could not change the onex plugin in Claude Code. Open Claude Code and "
+    "check its plugins, then try again."
 )
 
 
@@ -112,7 +114,8 @@ async def test_a_refused_switch_keeps_the_switch_and_all_of_the_note(
         note = made.screen.query_one("#dnote")
         said = " ".join(str(note.render()).split())
         assert _REFUSED in said, said
-        assert "not switched off" in _words(made), shown
+        # Amended 2026-12-06 (OMN-26620, operator report and screen review R1: one plain sentence, the switch agrees)
+        assert "onex could not change the onex plugin" in _words(made)
         box = made.screen.query_one("#dnote-box")
         panel = made.screen.query_one("#claude-panel")
         assert panel.content_region.contains_region(box.region), shown

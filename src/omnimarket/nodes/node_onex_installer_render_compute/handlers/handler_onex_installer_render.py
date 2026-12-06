@@ -587,7 +587,7 @@ EOF
         restart_dashboard "$bin_dir/onex"
     fi
     path_guidance "$bin_dir"
-    say "Done. Run 'onex' to open ONEX: use /config to set up a model, then type a task to delegate it."
+    say "Done. Run 'onex' to open onex: use /config to set up a model, then type a task to delegate it."
     ready_card "$bin_dir/onex" "$reported"
 }
 

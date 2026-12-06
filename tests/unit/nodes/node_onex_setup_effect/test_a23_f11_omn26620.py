@@ -94,10 +94,14 @@ async def test_docker_running_is_ansi_green(theme):
 @pytest.mark.parametrize("theme", ANSI)
 async def test_usage_problem_is_ansi_warning(theme):
     """G1."""
-    the_app = app()
+    # Amended 2026-12-06 (OMN-26620, screen review R1-15): "Could not read"
+    # shows only when nothing was read; with a readable week By model shows
+    # the week, so this case reads no week and opens By model as /metering.
+    the_app = app(reading=lambda: usage().model_copy(update={"days": ()}))
     async with the_app.run_test(size=(120, 34)) as pilot:
         await start(pilot, theme)
         await command(pilot, "dashboard")
+        the_app.screen.focus_usage = True
         the_app.screen._metering = "failed"
         the_app.screen._show_metering()
         await settle(pilot, 6)

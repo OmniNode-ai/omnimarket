@@ -70,7 +70,8 @@ async def test_the_guide_and_the_diagram_go_away_once_you_start() -> None:
     )
     assert welcome.guide.title not in text
     assert welcome.diagram.heading not in text
-    assert "Smart Routing" not in text
+    # Amended 2026-12-06 (OMN-26620, operator design 2026-12-06: welcome cards and tab icons): the hub says Smart routing.
+    assert "Smart routing" not in text
 
 
 async def test_the_guide_arrows_are_still() -> None:

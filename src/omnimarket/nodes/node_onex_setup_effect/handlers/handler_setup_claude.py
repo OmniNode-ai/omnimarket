@@ -77,6 +77,24 @@ SWITCH_OVERRIDE_FIX = (
 )
 
 
+#: The installed onex plugin package is older than this onex: its delegation
+#: installer does not know --developer-hooks (omninode-claude 0.28.0 exits 2
+#: with "unknown argument: --developer-hooks", operator report 2026-12-06).
+PLUGIN_OUT_OF_DATE_FIX = (
+    "Your onex plugin is out of date. Run onex update, then turn delegation on again."
+)
+_UNKNOWN_DEVELOPER_OPTION = "unknown argument: --developer-hooks"
+#: The installer's exit code for an argument it does not know.
+_USAGE_EXIT = 2
+
+
+class PluginOutOfDateError(SetupStepRefusedError):
+    """The installed onex plugin cannot do what this onex asks of it."""
+
+    def __init__(self) -> None:
+        super().__init__(PLUGIN_OUT_OF_DATE_FIX)
+
+
 def _settings_problem(step: str, error: ClaudeSettingsError) -> ModelSetupObservation:
     return ModelSetupObservation(
         step=step,
@@ -247,6 +265,12 @@ class HandlerSetupClaude:
                 for refusal in _INSTALLER_REFUSALS:
                     if refusal in lines:
                         raise SetupStepRefusedError(refusal)
+                if (
+                    result.returncode == _USAGE_EXIT
+                    and "--developer-hooks" in argv
+                    and _UNKNOWN_DEVELOPER_OPTION in result.stderr
+                ):
+                    raise PluginOutOfDateError
             if network and attempt < 2:
                 time.sleep(5)
         raise RuntimeError(

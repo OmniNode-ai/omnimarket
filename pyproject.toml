@@ -353,6 +353,7 @@ store_valkey = "omnimarket.handlers.overlay_store.backend_valkey:BackendValkey"
 
 [project.entry-points."onex.doctor"]
 dashboard = "omnimarket.nodes.node_onex_setup_effect.doctor_check_dashboard:CheckDashboard"
+delegation = "omnimarket.nodes.node_onex_setup_effect.doctor_check_delegation:CheckDelegationLog"
 
 [project.entry-points."onex.nodes"]
 node_ab_compare_orchestrator = "omnimarket.nodes.node_ab_compare_orchestrator"

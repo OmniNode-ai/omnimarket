@@ -77,6 +77,8 @@ _TEXT = (
     "info",
     "warning",
     "error",
+    "violet",
+    "faster",
 )
 #: The roles drawn as marks: lines, tracks and bars, not words.
 _MARKS = ("border", "toggle_on", "toggle_off", "route_cheap", "route_fallback")
@@ -98,6 +100,20 @@ _MUTED: float = 0.6
 
 _BUILT: dict[tuple[int, str], ModelTuiTheme] = {}
 
+
+def theme_label(name: str) -> str:
+    """A theme by its plain name: onex's own as Dark and Light, a terminal theme
+    after "Terminal", any other by its own name in words (screen review R1-16)."""
+    words = tui_design().words
+    own = words.get("theme_name_" + name.replace("-", "_"))
+    if own:
+        return own
+    if name.startswith("ansi-"):
+        return f"{words['theme_name_terminal']} {name[5:].replace('-', ' ')}"
+    text = name.replace("-", " ").replace("_", " ")
+    return text[:1].upper() + text[1:]
+
+
 #: An ANSI theme's tokens: words in the terminal's own foreground, muted
 #: words its bright black, states its named colours; no truecolour of
 #: onex-dark's, which reads 1.2:1 on a light terminal (Amendment 23, AC155).
@@ -109,7 +125,7 @@ _TERMINAL_TOKENS: dict[str, Any] = {
     "accent": "ansi_default",
     "info": "ansi_blue",
     "success": "ansi_green",
-    "warning": "ansi_yellow",
+    "warning": "ansi_bright_red",
     "error": "ansi_red",
     "muted": "ansi_bright_black",
     "background": "ansi_default",
@@ -121,7 +137,9 @@ _TERMINAL_TOKENS: dict[str, Any] = {
     "toggle_off": "ansi_bright_black",
     "tab_open_fill": "ansi_default",
     "route_cheap": "ansi_green",
-    "route_fallback": "ansi_yellow",
+    "route_fallback": "ansi_magenta",
+    "violet": "ansi_magenta",
+    "faster": "ansi_yellow",
     "select_tint": None,
 }
 

@@ -40,6 +40,7 @@ from omnibase_core.cli.cli_commands import cli
 from textual.pilot import Pilot
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
+from omnimarket.nodes.node_onex_setup_effect.cli_theme import theme_label
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     DashboardScreen,
     ModelTuiStatus,
@@ -208,7 +209,8 @@ async def test_settings_shows_account_environment_dashboard_and_theme(
         assert _EMAIL in shown
         assert "dev" in shown
         assert "https://dashboard.dev.test" in shown.split()
-        assert app.theme in shown
+        # Amended 2026-12-06 (OMN-26620, screen review R1-16)
+        assert theme_label(app.theme) in shown
         assert view.asked == [None]
 
 

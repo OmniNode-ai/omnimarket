@@ -131,13 +131,17 @@ async def _switch(read: str, on: bool) -> str:
         the_app.screen.set_all(on)
         await pilot.press("ctrl+s")
         await d.settle(pilot, 12)
-        return " ".join(d.screen_text(the_app).split())
+        # Amended 2026-12-06 (OMN-26620, screen review R1-04): the note's own
+        # words too, as they wrap beside Today at 80x24.
+        note = str(the_app.screen.query_one("#dnote").render())
+        return " ".join((d.screen_text(the_app) + " " + note).split())
 
 
 async def test_a_disagreeing_switch_does_not_say_you_can_delegate() -> None:
     shown = await _switch("off", on=True)
-    assert "still reports it off" in shown, shown
-    assert "Now you can delegate" not in shown, shown
+    # Amended 2026-12-06 (OMN-26620, operator report and screen review R1: one plain sentence, the switch agrees) (R1-04)
+    assert "Restart Claude Code to start using it" in shown, shown
+    assert "Claude Code sends tasks" not in shown, shown
 
 
 async def test_an_open_tab_that_is_on_still_says_you_can_delegate() -> None:
@@ -146,7 +150,8 @@ async def test_an_open_tab_that_is_on_still_says_you_can_delegate() -> None:
         await d.start(pilot)
         await d.command(pilot, "delegation")
         shown = " ".join(d.screen_text(the_app).split())
-    assert "Now you can delegate" in shown, shown
+    # Amended 2026-12-06 (OMN-26620, operator: plain plugin words)
+    assert "Claude Code sends tasks" in shown, shown
 
 
 # Item 6: "Claude Code" is never split across two lines in the Today panel.

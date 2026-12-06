@@ -598,5 +598,7 @@ def test_the_last_line_sends_the_customer_to_the_tui() -> None:
         if line.strip().startswith('say "Done.')
     ]
     assert len(last) == 1, last
-    assert "Run 'onex' to open ONEX" in last[0]
+    # Amended 2026-12-06 (OMN-26620, customer E2E: the product is "onex" in lowercase).
+    assert "Run 'onex' to open onex" in last[0]
+    assert "ONEX" not in last[0]
     assert "/config" in last[0]

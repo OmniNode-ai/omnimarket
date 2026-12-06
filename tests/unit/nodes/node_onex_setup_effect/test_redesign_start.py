@@ -101,7 +101,8 @@ async def test_tips_show_on_the_first_launch_only(width: int, height: int) -> No
     """D3: the second launch of the same install shows no tips."""
     # Amended 2026-12-06 (OMN-26620 Amendment 23, item 21): the first tip follows
     # the setup state; models and delegation on read as ready (AC133).
-    tip = tui_design().words["tips_ready"]
+    # Amended 2026-12-06 (OMN-26620, screen review R1-10): the next-step line shows on every launch, not the first only.
+    tip = tui_design().words["next_ready"]
     first = OnexTui(load_status=_ready)
     async with first.run_test(size=(width, height)) as pilot:
         await _launch(pilot)
@@ -109,7 +110,7 @@ async def test_tips_show_on_the_first_launch_only(width: int, height: int) -> No
     second = OnexTui(load_status=_ready)
     async with second.run_test(size=(width, height)) as pilot:
         await _launch(pilot)
-        assert tip not in _screen_text(second)
+        assert tip in _screen_text(second)
         assert second.query_one("#prompt", Input).region.bottom <= height
 
 
