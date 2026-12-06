@@ -9,7 +9,7 @@
 ``shadow``   check every open pull request of the overlay's shadow repositories, append one row, hold nothing.
 ``lookup``   ``--question Q --repo R`` and the question's argument (locate: ``--target``, a node name, contract path or workflow path): one MATCH row per answer, then a LOOKUP line
              carrying the answered commit's time and the read time. ``--host H`` reads the overlay from the
-             overlays clone the lab host table declares for H; ``--retention-versions N`` is the caller's
+             overlay clone the lab host table declares for H; ``--retention-versions N`` is the caller's
              lookup block where the overlay carries none.
 ``schedule`` install | uninstall | status | run-now, for a host in the overlay; ``--unit shadow`` is the shadow's timer.
 
@@ -50,6 +50,7 @@ from omnimarket.handlers.node_overlay_resolved_roots import (
 )
 from omnimarket.handlers.rules_overlay_root_declared import (
     HOST_TABLE_OVERLAY,
+    OVERLAYS_REPO,
     OverlayRootRefusedError,
     declared_overlay_root,
     refuse_undeclared_overlay_root,
@@ -129,6 +130,7 @@ from omnimarket.nodes.node_reading_writer_effect.adapters.ledger_adapters import
 )
 
 LATEST_RESULT = "code-graph-latest.json"
+CLONE_DIR = OVERLAYS_REPO.rsplit("/", 1)[1]
 #: The contract block each ``schedule --unit`` names.
 SCHEDULE_BLOCKS = {
     "nightly": "schedule",
@@ -161,13 +163,13 @@ _VERSIONS: dict[int, InMemoryVersionStore] = {}
 def declared_lookup_roots(
     host: str, omni_root: Path, environ: Mapping[str, str] | None = None
 ) -> dict[str, str]:
-    """The environment with the overlays clone the lab host table declares for ``host`` read first.
+    """The environment with the overlay clone the lab host table declares for ``host`` read first.
 
     The table is the first ``lab_hosts/overlay.yaml`` under the roots in ``ONEX_SKILL_OVERLAY_ROOTS``,
     then under the two registry-relative places the table itself declares clones at
-    (``$OMNI_HOME/overlays`` and ``$OMNI_HOME/../overlays``). Refuses with
+    (the declared clone directory under ``$OMNI_HOME`` and under its parent). Refuses with
     :class:`OverlayRootRefusedError` when no table is found, the table cannot be read or is not a
-    mapping, the table declares no overlays clone for the host, the declared clone holds no overlay of
+    mapping, the table declares no overlay clone for the host, the declared clone holds no overlay of
     this node, or the host the overlay names in its ``host_env`` is set and is not ``host``.
     """
     env = dict(os.environ if environ is None else environ)
@@ -177,8 +179,8 @@ def declared_lookup_roots(
     ]
     candidates = [
         *roots,
-        omni_root / "overlays" / "overlays",
-        omni_root.parent / "overlays" / "overlays",
+        omni_root / CLONE_DIR / CLONE_DIR,
+        omni_root.parent / CLONE_DIR / CLONE_DIR,
     ]
     table = next(
         (
@@ -204,7 +206,7 @@ def declared_lookup_roots(
     declared = declared_overlay_root(document, host, omni_root)
     if not (declared / NODE_NAME / OVERLAY_FILE_NAME).is_file():
         raise OverlayRootRefusedError(
-            f"{host}: the declared overlays clone {declared} holds no {NODE_NAME}/{OVERLAY_FILE_NAME}"
+            f"{host}: the declared overlay clone {declared} holds no {NODE_NAME}/{OVERLAY_FILE_NAME}"
         )
     env[OVERLAY_ROOTS_ENV] = os.pathsep.join(
         [str(declared), *(str(root) for root in roots)]
@@ -212,7 +214,7 @@ def declared_lookup_roots(
     running = env.get(load_overlay(env).ledger_append.host_env, "").strip()
     if running and running != host:
         raise OverlayRootRefusedError(
-            f"{host}: this process runs as host {running}, so the overlays clone declared for {host} "
+            f"{host}: this process runs as host {running}, so the overlay clone declared for {host} "
             f"is not the one on this host"
         )
     return env
@@ -780,7 +782,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         lookup.add_argument(
             "--host",
-            help="read the overlay from the overlays clone the lab host table declares for this host",
+            help="read the overlay from the overlay clone the lab host table declares for this host",
         )
         lookup.add_argument(
             "--workspace-root",
