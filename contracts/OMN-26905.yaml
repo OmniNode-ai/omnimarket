@@ -1,11 +1,16 @@
 schema_version: 1.0.0
 ticket_id: OMN-26905
 title: Delegation routing picks Qwen4-35B-A3B on the PC for real local tasks
-summary: First rung of OMN-26905 - the lab host row accepts extra serving ports beside model_port, so a host can declare :8112 beside :8111. The routing overlay rung that delivers AC1 to AC4 follows in a later change, which carries those bindings; this contract lists no criterion because this change finishes none.
+summary: First rung of OMN-26905 - the lab host row accepts extra serving ports beside model_port, so a host can declare :8112 beside :8111. The routing overlay rung that delivers AC1 to AC4 follows in a later change, which carries those bindings; this contract declares AC1 for the prerequisite item to bind and finishes none of AC1 to AC4.
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
-requirements: []
+requirements:
+- id: req-omn26905-routing-rung
+  statement: Delegation routing reaches Qwen4-35B-A3B on the PC as an ordinary local rung. This change adds only the host-row column the rung needs; the rung itself follows.
+  acceptance:
+  - id: AC1
+    statement: "AC1: the delegation routing declaration carries Qwen4-35B-A3B as an ordinary (not pin-only) local rung on dev, reached at the PC's Tailscale address -- falsifier: the rendered dev routing has no rung for it, or marks it explicit_pin_only"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -13,8 +18,9 @@ emergency_bypass:
   follow_up_ticket_id: ''
 dod_evidence:
 - id: dod-omn26905-host-row-extra-model-ports
-  description: The lab host row model accepts an optional extra_model_ports tuple beside model_port (8111 with 8112), refuses a port outside 1 to 65535, a repeat, the model_port itself, and extra ports with no model_port, and the table loader reads the cell. Prerequisite of the routing rung; it binds no AC because AC1 to AC4 are about the routing declaration and its running receipts.
+  description: The lab host row model accepts an optional extra_model_ports tuple beside model_port (8111 with 8112), refuses a port outside 1 to 65535, a repeat, the model_port itself, and extra ports with no model_port, and the table loader reads the cell. Prerequisite of the routing rung; it is bound to AC1 only as that criterion's prerequisite (the second port a rung at :8112 needs), not as proof of AC1; AC1 to AC4 are about the routing declaration and its running receipts and none is finished here.
   source: manual
+  binds_ac: [AC1]
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/models/test_lab_host_row_extra_model_ports_omn26905.py -q --no-cov -n 0 -p no:randomly
