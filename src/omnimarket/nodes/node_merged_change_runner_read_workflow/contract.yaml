@@ -60,6 +60,9 @@ runtime_dispatch:
     The Temporal schedule runner_read.schedule_id runs one readiness check every
     ready_edge.probe_interval_seconds. The schedule command creates or updates it. The start command
     is an explicit full-read diagnostic. The registry_module_tick unit hosts the worker.
+  on_demand:
+    command: python -m omnimarket.nodes.node_merged_change_runner_read_workflow schedule | start --wait, which create the Temporal schedule or run one full read
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: orchestrator
   purity: effectful
