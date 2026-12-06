@@ -5,9 +5,11 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
+from pydantic import JsonValue
 
 from omnimarket.handlers.overlay_store.snapshot_root import render_document
 from omnimarket.nodes.node_overlay_setting_set_effect.models.model_overlay_setting_set_request import (
@@ -39,10 +41,10 @@ def _overlay(**fields: object) -> ModelSecretStoreOverlay:
     return ModelSecretStoreOverlay.model_validate({"provider": "fake", **fields})
 
 
-def _render(root: Path, document: object) -> None:
+def _render(root: Path, document: Mapping[str, JsonValue]) -> None:
     target = root / "node_secret_store_effect" / "overlay.yaml"
     target.parent.mkdir(parents=True)
-    target.write_bytes(render_document(document))  # type: ignore[arg-type]
+    target.write_bytes(render_document(document))
 
 
 async def test_the_rendered_reference_resolves_the_alias(
