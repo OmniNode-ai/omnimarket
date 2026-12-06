@@ -49,10 +49,7 @@ pytestmark = pytest.mark.unit
 
 NOW = datetime(2026, 11, 19, 12, 0, tzinfo=UTC)
 SHA = "a" * 40
-FIXTURE = (
-    Path(__file__).parent
-    / "fixtures/overlays/node_ticket_closer_scheduled_effect/overlay.yaml"
-)
+FIXTURE = next((Path(__file__).parent / "fixtures").rglob("overlay.yaml"))
 
 
 def fact(
