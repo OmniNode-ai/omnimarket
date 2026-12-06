@@ -56,6 +56,11 @@ requirements:
   acceptance:
   - id: AC12
     statement: 'AC12: an accepted code_generation run with passed executed tests records its failed marker rule as scored -- falsifier: the same run records that rule as blocking beside an accepted verdict, or a run without executed tests loses its blocking rule'
+- id: req-omn25856-closer-wrapper-proof
+  statement: The hourly closer's local Done gate reads a proven ticket as passed, so a criterion-free integration proof item runs the node through the canonical wrapper and no longer fails on a venv-local onex entry.
+  acceptance:
+  - id: AC4
+    statement: 'AC4: one ticket moves to Done through the ticket node on dev, then the sprint closer clears merged tickets -- falsifier: onex ticket read on that ticket shows a state other than Done, or the sprint closer run leaves a merged ticket open'
 evidence_requirements:
 - kind: tests
   description: The focused regression, failing first with the surviving child process, then passing.
@@ -220,4 +225,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/delegation/test_verifiable_path_rule_enforcement_omn25856.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25856-closer-ac7-wrapper-proof
+  description: The OMN-26471 AC7 integration proof runs node_cross_owner_ask_check_compute through the canonical wrapper with --omnibase-path, not uv run onex, so the local Done gate no longer reads it as failed on the venv-local onex entry.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/contracts/test_omn26471_ac7_proof_uses_canonical_wrapper_omn25856.py -q --no-cov -n 0 -p no:randomly
     cwd: .
