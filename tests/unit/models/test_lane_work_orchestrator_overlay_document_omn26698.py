@@ -41,6 +41,11 @@ _DOC: dict[str, Any] = {
         "omnimarket": ["uv", "run", "pytest", "tests/unit", "-m", "unit"],
         "default": ["uv", "run", "pytest", "-x", "-q"],
     },
+    "worker_start": {
+        "target_host": "lab-pool",
+        "repo": "OmniNode-ai/omnimarket",
+        "argv": ["onex", "run-node", "node_remote_lane_start_orchestrator"],
+    },
     "reducer": {"repeat_bound": 2, "help_budget": 3},
     "help_tiers": [
         {
