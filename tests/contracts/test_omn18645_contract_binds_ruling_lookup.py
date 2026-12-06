@@ -100,10 +100,26 @@ def test_pinned_criteria_accompany_the_lookup_the_change_adds() -> None:
     assert RULING_LOOKUP_FORMS == ("lane", "row_ref")
     pins = [i for i in _items() if i["id"] == "dod-omn18645-ac2-ac6-pins"]
     assert len(pins) == 1
-    assert [b["label"] for b in pins[0]["ac_bindings"]] == [
+    records = _contract()["context"]["ac_binding_provenance"][pins[0]["id"]]
+    assert [b["label"] for b in records] == [
         "AC2",
         "AC3",
         "AC4",
         "AC5",
         "AC6",
     ]
+
+
+def test_no_item_carries_an_ac_bindings_key_the_records_live_in_context() -> None:
+    """The repo bans ``ac_bindings`` on an item; the records sit under ``context``."""
+    assert all("ac_bindings" not in item for item in _items())
+    provenance = _contract()["context"]["ac_binding_provenance"]
+    assert set(provenance) == {
+        "dod-omn18645-ruling-lookup",
+        "dod-omn18645-ac2-ac6-pins",
+    }
+    item_ids = {item["id"] for item in _items()}
+    assert set(provenance) <= item_ids
+    for records in provenance.values():
+        for record in records:
+            assert len(record["criterion_hash"]) == 64
