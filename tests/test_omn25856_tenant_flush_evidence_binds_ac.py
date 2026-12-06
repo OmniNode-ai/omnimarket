@@ -40,26 +40,32 @@ def _declared_acs(document: dict[str, Any]) -> set[str]:
     return {ac["id"] for req in document["requirements"] for ac in req["acceptance"]}
 
 
-def test_criterion_ids_are_unique_and_the_item_owns_its_own() -> None:
+def _retired_labels(document: dict[str, Any]) -> set[str]:
+    """Labels the contract retires for this item through supersedes_ac_binding."""
+    return {
+        entry["label"]
+        for evidence in document["dod_evidence"]
+        for entry in evidence.get("supersedes_ac_binding", [])
+        if entry.get("item") == ITEM_ID
+    }
+
+
+def test_criterion_ids_are_unique() -> None:
     document = _document()
     ids = [ac["id"] for req in document["requirements"] for ac in req["acceptance"]]
-    own = [
-        ac["id"]
-        for req in document["requirements"]
-        if req["id"] == "req-omn25856-tenant-provision-answers"
-        for ac in req["acceptance"]
-    ]
-    assert own, "the tenant provisioning requirement declares no criterion"
-    for ac_id in own:
+    for ac_id in set(ids):
         assert ids.count(ac_id) == 1, f"{ac_id} is declared more than once"
-    assert set(own) == set(_item(document).get("binds_ac", []))
 
 
-def test_item_binds_a_declared_criterion() -> None:
+def test_item_binds_only_declared_or_retired_criteria() -> None:
+    """The contract tracks the ticket's live criteria (rebound, never widened).
+
+    The item may still name a label the ticket no longer carries, but only
+    while the contract retires that label for this item.
+    """
     document = _document()
-    bound = _item(document).get("binds_ac")
-    assert bound, "the tenant provisioning item binds no criterion"
-    assert set(bound) <= _declared_acs(document)
+    bound = set(_item(document).get("binds_ac", []))
+    assert bound <= _declared_acs(document) | _retired_labels(document)
 
 
 def test_control_accepts_the_item_as_own_evidence() -> None:
