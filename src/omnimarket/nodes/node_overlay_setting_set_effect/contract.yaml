@@ -209,6 +209,15 @@ settable_settings:
     key: cache_seconds
     path: cache_seconds
     document_model: "omnimarket.models.overlay_documents.model_goal_scope_ticket_rule_overlay:ModelGoalScopeTicketRuleOverlay"
+  # OMN-20266: where this deployment's store keeps the secret a declared reference (llm.<provider>.<name>) names: a map of alias to an
+  # /shared/env path, read by node_secret_store_effect from the store-rendered overlay. The value is a path, never a secret; anything
+  # that is not an /shared/env path is refused. The set replaces the whole map.
+  - overlay_id: node_secret_store_effect
+    loader_asserted: false
+    key: secret_store.references
+    path: secret_store/references
+    document_model: "omnimarket.models.overlay_documents.model_secret_store_references_overlay:ModelSecretStoreReferencesOverlay"
+    first_document: {secret_store: {}}
 config:
   # The live record the set builds on must have been loaded within this many seconds: the loader asserts every overlay
   # each cycle, so an older record means the read did not reach the newest one, and a set built on it would replace newer settings.

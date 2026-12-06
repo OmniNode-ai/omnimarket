@@ -19,10 +19,14 @@ interface_change: true
 interfaces_touched: ["public_api"]
 requirements:
   - id: "req-omn20266-refresh-origin-head"
-    statement: "The provision fast-forward compares a clone's branch with the remote's current default branch."
+    statement: "The lab pool refuses to place a unit on a host whose parity record fails for what the unit needs."
     acceptance:
       - id: "AC1"
-        statement: "AC1: a clone cut while main was the default, now on dev after the remote default became dev, is provisioned (origin/HEAD is re-read as dev) and a clone on a branch that is not the remote default is still refused -- falsifier: uv run pytest tests/nodes/node_clone_parity_compute -q --no-cov -k provision_fast_forward"
+        statement: "AC1: A committed per-host parity probe reports, for each pool host, the required canonical clones present at origin tip, the dispatch venv's omnimarket revision against the launching host's, gh auth status, and pytest importable, as one typed record per host -- falsifier: uv run pytest -k lab_host_parity_probe on a fixture host missing one clone, asserting a parity-failed record naming it"
+      - id: "AC2"
+        statement: "AC2: Placement refuses (or skips with the reason recorded) a host whose latest parity record fails for anything the unit's declared needs name, instead of placing the unit -- falsifier: uv run pytest -k placement_skips_parity_failed_host"
+      - id: "AC3"
+        statement: "AC3: The probe runs on the pool's existing schedule and its failures appear in queue-status as a DEGRADED line naming the host and the missing item -- falsifier: a queue-status run against a recorded parity failure prints that line"
 evidence_requirements:
   - kind: "tests"
     description: "Provision fast-forward regressions against fixture remotes."
@@ -85,4 +89,70 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "bash -o pipefail -c 'gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_remote_lane_effect/run_retention.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -F \"ModelRemoteLaneRetentionRequest.model_validate_json(\" > /dev/null'"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn20266-secretrefs-settable"
+    description: >-
+      Hosted check with no broker, database or host credentials: secret_store.references is a declared setting of
+      node_secret_store_effect that accepts only a map of alias to an /shared/env path, and the secret store node resolves an
+      alias through the reference the store-rendered overlay holds. Fails at the merge base, where the setting is undeclared and
+      the node reads references only from the machine's config. Binds none of the ticket's AC1, AC2 or AC3.
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_secret_store_references.py tests/unit/nodes/node_secret_store_effect/test_store_rendered_references.py -q --no-cov --refuse-skips"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn20266-secretrefs-integration-proof"
+    description: "Run the two reference tests on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check. It binds no acceptance criterion."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: "uv run --frozen onex lab-work run --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-20266 --kind test -- uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_secret_store_references.py tests/unit/nodes/node_secret_store_effect/test_store_rendered_references.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn20266-retire-stale-ac-claims"
+    description: "The live ticket OMN-20266 carries AC1 to AC3 only. This contract's claim on DOD1 (a closeout dispatch entrypoint, a deleted criterion) and its earlier claim on AC1 (the provision fast-forward, whose criterion text was replaced by the per-host parity probe) are retired by entry; each retired item still runs its own checks. The retirement tests pass at the head."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/nodes/node_dod_verify/test_omn_18406_retire_deleted_criterion.py -q --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
+    supersedes_ac_binding:
+      - item: "dod-omn20266-closeout-dispatch-cli"
+        label: "DOD1"
+        reason_kind: no_longer_applicable
+        reason: "The live ticket OMN-20266 carries AC1 to AC3 only, so DOD1 is no longer on it; the item still runs its own checks."
+        retired_by: "q-gp7418-0145c"
+        retired_at: "2026-12-06T02:30:00Z"
+      - item: "dod-omn20266-ac1-refresh-origin-head"
+        label: "AC1"
+        reason_kind: no_longer_applicable
+        reason: "The live AC1 is now the per-host parity probe, not the provision fast-forward this item evidences; the item still runs its own checks."
+        retired_by: "q-gp7418-0145c"
+        retired_at: "2026-12-06T02:30:00Z"
+  - id: "dod-omn20266-ac1-live-criterion"
+    description: "AC1 of the live ticket, bound to the criterion's own falsifier. Not delivered by this change and carries no acceptance pin, because no second lane has re-run a passing check for it: the check runs only at the local Done gate, where it fails until the probe, placement or queue-status work lands."
+    source: "manual"
+    execution_scope: local_done_gate
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "command"
+        check_value: "uv run --frozen pytest -k lab_host_parity_probe -q --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn20266-ac2-live-criterion"
+    description: "AC2 of the live ticket, bound to the criterion's own falsifier. Not delivered by this change and carries no acceptance pin, because no second lane has re-run a passing check for it: the check runs only at the local Done gate, where it fails until the probe, placement or queue-status work lands."
+    source: "manual"
+    execution_scope: local_done_gate
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "command"
+        check_value: "uv run --frozen pytest -k placement_skips_parity_failed_host -q --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn20266-ac3-live-criterion"
+    description: "AC3 of the live ticket, bound to the criterion's own falsifier. Not delivered by this change and carries no acceptance pin, because no second lane has re-run a passing check for it: the check runs only at the local Done gate, where it fails until the probe, placement or queue-status work lands."
+    source: "manual"
+    execution_scope: local_done_gate
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "command"
+        check_value: "uv run --frozen pytest -k queue_status_parity_degraded -q --no-cov"
         cwd: "${OMNI_HOME}/omnimarket"
