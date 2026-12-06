@@ -112,3 +112,14 @@ dod_evidence:
           tests/unit/nodes/node_pr_landing_decision_compute
           -q -n 0 --no-cov --refuse-skips
         cwd: "."
+  - id: "dod-omn26213-overlay-main-load-ruling-register"
+    description: "The ruling register models read the overlays-main documents: an allowed_commands entry matches the argv prefix token for token, and the route accepts total_timeout_seconds."
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest
+          tests/unit/nodes/node_ruling_register_effect/test_ruling_register_effect.py
+          -k "multi_token or total_timeout" -q --no-cov
+        cwd: "."

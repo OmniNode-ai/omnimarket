@@ -667,3 +667,24 @@ def test_failing_control_an_accepted_nonzero_exit_judges_false_not_unread() -> N
     assert judged_result.verdicts[0].verdict is EnumRulingVerdict.FALSE
     assert judged_result.verdicts[0].detail == "exit 1"
     assert judged_result.false_count == 1
+
+
+def test_a_multi_token_allowed_command_matches_the_argv_prefix() -> None:
+    """An entry such as ``sh -c`` admits a row whose argv starts with those tokens and
+    refuses ``sh`` run another way."""
+    policy = ModelRulingRegisterPolicy(
+        max_reading_age_seconds=600,
+        rows=(row("row-sh", argv=("sh", "-c", "uptime")),),
+        allowed_commands=("sh -c",),
+    )
+    assert policy.allowed_commands == ("sh -c",)
+    with pytest.raises(ValueError, match="row row-bare runs sh"):
+        ModelRulingRegisterPolicy(
+            max_reading_age_seconds=600,
+            rows=(row("row-bare", argv=("sh", "script.sh")),),
+            allowed_commands=("sh -c",),
+        )
+
+
+def test_the_route_accepts_total_timeout_seconds() -> None:
+    assert route(total_timeout_seconds=25).total_timeout_seconds == 25
