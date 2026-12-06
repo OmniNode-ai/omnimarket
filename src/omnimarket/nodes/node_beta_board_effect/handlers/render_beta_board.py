@@ -55,6 +55,11 @@ def _row(c: ModelCriterionState) -> str:
     reads = "; ".join(
         f"{escape(s.source_id)}: {escape(s.state)}"
         + (f" ({escape(s.detail)})" if s.detail else "")
+        + (
+            f" [{escape(s.ref)}, {escape(_clock(s.observed_at))}]"
+            if s.ref and s.observed_at
+            else ""
+        )
         for s in c.sources
     )
     return (

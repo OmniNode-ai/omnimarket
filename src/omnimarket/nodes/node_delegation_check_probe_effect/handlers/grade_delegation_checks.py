@@ -305,7 +305,12 @@ def grade_c17(obs: ModelSurfaceObservation) -> tuple[ModelCheckClause, ...]:
             ok=install_ok,
             detail="the guide's own install line ran clean on the interpreter it names and onex delegate --help answers"
             if install_ok
-            else f"install rc {obs.install_rc}, interpreter matches {obs.install_interpreter_matches}, help answers {obs.help_answers}",
+            else f"install rc {obs.install_rc}, interpreter matches {obs.install_interpreter_matches}, help answers {obs.help_answers}"
+            + (
+                ""
+                if obs.install_linked_onex
+                else "; the install linked no onex into the tool bin directory, so its package declares no onex launcher"
+            ),
         ),
         ModelCheckClause(
             name="parameter_audit",
