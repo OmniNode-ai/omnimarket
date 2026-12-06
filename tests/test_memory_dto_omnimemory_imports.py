@@ -130,8 +130,8 @@ def test_memory_effect_schema_refs_resolve_to_canonical_classes(node_name: str) 
 def test_memory_retrieval_response_topic_carries_the_response_schema() -> None:
     """The retrieval node's published response topic is bound to the canonical response model."""
     response_topic = "onex.evt.omnimemory.memory-retrieval-response.v1"
-    contract_path = Path(
-        resources.files("omnimarket.nodes")  # type: ignore[arg-type]
+    contract_path = (
+        Path(str(resources.files("omnimarket.nodes")))
         / "node_memory_retrieval_effect"
         / "contract.yaml"
     )
