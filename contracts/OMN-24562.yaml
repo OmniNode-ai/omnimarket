@@ -29,6 +29,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_lab_disk_watermark_effect/test_inode_alarm_omn24562.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
+  supersedes_ac_binding:
+  - item: dod-omn24562-alert-channel-post-policy
+    label: AC13
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 now carries AC1 only (the ruling mechanism criterion), so AC13 is no longer on it: a criterion this contract declared on its own for a merged or separate change. dod-omn24562-alert-channel-post-policy still runs its own checks.'
+    retired_by: q-redomnima7054-0041c
+    retired_at: '2026-12-06T01:40:00Z'
+
+
 - id: dod-omn24562-integration-proof
   description: the watermark tests run on a lab host at the pushed head; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check
   source: manual
@@ -314,6 +323,7 @@ dod_evidence:
     check_value: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_lab_wide_alarm_one_sender_omn24562.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 
+
 - id: dod-omn24562-guard-exit69-retry
   description: 'AC16: one read that exits 69 is retried and judged, two leave the guard unchecked with nothing sent (failing control: the two-refusal test fails if the guard clears unread, the one-refusal test fails if the retry is dropped).'
   source: manual
@@ -422,12 +432,6 @@ dod_evidence:
     label: AC13
     reason_kind: no_longer_applicable
     reason: 'The live ticket OMN-24562 now carries AC1 only (the ruling mechanism criterion), so AC13 is no longer on it: a criterion this contract declared on its own for a merged or separate change. dod-omn24562-silent-alarm-append-bus-command still runs its own checks.'
-    retired_by: q-redomnima7054-0041c
-    retired_at: '2026-12-06T01:40:00Z'
-  - item: dod-omn24562-alert-channel-post-policy
-    label: AC13
-    reason_kind: no_longer_applicable
-    reason: 'The live ticket OMN-24562 now carries AC1 only (the ruling mechanism criterion), so AC13 is no longer on it: a criterion this contract declared on its own for a merged or separate change. dod-omn24562-alert-channel-post-policy still runs its own checks.'
     retired_by: q-redomnima7054-0041c
     retired_at: '2026-12-06T01:40:00Z'
   - item: dod-omn24562-guard-exit69-retry
