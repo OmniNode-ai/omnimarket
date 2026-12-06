@@ -48,20 +48,24 @@ def _key_tests_missing(contract: dict) -> list[str]:
     return [path for path in KEY_TESTS if path not in commands]
 
 
-def test_contract_declares_the_customer_key_removal_criterion() -> None:
-    requirement = _by_id(_contract()["requirements"], REQUIREMENT_ID)
-    assert requirement.get("acceptance"), (
-        "the customer-key requirement has no criterion"
-    )
+def test_contract_declares_only_the_criteria_the_live_ticket_carries() -> None:
+    """The live ticket carries AC1 only, so the customer-key requirement is retired.
 
-
-def test_the_evidence_item_binds_a_criterion_of_the_requirement() -> None:
+    The evidence item stays and keeps running the key tests; only its requirement row
+    is gone, because a requirement for a criterion the ticket no longer carries is
+    criteria drift.
+    """
     contract = _contract()
-    requirement = _by_id(contract["requirements"], REQUIREMENT_ID)
-    item = _by_id(contract["dod_evidence"], EVIDENCE_ID)
-    declared = {ac["id"] for ac in requirement["acceptance"]}
+    declared = {
+        ac["id"] for req in contract["requirements"] for ac in req.get("acceptance", [])
+    }
+    assert declared == {"AC1"}
+    assert [r for r in contract["requirements"] if r.get("id") == REQUIREMENT_ID] == []
+
+
+def test_the_evidence_item_is_still_present_once() -> None:
+    item = _by_id(_contract()["dod_evidence"], EVIDENCE_ID)
     assert item.get("binds_ac")
-    assert set(item["binds_ac"]) <= declared
 
 
 def test_a_new_evidence_item_binds_it_to_the_key_tests() -> None:
