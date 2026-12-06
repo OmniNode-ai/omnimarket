@@ -5,6 +5,24 @@ summary: The declared-clone-refresh unit on h101 runs with its launchd state dir
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn24590-tests:
+      - label: "AC1"
+        criterion_hash: "fbd0514ba005fb85bd8223645691e9da766356ffdca22f14f174c4dc975c5bc5"
+        proposed_by: "lane=dod-closeout-bind-2026-12-06T0145Z-c2"
+        accepted_by: "lane=dod-closeout-accept-2026-12-06T0145Z-c2"
+        accepted_at: "2026-12-06T02:24:11Z"
+      - label: "AC2"
+        criterion_hash: "1629f1b2e2e0230a7e04b3372d8723c99913ec0f8fefadfc87716757231596f3"
+        proposed_by: "lane=dod-closeout-bind-2026-12-06T0145Z-c2"
+        accepted_by: "lane=dod-closeout-accept-2026-12-06T0145Z-c2"
+        accepted_at: "2026-12-06T02:24:11Z"
+      - label: "AC3"
+        criterion_hash: "b320a60c0c76ecb6978031e4779e789e5e9cc9d719b8f38059e1ca67dd976fda"
+        proposed_by: "lane=dod-closeout-bind-2026-12-06T0145Z-c2"
+        accepted_by: "lane=dod-closeout-accept-2026-12-06T0145Z-c2"
+        accepted_at: "2026-12-06T02:24:11Z"
 requirements:
 - id: req-omn24590-tick-reads-registry-root
   statement: The declared clone refresh tick on a launchd host resolves a clone path rooted at $OMNI_HOME against the registry root, not the job's state directory.
