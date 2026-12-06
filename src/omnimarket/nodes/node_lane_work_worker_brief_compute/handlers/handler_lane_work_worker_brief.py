@@ -34,6 +34,7 @@ from omnimarket.nodes.node_lane_work_worker_brief_compute.models.model_worker_br
 OVERLAY_NODE_NAME = "node_lane_work_worker_brief_compute"
 OVERLAY_FILE_ENV = "LANE_WORK_WORKER_BRIEF_OVERLAY"
 _NODE_DIR = Path(__file__).resolve().parents[1]
+_BOOTSTRAP_OVERLAY = _NODE_DIR / "overlay.example.yaml"
 
 
 def load_worker_brief_overlay() -> ModelWorkerBriefOverlay:
@@ -44,7 +45,7 @@ def load_worker_brief_overlay() -> ModelWorkerBriefOverlay:
         )
     except NodeOverlayNotFoundError:
         return ModelWorkerBriefOverlay.model_validate(
-            yaml.safe_load((_NODE_DIR / "overlay.example.yaml").read_text())
+            yaml.safe_load(_BOOTSTRAP_OVERLAY.read_text())
         )
 
 

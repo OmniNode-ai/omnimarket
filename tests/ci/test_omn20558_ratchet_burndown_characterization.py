@@ -50,6 +50,7 @@ _WORKFLOWS: Final[Path] = _REPO_ROOT / ".github" / "workflows"
 # and the rate-limit pin move (imperative-contract-guard and kb-doc-gate callers) in OMN-23542,
 # and the test-duration-record-freshness workflow (checkout and setup-uv v4) in OMN-23537,
 # and the reopen-dev action both release paths run (a setup-uv use in auto-tag-on-merge.yml).
+# and the local call to the hard-coded model config guard in ci.yml (OMN-26651).
 _GOLDEN: Final[Path] = (
     Path(__file__).resolve().parent / "fixtures" / "omn20558_workflow_action_refs.json"
 )
