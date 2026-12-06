@@ -70,6 +70,12 @@ dod_evidence:
   binds_ac:
   - AC3
   checks:
+  - check_type: test_passes
+    check_value: >-
+      uv run --frozen pytest
+      tests/nodes/node_work_state_projection_scheduled_effect/test_publishes_floor_projection.py::test_runtime_overlays_route_the_scheduled_snapshot
+      -q -n 0 -p no:cacheprovider --no-cov
+    cwd: .
   - check_type: command
     check_value: >-
       packages="$(uv run --frozen python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')" &&
