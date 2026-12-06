@@ -1,0 +1,95 @@
+schema_version: "1.0.0"
+ticket_id: OMN-26111
+title: node_host_retention_effect has a declared trigger and runs once each on h202, h200, h201 and h053 with a run line
+summary: The retention node's host trigger is the host-retention-uv-cache-systemd unit already declared in the installer registry; this contract binds AC1 to its tests. AC2 (the four live host runs) is a lab readback the hosted gate cannot run, so it is recorded as open and bound to nothing; the local Done gate runs the live-run check below.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn26111-host-retention-trigger
+    statement: Declare a host-local trigger for the retention node and verify the named overlay row on each host.
+    acceptance:
+      - id: AC1
+        statement: >-
+          AC1: a registry unit or schedule for node_host_retention_effect is declared in node_host_installer_registry_units/contract.yaml -- falsifier: uv run pytest tests -q -k registry_units_contract
+evidence_requirements:
+  - kind: tests
+    description: Render the registered unit and read its module, overlay root and host input.
+    command: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_unit.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn26111-ac1-registry-render
+    description: The focused unit test loads host-retention-uv-cache-systemd and checks the rendered timer and scheduled module.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_unit.py -k declares_the_module_overlay_root -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn26111-ac1-pinned-retention-timer
+    description: Render the registered systemd service and timer from a clean checkout at the requested revision and refuse a different revision.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_host_retention_uv_cache_unit.py -k registry_units_contract -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn26111-integration-proof
+    description: Verify that the h202 timer is active and its latest tick heartbeat records a successful h202 pass, then read successful run lines naming all four overlay rows from the live ledger.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: |
+          heartbeat=$(ssh -o BatchMode=yes -o ConnectTimeout=10 -- "${ONEX_RETENTION_H202_SSH_TARGET:-h202}" \
+            'systemctl --user is-active --quiet onex-host-retention-uv-cache.timer && cat "$HOME/.local/state/omni/host-retention-uv-cache/last-run.json"') &&
+          printf '%s\n' "$heartbeat" | python3 -c '
+          import json
+          import sys
+          from datetime import UTC, datetime, timedelta
+
+          heartbeat = json.load(sys.stdin)
+          result = heartbeat["result"]
+          age = datetime.now(UTC) - datetime.fromisoformat(heartbeat["ran_at"])
+          classes = result["per_class"]
+          if (
+              not timedelta(0) <= age <= timedelta(hours=24)
+              or heartbeat["exit_code"] != 0
+              or result["host"] != "h202"
+              or result["status"] != "ok"
+              or result["errors"] != []
+              or result["refusals"] != []
+              or not classes
+              or any(entry["status"] != "ok" for entry in classes)
+          ):
+              sys.exit("no current successful h202 retention heartbeat")
+          '
+        cwd: .
+      - check_type: command
+        check_value: |
+          set -eu
+          ledger_reply=$(mktemp)
+          trap 'rm -f "$ledger_reply"' EXIT
+          onex ledger query --ticket OMN-26111 --kind STATUS --limit 100 > "$ledger_reply"
+          python3 - "$ledger_reply" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          reply = json.loads(Path(sys.argv[1]).read_text())
+          assert not reply.get("error"), reply.get("error")
+          hosts = {"h202", "h200", "h201", "h053"}
+          for row in reply["rows"]:
+              cells = set(row["raw_row"].split(" | "))
+              if {"src=node_host_retention_effect", "exit_code=0"} <= cells:
+                  hosts = {host for host in hosts if not {f"host={host}", f"overlay_row={host}"} <= cells}
+          assert not hosts, f"missing successful retention runs: {sorted(hosts)}"
+          PY
+        cwd: .
+context:
+  open_criteria:
+    AC2: 'AC2: the node ran once on each of h202, h200, h201 and h053 and each run line names that host''s overlay row -- falsifier: onex ledger query for the run lines naming each host'
+  open_criteria_reason: AC2 needs a successful run line from each of four live hosts, which a hosted check cannot read; it is recorded here and bound to nothing, so no check passes while it is open.
