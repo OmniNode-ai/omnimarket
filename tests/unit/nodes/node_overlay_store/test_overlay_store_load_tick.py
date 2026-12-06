@@ -175,3 +175,45 @@ def test_error_an_overlay_naming_no_clone_branch_or_ids_is_refused(
     code = tick.main(["--omni-home", str(home), "--state-dir", str(tmp_path / "state")])
     assert code == tick.EXIT_REFUSED
     assert loaded == []
+
+
+def _clone_behind_a_real_origin(home: Path, tmp_path: Path) -> Path:
+    """Give the home's one clone a real origin that has moved one commit on, and a tracked file edited in place."""
+    clone = next(home.iterdir())
+    origin = tmp_path / "origin.git"
+    subprocess.run(
+        ["git", "clone", "-q", "--bare", str(clone), str(origin)],
+        check=True,
+        env=scrub_git_location_env(os.environ),
+    )
+    git(clone, "remote", "add", "origin", str(origin))
+    mover = tmp_path / "mover"
+    subprocess.run(
+        ["git", "clone", "-q", str(origin), str(mover)],
+        check=True,
+        env=scrub_git_location_env(os.environ),
+    )
+    (moved,) = mover.glob("*/node_overlay_store_load_effect/overlay.yaml")
+    moved.write_text(OVERLAY + "# merged upstream\n", encoding="utf-8")
+    git(mover, "commit", "-q", "-am", "upstream")
+    git(mover, "push", "-q", "origin", "HEAD:main")
+    (edited,) = clone.glob("*/node_overlay_store_load_effect/overlay.yaml")
+    edited.write_text(OVERLAY + "# settings-set\n", encoding="utf-8")
+    return origin
+
+
+def test_golden_a_clone_behind_origin_with_a_dirty_tracked_file_is_brought_to_origin_then_loads(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clone_behind_a_real_origin(home, tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "userhome"))
+    loaded: list[str] = []
+    monkeypatch.setattr(tick, "_run", fake_run(loaded))
+    state = tmp_path / "state"
+    assert tick.main(["--omni-home", str(home), "--state-dir", str(state)]) == 0
+    assert loaded == ["lab_hosts"]
+    clone = next(home.iterdir())
+    assert git(clone, "rev-parse", "HEAD") == git(clone, "rev-parse", "origin/main")
+    patches = list((tmp_path / "userhome").rglob("dirty.patch"))
+    assert len(patches) == 1
+    assert "# settings-set" in patches[0].read_text(encoding="utf-8")

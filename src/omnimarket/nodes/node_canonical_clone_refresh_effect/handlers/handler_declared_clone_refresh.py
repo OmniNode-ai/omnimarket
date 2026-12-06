@@ -29,6 +29,7 @@ from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict
 
+from omnimarket.handlers.clone_fast_forward_script import HOST_SCRIPT
 from omnimarket.handlers.node_timeouts_reader import load_node_timeouts
 from omnimarket.models.overlay_keys import (
     ModelLabHostClone,
@@ -46,39 +47,6 @@ from omnimarket.nodes.node_canonical_clone_refresh_effect.models.model_declared_
 DEFAULT_TIMEOUT_SECONDS: float = load_node_timeouts(
     "node_canonical_clone_refresh_effect"
 ).get("declared_clone_timeout_seconds")
-
-# Runs on the host that holds the clone: argv is (path, ref). Prints KEY=value lines and always
-# exits 0, so a transport failure (nonzero exit) is told apart from a refusal. A path may be written
-# `$HOME/...`, `~/...` or `$OMNI_HOME/...`, expanded on that host. The here/there comparison uses a
-# physical cd so a `..` after a symlinked registry root resolves where the kernel does (OMN-19998).
-HOST_SCRIPT = r"""
-p=$1; ref=$2
-case "$p" in
-  "~/"*) p="$HOME/${p#"~/"}" ;;
-  '$HOME/'*) p="$HOME/${p#'$HOME/'}" ;;
-  '$OMNI_HOME/'*)
-    if [ -z "${OMNI_HOME:-}" ]; then echo STATE=PATH_UNRESOLVED; exit 0; fi
-    p="$OMNI_HOME/${p#'$OMNI_HOME/'}" ;;
-esac
-case "$p" in /*) ;; *) echo STATE=PATH_UNRESOLVED; exit 0 ;; esac
-[ -d "$p" ] || { echo STATE=PATH_MISSING; exit 0; }
-top=$(git -C "$p" rev-parse --show-toplevel 2>/dev/null) || { echo STATE=NOT_A_CLONE; exit 0; }
-here=$(cd -P "$p" && pwd -P); there=$(cd -P "$top" && pwd -P)
-[ "$here" = "$there" ] || { echo STATE=NOT_A_CLONE; exit 0; }
-echo BEFORE=$(git -C "$p" rev-parse HEAD 2>/dev/null)
-if ! err=$(git -C "$p" fetch --quiet origin "+refs/heads/$ref:refs/remotes/origin/$ref" 2>&1); then
-  echo STATE=FETCH_FAILED; echo "MESSAGE=$err" | tr '\n' ' '; echo; exit 0
-fi
-echo ORIGIN=$(git -C "$p" rev-parse "refs/remotes/origin/$ref")
-branch=$(git -C "$p" symbolic-ref --short -q HEAD || echo "")
-if [ "$branch" = "$ref" ]; then
-  git -C "$p" merge --quiet --ff-only "refs/remotes/origin/$ref" >/dev/null 2>&1
-else
-  echo "MESSAGE=clone is on '${branch:-a detached head}', not '$ref'"
-fi
-echo AFTER=$(git -C "$p" rev-parse HEAD 2>/dev/null)
-echo STATE=READ
-"""
 
 
 class TransportUnreachableError(Exception):
