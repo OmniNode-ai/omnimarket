@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import shlex
 import subprocess
+import time
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -84,6 +85,18 @@ class CommandRulingReadPort:
         self._route = route
         self._runner = runner
         self._clock = clock
+        # One port serves one register read, so the total budget starts here.
+        self._started = time.monotonic()
+
+    def _budget(self) -> int | None:
+        """Seconds one read may take: the per-read bound, cut to what the total leaves; None when spent."""
+        total = self._route.total_timeout_seconds
+        if total is None:
+            return self._route.timeout_seconds
+        remaining = total - (time.monotonic() - self._started)
+        if remaining <= 0:
+            return None
+        return max(1, min(self._route.timeout_seconds, int(remaining)))
 
     def read(self, row: ModelRulingRow) -> ModelRulingReading:
         host = row.read.host
@@ -97,8 +110,11 @@ class CommandRulingReadPort:
                 for token in self._route.remote_argv_prefix
             ]
             argv = [*prefix, shlex.join(list(row.read.argv))]
+        budget = self._budget()
+        if budget is None:
+            return self._unread(row, detail="total_timeout_seconds spent")
         try:
-            exit_code, stdout = self._runner(argv, self._route.timeout_seconds)
+            exit_code, stdout = self._runner(argv, budget)
         except (
             OSError,
             subprocess.TimeoutExpired,

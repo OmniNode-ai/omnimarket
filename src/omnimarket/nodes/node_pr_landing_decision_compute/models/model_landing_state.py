@@ -14,8 +14,15 @@ same lease space as a PR's.
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+)
 
 from omnimarket.nodes.node_pr_landing_decision_compute.models.enum_landing import (
     EnumLandingBriefClass,
@@ -89,6 +96,14 @@ class ModelLandingVerdictRerun(BaseModel):
     verdict_id: str = Field(..., min_length=1)
 
 
+_SHARED_RED_RECORD_FIELDS = (
+    "update_base_heads",
+    "conflict_head",
+    "conflict_since",
+    "dirty_msg_heads",
+)
+
+
 class ModelLandingPrRecord(BaseModel):
     """Everything the controller remembers about one PR between ticks."""
 
@@ -127,6 +142,24 @@ class ModelLandingPrRecord(BaseModel):
     update_heads: tuple[str, ...] = Field(
         default=(), description="Heads the controller already updated from the base."
     )
+    update_base_heads: tuple[str, ...] = Field(
+        default=(),
+        description=(
+            "Base heads this PR was already updated onto because its reds read green "
+            "there: one update per base head, whatever the PR head is."
+        ),
+    )
+    conflict_head: str | None = Field(
+        default=None, description="The head whose DIRTY reading conflict_since dates."
+    )
+    conflict_since: datetime | None = Field(
+        default=None,
+        description="When a shared-red cause PR's head first read DIRTY, on conflict_head.",
+    )
+    dirty_msg_heads: tuple[str, ...] = Field(
+        default=(),
+        description="Heads of a shared-red cause PR already raised as DIRTY too long.",
+    )
     update_no_new_commits_at: datetime | None = Field(
         default=None, description="Latest no-new-commits response already retried."
     )
@@ -144,6 +177,22 @@ class ModelLandingPrRecord(BaseModel):
             "controller sends it no worker (OMN-23345)."
         ),
     )
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_shared_red_fields(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, Any]:
+        """Leave the OMN-26213 fields out of the dump while they hold their default.
+
+        A record that never met a shared-red cause PR or a red head refreshed per
+        base head dumps byte-equal to what it dumped before those fields existed,
+        so the recorded decisions of every earlier test stay the capture's.
+        """
+        dumped: dict[str, Any] = handler(self)
+        for name in _SHARED_RED_RECORD_FIELDS:
+            if dumped.get(name) in ((), [], None):
+                dumped.pop(name, None)
+        return dumped
 
 
 class ModelLandingRebuildRecord(BaseModel):
