@@ -4,7 +4,8 @@
 
 A setting is one value of a document, named by a path: its keys from the document's root, joined by ``/``. A list
 whose items are all mappings with a distinct string ``name`` is addressed by that name, ``hosts/[name=h1]/cap``, so
-a host the repository adds ahead of it moves nothing; any other list is addressed by position, ``roots/[0]``. A key
+a host the repository adds ahead of it moves nothing; a list of backends is addressed the same way by its ``backend_id``,
+``backends/[backend_id=gpu-a]/endpoint_url``; any other list is addressed by position, ``roots/[0]``. A key
 is escaped (``~`` as ``~0``, ``/`` as ``~1``, a leading ``[`` as ``~2``), so a path always splits on ``/``.
 
 A record names the paths an operator set through the store (``operator_paths``). A refresh takes the repository's
@@ -23,7 +24,7 @@ from typing import Final
 
 from pydantic import JsonValue
 
-_NAME_PREFIX: Final = "[name="
+_NAME_FIELDS: Final = ("name", "backend_id")
 
 
 class SettingPathError(ValueError):
@@ -54,13 +55,16 @@ def _unescape_key(segment: str) -> str:
     return text.replace("~1", "/").replace("~0", "~")
 
 
-def named_item(name: str) -> str:
-    return f"{_NAME_PREFIX}{escape_key(name)}]"
+def named_item(name: str, field: str = "name") -> str:
+    return f"[{field}={escape_key(name)}]"
 
 
-def _name_of(segment: str) -> str | None:
-    if segment.startswith(_NAME_PREFIX) and segment.endswith("]"):
-        return _unescape_key(segment[len(_NAME_PREFIX) : -1])
+def _name_of(segment: str) -> tuple[str, str] | None:
+    """The identifying field and the name a list segment addresses, or None for a positional segment."""
+    for field in _NAME_FIELDS:
+        prefix = f"[{field}="
+        if segment.startswith(prefix) and segment.endswith("]"):
+            return field, _unescape_key(segment[len(prefix) : -1])
     return None
 
 
@@ -71,10 +75,11 @@ def _index_of(segment: str) -> int | None:
 
 def _find(items: Sequence[JsonValue], segment: str) -> int | None:
     """The position of the item a list segment names, or None when the list holds none."""
-    name = _name_of(segment)
-    if name is not None:
+    named = _name_of(segment)
+    if named is not None:
+        field, name = named
         for position, item in enumerate(items):
-            if isinstance(item, dict) and item.get("name") == name:
+            if isinstance(item, dict) and item.get(field) == name:
                 return position
         return None
     index = _index_of(segment)
@@ -124,10 +129,10 @@ def set_at(document: dict[str, JsonValue], path: str, value: JsonValue) -> None:
         elif isinstance(node, list):
             position = _find(node, segment)
             if position is None:
-                name = _name_of(segment)
-                if name is None:
+                named = _name_of(segment)
+                if named is None:
                     raise SettingPathError(f"{path}: the list has no item {segment}")
-                node.append({"name": name})
+                node.append({named[0]: named[1]})
                 position = len(node) - 1
             if last:
                 node[position] = value

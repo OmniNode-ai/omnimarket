@@ -27,7 +27,7 @@ from typing import Any, Protocol
 from pydantic import BaseModel, JsonValue, ValidationError
 
 from omnimarket.handlers.node_overlay_reader import NodeOverlayError
-from omnimarket.handlers.overlay_store.setting_paths import escape_key
+from omnimarket.handlers.overlay_store.setting_paths import escape_key, get_at
 from omnimarket.models.overlay_store import (
     EnumOverlayWriteOutcome,
     ModelOverlaySettingAudit,
@@ -267,10 +267,10 @@ class HandlerOverlaySettingSet:
             document = copy.deepcopy(request.value)
             set_paths = tuple(escape_key(k) for k in document)
         else:
-            *parents, last = [_unescape(part) for part in path.split("/")]
-            parent: Any = document
-            for segment in parents:
-                parent = parent.get(segment) if isinstance(parent, dict) else None
+            *parents, last_segment = path.split("/")
+            last = _unescape(last_segment)
+            # A parent may be a list item addressed by its identifier (``[backend_id=gpu-a]``), as the refresh addresses it.
+            parent: Any = get_at(document, "/".join(parents)) if parents else document
             if not isinstance(parent, dict):
                 raise SettingParentMissingError(
                     f"{request.overlay_id}: the live document has no mapping at {'/'.join(parents)!r}, "
