@@ -85,3 +85,25 @@ def test_live_read_is_a_local_done_gate_item_binding_nothing() -> None:
     assert local
     for item in local:
         assert not item.get("binds_ac"), item["id"]
+
+
+def test_pinned_criteria_accompany_the_lookup_the_change_adds() -> None:
+    """The AC2-AC6 pins sit beside the lookup module this change adds.
+
+    The pins are bookkeeping only; reading the lookup's own form list ties the
+    item to source the merge base lacks, so its must-fail control fails there.
+    """
+    from omnimarket.nodes.node_work_ledger_query_effect.handlers.work_ledger_ruling_lookup import (
+        RULING_LOOKUP_FORMS,
+    )
+
+    assert RULING_LOOKUP_FORMS == ("lane", "row_ref")
+    pins = [i for i in _items() if i["id"] == "dod-omn18645-ac2-ac6-pins"]
+    assert len(pins) == 1
+    assert [b["label"] for b in pins[0]["ac_bindings"]] == [
+        "AC2",
+        "AC3",
+        "AC4",
+        "AC5",
+        "AC6",
+    ]
