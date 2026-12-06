@@ -6,10 +6,10 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from omnimarket.nodes.node_floor_fill_orchestrator.models.enum_floor_fill_command import (
+from omnimarket.models.floor_fill.enum_floor_fill_command import (
     EnumFloorFillCommand,
 )
-from omnimarket.nodes.node_floor_fill_orchestrator.models.model_floor_fill_answer import (
+from omnimarket.models.floor_fill.model_floor_fill_answer import (
     ModelFloorFillAnswer,
 )
 

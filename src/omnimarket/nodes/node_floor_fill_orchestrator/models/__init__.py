@@ -2,22 +2,22 @@
 # SPDX-License-Identifier: MIT
 """Models of the floor fill orchestrator."""
 
-from omnimarket.nodes.node_floor_fill_orchestrator.models.enum_floor_fill_command import (
+from omnimarket.models.floor_fill.enum_floor_fill_command import (
     EnumFloorFillCommand,
 )
-from omnimarket.nodes.node_floor_fill_orchestrator.models.enum_floor_fill_status import (
+from omnimarket.models.floor_fill.enum_floor_fill_status import (
     EXIT_CODE_BY_STATUS,
     EXIT_CODE_UNREACHABLE,
     LINE_REFUSED_TICK,
     LINE_UNREACHABLE,
     EnumFloorFillStatus,
 )
-from omnimarket.nodes.node_floor_fill_orchestrator.models.model_floor_fill_answer import (
+from omnimarket.models.floor_fill.model_floor_fill_answer import (
     ModelFloorFillAnswer,
     ModelFloorFillKeyResult,
     ModelFloorFillStoredAnswer,
 )
-from omnimarket.nodes.node_floor_fill_orchestrator.models.model_floor_fill_command import (
+from omnimarket.models.floor_fill.model_floor_fill_command import (
     ModelFloorFillCommandRequest,
     ModelFloorFillEntryResult,
 )
