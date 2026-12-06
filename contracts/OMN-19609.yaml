@@ -54,3 +54,10 @@ dod_evidence:
       - check_type: "command"
         check_value: "bash -c 'set -euo pipefail; now=$(date -u +%Y-%m-%dT%H:%M:%SZ); since=$(date -u -d \"36 hours ago\" +%Y-%m-%dT%H:%M:%SZ); printf \"{\\\"query\\\":\\\"rows\\\",\\\"since\\\":\\\"%s\\\",\\\"until\\\":\\\"%s\\\",\\\"kinds\\\":[\\\"STATUS\\\"],\\\"limit\\\":20000,\\\"lane\\\":\\\"work-ledger-parity\\\"}\" \"$since\" \"$now\" | timeout 60 uv run onex ledger query --stdin | python3 -c \"import json,sys; a = json.load(sys.stdin); assert a[\\\"matched\\\"] >= 1 and len(a[\\\"rows\\\"]) == a[\\\"matched\\\"], a[\\\"matched\\\"]\"'"
         cwd: "."
+  - id: dod-omn19609-reducer-judge-file-guards
+    description: "The reducer judge refuses what the file judge refuses: a second RULING on an unacknowledged subject, a TERMINAL asserting friction with no FRICTION row, and the operator-question and ruling-citation cases, each under the file judge's rule name and order. The test file is new to this pull request, so this item is its own evidence and not carried from the merge base."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_work_ledger_reducer_compute/test_judge_file_guards.py -q -n 0 --no-cov --tb=line"
+        cwd: "."
