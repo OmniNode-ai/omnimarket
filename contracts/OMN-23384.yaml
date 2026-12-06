@@ -54,6 +54,8 @@ dod_evidence:
 - id: dod-omn23384-run-root-writable-placement
   description: Runs the run-root placement tests. A host whose lab-run runs directory is read-only advertises run-root-writable:false and pool placement refuses it; a writable host is placed and a host with no runs directory yet reads unknown and stays placeable. At the merge base the pseudo-tool is absent, so the test file fails to import there.
   source: manual
+  binds_ac:
+  - AC3
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_lab_work_unit_effect/test_run_root_writable_placement_omn23384.py -q --no-cov -p no:randomly
