@@ -5,6 +5,20 @@ summary: The dev probe tenant's key is a z.ai general-API credential that resolv
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn24621-ac1-declared-price:
+    - label: "AC1"
+      criterion_hash: "59f52333b97da5827fac87d34620a308de0002aaafdec0d97c1a1f2b947dfb1f"
+      proposed_by: "lane=dod-closeout-bind-2026-12-06T0345Z-c0"
+      accepted_by: "lane=dod-closeout-accept-2026-12-06T0345Z-c0"
+      accepted_at: "2026-12-06T04:25:40Z"
+    dod-omn24621-ac2-priced-cost-row:
+    - label: "AC2"
+      criterion_hash: "c37fa0453d64012d98ab67bbb4cd3849d7c1787b62a0c07ee1f976b358a39dae"
+      proposed_by: "lane=dod-closeout-bind-2026-12-06T0345Z-c0"
+      accepted_by: "lane=dod-closeout-accept-2026-12-06T0345Z-c0"
+      accepted_at: "2026-12-06T04:25:40Z"
 requirements:
 - id: req-omn24621-priced
   statement: A call to glm-5.3-flash on a customer's general-API key is priced from the declared catalogue and stored with a cost above zero, and a model no table prices stays unpriced.
