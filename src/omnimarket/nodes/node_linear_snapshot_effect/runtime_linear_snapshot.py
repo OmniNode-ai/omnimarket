@@ -5,10 +5,14 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
+
+import httpx
 
 from .handlers.handler_linear_snapshot import HandlerLinearSnapshot
 from .models.model_linear_snapshot import ModelLinearSnapshotRequest
+from .ticket_ancestry import read_ancestry
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -16,9 +20,23 @@ def main(argv: list[str] | None = None) -> int:
         prog="linear_snapshot",
         description="Write linear-<UTC date>.json: the signed-in subject's open Linear issues.",
     )
-    ap.add_argument("--out-dir", required=True, help="the directory to write into")
+    ap.add_argument("--out-dir", help="the directory to write into")
+    ap.add_argument(
+        "--ancestry",
+        help="print the ancestors of these tickets (comma-separated ids) as JSON instead of writing a snapshot",
+    )
     ap.add_argument("--date", help="the UTC date in the file name (default: today)")
     args = ap.parse_args(argv)
+    if args.ancestry:
+        try:
+            chains = read_ancestry(args.ancestry.split(","))
+        except (httpx.HTTPError, RuntimeError, OSError) as error:
+            sys.stderr.write(f"linear-ancestry | failed reason: {error}\n")
+            return 1
+        sys.stdout.write(json.dumps(chains) + "\n")
+        return 0
+    if not args.out_dir:
+        ap.error("--out-dir is required unless --ancestry is given")
     result = HandlerLinearSnapshot().handle(
         ModelLinearSnapshotRequest(out_dir=args.out_dir, date=args.date)
     )

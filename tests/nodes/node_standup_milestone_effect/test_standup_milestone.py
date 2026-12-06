@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import io
 import json
-import re
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -41,8 +40,8 @@ def no_gh(args: list[str]) -> tuple[int, str, str]:
     return 1, "", "gh is not used in these tests"
 
 
-def no_linear(query: str, key: str) -> tuple[int, str, str]:
-    return 0, "", "Linear is not used in these tests"
+def no_linear(tickets: list[str], env: dict[str, str]) -> dict[str, list[str]]:
+    raise node.LinearUnavailableError("Linear is not used in these tests")
 
 
 def fetcher(answers: dict[str, tuple[int, str, str]]) -> Any:
@@ -437,22 +436,16 @@ def test_a_ledger_read_that_faults_or_fails_is_an_error_entry_never_no_date() ->
 
 
 class LinearFake:
-    """A Linear that answers each aliased ticket with its chain of ancestors, nested as GraphQL returns it."""
+    """The snapshot node's ancestry read: each ticket's chain, itself first; a ticket it does not know is an empty chain."""
 
     def __init__(self, chains: dict[str, list[str]]) -> None:
         self.chains = chains
-        self.calls: list[str] = []
+        self.calls: list[list[str]] = []
 
-    def __call__(self, query: str, key: str) -> tuple[int, str, str]:
-        self.calls.append(query)
-        assert key == "k"
-        data: dict[str, Any] = {}
-        for alias, ticket in re.findall(r'(a\d+): issue\(id: "([^"]+)"\)', query):
-            nested: Any = None
-            for ident in reversed(self.chains.get(ticket, [])):
-                nested = {"identifier": ident, "parent": nested}
-            data[alias] = nested
-        return 200, json.dumps({"data": data}), ""
+    def __call__(self, tickets: list[str], env: dict[str, str]) -> dict[str, list[str]]:
+        self.calls.append(list(tickets))
+        assert env["LINEAR_API_KEY"] == "k"
+        return {t: self.chains.get(t, []) for t in tickets}
 
 
 def linear_answer(chains: dict[str, list[str]]) -> LinearFake:
@@ -526,9 +519,11 @@ def test_no_linear_key_is_an_unread_count_not_a_guess(tmp_path: Path) -> None:
 
 
 def test_a_linear_that_does_not_answer_is_an_unread_count(tmp_path: Path) -> None:
-    result = work_of(tmp_path, lambda _q, _k: (503, "", ""), {"OMN-10": 1})
+    result = work_of(tmp_path, no_linear, {"OMN-10": 1})
     assert result.milestone_work["read"] is False
-    assert "Linear did not answer (503)" in str(result.milestone_work["error"])
+    assert "Linear did not answer (Linear is not used" in str(
+        result.milestone_work["error"]
+    )
 
 
 def test_a_ticket_linear_cannot_place_is_named_and_not_counted(tmp_path: Path) -> None:
@@ -549,7 +544,7 @@ def test_only_ticket_ids_reach_the_query(tmp_path: Path) -> None:
     """A title-derived key is only ever an id of the form ABC-123; anything else is dropped before the query."""
     linear = linear_answer({"OMN-10": ["OMN-10", "OMN-1"]})
     work_of(tmp_path, linear, {"OMN-10": 1, 'OMN-1") { x } #': 5})
-    assert all("x }" not in q for q in linear.calls)
+    assert linear.calls == [["OMN-10"]]
 
 
 # --- Still blocked is read live ------------------------------------------------------------------
