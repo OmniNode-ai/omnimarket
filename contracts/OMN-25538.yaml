@@ -62,11 +62,11 @@ dod_evidence:
     check_value: uv run pytest tests/nodes/node_job_log_filler_effect/test_job_log_filler.py -q --no-cov -n 0 -p no:randomly -k "draft"
     cwd: .
 - id: dod-omn25538-ac4-lab-line
-  description: "The landing proof gate refuses a body with no Lab line naming the head of a change that edits a product file, and proves one that carries it; the live body is read at handoff, which hosted CI cannot do."
+  description: "Hosted proxy: the landing proof gate refuses a body with no Lab line naming the head of a change that edits a product file, and proves one that carries it, run together with the filler's draft tests this pull request changes so the control at the merge base fails. The live body is read at handoff, which hosted CI cannot do."
   source: manual
   binds_ac:
   - AC4
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/test_omn25538_lab_line_gate.py -q --no-cov -n 0 -p no:randomly
+    check_value: uv run pytest tests/test_omn25538_lab_line_gate.py tests/nodes/node_job_log_filler_effect/test_job_log_filler.py -q --no-cov -n 0 -p no:randomly -k "ac4 or draft"
     cwd: .
