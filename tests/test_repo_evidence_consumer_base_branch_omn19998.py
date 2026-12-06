@@ -54,3 +54,33 @@ def test_known_bad_base_is_skipped(name: str, base: str) -> None:
 
 def test_producer_still_runs_for_dev_and_main_only() -> None:
     assert _pull_request_filter(PRODUCER).get("branches") == ["dev", "main"]
+
+
+CONTRACT = Path(__file__).parent.parent / "contracts" / "OMN-26854.yaml"
+UMBRELLA_LINE = (
+    "Umbrella evidence: moved off umbrella OMN-19998 to own ticket OMN-26854; "
+    "this PR adds its own requirement and dod_evidence in contracts/OMN-26854.yaml"
+)
+
+
+def test_umbrella_evidence_line_is_in_the_form_the_prerequisite_hook_accepts() -> None:
+    from omnimarket.nodes.node_umbrella_ticket_compute.handlers.handler_umbrella_ticket import (
+        umbrella_evidence,
+    )
+
+    assert umbrella_evidence(f"Body\n\n{UMBRELLA_LINE}\nTicket: OMN-26854\n")
+    assert umbrella_evidence("Body\n\nUmbrella evidence:\nTicket: OMN-26854\n") is None
+
+
+def test_ac3_evidence_runs_a_repo_test_not_a_live_pull_request_read() -> None:
+    contract = yaml.safe_load(CONTRACT.read_text())
+    ac3 = next(i for i in contract["dod_evidence"] if i["binds_ac"] == ["AC3"])
+    values = [c["check_value"] for c in ac3["checks"]]
+    assert all("gh pr " not in v for v in values)
+    assert any(
+        v.startswith(
+            "uv run pytest tests/test_repo_evidence_consumer_base_branch_omn19998.py"
+        )
+        and "umbrella" in v
+        for v in values
+    )
