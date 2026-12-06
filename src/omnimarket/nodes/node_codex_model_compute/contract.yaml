@@ -37,6 +37,10 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: Direct invocation through onex node with the asked model id and the node's overlay.
+  # The remote-lane runner and an operator ask it for a model by hand; it never runs on a timer.
+  on_demand:
+    command: uv run onex node node_codex_model_compute --input <request.json>, which resolves the lane's Codex model from the asked id, the brief and the node's overlay
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: compute
   purity: pure
