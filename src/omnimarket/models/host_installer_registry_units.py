@@ -62,6 +62,9 @@ class ModelRegistryUnitsRequest(BaseModel):
     # The lab_hosts row this install is for; names the declared overlays clone. Empty defers to
     # ledger_host_name, then to the installing shell's ONEX_LEDGER_HOST_NAME.
     host_name: str = Field(default="", pattern=r"^(?:[A-Za-z0-9][A-Za-z0-9_.-]*)?$")
+    # The folder the host retention unit's archive entries copy into (ONEX_RETENTION_ARCHIVE_ROOT, OMN-26097). Optional: with none,
+    # an archive entry removes nothing and is kept as archive_unavailable. An install refuses a value that is not an existing directory.
+    retention_archive_root: str = Field(default="", pattern=r"^(?:/[^\s]+)?$")
     # The remote-lane runner script the alarm starts for each episode it opens. Optional: a configuration that has no
     # value for it carries no dispatch_command, and the alarm sends no lane (it says so in its row).
     remote_lane_runner: str = Field(default="", pattern=r"^(?:/[^\s]+)?$")
