@@ -130,3 +130,21 @@ class HandlerRunnerReadReadyEdge:
             ),
             evidence=f"Ready at {edge.ready_at.isoformat()}",
         )
+
+
+class HandlerRunnerReadReadyEdgeRoute:
+    """Boot-resolvable contract binding for the ready edge.
+
+    The ready edge runs under the Temporal schedule, where ``ReadyEdgeActivities`` builds
+    ``HandlerRunnerReadReadyEdge`` with its live start, status and delivery callables. The
+    runtime resolver can supply none of those, so it constructs this route from no arguments
+    and a runtime dispatch is refused loudly instead of quarantining the binding at boot.
+    """
+
+    async def handle(
+        self, request: ModelRunnerReadReadyRequest
+    ) -> ModelRunnerReadReadyState:
+        raise RuntimeError(
+            "The ready edge runs only under the runner-read Temporal schedule; "
+            "it has no runtime-dispatched form"
+        )

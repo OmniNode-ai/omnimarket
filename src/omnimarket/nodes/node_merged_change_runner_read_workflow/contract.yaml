@@ -50,7 +50,7 @@ handler_routing:
         module: omnimarket.nodes.node_merged_change_runner_read_workflow.handlers.handler_runner_reading_integration
     - operation: ready_edge
       handler:
-        name: HandlerRunnerReadReadyEdge
+        name: HandlerRunnerReadReadyEdgeRoute
         module: omnimarket.nodes.node_merged_change_runner_read_workflow.handlers.handler_runner_read_ready_edge
 event_bus:
   subscribe_topics: []
