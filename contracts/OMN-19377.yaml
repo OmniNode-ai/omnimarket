@@ -74,3 +74,13 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/ci/test_omn19377_contract_binding.py -q --no-cov
     cwd: .
+- id: dod-omn19377-ac5-one-record-per-key-per-start
+  description: 'AC5: on the dev lane, the 24 hours after the deploy hold at most one rebuild-requested record per key between runtime-effects container starts. This is a post-deploy reading of the dev broker that hosted CI cannot reach, so only the local Done gate runs it; the hosted verifier skips it.'
+  source: manual
+  execution_scope: local_done_gate
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: command
+    check_value: ssh omni-201 'rpk topic consume onex.cmd.deploy.rebuild-requested.v1 --offset -24h --format "%k\n" | sort | uniq -c | sort -rn | head'
+    cwd: .

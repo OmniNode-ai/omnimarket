@@ -1,13 +1,14 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 
-"""OMN-19377: contracts/OMN-19377.yaml binds AC1, AC2, AC3 and AC4.
+"""OMN-19377: contracts/OMN-19377.yaml binds AC1 to AC5.
 
-The contract once listed only AC2 while the ticket carries AC1 to AC4 (AC5 is a
-post-deploy reading of the dev lane and is not bound here). These tests read
-the contract the way the acceptance gate does: every declared criterion is
-bound by a dod_evidence item whose test_passes checks name an existing test
-file in the plain pytest shape.
+The contract once listed only AC2 while the ticket carries AC1 to AC5. AC1 to
+AC4 are bound by test_passes checks; AC5 is a post-deploy reading of the dev
+lane, claimed by a local_done_gate command item that the hosted verifier skips. Its
+statement is not repeated in the contract because it names a private host.
+These tests read the contract the way the criteria-drift check does: every live
+criterion is claimed by a dod_evidence item.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ pytestmark = pytest.mark.unit
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONTRACT_PATH = REPO_ROOT / "contracts" / "OMN-19377.yaml"
 BOUND = ("AC1", "AC2", "AC3", "AC4")
+POST_DEPLOY = "AC5"
 
 
 def _load() -> dict[str, Any]:
@@ -61,6 +63,18 @@ def test_every_declared_criterion_is_bound_to_a_test_passes_check(label: str) ->
     for entry in entries:
         kinds = {check["check_type"] for check in entry["checks"]}
         assert "test_passes" in kinds, f"{entry['id']} has no test_passes check"
+
+
+def test_ac5_is_bound_by_a_local_done_gate_command_item() -> None:
+    entries = _bound(_load()).get(POST_DEPLOY, [])
+    assert entries, f"{POST_DEPLOY} is bound by no dod_evidence item"
+    for entry in entries:
+        assert entry.get("execution_scope") == "local_done_gate", entry["id"]
+        assert {c["check_type"] for c in entry["checks"]} == {"command"}, entry["id"]
+        assert any(
+            "onex.cmd.deploy.rebuild-requested.v1" in c["check_value"]
+            for c in entry["checks"]
+        ), entry["id"]
 
 
 def test_test_passes_checks_use_the_plain_pytest_shape() -> None:
