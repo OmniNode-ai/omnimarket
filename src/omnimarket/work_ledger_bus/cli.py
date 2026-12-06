@@ -75,6 +75,7 @@ from omnimarket.work_ledger_bus.bus import (
     WorkLedgerAppendHost,
     load_work_ledger_append_topics,
 )
+from omnimarket.work_ledger_bus.db_flip import ServeModeFollower
 
 
 @click.group("work-ledger")
@@ -159,7 +160,7 @@ def serve_command(
     )
     # One serve process per ledger file: a second one (or an old one still
     # finishing after a rebalance) would let two check-then-append steps overlap
-    # (model review, omnibase_internal tla/ledger_bus_append/REVIEW.md).
+    # (model review, the ledger bus append model's REVIEW.md).
     lock_path = ledger.with_name(ledger.name + ".work-ledger-serve.lock")
     try:
         lock_file = lock_path.open("a+")
@@ -202,6 +203,10 @@ def serve_command(
             # so a newly declared machine never needs this unit rendered again.
             writers = await follow_overlay_writers(host, handler, writer_principal)
             await host.start()
+            # OMN-19609 (RULING 2026-12-05T21:56:28Z): the settings store's work_ledger_serve_mode says
+            # whether accepted rows land on the file or the database alone; the serve follows it.
+            mode = ServeModeFollower(handler, ledger_name=ledger.name)
+            mode.start()
             # OMN-20275: retake the subscriptions when the broker drops the group; degraded and alarmed.
             watch = ConsumeWatch(
                 host,
@@ -229,6 +234,7 @@ def serve_command(
             try:
                 await stop.wait()
             finally:
+                await mode.stop()
                 await writers.stop()
                 await watch.stop()
                 if capture is not None:

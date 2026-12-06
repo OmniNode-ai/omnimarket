@@ -119,6 +119,21 @@ settable_settings:
     key: fall_through
     path: fall_through
     document_model: "omnimarket.models.overlay_documents.model_delegation_check_probe_overlay:ModelDelegationCheckProbeOverlay"
+  # OMN-19609 (RULING 2026-12-05T21:56:28Z): where the work ledger serve lands an accepted row, the file judge
+  # (file, the default with no record) or the database alone (bus), and how far back the database judge reads. The
+  # serve follows the record, so a set moves it in seconds; setting file again is the rollback. No value is a secret.
+  - overlay_id: work_ledger_serve_mode
+    loader_asserted: false
+    key: append_mode
+    path: append_mode
+    document_model: "omnimarket.models.overlay_documents.model_work_ledger_serve_mode_overlay:ModelWorkLedgerServeModeOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: work_ledger_serve_mode
+    loader_asserted: false
+    key: judge_window_hours
+    path: judge_window_hours
+    document_model: "omnimarket.models.overlay_documents.model_work_ledger_serve_mode_overlay:ModelWorkLedgerServeModeOverlay"
+    first_document: {schema_version: 1}
   - overlay_id: node_branch_deploy_command_effect
     loader_asserted: false
     key: deploy_command
