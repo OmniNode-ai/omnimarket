@@ -136,6 +136,7 @@ from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_delegation_cla
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_harness_delegation_dispatch import (
     HarnessDelegationDispatch,
+    harness_dispatch_for,
 )
 from omnimarket.nodes.node_delegate_skill_orchestrator.ports.port_runtime_delegation_dispatch import (
     ProtocolDelegationEventBus,
@@ -1610,19 +1611,14 @@ class HandlerDelegateSkill:
         )
 
         config = load_runtime_delegation_dispatch_config()
-        if (
-            config.topics.harness_command is None
-            or config.topics.harness_completed is None
-        ):
-            return None
         overlay = (
             self._harness_overlay
             if self._harness_overlay is not None
             else rtp.load_delegation_routing_overlay()
         )
-        harness = HarnessDelegationDispatch(
-            event_bus=self._event_bus, config=config, overlay=overlay
-        )
+        harness = harness_dispatch_for(self._event_bus, config, overlay)
+        if harness is None:
+            return None
         return harness if harness.admits(backend_id) else None
 
     async def _dispatch_and_build_terminal(

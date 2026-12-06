@@ -116,6 +116,24 @@ def terminal_from_result(result: ModelHarnessBackendCallResult) -> dict[str, obj
     return answer
 
 
+def harness_dispatch_for(
+    event_bus: ProtocolDelegationEventBus,
+    config: ModelRuntimeDelegationDispatchConfig,
+    overlay: ModelDelegationRoutingOverlay,
+) -> HarnessDelegationDispatch | None:
+    """The harness dispatch for ``event_bus``, or None when the node contract declares no harness route (OMN-26219).
+
+    Transport detail stays in this module: a caller that holds a bus and a config asks for the
+    dispatch and gets nothing back when the harness-execute topics are undeclared.
+    """
+    topics = config.topics
+    if topics.harness_command is None or topics.harness_completed is None:
+        return None
+    return HarnessDelegationDispatch(
+        event_bus=event_bus, config=config, overlay=overlay
+    )
+
+
 class HarnessDelegationDispatch:
     """Publishes one harness-execute command and awaits the handler's result."""
 

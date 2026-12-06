@@ -106,3 +106,11 @@ dod_evidence:
       - check_type: test_passes
         check_value: >-
           uv run pytest tests/unit/delegation/test_harness_pin_injected_port_omn26219.py -q --no-cov -n 0 -p no:randomly
+  - id: dod-omn26219-harness-route-port-owns-topics
+    description: "The delegate-skill handler module holds no transport detail: whether the node contract declares the harness-execute route is answered by the harness port module (harness_dispatch_for), so test_handler_does_not_reference_transport_internals passes beside the harness pin tests. That test fails on the previous head, where the handler read the harness route declaration itself."
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run pytest tests/unit/nodes/node_delegate_skill_orchestrator/test_handler.py tests/unit/delegation/test_harness_pin_injected_port_omn26219.py -q --no-cov -n 0 -p no:randomly
