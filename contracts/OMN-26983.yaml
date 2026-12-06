@@ -75,3 +75,12 @@ dod_evidence:
         reason: "The live ticket OMN-26983 carries AC1 and AC2 only, so AC3 is no longer on it; the memory import test still runs under dod-omn26983-memory-imports-resolve."
         retired_by: "q-5wsiblingshim-1545cxm-reaccept"
         retired_at: "2026-12-06T18:00:00Z"
+  - id: "dod-omn26983-lock-websockets-17-4"
+    description: >-
+      omnimarket's uv.lock locks websockets 17.4 and no supabase-stack package, and the websockets exception is gone from
+      the safety policy; the test fails at the merge base, where websockets is 15.0.1 and supabase is locked.
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_omn26983_lock_websockets_17_4.py -q --no-cov"
+        cwd: "."
