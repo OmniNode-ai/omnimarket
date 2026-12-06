@@ -206,7 +206,7 @@ def test_golden_a_clone_behind_origin_with_a_dirty_tracked_file_is_brought_to_or
     home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _clone_behind_a_real_origin(home, tmp_path)
-    monkeypatch.setenv("HOME", str(tmp_path / "userhome"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "userhome"))
     loaded: list[str] = []
     monkeypatch.setattr(tick, "_run", fake_run(loaded))
     state = tmp_path / "state"
