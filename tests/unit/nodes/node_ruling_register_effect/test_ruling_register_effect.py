@@ -1651,3 +1651,32 @@ def test_the_repository_ledger_hints_are_scanned_once_not_per_argv_token() -> No
     info = _repo_ledger_hints.cache_info()
     assert info.misses == 1
     assert info.hits == 5
+
+
+def test_an_allowed_commands_entry_may_be_a_prefix_and_a_route_may_bound_the_whole_read() -> (
+    None
+):
+    """The overlay lists ``sh -c``: a row runs when its argv starts with that entry,
+    and the route may declare a ``total_timeout_seconds`` bound."""
+    policy = ModelRulingRegisterPolicy(
+        max_reading_age_seconds=600,
+        rows=(row("row-shell", argv=("sh", "-c", "uptime")),),
+        allowed_commands=("sh -c",),
+    )
+    assert policy.allowed_commands == ("sh -c",)
+    with pytest.raises(ValueError, match="row row-bash runs bash"):
+        ModelRulingRegisterPolicy(
+            max_reading_age_seconds=600,
+            rows=(row("row-bash", argv=("bash", "-c", "uptime")),),
+            allowed_commands=("sh -c",),
+        )
+    route = ModelRulingRoute(
+        kind=EnumRouteKind.COMMAND,
+        timeout_seconds=25,
+        total_timeout_seconds=25,
+        remote_argv_prefix=("ssh", "{target}"),
+        local_hosts=("local",),
+        host_targets={},
+        journal_env="ONEX_RULING_REGISTER_JOURNAL",
+    )
+    assert route.total_timeout_seconds == 25
