@@ -9,6 +9,8 @@ name: node_c16_check_trigger_effect
 contract_name: node_c16_check_trigger_effect
 node_name: node_c16_check_trigger_effect
 node_type: EFFECT_GENERIC
+# A host-timer tick publishes the command and subscribes to nothing, like the C30 and C31 probe tick nodes.
+lifecycle: experimental
 contract_version: {major: 1, minor: 0, patch: 0}
 node_version: {major: 1, minor: 0, patch: 0}
 description: >
