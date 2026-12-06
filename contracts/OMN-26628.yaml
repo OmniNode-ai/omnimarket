@@ -10,11 +10,11 @@ requirements:
   statement: A delegation probe reads the responder's window, capabilities and price from the chain's live catalog when it runs.
   acceptance:
   - id: AC1
-    statement: 'AC1: each probe of this repository reads the responder''s context window, pricing and capabilities from the chain''s live catalog at check time, with no fixture value and no pinned model name -- falsifier: uv run pytest -k delegation_probe_model_swap with a source scan that fails when a probe module names a model or holds a window or price constant'
+    statement: 'AC1: each of the ten delegation probes reads the responder''s context window, pricing and capabilities from the chain''s live catalog at check time, with no fixture value and no pinned model name -- falsifier: pytest -k delegation_probe_model_swap with a source scan that fails when a probe module names a model or holds a window or price constant'
   - id: AC2
-    statement: 'AC2: every probe runs through the responder chain and not around it -- falsifier: uv run pytest -k delegation_probe_model_swap fails when a probe grades without a chain call recorded'
+    statement: 'AC2: every probe runs through the responder chain and not around it -- falsifier: pytest -k delegation_probe_model_swap that fails when a probe grades without a chain call recorded'
   - id: AC3
-    statement: 'AC3: swapping the model behind each local endpoint in the fixture catalog leaves every probe grading correctly -- falsifier: uv run pytest -k delegation_probe_model_swap parametrized over every local endpoint, failing when any probe grades red or wrongly green after the swap'
+    statement: 'AC3: swapping the model behind each local endpoint in the fixture catalog leaves every probe grading correctly -- falsifier: pytest -k delegation_probe_model_swap parametrized over every local endpoint, failing when any probe grades red or wrongly green after the swap'
   - id: AC4
     statement: 'AC4: integrated: running the ten probes through the running responder chain on dev or a lab host, after the local model changes, reads every probe green from the live catalog -- falsifier: the probe run command on the dev lane, with the ten results read back, lists any probe red with a model-specific cause'
   - id: AC5
