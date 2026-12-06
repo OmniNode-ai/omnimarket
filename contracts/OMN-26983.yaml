@@ -84,3 +84,12 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/test_omn26983_lock_websockets_17_4.py -q --no-cov"
         cwd: "."
+  - id: "dod-omn26983-work-contract-lock-pins"
+    description: >-
+      Every work contract that pins uv.lock carries the digest of the repinned lock, so the work contract corpus loads;
+      the test errors at collection with input_pin_mismatch at the prior head, where 70 contracts pin the old digest.
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/test_work_contract_checks.py -q --no-cov -k 'not negative_control and not immutability'"
+        cwd: "."
