@@ -43,6 +43,10 @@ output_model:
 
 runtime_dispatch:
   external_trigger: python -m omnimarket.nodes.node_integration_reading_publish_effect --home <registry home>, with one ModelIntegrationReadingBatch on stdin, from the hourly integration pass.
+  # The hourly integration pass runs it by hand-built command from outside this repository; it never runs on a timer here.
+  on_demand:
+    command: python -m omnimarket.nodes.node_integration_reading_publish_effect --home <registry home>, with one ModelIntegrationReadingBatch on stdin
+    owner: OmniNode Platform Team
 
 event_bus:
   subscribe_topics: []
