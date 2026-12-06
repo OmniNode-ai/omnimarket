@@ -1080,7 +1080,7 @@ def _lab_check(contract_file: str, ac: str) -> str:
     entry = next(
         item
         for item in contract["dod_evidence"]
-        if ac in item["binds_ac"] and "Lab" in str(item)
+        if str(item["id"]).endswith(f"-{ac.lower()}") and "Lab" in str(item)
     )
     assert entry["execution_scope"] == "local_done_gate"
     (check,) = (c for c in entry["checks"] if "Lab: head=" in str(c["check_value"]))
@@ -1608,7 +1608,12 @@ def test_the_omn25377_ac1_and_ac2_bind_only_to_local_gate_checks_that_read_h201_
             "ONEX_RULING_REGISTER_DEPLOYED_ROOTS=/data/omninode/lab_roots/lab_roots ",
         ),
     ):
-        entries = [d for d in contract["dod_evidence"] if ac in d["binds_ac"]]
+        # A local_done_gate item carries no binds_ac (the caller workflow refuses it); it is named by its id.
+        entries = [
+            d
+            for d in contract["dod_evidence"]
+            if str(d["id"]).endswith(f"-{ac.lower()}")
+        ]
         assert entries, ac
         for entry in entries:
             assert entry.get("execution_scope") == "local_done_gate", entry["id"]
