@@ -542,6 +542,21 @@ def _last_json_object(text: str) -> dict[str, object] | None:
     return None
 
 
+def _find_attempts(value: object, depth: int = 0) -> list[dict[str, object]]:
+    """The receipt's attempts, wherever the command's JSON nests them."""
+    if depth > 6:
+        return []
+    if isinstance(value, dict):
+        found = value.get("attempts")
+        if isinstance(found, list) and all(isinstance(a, dict) for a in found):
+            return [a for a in found if isinstance(a, dict)]
+        for inner in value.values():
+            hit = _find_attempts(inner, depth + 1)
+            if hit:
+                return hit
+    return []
+
+
 def _failure_reason(document: dict[str, object]) -> str | None:
     result = document.get("result")
     if not isinstance(result, dict):
@@ -5595,9 +5610,11 @@ class OnexTui(App[int]):
     #prompt { border: none; height: 1; padding: 0; background: $background; }
     #status { height: 1; padding: 0 1; background: $panel; color: $text-muted; }
     #activity { height: 1; padding: 0 2; margin-top: 1; display: none; }
+    #drawer { height: auto; max-height: 14; padding: 0 1; border: round $accent; display: none; }
     """
     BINDINGS = [
         Binding("ctrl+c", "interrupt", "Cancel or quit", priority=True),
+        Binding("f2", "toggle_debug", "Debug drawer", show=False, priority=True),
         Binding("alt+up", "block_up", "Previous block", show=False, priority=True),
         Binding("alt+down", "block_down", "Next block", show=False, priority=True),
         Binding("escape", "escape", "Close or cancel", show=False),
@@ -5686,6 +5703,10 @@ class OnexTui(App[int]):
         self._active_task: Worker[None] | None = None
         self._task_verb = ""
         self._task_started = 0.0
+        #: The debug drawer's lines and the step the running command is in.
+        self._debug_lines: list[str] = []
+        self._step = ""
+        self._step_started = 0.0
         self._ticker: Timer | None = None
         #: The tab a Tab press is switching to, until it is on screen.
         self.tab_pending: str | None = None
@@ -5747,6 +5768,7 @@ class OnexTui(App[int]):
         with Vertical(id="conversation"):
             yield OutputPane(id="output")
             yield Static(id="activity")
+        yield Static(id="drawer")
         yield OptionList(id="palette")
         with Horizontal(id="promptrow"):
             yield Static(tui_design().glyphs.prompt, id="promptmark")
@@ -5922,6 +5944,16 @@ class OnexTui(App[int]):
         if last:
             line.append(sep[0], style=sep[1])
             line.append(last, style=_style("accent"))
+        if self._active_task is not None and self._step:
+            line.append(sep[0], style=sep[1])
+            line.append(
+                _say(
+                    "debug_step_status",
+                    step=self._step,
+                    seconds=int(time.monotonic() - self._step_started),
+                ),
+                style=_style("warning", "bold"),
+            )
         if self._active_task is None:  # while one runs, the live line says so
             room = self.size.width - 2 - len(line.plain) - len(sep[0])
             hint = KeyFooter().render("main", room)
@@ -6096,10 +6128,61 @@ class OnexTui(App[int]):
         else:
             self.exit(0)
 
+    def action_toggle_debug(self) -> None:
+        """F2 or /debug: show or hide the drawer of the running task's log."""
+        drawer = self._main().query_one("#drawer", Static)
+        drawer.display = not drawer.display
+        self._render_drawer()
+        self._fit_log()
+
+    def _render_drawer(self) -> None:
+        drawer = self._main().query_one("#drawer", Static)
+        if not drawer.display:
+            return
+        lines = self._debug_lines[-12:] or [_say("debug_empty")]
+        body = Text(_say("debug_title") + "\n", style=_style("accent", "bold"))
+        body.append("\n".join(lines), style=_style("muted"))
+        drawer.update(body)
+
+    def _debug_hear(self, line: str) -> None:
+        """One log line the delegate command wrote: the drawer shows it and its
+        first words become the current step (never a second source of events)."""
+        if not line.strip():
+            return
+        now = time.monotonic()
+        seconds = int(now - self._task_started)
+        self._debug_lines.append(_say("debug_log_line", seconds=seconds, line=line))
+        step = line.split(":", 1)[0].strip()
+        if 0 < len(step) <= 40:
+            self._step = step
+            self._step_started = now
+        self._render_drawer()
+        self._render_status()
+
+    def _debug_attempts(self, document: dict[str, object] | None) -> None:
+        """After the run: each attempt the receipt names, with rung, model,
+        retry kind and what the quality gate decided."""
+        attempts = _find_attempts(document)
+        for number, attempt in enumerate(attempts, start=1):
+            self._debug_lines.append(
+                _say(
+                    "debug_attempt",
+                    n=number,
+                    backend=attempt.get("backend_id") or "?",
+                    model=attempt.get("model_id") or "?",
+                    kind=attempt.get("attempt_kind") or "?",
+                    decision=attempt.get("acceptance_decision") or "?",
+                    reason=attempt.get("acceptance_reason") or "?",
+                )
+            )
+        self._render_drawer()
+
     def _start_task(self, work: Awaitable[object], *, verb: str = "") -> None:
         #: What the live line says instead of a delegated task's words.
         self._task_verb = verb
         self._task_started = time.monotonic()
+        self._debug_lines = []
+        self._step = ""
         self._ticker = self.set_interval(1, self._render_status)
         activity = tui_design().activity
         self._spinner = self.set_interval(activity.frame_seconds, self._render_activity)
@@ -6126,6 +6209,7 @@ class OnexTui(App[int]):
             raise
         finally:
             self._active_task = None
+            self._step = ""
             if self._ticker is not None:
                 self._ticker.stop()
             if self._spinner is not None:
@@ -6327,6 +6411,10 @@ class OnexTui(App[int]):
         verb = activity.verbs[
             int(elapsed / activity.verb_seconds) % len(activity.verbs)
         ]
+        if (
+            self._step and not self._task_verb
+        ):  # what the command is doing, not a cycling verb
+            verb = self._step
         line = activity_renderable(frame, self._task_verb or verb, int(elapsed))
         if self._task_verb == _say("signing_out"):  # a moment: no timer, no cancel
             line = Text(
@@ -6879,6 +6967,8 @@ class OnexTui(App[int]):
             self.exit(0)
         elif action == "help":
             self._write(help_renderable(self._matches("")))
+        elif action == "debug":
+            self.action_toggle_debug()
         elif action == "clear":
             self.query_one("#output", OutputPane).clear()
         elif action in {spec.id for spec in tui_design().tabs} | {"metering", "themes"}:
@@ -7331,8 +7421,14 @@ class OnexTui(App[int]):
 
     async def _delegate(self, task: str) -> None:
         self._write(task_echo_renderable(task), kind="user")
-        code, out, err = await self._runner.capture(("delegate", task, "--json"))
+        argv = ("delegate", task, "--json")
+        live = getattr(self._runner, "capture_live", None)
+        if live is not None:  # the same command; its log lines reach the drawer
+            code, out, err = await live(argv, self._debug_hear)
+        else:
+            code, out, err = await self._runner.capture(argv)
         document = _last_json_object(out)
+        self._debug_attempts(document)
         result = document.get("result") if document else None
         if code or not isinstance(result, dict) or not result.get("response"):
             reason = (_failure_reason(document) if document else None) or (
