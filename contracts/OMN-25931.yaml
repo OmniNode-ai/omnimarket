@@ -20,11 +20,6 @@ requirements:
     statement: "AC3: the contract declares the ceiling and a uv cache row whose timeout_seconds is above it is refused before uv runs, while a row at the ceiling measures with that timeout -- falsifier: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_size_bound.py -q -k 'ceiling' fails at the merge base"
   - id: AC4
     statement: "AC4: a timeout of infinity is not a declaration, and a uv that outlives its timeout is killed and read as an error while one that answers in time is read as a size -- falsifier: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_size_bound.py -q -k 'finite or outlives or answers' fails at the merge base"
-- id: req-omn25931-real-run-archive-unavailable
-  statement: A real retention run whose archive root is unavailable reports the per-class archive_unavailable error, as the dry run does, and removes nothing.
-  acceptance:
-  - id: AC5
-    statement: "AC5: a real run with a class that archives, no archive root and one old run directory returns the class error and keeps the directory -- falsifier: uv run pytest tests/nodes/node_host_retention_effect/test_host_retention_archive.py -q -k fails_loudly fails at the merge base"
 evidence_requirements:
 - kind: tests
   description: The lane path share and failure alarm router tests at the pushed head.
@@ -71,10 +66,10 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_size_bound.py -q --no-cov -n 0 -p no:randomly -k 'finite or outlives or answers'
     cwd: .
 - id: dod-omn25931-ac5
-  description: 'AC5: the real-run test passes at the head; at the merge base the real run appends no error, so it fails.'
+  description: 'AC3 (the hygiene unit acts or fails loudly): the real-run test passes at the head; at the merge base the real run appends no error, so it fails.'
   source: manual
   binds_ac:
-  - AC5
+  - AC3
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_archive.py -q --no-cov -n 0 -p no:randomly -k fails_loudly
