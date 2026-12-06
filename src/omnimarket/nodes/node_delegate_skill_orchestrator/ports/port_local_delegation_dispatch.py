@@ -944,7 +944,18 @@ def _record_run_step_calls(
                 else "provider_call_failed"
             )
         ),
-        reason=result.error_message or None,
+        reason=result.error_message or file_tool_calls_summary(result),
+    )
+
+
+def file_tool_calls_summary(result: ModelLlmDelegationCallResult) -> str | None:
+    """OMN-19998: the receipt line naming each read-only file tool call and its outcome."""
+    if not result.file_tool_calls:
+        return None
+    return "file tools: " + "; ".join(
+        f"{c['name']}({c['arguments'].get('path', '')}) "
+        + ("ok" if c["ok"] else f"refused: {c['error']}")
+        for c in result.file_tool_calls
     )
 
 
@@ -1827,6 +1838,7 @@ class LocalDelegationDispatchPort:
         evidence_db: DatabaseAdapter | None = None,
         evidence_db_path: Path | None = None,
         effect_process_boundary: bool = True,
+        file_tools_root: Path | None = None,
         roi_db: DatabaseAdapter | None = None,
         roi_overlay_reader: Callable[[str], ModelRoutingRoiOverlay | None]
         | None = None,
@@ -1912,6 +1924,8 @@ class LocalDelegationDispatchPort:
         else:
             self._evidence_db = resolve_local_delegation_evidence_db()
         self._effect_process_boundary = effect_process_boundary
+        # OMN-19998: the folder the model may read, read-only; None offers no tools.
+        self._file_tools_root = file_tools_root
         # OMN-14001 — the first closed platform learning loop. The ROI overlay is
         # read from the ``context_roi_scores`` projection and threaded (as a pure
         # input) into the routing authority so a proven-failing tier is demoted
@@ -5605,6 +5619,9 @@ class LocalDelegationDispatchPort:
             # OMN-18989 may have upgraded this to a provider-native json_schema
             # constraint over the declared contract; see above.
             response_format=effective_response_format,
+            file_tools_root=(
+                None if self._file_tools_root is None else str(self._file_tools_root)
+            ),
             # OMN-15482: the caller's sampling temperature, falling back to the
             # effect model's OWN declared default (read off the model, not
             # re-typed here, so the two can never drift apart). This
