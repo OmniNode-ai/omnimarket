@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-26973"
+title: "The lab alarm digest carries a correct Slack timestamp"
+summary: >-
+  The lab alarm digest posts with chat.postMessage and records the Slack timestamp the API answers with, and a second
+  digest run on the same day sends the same status row bytes. The change is omnimarket#7257.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn26973-digest-slack-timestamp"
+    statement: >-
+      The lab alarm digest delivers a Slack timestamp, and the change's own scope proof claims no criterion it does not meet.
+    acceptance:
+      - id: "AC1"
+        statement: >-
+          AC1: the change's focused test passes at its head -- falsifier: uv run pytest tests/ci/test_contract_omn19998_scope_stays_small.py -q
+      - id: "AC2"
+        statement: >-
+          AC2: every required check of omnimarket#7257 is green on its head, read from the PR watcher record at that head
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn26973-ac1-digest-scope-and-slack-timestamp"
+    description: >-
+      AC1: the scope test of the alarm digest evidence item passes, and so do the Slack timestamp channel tests; the
+      channel tests fail at the merge base, where ChannelFromSlackApi does not exist.
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/ci/test_contract_omn19998_scope_stays_small.py tests/nodes/node_lab_alarm_deliver_effect/test_channel_slack_api.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn26973-ac2-required-checks-green"
+    description: >-
+      AC2: the PR watcher record of omnimarket#7257 reads ci=GREEN. Hosted CI cannot read the watcher, so only the local
+      Done gate runs this check.
+    source: "manual"
+    binds_ac: ["AC2"]
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: "sh -c 'python3 \"$OMNI_PLUGIN_ROOT\"/skills/merge-drain/scripts/pr_state_local.py --pr OmniNode-ai/omnimarket#7257 | grep -q \"ci=GREEN\"'"
+        cwd: "."

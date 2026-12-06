@@ -49,7 +49,7 @@ class ChannelFromSlackApi:
     """Posts with ``chat.postMessage`` and returns the Slack timestamp the API answers with.
 
     The alert-channel library's ``alert_channel_alarm`` returns 0 on a delivered post and prints no timestamp, so the
-    library sender scored every delivered alarm and digest as failed. The credentials resolve the way the library's
+    library sender can only answer with the constant exit-0 reference, never the Slack timestamp the digest records. The credentials resolve the way the library's
     alarm class resolves them: the environment first, then the named keys of ``OMNIBASE_OPERATOR_ENV_FILE`` (default
     ``~/.omnibase/.env``), read and never sourced.
     """

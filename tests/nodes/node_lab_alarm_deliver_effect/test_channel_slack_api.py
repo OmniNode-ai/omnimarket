@@ -17,6 +17,9 @@ from pathlib import Path
 
 import pytest
 
+from omnimarket.nodes.node_automation_liveness_watchdog_effect.handlers.alert_channel_sender import (
+    EXIT_ZERO_REF,
+)
 from omnimarket.nodes.node_lab_alarm_deliver_effect.adapters.runtime_adapters import (
     ChannelFromLibrary,
     ChannelFromSlackApi,
@@ -59,14 +62,14 @@ def test_a_delivered_post_returns_the_slack_timestamp(tmp_path: Path) -> None:
     assert json.loads(seen[0]) == {"channel": "C0TEST", "text": "digest"}
 
 
-def test_a_library_that_exits_zero_and_prints_nothing_is_still_scored_failed(
+def test_a_library_that_exits_zero_and_prints_nothing_carries_no_slack_timestamp(
     tmp_path: Path,
 ) -> None:
     library = tmp_path / "alert-channel.sh"
     library.write_text("alert_channel_alarm() { return 0; }\n", encoding="utf-8")
     receipt = ChannelFromLibrary(library, 5).send(category="lab-alarm", text="x")
-    assert receipt.delivered is False
-    assert "printed no Slack message timestamp" in (receipt.failure or "")
+    assert receipt.delivered is True
+    assert receipt.message_ref == EXIT_ZERO_REF
 
 
 def test_a_refused_post_is_a_failed_receipt(tmp_path: Path) -> None:
