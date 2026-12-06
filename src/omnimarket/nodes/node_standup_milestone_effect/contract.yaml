@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_standup_milestone_effect
+lifecycle: experimental
+node_type: EFFECT_GENERIC
+runtime_profiles: []
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_version: 1.0.0
+description: >-
+  Read the milestone every standup leads with, as the standup_milestone overlay declares it (OMN-26999). For each step of the declared path it runs the step's read-only checks (an HTTP health or status page, the latest scheduled result of an existing smoke workflow, a probe state on the published beta board) and reports works, fails with the check's own plain reason, not built, or an error entry when a reading failed. A missing, unreadable or check-less setting is reported loudly as unconfigured, never replaced by a guess. It also counts the merged changes of the window whose ticket sits under the milestone's blocking roots (the only work a standup may group), reads the recorded date from the caller's ledger reading (a date is never required), and classifies the live state of the pull requests a draft would name under Still blocked from the caller's readings of the PR watcher's state. Changes nothing anywhere.
+input_model:
+  name: ModelStandupMilestoneRequest
+  module: omnimarket.nodes.node_standup_milestone_effect.models.model_standup_milestone
+output_model:
+  name: ModelStandupMilestoneResult
+  module: omnimarket.nodes.node_standup_milestone_effect.models.model_standup_milestone
+handler:
+  module: omnimarket.nodes.node_standup_milestone_effect.handlers.handler_standup_milestone
+  class: HandlerStandupMilestone
+  input_model: omnimarket.nodes.node_standup_milestone_effect.models.model_standup_milestone.ModelStandupMilestoneRequest
+  output_model: omnimarket.nodes.node_standup_milestone_effect.models.model_standup_milestone.ModelStandupMilestoneResult
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: python -m omnimarket.nodes.node_standup_milestone_effect, one JSON request on stdin, from the standup skill's facts script.
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles: []
+  idempotent: true
+  timeout_ms: 120000
+  side_effects:
+  - reads each HTTP check's URL with one GET
+  - reads each workflow-run check's newest scheduled run through gh
+  - reads the Linear ancestors of the tickets the merged changes cite, with the LINEAR_API_KEY of the environment
+  - writes nothing
+metadata:
+  transport_type: HTTP
+  description: >-
+    Read the milestone every standup leads with, its linked work and its blockers' live state.
+  author: OmniNode Team
+  created: '2026-12-06'
+  tags:
+  - effect
+  - standup-milestone-effect
+  - OMN-26999
+  related_tickets:
+  - OMN-26999
+  - OMN-27001
