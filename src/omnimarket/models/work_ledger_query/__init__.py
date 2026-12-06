@@ -35,6 +35,7 @@ from omnimarket.models.work_ledger_query.model_work_ledger_query import (
 )
 from omnimarket.models.work_ledger_query.model_work_ledger_refusal import (
     ModelWorkLedgerRefusal,
+    ModelWorkLedgerStateRefusal,
 )
 from omnimarket.models.work_ledger_query.model_work_ledger_state import (
     ModelWorkLedgerLaneActivity,
@@ -76,4 +77,5 @@ __all__ = [
     "ModelWorkLedgerStateEntity",
     "ModelWorkLedgerStatePage",
     "ModelWorkLedgerStateQuery",
+    "ModelWorkLedgerStateRefusal",
 ]
