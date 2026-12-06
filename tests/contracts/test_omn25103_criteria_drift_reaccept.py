@@ -3,7 +3,7 @@
 The live ticket carries AC1 to AC6. This slice proves AC1, AC4 and AC6; the omnidash change
 proves AC2 and AC3 and the omnibase_infra change proves AC5. Without a pin for each,
 criteria-drift names them ADDED and the handoff is refused; a pin at a stale hash is named
-EDITED. The pins are proposed by this lane and carry no accepted_by.
+EDITED. The pins were proposed by one lane and accepted by a second.
 """
 
 from __future__ import annotations
@@ -71,9 +71,11 @@ def test_a_reworded_criterion_is_named_edited() -> None:
     assert _drift(_items(), reworded) == [f"{EnumCriteriaDriftKind.EDITED.value}:AC3"]
 
 
-def test_the_pins_are_proposed_and_not_self_accepted() -> None:
+def test_the_pins_are_accepted_by_a_second_lane() -> None:
     records = [r for i in _items() for r in i.get("ac_bindings", [])]
     assert sorted(r["label"] for r in records) == _OTHER_SLICES
     for record in records:
         assert record["proposed_by"]
-        assert "accepted_by" not in record
+        assert record["accepted_by"]
+        assert record["accepted_by"] != record["proposed_by"]
+        assert record["accepted_at"]
