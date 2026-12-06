@@ -370,6 +370,11 @@ requirements:
     acceptance:
       - id: AC151
         statement: 'AC151: a lab host row with lane_env ONEX_LAB_BROKER_SSH_TARGET validates through the row and the table model, a row without it reads an empty mapping, and a name that is not an upper-case environment variable name is refused -- falsifier: uv run --frozen pytest tests/unit/lab_work/test_lab_host_row_lane_env.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-alarm-digest-slack-timestamp
+    statement: The lab alarm digest posts through chat.postMessage and records the Slack timestamp the API answers with, and a second digest run on the same day sends the same status row bytes.
+    acceptance:
+      - id: AC152
+        statement: 'AC152: the alarm channel returns the ts of an ok chat.postMessage answer and fails an ok false answer, a missing ts and unresolved credentials without printing a secret, and a second digest run on the same day sends the same status row bytes under its day-keyed request id -- falsifier: uv run --frozen pytest tests/nodes/node_lab_alarm_deliver_effect/test_channel_slack_api.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -1381,7 +1386,6 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_claude_token_pool_effect/test_ssh_transport_retry.py -q --no-cov -n 0 -p no:randomly
         cwd: .
-
   - id: dod-omn19998-lab-host-row-lane-env
     description: The lab host row model declares lane_env. Before the change a row carrying lane_env was refused as an extra field and the lab_hosts overlay with ONEX_LAB_BROKER_SSH_TARGET failed the overlay load; with it the row and the table validate and a name that is not an upper-case environment variable name is refused.
     source: manual
@@ -1389,4 +1393,12 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/lab_work/test_lab_host_row_lane_env.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-alarm-channel-slack-timestamp
+    description: The lab alarm channel posts with chat.postMessage and returns the Slack timestamp the API answers with, so a delivered digest is marked sent. The recorded h053 line (alert_channel_alarm returned 0 but printed no Slack message timestamp) is the library sender's result; a library that exits 0 and prints nothing is still scored failed, an ok false answer and unresolved credentials are failed receipts without a secret. The digest status row carries the day's start as its stamp, so a second run the same day sends the same bytes under its day-keyed request id instead of different rows (the ledger refusal recorded on h053). Without the change the new tests fail on the base. This item binds AC152 only and asserts none of the controller criteria AC1 to AC3 of the live ticket.
+    source: manual
+    binds_ac: [AC152]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_alarm_deliver_effect/test_channel_slack_api.py tests/nodes/node_lab_alarm/test_lab_alarm_severity_routing.py -q --no-cov -n 0 -p no:randomly
         cwd: .
