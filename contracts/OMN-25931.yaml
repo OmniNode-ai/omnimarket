@@ -80,3 +80,6 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_archive_unavailable_real_run.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+  - check_type: command
+    check_value: 'bash -c "gh api repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_host_retention_effect/handlers/handler_host_retention.py?ref=$(git rev-parse HEAD) --jq .content | base64 -d | grep -q unavailable_kept"'
+    cwd: .
