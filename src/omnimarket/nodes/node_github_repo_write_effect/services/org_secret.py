@@ -24,8 +24,6 @@ import urllib.parse
 from collections.abc import Awaitable, Callable
 from typing import Protocol
 
-from nacl.exceptions import CryptoError
-from nacl.public import PublicKey, SealedBox
 from pydantic import BaseModel, ConfigDict, SecretStr
 
 from omnimarket.github_landing.github_landing_requests import split_repository
@@ -159,6 +157,10 @@ def planned_org_secret_requests(
 
 def seal_value(public_key_b64: str, value: str) -> str:
     """Seal ``value`` to the base64 public key with a libsodium sealed box; base64 out."""
+    # Imported here so the node auto-wires in a runtime image without pynacl.
+    from nacl.exceptions import CryptoError
+    from nacl.public import PublicKey, SealedBox
+
     try:
         box = SealedBox(PublicKey(base64.b64decode(public_key_b64, validate=True)))
         sealed = box.encrypt(value.encode("utf-8"))
