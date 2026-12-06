@@ -73,3 +73,11 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/ci/test_repo_evidence_verifier_tag_delivered_by_omn26934.py -q -n 0 --no-cov -p no:cacheprovider
         cwd: .
+  - id: dod-omn26934-reusable-declares-start-budget
+    description: "The Repo Evidence Gate caller pins the omnibase_core receipt-gate reusable at a dev-merge tag cut at or after omnibase_core#2403, which declares DOD_VERIFY_START_BUDGET_S for the verifier; the verifier-tag that holds the delivered_by rule refuses to start without it (DISPATCH_BUDGET_NOT_DECLARED, seen on this head's repo-evidence / dod-verify). The stamp test fails on the pin as it stood (dev-20261122081426-c5dc44467b01)."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_repo_evidence_verifier_tag_delivered_by_omn26934.py -k reusable_pin -q -n 0 --no-cov -p no:cacheprovider
+        cwd: .

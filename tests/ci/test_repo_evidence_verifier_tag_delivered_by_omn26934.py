@@ -32,6 +32,13 @@ CALLER_PATH = (
 #: hold the delivered_by rule.
 DELIVERED_BY_STAMP_FLOOR = 20261205192500
 
+#: omnibase_core#2403 (squash commit 8d3e8407c, tag dev-20261201095312-8d3e8407c315)
+#: made the reusable declare DOD_VERIFY_START_BUDGET_S=540 for the verifier. A verifier
+#: cut after omnimarket#7425-era code refuses to start without it
+#: ("DISPATCH_BUDGET_NOT_DECLARED"), so a reusable pin stamped earlier fails
+#: repo-evidence / dod-verify on every change.
+REUSABLE_BUDGET_STAMP_FLOOR = 20261201095312
+
 _TAG = re.compile(r"^dev-(?P<stamp>[0-9]{14})-[0-9a-f]{12}$")
 
 
@@ -59,3 +66,16 @@ def test_stamp_reader_refuses_a_tag_cut_before_the_merge_and_admits_a_later_one(
     assert _stamp("dev-20261205222247-749417562ef5") >= DELIVERED_BY_STAMP_FLOOR
     with pytest.raises(AssertionError):
         _stamp("dev-20261205222247-749417562EF5")
+
+
+def test_reusable_pin_declares_the_verifier_start_budget() -> None:
+    job = yaml.safe_load(CALLER_PATH.read_text(encoding="utf-8"))["jobs"][
+        "repo-evidence"
+    ]
+    ref = job["uses"].split("@", 1)[1].split()[0]
+    assert _stamp(ref) >= REUSABLE_BUDGET_STAMP_FLOOR, (
+        f"receipt-gate reusable {ref} predates omnibase_core#2403, which declares "
+        "DOD_VERIFY_START_BUDGET_S; the delivered_by verifier refuses to start "
+        "without it (DISPATCH_BUDGET_NOT_DECLARED)"
+    )
+    assert _stamp("dev-20261122081426-c5dc44467b01") < REUSABLE_BUDGET_STAMP_FLOOR
