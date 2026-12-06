@@ -49,7 +49,7 @@ def test_golden_the_unit_declares_its_module_overlay_root_and_host_input() -> No
     assert unit["entry_file"] == ENTRY
     assert unit["probe_argv"] == ["--probe"]
     assert unit["environment"]["ONEX_SKILL_OVERLAY_ROOTS"] == "{overlays_root}"
-    assert unit["environment_inputs"] == {"ONEX_HOST_NAME": "ledger_host_name"}
+    assert unit["environment_inputs"]["ONEX_HOST_NAME"] == "ledger_host_name"
     assert unit["required_environment_inputs"] == ["ONEX_HOST_NAME"]
     assert unit["environment_path_overrides"] == ["ONEX_SKILL_OVERLAY_ROOTS"]
     assert unit["environment_refuse_worktree_paths"] == ["ONEX_SKILL_OVERLAY_ROOTS"]
@@ -94,3 +94,69 @@ def test_golden_the_rendered_service_passes_the_template_arguments(
     assert handler.tick_arguments(
         request(tmp_path, unit=UNIT, mode="dry-run"), unit
     ) == ["--omni-home", omni, "--state-dir", evidence]
+
+
+def _rendered_environment(tmp_path: Path, **fields: str) -> str:
+    unit = load_units()[UNIT]
+    branch = tmp_path / "branch"
+    revision = make_checkout(branch, entry=unit["entry_file"])
+    handler = HandlerRegistryUnits(Recorder())
+    result = handler.handle(
+        request(
+            tmp_path,
+            unit=UNIT,
+            mode="dry-run",
+            project_path=str(branch),
+            expected_revision=revision,
+            **fields,
+        )
+    )
+    assert result.status == "success", result.stderr
+    return result.rendered
+
+
+def test_the_unit_declares_the_archive_root_as_an_optional_input() -> None:
+    unit = load_units()[UNIT]
+    assert unit["environment_inputs"] == {
+        "ONEX_HOST_NAME": "ledger_host_name",
+        "ONEX_RETENTION_ARCHIVE_ROOT": "retention_archive_root",
+    }
+    # Optional: a host that declares no archive class installs without one.
+    assert unit["required_environment_inputs"] == ["ONEX_HOST_NAME"]
+
+
+def test_the_rendered_service_carries_the_archive_root_the_install_names(
+    tmp_path: Path,
+) -> None:
+    """An archive class of the host's retention row keeps every entry (archive_unavailable) when the unit has no archive root."""
+    archive = tmp_path / "archive"
+    rendered = _rendered_environment(tmp_path, retention_archive_root=str(archive))
+    assert f"ONEX_RETENTION_ARCHIVE_ROOT={archive}" in rendered
+
+
+def test_the_rendered_service_without_an_archive_root_declares_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("ONEX_RETENTION_ARCHIVE_ROOT", raising=False)
+    assert "ONEX_RETENTION_ARCHIVE_ROOT" not in _rendered_environment(tmp_path)
+
+
+def test_an_install_refuses_an_archive_root_that_is_not_a_directory(
+    tmp_path: Path,
+) -> None:
+    unit = load_units()[UNIT]
+    branch = tmp_path / "branch"
+    revision = make_checkout(branch, entry=unit["entry_file"])
+    handler = HandlerRegistryUnits(Recorder())
+    result = handler.handle(
+        request(
+            tmp_path,
+            unit=UNIT,
+            mode="install",
+            project_path=str(branch),
+            expected_revision=revision,
+            retention_archive_root=str(tmp_path / "absent"),
+        )
+    )
+    assert result.status == "failure"
+    assert "is not an existing directory" in result.stderr

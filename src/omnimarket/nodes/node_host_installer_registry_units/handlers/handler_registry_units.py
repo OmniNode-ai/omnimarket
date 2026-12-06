@@ -635,6 +635,16 @@ class HandlerRegistryUnits:
             )
             if not supplied and str(field) == "ledger_path":
                 supplied = self.host_table_ledger_path(request)
+            if (
+                supplied
+                and str(field) == "retention_archive_root"
+                and request.mode == "install"
+                and not Path(supplied).is_dir()
+            ):
+                raise ValueError(
+                    f"{name} {supplied!r} is not an existing directory: the retention pass keeps every archive entry "
+                    "when its archive root is absent"
+                )
             if supplied:
                 filled[str(name)] = supplied
         read_command = request.ledger_read_command.strip()

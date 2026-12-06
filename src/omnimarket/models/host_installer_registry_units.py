@@ -103,6 +103,11 @@ class ModelRegistryUnitsRequest(BaseModel):
         default="",
         pattern=r"^(?:secret://onex/(?:[A-Za-z0-9][A-Za-z0-9_.-]*/)*[A-Za-z0-9][A-Za-z0-9_.-]*)?$",
     )
+    # The folder a unit that declares this input copies archive-class entries into before it removes them (the ONEX_RETENTION_ARCHIVE_ROOT
+    # node_retention_cleanup uses). Without it every entry of an `archive: true` class of the host's retention row is kept
+    # (archive_unavailable) and nothing is trimmed there (OMN-26097). An absolute path; an install refuses one that is not an
+    # existing directory. Empty defers to the installing shell; unset in both, the unit declares none.
+    retention_archive_root: str = Field(default="", pattern=r"^(?:/[^\s]+)?$")
     # Set only with mode "dry-run": the verb the dry run was asked about; the handler returns its plan and touches nothing.
     plan_verb: Literal["kickstart", "uninstall", "rollback"] | None = None
 
