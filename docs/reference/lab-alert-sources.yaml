@@ -59,6 +59,12 @@ sources:
   - condition: test_selector_miss
     posts_via: deliver-effect
     publishes_transition: false
+  - condition: delegation_check_regression
+    posts_via: deliver-effect
+    publishes_transition: false
+  - condition: delegation_check_flap
+    posts_via: deliver-effect
+    publishes_transition: false
   - condition: capture_source_stale
     posts_via: direct
     publishes_transition: false
