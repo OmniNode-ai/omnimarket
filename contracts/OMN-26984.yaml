@@ -38,13 +38,13 @@ dod_evidence:
       - label: AC1
         criterion_hash: e885ce06fe7b39bb0d3e94619a10623fcd1ccb3d040556e382e5f38f9d733be5
         proposed_by: lane=q-drift7429-0810cn
-        accepted_by: lane=q-drift7429-0810cn
-        accepted_at: "2026-12-06T08:50:00Z"
+        accepted_by: lane=q-drift7429-0810c
+        accepted_at: "2026-12-06T09:30:00Z"
       - label: AC2
         criterion_hash: 312b738f76c1d5e0a1400c4f81297d06ee08c057ea1ef24998cb737327e6ad3b
         proposed_by: lane=q-drift7429-0810cn
-        accepted_by: lane=q-drift7429-0810cn
-        accepted_at: "2026-12-06T08:50:00Z"
+        accepted_by: lane=q-drift7429-0810c
+        accepted_at: "2026-12-06T09:30:00Z"
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/ci/test_omn26984_ac_bindings.py -q -n 0 --no-cov -p no:cacheprovider
