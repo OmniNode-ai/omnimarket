@@ -11,12 +11,18 @@ error, a 5xx, a refused token) keeps every record for the next cycle. A record t
 Each record's value is the spooled file's bytes, unchanged: the full hook event the journal wrote, with
 no redaction step (RULING 2026-12-06T22:19:23Z). Its key, and its envelope id, is the hook event's own
 id, so the cloud topic is read back by the id the hook gave the event.
+
+The route decides the spool's accepting marker: ``direct`` keeps it, so the hook journal links every new
+hook event here; ``via-lab`` and ``off`` remove it. Under ``via-lab`` the lab forwarder
+(node_hook_cloud_forward_effect) carries each new event from the lab broker, and this sender still drains
+what the spool took while the route was ``direct``, so a switch strands nothing; under ``off`` nothing is sent.
 """
 
 from __future__ import annotations
 
 import base64
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 from omnimarket.models.overlay_documents.model_hook_cloud_capture_overlay import (
@@ -74,35 +80,43 @@ class HandlerHookCloudSend:
         spool: CloudSpool,
         transport: ProtocolIngestTransport,
         token: ProtocolIngestToken,
+        key_of: Callable[[bytes], str] = hook_event_key,
     ) -> None:
         self._spool = spool
         self._transport = transport
         self._token = token
+        self._key_of = key_of
 
     def apply_route(self, settings: ModelHookCloudCaptureOverlay) -> None:
-        """Keep the spool's accepting marker as the route says: off stops the hook journal linking events."""
-        if settings.route is EnumHookCloudRoute.OFF:
-            self._spool.clear_accepting()
-        else:
+        """Keep the spool's accepting marker as the route says: only direct has the hook journal link events here."""
+        if settings.route is EnumHookCloudRoute.DIRECT:
             self._spool.set_accepting(settings.route.value)
+        else:
+            self._spool.clear_accepting()
 
     def drain_once(
         self, settings: ModelHookCloudCaptureOverlay
     ) -> ModelHookCloudSendOutcome:
         self.apply_route(settings)
-        if settings.route is not EnumHookCloudRoute.DIRECT:
-            return ModelHookCloudSendOutcome(
-                state=EnumHookCloudSendState.HELD,
-                kept=self._spool.depth(),
-                detail=f"route {settings.route.value} sends nothing",
-            )
         endpoint, token_ref, topic = (
             settings.endpoint,
             settings.token_ref,
             settings.topic,
         )
+        if settings.route is EnumHookCloudRoute.OFF:
+            return ModelHookCloudSendOutcome(
+                state=EnumHookCloudSendState.HELD,
+                kept=self._spool.depth(),
+                detail="route off sends nothing",
+            )
         if endpoint is None or token_ref is None or topic is None:
-            raise ValueError("route direct needs endpoint, token_ref and topic")
+            if settings.route is EnumHookCloudRoute.DIRECT:
+                raise ValueError("route direct needs endpoint, token_ref and topic")
+            return ModelHookCloudSendOutcome(
+                state=EnumHookCloudSendState.HELD,
+                kept=self._spool.depth(),
+                detail="route via-lab names no door for what the spool took before the switch",
+            )
         batch, keys, parked = self._batch(topic, settings)
         if not batch:
             return ModelHookCloudSendOutcome(
@@ -183,7 +197,7 @@ class HandlerHookCloudSend:
         for path in self._spool.pending(settings.batch_size):
             try:
                 raw = path.read_bytes()
-                key = hook_event_key(raw)
+                key = self._key_of(raw)
             except FileNotFoundError:
                 continue
             except (OSError, ValueError) as exc:

@@ -17,7 +17,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 import yaml
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from omnimarket.handlers.node_overlay_reader import find_node_overlay
 from omnimarket.models.overlay_documents.model_hook_cloud_capture_overlay import (
@@ -30,18 +30,27 @@ logger = logging.getLogger(__name__)
 DocumentReader = Callable[[], Mapping[str, Any] | None]
 
 
-class HookCloudSettingsSource:
-    """Store first, then the last document read, then the bootstrap file, then off."""
+class SettingsSource[SettingsT: BaseModel]:
+    """Store first, then the last document read, then the bootstrap file, then the model's defaults.
+
+    The lab forwarder (node_hook_cloud_forward_effect) reads its own overlay, and the route of this one,
+    through the same order."""
 
     def __init__(
-        self, store_document: DocumentReader, bootstrap_document: DocumentReader
+        self,
+        store_document: DocumentReader,
+        bootstrap_document: DocumentReader,
+        model: type[SettingsT],
+        overlay_id: str,
     ) -> None:
         self._store_document = store_document
         self._bootstrap_document = bootstrap_document
-        self._last: ModelHookCloudCaptureOverlay | None = None
+        self._model = model
+        self._overlay_id = overlay_id
+        self._last: SettingsT | None = None
         self.source = "none"
 
-    def read(self) -> ModelHookCloudCaptureOverlay:
+    def read(self) -> SettingsT:
         try:
             document = self._store_document()
         except Exception as exc:  # the store's own errors are not typed across backends
@@ -50,13 +59,13 @@ class HookCloudSettingsSource:
         else:
             if document is not None:
                 try:
-                    self._last = ModelHookCloudCaptureOverlay.model_validate(document)
+                    self._last = self._model.model_validate(document)
                     self.source = "store"
                     return self._last
                 except ValidationError as exc:
                     logger.error(
                         "store document of %s is invalid: %s",
-                        HOOK_CLOUD_CAPTURE_OVERLAY_ID,
+                        self._overlay_id,
                         exc.errors()[:3],
                     )
         if self._last is not None:
@@ -65,22 +74,39 @@ class HookCloudSettingsSource:
         bootstrap = self._bootstrap_document()
         if bootstrap is not None:
             self.source = "bootstrap-file"
-            return ModelHookCloudCaptureOverlay.model_validate(bootstrap)
+            return self._model.model_validate(bootstrap)
         self.source = "none"
-        return ModelHookCloudCaptureOverlay()
+        return self._model()
+
+
+class HookCloudSettingsSource(SettingsSource[ModelHookCloudCaptureOverlay]):
+    """The hook_cloud_capture settings: store, last read, bootstrap file, then route off."""
+
+    def __init__(
+        self, store_document: DocumentReader, bootstrap_document: DocumentReader
+    ) -> None:
+        super().__init__(
+            store_document,
+            bootstrap_document,
+            ModelHookCloudCaptureOverlay,
+            HOOK_CLOUD_CAPTURE_OVERLAY_ID,
+        )
 
 
 def bootstrap_file_document(
     environ: Mapping[str, str] | None = None,
+    overlay_id: str = HOOK_CLOUD_CAPTURE_OVERLAY_ID,
 ) -> Mapping[str, Any] | None:
-    path = find_node_overlay(HOOK_CLOUD_CAPTURE_OVERLAY_ID, environ)
+    path = find_node_overlay(overlay_id, environ)
     if path is None:
         return None
     loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
     return loaded if isinstance(loaded, dict) else None
 
 
-def live_store_document() -> Mapping[str, Any] | None:
+def live_store_document(
+    overlay_id: str = HOOK_CLOUD_CAPTURE_OVERLAY_ID,
+) -> Mapping[str, Any] | None:
     """The store's current document, read the way ``onex settings get`` reads it (the snapshot topic)."""
     from omnimarket.handlers.node_overlay_reader import load_structured_overlay
     from omnimarket.handlers.overlay_store.bus_opener import (
@@ -117,7 +143,7 @@ def live_store_document() -> Mapping[str, Any] | None:
         group_prefix=contract["config"]["group_prefix"],
         window_s=float(contract["config"]["read_window_s"]),
     )
-    record = asyncio.run(store.read_current(HOOK_CLOUD_CAPTURE_OVERLAY_ID))
+    record = asyncio.run(store.read_current(overlay_id))
     if record is None:
         return None
     document = record.get("document")
@@ -126,6 +152,7 @@ def live_store_document() -> Mapping[str, Any] | None:
 
 __all__ = [
     "HookCloudSettingsSource",
+    "SettingsSource",
     "bootstrap_file_document",
     "live_store_document",
 ]

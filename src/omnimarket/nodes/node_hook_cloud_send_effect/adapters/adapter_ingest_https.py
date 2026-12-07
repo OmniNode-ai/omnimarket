@@ -9,6 +9,8 @@ the handler keeps every record. The token source resolves the reference the sett
 * ``aws-sm:<profile>:<secret id>#<field>``: the field of the JSON secret, read with the AWS CLI under
   that profile (the operator machine's own SSO session; the nonprod store holds the door tokens).
 * ``env:<VARIABLE>``: the process environment.
+* ``file:<path under the home>#<VARIABLE>``: one ``VARIABLE=value`` line of a file under the home that
+  only its owner can read (mode 0600 or tighter); a lab host with no AWS login holds its door token so.
 
 The value is cached in memory only, never written or logged, and dropped when the door refuses it.
 """
@@ -18,8 +20,10 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
 import subprocess
 from collections.abc import Mapping
+from pathlib import Path
 
 import httpx
 
@@ -68,9 +72,11 @@ class RefIngestToken:
         self,
         environ: Mapping[str, str] | None = None,
         aws_cli: str | None = None,
+        home: Path | None = None,
     ) -> None:
         self._environ = os.environ if environ is None else environ
         self._aws_cli = aws_cli
+        self._home = home
         self._cached: tuple[str, str] | None = None
 
     def token(self, token_ref: str) -> str:
@@ -90,6 +96,8 @@ class RefIngestToken:
             if not value:
                 raise IngestTokenUnavailableError(f"{rest} is not set")
             return value
+        if kind == "file":
+            return self._from_file(rest)
         if kind != "aws-sm":
             raise IngestTokenUnavailableError(f"unknown token reference kind {kind}")
         profile, _, locator = rest.partition(":")
@@ -116,6 +124,31 @@ class RefIngestToken:
         if not isinstance(value, str) or not value:
             raise IngestTokenUnavailableError(f"{secret_id} field {field} is empty")
         return value
+
+    def _from_file(self, locator: str) -> str:
+        relative, _, variable = locator.partition("#")
+        home = self._home or Path(self._environ.get("HOME") or Path.home())
+        path = home / relative
+        if ".." in Path(relative).parts:
+            raise IngestTokenUnavailableError("a file reference stays under the home")
+        try:
+            mode = path.stat().st_mode
+            text = path.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise IngestTokenUnavailableError(
+                f"{relative} cannot be read: {type(exc).__name__}"
+            ) from None
+        if mode & (stat.S_IRWXG | stat.S_IRWXO):
+            raise IngestTokenUnavailableError(
+                f"{relative} is readable beyond its owner; chmod 600 it"
+            )
+        for line in text.splitlines():
+            name, sep, value = line.strip().partition("=")
+            if sep and name.strip() == variable:
+                value = value.strip().strip('"').strip("'")
+                if value:
+                    return value
+        raise IngestTokenUnavailableError(f"{relative} holds no {variable}")
 
     @staticmethod
     def _run_aws(

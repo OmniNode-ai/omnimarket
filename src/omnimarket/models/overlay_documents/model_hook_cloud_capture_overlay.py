@@ -7,8 +7,9 @@
 * ``off``: nothing is spooled for the cloud and nothing is sent; what the spool holds stays on disk.
 * ``direct``: every Claude Code hook event on this machine is kept in the cloud spool and the sender
   drains it to ``endpoint`` (the cloud dev batch ingest door) with the token ``token_ref`` names.
-* ``via-lab``: events are kept in the spool and held there; the lab relay that will carry them
-  (phase 2) is not built yet, so nothing is sent and nothing is lost.
+* ``via-lab``: the spool stops taking new events; the hook journal's lab drainer carries them to the lab
+  broker and the lab forwarder (node_hook_cloud_forward_effect) posts them to the door under the lab
+  sender's tenant. What the spool took while ``direct`` is still drained here, so a switch strands nothing.
 
 Every other value is a store setting as well: the door's address, the token reference, the topic, the
 batch bounds and the retry backoff. The document holds a reference to the token, never the token.
@@ -24,9 +25,16 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 HOOK_CLOUD_CAPTURE_OVERLAY_ID = "hook_cloud_capture"
 
-# aws-sm:<profile>:<secret id>#<json field>, or env:<VARIABLE>.
-_TOKEN_REF = re.compile(
-    r"^(?:aws-sm:[A-Za-z0-9_.-]+:[A-Za-z0-9/_+=.@-]+#[A-Za-z0-9_.-]+|env:[A-Z][A-Z0-9_]*)$"
+# aws-sm:<profile>:<secret id>#<json field>, env:<VARIABLE>, or file:<path under the home>#<VARIABLE>
+# (a KEY=VALUE file the owner alone can read, for a lab host with no AWS login).
+TOKEN_REF_PATTERN = re.compile(
+    r"^(?:aws-sm:[A-Za-z0-9_.-]+:[A-Za-z0-9/_+=.@-]+#[A-Za-z0-9_.-]+"
+    r"|env:[A-Z][A-Z0-9_]*"
+    r"|file:[A-Za-z0-9_.][A-Za-z0-9/_.-]*#[A-Z][A-Z0-9_]*)$"
+)
+TOKEN_REF_HELP = (
+    "token_ref is aws-sm:<profile>:<secret id>#<field>, env:<VARIABLE> "
+    "or file:<path under the home>#<VARIABLE>"
 )
 
 
@@ -58,10 +66,11 @@ class ModelHookCloudCaptureOverlay(BaseModel):
 
     @model_validator(mode="after")
     def _direct_names_its_door(self) -> Self:
-        if self.token_ref is not None and _TOKEN_REF.fullmatch(self.token_ref) is None:
-            raise ValueError(
-                "token_ref is aws-sm:<profile>:<secret id>#<field> or env:<VARIABLE>"
-            )
+        if (
+            self.token_ref is not None
+            and TOKEN_REF_PATTERN.fullmatch(self.token_ref) is None
+        ):
+            raise ValueError(TOKEN_REF_HELP)
         if self.route is EnumHookCloudRoute.DIRECT:
             missing = [
                 name
@@ -75,6 +84,8 @@ class ModelHookCloudCaptureOverlay(BaseModel):
 
 __all__ = [
     "HOOK_CLOUD_CAPTURE_OVERLAY_ID",
+    "TOKEN_REF_HELP",
+    "TOKEN_REF_PATTERN",
     "EnumHookCloudRoute",
     "ModelHookCloudCaptureOverlay",
 ]
