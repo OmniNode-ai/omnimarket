@@ -22,16 +22,13 @@ from typing import Any
 
 import yaml
 
+from omnimarket.handlers.libyaml_loader import YAML_LOADER
 from omnimarket.models.model_projection_request import ModelProjectionRequest
 from omnimarket.nodes.node_projection_delegation_eval.handlers.handler_projection_delegation_eval import (
     HandlerProjectionDelegationEval,
 )
-from omnimarket.nodes.node_projection_delegation_eval.handlers.handler_projection_delegation_eval_run import (
-    HandlerProjectionDelegationEvalRun,
-)
-from omnimarket.nodes.node_projection_delegation_eval.models import (
+from omnimarket.nodes.node_projection_delegation_eval.models.model_delegation_eval import (
     ModelDelegationEvalProjectionRequest,
-    ModelDelegationEvalRunProjectionRequest,
 )
 from omnimarket.projection.discovery import load_projection_exposures_from_contract
 from omnimarket.projection.models import ProjectionTableConfig
@@ -151,9 +148,8 @@ class DelegationEvalProjectionWriter(BaseProjectionRunner):
     def __init__(self, contract_path: Path | None = None) -> None:
         super().__init__()
         path = contract_path or Path(__file__).parent.parent / "contract.yaml"
-        self._contract: dict[str, Any] = yaml.safe_load(path.read_text())
+        self._contract: dict[str, Any] = yaml.load(path.read_text(), Loader=YAML_LOADER)
         self._derive = HandlerProjectionDelegationEval()
-        self._derive_run = HandlerProjectionDelegationEvalRun()
         self._snapshot_exposure: ProjectionTableConfig | None = next(
             (
                 exposure
@@ -203,7 +199,16 @@ class DelegationEvalProjectionWriter(BaseProjectionRunner):
     async def _project_run(
         self, data: dict[str, Any], meta: MessageMeta
     ) -> dict[str, Any]:
-        result = self._derive_run.handle(
+        # The run models cost over a second to build on a slow runner, so they load with the first run event and not
+        # while the bootstrap constructs this writer on the event loop (OMN-26336).
+        from omnimarket.nodes.node_projection_delegation_eval.handlers.handler_projection_delegation_eval_run import (
+            HandlerProjectionDelegationEvalRun,
+        )
+        from omnimarket.nodes.node_projection_delegation_eval.models.model_delegation_eval_run import (
+            ModelDelegationEvalRunProjectionRequest,
+        )
+
+        result = HandlerProjectionDelegationEvalRun().handle(
             ModelDelegationEvalRunProjectionRequest.model_validate(data)
         )
         upserted = refused = 0
