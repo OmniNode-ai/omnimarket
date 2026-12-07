@@ -17,6 +17,8 @@ from threading import Thread
 
 import pytest
 
+from tests.onex_cli import ONEX_ARGV
+
 pytestmark = pytest.mark.e2e
 
 
@@ -72,7 +74,7 @@ def invoke(tmp_path: Path, url: str, answer: str):
     home.mkdir(exist_ok=True)
     return subprocess.run(
         [
-            str(Path(sys.executable).parent / "onex"),
+            *ONEX_ARGV,
             "setup",
             "--interactive",
             "--workspace",
