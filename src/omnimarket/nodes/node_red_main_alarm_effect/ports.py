@@ -57,6 +57,9 @@ from omnimarket.models.work_ledger_query.model_work_ledger_query import (
     ModelWorkLedgerQueryRequest,
     ModelWorkLedgerQueryResult,
 )
+from omnimarket.models.work_ledger_query.model_work_ledger_refusal import (
+    ModelWorkLedgerRefusal,
+)
 from omnimarket.nodes.node_red_main_alarm_effect.inventory import read_inventory
 from omnimarket.nodes.node_red_main_alarm_effect.models import (
     EnumAlarmFailure,
@@ -372,7 +375,10 @@ class AlarmBusPorts:
                 )
             )
             if answer.refusal:
-                if page_size == 1:
+                # Only an answer-too-large refusal is helped by a smaller page.
+                if page_size == 1 or not isinstance(
+                    answer.refusal, ModelWorkLedgerRefusal
+                ):
                     raise RuntimeError(
                         f"work-ledger open claims: {answer.refusal.code}"
                     )
