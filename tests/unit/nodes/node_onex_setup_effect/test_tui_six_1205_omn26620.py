@@ -401,7 +401,8 @@ def test_every_character_of_a_figure_has_a_large_form() -> None:
     for char in "0123456789$.,kM":
         assert char in font, char
     rows = big_number("$4.12", font)
-    assert len(rows) == heights.pop()
+    (height,) = heights
+    assert len(rows) == height
     assert len({len(row) for row in rows}) == 1, rows
 
 
