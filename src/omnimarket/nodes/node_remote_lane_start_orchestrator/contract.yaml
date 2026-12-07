@@ -83,12 +83,14 @@ descriptor:
   timeout_ms: 600000
 runtime_dispatch:
   command_topic: "onex.cmd.omnimarket.remote-lane-start-requested.v1"
+  # The lane work orchestrator's start_worker step runs this node on a pool host as the lab work unit's argv
+  # (worker_start.argv in node_lane_work_orchestrator/overlay.example.yaml); nothing on the event bus starts it.
+  on_demand:
+    command: onex run-node node_remote_lane_start_orchestrator -- --overlay <start_overlay> --ledger <ledger> --pool-snapshot <pool.json> --lane <lane> --ticket <ticket> --model <model> --run-id <run_id> --brief <brief.md>
+    owner: OmniNode Platform Team
   terminal_events:
     success: "onex.evt.omnimarket.remote-lane-start-completed.v1"
     failure: "onex.evt.omnimarket.remote-lane-start-failed.v1"
-  on_demand:
-    command: uv run onex node node_remote_lane_start_orchestrator --help
-    owner: OmniNode Platform Team
 published_events:
   - event_type: ModelRemoteLaneStartResult
     topic: onex.evt.omnimarket.remote-lane-start-completed.v1

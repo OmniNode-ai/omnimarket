@@ -256,7 +256,8 @@ def test_a_key_the_endpoint_refuses_is_refused_and_nothing_is_stored(
     done = _add(server, _FIRST, key="sk-synthetic-omn21263-wrong-key")
 
     assert done.exit_code != 0
-    assert "PROVIDER_AUTH_FAILED" in done.output
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 1): a refused key is one plain line by the provider's label; no typed code and no provider text.
+    assert "OpenAI-compatible refused this key. Nothing was saved." in done.output
     assert "wrong-key" not in done.output
     assert _stored_key() is None
     assert stored_base_url(_PROVIDER) is None
@@ -285,7 +286,10 @@ def test_a_model_the_endpoint_does_not_list_is_refused_at_registration(
     done = _add(server, _FIRST, "not-served-here")
 
     assert done.exit_code != 0
-    assert "BYOK_MODEL_NOT_LISTED" in done.output
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 1): a person sees onex's own
+    # plain line, never the internal code BYOK_MODEL_NOT_LISTED.
+    assert "does not list not-served-here" in done.output
+    assert "BYOK_MODEL_NOT_LISTED" not in done.output
     assert "not-served-here" in done.output
     assert _stored_key() is None
     assert resolve_local_byok_credential_models(_PROVIDER) == ()
@@ -349,7 +353,10 @@ def test_a_key_with_no_chosen_model_is_refused_at_registration(
     done = _add(server)
 
     assert done.exit_code != 0
-    assert BYOK_MODEL_NOT_CHOSEN in done.output
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 1): the onex CLI says this in plain words,
+    # never the internal code; the code stays on the delegation machine channel.
+    assert BYOK_MODEL_NOT_CHOSEN not in done.output
+    assert "needs you to choose the model your key runs" in done.output
     assert _stored_key() is None
     assert seen.authorizations == []
     assert delegations.pinned == []
@@ -414,8 +421,11 @@ def test_list_reorder_and_remove_handle_the_endpoint(
 ) -> None:
     # A failed test keeps the key stored but leaves it not the last usable
     # model, so the whole-key removal below is not refused for that reason.
+    # OMN-26620 AC52: a failed add saves nothing, so the add passes and the
+    # later test is the one that fails.
+    assert _add(server, _FIRST, _SECOND).exit_code == 0
     delegations.fail = True
-    _add(server, _FIRST, _SECOND)
+    assert _models("test", _PROVIDER, key=None).exit_code == 1
     assert _stored_key() == _KEY
 
     listed = _models("list", key=None)

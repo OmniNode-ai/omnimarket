@@ -189,7 +189,9 @@ class HttpGatewayCaller:
                 )
         except urllib.error.HTTPError as exc:
             return ModelGatewayObservation(
-                status=exc.code, body=_parse(exc.read(BODY_LIMIT))
+                status=exc.code,
+                body=_parse(exc.read(BODY_LIMIT)),
+                retry_after=exc.headers.get("Retry-After") if exc.headers else None,
             )
         except urllib.error.URLError as exc:
             # A timeout inside a URLError is still a timeout; its name is the reason's type, never its message.
