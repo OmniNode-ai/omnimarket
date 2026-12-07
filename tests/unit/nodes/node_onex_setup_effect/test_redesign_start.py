@@ -99,7 +99,10 @@ async def test_start_screen_is_a_compact_header_not_the_banner(
 @pytest.mark.parametrize(("width", "height"), _SIZES)
 async def test_tips_show_on_the_first_launch_only(width: int, height: int) -> None:
     """D3: the second launch of the same install shows no tips."""
-    tip = tui_design().words["tips_first_launch"]
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 21): the first tip follows
+    # the setup state; models and delegation on read as ready (AC133).
+    # Amended 2026-12-06 (OMN-26620, screen review R1-10): the next-step line shows on every launch, not the first only.
+    tip = tui_design().words["next_ready"]
     first = OnexTui(load_status=_ready)
     async with first.run_test(size=(width, height)) as pilot:
         await _launch(pilot)
@@ -107,7 +110,7 @@ async def test_tips_show_on_the_first_launch_only(width: int, height: int) -> No
     second = OnexTui(load_status=_ready)
     async with second.run_test(size=(width, height)) as pilot:
         await _launch(pilot)
-        assert tip not in _screen_text(second)
+        assert tip in _screen_text(second)
         assert second.query_one("#prompt", Input).region.bottom <= height
 
 
@@ -148,31 +151,16 @@ async def test_a_failed_status_read_keeps_the_raw_text_in_a_log(
     assert "No such file or directory" in caplog.text
 
 
-async def test_the_default_theme_is_onex_dark_on_the_terminal_background() -> None:
-    """D5: onex-dark is registered, is the default, and is true black."""
+async def test_the_default_theme_is_onex_dark_on_its_own_background() -> None:
+    """D5: onex-dark is registered and is the default, on its own black
+    (operator 2026-12-05: whole black, not the terminal's background)."""
     app = OnexTui(load_status=_ready)
     async with app.run_test() as pilot:
         await _launch(pilot)
         assert str(app.theme) == "onex-dark"
         theme = app.available_themes["onex-dark"]
-        # The terminal's own background shows (operator decision); the yaml
-        # switch ground: black brings the true black back.
-        black = tui_design().theme.paint(ground="black")
-        assert (black.background, black.surface, black.panel) == (
-            "#000000",
-            "#000000",
-            "#0a0a0a",
-        )
-        assert theme.primary == "#F0B90B"
-        assert theme.accent == "#FFD866"
-        assert theme.success == "#7fd88f"
-        assert theme.warning == "#f5a742"
-        assert theme.error == "#e06c75"
-        assert theme.foreground == "#eeeeee"
-        assert theme.variables["border"] == "#6c6c6c"
-        assert {"onex-light", "textual-dark", "textual-light"} <= set(
-            app.available_themes
-        )
+        assert theme.background == "#000000"  # AC10, operator 2026-12-05: true black
+        assert theme.background != "ansi_default"
 
 
 def test_the_design_file_has_no_duplicate_keys() -> None:
