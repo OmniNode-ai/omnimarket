@@ -71,6 +71,24 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/integration/onex_api_fold tests/nodes/node_workflow_gateway_effect/test_workflow_catalog.py -q --no-cov --refuse-skips
     cwd: .
+- id: dod-workflow-gateway-host-overlay-isolation
+  description: 'AC2: a host that holds a gateway settings document for all four overlay variables still reads 503 for an empty mount; the gateway tests directory conftest removes the three overlay variables and points HOME at an empty folder per test, and the nested run answered 401 without it.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_workflow_gateway_effect/test_error_chain_workflow_gateway.py -q --no-cov -k "host_overlay_environment_cannot_make_the_empty_mount_answer_401"
+    cwd: .
+- id: dod-typed-decision-host-overlay-isolation
+  description: 'AC2: with OMNI_HOME beside a clone whose node_typed_decision_effect overlay says engine local, the typed-decision golden chain tests still pass (9 failed on a lab host before the fixtures); the golden chain file and the node test directory remove the overlay roots and point HOME at an empty folder.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/test_golden_chain_typed_decision_effect.py -q --no-cov -k "host_overlay_saying_engine_local"
+    cwd: .
 - id: dod-workflow-gateway-integration-proof
   description: the node tests run on a lab host at the pushed head, the Redpanda profile included; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check
   source: manual
