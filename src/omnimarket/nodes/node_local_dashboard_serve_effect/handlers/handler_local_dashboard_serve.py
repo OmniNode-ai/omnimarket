@@ -489,6 +489,8 @@ def _register_pages(app: FastAPI, pages: Path) -> None:
     crafted path can reach something that is not a bundle file.
     """
     root = pages.resolve()
+    root_dir = os.path.realpath(root)
+    root_prefix = root_dir + os.sep
     index = root / "index.html"
 
     def _index() -> FileResponse:
@@ -500,8 +502,11 @@ def _register_pages(app: FastAPI, pages: Path) -> None:
 
     @app.get("/{asset:path}", include_in_schema=False, response_model=None)
     async def page_or_asset(asset: str) -> FileResponse | JSONResponse:
-        candidate = (root / asset).resolve()
-        if candidate.is_relative_to(root) and candidate.is_file():
+        # Amended 2026-12-07 (OMN-26620, CodeQL py/path-injection on #7450): the
+        # containment check is the normalised-path prefix form CodeQL recognises;
+        # the behaviour is the same, nothing outside the bundle is ever opened.
+        candidate = os.path.realpath(os.path.join(root_dir, asset))
+        if candidate.startswith(root_prefix) and os.path.isfile(candidate):
             return FileResponse(candidate)
         # A path that carries a file extension was asking for an asset, and a
         # missing asset served as HTML would fail in the browser with a MIME

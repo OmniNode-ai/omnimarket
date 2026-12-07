@@ -834,16 +834,19 @@ async def postgres_fixture(
         pytest.skip("postgres_fixture requires @pytest.mark.integration")
     if not _POSTGRES_PASSWORD:
         pytest.skip("POSTGRES_PASSWORD not set — skipping integration postgres fixture")
+    # Amended 2026-12-07 (OMN-26620, CodeQL py/uninitialized-local-variable on
+    # #7450): the connection is used only on the branch where it was made.
     try:
         conn: asyncpg.Connection = await asyncpg.connect(_integration_dsn())
     except (TimeoutError, OSError) as exc:
         pytest.skip(
             f"no reachable Postgres at {_POSTGRES_HOST}:{_POSTGRES_PORT}: {exc}"
         )
-    try:
-        yield conn
-    finally:
-        await conn.close()
+    else:
+        try:
+            yield conn
+        finally:
+            await conn.close()
 
 
 @pytest.fixture
