@@ -2171,6 +2171,10 @@ override-dependencies = [
     # chains resolve a topic through the one fixture in omnibase_infra. 0.38.75
     # also carries migration 0003 (infra#5036), so the dev-tag git source is gone.
     "omnibase-infra>=0.38.75,<0.39.0",
+    # OMN-26984: websockets SFTY-20261030-22035 affects <17.4. realtime 2.31.0 (supabase, via omninode-memory) declares websockets<16, which
+    # made the patched release unlockable and the dated exception in config/safety-policy.yml expired on 2026-12-06. The override decides
+    # the resolve for that transitive consumer; the exception is not extended.
+    "websockets>=17.4",
 ]
 
 # OMN-16024: the security floors for the five TRANSITIVE packages flagged by
