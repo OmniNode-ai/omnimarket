@@ -1,19 +1,46 @@
 ---
 schema_version: "1.0.0"
 ticket_id: "OMN-19546"
-title: "pr_lifecycle_orchestrator declares terminal_events and a walker test pins its machine"
-summary: "Hand-authored evidence companion for OmniNode-ai/omnimarket#3439."
+title: "Epic: Golden-chain validation layer, plan r4 steps 1 and 2 (walkable contract state machines, report-only walker, analyze_fsm gate)"
+summary: "This change delivers none of the four criteria of the epic. It makes the generated event-chain CI job run on a dev push, and keeps the evidence of the earlier contract-walk test as a regression guard."
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn19546-ac1-ac4-pinned-not-delivered:
+      - label: AC1
+        criterion_hash: "b1c879f7480a963deeac92e187a8d0eed5084a3a88e313c8820dd68752f97a52"
+        proposed_by: lane=q-g7462-2025c
+        accepted_by: lane=orchestrator-31d9-swarm
+        accepted_at: "2026-12-07T20:14:28Z"
+      - label: AC2
+        criterion_hash: "cfe598409237215a90dab01f975edd3d4586676d4176fa69d86c8a24bb8fc158"
+        proposed_by: lane=q-g7462-2025c
+        accepted_by: lane=orchestrator-31d9-swarm
+        accepted_at: "2026-12-07T20:14:28Z"
+      - label: AC3
+        criterion_hash: "d8bde53a25a864fb39b059373906475f7b9a14bdee86657626e640df74569f75"
+        proposed_by: lane=q-g7462-2025c
+        accepted_by: lane=orchestrator-31d9-swarm
+        accepted_at: "2026-12-07T20:14:28Z"
+      - label: AC4
+        criterion_hash: "60d91c640f6b5a36563da36a379078de997b41303167f6a3465b1bb77eae390b"
+        proposed_by: lane=q-g7462-2025c
+        accepted_by: lane=orchestrator-31d9-swarm
+        accepted_at: "2026-12-07T20:14:28Z"
 requirements:
-  - id: "req-omnimarket-3439-terminal-events"
-    statement: "node_pr_lifecycle_orchestrator contract.yaml declares terminal_events (success and failure
-      topics, both already published) and a contract-walk test pins its state machine."
+  - id: req-omn19546-golden-chain-validation-layer
+    statement: "The golden-chain validation layer, plan r4 steps 1 and 2. This change delivers none of the four criteria: it makes the generated event-chain CI job run on a dev push. Step 1 (walkable state machines) and step 2 (walker and analyze_fsm gate) remain open on the epic."
     acceptance:
       - id: "AC1"
-        statement: "uv run pytest tests/unit/nodes/node_pr_lifecycle_orchestrator/test_contract_walk.py
-          -q passes (4 tests)."
+        statement: "AC1: no omnimarket contract declares the untyped fsm: dialect; every former one declares a state_machine: block that ModelFSMSubcontract loads -- falsifier: uv run pytest tests/unit/contracts -q in omnimarket, plus git grep -l -E '^fsm:' -- 'src/\\*\\*/contract.yaml' returning nothing"
+      - id: "AC2"
+        statement: "AC2: every converted contract passes analyze_fsm with no unreachable states and no dead transitions, or each finding is named in a ticket -- falsifier: uv run pytest tests/unit/contracts/test_walkable_state_machines.py -q in omnimarket"
+      - id: "AC3"
+        statement: "AC3: the contract walker runs in CI in report-only mode and says so in its job name -- falsifier: gh api the walker workflow file on the repo default branch and read its job, plus onex or pytest run of the walker locally"
+      - id: "AC4"
+        statement: "AC4: analyze_fsm fails CI on a contract that declares a machine with an unreachable state -- falsifier: a red-first fixture test run with uv run pytest against the gate"
 evidence_requirements:
   - kind: "tests"
     description: "Contract-walk test added by omnimarket#3439."
@@ -25,11 +52,28 @@ emergency_bypass:
   follow_up_ticket_id: ""
 dod_evidence:
   - id: "dod-omn19546-ac1-contract-walk-pins-machine"
-    description: "AC1: the contract-walk test added for node_pr_lifecycle_orchestrator passes at the PR head and fails at the merge base, where the test file does not exist."
+    description: "Regression guard, bound to no criterion: the contract-walk test added for node_pr_lifecycle_orchestrator passes at the PR head; it already passes at the merge base, so a bound item would be refused as always-pass."
     source: "manual"
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_pr_lifecycle_orchestrator/test_contract_walk.py -q"
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn19546-event-chain-gate-runs-on-dev-push"
+    description: "The generated event-chain CI job (event-chain-generation) is admitted on a push to dev. The admission test fails at the merge base, where the job's if-condition excludes a dev push, and passes at the head."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_queue_run_once_omn19998.py -k test_generated_event_chain_gate_runs_on_a_dev_push -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+  - id: "dod-omn19546-ac1-ac4-pinned-not-delivered"
+    description: "AC1 to AC4 are not delivered by this change; the epic OMN-19546 stays open for plan r4 step 1 (lane golden-chain-walkable-contracts) and step 2 (lane golden-chain-walker). This item pins the four criteria at their live hash so the criteria-drift check sees every live criterion bound, and proves no delivery. Acceptance rests on the brief of orchestrator-31d9-swarm for this lane. The hosted shape test fails at the merge base, where the pins and the live statements are absent."
+    source: "manual"
     binds_ac:
       - "AC1"
+      - "AC2"
+      - "AC3"
+      - "AC4"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_omn19546_ac_bindings.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
