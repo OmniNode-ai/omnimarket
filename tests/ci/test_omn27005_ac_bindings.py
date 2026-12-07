@@ -57,3 +57,20 @@ def test_no_pin_is_accepted_by_the_lane_that_proposed_it() -> None:
     pins = _pins(yaml.safe_load(CONTRACT.read_text()))
     for label, pin in pins.items():
         assert pin["accepted_by"] != pin["proposed_by"], label
+
+
+def test_every_pin_sits_on_the_item_that_runs_this_file() -> None:
+    """The route tests pass at the merge base (the passthrough route merged
+    earlier), so an item bound to them is refused by the must-fail control at the
+    merge base. The criteria are bound to the item whose test fails there: this
+    file, which needs the contract this change adds."""
+    contract = yaml.safe_load(CONTRACT.read_text())
+    for item in contract["dod_evidence"]:
+        runs_this_file = any(
+            "tests/ci/test_omn27005_ac_bindings.py" in c["check_value"]
+            for c in item["checks"]
+        )
+        for b in item.get("ac_bindings", []):
+            assert runs_this_file, (item["id"], b["label"])
+        if not runs_this_file:
+            assert not item.get("binds_ac"), item["id"]
