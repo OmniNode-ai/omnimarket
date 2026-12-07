@@ -5,6 +5,15 @@ summary: The evidence collector runs each command check in its own process group
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn25856-ac4-ac5-pinned:
+      - label: AC4
+        criterion_hash: "3ea3cecb0ba3278c6d01ec5196a4a423830b6c24ada4eed7700b7706a7fb5eb4"
+        proposed_by: lane=q-g6910-1905c
+      - label: AC5
+        criterion_hash: "5cbdefa5dc532ae736fadcc076c6384f9a3c2dafe45a9ccf9d09f57f00146199"
+        proposed_by: lane=q-g6910-1905c
 requirements:
 - id: req-omn25856-check-process-group
   statement: A DoD verify command check that exceeds its time budget leaves no process of its own running, so it cannot hold the runtime container's CPU quota against the event loop.
@@ -185,6 +194,16 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/delegation/test_verifiable_path_rule_enforcement_omn25856.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25856-ac4-ac5-pinned
+  description: AC4 and AC5 are not delivered by this change, which makes the delegation terminal carry the provider generation id (AC6). The item pins both criteria at their live hash so the criteria-drift check sees every live criterion bound, and proves no delivery; the ticket-node Done move (AC4) and the h053 alarm check review (AC5) are carried by sibling changes under OMN-25856. The hosted shape test fails when a live criterion has no pin at its hash.
+  source: manual
+  binds_ac:
+  - AC4
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omn25856_ac_bindings.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn25856-terminal-provider-generation-id
   description: The delegation terminal carries the provider's own response id from the inference effect's llm_call_id, and the effect's fallback uuid is not carried as one. The first test fails on a terminal that drops the id (checked against a core that declares provider_generation_id).
