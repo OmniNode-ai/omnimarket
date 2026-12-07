@@ -642,6 +642,10 @@ words:
   docker_cause_image: "Part of the stack could not be downloaded. Run onex update, then start again."
   docker_cause_conflict: "An old copy of the stack is in the way. Stop the stack, then start again."
   docker_log_empty: "No start output yet."
+  # The log screen: onex's summary, then docker's own lines (2026-12-07).
+  docker_log_summary: "What happened"
+  docker_log_raw: "Docker's output"
+  docker_log_cut: "Showing the last {shown} of {total} lines."
   docker_log_hint: "esc back · ? keys"
   about_settings: "account, look and notifications"
   about_themes: "move to preview, enter to keep"

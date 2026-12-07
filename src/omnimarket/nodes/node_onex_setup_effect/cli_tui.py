@@ -7101,16 +7101,44 @@ class DockerLogScreen(ModalScreen[None]):
         Binding("question_mark", "keys", show=False),
     ]
 
-    def __init__(self, output: str) -> None:
+    def __init__(self, output: str, note: str = "") -> None:
         super().__init__()
         self.output = output
+        self.note = note
+
+    def body(self) -> Text:
+        """onex's summary of the last start first, then docker's own lines
+        under their own heading (operator ruling 2026-12-07, OMN-26620)."""
+        from omnimarket.nodes.node_onex_setup_effect.cli_stack import (
+            log_screen_parts,
+        )
+
+        if not self.output.strip():
+            return Text(_say("docker_log_empty"), style=_style("muted"))
+        summary, raw, total = log_screen_parts(self.output, self.note)
+        shown = Text()
+        shown.append(_say("docker_log_summary"), style=_style("primary", "bold"))
+        shown.append("\n")
+        shown.append("\n".join(summary))
+        if raw:
+            shown.append("\n\n")
+            shown.append(_say("docker_log_raw"), style=_style("primary", "bold"))
+            shown.append("\n")
+            if total > len(raw):
+                shown.append(
+                    _say("docker_log_cut", shown=len(raw), total=total),
+                    style=_style("muted"),
+                )
+                shown.append("\n")
+            shown.append("\n".join(raw), style=_style("muted"))
+        return shown
 
     def compose(self) -> ComposeResult:
         with (
             DockerPanel(_say("docker_log_title"), id="docker-log"),
             VerticalScroll(id="docker-log-output"),
         ):
-            yield Static(Text(self.output or _say("docker_log_empty")))
+            yield Static(self.body())
         yield HintLine(_tab_hint("docker_log_hint"))
 
     def action_close(self) -> None:
@@ -7374,7 +7402,8 @@ class DockerScreen(_TabbedScreen[None]):
         )
 
     def action_show_log(self) -> None:
-        self.app.push_screen(DockerLogScreen(cast(OnexTui, self.app).docker_log))
+        app = cast(OnexTui, self.app)
+        self.app.push_screen(DockerLogScreen(app.docker_log, app.docker_note))
 
     def action_cancel(self) -> None:
         self._close()

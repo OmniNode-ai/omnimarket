@@ -119,6 +119,23 @@ def plain_start_lines(log: str, fallback: str = "") -> list[str]:
     ]
 
 
+#: Docker's own lines kept on the "Last start log" screen (OMN-26620, A23).
+LOG_SCREEN_LINES = 200
+
+
+def log_screen_parts(log: str, note: str = "") -> tuple[list[str], list[str], int]:
+    """The "Last start log" screen in two parts: onex's own summary of the
+    last start (``plain_start_lines``), then docker's own lines, the last
+    ``LOG_SCREEN_LINES`` of them, and how many it printed in all. When the log
+    is onex's own sentence (docker printed nothing), there are no docker lines.
+    """
+    summary = plain_start_lines(log, note)
+    if note and log.strip() == note.strip():
+        return summary, [], 0
+    raw = [line.rstrip() for line in log.splitlines() if line.strip()]
+    return summary, raw[-LOG_SCREEN_LINES:], len(raw)
+
+
 _STARTING = {"created", "restarting", "starting"}
 _EXITED = {"exited", "dead", "removing"}
 _PROBLEM_WORDS = {
