@@ -85,11 +85,22 @@ def build(spool_dir: Path) -> tuple[CloudSpool, HandlerHookCloudSend]:
     return spool, handler
 
 
-def run_tick(spool_dir: Path, budget_s: float) -> dict[str, object]:
-    started = time.monotonic()
-    spool, handler = build(spool_dir)
-    source = HookCloudSettingsSource(live_store_document, bootstrap_file_document)
+def run_tick(
+    spool_dir: Path,
+    budget_s: float,
+    *,
+    source: HookCloudSettingsSource | None = None,
+    handler: HandlerHookCloudSend | None = None,
+) -> dict[str, object]:
+    """The drain budget starts once the settings are read: on a loaded machine the store read and its imports
+    took over three minutes (measured 2026-12-07), which a budget started earlier spent before the first cycle."""
+    spool = CloudSpool(spool_dir)
+    if handler is None:
+        spool, handler = build(spool_dir)
+    if source is None:
+        source = HookCloudSettingsSource(live_store_document, bootstrap_file_document)
     settings = source.read()
+    started = time.monotonic()
     totals = {"sent": 0, "parked": 0, "cycles": 0, "retries": 0}
     last_state = EnumHookCloudSendState.IDLE
     backoff = 0.0

@@ -286,3 +286,25 @@ def test_settings_come_from_the_store_then_the_last_read_then_the_bootstrap() ->
         HookCloudSettingsSource(lambda: None, lambda: {"route": "via-lab"}).read().route
         is EnumHookCloudRoute.VIA_LAB
     )
+
+
+def test_a_slow_settings_read_does_not_spend_the_drain_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from omnimarket.nodes.node_hook_cloud_send_effect import (
+        runtime_hook_cloud_send_tick as tick,
+    )
+
+    ids = _spool_events(tmp_path, 2)
+    handler, spool, _, _ = _handler(tmp_path, _status(202))
+    now = [0.0]
+    monkeypatch.setattr(tick.time, "monotonic", lambda: now[0])
+
+    def slow_store() -> dict[str, object]:
+        now[0] += 500.0
+        return _direct().model_dump(mode="json")
+
+    source = HookCloudSettingsSource(slow_store, lambda: None)
+    summary = tick.run_tick(tmp_path, 200.0, source=source, handler=handler)
+    assert summary["sent"] == len(ids)
+    assert spool.depth() == 0
