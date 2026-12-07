@@ -193,6 +193,18 @@ def test_only_the_sanctioned_node_may_call_its_own_outside_world(
     ]
 
 
+def test_the_lab_stack_reaper_is_the_docker_effect_node_for_its_own_calls(
+    tmp_path: Path,
+) -> None:
+    """The reaper owns its docker calls; the same call in another effect node is still a bypass."""
+    reaper = "src/pkg/nodes/node_lab_stack_reaper_effect/handlers/h.py"
+    line = 'argv = ["docker", "ps"]\n'
+    inventory = _scan(_root(tmp_path), {reaper: line, OTHER_EFFECT_GH: line})
+    assert [(s.path, s.category) for s in inventory.sites] == [
+        (OTHER_EFFECT_GH, EnumBypassCategory.DOCKER_ADMIN)
+    ]
+
+
 def test_a_sanctioned_node_still_counts_for_every_other_outside_world(
     tmp_path: Path,
 ) -> None:
