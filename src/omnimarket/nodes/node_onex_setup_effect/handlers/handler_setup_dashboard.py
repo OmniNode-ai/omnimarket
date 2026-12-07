@@ -17,7 +17,6 @@ import select
 import signal
 import stat
 import subprocess
-import sys
 import tempfile
 import time
 from pathlib import Path
@@ -44,6 +43,7 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_setup_observation impo
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_plan import (
     ModelSetupPlan,
 )
+from omnimarket.runtime.onex_launcher import onex_argv
 
 
 def _stamp(pid: int) -> str | None:
@@ -292,7 +292,7 @@ class HandlerSetupDashboard:
             environment["ONEX_DASHBOARD_TOKEN_FILE"] = str(token_path)
             process = subprocess.Popen(
                 [
-                    str(Path(sys.executable).parent / "onex"),
+                    *onex_argv(),
                     "dashboard",
                 ],
                 cwd=Path.home(),

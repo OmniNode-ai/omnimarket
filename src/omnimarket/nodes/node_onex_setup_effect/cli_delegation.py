@@ -14,7 +14,6 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import sys
 from pathlib import Path
 from typing import Literal
 
@@ -39,6 +38,7 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_setup_plan import (
 from omnimarket.nodes.node_onex_setup_effect.protocols.protocol_setup_step import (
     SetupStepRefusedError,
 )
+from omnimarket.runtime.onex_launcher import onex_argv
 
 #: The mask bit the delegation hooks read (OMN-22498).
 _SWITCH = "POST_SKILL_DELEGATION_ENFORCER"
@@ -69,9 +69,8 @@ def _plan() -> ModelSetupPlan:
 
 
 def _switch(on: bool) -> None:
-    onex = str(Path(sys.executable).parent / "onex")
     subprocess.run(
-        [onex, "hooks", "enable" if on else "disable", _SWITCH],
+        [*onex_argv(), "hooks", "enable" if on else "disable", _SWITCH],
         check=True,
         capture_output=True,
         text=True,

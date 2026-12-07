@@ -14,9 +14,9 @@ import contextlib
 import os
 import signal
 import subprocess
-import sys
 from collections.abc import Callable
-from pathlib import Path
+
+from omnimarket.runtime.onex_launcher import onex_argv
 
 
 def _stop(process: asyncio.subprocess.Process) -> None:
@@ -50,7 +50,7 @@ class HandlerOnexCommand:
     """Runs the installed `onex` beside this interpreter, as a user would."""
 
     def __init__(self) -> None:
-        self._onex = str(Path(sys.executable).parent / "onex")
+        self._onex = onex_argv()
 
     async def stream(
         self,
@@ -59,7 +59,7 @@ class HandlerOnexCommand:
         stdin: str | None = None,
     ) -> int:
         process = await asyncio.create_subprocess_exec(
-            self._onex,
+            *self._onex,
             *argv,
             stdin=asyncio.subprocess.DEVNULL
             if stdin is None
@@ -86,7 +86,7 @@ class HandlerOnexCommand:
         self, argv: tuple[str, ...], stdin: str | None = None
     ) -> tuple[int, str, str]:
         process = await asyncio.create_subprocess_exec(
-            self._onex,
+            *self._onex,
             *argv,
             stdin=asyncio.subprocess.DEVNULL
             if stdin is None
@@ -110,4 +110,4 @@ class HandlerOnexCommand:
         )
 
     def in_terminal(self, argv: tuple[str, ...]) -> int:
-        return subprocess.run([self._onex, *argv], check=False, env=_env()).returncode
+        return subprocess.run([*self._onex, *argv], check=False, env=_env()).returncode

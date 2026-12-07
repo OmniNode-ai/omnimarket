@@ -95,6 +95,7 @@ from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_result im
     ModelModelTestResult,
 )
 from omnimarket.projection.sqlite_database import default_evidence_db_path
+from omnimarket.runtime.onex_launcher import onex_argv
 
 PROVIDERS: tuple[ModelProvider, ...] = DECLARED_PROVIDERS
 
@@ -286,18 +287,14 @@ def key_looks_like(value: str, for_provider: str | None = None) -> str | None:
 
 
 def _onex_command() -> list[str]:
-    """The argv prefix that runs onex: the launcher beside this interpreter, else on PATH, else the module.
-
-    omnibase-core stopped declaring the launcher (OMN-25070, omnibase_core#2354), so an environment
-    without omninode-onex has none; the module the launcher names runs under this interpreter.
-    """
+    """The onex launcher beside this interpreter or on PATH, else the module it names (OMN-25070)."""
     beside = Path(sys.executable).with_name("onex")
     if beside.is_file():
         return [str(beside)]
     found = shutil.which("onex")
     if found:
         return [found]
-    return [sys.executable, "-m", "omnibase_core.cli.cli_commands"]
+    return onex_argv()
 
 
 def run_pinned_delegation(

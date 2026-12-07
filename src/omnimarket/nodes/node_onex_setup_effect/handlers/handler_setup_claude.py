@@ -44,6 +44,7 @@ from omnimarket.nodes.node_onex_setup_effect.setup_legacy_hooks import (
     read_claude_settings,
     record_installed_hooks,
 )
+from omnimarket.runtime.onex_launcher import onex_argv
 
 #: The hook assets could not be read at all (no broken-file evidence); the delegation
 #: status keys its healthy-off decision on this exact text, so both import it.
@@ -582,7 +583,7 @@ class HandlerSetupClaude:
                 return None
             self._run(
                 (
-                    str(Path(sys.executable).parent / "onex"),
+                    *onex_argv(),
                     "hooks",
                     "enable",
                     "POST_SKILL_DELEGATION_ENFORCER",
