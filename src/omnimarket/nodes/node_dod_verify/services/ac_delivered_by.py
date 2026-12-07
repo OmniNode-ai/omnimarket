@@ -26,14 +26,17 @@ from typing import Any, NamedTuple
 
 __all__ = [
     "DELIVERED_BY_KEY",
+    "DELIVERS_KEY",
     "ChangeMergeReader",
     "DeliveredBy",
+    "contract_delivers",
     "delivered_by_entries",
     "parse_change",
     "unmerged_changes",
 ]
 
 DELIVERED_BY_KEY = "delivered_by"
+DELIVERS_KEY = "delivers"
 
 _CHANGE = re.compile(r"^(?:[A-Za-z0-9_.-]+/)?[A-Za-z0-9_.-]+#[1-9][0-9]*$")
 
@@ -45,6 +48,26 @@ class DeliveredBy(NamedTuple):
     item_id: str
     label: str
     change: str
+
+
+def contract_delivers(contract: Mapping[str, Any]) -> tuple[str, ...]:
+    """The criterion labels the contract's own ``delivers`` field names (OMN-26963).
+
+    ``delivers`` is the optional tuple on omnibase_core ``ModelTicketContract``
+    (OMN-26961): the acceptance-criterion labels this change delivers. Empty or
+    absent means the change delivers every live criterion of its ticket, so the
+    result is ``()`` and nothing narrows. A value that is not a list, and entries
+    that are not non-empty strings, name nothing: a malformed field never
+    narrows the check. Labels are returned as written, in order, without
+    duplicates.
+    """
+    raw = contract.get(DELIVERS_KEY)
+    if not isinstance(raw, list | tuple):
+        return ()
+    labels = (
+        entry.strip() for entry in raw if isinstance(entry, str) and entry.strip()
+    )
+    return tuple(dict.fromkeys(labels))
 
 
 def parse_change(raw: object) -> str | None:
