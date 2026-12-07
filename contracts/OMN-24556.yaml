@@ -82,3 +82,10 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24556 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_ruling_register_compute tests/unit/nodes/node_ruling_register_effect -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn24556-total-timeout-default-test
+  description: The route's total timeout test asserts the declared default ceiling when the key is absent, matching the model, and still refuses zero.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_ruling_register_effect/test_total_timeout_and_command_prefix.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
