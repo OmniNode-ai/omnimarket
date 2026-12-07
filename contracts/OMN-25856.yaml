@@ -189,6 +189,8 @@ dod_evidence:
 - id: dod-omn25856-terminal-provider-generation-id
   description: The delegation terminal carries the provider's own response id from the inference effect's llm_call_id, and the effect's fallback uuid is not carried as one. The first test fails on a terminal that drops the id (checked against a core that declares provider_generation_id).
   source: manual
+  binds_ac:
+  - AC6
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/delegation/test_omn25856_terminal_carries_provider_generation_id.py -q --no-cov -n 0 -p no:randomly
