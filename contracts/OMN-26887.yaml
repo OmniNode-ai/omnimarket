@@ -1,20 +1,18 @@
 schema_version: 1.0.0
 ticket_id: OMN-26887
-title: h053 code graph nightly skips a repository with no clone, and the temp retention unit passes when a store root is not a directory
-summary: The nightly code graph write path builds a handler row for a contract entry that names no operation without an empty operation (an empty one failed the whole build with a ModelHandlerRow ValidationError, exit 3), the listed-repository skip is held by a test that runs the nightly's writing path, and the temp retention run reports a declared root that is not a directory on stderr and in its pass report without exiting 1 for the unit.
+title: h053 code graph nightly builds a handler row for an entry with no operation, and the temp retention unit passes when a store root is not a directory
+summary: The nightly code graph write path builds a handler row for a contract entry that names no operation without an empty operation (an empty one failed the whole build with a ModelHandlerRow ValidationError, exit 3), and the temp retention run reports a declared root that is not a directory on stderr and in its pass report without exiting 1 for the unit.
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
 - id: req-omn26887-nightly-and-retention-clean-runs
-  statement: The nightly code graph build and the temp retention unit finish their pass on a host that lacks a listed clone, holds a contract entry with no operation, or declares a temp root that is a file.
+  statement: The nightly code graph build and the temp retention unit finish their pass on a host that holds a contract entry with no operation, or declares a temp root that is a file.
   acceptance:
   - id: AC1
-    statement: "AC1: a test with a listed repository that has no clone shows the nightly code graph build skipping it and finishing without CODE-GRAPH-FAILED -- falsifier: uv run pytest tests/ -k code_graph_nightly_skip_no_clone -q"
+    statement: "AC1: a test with an empty operation string in a handler row shows no ValidationError string_too_short from the nightly build -- falsifier: uv run pytest tests/ -k handler_row_operation -q"
   - id: AC2
-    statement: "AC2: a test with an empty operation string in a handler row shows no ValidationError string_too_short from the nightly build -- falsifier: uv run pytest tests/ -k handler_row_operation -q"
-  - id: AC3
-    statement: "AC3: a test with a store root that is a file shows the temp retention pass reporting it refused without returning exit 1 for the unit -- falsifier: uv run pytest tests/ -k temp_retention_refused_non_directory -q"
+    statement: "AC2: a test with a store root that is a file shows the temp retention pass reporting it refused without returning exit 1 for the unit -- falsifier: uv run pytest tests/ -k temp_retention_refused_non_directory -q"
 evidence_requirements:
 - kind: tests
   description: The nightly writing path on a git-backed example host with one listed repository missing and with a contract entry that names no operation, and the retention run on a temp root that is a file.
@@ -25,10 +23,8 @@ emergency_bypass:
   follow_up_ticket_id: ''
 dod_evidence:
 - id: dod-omn26887-ac1-nightly-skip-no-clone
-  description: The nightly's writing run (write=True, a version writer, a ledger appender) on real git clones reads the repositories the host holds, skips the listed one with no clone, finishes with status completed and no failure, and writes versions for the repositories it read only.
+  description: Regression guard, bound to no criterion, because the skip of a listed repository with no clone was already in dev, so this test passes at the merge base and the hosted base control would refuse it as always-pass if bound. The nightly's writing run (write=True, a version writer, a ledger appender) on real git clones reads the repositories the host holds, skips the listed one with no clone, finishes with status completed and no failure, and writes versions for the repositories it read only.
   source: manual
-  binds_ac:
-  - AC1
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_code_graph_effect/test_code_graph_nightly_write_path.py -k code_graph_nightly_skip_no_clone -q --no-cov -n 0 -p no:randomly
@@ -37,7 +33,7 @@ dod_evidence:
   description: A contract entry that names no operation, event type, event model or handler gets a non-empty operation from its position, so the handler rows build and the nightly writing run completes with its versions written, where the same input raised a ModelHandlerRow ValidationError (string_too_short on operation) before the change.
   source: manual
   binds_ac:
-  - AC2
+  - AC1
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_code_graph_effect/test_code_graph_nightly_write_path.py -k handler_row_operation -q --no-cov -n 0 -p no:randomly
@@ -46,13 +42,13 @@ dod_evidence:
   description: A declared temp root that is a file is named in the pass report's refused list and on stderr as REFUSED, is left untouched, and the run exits 0; an error of the pass still exits 1. The run-level test went red on the code before the change (exit 1) and passes after it.
   source: manual
   binds_ac:
-  - AC3
+  - AC2
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_temp_retention_effect/test_temp_retention.py -k temp_retention_refused_non_directory -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn26887-integration-proof
-  description: Hosted CI holds no lab host, so only the local Done gate runs this check, so it binds no criterion here (the hosted base control refuses a bound item it cannot run); AC1, AC2 and AC3 are bound by the focused tests above. On a lab host it runs the changed nightly writing path and the temp retention run-level tests at the head, and fails on a red test. It starts no retention, reaper or nightly unit.
+  description: Hosted CI holds no lab host, so only the local Done gate runs this check, so it binds no criterion here (the hosted base control refuses a bound item it cannot run); AC1 and AC2 are bound by the focused tests above. On a lab host it runs the changed nightly writing path and the temp retention run-level tests at the head, and fails on a red test. It starts no retention, reaper or nightly unit.
   source: manual
   execution_scope: local_done_gate
   checks:
