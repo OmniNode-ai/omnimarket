@@ -1667,6 +1667,7 @@ keys:
       - ["tab", "complete a command"]
       - ["alt+↑↓", "move between answers"]
       - ["c", "copy the answer you moved to"]
+      - ["f2", "show or hide the debug drawer"]
       - ["esc", "close the / menu, or stop a task"]
   - title: Providers
     page: config
