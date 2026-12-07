@@ -29,6 +29,11 @@ class EnumReaderQuery(StrEnum):
     ROWS = "rows"
     # One row by its timestamp and kind (an exact point read; more than one row is ambiguous).
     ROW_AT = "row-at"
+    # The direct ruling lookups (OMN-18645), asked of the query node as open-rulings by lane or by key:
+    # a lane's newest CLAIM with the RULING rows and the lane's ACK rows since it (or since an earlier
+    # ``since``), and the RULING at one stamp. Indexed lookups, never a window of rows.
+    RULING_SINCE = "ruling-since"
+    RULING_ON = "ruling-on"
 
 
 class EnumReaderStatus(StrEnum):
@@ -99,6 +104,13 @@ class ModelReaderRequest(BaseModel):
                 and self.until < self.since
             ):
                 raise ValueError("until is before since")
+        elif self.query is EnumReaderQuery.RULING_SINCE:
+            if self.lane is None:
+                raise ValueError("a ruling-since read names its lane")
+            if self.until is not None or self.window_hours is not None:
+                raise ValueError(
+                    "a ruling-since read takes a lane and an optional since"
+                )
         else:
             if self.since is not None or self.until is not None:
                 raise ValueError("since and until are only for a rows read")
@@ -114,8 +126,11 @@ class ModelReaderRequest(BaseModel):
                 raise ValueError("a row-at read names its timestamp")
             if len(self.kinds) != 1:
                 raise ValueError("a row-at read names exactly one kind")
+        elif self.query is EnumReaderQuery.RULING_ON:
+            if self.at is None:
+                raise ValueError("a ruling-on read names the ruling's timestamp")
         elif self.at is not None:
-            raise ValueError("at is only for a row-at read")
+            raise ValueError("at is only for a row-at read or a ruling-on read")
         return self
 
     @model_validator(mode="after")
