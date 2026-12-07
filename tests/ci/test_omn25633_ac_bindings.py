@@ -68,3 +68,15 @@ def test_no_local_done_gate_item_binds_a_criterion() -> None:
     for item in _contract()["dod_evidence"]:
         if item.get("execution_scope") == "local_done_gate":
             assert not item.get("binds_ac"), item["id"]
+
+
+def test_the_codex_node_request_carries_the_typed_scope_and_round_fields() -> None:
+    """The control: absent on the merge base, so the bound check fails there."""
+    from omnimarket.nodes.node_codex_model_compute.models import model_codex_model
+
+    request = next(
+        v
+        for k, v in vars(model_codex_model).items()
+        if k.endswith("Request") and hasattr(v, "model_fields")
+    )
+    assert {"security_scope", "round_count"} <= set(request.model_fields)
