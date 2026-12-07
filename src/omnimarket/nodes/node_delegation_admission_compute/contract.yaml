@@ -85,6 +85,11 @@ outputs:
     type: str
 runtime_dispatch:
   command_topic: "onex.cmd.omnimarket.delegation-admission-requested.v1"
+  # OMN-26620 (operator ruling 2026-12-07): nothing runs this node yet. Only its
+  # own tests call handle(); the OMN-21097 Agent-call path is the planned caller.
+  on_demand:
+    command: "none yet: only this node's tests call handle(); the OMN-21097 Agent-call path is its planned caller"
+    owner: OmniNode Platform Team
   terminal_events:
     success: "onex.evt.omnimarket.delegation-admission-completed.v1"
     failure: "onex.evt.omnimarket.delegation-admission-failed.v1"
