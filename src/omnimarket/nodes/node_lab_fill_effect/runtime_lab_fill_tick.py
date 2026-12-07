@@ -311,10 +311,15 @@ def run_once(
     clock: Callable[[], datetime],
     selector: HandlerLabFillSelect | None = None,
     ticker: HandlerLabFillTick | None = None,
+    plan_only: bool = False,
     stdout: TextIO,
     stderr: TextIO,
 ) -> int:
-    """One pass: the exit code. The tick runs only when every input was read."""
+    """One pass: the exit code. The tick runs only when every input was read.
+
+    ``plan_only`` (the plan step of the Temporal lab fill workflow) prints the tick request as one JSON line and
+    launches nothing; the tick entry runs it from stdin as the launch step.
+    """
     now = clock()
     try:
         hosts = _hosts_from_snapshot(overlay, clock)
@@ -343,6 +348,9 @@ def run_once(
         f"lab-fill unit: step={_STEP} hosts={len(hosts)} held={len(holds)}"
         f" free={sum(host.free for host in hosts)} work: {_work_line(reads)}\n"
     )
+    if plan_only:
+        stdout.write(request.model_dump_json() + "\n")
+        return 0
     if ticker is None:
         live = LiveWorkRows(rows)
         ticker = HandlerLabFillTick(
@@ -365,6 +373,11 @@ def _parser() -> argparse.ArgumentParser:
         PROBE_FLAG,
         action="store_true",
         help="Start check: exit 0 and print one status line without loading an overlay, reading the bus or writing a file",
+    )
+    parser.add_argument(
+        "--plan",
+        action="store_true",
+        help="Plan step only: print the tick request as one JSON line and launch nothing (the tick entry runs it)",
     )
     parser.add_argument(
         "--omni-home",
@@ -424,6 +437,7 @@ def main(
             clock=clock,
             selector=selector,
             ticker=ticker,
+            plan_only=args.plan,
             stdout=out,
             stderr=err,
         )
