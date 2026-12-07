@@ -73,6 +73,11 @@ from omnimarket.nodes.node_deploy_agent_key_check_effect.handlers.handler_deploy
 
 _CONTRACT = Path(__file__).resolve().parent.parent / "contract.yaml"
 
+# The one repository whose commit the deploy agent's ``git_ref`` names: the agent holds that clone only (the
+# siblings stage from their own dev heads, or from a dev tag in ``sibling_tags``), and rejects any other ref as
+# ``not_a_merged_ref`` on the rejection topic, after the command has waited for the lane's load gate (OMN-26781).
+BUILD_REPOSITORY = "omnibase_infra"
+
 
 def _load_contract() -> dict[str, Any]:
     loaded: dict[str, Any] = yaml.safe_load(_CONTRACT.read_text())
@@ -224,6 +229,28 @@ class HandlerBranchDeployCommand:
             )
         return envelope
 
+    def _unbuildable_ref_refusal(
+        self, request: ModelBranchDeployCommandRequest
+    ) -> ModelBranchDeployCommandResult | None:
+        """A refusal when the agent would reject the command's ``git_ref``, else None (OMN-26781).
+
+        Only a pr-form deploy built from a clone carries a commit of its repository in ``git_ref``; an image-pinned
+        command and a tag departure are not built from that ref, so neither is judged here.
+        """
+        if (
+            request.form != "pr"
+            or request.mode != "deploy"
+            or request.image_ref
+            or request.repo == BUILD_REPOSITORY
+        ):
+            return None
+        return self._refuse(
+            request,
+            f"git_ref {request.git_ref[:12]} is a {request.repo} commit, and the deploy agent builds from its "
+            f"{BUILD_REPOSITORY} clone only, so it would reject the command as not_a_merged_ref on "
+            "a rebuild-rejected event after the lane's load gate opens; nothing was published",
+        )
+
     @staticmethod
     def _build_pin_envelope(
         request: ModelBranchDeployCommandRequest,
@@ -367,6 +394,9 @@ class HandlerBranchDeployCommand:
                 status="refused",
                 detail="the deploy agent rejects unsigned commands and the signing key named by the overlay is not set",
             )
+        unbuildable = self._unbuildable_ref_refusal(request)
+        if unbuildable is not None:
+            return unbuildable
         refusal = await self._key_check_refusal(request, secret)
         if refusal is not None:
             return refusal
