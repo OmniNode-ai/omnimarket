@@ -699,3 +699,52 @@ def test_failing_control_an_accepted_nonzero_exit_judges_false_not_unread() -> N
     assert judged_result.verdicts[0].verdict is EnumRulingVerdict.FALSE
     assert judged_result.verdicts[0].detail == "exit 1"
     assert judged_result.false_count == 1
+
+
+def test_a_multi_token_allowed_command_matches_the_argv_prefix() -> None:
+    from omnimarket.models.model_ruling_register import ModelRulingRegisterPolicy
+
+    row = {
+        "row_id": "r1",
+        "ruling": "2026-11-02T15:02:01Z",
+        "must_be_true": "x",
+        "owner": "none",
+        "fix": "y",
+        "read": {
+            "host": "local",
+            "argv": ["sh", "-c", "true"],
+            "ok_exit_codes": [0],
+            "expect": {"kind": "stdout_empty"},
+        },
+    }
+    policy = ModelRulingRegisterPolicy.model_validate(
+        {
+            "max_reading_age_seconds": 60,
+            "rows": [row],
+            "allowed_commands": ["sh -c"],
+        }
+    )
+    assert policy.allowed_commands == ("sh -c",)
+    with pytest.raises(ValueError, match="allowed_commands"):
+        ModelRulingRegisterPolicy.model_validate(
+            {
+                "max_reading_age_seconds": 60,
+                "rows": [row],
+                "allowed_commands": ["bash -c"],
+            }
+        )
+
+
+def test_the_route_holds_a_total_timeout() -> None:
+    route = ModelRulingRoute.model_validate(
+        {
+            "kind": "command",
+            "timeout_seconds": 25,
+            "total_timeout_seconds": 25,
+            "remote_argv_prefix": ["ssh", "{target}"],
+            "local_hosts": ["local"],
+            "host_targets": {},
+            "journal_env": "X",
+        }
+    )
+    assert route.total_timeout_seconds == 25
