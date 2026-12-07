@@ -18,6 +18,16 @@ from collections.abc import Callable
 
 from omnimarket.runtime.onex_launcher import onex_argv
 
+#: The onex runs in flight. A hangup or terminate ends them with the TUI
+#: (OMN-26620 AC121): each run is its own session, so nothing else would.
+_RUNNING: set[asyncio.subprocess.Process] = set()
+
+
+def stop_running() -> None:
+    """End every onex run in flight and the processes each started, as Esc does."""
+    for process in list(_RUNNING):
+        _stop(process)
+
 
 def _stop(process: asyncio.subprocess.Process) -> None:
     """End a cancelled onex run and every process it started, so none keeps working.
@@ -70,17 +80,21 @@ class HandlerOnexCommand:
             env=_env(),
         )
         assert process.stdout is not None
-        if stdin is not None and process.stdin is not None:
-            process.stdin.write(stdin.encode())
-            await process.stdin.drain()
-            process.stdin.close()
+        _RUNNING.add(process)
         try:
-            async for raw in process.stdout:
-                emit(raw.decode(errors="replace").rstrip("\n"))
-        except asyncio.CancelledError:
-            _stop(process)
-            raise
-        return await process.wait()
+            if stdin is not None and process.stdin is not None:
+                process.stdin.write(stdin.encode())
+                await process.stdin.drain()
+                process.stdin.close()
+            try:
+                async for raw in process.stdout:
+                    emit(raw.decode(errors="replace").rstrip("\n"))
+            except asyncio.CancelledError:
+                _stop(process)
+                raise
+            return await process.wait()
+        finally:
+            _RUNNING.discard(process)
 
     async def capture(
         self, argv: tuple[str, ...], stdin: str | None = None
@@ -96,6 +110,7 @@ class HandlerOnexCommand:
             start_new_session=True,
             env=_env(),
         )
+        _RUNNING.add(process)
         try:
             out, err = await process.communicate(
                 None if stdin is None else stdin.encode()
@@ -103,6 +118,8 @@ class HandlerOnexCommand:
         except asyncio.CancelledError:
             _stop(process)
             raise
+        finally:
+            _RUNNING.discard(process)
         return (
             await process.wait(),
             out.decode(errors="replace"),
