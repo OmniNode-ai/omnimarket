@@ -82,7 +82,7 @@ DOCUMENTS: list[tuple[str, type[BaseModel], dict[str, object]]] = [
             "script": "scripts/audit.py",
             "grants_file": "grants.yaml",
             "issuer_container": "container-a",
-            "overlay_source": "issuer-overlay.yaml",
+            "overlay_mount_target": "/overlay/doc.yaml",
             "ledger_file": "ledger.jsonl",
             "role": "machine",
             "timeout_seconds": 300,
