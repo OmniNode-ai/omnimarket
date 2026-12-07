@@ -45,7 +45,7 @@ emergency_bypass:
   follow_up_ticket_id: ''
 dod_evidence:
 - id: dod-omn24332-ac1
-  description: 'AC1: a failure notice built from the runtime''s own model reports zero rows and one refusal and writes nothing; fails at the merge base (ValidationError).'
+  description: 'AC1: a failure notice built from the runtime''s own model reports zero rows and one refusal and writes nothing; fails at the merge base (ValidationError). Bound to AC1 and accepted under context.ac_binding_provenance.'
   source: manual
   binds_ac:
   - AC1
@@ -54,7 +54,7 @@ dod_evidence:
     check_value: uv run pytest tests/test_projection_intent_classification_failure_notice.py -q -n 0 --no-cov -p no:cacheprovider -k "declines"
     cwd: .
 - id: dod-omn24332-ac2
-  description: 'AC2: a real event still writes one row; a real event without session_id and a notice with an unknown extra key still raise; the event and notice models are disjoint.'
+  description: 'AC2: a real event still writes one row; a real event without session_id and a notice with an unknown extra key still raise; the event and notice models are disjoint. Bound to AC2 and accepted under context.ac_binding_provenance.'
   source: manual
   binds_ac:
   - AC2
