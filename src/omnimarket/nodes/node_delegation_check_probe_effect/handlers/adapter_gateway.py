@@ -181,7 +181,9 @@ class HttpGatewayCaller:
                 )
         except urllib.error.HTTPError as exc:
             return ModelGatewayObservation(
-                status=exc.code, body=_parse(exc.read(BODY_LIMIT))
+                status=exc.code,
+                body=_parse(exc.read(BODY_LIMIT)),
+                retry_after=exc.headers.get("Retry-After") if exc.headers else None,
             )
         except (urllib.error.URLError, OSError, ValueError) as exc:
             # The exception type, never its message: it can echo the request, and a request carries a credential.
