@@ -45,6 +45,9 @@ handler:
 
 runtime_dispatch:
   external_trigger: onex-triage-fences-node (console script), which loads the node overlay and constructs the handler in process.
+  on_demand:
+    command: onex-triage-fences-node
+    owner: OmniNode Platform Team
 
 event_bus:
   subscribe_topics: []

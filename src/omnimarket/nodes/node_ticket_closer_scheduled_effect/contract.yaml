@@ -90,6 +90,17 @@ externally_consumed_topics:
 # Where the schedule reads its settings. The overlays are found under ONEX_SKILL_OVERLAY_ROOTS or the file the env var names.
 runtime:
   schedule_overlay: {overlay_id: node_ticket_closer_scheduled_effect, file_env: ONEX_TICKET_CLOSER_SCHEDULE_OVERLAY, model: omnimarket.models.ticket_closer.model_ticket_closer.ModelTicketCloserScheduleOverlay}
+  # The lab-pass receipt of the dev lane, read through the reader node_merged_running_count_effect declares (OMN-26906): the
+  # lane-health projection's address and the lane id are the lab_pass_receipts overlay's, never committed.
+  lab_pass:
+    overlay_id: lab_pass_receipts
+    overlay_file_env: LAB_PASS_RECEIPTS_OVERLAY_PATH
+    labels:
+      repos: [omnibase_infra, omnimarket]
+      kind: deployed
+      source_template: "{lane} lab-pass receipt"
+      pass_result: PASS
+      timeout_seconds: 10
 
 broker_acl_grants:
   - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
@@ -105,3 +116,5 @@ metadata:
   declared_dependencies:
     - kind: overlay_key
       name: node_ticket_closer_scheduled_effect
+    - kind: overlay_key
+      name: lab_pass_receipts

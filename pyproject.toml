@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "omnimarket"
-version = "0.4.336"
+version = "0.4.339"
 description = "OmniMarket - Portable ONEX workflow package registry"
 authors = [
     {name = "OmniNode.ai", email = "contact@omninode.ai"}
@@ -152,7 +152,7 @@ dependencies = [
     # OMN-21264: floor raised 0.47.48 -> 0.47.53, the first release whose terminal
     # cause enum carries returned_to_caller (core#2081). Raised in BOTH places.
     # OMN-22385: floor raised 0.47.53 -> 0.47.60, the first release that carries the
-    # PR OCC stamp schema (core#2173), so no module imports omnibase-compat.
+    # PR OCC stamp schema (core#2173), so no module imports the retired package.
     # Raised in BOTH places.
     # OMN-26115: floor raised 0.47.60 -> 0.47.74, the first release without
     # omnibase_core.cli.cli_run_node.run_node_in_process (core#2335 removed it) and with
@@ -226,22 +226,22 @@ dependencies = [
     # that prices claude-sonnet-5-5 (omnibase_infra#4400). omnimarket#3172
     # changed DEFAULT_BASELINE_MODEL to claude-sonnet-5-5; below 0.38.61 the
     # premium counterfactual is None, so every savings row is BASELINE_UNRESOLVED.
-    # 0.38.61 declares omnibase-compat==0.5.7 and omnibase-spi==0.23.5; the
-    # core floor above admits it, so this bump cascades nothing.
+    # 0.38.61 declares omnibase-spi==0.23.5 and a since-retired package; the core
+    # floor above admits it, so this bump cascades nothing.
     # OMN-20833: floor raised to 0.38.70, the first omnibase_infra release whose
     # pricing manifest carries the providers' published rates (omnibase_infra#4631):
     # claude-opus-4-6 at $5 / $25 per MTok, not $15 / $75. 0.38.70 declares
-    # omnibase-compat==0.5.7, omnibase-core>=0.47.31 and omnibase-spi==0.23.5; the
-    # floors above admit them, so this bump cascades nothing.
+    # omnibase-core>=0.47.31, omnibase-spi==0.23.5 and a since-retired package;
+    # the floors above admit them, so this bump cascades nothing.
     # OMN-17427: floor raised to 0.38.71, the first omnibase_infra release that
     # vendors the lab_job, run_trace and tenant_credentials 0006/0007 node
     # migrations, so the Sibling Release Compatibility Gate finds them in the
-    # pinned release. 0.38.71 declares the same omnibase-compat, omnibase-core
-    # and omnibase-spi bounds as 0.38.70, so this bump cascades nothing.
+    # pinned release. 0.38.71 declares the same omnibase-core and omnibase-spi
+    # bounds as 0.38.70, so this bump cascades nothing.
     # OMN-18946: floor raised to 0.38.72, the first omnibase_infra release that
     # vendors the claude_hook_events 0007 node migration (omnibase_infra#4933), so the
     # Sibling Release Compatibility Gate finds it in the pinned release. 0.38.72
-    # declares the same omnibase-compat, omnibase-core and omnibase-spi bounds as
+    # declares the same omnibase-core and omnibase-spi bounds as
     # 0.38.71, so this bump cascades nothing.
     # OMN-19438: floor raised to 0.38.74, the first omnibase_infra release that
     # vendors the savings_estimates 095 house-tenant rebackfill node migration
@@ -402,6 +402,8 @@ node_automation_liveness_watchdog_compute = "omnimarket.nodes.node_automation_li
 node_automation_liveness_watchdog_effect = "omnimarket.nodes.node_automation_liveness_watchdog_effect"
 node_automation_run_observer_effect = "omnimarket.nodes.node_automation_run_observer_effect"
 node_autopilot_orchestrator = "omnimarket.nodes.node_autopilot_orchestrator"
+node_awaiting_reply_compute = "omnimarket.nodes.node_awaiting_reply_compute"
+node_awaiting_reply_effect = "omnimarket.nodes.node_awaiting_reply_effect"
 node_baseline_capture = "omnimarket.nodes.node_baseline_capture"
 node_baseline_cluster_ticket_effect = "omnimarket.nodes.node_baseline_cluster_ticket_effect"
 node_baseline_compare = "omnimarket.nodes.node_baseline_compare"
@@ -608,6 +610,7 @@ node_delegation_arm_compare_compute = "omnimarket.nodes.node_delegation_arm_comp
 node_delegation_availability_report_compute = "omnimarket.nodes.node_delegation_availability_report_compute"
 node_delegation_check_probe_effect = "omnimarket.nodes.node_delegation_check_probe_effect"
 node_delegation_check_regression_effect = "omnimarket.nodes.node_delegation_check_regression_effect"
+node_delegation_check_transition_effect = "omnimarket.nodes.node_delegation_check_transition_effect"
 node_delegation_client_verdict_compute = "omnimarket.nodes.node_delegation_client_verdict_compute"
 node_delegation_code_budget_compute = "omnimarket.nodes.node_delegation_code_budget_compute"
 node_delegation_completion_rate_compute = "omnimarket.nodes.node_delegation_completion_rate_compute"
@@ -1040,6 +1043,8 @@ node_lane_tree_inventory_effect = "omnimarket.nodes.node_lane_tree_inventory_eff
 node_lane_work_event_classify_compute = "omnimarket.nodes.node_lane_work_event_classify_compute"
 node_lane_work_orchestrator = "omnimarket.nodes.node_lane_work_orchestrator"
 node_lane_work_reducer = "omnimarket.nodes.node_lane_work_reducer"
+node_lane_work_worker_brief_compute = "omnimarket.nodes.node_lane_work_worker_brief_compute"
+node_lane_work_worker_brief_write_effect = "omnimarket.nodes.node_lane_work_worker_brief_write_effect"
 node_launch_validity_compute = "omnimarket.nodes.node_launch_validity_compute"
 node_lease_receipt_reducer = "omnimarket.nodes.node_lease_receipt_reducer"
 node_ledger_append_effect = "omnimarket.nodes.node_ledger_append_effect"
@@ -1506,6 +1511,7 @@ node_stability_stack_compose_effect = "omnimarket.nodes.node_stability_stack_com
 node_stability_stack_plan_compute = "omnimarket.nodes.node_stability_stack_plan_compute"
 node_staging_readiness_compute = "omnimarket.nodes.node_staging_readiness_compute"
 node_stall_responder_compute = "omnimarket.nodes.node_stall_responder_compute"
+node_stall_responder_scheduled_effect = "omnimarket.nodes.node_stall_responder_scheduled_effect"
 node_standalone_service_redeploy_effect = "omnimarket.nodes.node_standalone_service_redeploy_effect"
 node_standup_draft_check_compute = "omnimarket.nodes.node_standup_draft_check_compute"
 node_standup_retrospective_compute = "omnimarket.nodes.node_standup_retrospective_compute"
@@ -1953,10 +1959,9 @@ omnibase-spi = { git = "https://github.com/OmniNode-ai/omnibase_spi.git", tag = 
 # OMN-26286: omnimemory moves to dev-20261120144838-db14a337f1ab, which locks the core tag above (omnibase-core dev-20261120075721-2a9efbda3548).
 # OMN-26615: omnimemory moves to dev-20261202100933-83d95419c354, which locks the core tag above (omnibase-core dev-20261129034636-6b3bad5d9476, omnimemory#757); the tag it replaces locked dev-20261120075721-2a9efbda3548 and uv refused the two as conflicting URLs for omnibase-core.
 omninode-memory = { git = "https://github.com/OmniNode-ai/omnimemory.git", tag = "dev-20261202100933-83d95419c354" }
-# OMN-13878: omnibase-core and omnibase-compat now resolve from PyPI (removed
-# their git-source overrides). The version-range overrides below already target
-# the released artifacts: core>=0.46.7,<0.47.0 and
-# compat==0.5.5 (the former rev c0fc716 IS the v0.5.5 tag == PyPI 0.5.5).
+# OMN-13878: omnibase-core now resolves from PyPI (its git-source override was
+# removed). The version-range overrides below already target the released
+# artifacts: core>=0.46.7,<0.47.0.
 # OMN-15539: the omnibase-core git-rev override is DELETED. Every field this
 # lane depends on (ModelDelegationRequest.backend_id / response_contract /
 # system_prompt / temperature / response_format, and the
@@ -2095,7 +2100,7 @@ override-dependencies = [
     # OMN-21264: floor raised 0.47.48 -> 0.47.53, the first release whose terminal
     # cause enum carries returned_to_caller (core#2081). Raised in BOTH places.
     # OMN-22385: floor raised 0.47.53 -> 0.47.60, the first release that carries the
-    # PR OCC stamp schema (core#2173), so no module imports omnibase-compat.
+    # PR OCC stamp schema (core#2173), so no module imports the retired package.
     # Raised in BOTH places.
     # OMN-26115: floor raised 0.47.60 -> 0.47.74, the first release without
     # omnibase_core.cli.cli_run_node.run_node_in_process (core#2335 removed it) and with
@@ -2139,22 +2144,22 @@ override-dependencies = [
     # that prices claude-sonnet-5-5 (omnibase_infra#4400). omnimarket#3172
     # changed DEFAULT_BASELINE_MODEL to claude-sonnet-5-5; below 0.38.61 the
     # premium counterfactual is None, so every savings row is BASELINE_UNRESOLVED.
-    # 0.38.61 declares omnibase-compat==0.5.7 and omnibase-spi==0.23.5; the
-    # core floor above admits it, so this bump cascades nothing.
+    # 0.38.61 declares omnibase-spi==0.23.5 and a since-retired package; the core
+    # floor above admits it, so this bump cascades nothing.
     # OMN-20833: floor raised to 0.38.70, the first omnibase_infra release whose
     # pricing manifest carries the providers' published rates (omnibase_infra#4631):
     # claude-opus-4-6 at $5 / $25 per MTok, not $15 / $75. 0.38.70 declares
-    # omnibase-compat==0.5.7, omnibase-core>=0.47.31 and omnibase-spi==0.23.5; the
-    # floors above admit them, so this bump cascades nothing.
+    # omnibase-core>=0.47.31, omnibase-spi==0.23.5 and a since-retired package;
+    # the floors above admit them, so this bump cascades nothing.
     # OMN-17427: floor raised to 0.38.71, the first omnibase_infra release that
     # vendors the lab_job, run_trace and tenant_credentials 0006/0007 node
     # migrations, so the Sibling Release Compatibility Gate finds them in the
-    # pinned release. 0.38.71 declares the same omnibase-compat, omnibase-core
-    # and omnibase-spi bounds as 0.38.70, so this bump cascades nothing.
+    # pinned release. 0.38.71 declares the same omnibase-core and omnibase-spi
+    # bounds as 0.38.70, so this bump cascades nothing.
     # OMN-18946: floor raised to 0.38.72, the first omnibase_infra release that
     # vendors the claude_hook_events 0007 node migration (omnibase_infra#4933), so the
     # Sibling Release Compatibility Gate finds it in the pinned release. 0.38.72
-    # declares the same omnibase-compat, omnibase-core and omnibase-spi bounds as
+    # declares the same omnibase-core and omnibase-spi bounds as
     # 0.38.71, so this bump cascades nothing.
     # OMN-19438: floor raised to 0.38.74, the first omnibase_infra release that
     # vendors the savings_estimates 095 house-tenant rebackfill node migration
@@ -2166,6 +2171,10 @@ override-dependencies = [
     # chains resolve a topic through the one fixture in omnibase_infra. 0.38.75
     # also carries migration 0003 (infra#5036), so the dev-tag git source is gone.
     "omnibase-infra>=0.38.75,<0.39.0",
+    # OMN-26984: websockets SFTY-20261030-22035 affects <17.4. realtime 2.31.0 (supabase, via omninode-memory) declares websockets<16, which
+    # made the patched release unlockable and the dated exception in config/safety-policy.yml expired on 2026-12-06. The override decides
+    # the resolve for that transitive consumer; the exception is not extended.
+    "websockets>=17.4",
 ]
 
 # OMN-16024: the security floors for the five TRANSITIVE packages flagged by
