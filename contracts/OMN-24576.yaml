@@ -33,7 +33,7 @@ dod_evidence:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_principal_grant_audit_effect/test_principal_grant_audit_effect.py tests/nodes/node_principal_grant_audit_effect/test_golden_chain_principal_grant_audit_effect.py tests/nodes/node_principal_grant_audit_effect/test_tick.py -q --no-cov -n 0 -p no:randomly
+    check_value: uv run pytest tests/nodes/node_principal_grant_audit_effect/test_principal_grant_audit_effect.py tests/nodes/node_principal_grant_audit_effect/test_golden_chain_principal_grant_audit_effect.py tests/nodes/node_principal_grant_audit_effect/test_tick.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn-24576-ac4-no-docker
   description: 'The audit handler makes no docker call: the fake runner fails the test on any docker argv, the exact audit argv is asserted, and a missing overlay_source file is overlay_unreadable with exit 2 and no audit run (OMN-24576 follow-up; docker_admin back to 73).'
@@ -42,7 +42,7 @@ dod_evidence:
   - AC4
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_principal_grant_audit_effect/test_principal_grant_audit_effect.py tests/nodes/node_principal_grant_audit_effect/test_overlay.py -q --no-cov -n 0 -p no:randomly
+    check_value: uv run pytest tests/nodes/node_principal_grant_audit_effect/test_principal_grant_audit_effect.py tests/nodes/node_principal_grant_audit_effect/test_overlay.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn-24576-ac2
   description: 'Error chain: an unreadable, wrong-keys, blank, bool or non-positive timeout overlay is refused with the source named and exit 3 from the tick.'
@@ -51,7 +51,7 @@ dod_evidence:
   - AC2
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_principal_grant_audit_effect/test_overlay.py tests/unit/models/test_node_overlay_documents_omn22478.py -q --no-cov -n 0 -p no:randomly
+    check_value: uv run pytest tests/nodes/node_principal_grant_audit_effect/test_overlay.py tests/unit/models/test_node_overlay_documents_omn22478.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn-24576-ac3
   description: The unit declaration renders the module, overlay root, probe and the 900 second interval.
@@ -60,7 +60,7 @@ dod_evidence:
   - AC3
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_principal_grant_audit_unit.py -q --no-cov -n 0 -p no:randomly
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_principal_grant_audit_unit.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn-24576-integration-proof
   description: The pushed head's tests ran on a lab host and exited 0. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check; the install and one tick on h201 are read there after merge.
@@ -70,3 +70,17 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24576 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_principal_grant_audit_effect tests/nodes/node_host_installer_registry_units/test_principal_grant_audit_unit.py -q --no-cov -p no:randomly
     cwd: .
+context:
+  ac_binding_provenance:
+    dod-omn-24576-ac1:
+    - label: AC1
+      criterion_hash: 1ecedbfd9a650339e13a073594e6643bc5fc065f042217a3cfb03618bc39456b
+      proposed_by: lane=dod-closeout-bind-2026-12-07T1745Z-c0
+      accepted_by: lane=dod-closeout-accept-2026-12-07T1745Z-c0
+      accepted_at: '2026-12-07T18:25:00Z'
+    dod-omn-24576-ac2:
+    - label: AC2
+      criterion_hash: 64610c1c75173581276ae2bf22831b69f25de79fe7af6d51610bc7f3b34aaa50
+      proposed_by: lane=dod-closeout-bind-2026-12-07T1745Z-c0
+      accepted_by: lane=dod-closeout-accept-2026-12-07T1745Z-c0
+      accepted_at: '2026-12-07T18:25:00Z'
