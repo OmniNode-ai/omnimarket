@@ -19,7 +19,7 @@ from omnimarket.nodes.node_dod_verify.services.scoped_item_binding import (
 )
 
 CONTRACT = Path(__file__).resolve().parents[4] / "contracts" / "OMN-26698.yaml"
-OPEN = ("AC1", "AC2")
+OPEN = ("AC1",)
 
 
 def _data() -> dict[str, Any]:
@@ -40,7 +40,7 @@ def test_no_local_done_gate_item_binds_a_criterion() -> None:
 def test_open_criteria_are_recorded_and_not_declared() -> None:
     data = _data()
     declared = {ac["id"] for req in data["requirements"] for ac in req["acceptance"]}
-    assert declared == {"AC3"}
+    assert declared == {"AC2", "AC3"}
     assert sorted(data["context"]["open_criteria"]) == list(OPEN)
     for label, text in data["context"]["open_criteria"].items():
         assert text.startswith(f"{label}: ")
@@ -55,7 +55,7 @@ def test_every_declared_criterion_is_bound_by_a_hosted_item() -> None:
         if item.get("execution_scope") != "local_done_gate"
         for label in item.get("binds_ac", [])
     }
-    assert bound == {"AC3"}
+    assert bound == {"AC2", "AC3"}
 
 
 def test_positive_control_a_bound_local_item_is_refused() -> None:
