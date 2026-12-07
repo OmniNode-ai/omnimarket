@@ -1,0 +1,75 @@
+schema_version: 1.0.0
+ticket_id: OMN-26984
+title: The lock resolves websockets past the advisory its dated exception covered, so the Dependency Security Scan is green on dev
+summary: The Dependency Security Scan failed on every omnimarket pull request on safety advisory SFTY-20261030-22035 (websockets, affected below 17.4) once the dated exception in config/safety-policy.yml expired on 2026-12-06. realtime 2.31.0 (supabase, through omninode-memory) declares websockets below 16, so no resolution admitted the patched release. A websockets override in the uv override list resolves it to 17.4 and a lock-floor test holds it.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn26984-ac1-ac2-pinned:
+      - label: AC1
+        criterion_hash: e885ce06fe7b39bb0d3e94619a10623fcd1ccb3d040556e382e5f38f9d733be5
+        proposed_by: lane=q-drift7429-0810cn
+        accepted_by: lane=landing-L56009-4e01fa
+        accepted_at: "2026-12-06T12:55:00Z"
+      - label: AC2
+        criterion_hash: 312b738f76c1d5e0a1400c4f81297d06ee08c057ea1ef24998cb737327e6ad3b
+        proposed_by: lane=q-drift7429-0810cn
+        accepted_by: lane=landing-L56009-4e01fa
+        accepted_at: "2026-12-06T12:55:00Z"
+requirements:
+  - id: req-omn26984-websockets-lock-floor
+    statement: uv.lock resolves websockets at or past the first release outside advisory SFTY-20261030-22035, so the safety scan finds no websockets finding without an exception.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the paired-route pins step refuses a pairs row for an existing node directory unless dev already loads every added document; the live criterion text is pinned by hash in dod-omn26984-ac1-ac2-pinned"
+      - id: AC2
+        statement: "AC2: a pairs row for a new node keeps the paired route unchanged; the live criterion text is pinned by hash in dod-omn26984-ac1-ac2-pinned"
+evidence_requirements:
+  - kind: tests
+    description: The lock-floor test fails at origin/dev for websockets (15.0.1 locked) and passes at the pushed head.
+    command: uv run pytest tests/test_uv_lock_security_floors_omn17427.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn26984-websockets-lock-floor
+    description: "AC3: uv.lock locks websockets at 17.4 or later. The parametrized websockets case fails at origin/dev, where the lock holds 15.0.1."
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/test_uv_lock_security_floors_omn17427.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn26984-ac1-ac2-pinned
+    description: "AC1 and AC2 are the paired-route criteria, delivered by change 945 of the paired-route repository (merged), whose own contract carries their proof. This websockets change delivers neither; this item pins them at the live hash so the criteria-drift check sees every live criterion bound. omnibase_core's ticket-contract model has no delivered_by field yet, so the delivery is named here and not by entry. The hosted shape test fails when a live criterion has no pin at its hash, or the gone AC3 binding has no retirement."
+    source: manual
+    binds_ac: [AC1, AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/ci/test_omn26984_ac_bindings.py -q -n 0 --no-cov -p no:cacheprovider
+        cwd: .
+    supersedes_ac_binding:
+      - item: "dod-omn26984-websockets-lock-floor"
+        label: "AC3"
+        reason_kind: no_longer_applicable
+        reason: "The live ticket OMN-26984 carries AC1 and AC2 only, so AC3 is no longer on it; omnimarket:dod-omn26984-websockets-lock-floor still runs its own checks."
+        retired_by: "q-drift7429-0810cn"
+        retired_at: "2026-12-06T08:50:00Z"
+  - id: dod-omn26984-unblock-market-dev
+    description: "The one change that carries the websockets lock floor and the composed-boot fixes together. The boot loop-hold bound is declared 2.0 s in the node contract and its tests hold the loop 2.5 s; the delegation eval run write test carries no suppression comment; the workflow action ref golden names the sampler upload step; the stage-two bar names no lab model id."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/ci/test_composed_boot_loop_hold_check.py tests/ci/test_boot_holds_libyaml_and_eval_lazy_omn26336.py tests/ci/test_omn20558_ratchet_burndown_characterization.py tests/ci/test_no_lab_values_in_product_source_omn19184.py tests/nodes/node_memory_pilot_effect/test_baseline_and_frozen_files.py tests/test_uv_lock_security_floors_omn17427.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn26984-integration-proof
+    description: "The 70 work contracts that pin uv.lock record the digest of the relocked lock. Run the pin tests on a lab host at the pushed head. Hosted CI cannot reach the lab hosts, so only the local Done gate runs this unbound check."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26984 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/test_work_contract_pins_current.py tests/nodes/test_work_contract_checks.py tests/ci/test_infra_pin_aa87c2dd6abe_work_contracts_omn23865.py -q --no-cov -n 0 -p no:randomly
+        cwd: .

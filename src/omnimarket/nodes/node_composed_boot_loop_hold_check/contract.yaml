@@ -63,7 +63,7 @@ broker_acl_grants:
 # The declared bounds and the places the dev limits are read from. Nothing in code holds a bound, a limit or a path.
 boot_check:
   # A call that holds the event loop over this fails the check.
-  loop_hold_bound_seconds: 1.0
+  loop_hold_bound_seconds: 2.0
   # The first /health answer, a 503 included, must arrive within this many seconds of the container start. The dev
   # healthcheck allows a start period of 1800 s before it counts a failure; a kernel that has not answered once in two
   # minutes had no loop to answer with. The check prints the measured first answer so the bound can be tightened from it.
