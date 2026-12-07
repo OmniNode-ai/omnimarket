@@ -648,6 +648,50 @@ def test_inventory_accounts_for_local_invocation_and_refuses_broken_handler(
     assert report["summary"]["failure_buckets"] == {"invalid_local_invocation": 1}
 
 
+def _mounted_contract() -> dict[str, object]:
+    return {
+        "lifecycle": "experimental",
+        "event_bus": {"subscribe_topics": [], "publish_topics": []},
+        "http_mount": {
+            "factory": f"{__name__}:_mounted_factory",
+            "path_prefix": "/mounted",
+        },
+        "handler_routing": {"routing_strategy": "operation_match"},
+    }
+
+
+def _mounted_factory() -> object:
+    return object()
+
+
+def test_inventory_accounts_for_http_mounted_node_with_no_bus_topic(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """OMN-26781: a node the runtime serves through its http_mount, with no bus
+    command topic, is accounted for as mounted; a mount whose factory does not
+    resolve is a named failure, and a mount does not excuse a bus subscriber."""
+    from scripts.audit import market_node_runtime_dogfood as audit
+
+    node = "node_mounted_example_effect"
+    directory = tmp_path / node
+    directory.mkdir()
+    contract = _mounted_contract()
+    path = directory / "contract.yaml"
+    path.write_text(yaml.safe_dump(contract))
+    monkeypatch.setattr(audit, "_NODES_DIR", tmp_path)
+    monkeypatch.setattr(audit, "_load_entry_points", lambda: [node])
+    report = audit.build_report()
+    assert report["summary"]["failed"] == 0
+    assert report["summary"]["http_mounted"] == 1
+    assert report["http_mounted"] == [{"command_name": node, "node_name": node}]
+    contract["http_mount"]["factory"] = f"{__name__}:_missing_factory"
+    path.write_text(yaml.safe_dump(contract))
+    report = audit.build_report()
+    assert report["summary"]["http_mounted"] == 0
+    assert report["summary"]["failure_buckets"] == {"invalid_http_mount": 1}
+
+
 def _declared_entry_point_nodes_that_subscribe_without_registration() -> list[str]:
     """Nodes whose contract subscribes to a bus topic and whose metadata.yaml
     declares an onex.nodes entry point, yet pyproject.toml has no such line.
