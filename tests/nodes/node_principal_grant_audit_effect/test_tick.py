@@ -27,8 +27,7 @@ class FakeRunner:
     def __init__(self, tmp: Path) -> None:
         self.tmp = tmp
         self.calls: list[list[str]] = []
-        self.inspect_exit = 0
-        self.inspect_stdout = f"{tmp}/issuer-overlay.yaml\n"
+        (tmp / "issuer-overlay.yaml").write_text("{}\n", encoding="utf-8")
         self.audit_exit = 0
         self.audit_stdout = "principal=m1 expected=3 live=3 missing=0 extra=0\n"
         self.audit_stderr = ""
@@ -38,10 +37,7 @@ class FakeRunner:
 
         argv = list(argv)
         self.calls.append(argv)
-        if argv[0] == "docker" and argv[1] == "inspect":
-            return subprocess.CompletedProcess(
-                argv, self.inspect_exit, self.inspect_stdout, ""
-            )
+        assert argv[0] != "docker", argv
         if "audit-grants" in argv:
             return subprocess.CompletedProcess(
                 argv, self.audit_exit, self.audit_stdout, self.audit_stderr
@@ -58,7 +54,7 @@ def _overlay(tmp: Path) -> Path:
                 "script": "scripts/audit.py",
                 "grants_file": "grants.yaml",
                 "issuer_container": "container-a",
-                "overlay_mount_target": "/overlay/doc.yaml",
+                "overlay_source": "issuer-overlay.yaml",
                 "ledger_file": "ledger.jsonl",
                 "role": "machine",
                 "timeout_seconds": 300,
