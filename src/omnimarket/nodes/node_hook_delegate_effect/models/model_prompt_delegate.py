@@ -29,6 +29,11 @@ class EnumPromptDelegateOutcome(StrEnum):
     #: An approval, a control word ("continue", "YES C1"), or a prompt of three
     #: words or fewer: it steers or leans on the session (operator 2026-11-15).
     CONTROL = "control"
+    #: The prompt is not self-contained: it names a file, path, command, account,
+    #: service or the user's machine, needs a tool, asks about live state, refers
+    #: back to the conversation, or asks for nothing the allow-list delegates
+    #: (OMN-23413 AC52). ``rule`` names which.
+    NOT_SELF_CONTAINED = "not_self_contained"
     #: The prompt hook's switch is off (~/.onex/delegation.json).
     PAUSED = "paused"
     #: The delegation ran and gave no answer; ``detail`` names the hook outcome.
@@ -101,9 +106,16 @@ class ModelPromptDelegateResult(BaseModel):
     model: str = ""
     run_id: str = ""
     correlation_id: str = ""
+    rule: str = Field(
+        default="",
+        description="The routing rule that decided where the prompt went (AC52).",
+    )
     excerpt: EnumPromptExcerpt | None = Field(
         default=None,
-        description="The recent conversation's fate; None when nothing was delegated.",
+        description=(
+            "No longer set: a delegated prompt is self-contained, so no recent "
+            "conversation is sent with it (OMN-23413 Amendment 18)."
+        ),
     )
     hook_output: str = Field(
         default="",
@@ -118,5 +130,8 @@ class ModelPromptDelegateResult(BaseModel):
     @property
     def log_line(self) -> str:
         why = f"{self.outcome}:{self.detail}" if self.detail else str(self.outcome)
-        line = f"prompt {why} model={self.model or '-'} run={self.run_id or '-'}"
+        line = (
+            f"prompt {why} rule={self.rule or '-'} model={self.model or '-'} "
+            f"run={self.run_id or '-'}"
+        )
         return f"{line} excerpt={self.excerpt}" if self.excerpt else line
