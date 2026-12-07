@@ -196,3 +196,86 @@ def test_bus_binding_exception_actor_never_resolves_a_decision_row(
     assert resolution.resolved is False
     assert "decision" in resolution.how
     assert open_rows(tmp_path) == []
+
+
+def _no_identity_block() -> dict[str, str]:
+    return next(b for b in BLOCKS if "holds no identity" in b["evidence"])
+
+
+def _timeout_block() -> dict[str, str]:
+    return {
+        **block(ALARM_CLASS),
+        "evidence": "durable bus health read failed: TimeoutError: ",
+    }
+
+
+def test_bus_binding_exception_actor_timeout_is_retried_with_backoff_then_resolved(
+    tmp_path: Path,
+) -> None:
+    reads = iter([False, False, True])
+    sleeps: list[float] = []
+    replayed: list[int] = []
+
+    def replay() -> int:
+        replayed.append(1)
+        return 0
+
+    case_id = put_in_queue(tmp_path, _timeout_block())
+    resolution = settle_case(
+        tmp_path,
+        {**_timeout_block(), "id": case_id},
+        ActorPorts(
+            durable_healthy=lambda: next(reads),
+            replay_outbox=replay,
+            sleep=sleeps.append,
+        ),
+        now=NOW,
+    )
+
+    assert resolution.resolved is True
+    assert resolution.emitted == ""
+    assert sleeps == [1.0, 2.0]
+    assert replayed == [1]
+    assert open_rows(tmp_path) == []
+
+
+def test_bus_binding_exception_actor_no_identity_is_not_retried_and_routes_once_per_machine(
+    tmp_path: Path,
+) -> None:
+    reads: list[int] = []
+    sleeps: list[float] = []
+
+    def read() -> bool:
+        reads.append(1)
+        return False
+
+    held = ActorPorts(
+        durable_healthy=read,
+        replay_outbox=lambda: 0,
+        sleep=sleeps.append,
+        machine="h051",
+    )
+    first = settle_case(tmp_path, _no_identity_block(), held, now=NOW)
+    second = settle_case(tmp_path, _no_identity_block(), held, now=NOW)
+
+    assert first.resolved is False
+    assert first.emitted.startswith("appended:")
+    assert second.emitted.startswith("repeat:")
+    assert sleeps == []
+    assert reads == [1, 1]  # one read per call, never a retry loop
+    rows = open_rows(tmp_path)
+    assert len(rows) == 1
+    assert rows[0]["key"] == "machine=h051"
+    assert "provision" in rows[0]["proposed_fix"]
+
+    other = ActorPorts(
+        durable_healthy=read,
+        replay_outbox=lambda: 0,
+        sleep=sleeps.append,
+        machine="h052",
+    )
+    settle_case(tmp_path, _no_identity_block(), other, now=NOW)
+    assert sorted(r["key"] for r in open_rows(tmp_path)) == [
+        "machine=h051",
+        "machine=h052",
+    ]

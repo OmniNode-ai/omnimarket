@@ -147,3 +147,12 @@ dod_evidence:
       - check_type: test_passes
         check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/handlers/bus_binding/test_bus_binding_outbox_refused_wired.py -q --no-cov --tb=line -k the_replay_settles_the_two_recorded_rows_and_appends_nothing
         cwd: .
+  - id: dod-omn21959-no-identity-split
+    description: AC3 splits a machine that holds no lane identity from a transient timeout in the actor. A timeout is retried with doubling backoff and resolved on a healthy read; a no-identity case is read once, never retried, and written as one case per machine.
+    source: manual
+    binds_ac:
+      - AC3
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_bus_binding_reducer/test_bus_binding_exception_actor.py -q --no-cov --tb=line -k "timeout_is_retried or no_identity_is_not_retried"
+        cwd: .

@@ -46,7 +46,12 @@ def shape(name: str) -> dict[str, Any]:
 
 
 def ports(*, healthy: bool, remaining: int = 0) -> ActorPorts:
-    return ActorPorts(durable_healthy=lambda: healthy, replay_outbox=lambda: remaining)
+    return ActorPorts(
+        durable_healthy=lambda: healthy,
+        replay_outbox=lambda: remaining,
+        sleep=lambda _seconds: None,
+        machine="h051",
+    )
 
 
 def open_rows(state_dir: Path) -> list[dict[str, Any]]:
@@ -134,11 +139,21 @@ def test_bus_binding_exception_actor_degraded_replay_broker_still_down_emits_one
     for recorded in SHAPES:
         again = settle_case(tmp_path, recorded, ports(healthy=False), now=NOW)
         assert again.resolved is False
-        assert again.emitted.startswith("repeat:")
+        assert again.emitted.split(":")[0] in ("appended", "repeat")
+
+    # Reporting every shape again adds nothing: each case stays one open row.
+    for recorded in SHAPES:
+        assert (
+            settle_case(
+                tmp_path, recorded, ports(healthy=False), now=NOW
+            ).emitted.split(":")[0]
+            == "repeat"
+        )
 
     rows = open_rows(tmp_path)
-    assert [row["cls"] for row in rows] == [ALARM_CLASS]
-    assert rows[0]["evidence"] == shape(name)["evidence"]
+    assert {row["cls"] for row in rows} == {ALARM_CLASS}
+    # One case for the lane's transient failures, one for the machine that holds no identity.
+    assert sorted(row["key"] for row in rows) == ["lane=dev", "machine=h051"]
 
 
 def test_bus_binding_exception_actor_degraded_replay_missing_identity_is_named_in_what_was_tried(

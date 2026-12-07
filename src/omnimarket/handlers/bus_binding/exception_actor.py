@@ -17,6 +17,8 @@ A row marked as a decision is never resolved here. A resolved case that is open 
 from __future__ import annotations
 
 import re
+import socket
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -64,21 +66,40 @@ class ActorPorts:
     replay_outbox: Callable[
         [], int
     ]  # replays the local outbox; returns how many requests remain
+    sleep: Callable[[float], None] = time.sleep
+    attempts: int = 3  # health reads for a transient failure; backoff doubles from 1 s
+    machine: str = ""  # the key of a no-identity case; the host name when empty
 
 
 def _stamp(now: datetime) -> str:
     return now.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _healthy_with_backoff(ports: ActorPorts) -> bool:
+    delay = 1.0
+    for attempt in range(ports.attempts):
+        if ports.durable_healthy():
+            return True
+        if attempt < ports.attempts - 1:
+            ports.sleep(delay)
+            delay *= 2
+    return False
+
+
 def _resolve_binding(row: Mapping[str, object], ports: ActorPorts) -> tuple[bool, str]:
     """(resolved, how or what was tried) for a degraded or outage case."""
-    if not ports.durable_healthy():
-        if _NO_IDENTITY in str(row.get("evidence", "")):
+    if _NO_IDENTITY in str(row.get("evidence", "")):
+        # A missing identity is not transient: one read, never a retry loop.
+        if not ports.durable_healthy():
             return False, (
-                "retried the durable health read; it still fails for want of a lane identity, "
-                "which retry cannot issue"
+                "read the durable health once; it fails for want of a lane identity, "
+                "which retry cannot issue: routed to provisioning"
             )
-        return False, "retried the durable health read; it still fails"
+    elif not _healthy_with_backoff(ports):
+        return (
+            False,
+            f"retried the durable health read {ports.attempts} times with backoff; it still fails",
+        )
     remaining = ports.replay_outbox()
     if remaining:
         return False, f"durable health read passed; replay left {remaining} queued"
@@ -138,12 +159,20 @@ def settle_case(
             )
         return ModelBusBindingResolution(cls=cls, resolved=True, how=how, emitted="")
     fix = str(row.get("proposed_fix", ""))
+    key = str(row.get("key", ""))
+    no_identity = cls != REFUSED_CLASS and _NO_IDENTITY in str(row.get("evidence", ""))
+    if no_identity:
+        # One typed case per machine, whatever lane or episode reported it.
+        key = f"machine={ports.machine or socket.gethostname()}"
+        fix = (
+            "route to provisioning: issue this machine a lane identity; recovery cannot"
+        )
     emitted = create_handler_exception_emit().handle(
         ModelExceptionEmitRequest(
             state_dir=queue_dir,
             row=ModelExceptionRow(
                 cls=cls,
-                key=str(row.get("key", "")),
+                key=key,
                 source=SOURCE,
                 evidence=str(row.get("evidence", "")),
                 tried=how,
