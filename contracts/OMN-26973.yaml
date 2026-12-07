@@ -17,9 +17,6 @@ requirements:
       - id: "AC1"
         statement: >-
           AC1: the change's focused test passes at its head -- falsifier: uv run pytest tests/ci/test_contract_omn19998_scope_stays_small.py -q
-      - id: "AC2"
-        statement: >-
-          AC2: every required check of omnimarket#7257 is green on its head, read from the PR watcher record at that head
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -38,10 +35,9 @@ dod_evidence:
         cwd: "."
   - id: "dod-omn26973-ac2-required-checks-green"
     description: >-
-      AC2: the PR watcher record of omnimarket#7257 reads ci=GREEN. Hosted CI cannot read the watcher, so only the local
+      The PR watcher record of omnimarket#7257 reads ci=GREEN. Hosted CI cannot read the watcher, so only the local
       Done gate runs this check.
     source: "manual"
-    binds_ac: ["AC2"]
     execution_scope: "local_done_gate"
     checks:
       - check_type: "command"
