@@ -19,6 +19,8 @@ handler:
   output_model: omnimarket.nodes.node_lab_fill_selection_compute.models.model_lab_fill_selection_result.ModelLabFillSelectionResult
 runtime_dispatch:
   external_trigger: Called in process by the lab fill step, with the deployment overlay and the facts supplied by the caller.
+  callers:
+    - path: src/omnimarket/nodes/node_lab_fill_effect/handlers/handler_lab_fill_select.py
 event_bus:
   subscribe_topics: []
   publish_topics: []
