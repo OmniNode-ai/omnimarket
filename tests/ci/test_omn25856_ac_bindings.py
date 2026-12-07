@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 
-"""OMN-25856: AC4 and AC5 are pinned by an item the hosted verifier can run.
+"""OMN-25856: AC5 is pinned by an item the hosted verifier can run.
 
 This change delivers AC6 (the delegation terminal carries the provider generation
-id). AC4 and AC5 are delivered by sibling changes, so one hosted item pins both at
-their live hash so the criteria-drift check sees every live criterion bound. It
+id). AC5 is delivered by a sibling change, so one hosted item pins it at
+its live hash so the criteria-drift check sees every live criterion bound. It
 proves no delivery.
 """
 
@@ -22,7 +22,6 @@ pytestmark = pytest.mark.unit
 CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "OMN-25856.yaml"
 PIN_ITEM = "dod-omn25856-ac4-ac5-pinned"
 LIVE = {
-    "AC4": "3ea3cecb0ba3278c6d01ec5196a4a423830b6c24ada4eed7700b7706a7fb5eb4",
     "AC5": "5cbdefa5dc532ae736fadcc076c6384f9a3c2dafe45a9ccf9d09f57f00146199",
 }
 
@@ -39,7 +38,7 @@ def test_each_live_criterion_is_pinned_at_its_live_hash() -> None:
     assert pins == LIVE
 
 
-def test_the_pin_item_is_hosted_and_binds_ac4_and_ac5() -> None:
+def test_the_pin_item_is_hosted_and_binds_ac5() -> None:
     item = next(i for i in _contract()["dod_evidence"] if i["id"] == PIN_ITEM)
     assert set(item["binds_ac"]) == set(LIVE)
     assert item.get("execution_scope") != "local_done_gate"

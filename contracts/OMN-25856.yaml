@@ -8,12 +8,9 @@ interfaces_touched: []
 context:
   ac_binding_provenance:
     dod-omn25856-ac4-ac5-pinned:
-      - label: AC4
-        criterion_hash: "3ea3cecb0ba3278c6d01ec5196a4a423830b6c24ada4eed7700b7706a7fb5eb4"
-        proposed_by: lane=q-g6910-1905c
       - label: AC5
         criterion_hash: "5cbdefa5dc532ae736fadcc076c6384f9a3c2dafe45a9ccf9d09f57f00146199"
-        proposed_by: lane=q-g6910-1905c
+        proposed_by: lane=q-g6910-2125c
 requirements:
 - id: req-omn25856-check-process-group
   statement: A DoD verify command check that exceeds its time budget leaves no process of its own running, so it cannot hold the runtime container's CPU quota against the event loop.
@@ -30,6 +27,11 @@ requirements:
   acceptance:
   - id: AC3
     statement: 'AC3: a start command whose checks exceed the declared budget returns inside the budget with an UNRESOLVED verdict that names how many checks ran and how many did not, and counts none of the unrun checks as passed -- falsifier: the command runs past the budget, the verdict is VERIFIED, or an unrun check is counted verified'
+- id: req-omn25856-ac4-ticket-node-done-and-closer
+  statement: One ticket moves to Done through the ticket node on dev, then the sprint closer clears merged tickets, and a closer run that failed to close a ticket never reports clean.
+  acceptance:
+  - id: AC4
+    statement: 'AC4: one ticket moves to Done through the ticket node on dev, then the sprint closer clears merged tickets -- falsifier: onex ticket read on that ticket shows a state other than Done, or the sprint closer run leaves a merged ticket open'
 evidence_requirements:
 - kind: tests
   description: The focused regression, failing first with the surviving child process, then passing.
@@ -151,7 +153,7 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25856-keys --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_credential_publisher.py tests/unit/cli/test_omn24562_revoke_tenant_key_command.py tests/unit/routing/test_omn24562_refusal_text_names_the_reason.py -q --no-cov
 - id: dod-omn25856-inkling-priced-local
-  description: Inkling-2-Mini carries a zero marginal api cost row in the omnimarket cost pricing contract, and an unlisted local model stays unpriced (positive control). The test fails on a contract with no Inkling row.
+  description: 'Inkling-2-Mini carries a zero marginal api cost row in the omnimarket cost pricing contract, and an unlisted local model stays unpriced (positive control). The test fails on a contract with no Inkling row.'
   source: manual
   binds_ac:
   - AC2
@@ -160,7 +162,7 @@ dod_evidence:
     check_value: uv run pytest tests/unit/cost/test_inkling_local_priced_omn25856.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn25856-tenant-answers-missing-overlay
-  description: node_tenant_provision_effect answers a typed outcome when its overlay is missing (the measured dev cause of runtime_unreachable); the outbox flush stays with node_tenant_outbox_flush_effect, which owns the flush command and completed topics.
+  description: 'node_tenant_provision_effect answers a typed outcome when its overlay is missing (the measured dev cause of runtime_unreachable); the outbox flush stays with node_tenant_outbox_flush_effect, which owns the flush command and completed topics.'
   source: manual
   binds_ac:
   - AC16
@@ -187,7 +189,7 @@ dod_evidence:
     check_value: uv run pytest tests/unit/delegation/test_named_tests_not_run_omn25856.py tests/unit/nodes/node_delegate_skill_orchestrator/test_handler_named_test_run_omn17427.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn25856-accepted-run-no-blocking-fail
-  description: An accepted code_generation run (executed tests passed, function-only answer) records its failed marker rule as scored, never blocking; without executed tests the run records no failed blocking rule beside a pass. The test fails on the gate before the change.
+  description: 'An accepted code_generation run (executed tests passed, function-only answer) records its failed marker rule as scored, never blocking; without executed tests the run records no failed blocking rule beside a pass. The test fails on the gate before the change.'
   source: manual
   binds_ac:
   - AC12
@@ -195,11 +197,80 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/delegation/test_verifiable_path_rule_enforcement_omn25856.py -q --no-cov -n 0 -p no:randomly
     cwd: .
-- id: dod-omn25856-ac4-ac5-pinned
-  description: AC4 and AC5 are not delivered by this change, which makes the delegation terminal carry the provider generation id (AC6). The item pins both criteria at their live hash so the criteria-drift check sees every live criterion bound, and proves no delivery; the ticket-node Done move (AC4) and the h053 alarm check review (AC5) are carried by sibling changes under OMN-25856. The hosted shape test fails when a live criterion has no pin at its hash.
+- id: dod-omn25856-ac4-ticket-node-done-and-closer
+  description: The sprint closer sends every Linear call as a ticket-node request over the bus (never in process, no direct Linear access), a failed terminal raises with the node's reason and codes, and a Done write the done-write gate refuses is a typed failure carrying its cause. A run-once pass in which a ticket's close attempt raised exits nonzero, so a merged ticket left open is never reported as a clean run. The closer tests fail on a closer that reads a failed terminal as success or exits 0 after a failed close.
   source: manual
   binds_ac:
   - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_sprint_closer_effect/test_sprint_closer_linear_node.py tests/nodes/node_linear_ticket_write_effect/test_golden_chain_linear_ticket_write_effect.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  supersedes_ac_binding:
+  - item: dod-omn25856-ck1-revoke-order
+    label: AC7
+    reason_kind: no_longer_applicable
+    reason: The ticket now carries six criteria, AC1 to AC6, and AC7 is not among them; the criterion is gone from the ticket and no criterion replaces it.
+    retired_by: q-auto7157-0626
+    retired_at: '2026-12-04T06:40:00Z'
+  - item: dod-omn25856-ck2-unbound-default
+    label: AC8
+    reason_kind: no_longer_applicable
+    reason: The ticket now carries six criteria, AC1 to AC6, and AC8 is not among them; the criterion is gone from the ticket and no criterion replaces it.
+    retired_by: q-auto7157-0626
+    retired_at: '2026-12-04T06:40:00Z'
+  - item: dod-omn25856-ck3-refusal-text
+    label: AC9
+    reason_kind: no_longer_applicable
+    reason: The ticket now carries six criteria, AC1 to AC6, and AC9 is not among them; the criterion is gone from the ticket and no criterion replaces it.
+    retired_by: q-auto7157-0626
+    retired_at: '2026-12-04T06:40:00Z'
+  - item: dod-omn25856-ck4-revoke-command
+    label: AC10
+    reason_kind: no_longer_applicable
+    reason: The ticket now carries six criteria, AC1 to AC6, and AC10 is not among them; the criterion is gone from the ticket and no criterion replaces it.
+    retired_by: q-auto7157-0626
+    retired_at: '2026-12-04T06:40:00Z'
+  - item: dod-omn25856-ck5-withdrawn-credential-is-absent
+    label: AC11
+    reason_kind: no_longer_applicable
+    reason: The ticket now carries six criteria, AC1 to AC6, and AC11 is not among them; the criterion is gone from the ticket and no criterion replaces it.
+    retired_by: q-auto7157-0626
+    retired_at: '2026-12-04T06:40:00Z'
+  - item: dod-omn25856-tenant-answers-missing-overlay
+    label: AC16
+    reason_kind: no_longer_applicable
+    reason: The ticket now carries six criteria, AC1 to AC6, and AC16 is not among them; the criterion is gone from the ticket and no criterion replaces it.
+    retired_by: q-auto7157-0626
+    retired_at: '2026-12-04T06:40:00Z'
+  - item: dod-omn25856-ac12-byok-writer-identity
+    label: AC12
+    reason_kind: no_longer_applicable
+    reason: The ticket now carries six criteria, AC1 to AC6, and AC12 is not among them; the criterion is gone from the ticket and no criterion replaces it.
+    retired_by: q-auto7157-0626
+    retired_at: '2026-12-04T06:40:00Z'
+  - item: dod-omn25856-accepted-run-no-blocking-fail
+    label: AC12
+    reason_kind: no_longer_applicable
+    reason: The ticket now carries six criteria, AC1 to AC6, and AC12 is not among them; the criterion is gone from the ticket and no criterion replaces it.
+    retired_by: q-auto7157-0626
+    retired_at: '2026-12-04T06:40:00Z'
+  - item: dod-omn25856-ac12-marker-rules-waived
+    label: AC14
+    reason_kind: no_longer_applicable
+    reason: The ticket now carries six criteria, AC1 to AC6, and AC14 is not among them; the criterion is gone from the ticket and no criterion replaces it.
+    retired_by: q-auto7157-0626
+    retired_at: '2026-12-04T06:40:00Z'
+  - item: dod-omn25856-ac13-budget-ends-dispatch
+    label: AC13
+    reason_kind: no_longer_applicable
+    reason: The ticket now carries six criteria, AC1 to AC6, and AC13 is not among them; the criterion is gone from the ticket and no criterion replaces it.
+    retired_by: q-auto7157-0626
+    retired_at: '2026-12-04T06:40:00Z'
+- id: dod-omn25856-ac4-ac5-pinned
+  description: AC5 is not delivered by this change, which makes the delegation terminal carry the provider generation id (AC6); the h053 alarm check change that will deliver AC5 binds it. The item pins AC5 at its live hash so the criteria-drift check sees every live criterion bound, and proves no delivery; the h053 alarm check review (AC5) is carried by a sibling change under OMN-25856. The hosted shape test fails when a live criterion has no pin at its hash.
+  source: manual
+  binds_ac:
   - AC5
   checks:
   - check_type: test_passes
@@ -214,64 +285,3 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/delegation/test_omn25856_terminal_carries_provider_generation_id.py -q --no-cov -n 0 -p no:randomly
     cwd: .
-  supersedes_ac_binding:
-  - item: dod-omn25856-ac12-byok-writer-identity
-    label: AC12
-    reason_kind: no_longer_applicable
-    reason: The live ticket OMN-25856 carries AC1 to AC6 only, so AC12 is no longer on it and nothing on it replaces it; the item stays and still runs.
-    retired_by: q-auto6910-0941
-    retired_at: '2026-12-06T10:30:00Z'
-  - item: dod-omn25856-ac12-marker-rules-waived
-    label: AC14
-    reason_kind: no_longer_applicable
-    reason: The live ticket OMN-25856 carries AC1 to AC6 only, so AC14 is no longer on it and nothing on it replaces it; the item stays and still runs.
-    retired_by: q-auto6910-0941
-    retired_at: '2026-12-06T10:30:00Z'
-  - item: dod-omn25856-ac13-budget-ends-dispatch
-    label: AC13
-    reason_kind: no_longer_applicable
-    reason: The live ticket OMN-25856 carries AC1 to AC6 only, so AC13 is no longer on it and nothing on it replaces it; the item stays and still runs.
-    retired_by: q-auto6910-0941
-    retired_at: '2026-12-06T10:30:00Z'
-  - item: dod-omn25856-ck1-revoke-order
-    label: AC7
-    reason_kind: no_longer_applicable
-    reason: The live ticket OMN-25856 carries AC1 to AC6 only, so AC7 is no longer on it and nothing on it replaces it; the item stays and still runs.
-    retired_by: q-auto6910-0941
-    retired_at: '2026-12-06T10:30:00Z'
-  - item: dod-omn25856-ck2-unbound-default
-    label: AC8
-    reason_kind: no_longer_applicable
-    reason: The live ticket OMN-25856 carries AC1 to AC6 only, so AC8 is no longer on it and nothing on it replaces it; the item stays and still runs.
-    retired_by: q-auto6910-0941
-    retired_at: '2026-12-06T10:30:00Z'
-  - item: dod-omn25856-ck3-refusal-text
-    label: AC9
-    reason_kind: no_longer_applicable
-    reason: The live ticket OMN-25856 carries AC1 to AC6 only, so AC9 is no longer on it and nothing on it replaces it; the item stays and still runs.
-    retired_by: q-auto6910-0941
-    retired_at: '2026-12-06T10:30:00Z'
-  - item: dod-omn25856-ck4-revoke-command
-    label: AC10
-    reason_kind: no_longer_applicable
-    reason: The live ticket OMN-25856 carries AC1 to AC6 only, so AC10 is no longer on it and nothing on it replaces it; the item stays and still runs.
-    retired_by: q-auto6910-0941
-    retired_at: '2026-12-06T10:30:00Z'
-  - item: dod-omn25856-ck5-withdrawn-credential-is-absent
-    label: AC11
-    reason_kind: no_longer_applicable
-    reason: The live ticket OMN-25856 carries AC1 to AC6 only, so AC11 is no longer on it and nothing on it replaces it; the item stays and still runs.
-    retired_by: q-auto6910-0941
-    retired_at: '2026-12-06T10:30:00Z'
-  - item: dod-omn25856-tenant-answers-missing-overlay
-    label: AC16
-    reason_kind: no_longer_applicable
-    reason: The live ticket OMN-25856 carries AC1 to AC6 only, so AC16 is no longer on it and nothing on it replaces it; the item stays and still runs.
-    retired_by: q-auto6910-0941
-    retired_at: '2026-12-06T10:30:00Z'
-  - item: dod-omn25856-accepted-run-no-blocking-fail
-    label: AC12
-    reason_kind: no_longer_applicable
-    reason: The live ticket OMN-25856 carries AC1 to AC6 only, so AC12 is no longer on it and nothing on it replaces it; the item stays and still runs.
-    retired_by: q-auto6910-0941
-    retired_at: '2026-12-06T10:30:00Z'
