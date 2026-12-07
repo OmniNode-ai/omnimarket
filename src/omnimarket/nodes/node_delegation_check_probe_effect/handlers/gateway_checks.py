@@ -16,6 +16,7 @@ variants, which the node's contract lists as checks for the next milestone.
 
 from __future__ import annotations
 
+import json
 import re
 import time
 import uuid
@@ -193,6 +194,10 @@ def _task_payload(check_id: str, task_type: str, source: str) -> dict[str, Any]:
     }
 
 
+#: The most of a refused submit's body a clause carries.
+SUBMIT_BODY_CHARS = 300
+
+
 class _Session:
     """One check's requests, all through the one gateway client; an unanswered request ends the check as not measured."""
 
@@ -210,6 +215,7 @@ class _Session:
         self.chain_tier = chain_tier
         self.own_key_provider = own_key_provider
         self.payloads: list[Mapping[str, Any]] = []
+        self.served_by: str | None = None
         self.client = client
         self.settings = settings
         self.check_id = check_id
@@ -287,7 +293,7 @@ class _Session:
     ) -> tuple[str | None, Mapping[str, Any] | None, Mapping[str, Any] | None, str]:
         """Submit, wait and read the receipt: (workflow id, terminal status body, receipt, what the submit answered)."""
         observed, workflow_id = self.submit(task_type, source)
-        answered = f"submit answered {observed.status}"
+        answered = _answered(observed)
         if workflow_id is None:
             return None, None, None, answered
         status = self.wait(workflow_id)
@@ -340,6 +346,11 @@ def _chain_clauses(
     as PRECONDITION-ABSENT before it reaches this module.
     """
     clauses = [grade_no_model_named(s.payloads)]
+    if receipt:
+        provider = _text(receipt.get("provider"))
+        model = _text(receipt.get("terminal_model_used"))
+        if provider:
+            s.served_by = f"{provider}:{model}" if model else provider
     if s.chain_tier is not None:
         clauses.append(
             grade_serving_tier(
@@ -347,6 +358,19 @@ def _chain_clauses(
             )
         )
     return tuple(clauses)
+
+
+def _answered(observed: ModelGatewayObservation) -> str:
+    """What the submit answered; a non-2xx answer also names its body and Retry-After, so a refusal is readable in the clause."""
+    text = f"submit answered {observed.status}"
+    if observed.status is not None and not 200 <= observed.status < 300:
+        if observed.body is not None:
+            text += (
+                f"; body {json.dumps(observed.body, default=str)[:SUBMIT_BODY_CHARS]}"
+            )
+        if observed.retry_after:
+            text += f"; Retry-After {observed.retry_after}"
+    return text
 
 
 def _completed(
@@ -849,7 +873,10 @@ def run_gateway_check(
                 )
             waited = True
     return ModelDelegationCheckReading(
-        **head, clauses=clauses, preconditions=tuple(session.preconditions)
+        **head,
+        clauses=clauses,
+        preconditions=tuple(session.preconditions),
+        served_by=session.served_by,
     )
 
 

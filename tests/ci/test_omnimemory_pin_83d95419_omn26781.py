@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""OMN-26781: omnimarket pins omninode-memory to the dev tag that locks the same core as omnimarket.
+
+omnimemory#757 moved omnimemory's own core pin to dev-20261129034636-6b3bad5d9476,
+the core tag omnimarket pins. The dev merge tag of that change is
+dev-20261202100933-83d95419c354. Until omnimarket named that tag, uv saw two
+URLs for omnibase-core and the git-dependency resolves of the dev-tag lineage
+tests failed. Both the pin and the lock must name the new tag.
+"""
+
+from __future__ import annotations
+
+import tomllib
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.unit
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+MEMORY_TAG = "dev-20261202100933-83d95419c354"
+MEMORY_COMMIT = "83d95419c35407d6cb5c7ccfa107f214cfc87c4f"
+
+
+def test_the_source_pin_names_the_omnimemory_dev_tag() -> None:
+    """The uv source for omninode-memory is the omnimemory dev merge tag."""
+    data = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    source = data["tool"]["uv"]["sources"]["omninode-memory"]
+    assert source["tag"] == MEMORY_TAG
+
+
+def test_the_lock_names_the_omnimemory_dev_tag_and_commit() -> None:
+    """The relocked uv.lock names that tag and its commit for omninode-memory."""
+    lock_text = (REPO_ROOT / "uv.lock").read_text(encoding="utf-8")
+    assert f"omnimemory.git?tag={MEMORY_TAG}#{MEMORY_COMMIT}" in lock_text

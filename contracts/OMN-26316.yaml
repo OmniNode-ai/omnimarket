@@ -66,6 +66,15 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --omnibase-path "$PWD" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26316 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_deploy_agent_unit.py tests/nodes/node_lab_alarm/test_lab_alarm_dev_tag_heartbeat.py -q --no-cov
+- id: dod-omn26316-regression-scan-runtime-tick
+  description: 'The delegation check regression scan accepts the runtime tick the runtime publishes on its subscribed topic: a ModelRuntimeTick payload validates as a scan request (it was refused with six extra_forbidden errors) and the node''s existing regression tests pass unchanged.'
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/test_regression_runtime_tick.py tests/unit/test_regression_autowire.py tests/unit/test_regression_transition.py -q --no-cov -p no:randomly
+    cwd: .
 - id: dod-omn26316-hygiene-unit-a
   description: 'The host hygiene tick publishes its units and returns, the receipts settle the run, and the in_memory, on-demand and existing scheduled cases are unchanged: unit cases for the contract seams, dispatch, hold reader and disk readings.'
   source: manual
@@ -134,6 +143,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_throughput_goal_check_compute -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn26316-runtime-dispatch-budget
+  description: 'The runtime tick handlers finish inside the runtime dispatch deadline: the budget is the declared deadline less 10 percent, the lab-work sender caps a whole send at it, the convergence units start no host after the start window, and the ticket closer starts no candidate whose verify and write could end past the budget. The same tests fail without the budget module (it does not exist at origin/dev).'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/handlers/test_runtime_dispatch_budget.py tests/nodes/node_ticket_closer_scheduled_effect/test_run_budget.py -q --no-cov -p no:randomly
     cwd: .
 - id: dod-omn26316-deleted-criteria-retired
   description: 'The ticket carries AC1 to AC4 only; AC5 to AC8 were deleted from it. This item carries the typed retirement of every binding to them, and its test checks that the contract retires exactly those.'

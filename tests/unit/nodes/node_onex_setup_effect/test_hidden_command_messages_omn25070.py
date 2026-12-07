@@ -92,21 +92,47 @@ def test_the_instrument_sees_a_hidden_command() -> None:
 # H1 -------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _runnable(monkeypatch: pytest.MonkeyPatch) -> None:
+    # AC95 checks saved models before reaching these scripted Claude states.
+    monkeypatch.setattr(cli_delegation, "_has_runnable_model", lambda: True)
+
+
 class _Step:
     def __init__(self, observation: ModelSetupObservation) -> None:
         self._observation = observation
 
-    def observe(self, plan: object) -> ModelSetupObservation:
+    def observe(
+        self, plan: object, *, delegation: bool = False, read_only: bool = False
+    ) -> ModelSetupObservation:
         return self._observation
 
     def apply(self, plan: object) -> ModelSetupObservation | None:
         raise RuntimeError("secret-bearing failure text")
 
+    def skill_state(self, developer: bool, *, read_only: bool = False) -> str:
+        return "disabled"
+
+    def enable_customer_plugin(self) -> None:
+        pass
+
+    def undo_customer_install(self) -> None:
+        pass
+
+    def disable_customer_plugin(self) -> None:
+        pass
+
     def developer_registered(self) -> bool:
         return False
 
-    def remove_delegation_hooks(self) -> None:
-        raise OSError("refused")
+    def customer_version_differs(self) -> bool:
+        return False
+
+    def outdated_delegation(self) -> bool:
+        return False
+
+    def remove_legacy_delegation(self) -> bool:
+        return False
 
 
 class _Switches:
@@ -155,7 +181,12 @@ def test_h1_claude_code_not_ready_gives_the_reference_step(
     _delegation(monkeypatch, tmp_path, plugin, hooks)
     for argv in (["status"], ["on"], ["status", "--json"]):
         said = _said(argv)
-        assert "then run onex delegation on again." in said
+        # AC95 names the sign-in or installation fix in plain words.
+        assert (
+            "Open Claude Code and sign in"
+            if claude_code == "signed_out"
+            else "Install Claude Code"
+        ) in said
 
 
 def test_h1_healthy_off_says_where_to_switch_it_on(
@@ -181,15 +212,17 @@ def test_h1_a_failed_step_and_a_failed_switch_give_the_reference_steps(
     plugin = ModelSetupObservation(step="claude-plugin", status="success")
     hooks = ModelSetupObservation(step="claude-hooks", status="unavailable")
     _delegation(monkeypatch, tmp_path, plugin, hooks)
-    failed_step = _said(["on"])  # the hooks step's apply raises
-    assert "step failed; run onex delegation on again." in failed_step
-    for on in (True, False):
-        fix = cli_delegation._switch_failed(on).fix
-        verb, switch = ("enable", "on") if on else ("disable", "off")
-        assert fix == (
-            f"onex hooks {verb} POST_SKILL_DELEGATION_ENFORCER failed; run it yourself "
-            f"to see why, then run onex delegation {switch} again."
-        )
+    monkeypatch.setattr(_Step, "skill_state", lambda *_, **__: "not_installed")
+    _delegation(
+        monkeypatch,
+        tmp_path,
+        plugin.model_copy(update={"status": "unavailable"}),
+        hooks,
+    )
+    failed_step = _said(["on"])  # AC99 installs the missing customer plugin.
+    # AC66 keeps private diagnostics hidden and names the settings to inspect.
+    assert "Open Claude Code and review its plugins." in failed_step
+    assert "secret-bearing" not in failed_step
 
 
 def test_h1_a_refused_off_gives_the_reference_step(
@@ -199,9 +232,16 @@ def test_h1_a_refused_off_gives_the_reference_step(
     hooks = ModelSetupObservation(step="claude-hooks", status="success")
     _delegation(monkeypatch, tmp_path, plugin, hooks, switch=True)
     monkeypatch.setattr(cli_delegation, "_switch", lambda _on: None)
+
+    def refuse_migration(_step):
+        raise ValueError("private diagnostic")
+
+    monkeypatch.setattr(_Step, "remove_legacy_delegation", refuse_migration)
     said = _said(["off"])
-    assert "refused" in said
-    assert "review onex delegation status before retrying off." in said
+    # AC102 reports only a plain remediation if the old install cannot be removed.
+    # Amended 2026-12-06 (OMN-26620, operator: plain plugin words)
+    assert "Open Claude Code and review its plugins, then try again." in said
+    assert "private diagnostic" not in said
 
 
 def test_h1_settings_and_shell_mask_fixes_give_the_reference_step() -> None:
@@ -238,7 +278,7 @@ def test_h2_no_delegation_files_says_this_version_has_none(
 
 
 @pytest.mark.parametrize("switch", [False, True], ids=["switch-off", "switch-on"])
-def test_h2_status_and_on_say_this_version_has_none(
+def test_h2_installed_plugin_status_does_not_need_legacy_assets(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, switch: bool
 ) -> None:
     _no_delegation_files(monkeypatch)
@@ -255,12 +295,9 @@ def test_h2_status_and_on_say_this_version_has_none(
     monkeypatch.setattr(cli_delegation, "read_switches", _Switches)
     monkeypatch.setenv("HOME", str(tmp_path))
     document = json.loads(_said(["status", "--json"]).strip().splitlines()[-1])
+    # AC100 reads the installed plugin even without the legacy installer.
     assert document["status"] == "off"
-    assert document["fix"] == _NOT_IN_THIS_VERSION
-    said = _said(["status"]) + _said(["on"])
-    assert _NOT_IN_THIS_VERSION in said
-    assert "Reinstall" not in said
-    assert _hidden(said) == [], said
+    assert _said(["status"]) == "onex plugin  off\n"
 
 
 def test_h6_named_but_missing_files_still_say_reinstall(
@@ -326,9 +363,8 @@ async def test_h3_the_tab_says_this_version_has_none_not_ready_to_connect(
         ready_visible = app.screen.query_one("#claude-off").display
     assert claude_visible
     assert _NOT_IN_THIS_VERSION in " ".join(shown.split())
-    assert not ready_visible or not any(
-        tui_design().words[w] in shown for w in ("claude_ready_off", "claude_installed")
-    )
+    assert not ready_visible or tui_design().words["claude_installed"] not in shown
+    assert "Claude Code does every task itself." not in shown
 
 
 # H4 -------------------------------------------------------------------------
@@ -373,10 +409,13 @@ _DASHBOARD_START_HINT = (
 )
 
 
-def test_h5_the_stack_failure_matches_onex_latest() -> None:
-    assert tui_design().docker.failed == (
-        "The stack did not start. Run onex setup --path docker in a terminal to see why."
-    )
+def test_h5_the_stack_failure_names_an_in_app_retry() -> None:
+    # AC65 puts each complete recovery step on its own line at 80 columns.
+    assert tui_design().docker.failed.splitlines() == [
+        "The stack did not start.",
+        "Open Docker Desktop.",
+        "Press s to retry.",
+    ]
 
 
 def test_h5_dashboard_start_with_no_identity_starts_it(
@@ -422,12 +461,19 @@ _OPERATOR_ONLY = (
 _REFERENCE_RECOVERY = {
     "omnimarket/nodes/node_onex_setup_effect/cli_dashboard.py": {_DASHBOARD_START_HINT},
     "omnimarket/nodes/node_onex_setup_effect/cli_delegation.py": {
+        "Run onex delegation on.",  # AC94 explicitly names the terminal repair.
+        "Run onex delegation off.",  # Off repairs a mixed state without models.
         "then run onex delegation on again.",
         "onex hooks ",
         "; run it yourself to see why, then run onex delegation ",
         "Run onex delegation on, or switch it on in onex under /delegation.",
         "step failed; run onex delegation on again.",
         "review onex delegation status before retrying off.",
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 24): the onex CLI names
+        # its own commands, not a tab of the onex TUI (AC136); models is a
+        # customer group in omnibase_core since OMN-26615.
+        "Add one with onex models add <provider>,",
+        "Run onex models list to see why.",
     },
     "omnimarket/nodes/node_onex_setup_effect/handlers/handler_setup_claude.py": {
         "then run onex delegation on again.",
