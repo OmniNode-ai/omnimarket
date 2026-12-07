@@ -31,7 +31,7 @@ class ModelPrincipalGrantAuditStep(BaseModel):
 
 
 class ModelPrincipalGrantAuditResult(BaseModel):
-    """What the audit found. status is ok, drift, audit_error, container_unreadable or dry_run."""
+    """What the audit found. status is ok, drift, audit_error, overlay_unreadable or dry_run."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
