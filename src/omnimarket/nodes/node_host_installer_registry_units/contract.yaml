@@ -248,6 +248,10 @@ units:
     # The same volume bars launchd from the working directory: uv ended up in getcwd for good (measured on h101, sample of the
     # stalled process). The job runs from, and passes the tick as its omni home, a directory under the home.
     launchd_root: .local/state/omni/overlay-store-refresh
+    # A run that outlives this many seconds is ended with its process group and exits 124 (run_timeout_s, OMN-22881). It
+    # sits above the tick's own 120 s deadline (the node contract's timeout_ms) and under the 300 s interval, so a tick whose
+    # watchdog failed to end it cannot hold the next one back.
+    run_timeout_s: 240
   # OMN-23557: one tick refreshes the clone this host's lab_hosts row declares for the knowledge base, which the registry-root
   # scan cannot list. The overlay of node_canonical_clone_refresh_effect holds every value this unit does not declare.
   declared-clone-refresh:
@@ -659,7 +663,15 @@ units:
     project_path_override:
       request_field: project_path
       requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    # OMN-23323: an overlay root is never a worktree; the installer refuses one, in a default or an override.
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
     environment:
+      # OMN-26424: the lanes this tick places run the commit checks, among them the undeclared-read check, which reads the
+      # declared_settings register under these roots and answers UNREAD (exit 3) without them. The clone is the one the
+      # host's own lab_hosts row declares ({overlays_root}), so no host's path is written here.
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
       ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/omnibase_infra/.venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
       # The onex in that venv hides its internal command groups, `ledger` among them, unless this is on (OMN-26578).
       ONEX_CLI_SHOW_ALL_COMMANDS: "1"
@@ -1739,6 +1751,7 @@ units:
       - /usr/local/bin/python3.13
     module: omnimarket.nodes.node_review_gate_context_orchestrator.runtime_review_gate_context_sweep
     entry_file: src/omnimarket/nodes/node_review_gate_context_orchestrator/runtime_review_gate_context_sweep.py
+    probe_argv: ["--check-ledger-route"]
     project_path_override:
       request_field: project_path
       requires: clean git checkout that carries entry_file
@@ -1753,6 +1766,7 @@ units:
       ONEX_LEDGER_BUS_READ_COMMAND: "{registry_root}/.onex-dispatch-venv/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin"
       # The onex in that venv hides its internal command groups, `ledger` among them, unless this is on (OMN-26578).
       ONEX_CLI_SHOW_ALL_COMMANDS: "1"
+      # The workspace config root owns the lane declaration that the read command resolves.
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
     evidence_file: .local/state/omni/review-gate-context-probe/last-run.json
     state_directory: .onex_state/review-gate-context-probe
@@ -2147,7 +2161,9 @@ units:
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
     environment_inputs:
       ONEX_HOST_NAME: ledger_host_name
+      ONEX_RETENTION_ARCHIVE_ROOT: retention_archive_root
     required_environment_inputs: [ONEX_HOST_NAME]
+    directory_environment_inputs: [ONEX_RETENTION_ARCHIVE_ROOT]
     evidence_file: .local/state/omni/host-retention-uv-cache/last-run.json
     state_directory: .onex_state/host-retention-uv-cache
   # The same tick on a Mac host (h101, h105), as a launchd agent. The retention overlay declares no cadence for either Mac
@@ -2183,7 +2199,9 @@ units:
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
     environment_inputs:
       ONEX_HOST_NAME: ledger_host_name
+      ONEX_RETENTION_ARCHIVE_ROOT: retention_archive_root
     required_environment_inputs: [ONEX_HOST_NAME]
+    directory_environment_inputs: [ONEX_RETENTION_ARCHIVE_ROOT]
     evidence_file: .local/state/omni/host-retention-uv-cache/last-run.json
     state_directory: .onex_state/host-retention-uv-cache
   # The Temporal health alarm on the lab host that runs the self-hosted Temporal server (OMN-24900): every 60 s it reads
@@ -2315,6 +2333,8 @@ units:
       ONEX_LEDGER_HOST_NAME: ledger_host_name
       OMNIBASE_INTERNAL_HOME: appender_root
       ONEX_RUNTIME_SSH_HOST: runtime_ssh_host
+      # The closer's ticket-node call opens the dev bus lane from this root; without it every call is refused before it is sent.
+      ONEX_WORKSPACE_CONFIG_ROOT: workspace_config_root
     required_environment_inputs: [ONEX_LEDGER_HOST_NAME, OMNIBASE_INTERNAL_HOME]
     environment_file: .config/onex/merged-change-runner-read.env
     evidence_file: .local/state/omni/temporal-worker/last-run.json

@@ -62,18 +62,6 @@ requirements:
           scripts/run_four_node_proof.sh and scripts/run_l1_proof.sh run uv run python -m
           omnibase_core.cli.cli_commands node with the same arguments and run no onex launcher -- falsifier: uv run
           pytest tests/ci/test_proof_scripts_run_core_module_omn25070.py, which fails on dev, where both run uv run onex node.
-  - id: req-omn25070-onex-sign-in
-    statement: A person signs in and out of OmniNode from onex, in the CLI and the TUI.
-    acceptance:
-      - id: AC8
-        statement: "AC8: onex login signs a person in with the browser or a code and stores the session
-          -- falsifier: uv run pytest tests/nodes/node_onex_sign_in_effect/test_sign_in_omn25070.py"
-      - id: AC9
-        statement: "AC9: onex logout revokes the session and removes it from this machine -- falsifier:
-          uv run pytest tests/nodes/node_onex_sign_in_effect/test_sign_in_omn25070.py"
-      - id: AC12
-        statement: "AC12: the TUI runs /login, /logout and /settings through the same code -- falsifier:
-          uv run pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui_sign_in_omn25070.py"
   - id: req-omn25070-relation-inventory
     statement: omnimarket dev's generated relation inventory matches its generator, so the omninode-onex release and its version bump can pass CI.
     acceptance:
@@ -84,16 +72,6 @@ requirements:
           inventory -- falsifier: uv run --frozen pytest tests/unit/scripts/test_application_relation_inventory.py -q
           --no-cov, which fails on dev e6b5f20c2affd1cf776bdffbb8506c5612a0a6b2 (3 failed, 27 passed), where the
           inventory lacks node_overlay_drift_effect.
-  - id: req-omn25070-sign-in-failure-messages
-    statement: When sign-in, sign-out or settings fail, the TUI says in plain words what happened and what to do next, and stays open.
-    acceptance:
-      - id: AC15
-        statement: >-
-          AC15 (amendment 2026-12-03): a failing settings load, an unconfirmed sign-out, a repeated sign-in
-          failure and a failed environment switch each show a message naming the next step, keep the raw error
-          in the DEBUG log only, and leave the app open -- falsifier: uv run --frozen pytest
-          tests/unit/nodes/node_onex_setup_effect/test_sign_in_failures_ac9_omn25070.py -q --no-cov, which fails
-          on dev a58276b73f5992570883af9d56ab8cc3d622fc21, where the file does not exist.
 evidence_requirements:
   - kind: tests
     description: The package tests; the opt-in install check runs with ONEX_TEST_ONEX_WHEEL set.
@@ -102,6 +80,24 @@ emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
+context:
+  ac_binding_provenance:
+    dod-omn25070-live-criteria-pinned:
+      - label: AC1
+        criterion_hash: ebc61c6d64c8a8685fee131645945206b67d20faeddf751ccabe22e21053feb9
+        proposed_by: q-p0c17drift-2000c
+        accepted_by: landing-L53489-af3450
+        accepted_at: "2026-12-03T21:45:00Z"
+      - label: AC6
+        criterion_hash: 27e34a58c6fb8deb69c4fff23eb7fdb36fd2bc82b54d212c03c9eea80a20457f
+        proposed_by: q-p0c17drift-2000c
+        accepted_by: landing-L53489-af3450
+        accepted_at: "2026-12-03T21:45:00Z"
+      - label: AC7
+        criterion_hash: 3b0270ae49d63f0f785c7ed0dd771be9299833c8f90c78930a6cd3cac2dbe5ef
+        proposed_by: q-p0c17drift-2000c
+        accepted_by: landing-L53489-af3450
+        accepted_at: "2026-12-03T21:45:00Z"
 dod_evidence:
   - id: dod-omn25070-customer-package
     description: The customer package declares the two launchers, pins its distributions with == and
@@ -195,6 +191,14 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/scripts/test_application_relation_inventory.py -q --no-cov
         cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-tui-focus-helper-waits-for-provider
+    description: The TUI dialog test helper waits for the provider change to show the key or url field before it focuses the field, so Tests (Split 7/20) no longer fails when the runner is loaded. The bound test fails on the helper that paused once.
+    source: manual
+    execution_scope: hosted_and_local
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui_dialog_input_omn26613.py -q --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-ac15-sign-in-failure-messages
     description: The TUI sign-in, sign-out and settings failure paths say what to do next and keep the app open. The bound test file does not exist at the merge base.
     source: manual
@@ -247,3 +251,54 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omninode_onex_package_omn25070.py -k carries_the_store_read_fix
         cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-c17-install-without-onex-named
+    description: The scheduled C17 check reads an install line that exits 0 but links no onex as one named cause on the install
+      clause (its package declares no onex launcher), reads FAIL rather than PRECONDITION-ABSENT, and never runs the driver
+      on an install with no onex. Fails at the merge base, where the check read it as three unrelated failures.
+    source: manual
+    binds_ac: [AC4]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_delegation_check_probe_effect/test_c17_surface_collector.py -k puts_no_onex
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-live-criteria-pinned
+    description: The contract pins the live criteria AC1, AC6 and AC7 by hash and retires its claims of AC8, AC9, AC12
+      and AC15, which the ticket no longer carries; no criterion line is edited. The bound test reads no drift between
+      the contract and the live criteria, and fails when a retirement is dropped or a pinned criterion is edited. The
+      second check runs the C17 install-line test, which fails at the merge base, where the collector does not
+      name an install that links no onex; the contract the first check reads travels with the head, so that
+      check alone cannot fail at the base.
+    source: manual
+    binds_ac: [AC1, AC6, AC7]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omn25070_contract_matches_ticket_criteria.py
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_delegation_check_probe_effect/test_c17_surface_collector.py -k puts_no_onex
+        cwd: ${OMNI_HOME}/omnimarket
+    supersedes_ac_binding:
+      - item: dod-omn25070-ac8-ac9-sign-in
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-25070 no longer carries AC8; the item still runs its own checks.
+        retired_by: q-p0c17drift-2000c
+        retired_at: "2026-12-03T20:25:13Z"
+      - item: dod-omn25070-ac8-ac9-sign-in
+        label: AC9
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-25070 no longer carries AC9; the item still runs its own checks.
+        retired_by: q-p0c17drift-2000c
+        retired_at: "2026-12-03T20:25:13Z"
+      - item: dod-omn25070-ac12-tui-sign-in
+        label: AC12
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-25070 no longer carries AC12; the item still runs its own checks.
+        retired_by: q-p0c17drift-2000c
+        retired_at: "2026-12-03T20:25:13Z"
+      - item: dod-omn25070-ac15-sign-in-failure-messages
+        label: AC15
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-25070 no longer carries AC15; the item still runs its own checks.
+        retired_by: q-p0c17drift-2000c
+        retired_at: "2026-12-03T20:25:13Z"

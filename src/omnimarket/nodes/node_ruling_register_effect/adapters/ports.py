@@ -105,7 +105,7 @@ class CommandRulingReadPort:
             ]
             argv = [*prefix, shlex.join(list(row.read.argv))]
         try:
-            exit_code, stdout = self._runner(argv, self._route.timeout_seconds)
+            exit_code, stdout = self._runner(argv, self._read_timeout())
         except (
             OSError,
             subprocess.TimeoutExpired,
@@ -128,6 +128,13 @@ class CommandRulingReadPort:
             stdout=stdout,
             read_at=self._clock(),
         )
+
+    def _read_timeout(self) -> int:
+        """One read never runs past the route's bound on the whole register read."""
+        total = self._route.total_timeout_seconds
+        if total is None:
+            return self._route.timeout_seconds
+        return min(self._route.timeout_seconds, total)
 
     def _unread(
         self,

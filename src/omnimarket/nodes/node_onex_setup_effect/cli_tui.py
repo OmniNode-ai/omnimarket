@@ -1010,6 +1010,23 @@ class _TabBar(Tabs):
     _TabBar Underline { width: 1fr; }
     """
 
+    def validate_active(self, active: str) -> str:
+        # The tabs mount in their own container: on a loaded runner the strip's
+        # Mount event can arrive before they exist, and Textual's check then
+        # raises "No Tab with id". Until they exist, take the id and light the
+        # tab once they do (`_light_when_mounted`).
+        if active and not self.query(f"#tabs-list > #{active}"):
+            self.call_after_refresh(self._light_when_mounted, active)
+        return active
+
+    def _light_when_mounted(self, active: str) -> None:
+        if self.active != active:
+            return
+        if self.query(f"#tabs-list > #{active}"):
+            self.watch_active("", active)
+        else:
+            self.set_timer(0.02, lambda: self._light_when_mounted(active))
+
     def compose(self) -> ComposeResult:
         with Container(id="tabs-scroll"), Vertical(id="tabs-list-bar"):
             with Horizontal(id="tabs-list"):

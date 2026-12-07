@@ -132,3 +132,12 @@ dod_evidence:
       on_host env PATH="$unit_path" curl --version > /dev/null
       '
     cwd: .
+- id: dod-omn24944-ac1-merged-with-dev
+  description: With dev merged into the branch (the allowed-commands token-prefix rule and the host_unit trigger declared together in the register contract), the register's effect and tick tests pass as one run, so the tick still writes last-run.json and a row whose argv starts with an allowed command prefix still runs.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_ruling_register_effect -q --no-cov -n 0 -p no:randomly
+    cwd: .
