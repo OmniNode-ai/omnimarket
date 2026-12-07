@@ -226,6 +226,7 @@ class HandlerTicketCloserScheduled:
         candidates = source.candidates(now, schedule.max_candidates_per_run)
         self._last_run = now
         self._refusals.recovered()
+        unread_repositories = tuple(getattr(source, "unread_repositories", ()))
         failed_reads = getattr(source, "ticket_read_failed", 0)
         if failed_reads:
             _LOG.warning("ticket-closer ticket_read_failed=%s", failed_reads)
@@ -244,10 +245,12 @@ class HandlerTicketCloserScheduled:
                 flipped=0,
                 outcomes=(),
                 unread_reason=unread_reason,
+                unread_repositories=unread_repositories,
                 status_line=closer_status_line(
                     candidates_read=False,
                     outcomes=(),
                     unread_reason=unread_reason,
+                    unread_repositories=unread_repositories,
                 ),
             )
             _LOG.info("%s", result.status_line)
@@ -384,11 +387,13 @@ class HandlerTicketCloserScheduled:
             ),
             outcomes=tuple(outcomes),
             deferred=deferred,
+            unread_repositories=unread_repositories,
             status_line=closer_status_line(
                 candidates_read=True,
                 outcomes=outcomes,
                 unread_reason="",
                 deferred=deferred,
+                unread_repositories=unread_repositories,
             ),
         )
         _LOG.info("%s", result.status_line)
