@@ -9,6 +9,10 @@
 #   run-directory upkeep skips with every dot-prefixed name. On the host whose root disk holds `/tmp`, a lane's own
 #   working directory is `/tmp/claude-<uid>` (the free-space probe of the lane admission reads that disk), and the
 #   rule there removes neither it nor any entry that is not at least the short window old.
+# lock_name_patterns: full-match names that mark a lock; an entry that is, or holds anywhere inside it, a file with
+#   such a name is kept however old it is, and so is an entry holding a file a process has locked (read from the
+#   kernel's lock table at the pass). The live processes are read again just before each removal, so an entry a
+#   process opens after the first read of a root is still reported busy and kept.
 # store_ceilings: the most a package store may hold once its filesystem is past the pressure mark. The store holds a
 #   re-fetchable cache, 0.7 GiB on both hosts when measured on 2026-11-05; 2 GiB is 3 percent of the 64 GiB runs mount
 #   of the smaller host.
@@ -19,12 +23,15 @@ hosts:
     temp_roots:
       - path: /data/lab-run/runs/.tmp
         protected_name_patterns: ['claude-[0-9]+']
+        lock_name_patterns: ['.*\.lock', '.*\.lck', 'lock']
       - path: /tmp
         protected_name_patterns: ['claude-[0-9]+']
+        lock_name_patterns: ['.*\.lock', '.*\.lck', 'lock']
       # pytest keeps its run folders under /tmp/pytest-of-<user> (OMN-26097): the folder itself changes whenever a run starts, so the /tmp rule above never
       #   reached an old pytest-N folder inside it (h051 read 2026-11-19T21:33Z: 25 of 34 folders older than 12 hours, 3.9 GiB, root disk 87 percent used).
       #   The same windows apply to each pytest-N folder; the pytest-current link is an entry like any other and pytest makes it again.
       - path: /tmp/pytest-of-jonah
+        lock_name_patterns: ['.*\.lock', '.*\.lck', 'lock']
     store_ceilings:
       - {path: /data/lab-run/runs/.pnpm-store, kind: pnpm, ceiling_mib: 2048}
   - name: h053
@@ -34,12 +41,15 @@ hosts:
     temp_roots:
       - path: /data/lab-run/runs/.tmp
         protected_name_patterns: ['claude-[0-9]+']
+        lock_name_patterns: ['.*\.lock', '.*\.lck', 'lock']
       - path: /tmp
         protected_name_patterns: ['claude-[0-9]+']
+        lock_name_patterns: ['.*\.lock', '.*\.lck', 'lock']
       # pytest keeps its run folders under /tmp/pytest-of-<user> (OMN-26097): the folder itself changes whenever a run starts, so the /tmp rule above never
       #   reached an old pytest-N folder inside it (h051 read 2026-11-19T21:33Z: 25 of 34 folders older than 12 hours, 3.9 GiB, root disk 87 percent used).
       #   The same windows apply to each pytest-N folder; the pytest-current link is an entry like any other and pytest makes it again.
       - path: /tmp/pytest-of-jonah
+        lock_name_patterns: ['.*\.lock', '.*\.lck', 'lock']
     store_ceilings:
       - {path: /data/lab-run/runs/.pnpm-store, kind: pnpm, ceiling_mib: 2048}
   # h201 and h202 (OMN-26097): pytest temp only. Their /tmp is covered by the per-lane cache reaper (onex-tmp-reaper), and a whole-/tmp rule is a separate decision.
@@ -50,8 +60,10 @@ hosts:
     windows: {retain_hours: 12, pressure_percent: 80, pressure_retain_hours: 2}
     temp_roots:
       - path: /tmp/pytest-of-jonah
+        lock_name_patterns: ['.*\.lock', '.*\.lck', 'lock']
   - name: h202
     scheduler: systemd-user
     windows: {retain_hours: 12, pressure_percent: 80, pressure_retain_hours: 2}
     temp_roots:
       - path: /tmp/pytest-of-jonah
+        lock_name_patterns: ['.*\.lock', '.*\.lck', 'lock']

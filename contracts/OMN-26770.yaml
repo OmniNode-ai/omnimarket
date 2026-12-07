@@ -1,0 +1,51 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+---
+schema_version: "1.0.0"
+ticket_id: OMN-26770
+title: "A branch commit is never refused for its package version; version identity is checked only on the release path"
+summary: The omnimarket hook uses branch context at the published omnibase_core dev-merge tag. The CI gate shares the pin and selects release context for release refs and PRs that would trigger auto-tagging.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn26770-release-path-only
+    statement: The version-ahead rule applies on the release path. A branch commit or feature PR at the latest published version passes.
+    acceptance:
+      - id: AC1
+        statement: "AC1: a branch commit and a feature PR that change packaged source at a version equal to the latest published one pass check-release-identity in omnimarket and omnibase_infra -- falsifier: uv run pytest on the hook's test file with an equal-version branch fixture, failing on today's hook"
+      - id: AC2
+        statement: "AC2: a release PR or tag at a version equal to the latest published one is still refused -- falsifier: uv run pytest on the same test file with a release-PR fixture at an equal version"
+evidence_requirements:
+  - kind: tests
+    description: The pinned omnimarket release validator accepts a branch and feature PR and refuses a release PR or tag at the same version.
+    command: uv run --frozen pytest tests/ci/test_release_identity_context_omn26770.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn26770-omnimarket-branch-equal-passes
+    description: An equal-version branch commit and feature PR pass the pinned hook and CI step with packaged source changes.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_release_identity_context_omn26770.py -k branch -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn26770-omnimarket-release-equal-refused
+    description: Release refs and PRs that would auto-tag are evaluated in release context. Only the validator's duplicate-version refusal satisfies the negative control.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_release_identity_context_omn26770.py -k "release_ref or release_pr_predicate" -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn26770-rehearsal-sample
+    description: The hook rehearsal exercises Python pre-push hooks without manufacturing a runtime change for a hook-only PR.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_omn17427_hook_push_rehearsal_caller.py -k synthetic_runtime_change -q --no-cov -n 0 -p no:randomly
+        cwd: .
