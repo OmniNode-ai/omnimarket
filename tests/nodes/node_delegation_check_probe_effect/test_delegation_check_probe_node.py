@@ -240,9 +240,20 @@ def test_c14_falls_to_a_llamacpp_responder_with_no_max_model_len() -> None:
     )
     h, _ = handler(machine, readings=readings)
     result = h.handle(request("C14"))
-    assert result.verdict is EnumCheckVerdict.PASS
     assert result.chosen_responder == QWEN
     assert result.window == 131072
+    # OMN-23172: the other local responder of the ladder does not answer here, so the run is red and names it; the machine
+    # clauses themselves all hold.
+    dead = [
+        a.base_url
+        for a in result.chain
+        if a.tier == "local" and a.outcome == "no-answer"
+    ]
+    assert dead
+    assert {c.name for c in result.clauses if not c.ok} == {
+        f"gateway_ladder_backend_alive[{u}]" for u in dead
+    }
+    assert result.verdict is EnumCheckVerdict.FAIL
 
 
 def test_c17_reads_pass_when_the_broken_entry_point_is_planted_with_the_operator_switch() -> (
