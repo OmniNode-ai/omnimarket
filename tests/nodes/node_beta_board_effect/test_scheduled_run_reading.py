@@ -135,6 +135,22 @@ def test_an_unmeasured_run_is_never_a_pass(
 
 
 @pytest.mark.parametrize(
+    "verdict", [EnumCheckVerdict.NOT_MEASURED, EnumCheckVerdict.PRECONDITION_ABSENT]
+)
+def test_an_unmeasured_newest_run_is_not_hidden_by_an_older_pass(
+    tmp_path: Path, verdict: EnumCheckVerdict
+) -> None:
+    """AC1/AC3: the newest scheduled run decides the row; an older pass inside its freshness never stands in for it."""
+    got = _board_state(
+        tmp_path,
+        "C14",
+        [_result("C14", EnumCheckVerdict.PASS, 70), _result("C14", verdict, 10)],
+    )
+    assert got.state == "unread"
+    assert got.sources[0].ref == "C14 scheduled run run-C14-10"
+
+
+@pytest.mark.parametrize(
     ("minutes", "expected"), [(119, "pass"), (121, "stale"), (600, "stale")]
 )
 def test_a_reading_older_than_its_declared_freshness_is_stale(

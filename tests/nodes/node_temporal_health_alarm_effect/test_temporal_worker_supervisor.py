@@ -4,7 +4,7 @@
 
 The unit's runtime starts one child worker per declared task queue from the checkout the unit names, and ends them all
 when any one ends, so the unit's restart policy starts every queue again. A declared worker whose module the checkout does
-not carry is left out and named in the start line; the primary worker (workflow 1) is always required.
+not carry is left out and named in the start line; a checkout carrying none of them is refused.
 """
 
 from __future__ import annotations
@@ -92,10 +92,24 @@ def test_a_worker_whose_module_the_checkout_lacks_is_left_out_and_named(
 
 
 @pytest.mark.unit
-def test_the_primary_worker_is_required(
+def test_a_checkout_without_the_primary_still_serves_the_other_queues(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Dev carries the reader, closer and prune modules but not the primary workflow: the unit must still poll them."""
     project = _project(tmp_path, READER, CLOSER, PRUNE)
+    monkeypatch.setenv("ONEX_TEMPORAL_WORKER_PROJECT", str(project))
+    settings = _settings(monkeypatch)
+    assert worker.worker_project(settings) == project
+    commands, skipped = worker.worker_commands(settings, project, "uv", "/omni")
+    assert [c[c.index("-m") + 1] for c in commands] == [READER, CLOSER, PRUNE]
+    assert skipped == [PRIMARY]
+
+
+@pytest.mark.unit
+def test_a_checkout_carrying_no_declared_worker_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _project(tmp_path)
     monkeypatch.setenv("ONEX_TEMPORAL_WORKER_PROJECT", str(project))
     with pytest.raises(ValueError, match="is not a checkout carrying"):
         worker.worker_project(_settings(monkeypatch))

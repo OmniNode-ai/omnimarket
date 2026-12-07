@@ -1,0 +1,41 @@
+schema_version: 1.0.0
+ticket_id: OMN-26911
+title: Serve the red-check decision model in shadow behind a contract that cannot reach any acting consumer
+summary: This change delivers none of the five criteria of the ticket. It makes the typed-decision-shadow-calibration commit hook, the calibration test of the shadow decision model, pass on a host that carries an engine overlay, so that no test of the typed decision handler reaches a live endpoint. The node of the ticket is not delivered here.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn26911-calibration-hook-hermetic
+  statement: The typed decision handler tests resolve the engine overlay from an empty root, so a host overlay that selects the local engine cannot send them to the host's model endpoint.
+  acceptance:
+  - id: AC6
+    statement: 'AC6: the three constructions of the typed decision handler in the test tree name an empty overlay root, and the golden-chain calibration file passes on a host whose overlay roots hold an engine overlay -- falsifier: uv run pytest tests/unit/nodes/test_golden_chain_typed_decision_effect.py fails with an unexpected request to the local chat endpoint on such a host without the change'
+evidence_requirements:
+- kind: tests
+  description: The calibration file and the two handler test files, passing on the change.
+  command: uv run pytest tests/unit/nodes/test_golden_chain_typed_decision_effect.py tests/unit/nodes/node_typed_decision_effect/test_handler_typed_decision.py tests/unit/nodes/node_typed_decision_effect/test_typed_decision_event_omn23334.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn26911-hook-calibration-hermetic
+  description: The calibration file and the two handler test files pass, and each construction of the handler passes an overlay environment with an empty root.
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/test_golden_chain_typed_decision_effect.py tests/unit/nodes/node_typed_decision_effect/test_handler_typed_decision.py tests/unit/nodes/node_typed_decision_effect/test_typed_decision_event_omn23334.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  - check_type: command
+    check_value: 'grep -q ''overlay_environ'' tests/unit/nodes/node_typed_decision_effect/test_typed_decision_event_omn23334.py'
+    cwd: .
+- id: dod-omn26911-hosted-deploy-check
+  description: 'Deploy check the hosted runner can run: the shared helper that names the empty overlay root exists. This binds no criterion.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: 'grep -q ''def _empty_overlay_root'' tests/unit/nodes/node_typed_decision_effect/test_handler_typed_decision.py'
+    cwd: .
