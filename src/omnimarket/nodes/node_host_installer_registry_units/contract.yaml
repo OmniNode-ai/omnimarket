@@ -980,6 +980,41 @@ units:
     environment: *probe_tick_environment
     evidence_file: .local/state/omni/c30-claude-code-plugin-probe/last-run.json
     state_directory: .onex_state/c30-claude-code-plugin-probe
+  # The C16 receipt identity check cadence (node_c16_check_trigger_effect, OMN-26963), every 1800 s on a Linux lab host: a systemd
+  # user service and timer. One tick publishes one command on onex.cmd.platform.c16-receipt-identity-check.v1; omnibase_infra's
+  # node_c16_receipt_identity_effect runs the probe and publishes its verdict. The gateway URL, the NAME of the credential variable,
+  # the terminal topic and the runner identity are read from the unit's environment file, placed on the host by its operator
+  # and never by this contract; a tick missing one publishes nothing and exits 3. The 60 s run limit is the node contract's
+  # timeout_ms (the tick only publishes) and is under the 1800 s interval. The probe runs the module's start check.
+  c16-receipt-identity-check-systemd:
+    platform: systemd
+    kind: registry_module_tick
+    label: onex-c16-receipt-identity-check
+    template: templates/onex-registry-module-tick.service.tmpl
+    timer_template: templates/onex-registry-module-tick.timer.tmpl
+    schedule:
+      start_interval: 1800
+      run_timeout_s: 60
+      run_at_load: false
+      description: every 1800 s
+    registry_project: omnimarket
+    tick_no_sync: true
+    probe_argv: ["--probe"]
+    interpreter_candidates:
+      - /usr/bin/python3.12
+      - /usr/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_c16_check_trigger_effect.runtime_c16_check_trigger_tick
+    entry_file: src/omnimarket/nodes/node_c16_check_trigger_effect/runtime_c16_check_trigger_tick.py
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_file: .config/onex/c16-receipt-identity-check.env
+    environment:
+      OMNIBASE_PATH: "{registry_root}"
+      ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
+    evidence_file: .local/state/omni/c16-receipt-identity-check/last-run.json
+    state_directory: .onex_state/c16-receipt-identity-check
   # The C31 local dashboard parity probe (node_c31_local_dashboard_parity_probe_effect, OMN-19966), once a day on a Linux lab host:
   # a systemd user service and timer. One run seeds a measured fixture delegation in a scratch HOME, starts the real `onex dashboard`
   # there, reads the served Runs exposure and Overview's savings figure with the session bearer token and compares them with
@@ -2265,6 +2300,10 @@ units:
       run_timeout_s: 2592000
       run_at_load: true
       description: at load and within 60 s of any exit
+    # The cgroup's CPU ceiling, in percent of one CPU (800 is eight cores). The worker runs each step as its own process,
+    # at most worker.max_concurrent_activities of them (the node_prove_running_workflow contract), each about one core
+    # while it imports the node; on h051 an unbounded pass held 99 of them and took the host's load past 120.
+    cpu_quota_percent: 800
     registry_project: omnimarket
     tick_no_sync: true
     interpreter_candidates:
@@ -2300,9 +2339,12 @@ units:
       ONEX_LEDGER_HOST_NAME: ledger_host_name
       OMNIBASE_INTERNAL_HOME: appender_root
       ONEX_RUNTIME_SSH_HOST: runtime_ssh_host
-      # The closer's ticket-node call opens the dev bus lane from this root; without it every call is refused before it is sent.
+      # The write steps append through the bus append command, which resolves the lane declaration
+      # (config/lab/ci_bus_lanes.yaml) under this root; a worker installed without it fails every per-change write step
+      # (append-command-exit-69), and the closer's ticket-node call opens the dev bus lane from it too, so an install is
+      # refused when it is unset.
       ONEX_WORKSPACE_CONFIG_ROOT: workspace_config_root
-    required_environment_inputs: [ONEX_LEDGER_HOST_NAME, OMNIBASE_INTERNAL_HOME]
+    required_environment_inputs: [ONEX_LEDGER_HOST_NAME, OMNIBASE_INTERNAL_HOME, ONEX_WORKSPACE_CONFIG_ROOT]
     environment_file: .config/onex/merged-change-runner-read.env
     evidence_file: .local/state/omni/temporal-worker/last-run.json
     state_directory: .onex_state/temporal-worker
