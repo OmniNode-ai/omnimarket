@@ -127,7 +127,7 @@ def test_d2_a_log_it_may_not_open_is_said_not_raised(
     def refused(
         path: str | bytes | os.PathLike[str] | os.PathLike[bytes],
         flags: int,
-        mode: int = 0o777,
+        mode: int = 0o600,  # Amended 2026-12-07 (OMN-26620): owner-only default
         *,
         dir_fd: int | None = None,
     ) -> int:

@@ -37,7 +37,6 @@ from typing import (
     TYPE_CHECKING,
     Any,
     ClassVar,
-    Concatenate,
     Protocol,
     TypeVar,
     cast,
@@ -1639,15 +1638,16 @@ class KeysScreen(ModalScreen[None]):
         self.dismiss(None)
 
 
-def _when_built[S: "_TabbedScreen[Any]", **P](
-    read: Callable[Concatenate[S, P], None],
-) -> Callable[Concatenate[S, P], None]:
+# Amended 2026-12-07 (OMN-26620, CodeQL on #7450): plain Callable types. CodeQL
+# read the PEP 695 type parameters as locals used before assignment, and ruff
+# refuses the older TypeVar form, so the decorator is not generic.
+def _when_built(read: Callable[..., None]) -> Callable[..., None]:
     """A read can land while a tab is still being mounted, as when tabs are
     switched quickly. It waits, and is applied once the tab is built; of one
     kind of read, the latest is the one applied (OMN-26620)."""
 
     @functools.wraps(read)
-    def landed(self: S, /, *args: P.args, **kwargs: P.kwargs) -> None:
+    def landed(self: _TabbedScreen[Any], /, *args: object, **kwargs: object) -> None:
         if self._built:
             read(self, *args, **kwargs)
         else:
