@@ -29,6 +29,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_cap.py -q --no-cov -n 0 -p no:randomly -k "git_checkouts_two_levels_deep or a_cap_bucket_not_named_by_contract_is_refused or real_uv_layout_names_its_buckets"
     cwd: .
+- id: dod-omn24613-ac1-uv-cap-file-after-dev-merge
+  description: After dev was merged into this branch, the whole uv cap test file of the host retention node passes, including the git-v1 contract line and the refusal of an unlisted git folder name.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_cap.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn24613-ac2-overlay-pair
   description: The overlay pull request for h053 (cap and schedule) is the other half; its tests run in that repository and its pin follows this change's merge commit. Hosted CI here runs the contract test only.
   source: manual
