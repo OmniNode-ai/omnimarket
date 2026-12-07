@@ -6,6 +6,24 @@ ticket_id: OMN-26219
 title: "node_llm_delegation_call_effect declares claude-glm and codex as kind: harness handlers, so 20 real delegations on dev take the harness handler with a cost record each"
 summary: "Part A of the harness handler set: the delegation call effect gains a harness backend handler that walks the overlay-declared harness rungs of a task class for the house tenant on the internal surface, judges each answer with the delegation gates, climbs on a rejection and records one cost per attempt. The declaration itself is in the overlays repository (delegation_routing overlay). The live criteria AC4, AC5 and AC6 are read from dev after the merged revision runs and are not bound to a hosted check here."
 is_seam_ticket: false
+context:
+  ac_binding_provenance:
+    dod-omn26219-ac4-ac6-accepted-20261207t1900z:
+      - label: AC4
+        criterion_hash: c4b78e31e911e79222d568cc5e9164a30711ea27123ea7a8cc86d380f9e70b17
+        proposed_by: lane=q-g7035-1805c
+        accepted_by: lane=orchestrator-31d9-swarm
+        accepted_at: '2026-12-07T19:00:00Z'
+      - label: AC5
+        criterion_hash: bec1ccfe375aa4815dd47259423a3eac07a99d84a653d5d3468546846d6d63ca
+        proposed_by: lane=q-g7035-1805c
+        accepted_by: lane=orchestrator-31d9-swarm
+        accepted_at: '2026-12-07T19:00:00Z'
+      - label: AC6
+        criterion_hash: 0b8eb76ac520453deabae2a14b8b9871c41f1021385e70e91578197e159ad52d
+        proposed_by: lane=q-g7035-1805c
+        accepted_by: lane=orchestrator-31d9-swarm
+        accepted_at: '2026-12-07T19:00:00Z'
 interface_change: true
 interfaces_touched:
   - topics
@@ -25,6 +43,21 @@ requirements:
     acceptance:
       - id: AC3
         statement: "AC3: a harness call is judged by the skill's quality gate, climbs from glm-5.3-flash to glm-5.3 when the gate rejects a code-class answer, and writes one cost record per attempt, so a delegation_events row for it has attempts of 1 or more and a cost record -- falsifier: uv run pytest -k harness_handler_gate_escalation_cost in omnimarket fails, or a recorded harness attempt (fixture from a real dev row) yields no cost row"
+  - id: req-omn26219-ac4-dev-readback
+    statement: "20 real delegations on dev take the harness handler, each with a cost record and a terminal."
+    acceptance:
+      - id: AC4
+        statement: "AC4: 20 real delegations read from dev delegation_events (read-only psql over ssh, window after the merged revision runs) take the harness handler, each with a cost record and a terminal -- falsifier: the query over backend_id like harness:% joined to the cost table returns fewer than 20 rows, or any of the 20 has no cost record"
+  - id: req-omn26219-ac5-dev-readback
+    statement: "Over those rows the accepted rate is at least 95 percent, no row ends in a timeout cause, and p50 is under 20 s."
+    acceptance:
+      - id: AC5
+        statement: "AC5: over those 20 or more rows the accepted rate is at least 95 percent, no row ends in a timeout cause, and p50 is under 20 s -- falsifier: the same query shows an accepted rate under 95 percent, a timeout cause, or p50 of 20 s or more"
+  - id: req-omn26219-ac6-dev-readback
+    statement: "The dev runtime runs the merged revision of the change."
+    acceptance:
+      - id: AC6
+        statement: "AC6: the dev runtime runs the merged revision of the change (merged means running) -- falsifier: the installed revision read from the dev runtime on h201 differs from the merge sha, or the lab-proof-receipt for the head is not PASS"
 evidence_requirements:
   - kind: tests
     description: "Focused tests of the harness backend handler, its admission, its gate, escalation and cost records, and its process and bus seams."
@@ -114,3 +147,10 @@ dod_evidence:
       - check_type: test_passes
         check_value: >-
           uv run pytest tests/unit/delegation/test_harness_pin_injected_port_omn26219.py tests/test_uv_lock_security_floors_omn17427.py tests/ci/test_no_lab_values_in_product_source_omn19184.py tests/nodes/node_memory_pilot_effect -q --no-cov -n 0 -p no:randomly
+  - id: dod-omn26219-ac4-ac6-accepted-20261207t1900z
+    description: "AC4, AC5 and AC6 accepted bindings. The live ticket gained AC4 (20 real dev delegations take the harness handler with a cost record each), AC5 (accepted rate, timeout cause and p50 over those rows) and AC6 (the dev runtime runs the merged revision) after the contract was written; each now has a record under context.ac_binding_provenance pinned to its criterion hash. This hosted test proves the pins match the contract's criteria; the dev delegation_events query and the installed-revision read on h201 are live reads still to be made after this change merges, so this change delivers AC1, AC2 and AC3 only and AC4 to AC6 stay open on the ticket."
+    source: manual
+    binds_ac: [AC4, AC5, AC6]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/ci/test_omn26219_ac_bindings.py -q --no-cov -n 0 -p no:randomly
