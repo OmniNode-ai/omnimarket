@@ -43,7 +43,8 @@ def _root() -> _Recording:
     def _doctor() -> None:
         """Check the install."""
 
-    @root.group("metering")
+    # AC48: /metering is no longer listed; it opens the Dashboard's Usage panel.
+    @root.group("delegation")
     def _metering() -> None:
         """Spend."""
 
@@ -87,6 +88,6 @@ def test_a_customer_command_still_resolves() -> None:
 def test_a_customer_commands_subcommands_are_kept() -> None:
     """S3."""
     app = OnexTui(root=_root(), runner=_Runner([]))
-    entry = app._resolve(["metering", "report"])
+    entry = app._resolve(["delegation", "report"])
     assert entry is not None
-    assert entry.path == ("metering", "report")
+    assert entry.path == ("delegation", "report")

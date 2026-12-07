@@ -151,6 +151,8 @@ class ModelLabCodeDraft(BaseModel):
     source_surface: str | None = Field(default=None, min_length=1)
     backend_id: str = Field(..., min_length=1, pattern=r"^\S+$")
     max_diff_bytes: int = Field(..., ge=1, le=MAX_DRAFT_DIFF_BYTES)
+    #: Optional empty finish limit. Omission uses the code-edit loop's default.
+    max_no_change_finishes: int | None = Field(default=None, ge=1, le=10)
 
 
 class ModelLabWorkUnitRequest(BaseModel):
