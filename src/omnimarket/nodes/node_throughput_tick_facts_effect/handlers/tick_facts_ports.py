@@ -89,7 +89,7 @@ class RulingRegisterSource:
         self, overlay_roots: str
     ) -> tuple[ModelRulingRegisterResult, tuple[str, ...]]:
         # The process environment stays visible so the route's journal variable is read;
-        # the request's roots decide where the overlays are. The read's journal write
+        # the request's roots decide where the settings documents are. The read's journal write
         # failures ride beside the judgement instead of being dropped (OMN-24556).
         return read_register(environ={**os.environ, OVERLAY_ROOTS_ENV: overlay_roots})
 

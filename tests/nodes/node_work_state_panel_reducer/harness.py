@@ -9,6 +9,7 @@ The production wrapper itself is driven in test_production_wrapper_cas.py.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -54,6 +55,9 @@ def state_io_dispatch(store: StateIoRowStore, key: str) -> Iterator[None]:
 def run_event(
     store: StateIoRowStore, handler: Any, event: ModelWorkStateProjectedEvent
 ) -> dict[str, Any]:
-    with state_io_dispatch(store, event.projector.value):
-        result: dict[str, Any] = handler.handle(event)
-    return result
+    async def dispatch() -> dict[str, Any]:
+        with state_io_dispatch(store, event.projector.value):
+            result: dict[str, Any] = await handler.handle(event)
+        return result
+
+    return asyncio.run(dispatch())

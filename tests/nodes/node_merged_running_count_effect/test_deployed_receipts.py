@@ -300,3 +300,61 @@ def test_the_old_environment_names_are_not_read() -> None:
     source, cause = build_lab_pass_source(_lab_pass_declared(), env)
     assert source is None
     assert cause != ""
+
+
+def test_the_default_fetch_reads_through_the_infrastructure_transport(
+    monkeypatch: Any,
+) -> None:
+    """OMN-26906: the closer reaches this reader, so its HTTP read goes through the contract transport, not a raw client."""
+    from omnibase_infra.gateway.client import gateway_transport_httpx as transport
+
+    seen: list[str] = []
+
+    async def fake_get(
+        self: Any,
+        url: str,
+        timeout: float | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> Any:
+        seen.append(url)
+        return transport.GatewayHttpResponse(200, '{"rows": []}')
+
+    monkeypatch.setattr(transport.GatewayTransportHttpx, "get", fake_get)
+    labels = ModelLabPassLabels(
+        lane="lane-a",
+        repos=("omnimarket",),
+        kind="deployed",
+        source="lane-a lab-pass receipt",
+        pass_result="PASS",
+    )
+    read = SourceLabPassReceipts(
+        url="http://projection.invalid/rows", labels=labels
+    ).read()
+    assert seen == ["http://projection.invalid/rows"]
+    assert read.unread_cause == ""
+    assert read.evidence == ()
+
+
+def test_the_default_fetch_reports_a_refused_status_as_unread(monkeypatch: Any) -> None:
+    from omnibase_infra.gateway.client import gateway_transport_httpx as transport
+
+    async def fake_get(
+        self: Any,
+        url: str,
+        timeout: float | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> Any:
+        return transport.GatewayHttpResponse(503, "down")
+
+    monkeypatch.setattr(transport.GatewayTransportHttpx, "get", fake_get)
+    labels = ModelLabPassLabels(
+        lane="lane-a",
+        repos=("omnimarket",),
+        kind="deployed",
+        source="lane-a lab-pass receipt",
+        pass_result="PASS",
+    )
+    read = SourceLabPassReceipts(
+        url="http://projection.invalid/rows", labels=labels
+    ).read()
+    assert "unreadable" in read.unread_cause

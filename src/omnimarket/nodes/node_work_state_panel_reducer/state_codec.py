@@ -15,7 +15,7 @@ is persisted.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator, MutableMapping
+from contextvars import ContextVar
 
 from omnimarket.models.work_state_panel.model_work_state_panel_row import (
     ModelWorkStatePanelRow,
@@ -69,7 +69,11 @@ def decode(raw: bytes | str) -> ModelWorkStatePanelRow:
     return ModelWorkStatePanelRow(**payload)
 
 
-def _read_active_rows() -> dict[str, tuple[str | None, int]] | None:
+type _LoadedRows = dict[str, tuple[str | None, int]]
+type _StagedRow = tuple[_LoadedRows, str, ModelWorkStatePanelRow]
+
+
+def _read_active_rows() -> _LoadedRows | None:
     """Return omnibase_infra's state_io ContextVar value, or ``None``.
 
     Lazy, ImportError-tolerant import — omnimarket's pinned ``omnibase-infra``
@@ -87,97 +91,70 @@ def _read_active_rows() -> dict[str, tuple[str | None, int]] | None:
     return CONTEXTVAR_STATE_IO_ROWS.get()
 
 
-class WorkStatePanelStateProxy(MutableMapping[str, ModelWorkStatePanelRow]):
-    """``MutableMapping`` view over durable per-projector panel rows.
+class WorkStatePanelStateProxy:
+    """Read the loaded row and stage a write in the dispatch that owns it.
 
-    Keyed on the event's ``projector`` — the contract's declared ``state_io.key``
-    and the reducer's actual identity: one row per projector, so the ``unread``
-    and ``file_sources`` profiles fold into separate rows.
-
-    Bound (a state_io dispatch is in flight): reads decode the bound row's raw
-    JSON once and cache the decoded object for the rest of the dispatch, so a
-    handler that reads twice sees one object. :meth:`flush` re-encodes and
-    evicts it for the runtime's post-handle CAS-persist.
-
-    Unbound: there is no prior state and nothing to persist. Reads miss, writes
-    land in the per-dispatch cache and are dropped when it is next flushed.
+    The runtime awaits the reducer and flushes the codec in the same task.
+    It binds a new row mapping for each CAS attempt, so even an abandoned
+    write cannot carry into a retry that loads the same payload.
     """
 
     def __init__(self) -> None:
-        self._cache: dict[str, tuple[str | None, ModelWorkStatePanelRow]] = {}
+        self._staged: ContextVar[_StagedRow | None] = ContextVar(
+            "work_state_panel_staged_row", default=None
+        )
 
-    def _lookup(self, key: str) -> ModelWorkStatePanelRow | None:
-        """Resolve ``key``'s row for the current dispatch, or ``None``."""
-        rows = _read_active_rows() or {}
-        payload_json, _version = rows.get(key, (None, 0))
-        cached = self._cache.get(key)
-        if cached is not None and cached[0] is payload_json:
-            return cached[1]
-        if payload_json is None:
+    def _staged_row(
+        self, key: str, rows: _LoadedRows | None
+    ) -> ModelWorkStatePanelRow | None:
+        staged = self._staged.get()
+        if staged is not None:
+            loaded_rows, staged_key, row = staged
+            if loaded_rows is rows and staged_key == key:
+                return row
+        return None
+
+    def get(self, key: str) -> ModelWorkStatePanelRow | None:
+        rows = _read_active_rows()
+        if rows is None:
             return None
-        decoded = decode(payload_json)
-        self._cache[key] = (payload_json, decoded)
-        return decoded
+        staged = self._staged_row(key, rows)
+        if staged is not None:
+            return staged
+        payload, _ = rows.get(key, (None, 0))
+        return decode(payload) if payload is not None else None
 
     def __getitem__(self, key: str) -> ModelWorkStatePanelRow:
-        row = self._lookup(key)
+        row = self.get(key)
         if row is None:
             raise KeyError(key)
         return row
 
     def __setitem__(self, key: str, row: ModelWorkStatePanelRow) -> None:
-        rows = _read_active_rows() or {}
-        payload_json, _version = rows.get(key, (None, 0))
-        self._cache[key] = (payload_json, row)
+        rows = _read_active_rows()
+        if rows is not None and key in rows:
+            self._staged.set((rows, key, row))
 
-    def __delitem__(self, key: str) -> None:
-        del self._cache[key]
-
-    def __contains__(self, key: object) -> bool:
-        if not isinstance(key, str):
-            return False
-        return self._lookup(key) is not None
-
-    def __iter__(self) -> Iterator[str]:
-        return iter(self._cache)
-
-    def __len__(self) -> int:
-        return len(self._cache)
-
-    def flush(self, key: str) -> bytes:
-        """Re-encode and evict ``key``'s row for the CAS-persist step.
-
-        Raises ``KeyError`` when the key was never read or written on this proxy
-        during the current dispatch — nothing to persist.
-        """
-        _source, row = self._cache.pop(key)
+    def flush(self, key: str) -> bytes | None:
+        row = self._staged_row(key, _read_active_rows())
+        if row is None:
+            return None
+        self._staged.set(None)
         return encode(row)
 
 
-_default_proxy: WorkStatePanelStateProxy | None = None
+_default_proxy = WorkStatePanelStateProxy()
 
 
 def get_default_proxy() -> WorkStatePanelStateProxy:
-    """Return the process-wide default :class:`WorkStatePanelStateProxy`.
-
-    Exactly one ``HandlerWorkStatePanelReducer`` is constructed in production
-    (the auto-wiring handler resolver instantiates it once at wiring time), so a
-    singleton changes no production behavior. It exists so
-    :meth:`StateIoCodec.flush` — resolved independently by the runtime from this
-    node's contract-declared ``state_io.codec`` reference — reaches the SAME
-    per-dispatch cache the handler populated during the just-completed
-    ``handle()`` call, without a direct object reference between the two.
-    """
-    global _default_proxy
-    if _default_proxy is None:
-        _default_proxy = WorkStatePanelStateProxy()
+    """Share the staging interface between the handler and contract codec."""
     return _default_proxy
 
 
 def reset_default_proxy() -> None:
-    """Drop the process-wide proxy. Test isolation only."""
+    """Replace the default proxy between tests."""
     global _default_proxy
-    _default_proxy = None
+    _default_proxy = WorkStatePanelStateProxy()
 
 
 class StateIoCodec:
@@ -197,19 +174,9 @@ class StateIoCodec:
         return decode(raw)
 
     def flush(self, key: str) -> str | None:
-        """Re-encode the proxy's entry for ``key``, if touched this dispatch.
-
-        ``key`` is the contract-declared ``state_io.key`` value for the message
-        just dispatched — the event's ``projector``. Returns ``None`` when the
-        key was never read or written on the shared default proxy during this
-        dispatch; the runtime then treats the row as unchanged and skips
-        persistence.
-        """
-        try:
-            encoded = get_default_proxy().flush(key)
-        except KeyError:
-            return None
-        return encoded.decode("utf-8")
+        """Return an encoded update staged by this dispatch, if it made one."""
+        encoded = get_default_proxy().flush(key)
+        return encoded.decode("utf-8") if encoded is not None else None
 
 
 __all__: list[str] = [

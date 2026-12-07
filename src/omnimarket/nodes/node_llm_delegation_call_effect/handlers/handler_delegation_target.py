@@ -500,7 +500,14 @@ class HandlerDelegationTarget:
         run_root = Path(self._config["work_root"]).resolve() / str(request.request_id)
         tree, output = workspace or run_root / "worktree", run_root / "output.jsonl"
         receipt_path = run_root / "receipt.json"
-        digest = hashlib.sha256(request.model_dump_json().encode()).hexdigest()
+        # Receipts saved before the workspace_path field existed were hashed from
+        # request JSON without it, so Git-backed redeliveries must omit it here.
+        request_json = (
+            request.model_dump_json(exclude={"workspace_path"})
+            if request.workspace_path is None
+            else request.model_dump_json()
+        )
+        digest = hashlib.sha256(request_json.encode()).hexdigest()
         started = time.monotonic()
         result: ModelDelegationTargetResult
         env = _agent_environment(self._environment)

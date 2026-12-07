@@ -347,6 +347,57 @@ def test_a_gateway_that_never_returns_is_still_not_measured_after_the_settle_win
     assert clock.now <= 40.0  # the wait is bounded by settle_s, not unbounded
 
 
+@pytest.mark.unit
+def test_a_gateway_answering_503_while_starting_is_waited_out_before_c11_reads_its_positive_control() -> (
+    None
+):
+    """The 05:12:14Z run: /health answered 503 76 s after the recreate, so C11's positive control read FAIL."""
+    gateway = FakeGateway()
+    starting = {"left": 10}  # /health answers 503 for this many calls, other routes too
+
+    def booting(m: str, p: str, a: str, b: Any) -> ModelGatewayObservation | None:
+        if starting["left"] > 0:
+            starting["left"] -= 1
+            return ModelGatewayObservation(status=503, body={"status": "starting"})
+        return None
+
+    gateway.override = booting
+    clock = FakeClock()
+    reading = run_gateway_check(
+        "C11",
+        gateway,
+        GatewayRunSettings(run_budget_s=5.0, poll_interval_s=0.0, settle_s=120.0),
+        sleep=clock.sleep,
+        monotonic=clock.monotonic,
+    )
+    assert reading.verdict() is EnumCheckVerdict.PASS
+    assert all(c.ok for c in reading.clauses)
+
+
+@pytest.mark.unit
+def test_a_gateway_that_stays_503_is_not_ready_never_a_pass_and_never_a_c11_fail() -> (
+    None
+):
+    gateway = FakeGateway()
+    gateway.override = lambda _m, _p, _a, _b: ModelGatewayObservation(
+        status=503, body={"status": "starting"}
+    )
+    clock = FakeClock()
+    reading = run_gateway_check(
+        "C11",
+        gateway,
+        GatewayRunSettings(run_budget_s=5.0, poll_interval_s=0.0, settle_s=30.0),
+        sleep=clock.sleep,
+        monotonic=clock.monotonic,
+    )
+    assert reading.verdict() is EnumCheckVerdict.NOT_MEASURED
+    assert reading.not_measured_cause == "gateway"
+    assert reading.not_measured is not None
+    assert "not ready" in reading.not_measured
+    assert not reading.clauses
+    assert clock.now <= 40.0
+
+
 _CLOCK = FakeClock()
 
 
@@ -787,3 +838,50 @@ def test_the_submit_has_its_own_cap_and_every_other_call_keeps_the_responder_cap
     assert submit.error == "TimeoutError"
     assert status.error == "TimeoutError"
     assert seen == [("workflowsPOST", 42.0), ("statusGET", 10.0)]
+
+
+def _receipt_with_attempts(
+    gateway: FakeGateway, attempts: list[dict[str, str]]
+) -> Callable[[str, str, str, Any], ModelGatewayObservation | None]:
+    """An override that adds the attempt list to the receipt of the run, leaving every other answer to the fake."""
+
+    def add_attempts(m: str, p: str, a: str, b: Any) -> ModelGatewayObservation | None:
+        if m == "GET" and p.startswith("/v1/workflows/") and "/receipt" in p:
+            base = gateway._answer(m, p, a, b)
+            if isinstance(base.body, dict) and base.status == 200:
+                return ModelGatewayObservation(
+                    status=200, body={**base.body, "attempts": attempts}
+                )
+        return None
+
+    return add_attempts
+
+
+# OMN-26043: a customer's own-key session talks only to the provider the customer chose.
+@pytest.mark.unit
+def test_c29_passes_when_only_the_chosen_provider_was_called() -> None:
+    gateway = FakeGateway()
+    gateway.override = _receipt_with_attempts(
+        gateway, [{"provider": "local", "outcome": "answered"}]
+    )
+    reading = _run("C29", gateway)
+    clauses = {c.name: c for c in reading.clauses}
+    assert clauses["only_chosen_provider_called"].ok
+    assert reading.verdict() is EnumCheckVerdict.PASS
+
+
+@pytest.mark.unit
+def test_c29_fails_when_a_second_provider_appears_in_the_receipt_attempts() -> None:
+    gateway = FakeGateway()
+    gateway.override = _receipt_with_attempts(
+        gateway,
+        [
+            {"provider": "local", "outcome": "failed"},
+            {"provider": "openrouter", "outcome": "answered"},
+        ],
+    )
+    reading = _run("C29", gateway)
+    assert reading.verdict() is EnumCheckVerdict.FAIL
+    assert "only_chosen_provider_called" in [
+        c.name for c in reading.clauses if not c.ok
+    ]

@@ -80,7 +80,7 @@ published_events:
 externally_consumed_topics:
   - onex.evt.omnimarket.schedule-run.v1
 
-# Where the schedule reads its settings. The overlays are found under ONEX_SKILL_OVERLAY_ROOTS or the file the env var names.
+# Where the schedule reads its settings. The overlay files are found under ONEX_SKILL_OVERLAY_ROOTS or the file the env var names.
 runtime:
   schedule_overlay: {overlay_id: node_daily_line_scheduled_effect, model: omnimarket.nodes.node_daily_line_scheduled_effect.models.model_daily_line_schedule_overlay.ModelDailyLineScheduleOverlay}
 

@@ -100,6 +100,47 @@ settable_settings:
     # The gateway document has required keys with no default, so the value is the whole document; the first set creates the record.
     first_document: {}
     whole_document: true
+  # OMN-24052: the branch deploy command's own overlay (signing key name and folder, scope, build source, detail bound, key check). The
+  # node reads it from the store on every command, so a value set here is the next command's value with no deploy and no merge; the
+  # overlay file only bootstraps while the store holds no record. The overlay has required keys with no default, so the value is the
+  # whole document. The document holds the NAME of the signing key and its folder, never the key.
+  # OMN-26043: the delegation check probe's own settings. `probe` writes the whole document (its first record, since no
+  # loader asserts it); `fall_through` then sets the chain fall-through leg of C13 and C14, its provider model included,
+  # in the store, never by a pull request.
+  - overlay_id: node_delegation_check_probe_effect
+    loader_asserted: false
+    key: probe
+    path: probe
+    document_model: "omnimarket.models.overlay_documents.model_delegation_check_probe_overlay:ModelDelegationCheckProbeOverlay"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_delegation_check_probe_effect
+    loader_asserted: false
+    key: fall_through
+    path: fall_through
+    document_model: "omnimarket.models.overlay_documents.model_delegation_check_probe_overlay:ModelDelegationCheckProbeOverlay"
+  # OMN-19609 (RULING 2026-12-05T21:56:28Z): where the work ledger serve lands an accepted row, the file judge
+  # (file, the default with no record) or the database alone (bus), and how far back the database judge reads. The
+  # serve follows the record, so a set moves it in seconds; setting file again is the rollback. No value is a secret.
+  - overlay_id: work_ledger_serve_mode
+    loader_asserted: false
+    key: append_mode
+    path: append_mode
+    document_model: "omnimarket.models.overlay_documents.model_work_ledger_serve_mode_overlay:ModelWorkLedgerServeModeOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: work_ledger_serve_mode
+    loader_asserted: false
+    key: judge_window_hours
+    path: judge_window_hours
+    document_model: "omnimarket.models.overlay_documents.model_work_ledger_serve_mode_overlay:ModelWorkLedgerServeModeOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: node_branch_deploy_command_effect
+    loader_asserted: false
+    key: deploy_command
+    path: deploy_command
+    document_model: "omnimarket.nodes.node_branch_deploy_command_effect.overlay:ModelBranchDeployCommandOverlay"
+    first_document: {}
+    whole_document: true
   # OMN-26484: the age past which a held dev deploy command raises its alarm. The dev roll window gate reads its policy from this
   # overlay on every tick, so a value set here moves the alarm on the next tick; an unset value (null) switches the alarm off.
   - overlay_id: node_dev_roll_window_gate_effect
@@ -155,6 +196,14 @@ settable_settings:
     key: floor_fill_live.andon_state_dir
     path: floor_fill_live/andon_state_dir
     document_model: "omnimarket.nodes.node_floor_fill_orchestrator.models.model_floor_fill_overlay_document:ModelFloorFillOverlayDocument"
+  # OMN-26722: the lane work orchestrator's help chain, the eight ordered tiers a help request climbs (local, GLM, Codex, Claude).
+  # One list-valued row. The row holds no secret: a tier names a backend id, a harness, a model and an effort.
+  - overlay_id: node_lane_work_orchestrator
+    loader_asserted: false
+    key: help_tiers
+    path: help_tiers
+    document_model: "omnimarket.models.overlay_documents.model_lane_work_orchestrator_overlay:ModelLaneWorkOrchestratorOverlay"
+    first_document: {schema_version: 1}
   # OMN-26461: the goal's ticket rule roots, the tickets and epics whose pull requests the landing goal admits. A set of the list is
   # validated against the whole overlay document, so a non-ticket string or a wrong type is refused with nothing written. The row holds no
   # secret: the list is OMN-<n> ticket ids.
@@ -163,6 +212,26 @@ settable_settings:
     key: ticket_roots
     path: ticket_roots
     document_model: "omnimarket.models.overlay_documents.model_goal_scope_ticket_rule_overlay:ModelGoalScopeTicketRuleOverlay"
+  # OMN-26938: the bounds of the rule's Linear read. reads_per_tick is the reads one landing tick may spend and cache_seconds is how long
+  # a read answer is kept; both are whole numbers of at least 1, validated against the whole overlay document. Neither holds a secret.
+  - overlay_id: goal_scope_ticket_rule
+    loader_asserted: false
+    key: reads_per_tick
+    path: reads_per_tick
+    document_model: "omnimarket.models.overlay_documents.model_goal_scope_ticket_rule_overlay:ModelGoalScopeTicketRuleOverlay"
+  - overlay_id: goal_scope_ticket_rule
+    loader_asserted: false
+    key: cache_seconds
+    path: cache_seconds
+    document_model: "omnimarket.models.overlay_documents.model_goal_scope_ticket_rule_overlay:ModelGoalScopeTicketRuleOverlay"
+  # OMN-27019, RULING 2026-12-06T16:52:10Z: a routing change is a settings-store write, never a pull request. The local GPU
+  # backends of the delegation routing overlay (each row's endpoint, served model, output ceiling and placement), validated
+  # against the whole routing overlay document, so a row the model refuses is refused with nothing written. The loader
+  # keeps an operator-set value across its hourly loads. A row holds no secret: a local endpoint names no key.
+  - overlay_id: delegation_routing
+    key: local_endpoints
+    path: local_endpoints
+    document_model: "omnimarket.models.delegation.model_delegation_routing_overlay:ModelDelegationRoutingOverlay"
 config:
   # The live record the set builds on must have been loaded within this many seconds: the loader asserts every overlay
   # each cycle, so an older record means the read did not reach the newest one, and a set built on it would replace newer settings.

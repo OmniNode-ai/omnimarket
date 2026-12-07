@@ -395,3 +395,44 @@ def test_errno30_replay_third_placement_on_the_recorded_rows_is_refused() -> Non
         now=datetime(2026, 11, 20, 13, 50, tzinfo=UTC),
     )
     assert HandlerLabAdmission().handle(one).eligible_hosts == ("h053",)
+
+
+# ---- AC6: the measurement's falsifier, replayed over the placements the admission lets through ----------
+
+
+def _claim_row(lane: str, model: str) -> str:
+    return f"2026-11-21T07:00:00Z | CLAIM | lane={lane} | model={model} | ticket=OMN-1 | worktree=none"
+
+
+def test_ac6_no_codex_claims_replay_of_fill_tick_placements() -> None:
+    """AC6's falsifier counts CLAIM rows naming model=codex (grep -c 'model=codex') and fails above zero.
+
+    The live reading (two fill ticks after 2026-11-21) is a local Done gate check; this is its hosted
+    proxy. Two fill ticks place lanes through the admission with no brief opt-in: every CLAIM row the
+    admitted placements would write names sonnet, so the falsifier's count is zero. A codex request with
+    the brief opt-in or the ruling missing is refused and writes no CLAIM row. The control, a codex request
+    with both, is admitted and its row is counted, so the count can rise above zero."""
+    claims: list[str] = []
+    for lane in ("fill-1555", "fill-1625", "integ-swarm-1600", "integ-swarm-1630"):
+        result = admit([host("h1", codex=True), host("h2")], lane=lane)
+        assert result.admitted
+        claims.append(_claim_row(lane, result.model))
+    refused = admit(
+        [host("h1", codex=True)],
+        lane="fill-1700",
+        model="codex",
+        brief_codex_ok=True,
+        ruling_allows_codex=False,
+    )
+    assert not refused.admitted
+    assert sum(row.count("model=codex") > 0 for row in claims) == 0
+
+    allowed = admit(
+        [host("h1", codex=True)],
+        lane="fill-1730",
+        model="codex",
+        brief_codex_ok=True,
+        ruling_allows_codex=True,
+    )
+    control = [*claims, _claim_row("fill-1730", allowed.model)]
+    assert sum(row.count("model=codex") > 0 for row in control) == 1

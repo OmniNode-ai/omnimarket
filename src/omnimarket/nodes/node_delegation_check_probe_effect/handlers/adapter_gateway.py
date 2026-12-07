@@ -127,9 +127,11 @@ class HttpGatewayCaller:
         credential: ProtocolTenantCredential,
         timeout_s: float,
         submit_timeout_s: float | None = None,
+        tenant_slug: str | None = None,
     ) -> None:
         self.gateway_url = row.gateway_url
-        self.tenant_slug = row.tenant_slug
+        # The tenant the requests act as: the row's, or the keyless chain tenant a caller names in its place.
+        self.tenant_slug = tenant_slug or row.tenant_slug
         self.chosen_provider: str | None = row.chosen_provider
         self._credential_kind = row.credential_kind
         self._credential = credential
@@ -179,7 +181,9 @@ class HttpGatewayCaller:
                 )
         except urllib.error.HTTPError as exc:
             return ModelGatewayObservation(
-                status=exc.code, body=_parse(exc.read(BODY_LIMIT))
+                status=exc.code,
+                body=_parse(exc.read(BODY_LIMIT)),
+                retry_after=exc.headers.get("Retry-After") if exc.headers else None,
             )
         except (urllib.error.URLError, OSError, ValueError) as exc:
             # The exception type, never its message: it can echo the request, and a request carries a credential.

@@ -1980,11 +1980,22 @@ def _measure_actual_cost(
     # declares a price for the backend and model. Price it from that declared
     # price first. None (house backend, or a model with no declared price)
     # leaves the tier recompute below untouched.
+    #
+    # OMN-26953: a real overlay terminal carries no ``backend_id``, so the call above
+    # returned None for it and the zero stood. On the tenant overlay tier, a terminal
+    # that carries no cost of its own is priced from the endpoint it names; a positive
+    # terminal cost is still kept by ``_tenant_overlay_cost_usd`` below.
     byok_cost_usd = byok_priced_actual_cost(
         backend_id=event.backend_id,
         model_name=event.model_name,
         prompt_tokens=event.tokens_input,
         completion_tokens=event.tokens_output,
+        endpoint_url=(
+            event.endpoint_url
+            if event.cost_tier_name == TENANT_OVERLAY_TIER_NAME
+            and event.cost_usd <= 0.0
+            else None
+        ),
     )
     if byok_cost_usd is not None:
         # The saving stays auditable the same way the recompute's completed path

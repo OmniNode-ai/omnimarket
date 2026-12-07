@@ -6,6 +6,18 @@ summary: >-
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn23985-ac1-accepted-20261202t0345z:
+      - label: AC1
+        criterion_hash: 573fe97c2d7fbc024ff280c238a70bf988e871c699a27f5d675b18d2b1a8fe0b
+        proposed_by: lane=dod-closeout-bind-2026-12-02T0345Z-c2
+        accepted_by: lane=dod-closeout-accept-2026-12-02T0345Z-c2
+    dod-omn23985-ac2-accepted-20261202t0345z:
+      - label: AC2
+        criterion_hash: d2760963a382b549e075425ef2993ef2e2e2ca73aedea178150da846674f01d8
+        proposed_by: lane=dod-closeout-bind-2026-12-02T0345Z-c2
+        accepted_by: lane=dod-closeout-accept-2026-12-02T0345Z-c2
 requirements:
   - id: req-omn23985-deploy-lag-ceiling
     statement: >-
@@ -34,7 +46,7 @@ dod_evidence:
       - AC2
     checks:
       - check_type: test_passes
-        check_value: uv run --frozen pytest tests/nodes/node_floor_simple_effect/test_deploy_lag_ceiling_floor_simple.py tests/unit/nodes/node_floor_simple_effect/test_deploy_agent_source.py -q -n 0 --no-cov
+        check_value: uv run pytest tests/nodes/node_floor_simple_effect/test_deploy_lag_ceiling_floor_simple.py tests/unit/nodes/node_floor_simple_effect/test_deploy_agent_source.py -q -n 0 --no-cov
         cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn23985-integration-proof
     description: >-
@@ -44,3 +56,22 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-23985 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_floor_simple_effect/test_deploy_lag_ceiling_floor_simple.py tests/unit/nodes/node_floor_simple_effect/test_deploy_agent_source.py -q -n 0 --no-cov
+        cwd: .
+  - id: dod-omn23985-ac1-accepted-20261202t0345z
+    description: 'AC1: the 151-minute merge reads NOT WORKING and the 149-minute one does not, with the ceiling read from the overlay. 18 pass at omnimarket origin/dev 954e7088; with the product change of c5d6ee3a reverted, 5 of 18 fail.'
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_floor_simple_effect/test_deploy_lag_ceiling_floor_simple.py tests/unit/nodes/node_floor_simple_effect/test_deploy_agent_source.py -q -n 0 --no-cov
+        cwd: .
+    binds_ac:
+      - AC1
+  - id: dod-omn23985-ac2-accepted-20261202t0345z
+    description: 'AC2: an overlay without the ceiling key loads as None and the limit alone decides. 18 pass at omnimarket origin/dev 954e7088; with the product change of c5d6ee3a reverted, the no-ceiling-key test is among the 5 that fail.'
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_floor_simple_effect/test_deploy_lag_ceiling_floor_simple.py tests/unit/nodes/node_floor_simple_effect/test_deploy_agent_source.py -q -n 0 --no-cov
+        cwd: .
+    binds_ac:
+      - AC2

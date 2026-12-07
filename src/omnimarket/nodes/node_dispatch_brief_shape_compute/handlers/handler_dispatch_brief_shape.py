@@ -209,15 +209,13 @@ def umbrella_problem(
 def gate_problem(request: ModelDispatchBriefShapeRequest) -> str | None:
     """Why a lane is refused: a gate its task waits for reads anything but ``pass``."""
     readings = {gate: value.strip().lower() for gate, value in request.gate_readings}
-    shut = [
-        f"{gate}={readings.get(gate) or 'unread'}"
-        for gate in request.required_gates
-        if readings.get(gate) != GATE_PASS
-    ]
-    if not shut:
+    if all(readings.get(gate) == GATE_PASS for gate in request.required_gates):
         return None
+    observed = [
+        f"{gate}={readings.get(gate) or 'unread'}" for gate in request.required_gates
+    ]
     return (
-        f"gate {', '.join(shut)}: a task waiting on a gate starts only once every gate it names reads {GATE_PASS}; "
+        f"gate {', '.join(observed)}: a task waiting on a gate starts only once every gate it names reads {GATE_PASS}; "
         "re-read the gate and dispatch after it passes"
     )
 

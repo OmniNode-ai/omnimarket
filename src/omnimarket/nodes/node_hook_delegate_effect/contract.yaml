@@ -23,12 +23,18 @@ description: >
   that short reply; the token opening the reply counts in any case or Markdown with a colon, dash or bracket
   after it. Accepted answers and declines are reused for identical tasks within a session turn; every new
   prompt invalidates the previous turn's answers. The prompt_delegate operation (OMN-23413 AC33) takes
-  every prompt omniclaude's prompt hook (onex_delegate_prompts.sh, UserPromptSubmit) submits: slash
-  commands, prompts starting with @claude, sensitive prompts and prompts with a pasted image go to Claude; any other prompt is delegated with the recent conversation (sent only when the caller's sensitivity check,
-  run on every turn the excerpt touches, passes it; without a check it is never sent), its own
-  rules, criteria, token cap, 90 s limit and decline token. It returns the hook's whole output: non-blocking
+  every prompt omniclaude's prompt hook (onex_delegate_prompts.sh, UserPromptSubmit) submits. A paused
+  switch or a sensitive prompt sends it to Claude first. Otherwise (handlers/prompt_route.py) an empty
+  prompt, a slash command and a prompt starting with @claude go to Claude with no model call, and every
+  other prompt is delegated (rule delegation_on), with its own rules and decline token and never the
+  conversation, under a 240 s limit; onex delegate applies its own quality gates and token limit, and
+  the hook adds none (AC50). Each decision writes one private routing
+  row (prompt and session hashed) with the rule that decided it; a delegated row also holds the model,
+  run id and outcome, and a failed write never changes the prompt. It returns the hook's whole output: non-blocking
   context carrying an accepted answer for Claude to relay, or, when the prompt passes to Claude,
-  the delegated exchanges Claude has not yet seen, once.
+  the delegated exchanges Claude has not yet seen, once. The claude_hook operation (OMN-26620 AC98)
+  is the customer plugin's whole prompt hook, run as `onex delegation-hook`: the switch, the
+  sensitivity gate, the classifier and then prompt_delegate; any failure prints nothing.
 handler:
   module: omnimarket.nodes.node_hook_delegate_effect.handlers.handler_hook_delegate
   class: HandlerHookDelegate
@@ -42,6 +48,12 @@ handler_routing:
     handler:
       name: HandlerHookDelegate
       module: omnimarket.nodes.node_hook_delegate_effect.handlers.handler_hook_delegate
+  - operation: claude_hook
+    input_model: omnimarket.nodes.node_hook_delegate_effect.models.model_claude_hook.ModelClaudeHookRequest
+    output_model: omnimarket.nodes.node_hook_delegate_effect.models.model_claude_hook.ModelClaudeHookResult
+    handler:
+      name: HandlerClaudeHook
+      module: omnimarket.nodes.node_hook_delegate_effect.handlers.handler_claude_hook
   - operation: prompt_delegate
     input_model: omnimarket.nodes.node_hook_delegate_effect.models.model_prompt_delegate.ModelPromptDelegateRequest
     output_model: omnimarket.nodes.node_hook_delegate_effect.models.model_prompt_delegate.ModelPromptDelegateResult
@@ -53,9 +65,11 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: Direct Python invocation by omniclaude's UserPromptSubmit and PreToolUse delegation hook runner.
+  callers:
+    - path: src/omnimarket/nodes/node_onex_setup_effect/cli_delegation.py
   # Claude Code runs the hook on a user's prompt or an Agent/Task call; no topic, timer or host unit does.
   on_demand:
-    command: omniclaude's delegation hook runner (onex_delegate_prompts.sh, onex_delegate_subagents.sh), which calls the handlers in process and prints the hook's output
+    command: omniclaude's delegation hook runner (onex_delegate_prompts.sh, onex_delegate_subagents.sh), which calls the handlers in process and prints the hook's output; the customer plugin's hooks.json, which runs `onex delegation-hook`
     owner: OmniNode Platform Team
 dependency_ownership:
 - cli
@@ -68,6 +82,23 @@ protocol_dependencies:
   - handler:
       name: HandlerDelegateCli
       module: omnimarket.nodes.node_hook_delegate_effect.adapters.adapter_delegate_cli
+env_dependencies:
+  ONEX_HOOK_DELEGATE_TIMEOUT_S:
+    required: false
+    default: "240"
+    description: "Seconds one delegated Claude Code prompt may run."
+  CLAUDE_CODE_SESSION_ID:
+    required: false
+    default: ""
+    description: "Claude Code's session id, used when the hook event carries none."
+  OMNICLAUDE_HOOKS_DISABLED:
+    required: false
+    default: "0"
+    description: "1 stops the prompt hook delegating."
+  PRE_TOOL_DELEGATION_DISABLED:
+    required: false
+    default: "0"
+    description: "1 stops the prompt hook delegating."
 descriptor:
   node_archetype: effect
   purity: effectful

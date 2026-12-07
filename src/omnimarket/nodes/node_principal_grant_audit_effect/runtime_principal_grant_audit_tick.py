@@ -13,7 +13,6 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
-from typing import cast
 
 from omnimarket.handlers.tick_unit_arguments import (
     write_tick_heartbeat,
@@ -36,7 +35,7 @@ def run_once(
     """Run one audit pass and return the exit code and the line to print."""
     handler = handler or HandlerPrincipalGrantAudit()
     result = handler.handle(
-        ModelPrincipalGrantAuditRequest(registry_root, dry_run=dry_run)
+        ModelPrincipalGrantAuditRequest(registry_root=registry_root, dry_run=dry_run)
     )
     errors = [str(error) for error in result.errors]
     line: dict[str, object] = {
@@ -78,11 +77,11 @@ def main(argv: list[str], handler: HandlerPrincipalGrantAudit | None = None) -> 
         )
     except PrincipalGrantAuditConfigurationError as exc:
         code, line = 3, {"status": "overlay_refused", "detail": str(exc)}
-    held_lines = [
-        str(held)
-        for key in ("principal_lines", "missing_lines", "extra_lines")
-        for held in cast("list[object]", line.pop(key, []))
-    ]
+    held_lines: list[str] = []
+    for key in ("principal_lines", "missing_lines", "extra_lines"):
+        held = line.pop(key, [])
+        if isinstance(held, (list, tuple)):
+            held_lines.extend(str(entry) for entry in held)
     for held in held_lines:
         sys.stdout.write(held + "\n")
     write_tick_heartbeat(args.state_dir, code=code, line=line)

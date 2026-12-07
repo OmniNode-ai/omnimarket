@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import stat
 from pathlib import Path
@@ -14,6 +15,7 @@ from pydantic import ValidationError
 
 from omnimarket.models.delegation.model_delegation_target import (
     ModelDelegationTargetRequest,
+    ModelDelegationTargetResult,
 )
 from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_delegation_target import (
     HandlerDelegationTarget,
@@ -112,3 +114,73 @@ async def test_validated_workspace_is_the_session_cwd(
     assert result.worktree == str(tree.resolve())
     assert str(tree.resolve()) in result.content
     assert result.commit_sha is None
+
+
+async def test_git_backed_redelivery_replays_a_pre_upgrade_receipt(
+    tmp_path: Path,
+) -> None:
+    value = request(repo="OmniNode-ai/omnimarket", commit_sha="b" * 40)
+    # Receipts saved before workspace_path existed were hashed from the request
+    # JSON without it, so an unchanged git-backed redelivery must replay them.
+    digest = hashlib.sha256(
+        value.model_dump_json(exclude={"workspace_path"}).encode()
+    ).hexdigest()
+    run_root = tmp_path / "work" / str(value.request_id)
+    run_root.mkdir(parents=True)
+    (run_root / "receipt.json").write_text(
+        ModelDelegationTargetResult(
+            request_id=value.request_id,
+            target="claude-code",
+            status="completed",
+            content="done before the upgrade",
+            exit_code=0,
+            session_id="s-old",
+            worktree=str(run_root / "worktree"),
+            commit_sha=value.commit_sha,
+            head_sha=value.commit_sha,
+            output_path=str(run_root / "output.jsonl"),
+            receipt_path=str(run_root / "receipt.json"),
+            duration_seconds=1.25,
+            request_digest=digest,
+        ).model_dump_json()
+    )
+    saved = ModelDelegationTargetResult.model_validate_json(
+        (run_root / "receipt.json").read_text()
+    )
+    assert await handler(tmp_path, []).handle(value) == saved
+    with pytest.raises(ValueError, match="different delegation"):
+        await handler(tmp_path, []).handle(
+            value.model_copy(update={"brief": "a different brief"})
+        )
+
+
+@pytest.mark.parametrize("target", ["model-call", "lab-agent"])
+def test_model_targets_refuse_workspace_path(target: str) -> None:
+    # Both model lanes skip the subprocess path entirely, so a workspace_path
+    # on either would be silently ignored; the model must refuse it outright.
+    with pytest.raises(
+        ValidationError, match="workspace_path requires a subprocess agent session"
+    ):
+        request(target=target, workspace_path="/tmp/x")
+
+
+async def test_workspace_redelivery_replays_and_refuses_a_changed_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The receipt digest covers workspace_path: the same request ID replays its
+    # saved receipt for the same workspace and refuses a different one.
+    root = tmp_path / "trees"
+    first = root / "ticket" / "repo-a"
+    second = root / "ticket" / "repo-b"
+    first.mkdir(parents=True)
+    second.mkdir(parents=True)
+    fake_claude(tmp_path)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    value = request(workspace_path=str(first))
+    done = await handler(tmp_path, [str(root)]).handle(value)
+    assert done.status == "completed"
+    assert await handler(tmp_path, [str(root)]).handle(value) == done
+    with pytest.raises(ValueError, match="different delegation"):
+        await handler(tmp_path, [str(root)]).handle(
+            value.model_copy(update={"workspace_path": str(second)})
+        )

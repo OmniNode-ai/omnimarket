@@ -28,6 +28,11 @@ descriptor:
   purity: impure
   idempotent: false
   timeout_ms: 600000
+runtime_dispatch:
+  external_trigger: Codex starts the server itself from the lane's mcp_servers table; nothing on the bus starts this node.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_codex_lane_mcp_server_effect
+    owner: OmniNode Platform Team
 seam:
   handler:
     module: omnimarket.nodes.node_codex_lane_mcp_server_effect.handlers.handler_codex_lane_mcp_server_effect

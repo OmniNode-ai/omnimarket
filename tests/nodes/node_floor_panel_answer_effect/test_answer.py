@@ -406,7 +406,8 @@ async def problems_answer_reads_runtime_written_row(
     reset_default_proxy()
     token = CONTEXTVAR_STATE_IO_ROWS.set({PROJECTOR_KEY: (None, 0)})
     try:
-        HandlerWorkStatePanelReducer(clock=lambda: T0, overlay=overlay()).handle(event)
+        reducer = HandlerWorkStatePanelReducer(clock=lambda: T0, overlay=overlay())
+        await reducer.handle(event)
         payload = StateIoCodec().flush(PROJECTOR_KEY)
     finally:
         CONTEXTVAR_STATE_IO_ROWS.reset(token)
