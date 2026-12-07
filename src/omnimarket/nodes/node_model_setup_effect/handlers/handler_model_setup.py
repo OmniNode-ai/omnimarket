@@ -69,6 +69,9 @@ from omnimarket.handlers.routing.local_byok_route import (
     is_local_url_backend,
     local_url_backend_id,
 )
+from omnimarket.inference.delegation_config_provenance import (
+    resolve_bifrost_path_binding,
+)
 from omnimarket.inference.local_byok_credential_adapter import (
     local_byok_key_test_failed,
     local_model_tests_path,
@@ -937,6 +940,7 @@ class HandlerModelSetup:
                 f"cannot edit {self.overrides_path()} without changing its other "
                 "entries; add the local-url backend to it by hand"
             )
+        self._refuse_unread_overlay()
         path = self.overrides_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
@@ -963,8 +967,33 @@ class HandlerModelSetup:
         return local_model_tests_path()
 
     def overrides_path(self) -> Path:
-        """The local routes overlay a Local Model is declared in."""
+        """The local routes overlay a Local Model is declared in.
+
+        OMN-26867: the file the test's resolver reads, through the same seam
+        (``resolve_bifrost_path_binding``): the ``BIFROST_OVERLAY_PATH`` binding
+        when one is set, else the install's own overlay beside its store. Setup
+        and test must never name two files.
+        """
+        bound = resolve_bifrost_path_binding().overlay_path
+        if bound is not None:
+            return bound
         return self._state_dir() / "bifrost_overrides.yaml"
+
+    def _refuse_unread_overlay(self) -> None:
+        """Refuse a write the test's resolver would not read (OMN-26867).
+
+        A bound contract with no bound overlay merges no file overlay at all, so
+        a model written to the default path would be "added" yet never called.
+        """
+        binding = resolve_bifrost_path_binding()
+        if binding.contract_path is not None and binding.overlay_path is None:
+            raise ModelSetupRefusedError(
+                "BIFROST_CONTRACT_PATH is bound without BIFROST_OVERLAY_PATH, so "
+                "delegation reads no overlay file; the local model would be "
+                f"written to {self.overrides_path()} and never called. Set "
+                "BIFROST_OVERLAY_PATH to the overlay file to write and re-run. "
+                "Nothing was changed"
+            )
 
     # -- set up? -----------------------------------------------------------
 

@@ -124,3 +124,54 @@ def test_contract_binding_and_installed_entry_point() -> None:
     assert node().handle(request) == result
     metadata = yaml.safe_load((h.CONTRACT_PATH.parent / "metadata.yaml").read_text())
     assert metadata["name"] == contract["name"]
+
+
+SELECTING = {
+    "codex_models": list(DECLARED),
+    "initial_model": "gpt-6.2-sol",
+    "escalation_model": "gpt-6.2-astra",
+    "escalation_round_threshold": 2,
+}
+
+
+@pytest.fixture
+def selecting_overlay(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    install_node_overlay(
+        monkeypatch, tmp_path / "sel", "node_codex_model_compute", SELECTING
+    )
+
+
+@pytest.mark.parametrize(
+    ("brief", "expected"),
+    [
+        ("Report. Read-only.\n", "gpt-6.2-sol"),
+        ("Report.\nSecurity scope: yes\n", "gpt-6.2-astra"),
+        ("Report.\nSecurity scope: no\n", "gpt-6.2-sol"),
+        ("Report.\nRound: 1\n", "gpt-6.2-sol"),
+        ("Report.\nRound: 2\n", "gpt-6.2-astra"),
+    ],
+)
+def test_overlay_with_selection_keys_loads_and_chooses_by_brief(
+    selecting_overlay: None, brief: str, expected: str
+) -> None:
+    """The deployed overlay carries the selection keys and the runner sends the brief (OMN-19998)."""
+    result = _resolve(brief=brief)
+    assert (result.accepted, result.model) == (True, expected)
+
+
+def test_selected_id_must_be_declared(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install_node_overlay(
+        monkeypatch,
+        tmp_path,
+        "node_codex_model_compute",
+        {**SELECTING, "initial_model": "gpt-z"},
+    )
+    with pytest.raises(NodeOverlayError):
+        h.HandlerCodexModel()
+
+
+def test_an_asked_declared_id_wins_over_the_brief(selecting_overlay: None) -> None:
+    result = _resolve(codex_model="gpt-6.2-sol", brief="Security scope: yes\n")
+    assert result.model == "gpt-6.2-sol"
