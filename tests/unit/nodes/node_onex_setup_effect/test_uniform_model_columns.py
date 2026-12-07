@@ -1,4 +1,4 @@
-"""OMN-26620: one way to show a model's facts in every tab (operator
+"""OMN-26620: one way to show a model's facts in every table (operator
 screenshots 2026-11-26: "why in out repeat in all rows?" and "in all tabs
 reuse the code also - make it consistent and uniform").
 
@@ -11,6 +11,10 @@ reuse the code also - make it consistent and uniform").
   U4  in an 80-column window the Delegation list cuts its last column
       ("not tested ye") because the position takes a column of its own,
       where the Model tab puts its marker in the name cell.
+
+
+Review R6 (D+) replaced the Model tab's table with name, provider, dot and one
+price column, as picture 03 draws it, so it is no longer one of these tables.
 """
 
 from __future__ import annotations
@@ -33,7 +37,6 @@ _ENTRIES = [
 class _Host(App[None]):
     def compose(self) -> ComposeResult:
         yield ModelTable(selectable=True, layout="found", id="found")
-        yield ModelTable(selectable=False, layout="pick", id="pick")
         yield ModelTable(selectable=False, layout="order", id="order")
 
 
@@ -41,7 +44,7 @@ async def _tables() -> dict[str, tuple[list[str], list[list[str]]]]:
     app = _Host()
     async with app.run_test(size=(140, 40)) as pilot:
         shown: dict[str, tuple[list[str], list[list[str]]]] = {}
-        for name in ("found", "pick", "order"):
+        for name in ("found", "order"):
             table = app.query_one(f"#{name}", ModelTable)
             table.set_entries(_ENTRIES)
             for _ in range(3):
@@ -75,7 +78,7 @@ async def test_shared_facts_read_the_same_in_both_tabs() -> None:
             assert fact in titles, (name, fact, titles)
             index = titles.index(fact)
             columns[name] = [row[index] for row in cells]
-        assert columns["found"] == columns["pick"] == columns["order"], (fact, columns)
+        assert columns["found"] == columns["order"], (fact, columns)
 
 
 async def test_every_list_names_its_columns_the_same_way() -> None:
@@ -110,6 +113,7 @@ async def test_the_delegation_list_fits_an_80_column_window() -> None:
             await pilot.pause()
         rows = table.query_one("#mt-rows", DataTable)
         cells = [str(cell).strip() for cell in rows.get_row_at(0)]
+        # AC25 (D+) replaced the AC20 marker: the row starts with its number.
         assert cells[0].startswith("1 "), cells
         shown = "\n".join(
             "".join(segment.text for segment in strip)

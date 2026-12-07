@@ -305,187 +305,6 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_lab_wide_alarm_one_sender_omn24562.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
-  supersedes_ac_binding:
-  - item: dod-omn24562-thermal-guard-ac2
-    label: AC2
-    reason_kind: no_longer_applicable
-    reason: OMN-24562 on the ticket carries only AC1; AC2 was added to the contract only, and this item proved a criterion the ticket does not have. The criterion that replaces it is AC1 (a wired mechanism enforcing the ruling), bound by dod-omn24562-alarm-one-sender.
-    retired_by: q-auto7043-0641
-    retired_at: '2026-12-04T07:25:00Z'
-  - item: dod-omn24562-thermal-guard-overlay-model-tests
-    label: AC3
-    reason_kind: no_longer_applicable
-    reason: OMN-24562 on the ticket carries only AC1; AC3 was added to the contract only, and this item proved a criterion the ticket does not have. The criterion that replaces it is AC1 (a wired mechanism enforcing the ruling), bound by dod-omn24562-alarm-one-sender.
-    retired_by: q-auto7043-0641
-    retired_at: '2026-12-04T07:25:00Z'
-  - item: dod-omn24562-observability-overlay-model-tests
-    label: AC5
-    reason_kind: no_longer_applicable
-    reason: OMN-24562 on the ticket carries only AC1; AC5 was added to the contract only, and this item proved a criterion the ticket does not have. The criterion that replaces it is AC1 (a wired mechanism enforcing the ruling), bound by dod-omn24562-alarm-one-sender.
-    retired_by: q-auto7043-0641
-    retired_at: '2026-12-04T07:25:00Z'
-  - item: dod-omn24562-tenant-key-overlay-model-tests
-    label: AC4
-    reason_kind: no_longer_applicable
-    reason: OMN-24562 on the ticket carries only AC1; AC4 was added to the contract only, and this item proved a criterion the ticket does not have. The criterion that replaces it is AC1 (a wired mechanism enforcing the ruling), bound by dod-omn24562-alarm-one-sender.
-    retired_by: q-auto7043-0641
-    retired_at: '2026-12-04T07:25:00Z'
-  - item: dod-omn24562-unit-file-scoped-root
-    label: AC8
-    reason_kind: no_longer_applicable
-    reason: OMN-24562 on the ticket carries only AC1; AC8 was added to the contract only, and this item proved a criterion the ticket does not have. The criterion that replaces it is AC1 (a wired mechanism enforcing the ruling), bound by dod-omn24562-alarm-one-sender.
-    retired_by: q-auto7043-0641
-    retired_at: '2026-12-04T07:25:00Z'
-  - item: dod-omn24562-unit-file-scoped-root-detect-paths
-    label: AC8
-    reason_kind: no_longer_applicable
-    reason: OMN-24562 on the ticket carries only AC1; AC8 was added to the contract only, and this item proved a criterion the ticket does not have. The criterion that replaces it is AC1 (a wired mechanism enforcing the ruling), bound by dod-omn24562-alarm-one-sender.
-    retired_by: q-auto7043-0641
-    retired_at: '2026-12-04T07:25:00Z'
-  - item: dod-omn24562-lint-split-parallel
-    label: AC6
-    reason_kind: no_longer_applicable
-    reason: OMN-24562 on the ticket carries only AC1; AC6 was added to the contract only, and this item proved a criterion the ticket does not have. The criterion that replaces it is AC1 (a wired mechanism enforcing the ruling), bound by dod-omn24562-alarm-one-sender.
-    retired_by: q-auto7043-0641
-    retired_at: '2026-12-04T07:25:00Z'
-  - item: dod-omn24562-tui-refusal-note-stable
-    label: AC9
-    reason_kind: no_longer_applicable
-    reason: OMN-24562 on the ticket carries only AC1; AC9 was added to the contract only, and this item proved a criterion the ticket does not have. The criterion that replaces it is AC1 (a wired mechanism enforcing the ruling), bound by dod-omn24562-alarm-one-sender.
-    retired_by: q-auto7043-0641
-    retired_at: '2026-12-04T07:25:00Z'
-  - item: dod-omn24562-suite-admission-both-ways
-    label: AC7
-    reason_kind: no_longer_applicable
-    reason: OMN-24562 on the ticket carries only AC1; AC7 was added to the contract only, and this item proved a criterion the ticket does not have. The criterion that replaces it is AC1 (a wired mechanism enforcing the ruling), bound by dod-omn24562-alarm-one-sender.
-    retired_by: q-auto7043-0641
-    retired_at: '2026-12-04T07:25:00Z'
-  - item: dod-omn24562-unit-file-scoped-root-reference-cache
-    label: AC8
-    reason_kind: no_longer_applicable
-    reason: OMN-24562 on the ticket carries only AC1; AC8 was added to the contract only, and this item proved a criterion the ticket does not have. The criterion that replaces it is AC1 (a wired mechanism enforcing the ruling), bound by dod-omn24562-alarm-one-sender.
-    retired_by: q-auto7043-0641
-    retired_at: '2026-12-04T07:25:00Z'
-  - item: dod-omn24562-customer-key-removal
-    label: AC8
-    reason_kind: no_longer_applicable
-    reason: OMN-24562 on the ticket carries only AC1; AC8 was added to the contract only, and this item proved a criterion the ticket does not have. The criterion that replaces it is AC1 (a wired mechanism enforcing the ruling), bound by dod-omn24562-alarm-one-sender.
-    retired_by: q-auto7043-0641
-    retired_at: '2026-12-04T07:25:00Z'
-  - item: dod-omn24562-windowed-read-every-exposure
-    label: AC8
-    reason_kind: no_longer_applicable
-    reason: OMN-24562 on the ticket carries only AC1; AC8 was added to the contract only, and this item proved a criterion the ticket does not have. The criterion that replaces it is AC1 (a wired mechanism enforcing the ruling), bound by dod-omn24562-alarm-one-sender.
-    retired_by: q-auto7043-0641
-    retired_at: '2026-12-04T07:25:00Z'
-  - item: dod-omn24562-fixture-readers-on
-    label: AC9
-    reason_kind: no_longer_applicable
-    reason: OMN-24562 on the ticket carries only AC1; AC9 was added to the contract only, and this item proved a criterion the ticket does not have. The criterion that replaces it is AC1 (a wired mechanism enforcing the ruling), bound by dod-omn24562-alarm-one-sender.
-    retired_by: q-auto7043-0641
-    retired_at: '2026-12-04T07:25:00Z'
-  - item: dod-omn24562-responder-reader-ac10
-    label: AC10
-    reason_kind: no_longer_applicable
-    reason: OMN-24562 on the ticket carries only AC1; AC10 was added to the contract only, and this item proved a criterion the ticket does not have. The criterion that replaces it is AC1 (a wired mechanism enforcing the ruling), bound by dod-omn24562-alarm-one-sender.
-    retired_by: q-auto7043-0641
-    retired_at: '2026-12-04T07:25:00Z'
-  - item: dod-omn24562-additive-latency-no-wall-clock
-    label: AC10
-    reason_kind: no_longer_applicable
-    reason: OMN-24562 on the ticket carries only AC1; AC10 was added to the contract only, and this item proved a criterion the ticket does not have. The criterion that replaces it is AC1 (a wired mechanism enforcing the ruling), bound by dod-omn24562-alarm-one-sender.
-    retired_by: q-auto7043-0641
-    retired_at: '2026-12-04T07:25:00Z'
-  - item: dod-omn24562-etcd-lab-members-overlay-model-tests
-    label: AC11
-    reason_kind: no_longer_applicable
-    reason: OMN-24562 on the ticket carries only AC1; AC11 was added to the contract only, and this item proved a criterion the ticket does not have. The criterion that replaces it is AC1 (a wired mechanism enforcing the ruling), bound by dod-omn24562-alarm-one-sender.
-    retired_by: q-auto7043-0641
-    retired_at: '2026-12-04T07:25:00Z'
-  - item: dod-omn24562-tenant-outbox-flush-ac5
-    label: AC12
-    reason_kind: no_longer_applicable
-    reason: OMN-24562 on the ticket carries only AC1; AC12 was added to the contract only, and this item proved a criterion the ticket does not have. The criterion that replaces it is AC1 (a wired mechanism enforcing the ruling), bound by dod-omn24562-alarm-one-sender.
-    retired_by: q-auto7043-0641
-    retired_at: '2026-12-04T07:25:00Z'
-  - item: dod-omn24562-outbox-flush-store-scratch-pg
-    label: AC12
-    reason_kind: no_longer_applicable
-    reason: OMN-24562 on the ticket carries only AC1; AC12 was added to the contract only, and this item proved a criterion the ticket does not have. The criterion that replaces it is AC1 (a wired mechanism enforcing the ruling), bound by dod-omn24562-alarm-one-sender.
-    retired_by: q-auto7043-0641
-    retired_at: '2026-12-04T07:25:00Z'
-  - item: dod-omn24562-outbox-flush-autowires-bare
-    label: AC12
-    reason_kind: no_longer_applicable
-    reason: OMN-24562 on the ticket carries only AC1; AC12 was added to the contract only, and this item proved a criterion the ticket does not have. The criterion that replaces it is AC1 (a wired mechanism enforcing the ruling), bound by dod-omn24562-alarm-one-sender.
-    retired_by: q-auto7043-0641
-    retired_at: '2026-12-04T07:25:00Z'
-  - item: dod-omn24562-outbox-flush-refusals-by-name
-    label: AC12
-    reason_kind: no_longer_applicable
-    reason: OMN-24562 on the ticket carries only AC1; AC12 was added to the contract only, and this item proved a criterion the ticket does not have. The criterion that replaces it is AC1 (a wired mechanism enforcing the ruling), bound by dod-omn24562-alarm-one-sender.
-    retired_by: q-auto7043-0641
-    retired_at: '2026-12-04T07:25:00Z'
-  - item: dod-omn24562-outbox-flush-strict-composed-wiring
-    label: AC12
-    reason_kind: no_longer_applicable
-    reason: OMN-24562 on the ticket carries only AC1; AC12 was added to the contract only, and this item proved a criterion the ticket does not have. The criterion that replaces it is AC1 (a wired mechanism enforcing the ruling), bound by dod-omn24562-alarm-one-sender.
-    retired_by: q-auto7043-0641
-    retired_at: '2026-12-04T07:25:00Z'
-  - item: dod-omn24562-dupguard-lane-token
-    label: AC11
-    reason_kind: no_longer_applicable
-    reason: OMN-24562 on the ticket carries only AC1; AC11 was added to the contract only, and this item proved a criterion the ticket does not have. The criterion that replaces it is AC1 (a wired mechanism enforcing the ruling), bound by dod-omn24562-alarm-one-sender.
-    retired_by: q-auto7043-0641
-    retired_at: '2026-12-04T07:25:00Z'
-  - item: dod-omn24562-outbox-flush-overlay-and-entry
-    label: AC12
-    reason_kind: no_longer_applicable
-    reason: OMN-24562 on the ticket carries only AC1; AC12 was added to the contract only, and this item proved a criterion the ticket does not have. The criterion that replaces it is AC1 (a wired mechanism enforcing the ruling), bound by dod-omn24562-alarm-one-sender.
-    retired_by: q-auto7043-0641
-    retired_at: '2026-12-04T07:25:00Z'
-  - item: dod-omn24562-flush-schedule-overlay-model
-    label: AC12
-    reason_kind: no_longer_applicable
-    reason: OMN-24562 on the ticket carries only AC1; AC12 was added to the contract only, and this item proved a criterion the ticket does not have. The criterion that replaces it is AC1 (a wired mechanism enforcing the ruling), bound by dod-omn24562-alarm-one-sender.
-    retired_by: q-auto7043-0641
-    retired_at: '2026-12-04T07:25:00Z'
-  - item: dod-omn24562-alarm-router-runtime-interpreter
-    label: AC13
-    reason_kind: no_longer_applicable
-    reason: OMN-24562 on the ticket carries only AC1; AC13 was added to the contract only, and this item proved a criterion the ticket does not have. The criterion that replaces it is AC1 (a wired mechanism enforcing the ruling), bound by dod-omn24562-alarm-one-sender.
-    retired_by: q-auto7043-0641
-    retired_at: '2026-12-04T07:25:00Z'
-  - item: dod-omn24562-reader-bus-session-lane-resolution
-    label: AC13
-    reason_kind: no_longer_applicable
-    reason: OMN-24562 on the ticket carries only AC1; AC13 was added to the contract only, and this item proved a criterion the ticket does not have. The criterion that replaces it is AC1 (a wired mechanism enforcing the ruling), bound by dod-omn24562-alarm-one-sender.
-    retired_by: q-auto7043-0641
-    retired_at: '2026-12-04T07:25:00Z'
-  - item: dod-omn24562-silent-alarm-append-bus-command
-    label: AC13
-    reason_kind: no_longer_applicable
-    reason: OMN-24562 on the ticket carries only AC1; AC13 was added to the contract only, and this item proved a criterion the ticket does not have. The criterion that replaces it is AC1 (a wired mechanism enforcing the ruling), bound by dod-omn24562-alarm-one-sender.
-    retired_by: q-auto7043-0641
-    retired_at: '2026-12-04T07:25:00Z'
-  - item: dod-omn24562-census-unit-workspace-root
-    label: AC14
-    reason_kind: no_longer_applicable
-    reason: OMN-24562 on the ticket carries only AC1; AC14 was added to the contract only, and this item proved a criterion the ticket does not have. The criterion that replaces it is AC1 (a wired mechanism enforcing the ruling), bound by dod-omn24562-alarm-one-sender.
-    retired_by: q-auto7043-0641
-    retired_at: '2026-12-04T07:25:00Z'
-  - item: dod-omn24562-goal-trace-failure-notice
-    label: AC15
-    reason_kind: no_longer_applicable
-    reason: OMN-24562 on the ticket carries only AC1; AC15 was added to the contract only, and this item proved a criterion the ticket does not have. The criterion that replaces it is AC1 (a wired mechanism enforcing the ruling), bound by dod-omn24562-alarm-one-sender.
-    retired_by: q-auto7043-0641
-    retired_at: '2026-12-04T07:25:00Z'
-  - item: dod-omn24562-guard-exit69-retry
-    label: AC16
-    reason_kind: no_longer_applicable
-    reason: OMN-24562 on the ticket carries only AC1; AC16 was added to the contract only, and this item proved a criterion the ticket does not have. The criterion that replaces it is AC1 (a wired mechanism enforcing the ruling), bound by dod-omn24562-alarm-one-sender.
-    retired_by: q-redomnima7043-2056c
-    retired_at: '2026-12-05T21:50:00Z'
 - id: dod-omn24562-guard-exit69-retry
   description: 'AC16: one read that exits 69 is retried and judged, two leave the guard unchecked with nothing sent (failing control: the two-refusal test fails if the guard clears unread, the one-refusal test fails if the retry is dropped).'
   source: manual
@@ -495,3 +314,199 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/handlers/scm/test_scm_duplicate_guard_exit69_retry_omn24562.py -q -n 0 --no-cov -p no:randomly
     cwd: .
+- id: dod-omn24562-outbox-flush-runtime-trigger
+  description: 'a due runtime tick runs one flush pass and returns a completed run event, a tick inside the interval runs none, and a failed publish or an unreadable flush overlay returns a failed run event. The contract declares the flush topics and the schedule-run terminal topic, and uses the existing shared schedule overlay document model. Failing controls: removing the interval mark fails the early-tick test; the original private overlay model fails the shared-model contract test.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_tenant_outbox_flush_scheduled_effect -q -n 0 --no-cov -p no:randomly
+    cwd: .
+  supersedes_ac_binding:
+  - item: dod-omn24562-thermal-guard-ac2
+    label: AC2
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 carries AC1 only, so AC2 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-thermal-guard-ac2 still runs its own tests.'
+    retired_by: q-auto6993-0856
+    retired_at: '2026-12-04T09:30:00Z'
+  - item: dod-omn24562-thermal-guard-overlay-model-tests
+    label: AC3
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 carries AC1 only, so AC3 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-thermal-guard-overlay-model-tests still runs its own tests.'
+    retired_by: q-auto6993-0856
+    retired_at: '2026-12-04T09:30:00Z'
+  - item: dod-omn24562-observability-overlay-model-tests
+    label: AC5
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 carries AC1 only, so AC5 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-observability-overlay-model-tests still runs its own tests.'
+    retired_by: q-auto6993-0856
+    retired_at: '2026-12-04T09:30:00Z'
+  - item: dod-omn24562-tenant-key-overlay-model-tests
+    label: AC4
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 carries AC1 only, so AC4 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-tenant-key-overlay-model-tests still runs its own tests.'
+    retired_by: q-auto6993-0856
+    retired_at: '2026-12-04T09:30:00Z'
+  - item: dod-omn24562-unit-file-scoped-root
+    label: AC8
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 carries AC1 only, so AC8 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-unit-file-scoped-root still runs its own tests.'
+    retired_by: q-auto6993-0856
+    retired_at: '2026-12-04T09:30:00Z'
+  - item: dod-omn24562-unit-file-scoped-root-detect-paths
+    label: AC8
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 carries AC1 only, so AC8 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-unit-file-scoped-root-detect-paths still runs its own tests.'
+    retired_by: q-auto6993-0856
+    retired_at: '2026-12-04T09:30:00Z'
+  - item: dod-omn24562-lint-split-parallel
+    label: AC6
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 carries AC1 only, so AC6 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-lint-split-parallel still runs its own tests.'
+    retired_by: q-auto6993-0856
+    retired_at: '2026-12-04T09:30:00Z'
+  - item: dod-omn24562-tui-refusal-note-stable
+    label: AC9
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 carries AC1 only, so AC9 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-tui-refusal-note-stable still runs its own tests.'
+    retired_by: q-auto6993-0856
+    retired_at: '2026-12-04T09:30:00Z'
+  - item: dod-omn24562-suite-admission-both-ways
+    label: AC7
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 carries AC1 only, so AC7 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-suite-admission-both-ways still runs its own tests.'
+    retired_by: q-auto6993-0856
+    retired_at: '2026-12-04T09:30:00Z'
+  - item: dod-omn24562-unit-file-scoped-root-reference-cache
+    label: AC8
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 carries AC1 only, so AC8 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-unit-file-scoped-root-reference-cache still runs its own tests.'
+    retired_by: q-auto6993-0856
+    retired_at: '2026-12-04T09:30:00Z'
+  - item: dod-omn24562-customer-key-removal
+    label: AC8
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 carries AC1 only, so AC8 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-customer-key-removal still runs its own tests.'
+    retired_by: q-auto6993-0856
+    retired_at: '2026-12-04T09:30:00Z'
+  - item: dod-omn24562-windowed-read-every-exposure
+    label: AC8
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 carries AC1 only, so AC8 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-windowed-read-every-exposure still runs its own tests.'
+    retired_by: q-auto6993-0856
+    retired_at: '2026-12-04T09:30:00Z'
+  - item: dod-omn24562-fixture-readers-on
+    label: AC9
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 carries AC1 only, so AC9 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-fixture-readers-on still runs its own tests.'
+    retired_by: q-auto6993-0856
+    retired_at: '2026-12-04T09:30:00Z'
+  - item: dod-omn24562-responder-reader-ac10
+    label: AC10
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 carries AC1 only, so AC10 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-responder-reader-ac10 still runs its own tests.'
+    retired_by: q-auto6993-0856
+    retired_at: '2026-12-04T09:30:00Z'
+  - item: dod-omn24562-additive-latency-no-wall-clock
+    label: AC10
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 carries AC1 only, so AC10 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-additive-latency-no-wall-clock still runs its own tests.'
+    retired_by: q-auto6993-0856
+    retired_at: '2026-12-04T09:30:00Z'
+  - item: dod-omn24562-etcd-lab-members-overlay-model-tests
+    label: AC11
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 carries AC1 only, so AC11 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-etcd-lab-members-overlay-model-tests still runs its own tests.'
+    retired_by: q-auto6993-0856
+    retired_at: '2026-12-04T09:30:00Z'
+  - item: dod-omn24562-tenant-outbox-flush-ac5
+    label: AC12
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 carries AC1 only, so AC12 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-tenant-outbox-flush-ac5 still runs its own tests.'
+    retired_by: q-auto6993-0856
+    retired_at: '2026-12-04T09:30:00Z'
+  - item: dod-omn24562-outbox-flush-store-scratch-pg
+    label: AC12
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 carries AC1 only, so AC12 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-outbox-flush-store-scratch-pg still runs its own tests.'
+    retired_by: q-auto6993-0856
+    retired_at: '2026-12-04T09:30:00Z'
+  - item: dod-omn24562-outbox-flush-autowires-bare
+    label: AC12
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 carries AC1 only, so AC12 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-outbox-flush-autowires-bare still runs its own tests.'
+    retired_by: q-auto6993-0856
+    retired_at: '2026-12-04T09:30:00Z'
+  - item: dod-omn24562-outbox-flush-refusals-by-name
+    label: AC12
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 carries AC1 only, so AC12 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-outbox-flush-refusals-by-name still runs its own tests.'
+    retired_by: q-auto6993-0856
+    retired_at: '2026-12-04T09:30:00Z'
+  - item: dod-omn24562-outbox-flush-strict-composed-wiring
+    label: AC12
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 carries AC1 only, so AC12 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-outbox-flush-strict-composed-wiring still runs its own tests.'
+    retired_by: q-auto6993-0856
+    retired_at: '2026-12-04T09:30:00Z'
+  - item: dod-omn24562-dupguard-lane-token
+    label: AC11
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 carries AC1 only, so AC11 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-dupguard-lane-token still runs its own tests.'
+    retired_by: q-auto6993-0856
+    retired_at: '2026-12-04T09:30:00Z'
+  - item: dod-omn24562-outbox-flush-overlay-and-entry
+    label: AC12
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 carries AC1 only, so AC12 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-outbox-flush-overlay-and-entry still runs its own tests.'
+    retired_by: q-auto6993-0856
+    retired_at: '2026-12-04T09:30:00Z'
+  - item: dod-omn24562-flush-schedule-overlay-model
+    label: AC12
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 carries AC1 only, so AC12 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-flush-schedule-overlay-model still runs its own tests.'
+    retired_by: q-auto6993-0856
+    retired_at: '2026-12-04T09:30:00Z'
+  - item: dod-omn24562-alarm-router-runtime-interpreter
+    label: AC13
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 carries AC1 only, so AC13 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-alarm-router-runtime-interpreter still runs its own tests.'
+    retired_by: q-auto6993-0856
+    retired_at: '2026-12-04T09:30:00Z'
+  - item: dod-omn24562-reader-bus-session-lane-resolution
+    label: AC13
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 carries AC1 only, so AC13 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-reader-bus-session-lane-resolution still runs its own tests.'
+    retired_by: q-auto6993-0856
+    retired_at: '2026-12-04T09:30:00Z'
+  - item: dod-omn24562-silent-alarm-append-bus-command
+    label: AC13
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 carries AC1 only, so AC13 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-silent-alarm-append-bus-command still runs its own tests.'
+    retired_by: q-auto6993-0856
+    retired_at: '2026-12-04T09:30:00Z'
+  - item: dod-omn24562-census-unit-workspace-root
+    label: AC14
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 carries AC1 only, so AC14 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-census-unit-workspace-root still runs its own tests.'
+    retired_by: q-auto6993-0856
+    retired_at: '2026-12-04T09:30:00Z'
+  - item: dod-omn24562-goal-trace-failure-notice
+    label: AC15
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 carries AC1 only, so AC15 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-goal-trace-failure-notice still runs its own tests.'
+    retired_by: q-auto6993-0856
+    retired_at: '2026-12-04T09:30:00Z'
+  - item: dod-omn24562-guard-exit69-retry
+    label: AC16
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 carries AC1 only, so AC16 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-guard-exit69-retry still runs its own tests.'
+    retired_by: q-redomnima6993-2056c
+    retired_at: '2026-12-05T22:10:00Z'
+context:
+  ac_binding_provenance:
+    dod-omn24562-outbox-flush-runtime-trigger:
+    - label: AC1
+      criterion_hash: 776c6d20ff3cd3fcc63052e9c32d554fdd267fa950c69ac0b4e54f16a2cd6ac6
+      proposed_by: q-redomnima6993-2056c
