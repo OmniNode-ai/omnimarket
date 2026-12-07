@@ -41,7 +41,6 @@ Design notes (mirrors ``generation_publisher.py``, OMN-13004)
 
 from __future__ import annotations
 
-import hashlib
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -96,7 +95,7 @@ from omnimarket.nodes.node_model_setup_effect.credential_output import (
     credential_expiry_warning as credential_expiry_warning,
 )
 from omnimarket.nodes.node_model_setup_effect.credential_output import (
-    registration_metadata,
+    registration_event_fields,
 )
 
 _SOURCE_TOOL = "omnimarket-tenant-credential-intake"
@@ -302,11 +301,6 @@ class ProtocolCredentialEventBus(Protocol):
         *,
         key: bytes | None = None,
     ) -> None: ...
-
-
-def credential_fingerprint(value: str) -> str:
-    """First 8 hex characters of sha256(value): the local secret store's rule (OMN-19985)."""
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()[:8]
 
 
 def mint_api_key_ref(tenant_id: str, provider: str) -> str:
@@ -682,11 +676,8 @@ async def register_inference_credential(
         api_key_ref=api_key_ref,
         models=request.models,
         expected_version=request.expected_version,
-        metadata=registration_metadata(request, plan, model),
-        # OMN-27008: the hosted path sends both, as the local path does, so the
-        # writer stores them instead of NULL. The fingerprint cannot recover the key.
-        fingerprint=credential_fingerprint(request.key_value.get_secret_value()),
-        set_at=datetime.now(UTC),
+        # OMN-27008: metadata, fingerprint and set_at, so the writer stores them.
+        **registration_event_fields(request, plan, model),
         expires_at=request.expires_at,
         bound_host=request.bound_host,
         workspace_id=request.workspace_id,
