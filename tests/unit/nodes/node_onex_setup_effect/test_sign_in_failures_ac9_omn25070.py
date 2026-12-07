@@ -284,12 +284,12 @@ async def test_a_sign_in_that_fails_twice_says_what_to_do_instead(
             await sup.settle(pilot, 10)
             said = app.screen.query_one("#gate-said", Static).render()
             shown.append(" ".join(str(said).split()))
-        assert "Choose Login to try again" in shown[0]
+        assert "Choose Sign in to try again" in shown[0]
         assert "run onex login in your terminal to see why" in shown[1]
         assert "try again" not in shown[1]
         text = " ".join(sup.screen_text(app).split())
         assert "run onex login in your terminal" in text, text
-        assert "Exit" in text, text
+        assert "Quit" in text, text
 
 
 # F4
@@ -377,7 +377,8 @@ async def test_a_logout_the_server_did_not_confirm_says_so(
         assert cli_tui.signed_in_account() is None
         assert isinstance(app.screen, cli_tui.SignInScreen) is gated
         shown = _shown(app)
-        assert "You are signed out on this machine" in shown, shown
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 29): one name each thing: "this computer".
+        assert "You are signed out on this computer" in shown, shown
         assert UNCONFIRMED in shown, shown
         assert "Check your connection" in shown, shown
         text = sup.screen_text(app)

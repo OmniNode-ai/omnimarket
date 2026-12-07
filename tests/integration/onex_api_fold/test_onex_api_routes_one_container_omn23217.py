@@ -98,11 +98,11 @@ async def read_from_the_runtime(
     contract_paths: Iterable[Path], wanted: list[dict[str, str]], monkeypatch: Any
 ) -> dict[tuple[str, str], str | None]:
     """For each identity, the mount prefix that answered it, or None on a fall-through."""
-    monkeypatch.setattr(
-        AsgiMounts,
-        "_build",
-        staticmethod(lambda mount, *_: stand_in(mount.path_prefix)),
-    )
+
+    def build(_self: Any, mount: Any, _contract_path: Any) -> Any:
+        return stand_in(mount.path_prefix)
+
+    monkeypatch.setattr(AsgiMounts, "_build", build)
     manifest = discover_contracts_from_paths(list(contract_paths))
     assert manifest.total_errors == 0
     server = ServiceHealth(runtime=MagicMock(), port=0, host="127.0.0.1")

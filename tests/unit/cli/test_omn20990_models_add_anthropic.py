@@ -150,9 +150,10 @@ class TestModelsAddAnthropicRefusedKey:
         result = _add()
 
         assert result.exit_code != 0
-        assert "PROVIDER_AUTH_FAILED (HTTP 401)" in result.output
-        assert "invalid x-api-key" in result.output
-        assert "Nothing was stored." in result.output
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 1): a refused key is one plain line by the provider's label; no typed code and no provider text.
+        assert "Anthropic refused this key. Nothing was saved." in result.output
+        assert "invalid x-api-key" not in result.output
+        assert "PROVIDER_AUTH_FAILED" not in result.output
 
     def test_models_add_anthropic_refused_key_stores_nothing_and_tests_nothing(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -238,7 +239,9 @@ class TestModelsAddAnthropicAcceptedKey:
         _, delegate = _arrange(monkeypatch, tmp_path)
         result = _add()
 
-        assert delegate.pins == ["byok-anthropic"]
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 13): a new Anthropic
+        # key is tested on the native Messages route, the default plan.
+        assert delegate.pins == ["byok-anthropic-native"]
         assert re.search(
             r"^Anthropic +✓ answered \(claude-haiku-5-5\)$", result.output, re.M
         )
@@ -259,7 +262,9 @@ class TestCatalogueRowAndRequestShape:
     def test_the_row_is_a_customer_only_surface_on_the_compatibility_endpoint(
         self,
     ) -> None:
-        row = resolve_byok_provider_backend("anthropic")
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 13): the compatibility
+        # row is no longer the default plan, so it is named explicitly.
+        row = resolve_byok_provider_backend("anthropic", "api")
         assert row is not None
         assert row.backend_id == "byok-anthropic"
         assert row.mirrors_house_rung is False

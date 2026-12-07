@@ -53,6 +53,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # 0ecba67c8fee: omnibase_infra#6201 (OMN-26495) vendors the overlay store migration 0002_add_operator_paths.sql; core is unchanged.
 # 277c1f2fe0b2: omnibase_infra dev 20261128050503 (OMN-26706 moves omnimarket here) locks core 94ed7507315d, which carries the lane work types (omnibase_core#2381).
 # 5e0a666bc857: omnibase_infra 0.38.88 locks core 6b3bad5d9476 (0.47.82), which carries the onex.cli.help entry-point metadata reader (OMN-26615).
+# 306a044050b5: omnibase_infra dev 20261130193341 (OMN-26781 moves omnimarket here) carries the MCP mount and tool adapter (omnibase_infra#6323) and locks core 6b3bad5d9476.
 # d42c33536fe7: omnibase_infra dev 20261202081741 (omnibase-infra 0.38.91, omnibase_infra#6462; OMN-25728 moves omnimarket here) locks core 6b3bad5d9476.
 INFRA_CORE_TAGS: tuple[tuple[str, str], ...] = (
     ("091013fd7adb", "dev-20261030152335-66d35d2283c3"),
@@ -81,6 +82,7 @@ INFRA_CORE_TAGS: tuple[tuple[str, str], ...] = (
     ("c2bc2ccf8f10", "dev-20261120075721-2a9efbda3548"),
     ("277c1f2fe0b2", "dev-20261127051535-94ed7507315d"),
     ("5e0a666bc857", "dev-20261129034636-6b3bad5d9476"),
+    ("306a044050b5", "dev-20261129034636-6b3bad5d9476"),
     ("d42c33536fe7", "dev-20261129034636-6b3bad5d9476"),
 )
 

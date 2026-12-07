@@ -95,7 +95,7 @@ def _bind_runtime(
     )
     original_build = AsgiMounts._build
 
-    def build(self: AsgiMounts, mount: Any, contract_path: Path) -> Any:
+    def build(self: Any, mount: Any, contract_path: Any) -> Any:
         if "node_inference_credentials" in mount.factory:
             return original_build(self, mount, contract_path)
         return _stand_in(mount.path_prefix)
