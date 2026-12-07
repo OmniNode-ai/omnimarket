@@ -116,6 +116,11 @@ def resolve_db_url(environ: Mapping[str, str] | None = None) -> str:
     )
 
 
+async def _connect(dsn: str) -> asyncpg.Connection:
+    """The one place this module opens a database connection, from the DSN the caller resolved."""
+    return await asyncpg.connect(dsn)  # no-contract-check: DSN-injected boundary
+
+
 def _run[T](coro: Coroutine[Any, Any, T]) -> T:
     """Run one database call; the serve calls the handler from a worker thread with no loop."""
     return asyncio.run(coro)
@@ -164,7 +169,7 @@ class PostgresLedgerStore:
         self._source = source
 
     async def _fetch(self, sql: str, *args: object) -> list[asyncpg.Record]:
-        conn = await asyncpg.connect(self._dsn)
+        conn = await _connect(self._dsn)
         try:
             return list(await conn.fetch(sql, *args))
         finally:
@@ -199,7 +204,7 @@ class PostgresLedgerStore:
         return _run(self._append(request_id, blocks))
 
     async def _append(self, request_id: UUID, blocks: list[str]) -> ModelBusAppend:
-        conn = await asyncpg.connect(self._dsn)
+        conn = await _connect(self._dsn)
         try:
             async with conn.transaction():
                 await conn.execute(ADVISORY_LOCK, f"work-ledger:{self._ledger_id}")
