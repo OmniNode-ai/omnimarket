@@ -187,6 +187,7 @@ from omnimarket.handlers.routing.input_token_bound import clamp_max_tokens
 from omnimarket.handlers.routing.local_byok_route import (
     LocalModelRecheck,
     is_registered_named_connection_route,
+    local_model_tests_recorded,
     model_budget_backend,
     model_output_budget,
     next_chosen_model_byok_route,
@@ -2366,7 +2367,16 @@ class LocalDelegationDispatchPort:
         # again about those that failed over five minutes ago. Off the event
         # loop: a server that does not answer holds the question for 3 seconds.
         rechecked: tuple[LocalModelRecheck, ...] = ()
-        if backend_id is None and model is None and probe_walk is None:
+        # Amended 2026-12-07 (OMN-26620, Tests Split 7/20 on #7450): only when a
+        # test was recorded. The thread hop yields the event loop, which let a
+        # second run's preparation interleave with this one's and spend both
+        # runs' budgets before either reached its model.
+        if (
+            backend_id is None
+            and model is None
+            and probe_walk is None
+            and local_model_tests_recorded()
+        ):
             rechecked = await asyncio.to_thread(recheck_failed_local_models)
         if backend_id is None and probe_walk is None:
             # OMN-19442: a customer's one declared local model answers a class

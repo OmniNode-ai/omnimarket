@@ -701,10 +701,25 @@ def recheck_failed_local_models(
     return tuple(checked)
 
 
+def local_model_tests_recorded() -> bool:
+    """True when any local model test was ever recorded on this machine.
+
+    Amended 2026-12-07 (OMN-26620, Tests Split 7/20 on #7450): with none
+    recorded no local model failed a test, so a run neither re-asks a server
+    nor re-reads the overlay for failed models.
+    """
+    return local_model_tests_path().is_file()
+
+
 def skipped_local_model_routes(
     task_type: str,
 ) -> tuple[ModelResolvedDelegationBackend, ...]:
     """The declared local models routing leaves out: each failed its last test."""
+    # Amended 2026-12-07 (OMN-26620, Tests Split 7/20 on #7450): with no test
+    # recorded no model failed one, so the overlay is not read and parsed again
+    # on every unpinned run.
+    if not local_model_tests_recorded():
+        return ()
     return tuple(
         route
         for route in _declared_local_model_routes(task_type)
