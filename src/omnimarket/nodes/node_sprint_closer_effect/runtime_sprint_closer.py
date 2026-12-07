@@ -26,6 +26,10 @@ import yaml
 if TYPE_CHECKING:
     from temporalio.client import Client
 
+from omnimarket.models.temporal_run_bounds import (
+    DEFAULT_EXECUTION_TIMEOUT,
+    schedule_execution_timeout,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
     live_sources_from_env,
 )
@@ -134,6 +138,7 @@ async def create_schedule(
             plan.model_dump_json(),
             id=f"{schedule_id}-run",
             task_queue=queue,
+            execution_timeout=schedule_execution_timeout(every),
         ),
         spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=every, offset=offset)]),
         policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
@@ -168,6 +173,7 @@ async def start_seen_running(
         id=wf_id,
         task_queue=queue,
         id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
+        execution_timeout=DEFAULT_EXECUTION_TIMEOUT,
         start_signal=SEEN_RUNNING_SIGNAL,
         start_signal_args=[change],
     )
@@ -273,6 +279,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     sources = live_sources_from_env(_home_root(ap, args.home_root))
     outcomes = []
+    failed: list[str] = []
     for tid in sources.list_ticket_ids(plan):
         try:
             outcome = sources.run_ticket(plan, tid)
@@ -282,6 +289,7 @@ def main(argv: list[str] | None = None) -> int:
             sys.stderr.write(
                 json.dumps({"ticket_id": tid, "error": str(exc)[:500]}) + "\n"
             )
+            failed.append(tid)
             continue
         outcomes.append(outcome)
         line = outcome.model_dump_json()
@@ -296,4 +304,5 @@ def main(argv: list[str] | None = None) -> int:
         ).model_dump_json()
         + "\n"
     )
-    return 0
+    # a ticket whose close attempt raised stays open: the run says so in its exit code
+    return 1 if failed else 0
