@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from omnimarket.nodes.node_ruling_register_effect.models.model_ruling_register_effect import (
@@ -10,7 +12,7 @@ from omnimarket.nodes.node_ruling_register_effect.models.model_ruling_register_e
 )
 
 
-def _route(total: int) -> ModelRulingRoute:
+def _route(total: Any) -> ModelRulingRoute:
     return ModelRulingRoute(
         kind=EnumRouteKind.INMEMORY,
         timeout_seconds=25,
@@ -25,7 +27,7 @@ def _route(total: int) -> ModelRulingRoute:
 @pytest.mark.unit
 def test_total_timeout_is_positive() -> None:
     with pytest.raises(ValueError, match="valid integer"):
-        _route(None)  # type: ignore[arg-type]
+        _route(None)
     assert _route(25).total_timeout_seconds == 25
     with pytest.raises(ValueError, match="greater than or equal"):
         _route(0)
