@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import time
 import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -30,17 +31,29 @@ from omnimarket.nodes.node_convergence_orchestrator.handlers.protocols import (
 
 
 class DispatchConvergenceUnits:
-    """Sends the overlay's mode command to every declared host and returns one typed result per host."""
+    """Sends the overlay's mode command to every declared host and returns one typed result per host.
+
+    With ``start_window_seconds`` set, a host whose turn comes later than that after the dispatch
+    started (a later wave, when there are more hosts than ``max_parallel_units``) is not sent and
+    reads ``timed_out``: each send is capped at the runtime dispatch budget, so a send started
+    after the window could end past the runtime's dispatch deadline and be abandoned there.
+    """
 
     def __init__(
         self,
         overlay: ModelConvergenceOrchestratorOverlay,
         sender: ProtocolConvergenceLabWorkSender,
         new_id: Callable[[], str] = lambda: uuid.uuid4().hex[:16],
+        *,
+        start_window_seconds: float | None = None,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self._overlay = overlay
         self._sender = sender
         self._new_id = new_id
+        self._start_window = start_window_seconds
+        self._monotonic = monotonic
+        self._started_at = 0.0
 
     def request_for(self, row: ModelConvergenceHostRow) -> ModelLabWorkUnitRequest:
         lab_work = self._overlay.lab_work
@@ -63,11 +76,25 @@ class DispatchConvergenceUnits:
         )
 
     def dispatch(self) -> tuple[ModelConvergenceHostResult, ...]:
+        self._started_at = self._monotonic()
         with ThreadPoolExecutor(max_workers=self._overlay.max_parallel_units) as pool:
             return tuple(pool.map(self._process, self._overlay.hosts))
 
     def _process(self, row: ModelConvergenceHostRow) -> ModelConvergenceHostResult:
         request = self.request_for(row)
+        late = self._monotonic() - self._started_at
+        if self._start_window is not None and late > self._start_window:
+            return self._result(
+                row,
+                request,
+                EnumConvergenceHostOutcome.TIMED_OUT,
+                detail=(
+                    f"not sent: this host's turn came {late:.1f}s into the run, past the "
+                    f"{self._start_window:g}s start window inside which a send capped at the "
+                    "runtime dispatch budget still ends before the runtime's dispatch deadline; "
+                    "declare max_parallel_units at least the number of hosts"
+                ),
+            )
         try:
             receipt = self._sender.send(request)
         except Exception as exc:
