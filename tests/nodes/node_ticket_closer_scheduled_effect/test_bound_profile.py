@@ -361,3 +361,15 @@ def test_status_line_counts_every_outcome_kind() -> None:
         == "STATUS ticket-closer candidates_read=true examined=4 flipped=1 "
         "held=1 verify_not_run=1 write_refused=1 unread=none"
     )
+
+
+def test_the_overlay_workspace_config_root_is_an_optional_declared_key() -> None:
+    base = yaml.safe_load(FIXTURE.read_text(encoding="utf-8"))
+    assert (
+        ModelTicketCloserScheduleOverlay.model_validate(base).workspace_config_root
+        is None
+    )
+    declared = ModelTicketCloserScheduleOverlay.model_validate(
+        {**base, "workspace_config_root": "/etc/onex/workspace-config"}
+    )
+    assert declared.workspace_config_root == "/etc/onex/workspace-config"

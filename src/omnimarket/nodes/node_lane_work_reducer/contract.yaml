@@ -212,8 +212,11 @@ state_machine:
     trigger: start
     priority: 1
     actions:
-    - action_name: arm_worker_deadline
+    - action_name: start_worker
       action_type: node
+      action_config:
+      - - awaits
+        - 'true'
   - version: {major: 1, minor: 0, patch: 0}
     transition_name: awaiting_worker_to_confirming_claim_on_worker_started
     from_state: awaiting_worker

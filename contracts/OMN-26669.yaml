@@ -90,6 +90,14 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_tenant_topic_provision_effect/test_runtime_entry.py -q -n 0 --no-cov -k ac5"
         cwd: "."
+  - id: "dod-omn26669-ac1-golden-chain-after-dev-merge"
+    description: "The golden chain runs the command through the node's contract topics on the in-memory bus at the head that carries current dev, creates the whole set once and creates none on the second run."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_tenant_topic_provision_effect/test_golden_chain_tenant_topic_provision_effect.py -q -n 0 --no-cov"
+        cwd: "."
   - id: "dod-omn26669-integration-proof-dev-lane"
     description: "On a lab host, against the dev lane broker with a test tenant: the first run creates the set, the second creates none and a consumer reads every topic. Hosted CI holds no lab broker, so only the local Done gate runs this unbound check; it binds no criterion here because a bound item the hosted job cannot run fails its must-fail control, and the dev-lane reading is carried by the pull request's Lab line."
     source: "manual"

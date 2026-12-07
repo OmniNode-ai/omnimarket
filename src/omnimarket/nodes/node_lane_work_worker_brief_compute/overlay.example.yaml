@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# Bootstrap values for the worker brief generator. The runtime resolves its overlay through the settings
+# store first; this file is read only until the store holds the overlay.
+schema_version: lane_work_worker_brief.v1
+brief_file_suffix: worker-brief.md
+log_excerpt_limit: 4000
+default_task: >-
+  Read the failing check's log, find the cause, fix it at the cause with a failing test first, commit, and
+  push once. Report the cause you found in your first message to the orchestrator.
+task_by_verdict:
+  log_read: >-
+    The failing check's log is below. Find the cause, fix it at the cause with a failing test first, commit,
+    and push once.
+  cause_unknown: >-
+    A first reading found no cause. Read the full log of the failing check again, name the cause or say
+    what you could not read, and stop; do not guess a fix.
+# Standing rules for a worker of the lane work orchestrator, taken from the lane brief standing rules and
+# narrowed to what a worker does. The node, not the worker, proves, posts and hands off.
+standing_rules:
+  - id: scope
+    text: Work only on the one pull request and failing check named above. Do not touch any other pull request.
+  - id: worker_actions
+    text: >-
+      You read a log, find a cause, fix, commit and push. Proving on the lab, posting comments, handing off,
+      arming and merging are node actions; never do them yourself.
+  - id: test_first
+    text: Reproduce the red first with a failing test, fix it at its cause, and push once.
+  - id: no_bypass
+    text: >-
+      Never bypass, skip or weaken a check. Never use --no-verify, -n, core.hooksPath, SKIP= or any
+      environment switch that turns a hook off. A refused commit or push is a result to report.
+  - id: git_state
+    text: >-
+      Work in your own worktree only. Never stash. Never change git state in a shared checkout. Never run
+      git fetch, pull or ls-remote against GitHub from a lane.
+  - id: github_reads
+    text: >-
+      Lanes do not read GitHub. Read pull request state and CI from the local watcher state and the failing
+      job's log through the onex scm job-log verb.
+  - id: focused_tests
+    text: Run focused tests only (one file or -k). Send any wider run to the lab placement.
+  - id: secrets
+    text: Never print, copy or commit a credential value.
+  - id: reporting
+    text: >-
+      Send one message to the orchestrator at terminal. No progress messages. A block is reported once, with
+      evidence, and you stop.
