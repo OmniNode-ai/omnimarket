@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT
 """Run the machine principal grant audit script and parse its output (OMN-21622).
 
-The script's logic is never reimplemented: this handler resolves the issuer's overlay
-file on the host, runs the audit script with the overlay's paths and role, and parses
+The script's logic is never reimplemented: this handler reads the issuer's overlay
+file path from the deployment overlay, runs the audit script with the overlay's paths and role, and parses
 what it prints into a typed result. No secret is read or printed; nothing is written.
 """
 
@@ -72,7 +72,7 @@ def load_deployment_overlay() -> ModelPrincipalGrantAuditDeployment | None:
             "script",
             "grants_file",
             "issuer_container",
-            "overlay_mount_target",
+            "overlay_source",
             "ledger_file",
             "role",
             "timeout_seconds",
@@ -84,7 +84,7 @@ def load_deployment_overlay() -> ModelPrincipalGrantAuditDeployment | None:
             script=raw["script"],
             grants_file=raw["grants_file"],
             issuer_container=raw["issuer_container"],
-            overlay_mount_target=raw["overlay_mount_target"],
+            overlay_source=raw["overlay_source"],
             ledger_file=raw["ledger_file"],
             role=raw["role"],
             timeout_seconds=raw["timeout_seconds"],
@@ -141,29 +141,12 @@ class HandlerPrincipalGrantAudit:
             raise PrincipalGrantAuditConfigurationError("overlay not configured")
         steps: list[ModelPrincipalGrantAuditStep] = []
         errors: list[str] = []
-        inspect_argv = [
-            "docker",
-            "inspect",
-            "--format",
-            '{{range .Mounts}}{{if eq .Destination "'
-            + deployment.overlay_mount_target
-            + '"}}{{.Source}}{{end}}{{end}}',
-            deployment.issuer_container,
-        ]
-        inspect = self._run(inspect_argv)
-        steps.append(
-            ModelPrincipalGrantAuditStep(
-                step="inspect",
-                argv=tuple(inspect_argv),
-                exit_code=inspect.returncode,
-                detail=_tail(inspect.stdout or inspect.stderr),
-            )
-        )
-        source = inspect.stdout.strip()
-        if inspect.returncode != 0 or not source:
-            errors.append(f"issuer container {deployment.issuer_container} unreadable")
+        source_path = _resolve(request.registry_root, deployment.overlay_source)
+        source = str(source_path)
+        if not source_path.is_file():
+            errors.append(f"issuer overlay file {source} unreadable")
             return ModelPrincipalGrantAuditResult(
-                status="container_unreadable",
+                status="overlay_unreadable",
                 exit_code=2,
                 steps=tuple(steps),
                 errors=tuple(errors),
