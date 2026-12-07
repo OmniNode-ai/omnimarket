@@ -85,7 +85,10 @@ class KafkaHookSource:
         from aiokafka import AIOKafkaConsumer, TopicPartition
 
         protocol, login = self._client_login()
+        # Named here so the start fetches the topic's metadata (a consumer with no topic knows no partitions);
+        # with no group the subscription is dropped below and every partition is assigned by hand.
         consumer = AIOKafkaConsumer(
+            topic,
             bootstrap_servers=self._bootstrap,
             enable_auto_commit=False,
             group_id=None,
@@ -96,10 +99,8 @@ class KafkaHookSource:
         try:
             partitions = consumer.partitions_for_topic(topic)
             if not partitions:
-                await consumer.topics()  # refreshes the cluster metadata
-                partitions = consumer.partitions_for_topic(topic)
-            if not partitions:
                 raise HookSourceError(f"{topic} has no partitions this login can see")
+            consumer.unsubscribe()
             assigned = [TopicPartition(topic, p) for p in sorted(partitions)]
             consumer.assign(assigned)
             ends = await consumer.end_offsets(assigned)
