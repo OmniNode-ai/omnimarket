@@ -7,6 +7,8 @@ from datetime import timedelta
 from temporalio import workflow
 from temporalio.common import RetryPolicy
 
+from omnimarket.models.temporal_run_bounds import ACTIVITY_SCHEDULE_TO_START
+
 READY_WORKFLOW_NAME = "MergedChangeReadReadyEdge"
 READY_ACTIVITY_NAME = "runner_read_ready_edge_tick"
 
@@ -24,6 +26,7 @@ class MergedChangeReadReadyEdge:
             workflow.get_last_completion_result(str),
             result_type=str,
             start_to_close_timeout=timedelta(seconds=tick_timeout_seconds),
+            schedule_to_start_timeout=ACTIVITY_SCHEDULE_TO_START,
             retry_policy=RetryPolicy(maximum_attempts=1),
         )
         return result

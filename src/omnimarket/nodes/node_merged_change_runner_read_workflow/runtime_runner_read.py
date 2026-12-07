@@ -35,6 +35,10 @@ from temporalio.client import Client
 
 from omnimarket.handlers.node_overlay_reader import load_structured_overlay
 from omnimarket.models.model_merged_change_reading import ModelMcrChange
+from omnimarket.models.temporal_run_bounds import (
+    DEFAULT_EXECUTION_TIMEOUT,
+    schedule_execution_timeout,
+)
 from omnimarket.nodes.node_merged_change_runner_read_workflow.handlers.handler_runner_reading_integration import (
     HandlerRunnerReadingIntegration,
 )
@@ -352,6 +356,9 @@ async def upsert_schedule(
             settings.tick_timeout_seconds,
             id=f"{cfg['workflow_id_prefix']}-watch",
             task_queue=task_queue,
+            execution_timeout=schedule_execution_timeout(
+                timedelta(seconds=settings.probe_interval_seconds)
+            ),
         ),
         spec=ScheduleSpec(
             intervals=[
@@ -390,6 +397,7 @@ async def start_once(
         build_plan(cfg, publish=publish).model_dump_json(),
         id=workflow_id,
         task_queue=task_queue,
+        execution_timeout=DEFAULT_EXECUTION_TIMEOUT,
     )
     out: dict[str, Any] = {"workflow_id": workflow_id, "run_id": handle.result_run_id}
     if wait:

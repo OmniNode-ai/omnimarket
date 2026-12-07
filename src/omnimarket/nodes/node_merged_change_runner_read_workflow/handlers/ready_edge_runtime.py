@@ -31,6 +31,7 @@ from omnimarket.models.lab_alarm_delivery import (
     ModelLabAlarmDeliveryRequest,
 )
 from omnimarket.models.model_runtime_host_reads import ModelRuntimeHostReadOverlay
+from omnimarket.models.temporal_run_bounds import DEFAULT_EXECUTION_TIMEOUT
 from omnimarket.nodes.node_dev_deploy_reading_effect.adapters.adapter_lab_facts import (
     RuntimeProbeSource,
 )
@@ -180,6 +181,7 @@ class ReadyEdgeActivities:
                 plan.model_dump_json(),
                 id=self._read_id(edge),
                 task_queue=self._task_queue,
+                execution_timeout=DEFAULT_EXECUTION_TIMEOUT,
                 id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
                 rpc_timeout=self._rpc_timeout,
             )

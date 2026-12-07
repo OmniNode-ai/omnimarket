@@ -16,7 +16,7 @@ requirements:
   - id: AC3
     statement: 'AC3: the NOT RUNNING count with and without a runner row is reported from the integration projection or ledger list -- falsifier: recount from the projection and fail if the reported counts differ'
   - id: AC4
-    statement: 'AC4: runner rows for every line whose step names the kind of reading are generated in one overlays PR with a test that fails when a generated row is removed -- falsifier: uv run pytest on the new overlays test at the pushed head and again with one generated row deleted'
+    statement: 'AC4: runner rows for every line whose step names the kind of reading are generated in one pull request to the repository that holds the runner overlay, with a test that fails when a generated row is removed -- falsifier: uv run pytest on the new overlay test at the pushed head and again with one generated row deleted'
   - id: AC5
     statement: 'AC5: the report states how many lines are read mechanically and the seconds per full read -- falsifier: rerun one full read on h201 and fail if the measured seconds differ from the report by more than the stated margin'
 evidence_requirements:
@@ -56,7 +56,7 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/nodes/node_merged_change_runner_read_workflow/test_runner_read_workflow.py -q --no-cov -n 0 -p no:randomly -k merge_facts_counts
     cwd: .
 - id: dod-omn25484-ac4
-  description: Pending. The runner rows belong to the overlays repository and its own test; this pull request maps the reader's no_declared_runner step to the needs_reader gap class.
+  description: Pending. The runner rows belong to the repository that holds the runner overlay, with its own test; this pull request maps the reader's no_declared_runner step to the needs_reader gap class.
   source: manual
   binds_ac:
   - AC4

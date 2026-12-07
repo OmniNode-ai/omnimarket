@@ -20,6 +20,8 @@ from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError
 
+from omnimarket.models.temporal_run_bounds import ACTIVITY_SCHEDULE_TO_START
+
 with workflow.unsafe.imports_passed_through():
     from pydantic import TypeAdapter
 
@@ -87,6 +89,7 @@ class MergedChangeReadingWorkflow:
                     args=[argv, stdin_text],
                     activity_id=activity_id,
                     start_to_close_timeout=timeout,
+                    schedule_to_start_timeout=ACTIVITY_SCHEDULE_TO_START,
                     heartbeat_timeout=timeout,
                     retry_policy=retry,
                 )
