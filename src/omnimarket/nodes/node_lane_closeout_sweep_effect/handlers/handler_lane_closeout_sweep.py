@@ -120,12 +120,18 @@ def _pid_alive(pid_file: Path) -> bool:
 
 
 def _inside(cwds: list[str], *paths: Path | None) -> bool:
+    # /proc/<pid>/cwd names the resolved path; a runs root reached through a symlink (~/lab-run ->
+    # /data/lab-run on two lab hosts) never matched it, and live lanes were closed out (OMN-23404).
+    resolved = [os.path.realpath(cwd) for cwd in cwds]
     for path in paths:
         if path is None:
             continue
-        prefix = str(path)
-        if any(cwd == prefix or cwd.startswith(prefix + "/") for cwd in cwds):
-            return True
+        for prefix in {str(path), os.path.realpath(path)}:
+            if any(
+                cwd == prefix or cwd.startswith(prefix + "/")
+                for cwd in (*cwds, *resolved)
+            ):
+                return True
     return False
 
 
