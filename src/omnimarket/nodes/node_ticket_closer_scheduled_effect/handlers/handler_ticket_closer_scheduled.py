@@ -25,6 +25,7 @@ from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayNotFoundError,
     load_structured_overlay,
 )
+from omnimarket.handlers.runtime_dispatch_budget import RUNTIME_DISPATCH_BUDGET_SECONDS
 from omnimarket.handlers.scheduled_overlay_refusal import ScheduledOverlayRefusalLatch
 from omnimarket.models.dod_closeout_sweep import (
     EnumCloseoutAction,
@@ -108,9 +109,12 @@ class HandlerTicketCloserScheduled:
         verifier: ProtocolCloserVerifier | None = None,
         writer: ProtocolTicketDoneWriter | None = None,
         environ: Mapping[str, str] | None = None,
-        clock: Callable[[], float] = time.monotonic,
+        run_budget_seconds: float = RUNTIME_DISPATCH_BUDGET_SECONDS,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self._schedule = schedule
+        self._run_budget = run_budget_seconds
+        self._monotonic = monotonic
         self._source: ProtocolCloserCandidateSource = source or UnreadCloserCandidates()
         self._verifier: ProtocolCloserVerifier = verifier or UnboundCloserVerifier()
         self._writer: ProtocolTicketDoneWriter = writer or RefusingDoneWriter()
@@ -119,7 +123,6 @@ class HandlerTicketCloserScheduled:
         )
         self._bound: CloserParts | None = None
         self._environ = environ
-        self._clock = clock
         self._last_run: datetime | None = None
         self._running = False
         self._refusals = ScheduledOverlayRefusalLatch(SCHEDULE_OVERLAY_ID)
@@ -187,6 +190,7 @@ class HandlerTicketCloserScheduled:
         schedule: ModelTicketCloserScheduleOverlay,
         now: datetime,
     ) -> ModelTicketCloserResult | None:
+        started_at = self._monotonic()
         source, verifier, writer = self._source, self._verifier, self._writer
         if (
             not self._injected
@@ -194,9 +198,7 @@ class HandlerTicketCloserScheduled:
         ):
             try:
                 if self._bound is None:
-                    self._bound = bound_closer_parts(
-                        schedule, self._env(), lambda: datetime.now(UTC)
-                    )
+                    self._bound = bound_closer_parts(schedule, self._env())
             except BoundProfileRefusedError as exc:
                 self._last_run = now
                 unread_reason = f"bound profile refused: {exc}"
@@ -252,14 +254,17 @@ class HandlerTicketCloserScheduled:
             return result
         outcomes: list[ModelCloserTicketOutcome] = []
         batch = candidates[: schedule.max_candidates_per_run]
-        started = self._clock()
         deferred = 0
+        # A candidate costs up to two bus calls (verify, then the done write), each bounded by the ticket timeout. The
+        # runtime abandons a tick dispatch at its deadline, so two budgets end a run between candidates (OMN-26316):
+        # the overlay's optional run_budget_seconds defers the rest once spent (the next run reads them again), and the
+        # runtime dispatch budget starts no candidate whose worst case would end past it (read as not run this run).
+        worst_case = 2 * (schedule.ticket_timeout_seconds or 0)
         for index, candidate in enumerate(batch):
-            # A run past the runtime's dispatch deadline is abandoned and reads the runtime as degraded, so the
-            # overlay's budget ends the run between candidates; the next run reads the deferred ones again.
+            elapsed = self._monotonic() - started_at
             if (
                 schedule.run_budget_seconds is not None
-                and self._clock() - started >= schedule.run_budget_seconds
+                and elapsed >= schedule.run_budget_seconds
             ):
                 deferred = len(batch) - index
                 _LOG.warning(
@@ -268,6 +273,18 @@ class HandlerTicketCloserScheduled:
                     deferred,
                 )
                 break
+            if elapsed + worst_case > self._run_budget:
+                outcomes.append(
+                    ModelCloserTicketOutcome(
+                        ticket_id=candidate.ticket_id,
+                        action=EnumCloserAction.VERIFY_NOT_RUN,
+                        reason=(
+                            f"not started: {elapsed:.0f}s into the run, a verify and write of up to "
+                            f"{worst_case}s would end past the {self._run_budget:g}s runtime dispatch budget"
+                        ),
+                    )
+                )
+                continue
             try:
                 reading = verifier.verify(
                     candidate.ticket_id, schedule.execution_audience
