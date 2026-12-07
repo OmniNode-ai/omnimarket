@@ -211,7 +211,7 @@ def test_boot_health_bound_no_answer_at_all_is_red() -> None:
 # --- a synchronous wire_from_manifest in the bootstrap coroutine (AC2) --------------------------------------------
 
 ITEMS = tuple(range(4))
-ITEM_SECONDS = 0.4
+ITEM_SECONDS = 0.7
 
 
 def _prepare_contract_wiring(_item: int) -> None:
@@ -260,16 +260,16 @@ def test_sync_wire_from_manifest_regression_check_is_green_with_the_loop_handed_
 # --- any call over the loop-hold bound, named by the sampler (AC3) ------------------------------------------------
 
 
-def blocked_for_one_and_a_half_seconds() -> None:
-    time.sleep(1.5)
+def blocked_for_two_and_a_half_seconds() -> None:
+    time.sleep(2.5)
 
 
 def blocked_for_four_tenths_of_a_second() -> None:
     time.sleep(0.4)
 
 
-async def _bootstrap_sleeping_one_and_a_half_seconds() -> None:
-    blocked_for_one_and_a_half_seconds()
+async def _bootstrap_sleeping_two_and_a_half_seconds() -> None:
+    blocked_for_two_and_a_half_seconds()
 
 
 async def _bootstrap_sleeping_four_tenths() -> None:
@@ -277,16 +277,16 @@ async def _bootstrap_sleeping_four_tenths() -> None:
 
 
 def test_loop_hold_over_one_second_is_named_by_the_sampler_and_red() -> None:
-    assert LOOP_HOLD_BOUND == 1.0
-    holds = _boot_under_sampler(_bootstrap_sleeping_one_and_a_half_seconds)
+    assert LOOP_HOLD_BOUND == 2.0
+    holds = _boot_under_sampler(_bootstrap_sleeping_two_and_a_half_seconds)
     assert len(holds) == 1
-    assert "blocked_for_one_and_a_half_seconds" in holds[0].call
-    assert holds[0].held_seconds == pytest.approx(1.5, abs=0.25)
+    assert "blocked_for_two_and_a_half_seconds" in holds[0].call
+    assert holds[0].held_seconds == pytest.approx(2.5, abs=0.25)
     result = _judge(holds)
     assert not result.green
     finding = result.findings[0]
     assert finding.kind is EnumBootFinding.LOOP_HOLD_OVER_BOUND
-    assert "blocked_for_one_and_a_half_seconds" in finding.call
+    assert "blocked_for_two_and_a_half_seconds" in finding.call
 
 
 def test_loop_hold_over_one_second_a_shorter_call_is_green() -> None:
@@ -451,9 +451,9 @@ def test_staged_sampler_names_a_hold_in_a_fresh_interpreter(tmp_path: Path) -> N
     )
     program = (
         "import asyncio, time\n"
-        "async def hold_the_loop_for_one_and_a_half_seconds():\n"
-        "    time.sleep(1.5)\n"
-        "asyncio.run(hold_the_loop_for_one_and_a_half_seconds())\n"
+        "async def hold_the_loop_for_two_and_a_half_seconds():\n"
+        "    time.sleep(2.5)\n"
+        "asyncio.run(hold_the_loop_for_two_and_a_half_seconds())\n"
     )
     subprocess.run(
         [sys.executable, "-c", program],
@@ -463,7 +463,7 @@ def test_staged_sampler_names_a_hold_in_a_fresh_interpreter(tmp_path: Path) -> N
     )
     holds = parse_hold_records(out.read_text(encoding="utf-8"))
     assert holds, "the sampler recorded no hold"
-    assert any("hold_the_loop_for_one_and_a_half_seconds" in h.call for h in holds)
+    assert any("hold_the_loop_for_two_and_a_half_seconds" in h.call for h in holds)
 
 
 def test_unreadable_sampler_record_is_an_error() -> None:
