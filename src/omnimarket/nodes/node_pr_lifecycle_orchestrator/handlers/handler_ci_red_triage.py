@@ -42,6 +42,7 @@ from omnimarket.handlers.cause_signature import (
     cause_key,
     normalize_signature,
 )
+from omnimarket.handlers.libyaml_loader import YAML_LOADER
 from omnimarket.models.ci_red_triage import (
     EnumCiRedAction,
     EnumCiRedClass,
@@ -202,7 +203,7 @@ class HandlerCiRedTriage:
             with (
                 Path(__file__).resolve().parents[1] / "contract.yaml"
             ).open() as stream:
-                block = yaml.safe_load(stream)["ci_red_triage"]
+                block = yaml.load(stream, Loader=YAML_LOADER)["ci_red_triage"]
             if act is None:
                 act = ci_red_act_flags(block["act"])
             if claims is None:
