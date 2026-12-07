@@ -23,6 +23,8 @@ from omnimarket.nodes.node_lane_work_orchestrator.models.model_lane_work_ingress
     ModelLaneWorkIngress,
 )
 from omnimarket.nodes.node_lane_work_orchestrator.orchestration.lane_work_orchestrator import (
+    RESULT_BRIEF_BUILT,
+    RESULT_BRIEF_WRITTEN,
     LaneWorkOrchestrator,
 )
 from omnimarket.nodes.node_lane_work_orchestrator.process_state import (
@@ -59,6 +61,8 @@ class HandlerLaneWorkIntake:
         data = request.model_dump(mode="json")
         if name in ("ModelLabWorkUnitReceipt", "ModelLabWorkCommandFailure"):
             return self._lab(data)
+        if name in ("ModelWorkerBriefResult", "ModelWorkerBriefWriteResult"):
+            return self._brief(data, name == "ModelWorkerBriefResult")
         if name in ("ModelRepoWriteCompleted", "ModelRepoWriteFailed"):
             return self._repo_write(data, name == "ModelRepoWriteCompleted")
         if name in ("ModelPrHandoffHandedOff", "ModelPrHandoffFailed"):
@@ -117,6 +121,23 @@ class HandlerLaneWorkIntake:
                 "lab_work_unit_result",
                 payload,
                 f"lab-{action_id}-{data['status']}",
+            )
+        ]
+
+    def _brief(
+        self, data: dict[str, object], built: bool
+    ) -> list[ModelLaneWorkIngress]:
+        """The brief node's answer, or the brief writer's, for the workflow that asked."""
+        workflow_id = str(data["workflow_id"])
+        if self.orchestrator.newest(workflow_id) is None:
+            return []
+        kind = RESULT_BRIEF_BUILT if built else RESULT_BRIEF_WRITTEN
+        return [
+            self._ingress(
+                workflow_id,
+                kind,
+                data,
+                f"{kind}-{workflow_id}-{str(data['brief_sha256'])[:16]}",
             )
         ]
 

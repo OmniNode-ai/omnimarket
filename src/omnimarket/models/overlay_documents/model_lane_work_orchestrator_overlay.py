@@ -48,7 +48,8 @@ class ModelLaneWorkerStartSettings(BaseModel):
 
     The orchestrator sends one lab work unit (the lab-run command topic the pool hosts serve)
     whose argv is ``argv`` with the placeholders ``{lane}``, ``{workflow_id}``, ``{repo}``,
-    ``{pr_number}``, ``{ticket}``, ``{change_ref}``, ``{worker_tier}`` and ``{model}`` filled in.
+    ``{pr_number}``, ``{ticket}``, ``{change_ref}``, ``{worker_tier}``, ``{model}`` and ``{brief_file}`` (the path
+    the brief writer answered with) filled in.
     ``max_live_workers`` is the lane cap: a start that would put more live workflows than that
     on the bus is refused before any workflow begins.
     """
@@ -76,7 +77,9 @@ class ModelLaneWorkerStartSettings(BaseModel):
         default=None, min_length=1, description="{pool_snapshot_path} in argv."
     )
     brief_path: str | None = Field(
-        default=None, min_length=1, description="{brief_path} in argv."
+        default=None,
+        min_length=1,
+        description="Directory the brief writer writes the worker brief under; the launch argv reads the file as {brief_file}.",
     )
     argv: tuple[str, ...] = Field(..., min_length=1)
     need_tools: tuple[str, ...] = ()
@@ -94,17 +97,14 @@ class ModelLaneWorkerStartSettings(BaseModel):
         return {key: value for key, value in named.items() if value is not None}
 
     def unset(self) -> tuple[str, ...]:
-        """Settings the launch needs and the store has not given: the sha, and each host path argv names."""
+        """Settings the launch needs and the store has not given: the sha, each host path argv names, and the brief directory."""
         owed = [] if self.commit_sha is not None else ["commit_sha"]
         have = self.host_values()
-        for key in (
-            "start_overlay_path",
-            "ledger_path",
-            "pool_snapshot_path",
-            "brief_path",
-        ):
+        for key in ("start_overlay_path", "ledger_path", "pool_snapshot_path"):
             if "{" + key + "}" in "".join(self.argv) and key not in have:
                 owed.append(key)
+        if "brief_path" not in have:
+            owed.append("brief_path")
         return tuple(owed)
 
 
@@ -125,9 +125,12 @@ class ModelLaneWorkOrchestratorOverlay(BaseModel):
     proof_commands: dict[str, tuple[str, ...]] = Field(
         ..., description="Repository name (or default) to the proof argv."
     )
-    worker_start: ModelLaneWorkerStartSettings = Field(
-        ...,
-        description="How the start_worker step launches a lab worker, and the lane cap.",
+    worker_start: ModelLaneWorkerStartSettings | None = Field(
+        default=None,
+        description=(
+            "How the start_worker step launches a lab worker, and the lane cap. A document that holds none "
+            "(the one on the settings main branch) loads, and a start against it is refused with worker_start_unset."
+        ),
     )
     reducer: ModelLaneWorkReducerSettings = Field(
         default_factory=ModelLaneWorkReducerSettings

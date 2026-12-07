@@ -53,16 +53,18 @@ TEST_WORKER_SETTINGS = {
     "start_overlay_path": "/test/start.yaml",
     "ledger_path": "/test/ledger.md",
     "pool_snapshot_path": "/test/pool.json",
-    "brief_path": "/test/brief.md",
+    "brief_path": "/test/briefs",
 }
 
 
-def worker_ready_overlay() -> ModelLaneWorkOrchestratorOverlay:
-    """The bootstrap file with the host facts a settings store row would give."""
+def worker_ready_overlay(**host_facts: str) -> ModelLaneWorkOrchestratorOverlay:
+    """The bootstrap file with the host facts a settings store row would give, ``host_facts`` over the test ones."""
     overlay = load_orchestrator_overlay()
     return overlay.model_copy(
         update={
-            "worker_start": overlay.worker_start.model_copy(update=TEST_WORKER_SETTINGS)
+            "worker_start": overlay.worker_start.model_copy(
+                update={**TEST_WORKER_SETTINGS, **host_facts}
+            )
         }
     )
 

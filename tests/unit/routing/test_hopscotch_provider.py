@@ -126,7 +126,9 @@ def test_the_row_is_what_the_docs_say() -> None:
     assert row.models_auth != "x_api_key"  # a Bearer key
     assert row.key_page == "https://platform.hopscotchlabs.ai/"
     assert tuple(row.key_prefixes) == ("ub_live_",)
-    assert tuple(row.default_models) == ("openai/gpt-4o-mini",)
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 14): no id is hard-coded; the
+    # default comes from the key's own list (the old openai/gpt-4o-mini is stale).
+    assert tuple(row.default_models) == ()
     assert row.customer_chooses_model is True
     assert row.mirrors_house_rung is False  # the platform holds no Hopscotch key
 

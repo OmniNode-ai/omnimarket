@@ -38,6 +38,12 @@ from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayNotFoundError,
     load_structured_overlay,
 )
+from omnimarket.models.lane_work_worker_brief.model_worker_brief_request import (
+    ModelWorkerBriefRequest,
+)
+from omnimarket.models.lane_work_worker_brief.model_worker_brief_write import (
+    ModelWorkerBriefWriteRequest,
+)
 from omnimarket.models.model_lab_work_unit import (
     ModelLabWorkUnitRequest,
 )
@@ -56,6 +62,7 @@ from omnimarket.models.model_repo_write_io import (
     ModelRepoWriteRequest,
 )
 from omnimarket.models.overlay_documents.model_lane_work_orchestrator_overlay import (
+    ModelLaneWorkerStartSettings,
     ModelLaneWorkOrchestratorOverlay,
     load_orchestrator_overlay,
 )
@@ -76,6 +83,8 @@ from omnimarket.nodes.node_lane_work_event_classify_compute.handlers.handler_lan
 )
 from omnimarket.nodes.node_lane_work_orchestrator.agent_actions import worker_kind
 from omnimarket.nodes.node_lane_work_orchestrator.event_topics import (
+    ROLE_BRIEF_REQUEST,
+    ROLE_BRIEF_WRITE,
     ROLE_HANDOFF,
     ROLE_HELP_REQUESTED,
     ROLE_LAB_PROOF,
@@ -148,11 +157,16 @@ _PAYLOAD_MODELS: dict[str, type[BaseModel]] = {
     ROLE_LEDGER_QUERY: ModelWorkLedgerQueryRequest,
     ROLE_LAB_PROOF: ModelLabWorkUnitRequest,
     ROLE_WORKER_START: ModelLabWorkUnitRequest,
+    ROLE_BRIEF_REQUEST: ModelWorkerBriefRequest,
+    ROLE_BRIEF_WRITE: ModelWorkerBriefWriteRequest,
     ROLE_REPO_WRITE: ModelRepoWriteRequest,
     ROLE_HANDOFF: ModelPrHandoffRequested,
     ROLE_HELP_REQUESTED: ModelLaneWorkHelpMessage,
 }
 _CHANGE_KEY = tuple[str, str, int]
+# The two answers of the start step's brief hops, as the intake handler names them.
+RESULT_BRIEF_BUILT = "worker_brief_built"
+RESULT_BRIEF_WRITTEN = "worker_brief_written"
 
 
 def correlation_of_action(action_id: str) -> UUID:
@@ -326,13 +340,18 @@ class LaneWorkOrchestrator:
         or unknown one refuses the start and no workflow begins (plan 3.5, spike 2 finding 4)."""
         chain = tuple(tier.name for tier in self._overlay.help_tiers)
         if event.worker_tier is not None and event.worker_tier in chain:
-            unset = self._overlay.worker_start.unset()
-            if unset:
+            start_settings = self._overlay.worker_start
+            unset = (
+                start_settings.unset()
+                if start_settings is not None
+                else ("worker_start",)
+            )
+            if start_settings is None or unset:
                 return (
                     f"worker_start_unset: the settings store has no value for {', '.join(unset)}; "
                     "no worker is started"
                 )
-            cap = self._overlay.worker_start.max_live_workers
+            cap = start_settings.max_live_workers
             live = len(self.live_workflows())
             if live >= cap:
                 return (
@@ -416,6 +435,8 @@ class LaneWorkOrchestrator:
         self, request: ModelLaneWorkIngress, workflow_id: str
     ) -> ModelLaneWorkEvent | ModelLaneWorkFoldResult:
         state = self.core_state(workflow_id)
+        if request.result_kind in (RESULT_BRIEF_BUILT, RESULT_BRIEF_WRITTEN):
+            return self._launch_stage(request, workflow_id, state)
         if request.result_kind == "lab_work_unit_result":
             launch = self._launch_receipt(request, workflow_id, state)
             if launch is not None:
@@ -439,6 +460,69 @@ class LaneWorkOrchestrator:
             outcome=answer.outcome,
             reply=reply,
             published=self._publish_new((output,)),
+        )
+
+    def _required_start_settings(self) -> ModelLaneWorkerStartSettings:
+        """The launch settings a started workflow rests on; a start without them was refused before any workflow began."""
+        settings = self._overlay.worker_start
+        if settings is None:
+            msg = "worker_start is not in the overlay document"
+            raise ValueError(msg)
+        return settings
+
+    def _launch_stage(
+        self, request: ModelLaneWorkIngress, workflow_id: str, state: ModelLaneWorkState
+    ) -> ModelLaneWorkFoldResult:
+        """The brief node's answer or the brief writer's answer to the start step, one hop on.
+
+        The brief node's built event becomes the write command; the writer's written event becomes the
+        launch unit, whose argv names the written file. Each is published only while the workflow still
+        awaits its worker with the start_worker action outstanding, so the launch unit never runs before
+        the file is written, and an answer that arrives later is acknowledged and publishes nothing.
+        """
+        record = self.newest(workflow_id)
+        assert record is not None
+        payload = request.payload or {}
+        action_id = next(
+            (
+                action
+                for action, name in record.state.outstanding_actions.items()
+                if name == "start_worker"
+            ),
+            None,
+        )
+        commands: tuple[ModelLaneWorkOutput, ...] = ()
+        if action_id is not None and state.state is EnumLaneWorkState.AWAITING_WORKER:
+            if request.result_kind == RESULT_BRIEF_BUILT:
+                write = ModelWorkerBriefWriteRequest(
+                    workflow_id=workflow_id,
+                    directory=str(self._required_start_settings().brief_path),
+                    brief_file_name=str(payload["brief_file_name"]),
+                    brief_text=str(payload["brief_text"]),
+                    brief_sha256=str(payload["brief_sha256"]),
+                )
+                commands = (
+                    ModelLaneWorkOutput(
+                        output_id=action_id,
+                        role=ROLE_BRIEF_WRITE,
+                        payload=write.model_dump(mode="json"),
+                    ),
+                )
+            else:
+                unit = self._worker_unit(record, action_id, str(payload["brief_path"]))
+                commands = (
+                    ModelLaneWorkOutput(
+                        output_id=action_id,
+                        role=ROLE_WORKER_START,
+                        payload=unit.model_dump(mode="json"),
+                    ),
+                )
+        reply = self._status_reply(workflow_id, request.correlation_id)
+        output = self._reply_output(reply, f"{workflow_id}-{state.seq}")
+        return ModelLaneWorkFoldResult(
+            outcome="acknowledged",
+            reply=reply,
+            published=self._publish_new((output, *commands)),
         )
 
     def _launch_receipt(
@@ -693,7 +777,7 @@ class LaneWorkOrchestrator:
                 tier = intent.inputs.get("tier", "unnamed")
                 counts[tier] = counts.get(tier, 0) + 1
                 helps.append(intent.action_id)
-            command, extra = self._command(record, intent, now)
+            command, extra = self._command(record, intent, now, event)
             commands.append(command)
             updates.update(extra)
         updates["help_requests_by_tier"] = counts
@@ -717,6 +801,7 @@ class LaneWorkOrchestrator:
         record: ModelLaneWorkTransitionRecord,
         intent: ModelLaneWorkIntent,
         now: datetime,
+        event: ModelLaneWorkEvent,
     ) -> tuple[ModelLaneWorkOutput, dict[str, Any]]:
         state = record.state
         change = state.change
@@ -759,8 +844,8 @@ class LaneWorkOrchestrator:
                 f" command={' '.join(argv)}"
             )
         elif name == "start_worker":
-            role = ROLE_WORKER_START
-            model = self._worker_unit(record, intent)
+            role = ROLE_BRIEF_REQUEST
+            model = self._brief_request(record, event)
         elif name == "post_lab_comment":
             role = ROLE_REPO_WRITE
             model = ModelRepoWriteRequest(
@@ -815,21 +900,52 @@ class LaneWorkOrchestrator:
             extra,
         )
 
-    def _worker_unit(
-        self, record: ModelLaneWorkTransitionRecord, intent: ModelLaneWorkIntent
-    ) -> ModelLabWorkUnitRequest:
-        """The start_worker step as one lab work unit that starts the lab worker.
+    @staticmethod
+    def _worker_lane(workflow_id: str) -> str:
+        return "lw-" + "".join(
+            ch if ch.isalnum() or ch in "._-" else "-" for ch in workflow_id
+        )
 
-        The unit id is the action id, so a replayed fold names the same unit; the lane name is
+    def _brief_request(
+        self, record: ModelLaneWorkTransitionRecord, event: ModelLaneWorkEvent
+    ) -> ModelWorkerBriefRequest:
+        """The start_worker step's first hop: ask the brief node for the brief of the red's verdict.
+
+        The red is the start event: its red kind is the verdict, its class the verdict's class and its
+        evidence the log excerpt. The start event names no check, so the brief says so.
+        """
+        state = record.state
+        change = state.change
+        return ModelWorkerBriefRequest(
+            workflow_id=state.workflow_id,
+            owner=change.owner,
+            repo=change.repo,
+            pr_number=change.pr_number,
+            ticket=change.ticket,
+            head_sha=state.expected_head or event.head_sha,
+            verdict_event=event.red_kind or event.kind.value,
+            verdict_class=event.event_class,
+            log_excerpt="\n".join(event.evidence) or None,
+            worker_lane=self._worker_lane(state.workflow_id),
+            attempt=record.attempt,
+        )
+
+    def _worker_unit(
+        self,
+        record: ModelLaneWorkTransitionRecord,
+        action_id: str,
+        brief_file: str,
+    ) -> ModelLabWorkUnitRequest:
+        """The start_worker step's last hop: one lab work unit that starts the lab worker.
+
+        The brief file is already written (``brief_file`` is the writer's answer). The unit id is the action id, so a replayed fold names the same unit; the lane name is
         derived from the workflow id, so a second launch for one workflow names the same lane and
         the remote-lane start node's CLAIM guard refuses it.
         """
         state = record.state
         change = state.change
-        settings = self._overlay.worker_start
-        lane = "lw-" + "".join(
-            ch if ch.isalnum() or ch in "._-" else "-" for ch in state.workflow_id
-        )
+        settings = self._required_start_settings()
+        lane = self._worker_lane(state.workflow_id)
         tiers = {tier.name: tier.model for tier in self._overlay.help_tiers}
         fill = {
             "lane": lane,
@@ -840,17 +956,15 @@ class LaneWorkOrchestrator:
             "change_ref": f"{change.repo}#{change.pr_number}",
             "worker_tier": state.worker_tier or "",
             "model": tiers.get(state.worker_tier or "", ""),
+            "brief_file": brief_file,
+            **settings.host_values(),
         }
-        # A host path may name the workflow ({workflow_id}), so each worker reads its own brief file.
-        fill.update(
-            {key: path.format_map(fill) for key, path in settings.host_values().items()}
-        )
         if settings.commit_sha is None:
             msg = "worker_start.commit_sha is unset in the settings store"
             raise ValueError(msg)
         argv = [word.format_map(fill) for word in settings.argv]
         return ModelLabWorkUnitRequest(
-            work_unit_id=intent.action_id,
+            work_unit_id=action_id,
             target_host=settings.target_host,
             repo=settings.repo,
             commit_sha=settings.commit_sha,
@@ -1078,6 +1192,8 @@ class LaneWorkOrchestrator:
                 ROLE_LEDGER_APPEND,
                 ROLE_LEDGER_QUERY,
                 ROLE_LAB_PROOF,
+                ROLE_BRIEF_REQUEST,
+                ROLE_BRIEF_WRITE,
                 ROLE_REPO_WRITE,
                 ROLE_HANDOFF,
             )

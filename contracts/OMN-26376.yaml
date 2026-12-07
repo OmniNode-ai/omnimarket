@@ -18,6 +18,10 @@ requirements:
     statement: 'AC3: one scheduled run after the fix exits 0 -- falsifier: `launchctl print gui/$(id -u)/ai.omninode.lab-fill` shows last exit code other than 0 after the fix time'
   - id: AC4
     statement: 'AC4: the dev version is ahead of the published v0.4.325 after the post-release bump -- falsifier: pyproject.toml [project].version still reads 0.4.325 or a work contract pins a stale uv.lock digest'
+  - id: AC5
+    statement: 'AC5: every registry unit renders its ONEX_LEDGER_BUS_READ_COMMAND as <venv>/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin, never a bin/onex console script, and the command resolves in a fresh venv of the pinned omnibase-core and omnibase-infra -- falsifier: test_ledger_read_command_resolves.py passes at the merge base, where the units render bin/onex'
+  - id: AC6
+    statement: 'AC6: the installer dry run and install refuse a request ledger_read_command whose first word is not an executable file on the host -- falsifier: test_publisher_ledger_environment.py passes at the merge base, where the dry run accepts a missing bin/onex'
 evidence_requirements:
 - kind: tests
   description: The live work source readers, the unit entry golden and refusal chains, the seam and the installer unit tests run at the pushed head.
@@ -80,4 +84,22 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/ci/test_post_release_dev_bump_omn18010.py tests/ci/test_post_release_dev_bump_omn26376.py tests/ci/test_repository_prose_removed_omn17427.py tests/nodes/test_work_contract_pins_current.py -q -p no:randomly --no-cov
+    cwd: .
+- id: dod-omn26376-read-command-resolves
+  description: 'No registry unit renders a bin/onex console script as its ledger read command: every ONEX_LEDGER_BUS_READ_COMMAND is <venv>/bin/python -m omnibase_core.cli.cli_commands ledger query --stdin, and it resolves in a fresh venv of the pinned omnibase-core and omnibase-infra.'
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_ledger_read_command_resolves.py -q --no-cov --tb=line
+    cwd: .
+- id: dod-omn26376-read-command-refusal
+  description: 'The installer dry run refuses a request ledger_read_command whose first word is not an executable file.'
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_publisher_ledger_environment.py -q --no-cov --tb=line
     cwd: .
