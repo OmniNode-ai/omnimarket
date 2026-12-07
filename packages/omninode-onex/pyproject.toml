@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "omninode-onex"
-version = "0.0.2"
+version = "0.0.3"
 description = "Installs the onex command line for customers, pinning every OmniNode distribution it installs exactly."
 readme = { text = "The OmniNode onex command line for customers. Install it with `uv tool install --python 3.12 omninode-onex`; it carries no code of its own, installs omnibase-core, omnibase-infra and omnimarket at exactly the versions it pins, and puts one command on your PATH: onex.", content-type = "text/markdown" }
 authors = [{ name = "OmniNode.ai", email = "contact@omninode.ai" }]
@@ -19,13 +19,13 @@ classifiers = [
 # Each distribution is pinned with == so a customer install resolves exactly the
 # reviewed set; a release bumps them together.
 dependencies = [
-    "omnibase-core==0.47.86",
-    "omnibase-infra==0.38.91",
+    "omnibase-core==0.47.90",
+    "omnibase-infra==0.38.96",
     "omnibase-spi==0.23.16",
-    "omnimarket==0.4.335",
-    "omninode-memory==0.18.17",
+    "omnimarket==0.4.340",
+    "omninode-memory==0.18.18",
     # The Claude Code plugin and hook files `onex delegation on` installs.
-    "omninode-claude==0.28.0",
+    "omninode-claude==0.28.1",
 ]
 
 # The customer launcher. `uv tool install omninode-onex` links only this one;

@@ -130,8 +130,9 @@ def test_gos_own_list_is_read_live_with_onexs_agent() -> None:
         return _RECORDED
 
     listing = list_byok_models("opencode-go", "fixture-key", get=get)
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 15): the documented URL.
     assert [call["url"] for call in seen] == [
-        "https://opencode.ai/inference/go/openai/v1/models"
+        "https://opencode.ai/inference/go/v1/models"
     ]
     sent = seen[0]["extra_headers"]
     assert sent.get("Authorization") == "Bearer fixture-key"
