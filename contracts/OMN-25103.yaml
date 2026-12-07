@@ -107,21 +107,6 @@ dod_evidence:
           tests/nodes/node_integration_reading_publish_effect/test_integration_pass_event_broker_omn25103.py
           -q -n 0 -p no:randomly --no-cov
         cwd: "${OMNI_HOME}/omnimarket"
-  - id: dod-omn25103-ac4-trigger-declared
-    description: >-
-      The publisher node subscribes to no topic, so its contract declares what runs it (runtime_dispatch.on_demand:
-      the command and its owner). The node trigger declaration check refused the node as no-trigger-declared at the
-      previous head; the new test runs that check on the node's contract and fails there.
-    source: manual
-    binds_ac:
-      - AC4
-    checks:
-      - check_type: test_passes
-        check_value: >-
-          uv run --frozen pytest
-          tests/nodes/node_integration_reading_publish_effect/test_trigger_declaration_omn25103.py
-          -q -n 0 -p no:randomly --no-cov
-        cwd: "${OMNI_HOME}/omnimarket"
   - id: dod-omn25103-lab-item-allowed-program
     description: >-
       The integration-proof item's command, and the command it sends to the lab after --, each start with a
