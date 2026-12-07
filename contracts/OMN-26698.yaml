@@ -16,9 +16,6 @@ requirements:
       The lane work orchestrator's overlay document has a typed model in omnimarket that its overlay can be pinned to
       ahead of the node.
     acceptance:
-      - id: "AC2"
-        statement: >-
-          the eight catalogue fixtures reach their expected state and action with no skipped case -- falsifier: uv run pytest tests/unit/nodes/node_lane_work_reducer/test_catalogue_replay.py -m unit -rs in omnimarket reports 8 passed and 0 skipped
       - id: "AC3"
         statement: >-
           spike 1 on four real red changes passes all six checks of the plan, including one workflow that went the whole loop to handed_off -- falsifier: the spike result section of the plan names six passes, each with its receipt, and one handed_off terminal on the terminal topic
@@ -177,15 +174,16 @@ dod_evidence:
         cwd: "."
   - id: "dod-omn26698-ac2-catalogue-replay"
     description: >-
-      The eight catalogue fixtures reach their expected state and action with no skipped case. The replay test file holds
-      the eight fixtures (its first test asserts the count) and reads 41 passed and 0 skipped at this head. The test file
-      is not added by this pull request; the item is this pull request's own binding of AC2.
+      The eight catalogue fixtures reach their expected state and action with no skipped case. The replay test file is
+      already on the base branch and is not added by this pull request, so a hosted check bound to it would also pass at the
+      merge base. This local completion check runs the replay at the epic's Done gate and binds no criterion here.
     source: "manual"
-    binds_ac: ["AC2"]
+    execution_scope: local_done_gate
     checks:
-      - check_type: "test_passes"
-        check_value: "uv run pytest tests/unit/nodes/node_lane_work_reducer/test_catalogue_replay.py -m unit -rs -q --no-cov -n 0 -p no:randomly"
-        cwd: "${OMNI_HOME}/omnimarket"
+      - check_type: "command"
+        check_value: >-
+          uv run --frozen --no-editable pytest tests/unit/nodes/node_lane_work_reducer/test_catalogue_replay.py -m unit -rs -q --no-cov -n 0 -p no:randomly
+        cwd: "."
   - id: "dod-omn26698-start-worker-host-defaults-sketch"
     description: >-
       The start_worker host paths: pool_snapshot_path is a declared default in the overlay example, the settings sketch
@@ -212,7 +210,8 @@ dod_evidence:
         cwd: "${OMNI_HOME}/omnimarket"
 context:
   open_criteria:
+    AC2: 'AC2: the eight catalogue fixtures reach their expected state and action with no skipped case -- falsifier: uv run pytest tests/unit/nodes/node_lane_work_reducer/test_catalogue_replay.py -m unit -rs in omnimarket reports 8 passed and 0 skipped'
     AC1: 'AC1: all nine child tickets are Done, each with its pull request merged and its lab step posted -- falsifier: list_issues(parentId=this epic) shows nine children, every one with status Done'
   open_criteria_reason: >-
-    AC1 needs all nine child tickets Done, which this change does not finish. It is recorded here and bound to nothing, so no
-    check passes while it is open; the epic stays open until its children are merged and Done.
+    AC1 needs all nine child tickets Done and AC2 is read from the replay test already on the base branch; this change finishes
+    neither. Both are recorded here and bound to nothing, so no check passes while they are open; the epic stays open until its children are merged and Done.
