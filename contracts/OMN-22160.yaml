@@ -17,6 +17,17 @@ requirements:
       - id: "AC2"
         statement: >-
           AC2: a signup whose response is lost and retried yields exactly one tenant -- falsifier: a pytest that plants a lost response on signup, retries, and fails unless the tenant count is one
+  - id: "req-omn22160-private-routes-replay-and-tenant-isolation"
+    statement: >-
+      The private routes replay against the T18b recorded set, and one tenant cannot read or write another's rows. This
+      change delivers neither; both criteria are declared here and left unbound.
+    acceptance:
+      - id: "AC1"
+        statement: >-
+          AC1: the T18b fixture subset for the private routes replays against the runtime with no unmasked difference -- falsifier: a pytest replay of the private subset of the T18b recorded set that fails on any unmasked difference
+      - id: "AC3"
+        statement: >-
+          AC3: a request from tenant A cannot read or write tenant B's rows and the same-tenant control passes, with the effective database role read from inside the runtime -- falsifier: a pytest with two seeded tenants that fails on a cross-tenant read or write and on a failing same-tenant control
 evidence_requirements: []
 emergency_bypass:
   enabled: false
