@@ -22,8 +22,8 @@ from textual.widgets import DataTable, Static
 from omnimarket.cli.cli_metering import metering_command
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
+    DashboardScreen,
     DelegationScreen,
-    MeteringScreen,
     ModelPickScreen,
     ModelTuiStatus,
     OnexTui,
@@ -140,6 +140,7 @@ async def test_a_task_with_no_model_set_up_says_so_and_runs_nothing() -> None:
     assert not [call for call in runner.calls if call[:1] == ("delegate",)], (
         runner.calls
     )
+    # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the menu and every hint name /config and /model, not /providers or /models.
     assert "/config" in shown, shown
     assert "ONEX_CORE" not in shown
     assert tui_design().words["task_no_model"].split(".")[0] in " ".join(shown.split())
@@ -149,7 +150,9 @@ def test_the_model_tab_points_to_the_config_tab() -> None:
     """F4."""
     words = cli_tui._say("nothing_set_up")
     assert "Type /config" not in words, words
-    assert "Config tab" in words, words
+    # AC67 renamed the Config tab to Providers.
+    # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the menu and every hint name /config and /model, not /providers or /models.
+    assert "on Providers (/config)" in words, words
 
 
 def test_the_cli_refusal_on_a_new_install_reads_as_never_used(tmp_path) -> None:
@@ -175,7 +178,10 @@ async def test_metering_on_a_new_install_says_no_usage_yet(tmp_path) -> None:
         await _type(pilot, "/metering")
         await pilot.press("enter")
         await _settle(pilot, 8)
-        assert isinstance(app.screen, MeteringScreen)
-        note = " ".join(str(app.screen.query_one("#mnote", Static).render()).split())
+        # AC48: /metering is no longer listed; it opens the Dashboard's Usage panel.
+        assert isinstance(app.screen, DashboardScreen)
+        note = " ".join(
+            str(app.screen.query_one("#usage-note", Static).render()).split()
+        )
     assert cli_tui._say("problem_metering") not in note, note
     assert cli_tui._say("metering_empty") in note, note

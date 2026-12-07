@@ -10,10 +10,18 @@ become required again once the overlays main document carries them.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any, Self
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from omnimarket.models.stop_gate import EnumStopMode, ModelStopPolicy
 from omnimarket.nodes.node_floor_fill_orchestrator.models.model_floor_fill_config import (
@@ -24,6 +32,19 @@ LIVE_OVERLAY_SECTION = "floor_fill_live"
 LINE_ID_PLACEHOLDER = "{line_id}"
 
 _PREFIX = f"{LIVE_OVERLAY_SECTION}."
+STORE_DSN_ENV_FILE_KEY = f"{_PREFIX}store_dsn_env_file"
+
+# An absolute path of characters a systemd unit line carries unquoted and unexpanded: no whitespace, control
+# character, quote, backslash or ``%``. Matched with ``fullmatch`` so a trailing newline is not accepted.
+_UNIT_LINE_PATH = re.compile(r"/[A-Za-z0-9_@+=:,./~-]+")
+
+
+def unit_line_path_refusal(path: str) -> str | None:
+    """The refusal text for an environment file path a unit line cannot carry unquoted, or ``None`` when it can."""
+    if _UNIT_LINE_PATH.fullmatch(path) is None:
+        return f"{STORE_DSN_ENV_FILE_KEY} {path!r} is not an absolute path a unit line can carry unquoted"
+    return None
+
 
 #: The keys the pool, tickets, brake and stop seams read; absent keys leave their seam unread, never unbound.
 SEAM_KEYS: tuple[str, ...] = (
@@ -45,6 +66,11 @@ class ModelFloorFillLiveSettings(BaseModel):
 
     ``store_dsn_env`` is the NAME of the environment variable that holds the store DSN, never the DSN
     itself; the binding site reads it, so the secret never lands in the overlay.
+
+    ``store_dsn_env_file`` is optional: the absolute path of an environment file (``<store_dsn_env>=<value>`` lines)
+    that the rendered tick unit reads as ``EnvironmentFile=-<path>``, so a unit the schedule install writes can carry
+    the variable without the value ever entering the overlay, the unit text or the install's argv. Absent, the unit
+    carries no such line and the variable must come from the unit's own environment.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -76,6 +102,16 @@ class ModelFloorFillLiveSettings(BaseModel):
     # The env file the secret store writes the DSN variable into; optional, because the unit's own
     # EnvironmentFile may already carry the variable.
     store_dsn_env_file: str | None = None
+
+    @field_validator("store_dsn_env_file")
+    @classmethod
+    def _env_file_is_a_unit_line_path(cls, value: str | None) -> str | None:
+        """Install and the tick runtime both load the settings here, so both refuse a path the unit cannot carry."""
+        if value is not None:
+            refusal = unit_line_path_refusal(value)
+            if refusal is not None:
+                raise ValueError(refusal)
+        return value
 
     @model_validator(mode="before")
     @classmethod
@@ -161,6 +197,8 @@ __all__: list[str] = [
     "LINE_ID_PLACEHOLDER",
     "LIVE_OVERLAY_SECTION",
     "SEAM_KEYS",
+    "STORE_DSN_ENV_FILE_KEY",
     "ModelFloorFillLiveSettings",
     "load_floor_fill_live_settings",
+    "unit_line_path_refusal",
 ]

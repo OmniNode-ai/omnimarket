@@ -107,7 +107,15 @@ def test_launchers_load_the_cli_from_the_installed_omnibase_core() -> None:
 def test_every_dependency_is_pinned_exactly() -> None:
     dependencies = _project()["dependencies"]
     assert isinstance(dependencies, list)
-    assert "omninode-claude==0.28.0" in dependencies
+    # Amended 2026-12-07 (OMN-26620, onex 0.0.3): the latest release of every
+    # pinned distribution; omninode-claude 0.28.1 carries the --developer-hooks
+    # plugin (omniclaude #3374).
+    assert "omninode-claude==0.28.1" in dependencies
+    assert "omnibase-core==0.47.90" in dependencies
+    assert "omnibase-infra==0.38.96" in dependencies
+    assert "omnibase-spi==0.23.16" in dependencies
+    assert "omninode-memory==0.18.18" in dependencies
+    assert _project()["version"] == "0.0.3"
     requirements = [Requirement(str(item)) for item in dependencies]
     assert {r.name for r in requirements} == PINNED_DISTRIBUTIONS
     for requirement in requirements:
@@ -404,3 +412,20 @@ def test_a_leaked_omni_agent_launcher_is_caught(tmp_path: Path) -> None:
     )
     with pytest.raises(AssertionError):
         check_customer_package_scripts(scratch, RUN_BY_LANE_LITERAL)
+
+
+# Amended 2026-12-07 (OMN-26620, onex 0.0.3): omnimarket 0.4.340 is the first
+# release that carries omnimarket#7450, the onex 0.0.3 work (the merge commit
+# 5b44032bb3228b0e09e91ed62bf3966ffe5fdad8 is an ancestor of tag v0.4.340;
+# v0.4.339 diverges from it). An onex 0.0.3 that pins an older omnimarket
+# installs the 0.0.2 code under the 0.0.3 name.
+ONEX_003_CODE_RELEASE = Version("0.4.340")
+
+
+@pytest.mark.unit
+def test_the_omnimarket_pin_carries_the_onex_003_code() -> None:
+    pins = {Requirement(r).name: Requirement(r) for r in _project()["dependencies"]}
+    spec = list(pins["omnimarket"].specifier)
+    assert len(spec) == 1, spec
+    assert spec[0].operator == "==", spec
+    assert Version(spec[0].version) >= ONEX_003_CODE_RELEASE, spec[0].version
