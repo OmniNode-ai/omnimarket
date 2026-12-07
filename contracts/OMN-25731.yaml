@@ -19,6 +19,10 @@ requirements:
     statement: 'AC1: a test_passes check spelled env -u PYTHONPATH PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest <repo test file> binds its criterion -- falsifier: uv run pytest tests/ci/test_repo_evidence_caller_workflow.py -q --no-cov -k env_prefix fails four cases at the base commit 8bb5b8be73'
   - id: AC2
     statement: 'AC2: the binding check stays as strict for every other spelling and every repo contract binds every criterion -- falsifier: uv run pytest tests/ci/test_repo_evidence_caller_workflow.py -q --no-cov fails on the branch'
+  - id: AC3
+    statement: 'AC3: the fix widens or bypasses no check, so the diff removes no assertion and adds no skip, xfail, loosened threshold or changed required-check list -- falsifier: `git diff <base> <head> -- tests/ .github/` shows a removed assert, a new skip or xfail marker or a changed required-check list'
+  - id: AC4
+    statement: 'AC4: the pull request is open and ready (not draft) with a line starting `Lab:` in its body, and the lane TERMINAL names its head -- falsifier: `onex scm pr-view` shows the pull request as a draft, or the body carries no line starting `Lab:`'
 evidence_requirements:
 - kind: tests
   description: The binding check tests, including the repo-wide contract binding test, pass at the pushed head.
@@ -51,6 +55,8 @@ dod_evidence:
   source: manual
   binds_ac:
   - AC2
+  - AC3
+  - AC4
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/scripts/test_detect_test_paths.py -q --no-cov -n 0 -p no:randomly -k "contract_change or headroom or inventory"
