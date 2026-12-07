@@ -270,3 +270,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_dod_verify/test_omn_25856_gate_phase_trace.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn25856-ac5-not-delivered
+  description: 'AC5 is not delivered by this change: it adds the local Done gate phase trace only. The follow-up is omnimarket#6335 (the review of omnimarket 6335 and the h053 alarm check run from merged code), whose own contract carries the proof. This item pins AC5 so the criteria-drift check sees every live criterion bound, and proves no delivery; its test fails if the pin goes missing or the phase-trace item claims AC5.'
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omn25856_ac5_not_delivered.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
