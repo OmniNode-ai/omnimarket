@@ -77,3 +77,10 @@ dod_evidence:
         reason: "The live ticket OMN-26856 carries AC1 and AC2 only, so AC3 is no longer on it; omnimarket:dod-omn26856-c30-cause still runs its own checks."
         retired_by: "q-p0c13c14drift-2235c"
         retired_at: "2026-12-03T22:45:00Z"
+  - id: dod-omn26856-submit-refusal-detail
+    description: "A refused gateway submit names the response body and Retry-After in the failed clause text (stub 429 test)."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_submit_refusal_detail.py -q -n 0 --no-cov -p no:cacheprovider
+        cwd: .

@@ -16,6 +16,7 @@ variants, which the node's contract lists as checks for the next milestone.
 
 from __future__ import annotations
 
+import json
 import re
 import time
 import uuid
@@ -193,6 +194,18 @@ def _task_payload(check_id: str, task_type: str, source: str) -> dict[str, Any]:
     }
 
 
+def _submit_answer(observed: ModelGatewayObservation) -> str:
+    """What a submit answered; a non-2xx answer carries its body and Retry-After so a red clause names the emitter."""
+    answered = f"submit answered {observed.status}"
+    status = observed.status
+    if status is not None and not 200 <= status < 300:
+        if observed.body is not None:
+            answered += f" body {json.dumps(observed.body, default=str)[:400]}"
+        if observed.retry_after:
+            answered += f" Retry-After {observed.retry_after}"
+    return answered
+
+
 class _Session:
     """One check's requests, all through the one gateway client; an unanswered request ends the check as not measured."""
 
@@ -287,7 +300,7 @@ class _Session:
     ) -> tuple[str | None, Mapping[str, Any] | None, Mapping[str, Any] | None, str]:
         """Submit, wait and read the receipt: (workflow id, terminal status body, receipt, what the submit answered)."""
         observed, workflow_id = self.submit(task_type, source)
-        answered = f"submit answered {observed.status}"
+        answered = _submit_answer(observed)
         if workflow_id is None:
             return None, None, None, answered
         status = self.wait(workflow_id)
