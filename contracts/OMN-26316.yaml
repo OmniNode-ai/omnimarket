@@ -66,6 +66,15 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --omnibase-path "$PWD" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26316 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_deploy_agent_unit.py tests/nodes/node_lab_alarm/test_lab_alarm_dev_tag_heartbeat.py -q --no-cov
+- id: dod-omn26316-regression-scan-runtime-tick
+  description: 'The delegation check regression scan accepts the runtime tick the runtime publishes on its subscribed topic: a ModelRuntimeTick payload validates as a scan request (it was refused with six extra_forbidden errors) and the node''s existing regression tests pass unchanged.'
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/test_regression_runtime_tick.py tests/unit/test_regression_autowire.py tests/unit/test_regression_transition.py -q --no-cov -p no:randomly
+    cwd: .
 - id: dod-omn26316-hygiene-unit-a
   description: 'The host hygiene tick publishes its units and returns, the receipts settle the run, and the in_memory, on-demand and existing scheduled cases are unchanged: unit cases for the contract seams, dispatch, hold reader and disk readings.'
   source: manual
