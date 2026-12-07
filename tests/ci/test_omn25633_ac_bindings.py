@@ -46,12 +46,11 @@ def test_each_pinned_criterion_is_pinned_at_its_live_hash() -> None:
 
 
 def test_the_pin_item_records_an_ac_binding_per_criterion_at_its_live_hash() -> None:
-    item = next(
-        i
-        for i in _contract()["dod_evidence"]
-        if i["id"] == "dod-omn25633-ac2-ac5-pinned"
-    )
-    assert {r["label"]: r["criterion_hash"] for r in item["ac_bindings"]} == LIVE
+    records = _contract()["context"]["ac_binding_provenance"][
+        "dod-omn25633-ac2-ac5-pinned"
+    ]
+    assert {r["label"]: r["criterion_hash"] for r in records} == LIVE
+    assert all(r["accepted_by"] and r["accepted_at"] for r in records)
 
 
 def test_the_pin_item_is_hosted_and_binds_ac2_to_ac5() -> None:
