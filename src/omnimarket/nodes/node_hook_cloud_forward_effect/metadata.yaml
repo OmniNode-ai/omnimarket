@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_hook_cloud_forward_effect
+version: "0.1.0"
+description: "Forwards developer machines' hook events from the lab broker to the cloud dev batch ingest door while their route is via-lab, deleting a record only on the door's confirmation"
+omnibase_core_compat: ">=0.39.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_hook_cloud_forward_effect: "omnimarket.nodes.node_hook_cloud_forward_effect"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: true
+  requires_repo: false
+  requires_secrets: true
+  requires_docker: false
+  side_effect_class: read_write
+dependencies:
+  - "omnibase_core>=0.39.0"
+  - "aiokafka>=0.13.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["effect", "hook-capture", "cloud-ingest", "OMN-27010"]
+pack: "operator_tooling"
+display_name: "Hook Cloud Forward"
+node_role: "effect"
+standalone: true

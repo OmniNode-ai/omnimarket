@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Hook Cloud Forward Effect (OMN-27010 phase 2)
+#
+# The via-lab route of durable hook capture. A developer machine's hook journal drains every hook event to the lab broker
+# (onex.evt.omniclaude.hook-event.v1). This node, on a lab host, reads that topic with its own offsets on disk, keeps the
+# events of the hosts its settings name in its own disk spool, value unchanged, and posts them in batches to the cloud dev
+# batch ingest door with the lab sender's token, deleting a record only on the door's confirmation. It forwards while the
+# machine's hook_cloud_capture.route is via-lab; that route is the toggle. Its own addresses, the hosts, the door, the token
+# reference, the topic and the switch grace are the hook_cloud_forward overlay in the settings store.
+name: node_hook_cloud_forward_effect
+contract_name: node_hook_cloud_forward_effect
+node_name: node_hook_cloud_forward_effect
+node_type: EFFECT_GENERIC
+lifecycle: experimental
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+description: >
+  Reads the lab broker's hook event topic from offsets it keeps on disk, holds the named developer machines' hook events
+  in its own spool with each value unchanged, releases them as the machine's hook_cloud_capture route says (via-lab sends;
+  a grace either side of a switch keeps an event from falling between the machine and the lab), and drains the released
+  events to the cloud dev batch ingest door with the lab sender's token, keyed by the hook event's own id. A record leaves
+  the spool only on the door's confirmation; a network error, a 5xx or a refused token keeps every record.
+runtime_dispatch:
+  # Every 60 s on the dev runtime host, the host timer of node_host_installer_registry_units runs runtime_hook_cloud_forward_tick (OMN-27010).
+  host_unit:
+    unit: hook-cloud-forward-systemd
+descriptor:
+  node_archetype: effect
+  purity: impure
+  idempotent: false
+  timeout_ms: 200000
+  runtime_profiles: [effects]
+  side_effects: [kafka-read, http-post, file-write]
+input_model:
+  name: ModelHookCloudForwardOverlay
+  module: omnimarket.models.overlay_documents.model_hook_cloud_forward_overlay
+  description: "The hook_cloud_forward settings: the lab broker and topic, the hosts, the door, the token reference, the topic and the switch grace."
+output_model:
+  name: ModelHookCloudForwardOutcome
+  module: omnimarket.nodes.node_hook_cloud_forward_effect.models.model_hook_cloud_forward
+  description: "One tick: records read, kept, released, pruned and held, records sent and parked, the outbox depth and the door's last status."
+handler:
+  module: omnimarket.nodes.node_hook_cloud_forward_effect.handlers.handler_hook_cloud_forward
+  class: HandlerHookCloudForward
+  input_model: omnimarket.models.overlay_documents.model_hook_cloud_forward_overlay.ModelHookCloudForwardOverlay
+# The source topic is read by partition assignment with offsets on disk, not by a consumer group, and is named in the
+# settings, so it is not a subscription of the runtime; the lab broker login needs READ on that topic only.
+secret_dependencies:
+  GATEWAY_INGEST_TOKEN:
+    required: true
+    description: "The door token of the lab sender's tenant, named by the token_ref setting (aws-sm:, env: or file: reference); held in memory only."
+  LAB_BROKER_LOGIN:
+    required: true
+    description: "The lab broker login, read from the two environment variables the settings name; never in the settings document."
+dependencies:
+  packages:
+    - "omnibase_core>=0.39.0"
+    - "httpx"
+    - "aiokafka"
+metadata:
+  transport_type: https
+  description: "Hook cloud forward effect"
+  author: "OmniNode Platform Team"
+  related_tickets:
+    - "OMN-27010"
