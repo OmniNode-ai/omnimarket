@@ -243,15 +243,31 @@ def test_the_route_keeps_the_accepting_marker(tmp_path: Path) -> None:
     handler, spool, transport, _ = _handler(tmp_path, _status(202))
     handler.drain_once(_direct())
     assert (tmp_path / CLOUD_SPOOL_ACCEPTING).read_text().strip() == "direct"
-    held = handler.drain_once(
-        ModelHookCloudCaptureOverlay(route=EnumHookCloudRoute.VIA_LAB)
-    )
-    assert held.state is EnumHookCloudSendState.HELD
-    assert (tmp_path / CLOUD_SPOOL_ACCEPTING).read_text().strip() == "via-lab"
     _spool_events(tmp_path, 1)
     off = handler.drain_once(ModelHookCloudCaptureOverlay(route=EnumHookCloudRoute.OFF))
     assert off.state is EnumHookCloudSendState.HELD
     assert not (tmp_path / CLOUD_SPOOL_ACCEPTING).exists()
+    assert spool.depth() == 1
+    assert len(transport.bodies) == 1
+
+
+def test_via_lab_stops_taking_events_and_drains_what_direct_took(
+    tmp_path: Path,
+) -> None:
+    """OMN-27000 phase 2: under via-lab the lab forwarder carries new events; the residue still goes out here."""
+    handler, spool, transport, _ = _handler(tmp_path, _status(202))
+    handler.drain_once(_direct())
+    residue = _spool_events(tmp_path, 2)
+    via_lab = handler.drain_once(_direct(route="via-lab"))
+    assert not (tmp_path / CLOUD_SPOOL_ACCEPTING).exists()
+    assert via_lab.state is EnumHookCloudSendState.SENT
+    assert sorted(via_lab.sent_keys) == sorted(residue)
+    assert spool.depth() == 0
+    _spool_events(tmp_path, 1)
+    no_door = handler.drain_once(
+        ModelHookCloudCaptureOverlay(route=EnumHookCloudRoute.VIA_LAB)
+    )
+    assert no_door.state is EnumHookCloudSendState.HELD
     assert spool.depth() == 1
     assert len(transport.bodies) == 1
 
