@@ -10,7 +10,7 @@ column is JSON and not JSONB, because JSONB reorders keys and a table file's key
 the flat parsers read it.
 
 One write is one transaction under the overlay's advisory lock. A load is applied when it is newer than what the store
-holds and is numbered when it changes the document. A set is applied only when the revision it was built on is the
+holds, keeps the held value at every path an operator set (OMN-27019), and is numbered when it changes the document. A set is applied only when the revision it was built on is the
 current one; its record, its provenance, its write id and its audit row commit together, so an audit insert that fails
 takes the record with it, and a write id that was applied is answered and never applied twice.
 """
@@ -23,6 +23,9 @@ from typing import Any, Final
 
 from omnibase_core.types import JsonType
 
+from omnimarket.handlers.overlay_store.store_operator_values import (
+    keep_operator_values,
+)
 from omnimarket.models.overlay_store import (
     EnumOverlayValueSource,
     EnumOverlayWriteOutcome,
@@ -46,7 +49,7 @@ _READ_NEWEST = f"""
 _READ_REVISION = f"SELECT revision FROM {REVISION_TABLE} WHERE overlay_id = $1"
 _READ_WRITE = f"SELECT revision FROM {WRITE_TABLE} WHERE write_id = $1"
 _READ_HELD = f"""
-    SELECT digest, operator_paths FROM {STORE_TABLE}
+    SELECT digest, document, operator_paths FROM {STORE_TABLE}
     WHERE overlay_id = $1 ORDER BY revision DESC, last_loaded_at DESC LIMIT 1
 """
 _UPSERT = f"""
@@ -102,6 +105,15 @@ def _held_paths(held: Any) -> list[str]:
     return [str(path) for path in json.loads(held["operator_paths"] or "[]")]
 
 
+def _held_document(held: Any) -> dict[str, JsonType] | None:
+    """The held row's document, or None when the store holds no row."""
+    if held is None:
+        return None
+    document = held.get("document")
+    loaded = json.loads(document) if isinstance(document, str) else document
+    return loaded if isinstance(loaded, dict) else None
+
+
 class PostgresOverlayStore:
     """Reads and writes through a pool the runtime's topology binding opened."""
 
@@ -136,12 +148,12 @@ class PostgresOverlayStore:
                 replayed=True,
             )
         held = await conn.fetchrow(_READ_HELD, write.overlay_id)
+        # The store wins over a load (OMN-27019): every path the held row marks operator-set keeps its held value, so
+        # a loader that read no live record never puts the overlay home's value back over an operator's.
+        write = keep_operator_values(write, _held_document(held), _held_paths(held))
         if held is None or held["digest"] != write.digest:
             revision += 1
-        # A loader's refresh names the operator paths it kept and the store holds exactly those; a load naming none
-        # leaves the paths the store holds marked.
-        paths = list(write.operator_paths) or _held_paths(held)
-        await self._put_version(conn, write, revision, paths)
+        await self._put_version(conn, write, revision, list(write.operator_paths))
         await conn.execute(_UPSERT_REVISION, write.overlay_id, revision)
         return ModelOverlayWriteReply(
             overlay_id=write.overlay_id,
