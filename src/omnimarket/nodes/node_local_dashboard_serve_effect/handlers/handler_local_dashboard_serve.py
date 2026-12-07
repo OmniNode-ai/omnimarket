@@ -64,7 +64,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 import secrets
+import socket
 import time
 import urllib.parse
 from collections.abc import Awaitable, Callable
@@ -141,14 +143,47 @@ class ProtocolProjectionReadNode(Protocol):
     ) -> ModelProjectionReadResult: ...
 
 
-def resolve_local_row_source() -> TableRowSource | SqliteTableRowSource:
+class DashboardPortError(RuntimeError):
+    """The loopback port could not be opened."""
+
+
+class DashboardUpgradeError(RuntimeError):
+    """The store written by an earlier build could not be upgraded."""
+
+
+#: The log is started afresh past this size.
+_LOG_CEILING = 1024 * 1024
+
+
+def _log_home(onex_home: Path | None) -> Path:
+    return onex_home or Path.home() / ".onex"
+
+
+def open_dashboard_log(onex_home: Path | None = None) -> int:
+    """The server's error log, for its owner alone, open to append (AC37)."""
+    folder = _log_home(onex_home) / "logs"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
+    fd = os.open(folder / "dashboard.log", flags, 0o600)
+    os.fchmod(fd, 0o600)
+    if os.fstat(fd).st_size > _LOG_CEILING:
+        os.ftruncate(fd, 0)
+    return fd
+
+
+def resolve_local_row_source(
+    on_updating: Callable[[], None] | None = None,
+) -> TableRowSource | SqliteTableRowSource:
     """The store this install's writers fill: the read binding's, else the local default."""
     if projection_read_binding_from_overlay_env() is not None:
         return resolve_projection_read_source()
     db_path = default_evidence_db_path()
     # OMN-20226: the row source opens the store read-only, so the store's
     # one-time upgrades run here, before it is served.
-    reconcile_existing_store(db_path)
+    try:
+        reconcile_existing_store(db_path, on_upgrade=on_updating)
+    except Exception as exc:
+        raise DashboardUpgradeError("the local store could not be upgraded") from exc
     return SqliteTableRowSource(db_path)
 
 
@@ -454,6 +489,8 @@ def _register_pages(app: FastAPI, pages: Path) -> None:
     crafted path can reach something that is not a bundle file.
     """
     root = pages.resolve()
+    root_dir = os.path.realpath(root)
+    root_prefix = root_dir + os.sep
     index = root / "index.html"
 
     def _index() -> FileResponse:
@@ -465,8 +502,11 @@ def _register_pages(app: FastAPI, pages: Path) -> None:
 
     @app.get("/{asset:path}", include_in_schema=False, response_model=None)
     async def page_or_asset(asset: str) -> FileResponse | JSONResponse:
-        candidate = (root / asset).resolve()
-        if candidate.is_relative_to(root) and candidate.is_file():
+        # Amended 2026-12-07 (OMN-26620, CodeQL py/path-injection on #7450): the
+        # containment check is the normalised-path prefix form CodeQL recognises;
+        # the behaviour is the same, nothing outside the bundle is ever opened.
+        candidate = os.path.realpath(os.path.join(root_dir, asset))
+        if candidate.startswith(root_prefix) and os.path.isfile(candidate):
             return FileResponse(candidate)
         # A path that carries a file extension was asking for an asset, and a
         # missing asset served as HTML would fail in the browser with a MIME
@@ -527,8 +567,8 @@ def _token_required() -> JSONResponse:
         content={
             "error": "token_required",
             "detail": (
-                "open the URL `onex dashboard` printed when it started; "
-                "it carries this start's token"
+                "this request carries no token for this start; run "
+                "`onex dashboard open --local` to open the dashboard"
             ),
         },
     )
@@ -538,12 +578,14 @@ def _token_required() -> JSONResponse:
 #: dashboard that names another, or none: that one was started by an older onex and
 #: lacks what this one needs (the open code below, first of all). Raise it whenever
 #: onex starts to depend on a route or field an earlier server does not have.
-DASHBOARD_PROTOCOL = 2
+DASHBOARD_PROTOCOL = 3
 
 #: Where ``onex dashboard open --local`` asks for a code to open the page with.
 OPEN_CODE_PATH = "/local-open"
 _OPEN_CODE_PARAM = "open"
 _OPEN_CODE_SECONDS = 60.0
+#: The run whose Workflow page the one-time open lands on (OMN-26620).
+_OPEN_RUN_PARAM = "correlation_id"
 
 
 def require_local_access(app: FastAPI, *, token: str, port: int) -> None:
@@ -595,7 +637,13 @@ def require_local_access(app: FastAPI, *, token: str, port: int) -> None:
         accept = request.headers.get("accept", "")
         given = request.query_params.get(_OPEN_CODE_PARAM, "")
         if request.url.path == "/" and codes.pop(given, None) is not None:
-            opened = RedirectResponse(url="/", status_code=303)
+            # A fixed path of this origin: only the run id is taken from the
+            # address, and it is encoded into the query.
+            run = request.query_params.get(_OPEN_RUN_PARAM, "")
+            location = "/"
+            if run:
+                location = "/workflow?" + urllib.parse.urlencode({_OPEN_RUN_PARAM: run})
+            opened = RedirectResponse(url=location, status_code=303)
             opened.set_cookie(cookie, token, httponly=True, samesite="strict", path="/")
             return opened
         if not any(_matches(p, expected) for p in presented):
@@ -637,13 +685,33 @@ def require_local_access(app: FastAPI, *, token: str, port: int) -> None:
         return response
 
 
-async def _serve_with_uvicorn(app: FastAPI, host: str, port: int) -> None:
+def _listening_socket(host: str, port: int) -> socket.socket:
+    """The port, taken here so a refusal is an error and not a server's exit."""
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    try:
+        return socket.create_server((host, port), family=family)
+    except OSError as exc:
+        raise DashboardPortError(f"cannot listen on {host}:{port}") from exc
+
+
+async def _serve_with_uvicorn(
+    app: FastAPI,
+    host: str,
+    port: int,
+    on_serving: Callable[[], None] | None = None,
+) -> None:
     import uvicorn
 
     server = uvicorn.Server(
         uvicorn.Config(app, host=host, port=port, log_level="warning")
     )
-    await server.serve()
+    listening = _listening_socket(host, port)
+    serving = asyncio.create_task(server.serve(sockets=[listening]))
+    while not server.started and not serving.done():
+        await asyncio.sleep(0.02)
+    if server.started and on_serving is not None:
+        on_serving()  # it answers from here on (OMN-26620 AC36)
+    await serving
 
 
 class HandlerLocalDashboardServe:
@@ -668,10 +736,14 @@ class HandlerLocalDashboardServe:
         heartbeat_seconds: float | None = None,
         clock: Callable[[], datetime] | None = None,
         on_environment_report: Callable[[], None] | None = None,
+        on_updating: Callable[[], None] | None = None,
+        on_serving: Callable[[], None] | None = None,
     ) -> None:
         self._topic_map = topic_map
         self._row_source = row_source
-        self._serve = serve or _serve_with_uvicorn
+        self._serve = serve
+        self._on_updating = on_updating
+        self._on_serving = on_serving
         self._pages = pages
         self._resolve_pages = resolve_pages or ensure_bundle
         self._heartbeat_seconds = heartbeat_seconds
@@ -686,11 +758,12 @@ class HandlerLocalDashboardServe:
             if self._topic_map is not None
             else build_projection_topic_map()
         )
-        source = (
-            self._row_source
-            if self._row_source is not None
-            else resolve_local_row_source()
-        )
+        if self._row_source is not None:
+            source = self._row_source
+        elif self._on_updating is None:
+            source = resolve_local_row_source()
+        else:
+            source = resolve_local_row_source(self._on_updating)
         # OMN-19988 mode 1: only the install's own local store gets the native
         # report, never a store a caller handed in or a read binding names.
         report_store = (
@@ -721,7 +794,14 @@ class HandlerLocalDashboardServe:
             reporter()
             heartbeat = asyncio.create_task(self._heartbeat(reporter))
         try:
-            await self._serve(app, request.host, request.port)
+            if self._serve is None:
+                await _serve_with_uvicorn(
+                    app, request.host, request.port, self._on_serving
+                )
+            else:
+                if self._on_serving is not None:
+                    self._on_serving()
+                await self._serve(app, request.host, request.port)
         finally:
             if heartbeat is not None:
                 heartbeat.cancel()
@@ -796,10 +876,13 @@ class HandlerLocalDashboardServe:
 __all__ = [
     "DASHBOARD_TOKEN_PARAM",
     "DashboardBundleError",
+    "DashboardPortError",
+    "DashboardUpgradeError",
     "HandlerLocalDashboardServe",
     "ProtocolProjectionReadNode",
     "create_dashboard_app",
     "dashboard_cookie_name",
+    "open_dashboard_log",
     "require_local_access",
     "resolve_local_row_source",
 ]
