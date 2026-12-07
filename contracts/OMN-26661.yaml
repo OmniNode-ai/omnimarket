@@ -1,0 +1,125 @@
+schema_version: 1.0.0
+ticket_id: OMN-26661
+title: The coding test harness is committed and proven on a strong model before any local model is scored; no limit of the harness decides a run
+summary: >-
+  The code-eval trial reducer records a try stopped by a harness limit as not_finished when it has no passing draft. The result stays outside the scored count. The trial applies the loop wall budget and optional empty-finish limit from the runner overlay. Focused tests supply the endpoint, tools, limits and repository. The transcript analysis, strong-model control runs and full suite replay remain pending.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn26661-limit-stop-not-finished
+  statement: A try ended by a harness limit is reported not finished, never counted as a failed answer, and the trial runs with its endpoint, tools, limits and repository supplied.
+  acceptance:
+  - id: AC1
+    statement: 'AC1: from the kept transcripts of the 32 stopped runs, a table says what each run was doing when it stopped (reading, editing, repeating, waiting for tokens, tool error), with tokens per second and tokens per turn per model -- falsifier: a stopped run with no row or a cause not shown by its transcript'
+  - id: AC2
+    statement: 'AC2: the harness is committed as the existing code eval trial nodes, not a script, with the model endpoint, tools, limits and repository injected -- falsifier: a run needs a file outside the repository'
+  - id: AC3
+    statement: 'AC3: limits come from settings, are derived from AC1, and a run ended by a limit is reported as "not finished" and never as a failed answer -- falsifier: a limit stop counted as wrong'
+  - id: AC4
+    statement: 'AC4: the harness is proven first: a strong control model solves at least five of the six tasks through the same harness and tools, and a replay of each known good fix scores as passed -- falsifier: a local model is scored before both readings are recorded'
+  - id: AC5
+    statement: 'AC5: the six tasks run again, three runs per model, at each model''s published settings, with Qwen''s thinking mode measured too -- falsifier: more than two of 36 runs end on a harness limit'
+evidence_requirements:
+- kind: tests
+  description: The reducer reads a limit stop as not_finished, the budget count keeps it out of n, the projection keeps it out of the pass rate, and the trial runs with endpoint, tools, limits and repository supplied by the test.
+  command: env -u PYTHONPATH uv run --frozen pytest tests/nodes/node_code_eval_trial_orchestrator/test_limit_stop_not_finished.py tests/nodes/node_code_eval_trial_orchestrator/test_injected_trial.py tests/nodes/node_code_eval_trial_orchestrator/test_unit_end_classification.py tests/nodes/node_code_eval_trial_orchestrator/test_orchestrator_unit_end_classification.py tests/nodes/node_delegated_code_edit_orchestrator/test_wall_budget.py tests/nodes/node_delegated_code_edit_orchestrator/test_no_change.py -q --no-cov -n 0 -p no:randomly
+- kind: manual
+  description: 'Deploy validation command for the caller-contract deploy gate: the typed limit field of the code edit loop result at the checkout commit. It starts nothing and touches no running lane.'
+  command: 'deploy: git grep -n limit_reached -- src/omnimarket/models/model_delegated_code_edit.py'
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn26661-ac3-limit-stop-not-finished
+  description: A unit killed at its wall clock with no draft, a loop that hit its turn cap and a partial draft that fails its checks under a limit are each recorded not_finished; a try that finished and failed its checks stays a failed answer; not_finished leaves n.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: env -u PYTHONPATH uv run --frozen pytest tests/nodes/node_code_eval_trial_orchestrator/test_limit_stop_not_finished.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26661-ac2-injected-trial
+  description: The trial runs with the endpoint, tools, limits (the loop's wall budget and empty-finish limit included) and repository supplied by the test, with no overlay root in the environment and no file written under the working directory.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: env -u PYTHONPATH uv run --frozen pytest tests/nodes/node_code_eval_trial_orchestrator/test_injected_trial.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26661-suite-reader-recorded-task
+  description: The suite reader follows the committed suite's recorded checks, check files and held paths for a task it records, so the six rebuilt tasks are all admitted, and the score request carries the recorded item ids.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: env -u PYTHONPATH uv run --frozen pytest tests/nodes/node_code_eval_trial_orchestrator/test_suite_reader_recorded_task.py tests/nodes/node_code_eval_trial_orchestrator/test_code_eval_suite_admission.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26661-ac2-reducer-caller
+  description: The trigger declaration check verifies that the code-eval trial reducer declares the existing orchestrator leg that invokes it.
+  source: manual
+  checks:
+  - check_type: command
+    check_value: env -u PYTHONPATH uv run --frozen python -m omnimarket.nodes.node_trigger_declaration_check_effect --contract src/omnimarket/nodes/node_code_eval_trial_reducer/contract.yaml
+    cwd: .
+- id: dod-omn26661-integration-proof
+  description: Hosted CI cannot reach a lab host, so only the local Done gate runs this unbound check, the focused tests of the change at the sha on a lab host.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26661 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_code_eval_trial_orchestrator tests/nodes/node_delegated_code_edit_orchestrator -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26661-ac1-stopped-run-table
+  description: 'AC1 is not delivered by this change. The table of what each of the 32 stopped runs was doing, with tokens per second and tokens per turn per model, does not exist yet; this local Done gate check fails until the table is committed, so the ticket cannot close on AC2 and AC3 alone.'
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: test -s docs/evals/code-harness/stopped-run-table.md
+    cwd: .
+- id: dod-omn26661-ac4-control-proof
+  description: 'AC4 is not delivered by this change. The strong control model reading (at least five of six tasks solved) and the known good replay reading are not recorded yet; this local Done gate check fails until both are committed.'
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: test -s docs/evals/code-harness/control-proof.md
+    cwd: .
+- id: dod-omn26661-ac5-rerun-results
+  description: 'AC5 is not delivered by this change. The 36-run rerun with Qwen thinking mode measured is not recorded yet; this local Done gate check fails until the results are committed.'
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: test -s docs/evals/code-harness/rerun-results.md
+    cwd: .
+- id: dod-omn26661-ac1-bound-to-local-gate-item
+  description: 'AC1 is not delivered by this change. This hosted check pins the reducer reading AC1 relies on: a try stopped by a limit still gets a row, named not_finished, so no stopped run is left without one. It fails at the merge base. The stopped-run table itself is read by a local Done gate item that carries no binds_ac, and stays failing until it is committed.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: env -u PYTHONPATH uv run --frozen pytest tests/nodes/node_code_eval_trial_orchestrator/test_limit_stop_instruments.py -k ac1 -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26661-ac4-bound-to-local-gate-item
+  description: 'AC4 is not delivered by this change. This hosted check pins the reducer reading AC4 relies on: no unit is placed before the control reading is answered, and a replayed good fix that ran into a limit still scores as passed. It fails at the merge base. The control proof itself is read by a local Done gate item that carries no binds_ac, and stays failing until it is committed.'
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: env -u PYTHONPATH uv run --frozen pytest tests/nodes/node_code_eval_trial_orchestrator/test_limit_stop_instruments.py -k ac4 -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26661-ac5-bound-to-local-gate-item
+  description: 'AC5 is not delivered by this change. This hosted check pins the reducer reading AC5 relies on: tries ended by a harness limit are counted apart from the scored runs, so more than two of 36 can be checked. It fails at the merge base. The rerun results are read by a local Done gate item that carries no binds_ac, and stay failing until they are committed.'
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: env -u PYTHONPATH uv run --frozen pytest tests/nodes/node_code_eval_trial_orchestrator/test_limit_stop_instruments.py -k ac5 -q --no-cov -n 0 -p no:randomly
+    cwd: .
