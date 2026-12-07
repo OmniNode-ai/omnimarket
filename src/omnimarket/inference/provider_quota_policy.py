@@ -30,7 +30,6 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
-from email.utils import parsedate_to_datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -43,6 +42,16 @@ from omnimarket.handlers.handler_provider_quota_reset import (
     HandlerProviderQuotaReset,
     error_metadata,
     parse_retry_delay,
+)
+from omnimarket.handlers.provider_error_body_reading import (
+    extract_error_message,
+    extract_error_status,
+    parse_retry_after,
+)
+from omnimarket.handlers.provider_quota_google_signals import (
+    google_per_minute_cooldown,
+    google_quota_ids,
+    google_retry_info,
 )
 from omnimarket.inference.provider_surfaces import (
     load_provider_surfaces,
@@ -252,100 +261,6 @@ def _extract_error_code(body: dict[str, Any] | None) -> str | None:
     return None if code is None else str(code)
 
 
-def _extract_error_status(body: dict[str, Any] | None) -> str | None:
-    """The provider's symbolic status (Google ``RESOURCE_EXHAUSTED``), if any."""
-    if not isinstance(body, dict):
-        return None
-    error = body.get("error")
-    if not isinstance(error, dict):
-        return None
-    status = error.get("status")
-    return None if status is None else str(status)
-
-
-def parse_retry_after(
-    headers: Mapping[str, str] | None, *, reference: datetime
-) -> datetime | None:
-    """Read an HTTP ``Retry-After`` header as an absolute instant (OMN-20154).
-
-    Accepts delta-seconds and an HTTP-date, per RFC 9110. Header names are
-    matched case-insensitively. Returns ``None`` when absent or unreadable.
-    """
-    if not headers:
-        return None
-    value: str | None = None
-    for name, raw in headers.items():
-        if name.lower() == "retry-after":
-            value = str(raw).strip()
-            break
-    if not value:
-        return None
-    try:
-        seconds = float(value)
-    except ValueError:
-        seconds = None
-    if seconds is not None:
-        return reference + timedelta(seconds=seconds) if seconds >= 0 else None
-    try:
-        parsed = parsedate_to_datetime(value)
-    except (TypeError, ValueError):
-        return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=UTC)
-    return parsed
-
-
-def _extract_error_message(body: dict[str, Any] | None) -> str:
-    if not isinstance(body, dict):
-        return ""
-    error = body.get("error")
-    if not isinstance(error, dict):
-        return ""
-    return str(error.get("message") or "")
-
-
-def _google_details(body: dict[str, Any] | None) -> list[dict[str, Any]]:
-    """The ``error.details`` entries of a Google error body (google.rpc types)."""
-    error = body.get("error") if isinstance(body, dict) else None
-    details = error.get("details") if isinstance(error, dict) else None
-    if not isinstance(details, list):
-        return []
-    return [d for d in details if isinstance(d, dict)]
-
-
-def _google_quota_ids(body: dict[str, Any] | None) -> list[str]:
-    """Every ``QuotaFailure`` violation's ``quotaId`` (e.g. ...PerMinute...)."""
-    ids: list[str] = []
-    for detail in _google_details(body):
-        if not str(detail.get("@type", "")).endswith("google.rpc.QuotaFailure"):
-            continue
-        for violation in detail.get("violations") or []:
-            if isinstance(violation, dict) and isinstance(
-                violation.get("quotaId"), str
-            ):
-                ids.append(violation["quotaId"])
-    return ids
-
-
-def _google_retry_info(
-    body: dict[str, Any] | None, *, reference: datetime
-) -> datetime | None:
-    """``RetryInfo.retryDelay`` ("37s", "8.33s") as an absolute instant."""
-    for detail in _google_details(body):
-        if not str(detail.get("@type", "")).endswith("google.rpc.RetryInfo"):
-            continue
-        match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)s\s*", str(detail.get("retryDelay")))
-        if match:
-            return reference + timedelta(seconds=float(match.group(1)))
-    return None
-
-
-#: OMN-26620 Amendment 23, item 2 (AC117, fixer f7): a numeric 429 /
-#: RESOURCE_EXHAUSTED that is not a daily quota cools down this long when the
-#: provider states no delay (Retry-After, RetryInfo or the message).
-_PER_MINUTE_FALLBACK_SECONDS = 60
-
-
 def _with_hint(rule: ModelQuotaCodeRule, reason: str) -> str:
     """Append the contract-declared operator hint, when the rule carries one.
 
@@ -398,10 +313,10 @@ def classify_quota_response(
         # rate_limit_exceeded per minute, quota_exceeded per day) is more
         # specific than the shared error.status RESOURCE_EXHAUSTED.
         code if code is not None and not code.isdecimal() else None,
-        _extract_error_status(body),
+        extract_error_status(body),
         error_metadata(body).get("limit_source"),
         *re.findall(
-            r"[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)+", _extract_error_message(body)
+            r"[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)+", extract_error_message(body)
         ),
         code,
     )
@@ -426,7 +341,7 @@ def classify_quota_response(
         source = "Retry-After header"
         if disabled_until is None:
             disabled_until = parse_retry_delay(
-                _extract_error_message(body), reference=reference
+                extract_error_message(body), reference=reference
             )
             source = "provider-stated retry delay"
         if disabled_until is None:
@@ -470,8 +385,8 @@ def classify_quota_response(
     if (
         rule.disposition is EnumQuotaDisposition.DISABLE_UNTIL_RESET
         and rule.reset_from == "message_retry_delay"
-        and (rule.code.isdecimal() or rule.code == _extract_error_status(body))
-        and not any("PerDay" in qid for qid in _google_quota_ids(body))
+        and (rule.code.isdecimal() or rule.code == extract_error_status(body))
+        and not any("PerDay" in qid for qid in google_quota_ids(body))
     ):
         # OMN-26620 Amendment 23, item 2 (AC117, fixer f7): Google's numeric
         # 429 / RESOURCE_EXHAUSTED is shared by the per-minute and the daily
@@ -481,19 +396,12 @@ def classify_quota_response(
         # (Retry-After, then RetryInfo.retryDelay, then "retry in Ns"), else a
         # minute, instead of blocking the model for the hour fallback.
         reference = now or datetime.now(UTC)
-        disabled_until = parse_retry_after(headers, reference=reference)
-        source = "Retry-After header"
-        if disabled_until is None:
-            disabled_until = _google_retry_info(body, reference=reference)
-            source = "RetryInfo.retryDelay"
-        if disabled_until is None:
-            disabled_until = parse_retry_delay(
-                _extract_error_message(body), reference=reference
-            )
-            source = "provider-stated retry delay"
-        if disabled_until is None:
-            disabled_until = reference + timedelta(seconds=_PER_MINUTE_FALLBACK_SECONDS)
-            source = f"per-minute fallback of {_PER_MINUTE_FALLBACK_SECONDS}s"
+        disabled_until, source = google_per_minute_cooldown(
+            parse_retry_after(headers, reference=reference),
+            body,
+            extract_error_message(body),
+            reference=reference,
+        )
         return ModelQuotaVerdict(
             disposition=EnumQuotaDisposition.COOLDOWN,
             provider_id=provider.provider_id,
@@ -518,7 +426,7 @@ def classify_quota_response(
                 ModelProviderQuotaResetRequest(
                     reset_from=rule.reset_from,
                     reference=reference,
-                    message=_extract_error_message(body),
+                    message=extract_error_message(body),
                     body=body,
                     headers=dict(headers) if headers is not None else None,
                 )
@@ -530,7 +438,7 @@ def classify_quota_response(
             # RetryInfo.retryDelay is the provider's own reset.
             disabled_until = parse_retry_after(
                 headers, reference=reference
-            ) or _google_retry_info(body, reference=reference)
+            ) or google_retry_info(body, reference=reference)
         if disabled_until is None:
             # Fail CLOSED: a cap we cannot time is still a cap.
             disabled_until = reference + timedelta(

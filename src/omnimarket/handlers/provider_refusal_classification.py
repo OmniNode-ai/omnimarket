@@ -1,0 +1,280 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""What a provider refusal means, read from the codes its own docs name.
+
+Moved out of ``omnimarket.inference.provider_response_error`` unchanged (OMN-26620).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from collections.abc import Mapping
+from typing import Any
+
+from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
+from omnimarket.handlers.provider_secret_scrubbing import provider_message_from_text
+
+_log = logging.getLogger("omnimarket.inference.provider_response_error")
+
+#: Words a provider uses when it refuses on the account's money, read only on a
+#: 400/403 (see :func:`failure_class_for_status`).
+_BILLING_TEXT: re.Pattern[str] = re.compile(
+    r"prepa(?:id|yment)|credits?\b.{0,40}\b(?:exhausted|depleted|empty|balance|"
+    r"insufficient|remaining|run out)|insufficient\s+(?:balance|credits?|funds)|"
+    r"out of credits|no credits|payment required|billing account|"
+    r"billing (?:is not|to be|has been|not) (?:enabled|disabled|active)|"
+    r"requires billing",
+    re.IGNORECASE,
+)
+
+#: How a provider says the key itself is bad on a 400 (Google: "API key not
+#: valid. Please pass a valid API key.", reason ``API_KEY_INVALID``).
+_INVALID_KEY_TEXT: re.Pattern[str] = re.compile(
+    r"api[ _-]?key[^.\n]{0,40}(?:not valid|invalid|expired)|"
+    r"invalid[^.\n]{0,20}api[ _-]?key|api_key_invalid|pass a valid api key|"
+    # OpenAI's documented bad-key sentence ("Incorrect API key provided").
+    r"incorrect[^.\n]{0,20}api[ _-]?key|"
+    # OMN-26620 Amendment 23, item 3 (fixer f7): Google's 403 PERMISSION_DENIED
+    # for a leaked or blocked key (aistudio.google.com/docs/troubleshooting, read
+    # 2026-12-06: "Your API key was reported as leaked. Please use another API
+    # key."; "If your key is known to be leaked, you can no longer use that key
+    # with the Gemini API."). The key itself is dead: a new key is the fix.
+    r"reported as leaked|api[ _-]?key[^.\n]{0,40}\bblocked\b|api_key_service_blocked",
+    re.IGNORECASE,
+)
+
+# OMN-26620 Amendment 23, item 5 (AC117): what a provider's refusal MEANS is read
+# from the codes its own docs name, not from the status alone. A 429 is a
+# throttle only when no billing code says otherwise, and a 403 is a bad key only
+# when it carries an invalid-key text; otherwise it is about the account.
+#
+# Docs read 2026-12-06:
+#   OpenAI     developers.openai.com/api/docs/guides/error-codes (429 billing codes
+#              credit_balance_exhausted, organization/project/api_key
+#              spend_limit_exceeded; error.type may still be insufficient_quota;
+#              slow_down is a rate limit). The page does not list
+#              billing_hard_limit_reached or call organization_usage_limit_exceeded
+#              billing, so neither is read as billing here.
+#   Anthropic  platform.claude.com/docs/en/api/rate-limits (429
+#              error.details.error_code enforced_spend_limit_reached = spend cap;
+#              ramp_limit_exceeded is a RATE limit with retry-after; a limit the
+#              customer set answers 400 "You have reached your specified ... API
+#              usage limits").
+#   Z.AI       docs.z.ai/api-reference/api-code (1113 "Insufficient balance or no
+#              resource package", sent as HTTP 429; 1302 is a rate limit).
+#   Reflection developers.reflection.ai/errors.md (402 insufficient_credits,
+#              prepaid_balance_exhausted; 403 payment_method_required,
+#              billing_access_suspended, account_restricted, onboarding_pending,
+#              organization_membership_required, plan_access_denied; 429
+#              daily_allowance_exhausted).
+#   OpenRouter openrouter.ai/docs/api-reference/errors (403 = moderation flag or
+#              guardrail block, metadata reasons/flagged_input/patterns).
+#   OpenCode Go opencode.ai/docs/console/go (403 EntitlementError "OpenCode Go
+#              subscription required.").
+#   Hopscotch  docs.hopscotchlabs.ai/api-reference/models/list-models.md (403
+#              permission_error account_suspended).
+#   Gemini     aistudio.google.com/docs/api-errors (error.code rate_limit_exceeded
+#              is per minute or second; quota_exceeded is the daily quota).
+_BILLING_CODES: frozenset[str] = frozenset(
+    {
+        "insufficient_quota",
+        "credit_balance_exhausted",
+        "organization_spend_limit_exceeded",
+        "project_spend_limit_exceeded",
+        "api_key_spend_limit_exceeded",
+        "enforced_spend_limit_reached",
+        "insufficient_credits",
+        "prepaid_balance_exhausted",
+        "payment_method_required",
+        # OMN-26620 Amendment 23, item 4 (fixer f7): OpenAI's error-codes page
+        # (developers.openai.com/api/docs/guides/error-codes, read 2026-12-06):
+        # "Your organization reached its OpenAI-assigned usage limit." and
+        # "Retrying billing, spend, or quota errors won't restore API access."
+        "organization_usage_limit_exceeded",
+        "1113",
+    }
+)
+_SUSPENDED_CODES: frozenset[str] = frozenset(
+    {"account_suspended", "billing_access_suspended", "account_restricted"}
+)
+_SUBSCRIPTION_CODES: frozenset[str] = frozenset(
+    {
+        "onboarding_pending",
+        "organization_membership_required",
+        "plan_access_denied",
+        "entitlementerror",
+    }
+)
+_DAILY_QUOTA_CODES: frozenset[str] = frozenset(
+    {"quota_exceeded", "daily_allowance_exhausted"}
+)
+_MODERATION_METADATA_KEYS: frozenset[str] = frozenset(
+    {"reasons", "flagged_input", "patterns"}
+)
+_OWN_LIMIT_TEXT: re.Pattern[str] = re.compile(
+    r"you have reached your specified (?:workspace )?api usage limits",
+    re.IGNORECASE,
+)
+_NO_BALANCE_TEXT: re.Pattern[str] = re.compile(
+    r"insufficient balance or no resource package", re.IGNORECASE
+)
+_SUBSCRIPTION_TEXT: re.Pattern[str] = re.compile(
+    r"subscription required|no active subscription", re.IGNORECASE
+)
+_MODERATION_TEXT: re.Pattern[str] = re.compile(
+    r"moderation|guardrail|request blocked|content (?:policy|filter)", re.IGNORECASE
+)
+#: The refusal kinds that are about the ACCOUNT, not the key: the provider
+#: accepted the key and still said no.
+_ACCOUNT_REFUSAL_KINDS: frozenset[str] = frozenset(
+    {"moderation", "subscription", "suspended", "refused"}
+)
+
+
+def _body_markers(text: str) -> tuple[set[str], set[str]]:
+    """Lower-case codes and metadata keys a provider error body names.
+
+    Reads ``error.code``, ``error.type``, ``error.status`` and
+    ``error.details.error_code`` (Anthropic), and the keys of ``error.metadata``.
+    A body that is not JSON names none.
+    """
+    markers: set[str] = set()
+    metadata_keys: set[str] = set()
+    try:
+        body: Any = json.loads(text)
+    except ValueError:
+        return markers, metadata_keys
+    if isinstance(body, list) and body:
+        body = body[0]
+    if not isinstance(body, Mapping):
+        return markers, metadata_keys
+    error = body.get("error")
+    if not isinstance(error, Mapping):
+        error = body
+    for key in ("code", "type", "status"):
+        value = error.get(key)
+        if isinstance(value, str | int) and not isinstance(value, bool):
+            markers.add(str(value).strip().lower())
+    details = error.get("details")
+    if isinstance(details, Mapping) and isinstance(details.get("error_code"), str):
+        markers.add(details["error_code"].strip().lower())
+    metadata = error.get("metadata")
+    if isinstance(metadata, Mapping):
+        metadata_keys = {str(k).lower() for k in metadata}
+    return markers, metadata_keys
+
+
+def provider_refusal_kind(
+    status_code: int | None, detail: str | None = None
+) -> str | None:
+    """What a provider's refusal means, by the codes its own docs name.
+
+    ``billing`` (no credit or a spend cap), ``moderation``, ``subscription``,
+    ``suspended``, ``refused`` (a 403 that names none of those: about the
+    account, not a bad key), ``bad_key`` (a 401, or a documented invalid-key
+    text), ``rate_limit`` (a throttle worth a short wait), ``daily_quota`` (a
+    429 that lasts until the provider's reset), or ``None`` when the status is
+    not one of these. See the docs list above.
+    """
+    text = detail or ""
+    markers, metadata_keys = _body_markers(text)
+    if status_code == 402 or markers & _BILLING_CODES:
+        return "billing"
+    if status_code in (400, 403) and _BILLING_TEXT.search(text):
+        return "billing"
+    if status_code in (400, 429) and _OWN_LIMIT_TEXT.search(text):
+        return "billing"
+    if status_code == 429 and _NO_BALANCE_TEXT.search(text):
+        return "billing"
+    if status_code == 403:
+        if markers & _SUSPENDED_CODES:
+            return "suspended"
+        if markers & _SUBSCRIPTION_CODES or _SUBSCRIPTION_TEXT.search(text):
+            return "subscription"
+        if metadata_keys & _MODERATION_METADATA_KEYS or _MODERATION_TEXT.search(text):
+            return "moderation"
+        if _INVALID_KEY_TEXT.search(text):
+            return "bad_key"
+        return "refused"
+    if status_code == 401:
+        return "bad_key"
+    if status_code == 400 and _INVALID_KEY_TEXT.search(text):
+        return "bad_key"
+    if status_code == 429:
+        return "daily_quota" if markers & _DAILY_QUOTA_CODES else "rate_limit"
+    return None
+
+
+#: OMN-26620 Amendment 23, item 5: what to do, by what the refusal meant.
+_KIND_REMEDIATION: dict[str, str] = {
+    "suspended": (
+        "The provider says this account is suspended or restricted. The key is "
+        "not bad: contact the provider to restore the account, then retry."
+    ),
+    "subscription": (
+        "The provider says the account has no active plan or has not finished "
+        "sign-up. The key is not bad: subscribe or finish setup with the "
+        "provider, then retry."
+    ),
+    "moderation": (
+        "The provider blocked this request under its content rules. The key is "
+        "not bad: change the request, then retry."
+    ),
+}
+
+
+_REFUSAL_REMEDIATION: dict[EnumDelegationFailureClass, str] = {
+    EnumDelegationFailureClass.PROVIDER_BILLING: (
+        "The provider refused on your account's billing. The key is yours and so "
+        "is the bill: add credits or enable billing on that provider account, "
+        "then retry. Retrying before that cannot succeed."
+    ),
+    EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND: (
+        "The provider does not offer this model to this key. The route "
+        "re-resolves its model from the provider's own model list once; if this "
+        "is still the answer, re-register the key with 'onex secret set' to pick "
+        "a model the key can use."
+    ),
+    EnumDelegationFailureClass.PROVIDER_AUTH_FAILED: (
+        "The provider rejected the key. Replace it with one the provider "
+        "accepts, then retry."
+    ),
+    EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED: (
+        "The provider refused this request for the account. The key is not bad: "
+        "check the account with the provider, then retry."
+    ),
+}
+
+
+def describe_provider_refusal(
+    failure_class: EnumDelegationFailureClass,
+    *,
+    status_code: int | None,
+    provider_text: str | None,
+    model_id: str | None = None,
+    kind: str | None = None,
+    secrets: tuple[str, ...] = (),
+) -> str:
+    """The plain message a typed provider refusal carries to the receipt and CLI.
+
+    Starts with the class name in capitals so the refusal is recognisable in any
+    text channel and ends with what the customer can do about it. Amended
+    2026-12-06 (OMN-26620 Amendment 23, provider-text ruling): the message is
+    onex's own plain line only; the provider's sentence (credential shapes
+    scrubbed) goes to the debug log, never to the customer.
+    """
+    status = f"HTTP {status_code}" if status_code is not None else "provider error"
+    model = f" for model {model_id!r}" if model_id else ""
+    said = provider_message_from_text(provider_text, secrets)
+    if said:
+        _log.debug(
+            "provider refusal text (%s, %s): %s", failure_class.value, status, said
+        )
+    if kind is None:
+        kind = provider_refusal_kind(status_code, provider_text)
+    remedy = _KIND_REMEDIATION.get(kind or "") or _REFUSAL_REMEDIATION.get(
+        failure_class, ""
+    )
+    return (f"{failure_class.value.upper()} ({status}{model}): {remedy}").strip()
