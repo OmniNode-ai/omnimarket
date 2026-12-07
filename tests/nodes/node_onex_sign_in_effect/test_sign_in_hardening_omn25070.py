@@ -321,7 +321,8 @@ def test_h10_a_browser_error_cannot_drive_the_terminal(
     monkeypatch.setattr(cli_sign_in.webbrowser, "open", open_browser)
     result = _login()
     assert result.exit_code != 0
-    assert "cancelled in the browser" in result.output
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 4): the plain cancel words.
+    assert "The sign-in was cancelled." in result.output
     assert "\x1b" not in result.output
     assert "\x07" not in result.output
 

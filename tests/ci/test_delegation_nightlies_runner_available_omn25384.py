@@ -16,6 +16,7 @@ import os
 import stat
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -30,14 +31,14 @@ WORKFLOWS = {
 }
 
 
-def _doc(name: str) -> dict[str, object]:
+def _doc(name: str) -> Any:
     loaded = yaml.safe_load((REPO_ROOT / ".github/workflows" / name).read_text("utf-8"))
     assert isinstance(loaded, dict)
     return loaded
 
 
 def _script(name: str) -> str:
-    steps = _doc(name)["jobs"]["runner-available"]["steps"]  # type: ignore[index]
+    steps = _doc(name)["jobs"]["runner-available"]["steps"]
     return str(steps[0]["run"])
 
 
@@ -67,11 +68,11 @@ def _runner(status: str, *labels: str) -> dict[str, object]:
 @pytest.mark.parametrize(("name", "job"), WORKFLOWS.items())
 def test_workflow_shape(name: str, job: str) -> None:
     doc = _doc(name)
-    assert doc["concurrency"]["cancel-in-progress"] is True  # type: ignore[index]
+    assert doc["concurrency"]["cancel-in-progress"] is True
     jobs = doc["jobs"]
-    assert next(iter(jobs)) == "runner-available"  # type: ignore[call-overload]
-    assert jobs["runner-available"]["runs-on"] == "ubuntu-latest"  # type: ignore[index]
-    assert jobs[job]["needs"] == "runner-available"  # type: ignore[index]
+    assert next(iter(jobs)) == "runner-available"
+    assert jobs["runner-available"]["runs-on"] == "ubuntu-latest"
+    assert jobs[job]["needs"] == "runner-available"
 
 
 @pytest.mark.parametrize("name", WORKFLOWS)
