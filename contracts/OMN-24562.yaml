@@ -96,6 +96,11 @@ requirements:
   acceptance:
   - id: AC15
     statement: 'AC15: the goal-trace writer returns a skipped no-op result for a runtime failure notice and classify raises a validation error for a payload of no known source -- falsifier: uv run pytest tests/test_golden_chain_projection_goal_trace_writer.py -k "failure_notice or no_known_source" -q fails when the decline or the validation error is removed'
+- id: req-omn24562-guard-exit69-retry
+  statement: A lane's duplicate guard that reads its claims through a reader that exits 69 once is judged on the retry's answer, so the lane opens its own pull request; two refused reads leave it unchecked.
+  acceptance:
+  - id: AC16
+    statement: 'AC16: a first claims read that exits 69 is retried once and the guard judges the answer on each of h053, h201 and h202, and two reads that exit 69 leave the guard unchecked with nothing sent -- falsifier: uv run pytest tests/unit/handlers/scm/test_scm_duplicate_guard_exit69_retry_omn24562.py fails when the retry is removed or a refused pair of reads clears the guard'
 evidence_requirements:
 - kind: tests
   description: The inode alarm tests pass at the pushed head.
@@ -387,4 +392,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/test_golden_chain_projection_goal_trace_writer.py -k "failure_notice or no_known_source" -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn24562-guard-exit69-retry
+  description: 'AC16: one read that exits 69 is retried and judged, two leave the guard unchecked with nothing sent (failing control: the two-refusal test fails if the guard clears unread, the one-refusal test fails if the retry is dropped).'
+  source: manual
+  binds_ac:
+  - AC16
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/handlers/scm/test_scm_duplicate_guard_exit69_retry_omn24562.py -q -n 0 --no-cov -p no:randomly
     cwd: .

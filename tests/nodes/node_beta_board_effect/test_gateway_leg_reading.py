@@ -114,7 +114,7 @@ def test_red_gateway_leg_reads_red(tmp_path: Path) -> None:
     assert state == "fail"
 
 
-def test_other_checks_lines_and_unmeasured_legs_are_not_readings(
+def test_other_checks_lines_are_not_readings_and_an_unmeasured_newest_run_reads_unread(
     tmp_path: Path,
 ) -> None:
     state, _ = _board_state(
@@ -125,7 +125,7 @@ def test_other_checks_lines_and_unmeasured_legs_are_not_readings(
             _line("C13", "fail", 20),
         ],
     )
-    assert state == "fail"
+    assert state == "unread"
 
 
 def test_no_record_reads_unread_never_pass(tmp_path: Path) -> None:
