@@ -1,0 +1,298 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# OMN-26620 Amendment 23, item 16. Repairs to the docs links in
+# byok_catalog_providers.yaml, kept apart because that file is generated from a
+# models.dev copy and a regeneration would put the old links back. Each row was
+# measured on 2026-12-06 with one HEAD request (public page, no key); the record
+# is tests/unit/routing/data/byok_catalog_doc_links_2026-12-06.tsv.
+#   doc: a link that only redirected is stored as its final address; a link that
+#        answered 404, 403 or nothing is dropped (null), so no customer is sent
+#        to a page that is not there. The provider stays on the list.
+#   key_page: the page a provider's own docs name for making a key.
+schema_version: byok_catalog_doc_links.v1
+checked_on: "2026-12-06"
+links:
+  - provider: agnes
+    doc: https://agnes-ai.com/en/docs/overview
+    why: "https://agnes-ai.com/doc redirected here (HTTP 200)"
+  - provider: auriko
+    doc: https://docs.auriko.ai/introduction
+    why: "https://docs.auriko.ai redirected here (HTTP 200)"
+  - provider: byteplus
+    doc: https://docs.byteplus.com/en/docs/modelark/context-cache?redirect=1
+    why: "https://docs.byteplus.com/en/docs/ModelArk/1529329 redirected here (HTTP 200)"
+  - provider: clarifai
+    doc: null
+    why: "HEAD 000, GET 000: no page answered"
+  - provider: cloudferro-sherlock
+    doc: https://docs.cloudferro.com/en/latest/sherlock/sherlock.html
+    why: "https://docs.sherlock.cloudferro.com/ redirected here (HTTP 200)"
+  - provider: crusoe
+    doc: https://docs.crusoe.ai/managed-inference/overview/index.html
+    why: "https://docs.crusoecloud.com/managed-inference/overview redirected here (HTTP 200)"
+  - provider: daoxe
+    doc: null
+    why: "HEAD 000, GET 522: no page answered"
+  - provider: digitalocean
+    doc: https://docs.digitalocean.com/products/inference/details/models/
+    why: "https://docs.digitalocean.com/products/gradient-ai-platform/details/models/ redirected here (HTTP 200)"
+  - provider: echo
+    doc: https://app.tracerml.ai/docs
+    why: "https://echo.tracerml.ai/docs/api redirected here (HTTP 200)"
+  - provider: edenai
+    doc: https://www.edenai.co/docs
+    why: "https://docs.edenai.co redirected here (HTTP 200)"
+  - provider: empiriolabs
+    doc: https://docs.empiriolabs.ai/welcome
+    why: "https://docs.empiriolabs.ai redirected here (HTTP 200)"
+  - provider: evroc
+    doc: null
+    why: "HEAD 404, GET 404: no page answered"
+  - provider: fireworks-ai
+    doc: https://docs.fireworks.ai/
+    why: "https://fireworks.ai/docs/ redirected here (HTTP 200)"
+  - provider: friendli
+    doc: https://friendli.ai/docs/guides/model-apis/introduction
+    why: "https://friendli.ai/docs/guides/serverless_endpoints/introduction redirected here (HTTP 200)"
+  - provider: helicone
+    doc: https://www.helicone.ai/models
+    why: "https://helicone.ai/models redirected here (HTTP 200)"
+  - provider: hubris
+    doc: https://hubris.pro/models
+    why: "https://hubris.pw/models redirected here (HTTP 200)"
+  - provider: huggingface
+    doc: https://huggingface.co/docs/inference-providers/index
+    why: "https://huggingface.co/docs/inference-providers redirected here (HTTP 200)"
+    key_page: https://huggingface.co/settings/tokens
+    key_page_source: "huggingface.co/docs/inference-providers names it as the token settings page, read 2026-12-06"
+  - provider: inferx
+    doc: null
+    why: "HEAD 404, GET 404: no page answered"
+  - provider: jad-ai
+    doc: null
+    why: "HEAD 404, GET 404: no page answered"
+  - provider: klokintegration
+    doc: https://www.klokintegration.se/docs/ai-api
+    why: "https://klokintegration.se/docs/ai-api redirected here (HTTP 200)"
+  - provider: liquid
+    doc: https://liquidinference.ai/docs
+    why: "https://inference.ai.exchange/docs redirected here (HTTP 200)"
+  - provider: llmgateway
+    doc: https://docs.llmgateway.io/
+    why: "https://llmgateway.io/docs redirected here (HTTP 200)"
+  - provider: llmgateway-providers
+    doc: https://docs.llmgateway.io/
+    why: "https://llmgateway.io/docs redirected here (HTTP 200)"
+  - provider: mixlayer
+    doc: https://docs.mixlayer.com/introduction
+    why: "https://docs.mixlayer.com redirected here (HTTP 200)"
+  - provider: model-oracle-ai
+    doc: https://www.modeloracle.com/setup/
+    why: "https://modeloracle.com/setup/ redirected here (HTTP 200)"
+  - provider: moonshotai
+    doc: https://platform.kimi.ai/docs/api/chat
+    why: "https://platform.moonshot.ai/docs/api/chat redirected here (HTTP 200)"
+  - provider: moonshotai-cn
+    doc: https://platform.kimi.com/docs/api/chat
+    why: "https://platform.moonshot.cn/docs/api/chat redirected here (HTTP 200)"
+  - provider: morph
+    doc: null
+    why: "HEAD 404, GET 404: no page answered"
+  - provider: nano-gpt
+    doc: https://docs.nano-gpt.com/introduction
+    why: "https://docs.nano-gpt.com redirected here (HTTP 200)"
+  - provider: nebius
+    doc: https://docs.tokenfactory.nebius.com/quickstart
+    why: "https://docs.tokenfactory.nebius.com/ redirected here (HTTP 200)"
+  - provider: neuralwatt
+    doc: https://docs.neuralwatt.com/quickstart
+    why: "https://portal.neuralwatt.com/docs redirected here (HTTP 200)"
+  - provider: novita-ai
+    doc: https://docs.novita.ai/guides/introduction
+    why: "https://novita.ai/docs/guides/introduction redirected here (HTTP 200)"
+  - provider: nvidia
+    doc: https://docs.api.nvidia.com/nim/docs/introduction
+    why: "https://docs.api.nvidia.com/nim/ redirected here (HTTP 200)"
+  - provider: opencode
+    doc: https://opencode.ai/docs/console/models/
+    why: "https://opencode.ai/v2/docs/console/models/ redirected here (HTTP 200)"
+  - provider: opencode-go
+    doc: https://opencode.ai/docs/console/go/
+    why: "https://opencode.ai/v2/docs/console/go/ redirected here (HTTP 200)"
+  - provider: orcarouter
+    doc: https://docs.orcarouter.ai/introduction
+    why: "https://docs.orcarouter.ai redirected here (HTTP 200)"
+  - provider: pioneer
+    doc: https://agent.fastino.ai/llms.txt
+    why: "https://agent.pioneer.ai/llms.txt redirected here (HTTP 200)"
+  - provider: requesty
+    doc: https://www.requesty.ai/models
+    why: "https://requesty.ai/solution/llm-routing/models redirected here (HTTP 200)"
+  - provider: routing-run
+    doc: null
+    why: "HEAD 000, GET 000: no page answered"
+  - provider: runinfra
+    doc: https://www.rightnowai.co/docs/open-models
+    why: "https://runinfra.ai/docs redirected here (HTTP 200)"
+  - provider: sambanova
+    doc: https://docs.sambanova.ai/docs/en/models/sambacloud-models
+    why: "https://docs.sambanova.ai/cloud/docs/get-started/supported-models redirected here (HTTP 200)"
+  - provider: sandbase
+    doc: https://www.sandbase.ai/models
+    why: "https://www.sandbase.ai/docs/model-api-reference/llm-models redirected here (HTTP 200)"
+  - provider: scaleway
+    doc: null
+    why: "HEAD 403, GET 403: no page answered"
+  - provider: scx-ai
+    doc: null
+    why: "HEAD 403, GET 403: no page answered"
+  - provider: stepfun
+    doc: https://platform.stepfun.com/docs/zh/guides/basic-concepts
+    why: "https://platform.stepfun.com/docs/zh/overview/concept redirected here (HTTP 200)"
+  - provider: stepfun-ai
+    doc: https://platform.stepfun.ai/docs/en/guides/basic-concepts
+    why: "https://platform.stepfun.ai/docs/en/overview/concept redirected here (HTTP 200)"
+  - provider: submodel
+    doc: https://submodel.gitbook.io/docs
+    why: "https://submodel.gitbook.io redirected here (HTTP 200)"
+  - provider: teapot-router
+    doc: https://teapotrouter.com/en/docs
+    why: "https://teapotrouter.com/docs redirected here (HTTP 200)"
+  - provider: tenstorrent
+    doc: https://console.tenstorrent.com/dashboard
+    why: "https://console.tenstorrent.com redirected here (HTTP 200)"
+  - provider: tinfoil
+    doc: https://docs.tinfoil.sh/introduction
+    why: "https://docs.tinfoil.sh redirected here (HTTP 200)"
+  - provider: toapis
+    doc: https://docs.toapis.com/docs/en/quickstart
+    why: "https://docs.toapis.com redirected here (HTTP 200)"
+  - provider: tokenlab
+    doc: https://tokenlab.sh/docs/en/introduction
+    why: "https://tokenlab.sh/docs redirected here (HTTP 200)"
+  - provider: unbiased
+    doc: null
+    why: "HEAD 404, GET 404: no page answered"
+  - provider: unorouter
+    doc: https://unorouter.com/en/models
+    why: "https://unorouter.com/models redirected here (HTTP 200)"
+  - provider: upstage
+    doc: https://console.upstage.ai/docs/capabilities/generate/chat
+    why: "https://developers.upstage.ai/docs/apis/chat redirected here (HTTP 200)"
+  - provider: volcengine
+    doc: https://docs.volcengine.com/docs/ark/model-list?lang=zh
+    why: "https://www.volcengine.com/docs/82379/1330310 redirected here (HTTP 200)"
+  - provider: vultr
+    doc: https://api.vultrinference.com/docs
+    why: "https://api.vultrinference.com/ redirected here (HTTP 200)"
+  - provider: wandb
+    doc: https://docs.coreweave.com/products/inference/serverless
+    why: "https://docs.wandb.ai/inference redirected here (HTTP 200)"
+  - provider: xxapi
+    doc: https://docs.xxapi.ai/
+    why: "https://docs.xxapi.ai/opencode redirected here (HTTP 200)"
+  - provider: zenifra
+    doc: https://docs.zenifra.com/pt
+    why: "https://docs.zenifra.com redirected here (HTTP 200)"
+  - provider: zenmux
+    doc: https://zenmux.ai/docs/
+    why: "https://docs.zenmux.ai redirected here (HTTP 200)"
+  - provider: zerogpu
+    doc: https://docs.herogpu.com/docs/model-catalog
+    why: "https://docs.zerogpu.ai/docs/model-catalog redirected here (HTTP 200)"
+  - provider: deepseek
+    doc: https://api-docs.deepseek.com/quick_start/pricing/
+    why: "answered a redirect to this address (trailing slash), 2026-12-06"
+    key_page: https://platform.deepseek.com/api_keys
+    key_page_source: "api-docs.deepseek.com says to apply for an API key there, read 2026-12-06"
+  - provider: 302ai
+    doc: https://doc.302.ai/
+    why: "answered a redirect to this address (trailing slash), 2026-12-06"
+  - provider: adaption
+    doc: https://docs.adaptionlabs.ai/
+    why: "answered a redirect to this address (trailing slash), 2026-12-06"
+  - provider: aimlapi
+    doc: https://docs.aimlapi.com/
+    why: "answered a redirect to this address (trailing slash), 2026-12-06"
+  - provider: ambient
+    doc: https://ambient.xyz/
+    why: "answered a redirect to this address (trailing slash), 2026-12-06"
+  - provider: anyapi
+    doc: https://docs.anyapi.ai/
+    why: "answered a redirect to this address (trailing slash), 2026-12-06"
+  - provider: arcee
+    doc: https://docs.arcee.ai/
+    why: "answered a redirect to this address (trailing slash), 2026-12-06"
+  - provider: berget
+    doc: https://api.berget.ai/
+    why: "answered a redirect to this address (trailing slash), 2026-12-06"
+  - provider: blueclaw
+    doc: https://blueclaw.network/
+    why: "answered a redirect to this address (trailing slash), 2026-12-06"
+  - provider: claudinio
+    doc: https://claudin.io/
+    why: "answered a redirect to this address (trailing slash), 2026-12-06"
+  - provider: cloudcode
+    doc: https://cloudcode.one/
+    why: "answered a redirect to this address (trailing slash), 2026-12-06"
+  - provider: dinference
+    doc: https://dinference.com/
+    why: "answered a redirect to this address (trailing slash), 2026-12-06"
+  - provider: drun
+    doc: https://www.d.run/
+    why: "answered a redirect to this address (trailing slash), 2026-12-06"
+  - provider: frogbot
+    doc: https://docs.frogbot.ai/
+    why: "answered a redirect to this address (trailing slash), 2026-12-06"
+  - provider: greenpt
+    doc: https://docs.greenpt.ai/
+    why: "answered a redirect to this address (trailing slash), 2026-12-06"
+  - provider: humain
+    doc: https://platform.node.humain.com/
+    why: "answered a redirect to this address (trailing slash), 2026-12-06"
+  - provider: hyper
+    doc: https://hyper.charm.land/
+    why: "answered a redirect to this address (trailing slash), 2026-12-06"
+  - provider: inceptron
+    doc: https://docs.inceptron.io/
+    why: "answered a redirect to this address (trailing slash), 2026-12-06"
+  - provider: inference
+    doc: https://inference.net/models/
+    why: "answered a redirect to this address (trailing slash), 2026-12-06"
+  - provider: inference-coop
+    doc: https://inference.coop/
+    why: "answered a redirect to this address (trailing slash), 2026-12-06"
+  - provider: inferenceapis
+    doc: https://inferenceapis.com/models/
+    why: "answered a redirect to this address (trailing slash), 2026-12-06"
+  - provider: jzstoken
+    doc: https://jzstoken.com/
+    why: "answered a redirect to this address (trailing slash), 2026-12-06"
+  - provider: kilo
+    doc: https://kilo.ai/
+    why: "answered a redirect to this address (trailing slash), 2026-12-06"
+  - provider: lithosai
+    doc: https://docs.lithosai.com/
+    why: "answered a redirect to this address (trailing slash), 2026-12-06"
+  - provider: llmtr
+    doc: https://llmtr.com/docs/
+    why: "answered a redirect to this address (trailing slash), 2026-12-06"
+  - provider: meganova
+    doc: https://docs.meganova.ai/
+    why: "answered a redirect to this address (trailing slash), 2026-12-06"
+  - provider: pendra
+    doc: https://pendra.ai/docs/integrations/opencode/
+    why: "answered a redirect to this address (trailing slash), 2026-12-06"
+  - provider: poolside
+    doc: https://platform.poolside.ai/
+    why: "answered a redirect to this address (trailing slash), 2026-12-06"
+  - provider: stackit
+    doc: https://docs.stackit.cloud/products/data-and-ai/ai-model-serving/basics/available-shared-models/
+    why: "answered a redirect to this address (trailing slash), 2026-12-06"
+  - provider: trustedtokens
+    doc: https://trustedtokens.eu/docs/
+    why: "answered a redirect to this address (trailing slash), 2026-12-06"
+  - provider: zeldoc
+    doc: https://docs.zeldoc.ai/
+    why: "answered a redirect to this address (trailing slash), 2026-12-06"
