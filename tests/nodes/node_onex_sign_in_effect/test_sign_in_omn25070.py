@@ -438,7 +438,9 @@ def test_cancelling_in_the_browser_stores_nothing_and_says_so(
     _browser(monkeypatch, realm, error="access_denied")
     result = CliRunner().invoke(login_command, ["--timeout", "10"])
     assert result.exit_code != 0
-    assert "cancelled in the browser" in result.output
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 4): a customer is told the
+    # sign-in was cancelled in plain words, not the browser-and-code wording.
+    assert "The sign-in was cancelled." in result.output
     assert not (home / ".onex" / "credentials.json").exists()
 
 
@@ -484,7 +486,10 @@ def test_an_unreachable_keycloak_is_named_without_a_traceback(
     _browser(monkeypatch, realm)
     result = CliRunner().invoke(login_command, ["--timeout", "5"])
     assert result.exit_code == 1
-    assert f"cannot reach the sign-in server for dev ({ISSUER})" in result.output
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 22): no connection is said
+    # with its fix and without the exception's name (AC134).
+    # (The environment name "dev" is internal; the customer sees OmniNode.)
+    assert "Could not reach OmniNode. Check your connection" in result.output
     assert "Traceback" not in result.output
 
 
@@ -1067,7 +1072,9 @@ def test_e4_a_server_that_stays_away_is_said_in_the_end(
     _answering(realm, "/token", *(httpx.Response(502) for _ in range(100)))
     result = _code_login(monkeypatch)
     assert result.exit_code == 1
-    assert "502" in result.output
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 4): a server error says
+    # wait a minute, with no HTTP number.
+    assert "OmniNode could not sign you in just now" in result.output
 
 
 @pytest.mark.parametrize(("same", "revokes"), [(True, 0), (False, 1)])

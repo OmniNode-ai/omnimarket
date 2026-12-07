@@ -336,7 +336,7 @@ class HandlerSetupEnvironment:
             if owned is not None and owned != "onex setup\n":
                 raise SetupStepRefusedError(
                     f"{plan.workspace} is marked by another tool, so setup will not "
-                    "use it as an ONEX workspace. Start onex in your workspace "
+                    "use it as an onex workspace. Start onex in your workspace "
                     "folder or an empty one, then save again."
                 )
             _owned_runtime_config(plan)
@@ -438,7 +438,7 @@ class HandlerSetupEnvironment:
             if existing and existing != base_url_of(desired.url or ""):
                 raise ValueError(
                     "The authenticated endpoint slot already belongs to another server; "
-                    "its URL and credential were preserved. Use a separate ONEX profile."
+                    "its URL and credential were preserved. Use a separate onex profile."
                 )
         if desired.registration_provider == "local" and len(desired.models) > 1:
             tests = setup_model_connections.add_local_endpoint(

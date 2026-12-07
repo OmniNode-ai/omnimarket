@@ -27,14 +27,14 @@ from pydantic import JsonValue
 from omnimarket.handlers.handler_packaged_contract_loader import (
     load_packaged_contract_section,
 )
-from omnimarket.nodes.node_delegation_admission_compute.handlers.agent_model_guard_checks import (
-    guard_refusal,
-)
-from omnimarket.nodes.node_delegation_admission_compute.handlers.sensitivity_gate import (
+from omnimarket.handlers.prompt_screening.sensitivity_gate import (
     SensitivityGate,
 )
-from omnimarket.nodes.node_delegation_admission_compute.handlers.task_intent_classifier import (
+from omnimarket.handlers.prompt_screening.task_intent_classifier import (
     TaskClassifier,
+)
+from omnimarket.nodes.node_delegation_admission_compute.handlers.agent_model_guard_checks import (
+    guard_refusal,
 )
 from omnimarket.nodes.node_delegation_admission_compute.models.model_delegation_admission import (
     EnumAdmissionReason,
