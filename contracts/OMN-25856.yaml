@@ -275,6 +275,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/ci/test_omn25856_lab_work_checks_bus_lane.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn25856-closer-ac7-wrapper-proof
+  description: The evidence collector builds the canonical wrapper argv (with --omnibase-path for onex node) for a check whose command starts uv run onex, so the local Done gate no longer reads such an item as failed on the per-check venv's stale-pinned onex entry.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_dod_verify/test_omn_25856_onex_check_routed_through_wrapper.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn25856-ac5-6335-merged
   description: 'First half of AC5, read at the local Done gate: omnimarket 6335 reads merged. The clean-review and h053 alarm-check halves are settled by that pull request and its own checks; this item reads red until 6335 merges.'
   source: manual
@@ -290,4 +299,3 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/contracts/test_omn25856_criteria_bindings_current.py -q --no-cov -n 0 -p no:randomly -k "local_done_gate or ac5 or 6335"
-    cwd: .
