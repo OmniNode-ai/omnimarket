@@ -82,3 +82,15 @@ def test_the_gone_ac10_binding_is_not_carried() -> None:
 
 def test_the_old_ac1_binding_is_retired() -> None:
     assert ("dod-omn19609-ac1-same-answer", "AC1") in _retired()
+
+
+def test_the_export_this_change_delivers_is_present() -> None:
+    """The pin binds the state this change delivers: the ledger file export is importable.
+
+    A pin that reads only the contract passes on a tree without this change, so the
+    merge-base control cannot see it fail; the export module exists only with it.
+    """
+    from omnimarket.nodes.node_work_ledger_append_effect.adapters import ledger_export
+
+    assert ledger_export.EXPORT_MODE == 0o444
+    assert callable(ledger_export.LedgerExporter)
