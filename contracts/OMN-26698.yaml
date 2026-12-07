@@ -7,6 +7,7 @@ summary: >-
   The lane work orchestrator's overlay document has a typed model in the shared overlay documents package, merged
   ahead of the node, so the node overlay document can be pinned to a merged
   omnimarket revision that holds the model. The epic stays open; this change finishes none of its criteria.
+delivers: ["AC3"]
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
