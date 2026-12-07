@@ -24,6 +24,18 @@ emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
+context:
+  ac_binding_provenance:
+    dod-omn19998-dispatch-gate-refusal:
+    - label: AC13
+      criterion_hash: 4635e3b17da45b3bb9685dac4886d5de2b80c07c8ac4e36699b4606979abd154
+      proposed_by: lane=dod-closeout-bind-2026-12-04T0545Z-c0
+      accepted_by: lane=dod-closeout-accept-2026-12-04T0545Z-c0
+    dod-omn19998-mechanize-brief-bound:
+    - label: AC14
+      criterion_hash: 60dcf5519bbb87127d2f3124563be229c68c1a876100971d36f2453e124b1d6f
+      proposed_by: lane=dod-closeout-bind-2026-12-04T0545Z-c0
+      accepted_by: lane=dod-closeout-accept-2026-12-04T0545Z-c0
 dod_evidence:
 - id: dod-omn19998-dispatch-gate-refusal
   description: Replays the recorded failed prerequisite gate through the dispatch brief node. The merge-base request model rejects the gate fields. Reader fixtures isolate live WIP state; a separate case checks WIP routing. This scoped proof does not assert runner adoption or a live controller tick.
@@ -32,7 +44,7 @@ dod_evidence:
   - AC13
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_dispatch_brief_shape_compute/test_dispatch_brief_shape.py -q --no-cov -n 0
+    check_value: uv run pytest tests/nodes/node_dispatch_brief_shape_compute/test_dispatch_brief_shape.py -q --no-cov
     cwd: .
 - id: dod-omn19998-mechanize-brief-bound
   description: Replays the recorded oversized exception-history shape through the existing brief writer. At the merge base the brief is unbounded. This scoped proof does not assert a host installer or the landing-controller timer criteria.
@@ -41,7 +53,7 @@ dod_evidence:
   - AC14
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_exception_queue_effect/test_mechanize_brief_bound.py -q --no-cov -n 0
+    check_value: uv run pytest tests/nodes/node_exception_queue_effect/test_mechanize_brief_bound.py -q --no-cov
     cwd: .
 - id: dod-omn22525-integration-proof
   description: Run this pull request's own check on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
@@ -58,7 +70,7 @@ dod_evidence:
   - AC14
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_exception_queue_effect/test_mechanize_brief_bound.py -q --no-cov -n 0
+    check_value: uv run pytest tests/nodes/node_exception_queue_effect/test_mechanize_brief_bound.py -q --no-cov
     cwd: .
 - id: dod-omn22525-required-gates-bus-route
   description: The declared node route admits a passing prerequisite and refuses a failed or unread prerequisite through the local runtime event bus; a refusal names every required gate reading.
@@ -67,5 +79,5 @@ dod_evidence:
   - AC13
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_dispatch_brief_shape_compute/test_dispatch_brief_shape.py -q --no-cov -n 0
+    check_value: uv run pytest tests/nodes/node_dispatch_brief_shape_compute/test_dispatch_brief_shape.py -q --no-cov
     cwd: .

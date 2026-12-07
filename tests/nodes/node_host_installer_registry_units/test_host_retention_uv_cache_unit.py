@@ -42,14 +42,19 @@ def linux_python(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def test_golden_the_unit_declares_its_module_overlay_root_and_host_input() -> None:
+def test_registry_units_contract_declares_the_module_overlay_root_and_host_input() -> (
+    None
+):
     unit = load_units()[UNIT]
     assert unit["platform"] == "systemd"
     assert unit["module"] == MODULE
     assert unit["entry_file"] == ENTRY
     assert unit["probe_argv"] == ["--probe"]
     assert unit["environment"]["ONEX_SKILL_OVERLAY_ROOTS"] == "{overlays_root}"
-    assert unit["environment_inputs"] == {"ONEX_HOST_NAME": "ledger_host_name"}
+    assert unit["environment_inputs"] == {
+        "ONEX_HOST_NAME": "ledger_host_name",
+        "ONEX_RETENTION_ARCHIVE_ROOT": "retention_archive_root",
+    }
     assert unit["required_environment_inputs"] == ["ONEX_HOST_NAME"]
     assert unit["environment_path_overrides"] == ["ONEX_SKILL_OVERLAY_ROOTS"]
     assert unit["environment_refuse_worktree_paths"] == ["ONEX_SKILL_OVERLAY_ROOTS"]
@@ -64,7 +69,7 @@ def test_golden_the_unit_declares_its_module_overlay_root_and_host_input() -> No
     assert not CREDENTIAL_NAME.search("\n".join(unit["environment"]))
 
 
-def test_golden_the_rendered_service_passes_the_template_arguments(
+def test_registry_units_contract_renders_the_pinned_service_and_timer(
     tmp_path: Path,
 ) -> None:
     unit = load_units()[UNIT]
@@ -72,16 +77,18 @@ def test_golden_the_rendered_service_passes_the_template_arguments(
     revision = make_checkout(branch, entry=unit["entry_file"])
     recorder = Recorder()
     handler = HandlerRegistryUnits(recorder)
-    result = handler.handle(
-        request(
-            tmp_path,
-            unit=UNIT,
-            mode="dry-run",
-            project_path=str(branch),
-            expected_revision=revision,
-        )
+    pinned = request(
+        tmp_path,
+        unit=UNIT,
+        mode="dry-run",
+        project_path=str(branch),
+        expected_revision=revision,
     )
+    result = handler.handle(pinned)
     assert result.status == "success", result.stderr
+    assert result.revision == revision
+    assert "OnUnitActiveSec=21600" in result.rendered.splitlines()
+    assert "Unit=onex-host-retention-uv-cache.service" in result.rendered.splitlines()
     exec_line = next(
         line for line in result.rendered.splitlines() if line.startswith("ExecStart=")
     )
@@ -94,3 +101,8 @@ def test_golden_the_rendered_service_passes_the_template_arguments(
     assert handler.tick_arguments(
         request(tmp_path, unit=UNIT, mode="dry-run"), unit
     ) == ["--omni-home", omni, "--state-dir", evidence]
+
+    refused = handler.handle(pinned.model_copy(update={"expected_revision": "0" * 40}))
+    assert refused.status == "failure"
+    assert "not the expected revision" in refused.stderr
+    assert not refused.rendered
