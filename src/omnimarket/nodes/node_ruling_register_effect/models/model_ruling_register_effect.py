@@ -3,10 +3,11 @@
 """Typed route and event of ``node_ruling_register_effect`` (OMN-24478).
 
 The route is every deployment fact of a read: the hosts whose argv runs directly, the ssh
-target each other host maps to, and the prefix a remote argv travels through with one
-``{target}`` slot. The event is one row's read as the journal saw it: ``answered`` for an
-OK reading (golden), ``refused`` for UNREAD (error). No host, target or topic is in this
-file; the overlay and the contract carry them.
+target each other host maps to, the prefix a remote argv travels through with one
+``{target}`` slot, and the seconds one read and the whole register read may take. The
+event is one row's read as the journal saw it: ``answered`` for an OK reading (golden),
+``refused`` for UNREAD (error). No host, target or topic is in this file; the overlay and
+the contract carry them.
 """
 
 from __future__ import annotations
@@ -20,6 +21,14 @@ from omnimarket.models.model_ruling_register import EnumReadStatus
 
 #: The prefix slot a remote read's host target is substituted into.
 TARGET_TOKEN: Final[str] = "{target}"
+
+#: One read's timeout ceiling in seconds. A schema ceiling, not a deployment value; the
+#: overlay sets the value its hosts need under it.
+MAX_READ_TIMEOUT_SECONDS: Final[int] = 25
+#: The whole register read's timeout ceiling in seconds. A schema ceiling, not a
+#: deployment value; both ceilings sit under the facts effect's 30000 ms
+#: ``descriptor.timeout_ms``, and a seam test holds them there.
+MAX_TOTAL_TIMEOUT_SECONDS: Final[int] = 25
 
 
 class EnumRouteKind(StrEnum):
@@ -35,8 +44,12 @@ class ModelRulingRoute(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     kind: EnumRouteKind
-    timeout_seconds: int = Field(ge=1)
-    total_timeout_seconds: int | None = Field(default=None, ge=1)
+    timeout_seconds: int = Field(ge=1, le=MAX_READ_TIMEOUT_SECONDS)
+    # Absent from a document means the ceiling: the whole read stays bounded, and a document written before this key
+    # existed (the deployed settings held none until this change reached dev) still loads.
+    total_timeout_seconds: int = Field(
+        default=MAX_TOTAL_TIMEOUT_SECONDS, ge=1, le=MAX_TOTAL_TIMEOUT_SECONDS
+    )
     remote_argv_prefix: tuple[str, ...]
     local_hosts: tuple[str, ...]
     host_targets: dict[str, str]
@@ -51,6 +64,13 @@ class ModelRulingRoute(BaseModel):
             raise ValueError(
                 "a command route's remote_argv_prefix carries {target} exactly once"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _the_read_fits_the_total(self) -> ModelRulingRoute:
+        """One read's timeout is bounded by the register's whole-read budget."""
+        if self.timeout_seconds > self.total_timeout_seconds:
+            raise ValueError("a read's timeout exceeds the register's total")
         return self
 
 
@@ -71,6 +91,8 @@ class ModelRulingReadEvent(BaseModel):
 
 
 __all__ = [
+    "MAX_READ_TIMEOUT_SECONDS",
+    "MAX_TOTAL_TIMEOUT_SECONDS",
     "TARGET_TOKEN",
     "EnumRouteKind",
     "ModelRulingReadEvent",
