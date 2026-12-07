@@ -11,7 +11,7 @@ import hashlib
 import os
 import sys
 import time
-from collections.abc import AsyncGenerator, Callable, Generator
+from collections.abc import AsyncGenerator, Callable, Generator, Mapping
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote_plus
@@ -471,6 +471,36 @@ def _scrub_inherited_git_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GIT_EDITOR", "true")
 
 
+# OMN-26911: prefixes under which a host binds its own deployment (overlay paths,
+# workspace roots, routing pins). Unit tests run against the committed contracts.
+_AMBIENT_BINDING_PREFIXES: tuple[str, ...] = (
+    "ONEX_",
+    "OMNIBASE_",
+    "DELEGATION_",
+    "BIFROST_",
+)
+# The names under those prefixes the suite itself sets for every test (above and in
+# the fixtures that run beside ``_isolate_unit_env``), so the strip must leave them.
+_SUITE_BOUND_ENV_NAMES: frozenset[str] = frozenset(
+    {
+        "BIFROST_CONTRACT_PATH",
+        "DELEGATION_ROUTING_TIERS_PATH",
+        "ONEX_SKILL_OVERLAY_ROOTS",
+        "ONEX_STATE_DIR",
+    }
+)
+
+
+def _ambient_binding_names(environ: Mapping[str, str]) -> list[str]:
+    """Names in ``environ`` a host bound that a unit test must not inherit."""
+    return [
+        name
+        for name in environ
+        if name.startswith(_AMBIENT_BINDING_PREFIXES)
+        and name not in _SUITE_BOUND_ENV_NAMES
+    ]
+
+
 @pytest.fixture(autouse=True)
 def _isolate_unit_env(
     request: pytest.FixtureRequest,
@@ -535,6 +565,18 @@ def _isolate_unit_env(
     # is set (OMN-21099); a lane shell exports the host's live journal, which
     # the resident drainer publishes, so a test falls back to ONEX_STATE_DIR.
     monkeypatch.delenv("ONEX_HOOK_EMIT_JOURNAL_DIR", raising=False)
+
+    # OMN-26911: a lab host's shell binds DELEGATION_ROUTING_OVERLAY_PATH and
+    # ONEX_WORKSPACE_CONFIG_ROOT at its own deployment; an enumeration of those
+    # names goes stale at the next binding, so strip the whole prefix families.
+    for name in _ambient_binding_names(os.environ):
+        monkeypatch.delenv(name, raising=False)
+    # Both directories exist (handlers launch children with ``cwd=Path.home()``) and sit
+    # beside ``tmp_path``, so a test that lists its own directory finds only its own files.
+    env_root = tmp_path.parent / f"{tmp_path.name}_env"
+    for variable, directory in (("HOME", "home"), ("OMNI_HOME", "registry_root")):
+        (env_root / directory).mkdir(parents=True, exist_ok=True)
+        monkeypatch.setenv(variable, str(env_root / directory))
 
 
 @pytest.fixture(autouse=True)
@@ -1260,13 +1302,8 @@ def _code_budget_overlay_in_roots(
 ) -> None:
     # OMN-23826: load_delegation_routing_overlay reads the delegation_routing document under these roots before the
     # DELEGATION_ROUTING_OVERLAY_PATH pin, so a host whose roots hold the house document would route every test through
-    # it; the ambient roots that hold one are left out. A test that wants one names its own root.
-    ambient = [
-        root
-        for root in os.environ.get("ONEX_SKILL_OVERLAY_ROOTS", "").split(os.pathsep)
-        if root and not (Path(root) / "delegation_routing" / "overlay.yaml").is_file()
-    ]
-    roots = [str(code_budget_overlay_root), *ambient]
+    # it; no ambient root is kept (a bootstrap root names the host store). A test that wants one names its own root.
+    roots = [str(code_budget_overlay_root)]
     monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", os.pathsep.join(roots))
 
 

@@ -672,6 +672,12 @@ class HandlerRegistryUnits:
             if pinned:
                 raise UnitRootPinnedError(request.unit, pinned)
         if request.mode == "install":
+            for name in unit.get("directory_environment_inputs") or []:
+                value = filled.get(str(name), "")
+                if value and not Path(value).is_dir():
+                    raise ValueError(
+                        f"{name} {value!r} is not an existing directory: create the folder or leave the input unset"
+                    )
             for name in unit.get("required_environment_inputs") or []:
                 if not filled.get(str(name)):
                     raise ValueError(
