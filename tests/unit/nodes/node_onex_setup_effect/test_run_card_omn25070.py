@@ -61,7 +61,8 @@ def test_every_fact_is_on_the_card_and_fits(width: int) -> None:
     for fact in ("Qwen3.8-27B", "285", "0.9 s", "$0.0000", "$0.0006", "83ce12bd"):
         assert fact in shown, (fact, shown)
     assert all(len(line) <= width for line in shown.splitlines()), shown
-    for label in ("Delegation Complete", "Model", "Tokens", "Cost", "Saved", "100%"):
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 29): one name each thing: "✓ Done".
+    for label in ("✓ Done", "Model", "Tokens", "Cost", "Saved", "100%"):
         assert label in shown, (label, shown)
 
 
@@ -154,7 +155,8 @@ async def test_a_task_draws_the_card_and_copies_words(size: tuple[int, int]) -> 
         await sup.settle(pilot)
         shown = sup.screen_text(app)
         facts = app.query_one("#output", cli_tui.OutputPane).blocks[-1]
-    assert "Delegation Complete" in shown, shown
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 29): one name each thing: "✓ Done".
+    assert "✓ Done" in shown, shown
     assert shown.count("what is the value of 2+2?") == 1, shown
     for word in ("Qwen3.8-27B", "285", "saved $0.0006", "run 83ce12bd"):
         assert word in facts.plain, facts.plain
