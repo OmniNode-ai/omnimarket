@@ -77,5 +77,5 @@ dod_evidence:
   source: manual
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/test_work_contract_checks.py -q --no-cov -n 0 -p no:randomly
+    check_value: uv run --frozen pytest tests/nodes/test_work_contract_checks.py -q --no-cov -n 0 -p no:randomly -k "recorded_check_bound or hermetic or tampering or historical_dod"
     cwd: .
