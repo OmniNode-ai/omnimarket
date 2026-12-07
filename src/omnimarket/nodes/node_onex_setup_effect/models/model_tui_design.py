@@ -17,7 +17,9 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-_COLOUR = re.compile(r"^#[0-9a-fA-F]{6}$")
+#: #rrggbb, or an ANSI name (ansi_green) for a theme drawn in the
+#: terminal's own colours (OMN-26620 Amendment 23, AC155).
+_COLOUR = re.compile(r"^(#[0-9a-fA-F]{6}|ansi_[a-z_]+)$")
 
 EnumTuiAction = Literal[
     "config",
@@ -27,6 +29,7 @@ EnumTuiAction = Literal[
     "docker",
     "metering",
     "themes",
+    "resume",
     "settings",
     "login",
     "logout",
@@ -60,8 +63,9 @@ class ModelTuiTheme(BaseModel):
 
     name: str
     dark: bool
-    #: Whose background the screen shows: the terminal's own, or this theme's.
-    ground: Literal["terminal", "black"] = "terminal"
+    #: Whose background the screen shows: the terminal's own, or this theme's
+    #: ("black" for onex-dark, "own" for a light theme's own page).
+    ground: Literal["terminal", "black", "own"] = "terminal"
     primary: str
     secondary: str
     accent: str
@@ -84,9 +88,21 @@ class ModelTuiTheme(BaseModel):
     #: solid, as the terminal's own ground cannot be blended over.
     toggle_on: str = "#2a4a34"
     toggle_off: str = "#353a44"
+    #: The open tab's fill, fainter than the list highlight so the primary
+    #: name on it reads at least 4.5:1 (OMN-26620 amendment 12).
+    tab_open_fill: str = "#253346"
     #: A task card's bar for a cheap model, and for the Claude fallback.
     route_cheap: str
     route_fallback: str
+    #: The welcome's violet cards (operator design 2026-12-06); a theme that
+    #: does not set it takes this.
+    violet: str = "#A78BFA"
+    #: The one yellow: the welcome's Faster results card (operator exception,
+    #: 2026-12-06). No other role is yellow or gold (screen review R1-01).
+    faster: str = "#FBBF24"
+    #: The selected row's colour where the design's tint would leave a word
+    #: short of contrast in this theme (2026-12-05); None: the design's tint.
+    select_tint: str | None = None
 
     @field_validator(
         "primary",
@@ -105,8 +121,11 @@ class ModelTuiTheme(BaseModel):
         "chip",
         "toggle_on",
         "toggle_off",
+        "tab_open_fill",
         "route_cheap",
         "route_fallback",
+        "violet",
+        "faster",
     )
     @classmethod
     def _is_colour(cls, value: str) -> str:
@@ -159,6 +178,16 @@ class ModelTuiShortcut(BaseModel):
     help: str
 
 
+class ModelTuiChangelogEntry(BaseModel):
+    """One onex release's notes, as the docs Changelog page shows them (OMN-26768 B9)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    version: str = Field(pattern=r"^\d+\.\d+\.\d+(?:\.post\d+)?$")
+    summary: str = Field(min_length=1)
+    changes: tuple[str, ...] = Field(min_length=1)
+
+
 class ModelTuiGlyphs(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -171,6 +200,23 @@ class ModelTuiGlyphs(BaseModel):
     dot_off: str = Field(min_length=1)
     prompt: str = Field(min_length=1)
     cancelled: str = "⊘"
+    info: str = Field(min_length=1)
+    warning: str = Field(min_length=1)
+    error: str = Field(min_length=1)
+
+
+class ModelTuiFeedback(BaseModel):
+    """How long toasts stay, and when a job counts as slow (AC27, AC28)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    success_seconds: float = Field(gt=0)
+    info_seconds: float = Field(gt=0)
+    warning_seconds: float = Field(gt=0)
+    undo_seconds: float = Field(gt=0)
+    max_toasts: int = Field(ge=1)
+    slow_seconds: float = Field(gt=0)
+    notify_after_seconds: float = Field(ge=0)
 
 
 class ModelTuiDrawing(BaseModel):
@@ -188,6 +234,8 @@ class ModelTuiDrawing(BaseModel):
     branch_bottom: str = Field(min_length=1, max_length=1)
     junction: str = Field(min_length=1, max_length=1)
     guide_arrow: str = Field(min_length=1)
+    #: Between two Setup guide cards and along the How it works flow.
+    flow_arrow: str = Field(min_length=1, max_length=1)
     bar_full: str = Field(min_length=1, max_length=1)
     #: No step, then one to seven eighths of a cell.
     bar_eighths: str = Field(min_length=8, max_length=8)
@@ -225,6 +273,11 @@ class ModelTuiLayoutColumn(BaseModel):
         "model",
         "model_marked",
         "model_numbered",
+        "model_first",
+        "rank",
+        "provider_name",
+        "state",
+        "price_pair",
         "context",
         "price_in",
         "price_out",
@@ -293,6 +346,8 @@ class ModelTuiModelTable(BaseModel):
     listing_expired: str = Field(min_length=1)
     #: The line above the table: how many shown, the filter and the sort.
     bar: str
+    #: The same line where there is one model in all.
+    bar_one: str
     #: Added to the bar where rows can be ticked.
     bar_ticked: str
     auto_label: str
@@ -347,6 +402,10 @@ class ModelTuiDelegation(BaseModel):
     no_models: str
     glyph_on: str = Field(min_length=1)
     glyph_off: str = Field(min_length=1)
+    #: How long a switch that landed says so with a tick, in seconds.
+    done_seconds: float = Field(default=2.0, gt=0)
+    #: The mark of a switch's step not reached yet.
+    step_waiting: str = Field(min_length=1)  # tui_design.yaml says it
     state_on: str
     state_off: str
     state_pending: str
@@ -416,39 +475,26 @@ class ModelTuiDashboard(BaseModel):
     note_stopped: str
     could_not: str
     could_not_read: str
-
-
-class ModelTuiDockerCause(BaseModel):
-    """One reason Start cannot run: the phrases a failed run's output holds
-    (matched without case) and the plain sentence the tab shows instead."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    match: tuple[str, ...] = Field(min_length=1)
-    say: str = Field(min_length=1)
+    #: The window rows from which the week shows tiles (2026-12-05).
+    tiles_min_height: int = Field(ge=24)
+    #: A figure's characters drawn large in the week's tiles (2026-12-05).
+    digits: dict[str, tuple[str, ...]] = Field(min_length=1)
 
 
 class ModelTuiDocker(BaseModel):
-    """/docker (OMN-26689): the self-hosted stack's tab. The onex command Start
-    runs and every sentence are data here; the screen holds none of them."""
+    """The self-hosted stack's panel spacing, service labels and action messages."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     title: str
-    start: tuple[str, ...] = Field(min_length=1)
+    panel_padding: tuple[int, int]
     #: The stack's per-service state read, and the stop command (OMN-26689).
     status: tuple[str, ...] = Field(min_length=1)
     stop: tuple[str, ...] = Field(min_length=1)
-    idle: str
+    names: dict[str, str]
     started: str
     stopped: str
     failed: str
-    #: One service on the tab: ``{name}`` and ``{state}`` are filled in.
-    service: str
-    none_listed: str
-    #: Tried in order against a failed Start's output; the first match is shown
-    #: alone and the raw text never is.
-    causes: tuple[ModelTuiDockerCause, ...] = Field(min_length=1)
 
 
 class ModelTuiActivity(BaseModel):
@@ -582,6 +628,59 @@ class ModelTuiIcon(BaseModel):
             raise ValueError(f"{value!r} is not plain ASCII")
         return value
 
+    def shown(self, mode: str) -> str:
+        """The form the icon mode picks: Unicode unless it says Nerd or ASCII."""
+        if mode == "nerd":
+            return self.nerd
+        return self.ascii if mode == "ascii" else self.fallback
+
+
+class ModelTuiContrastDerive(BaseModel):
+    """Shares of the second colour over the first, for a theme without onex's
+    own colours: muted (ground to text), chip (panel to text), open_tab (panel
+    to accent), toggle_on (ground to success), toggle_off (ground to text)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    muted: float = Field(gt=0, lt=1)
+    chip: float = Field(gt=0, lt=1)
+    open_tab: float = Field(gt=0, lt=1)
+    toggle_on: float = Field(gt=0, lt=1)
+    toggle_off: float = Field(gt=0, lt=1)
+
+
+class ModelTuiContrast(BaseModel):
+    """The contrast every theme is held to (operator 2026-12-05)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: Words on whatever they sit on (WCAG 1.4.3).
+    text: float = Field(ge=4.5)
+    #: Borders, switch tracks and route marks on the page (WCAG 1.4.11).
+    marks: float = Field(ge=3.0)
+    light: str
+    dark: str
+    #: How far a colour moves toward light or dark at each try.
+    step: float = Field(gt=0, le=0.25)
+    #: Aimed this far above each floor, for the shift Textual paints with.
+    margin: float = Field(ge=0, le=1)
+    #: The faintest the selected row's tint is made for a theme.
+    least_tint: float = Field(gt=0, lt=1)
+    derive: ModelTuiContrastDerive
+    #: An off switch's knob: its word this far toward the track.
+    knob: float = Field(gt=0, lt=1)
+
+
+class ModelTuiSelectionStyle(BaseModel):
+    """How the selected row of every list is drawn (OMN-26620 AC25)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: The share of the accent in the row's tint over the surface.
+    tint: float = Field(ge=0.20, le=0.30)
+    #: The mark in the accent at the selected row's left edge (2026-12-05).
+    bar: str = Field(min_length=1, max_length=1)
+
 
 class ModelTuiIcons(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -597,6 +696,12 @@ class ModelTuiPalette(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     name_width: int = Field(ge=8)
+    #: The most rows the / menu takes between its two rules, the count included.
+    max_rows: int = Field(ge=3)
+    #: The most lines the selected command's description takes.
+    selected_lines: int = Field(ge=1)
+    #: The menu's last line when commands are below it.
+    more: str = Field(min_length=1)
     themes_title: str = Field(min_length=1)
     themes_help: str = Field(min_length=1)
     icon_commands: tuple[str, ...]
@@ -616,6 +721,7 @@ class ModelTuiDoctorPage(BaseModel):
     title: str = Field(min_length=1)
     summary_all_good: str = Field(min_length=1)
     summary_attention: str = Field(min_length=1)
+    summary_attention_one: str = Field(min_length=1)
     status_ok: str = Field(min_length=1)
     status_attention: str = Field(min_length=1)
     status_skipped: str = Field(min_length=1)
@@ -629,22 +735,22 @@ class ModelTuiDoctorPage(BaseModel):
     missing: str = Field(min_length=1)
     settings: dict[str, str] = Field(default_factory=dict)
     fallback: str = Field(min_length=1)
+    #: A23 item 25 (AC137): the fix for a problem the page knows no fix for,
+    #: and each provider row's fix.
+    fix_unknown: str = Field(min_length=1)
+    provider_fix_key: str = Field(min_length=1)
+    provider_fix_test: str = Field(min_length=1)
+    #: The checks delegation does not need, listed apart under this heading and
+    #: not counted; and the checks left out until a model is set up.
+    heading_optional: str = Field(min_length=1)
+    optional: list[str] = Field(default_factory=list)
+    wait_for_model: list[str] = Field(default_factory=list)
 
 
 class ModelTuiMeteringPage(BaseModel):
     model_config = ConfigDict(frozen=True, extra="allow")
 
-    title: str = Field(min_length=1)
-    tasks: str = Field(min_length=1)
-    tokens: str = Field(min_length=1)
-    cost: str = Field(min_length=1)
-    model: str = Field(min_length=1)
-    #: Ends a model name cut to fit its column.
-    ellipsis: str = Field(min_length=1)
-    saved: str = Field(min_length=1)
     unmeasured: str = Field(min_length=1)
-    savings_line: str = Field(min_length=1)
-    period: str = Field(min_length=1)
 
 
 class ModelTuiMessages(BaseModel):
@@ -664,8 +770,15 @@ class ModelTuiDiagram(BaseModel):
     hub_title: str = Field(min_length=1)
     hub_subtitle: str = Field(min_length=1)
     hub_tagline: str = Field(min_length=1)
+    #: Icon names under icons.glyphs: the task's and each outcome's.
+    task_icon: str = Field(min_length=1)
     outcome_icons: tuple[str, str, str]
+    #: Each outcome card's colour role.
+    outcome_roles: tuple[str, str, str]
     outcomes: tuple[str, str, str]
+    #: The one-line flow's words for the task and the outcomes.
+    compact_task: str = Field(min_length=1)
+    compact_outcomes: tuple[str, str, str]
     pulse: bool = True
     pulse_seconds: float = Field(default=0.3, gt=0.05, le=2.0)
 
@@ -676,9 +789,14 @@ class ModelTuiGuideStep(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     id: str = Field(pattern=r"^[a-z]+$")
-    key: str = Field(pattern=r"^[0-9]$")
     title: str = Field(min_length=1)
-    text: str = Field(min_length=1)
+    #: The command that does the step, or what to do (A23 item 21).
+    text: str = ""
+    #: The icon (under icons.glyphs), and the one while the step is not done.
+    icon: str = ""
+    icon_off: str = ""
+    #: The card's colour role: its border, number, icon and title.
+    role: str = "primary"
 
 
 class ModelTuiGuide(BaseModel):
@@ -688,7 +806,11 @@ class ModelTuiGuide(BaseModel):
 
     title: str = Field(min_length=1)
     min_height: int = Field(ge=30)
-    steps: tuple[ModelTuiGuideStep, ...] = Field(min_length=4, max_length=4)
+    #: The least height at which the small guide is drawn below the welcome size.
+    compact_min_height: int = Field(ge=8)
+    #: The card numbers, one a step.
+    numbers: tuple[str, ...] = Field(min_length=3, max_length=4)
+    steps: tuple[ModelTuiGuideStep, ...] = Field(min_length=3, max_length=4)
 
 
 class ModelTuiWelcome(BaseModel):
@@ -727,9 +849,33 @@ class ModelTuiWelcome(BaseModel):
         return self
 
 
+class ModelTuiKeyGroup(BaseModel):
+    """One place of the ? keys list: its name and its (key, what it does) rows."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    title: str = Field(min_length=1)
+    rows: tuple[tuple[str, str], ...] = Field(min_length=1)
+    #: The page these keys belong to ("main" for the start screen's prompt);
+    #: "" for keys that work everywhere (Amendment 23, item 35).
+    page: str = ""
+
+
+class ModelTuiSpacing(BaseModel):
+    """Shared panel insets and gaps, in terminal cells."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    panel_vertical: int = Field(ge=0)
+    panel_horizontal: int = Field(ge=0)
+    row_gap: int = Field(ge=0)
+    column_gap: int = Field(ge=0)
+
+
 class ModelTuiDesign(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
+    spacing: ModelTuiSpacing
     theme: ModelTuiTheme
     #: Optional additional themes selectable via /theme (OMN-26620 AC5).
     themes: dict[str, ModelTuiTheme] = Field(default_factory=dict)
@@ -737,11 +883,16 @@ class ModelTuiDesign(BaseModel):
     welcome: ModelTuiWelcome
     task_card: ModelTuiTaskCard
     footer: ModelTuiFooter
+    #: What ? lists (AC29).
+    keys: tuple[ModelTuiKeyGroup, ...] = Field(min_length=1)
+    picker_keys: ModelTuiKeyGroup
     doctor_page: ModelTuiDoctorPage
     metering_page: ModelTuiMeteringPage
     messages: ModelTuiMessages = Field(default_factory=ModelTuiMessages)
     icons: ModelTuiIcons = Field(default_factory=ModelTuiIcons)
     palette: ModelTuiPalette
+    selection: ModelTuiSelectionStyle
+    contrast: ModelTuiContrast
     wordmark: ModelTuiWordmark
     shortcuts: tuple[ModelTuiShortcut, ...] = Field(min_length=1)
     aliases: dict[str, str]
@@ -750,6 +901,8 @@ class ModelTuiDesign(BaseModel):
     #: The only commands `/` lists and the TUI runs, in this order; every other
     #: CLI command stays in the CLI; the TUI has no list-everything switch.
     customer_commands: tuple[tuple[str, ...], ...] = Field(min_length=1)
+    # Release notes, newest first; the docs Changelog page is built from them (OMN-26768 B9).
+    changelog: tuple[ModelTuiChangelogEntry, ...] = Field(min_length=1)
     model_table: ModelTuiModelTable
     delegation: ModelTuiDelegation
     dashboard: ModelTuiDashboard
@@ -764,8 +917,9 @@ class ModelTuiDesign(BaseModel):
     prompt_placeholder: str
     help: str
     auto_find_seconds: float = Field(gt=0)
-    #: How long a Done or Failed pop-up stays on screen.
+    #: Passed by the Dashboard page; ``feedback`` holds the times used.
     toast_seconds: float = Field(gt=0)
+    feedback: ModelTuiFeedback
     #: A failure reason longer than this is cut on screen.
     reason_chars: int = Field(ge=20)
     #: A setup read this recent, and not shown yet, opens a tab as it is.
@@ -832,7 +986,9 @@ class ModelTuiDesign(BaseModel):
 
 
 def load_tui_design(path: Path) -> ModelTuiDesign:
-    return ModelTuiDesign.model_validate(yaml.safe_load(path.read_text()))
+    return ModelTuiDesign.model_validate(
+        yaml.safe_load(path.read_text(encoding="utf-8"))
+    )
 
 
 @cache
