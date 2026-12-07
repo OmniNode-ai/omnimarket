@@ -274,7 +274,12 @@ class CommandLedgerRowSource:
             # The read CLI prints `Work-ledger read refused (<ExceptionClass>)`; keep the class so an
             # intermittent exit names its own cause (OMN-22775). Nothing else of stderr is kept.
             refused = _READ_REFUSED.search(done.stderr)
-            suffix = f":{refused.group(1)}" if refused else ""
+            if refused:
+                suffix = f":{refused.group(1)}"
+            else:
+                # A click usage error (`Error: No such command 'ledger'.`) says why a command exited 2; keep its line (OMN-26578).
+                usage = _CLICK_ERROR.search(done.stderr)
+                suffix = f":{usage.group(0)[:_CLICK_ERROR_CHARS]}" if usage else ""
             return ModelLedgerRead(error=f"read-command-exit-{done.returncode}{suffix}")
         try:
             answer = json.loads(done.stdout)
@@ -311,6 +316,8 @@ class CommandLedgerRowSource:
 
 
 _READ_REFUSED = re.compile(r"Work-ledger read refused \(([A-Za-z_][A-Za-z0-9_]*)\)")
+_CLICK_ERROR = re.compile(r"^Error: .+$", re.MULTILINE)
+_CLICK_ERROR_CHARS = 200
 _ROW_START = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z \| [^|\r\n]+ \| ")
 
 
