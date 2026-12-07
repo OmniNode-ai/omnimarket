@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: MIT
 """A caller's pin is a preference; explicit brief prerequisites bind placement."""
 
+import re
+
 import pytest
 
 from omnimarket.nodes.node_brief_prerequisites_compute import (
@@ -85,3 +87,10 @@ def test_cited_local_report_without_inline_sections_refuses(brief):
 )
 def test_cited_local_report_with_content_or_host_passes(brief):
     NodeBriefPrerequisitesCompute().handle(ModelBriefPrerequisitesRequest(brief, None))
+
+
+def test_refusal_names_the_launching_host_report_path():
+    with pytest.raises(ValueError, match=re.escape(REPORT)):
+        NodeBriefPrerequisitesCompute().handle(
+            ModelBriefPrerequisitesRequest(f"Task: {CITED}", None)
+        )

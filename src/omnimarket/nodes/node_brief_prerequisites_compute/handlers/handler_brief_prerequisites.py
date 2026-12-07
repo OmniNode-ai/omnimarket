@@ -30,7 +30,7 @@ from ..models.model_brief_prerequisites import (
 HOST_RE = r"[A-Za-z0-9][A-Za-z0-9_.-]*"
 HOME_ROOTS = runtime_path_list("brief_prerequisites.home_roots")
 
-# A local report path the launching host holds and a lane on another host does not (OMN-26985).
+# A local report path the launching host holds and a lane on another host does not (OMN-27018).
 CITED_REPORT_RE = re.compile(
     r"(?:\S*\.claude_scratch/reports/[^\s<>'\"`)]+|/Users/[^\s<>'\"`)]+)"
 )
