@@ -32,7 +32,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import TracebackType
 from typing import Literal, Protocol
-from uuid import UUID, uuid4, uuid5
+from uuid import uuid4
 
 from omnibase_core.enums.enum_delegation_traffic_class import (
     EnumDelegationTrafficClass,
@@ -49,6 +49,7 @@ from omnimarket.handlers.node_overlay_reader import (
     OVERLAY_FILE_NAME,
     OVERLAY_ROOTS_ENV,
 )
+from omnimarket.handlers.tenant_mirror_requirement import require_tenant_mirrored
 from omnimarket.inference.provider_response_error import failure_class_for_status
 from omnimarket.models.delegation.model_execution_budget_overlay import (
     ModelExecutionBudgetOverlay,
@@ -73,6 +74,8 @@ from omnimarket.nodes.node_llm_delegation_call_effect import (
     ModelLlmDelegationCallRequest,
     ModelLlmDelegationCallResult,
 )
+from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
+from omnimarket.projection.tenant_isolation import HOUSE_TENANT_UUID
 
 Behaviour = Literal["answer", "status", "stopped", "killed", "slow"]
 CostClass = Literal["free", "paid"]
@@ -406,10 +409,18 @@ def seed_probe_tenant(db_path: Path, slug: str) -> None:
     _ensure_tables_on(adapter)
     write_mirror_row(
         adapter,
-        tenant_uuid=uuid5(UUID(int=0), slug),
+        tenant_uuid=HOUSE_TENANT_UUID,
         tenant_slug=slug,
         now=datetime.now(tz=UTC),
     )
+
+
+def probe_wire_tenant_id() -> str:
+    """The tenant a readiness run is stamped with on the shared bus: the house tenant's UUID (OMN-23371).
+
+    The probe slug stays in the local mirror only; the registry on the shared bus knows the house tenant, not the slug.
+    """
+    return str(HOUSE_TENANT_UUID)
 
 
 def run_leg(
@@ -425,6 +436,8 @@ def run_leg(
     work_dir.mkdir(parents=True, exist_ok=True)
     db_path = work_dir / f"{leg.name}.sqlite"
     seed_probe_tenant(db_path, tenant_slug)
+    # OMN-23371: refuse at the sender a tenant the registry mirror cannot resolve.
+    require_tenant_mirrored(SqliteDatabaseAdapter(db_path), probe_wire_tenant_id())
     urls = transport.endpoints(leg)
     ladder = ModelProbeLadderCredentialed(
         rungs=tuple(
@@ -450,7 +463,7 @@ def run_leg(
         task_type=leg.task_type,
         source="claude-code",
         correlation_id=uuid4(),
-        tenant_id=tenant_slug,
+        tenant_id=probe_wire_tenant_id(),
         provenance=ModelDelegationProvenance(
             source="claude-code",
             traffic_class=EnumDelegationTrafficClass.SYNTHETIC,
