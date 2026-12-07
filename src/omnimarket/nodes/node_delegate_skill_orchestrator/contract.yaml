@@ -679,6 +679,21 @@ timeout_behavior:
     status: timeout
     error_message: "Delegation timed out before runtime completion"
 
+# OMN-15920: the one MCP server lists this tool from the registry. The entry names the
+# request and response models this contract already declares and the command and terminal
+# topics it already routes; nothing here adds a topic.
+mcp:
+  expose: true
+  tools:
+    - tool_name: "delegate"
+      description: "Delegate a task to the OmniNode delegation runtime. Takes a prompt and task type, routes it through the delegation responder chain and returns the typed result with the provider, model and quality gate."
+      timeout_seconds: 300
+      input_model: "omnimarket.models.delegation.wire.model_delegate_skill_request.ModelDelegateSkillRequest"
+      output_model: "omnimarket.models.delegation.wire.model_delegate_skill_response.ModelDelegateSkillResponse"
+      command_topic: "onex.cmd.omnimarket.delegate-skill.v1"
+      completed_topic: "onex.evt.omnimarket.delegate-skill-completed.v1"
+      failed_topic: "onex.evt.omnimarket.delegate-skill-failed.v1"
+
 metadata:
   transport_type: kafka
   demo_path: true  # OMN-12777: demo-path topic coherence gate scope marker
