@@ -63,3 +63,15 @@ def test_the_hosted_item_binds_all_four_criteria_and_is_not_a_live_read() -> Non
     item = _items()["dod-omn25366-live-reads-declared"]
     assert item.get("execution_scope") != "local_done_gate"
     assert set(item["binds_ac"]) == set(_FALSIFIERS)
+
+
+def test_the_contract_ticket_is_found_by_the_merged_pr_ticket_token() -> None:
+    """The contract's ticket id is the token the merged-PR lookup matches (the product change)."""
+    from omnimarket.nodes.node_dod_verify.handlers.ticket_lookup import (
+        ticket_token_pattern,
+    )
+
+    ticket_id = yaml.safe_load(_CONTRACT.read_text(encoding="utf-8"))["ticket_id"]
+    pattern = ticket_token_pattern(ticket_id)
+    assert pattern.search(f"{ticket_id}: sprint first")
+    assert not pattern.search(f"{ticket_id}0: other ticket")
