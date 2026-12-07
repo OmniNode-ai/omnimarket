@@ -14,6 +14,7 @@ this unit. Three controls, each red on the render and the code before the change
 
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -31,6 +32,7 @@ from omnimarket.nodes.node_reading_writer_effect.handlers.handler_reading_writer
     HandlerReadingWriter,
 )
 from omnimarket.nodes.node_reading_writer_effect.handlers.schedule import (
+    ReadingScheduler,
     load_schedule,
     render_units,
 )
@@ -214,3 +216,97 @@ def test_the_contract_binds_the_reading_unit_evidence_to_a_criterion() -> None:
     }
     assert item["binds_ac"]
     assert set(item["binds_ac"]) <= declared
+
+
+BUS_READ = "ONEX_LEDGER_BUS_READ_COMMAND"
+BUS_APPEND = "ONEX_LEDGER_BUS_APPEND_COMMAND"
+
+
+def _scheduler(overlay: ModelReadingOverlay, tmp_path: Path, calls: list[list[str]]):
+    def run(command):  # type: ignore[no-untyped-def]
+        calls.append(list(command))
+        return subprocess.CompletedProcess(list(command), 0, "", "")
+
+    return ReadingScheduler(
+        schedule=load_schedule(),
+        overlay=overlay,
+        home=tmp_path / "home",
+        run=run,
+    )
+
+
+def _with_bus(overlay: ModelReadingOverlay, **bus: str) -> ModelReadingOverlay:
+    document = overlay.model_dump()
+    document["unit_environment"].update(bus)
+    return ModelReadingOverlay.model_validate(document)
+
+
+def _host(overlay: ModelReadingOverlay) -> str:
+    return overlay.schedule_hosts[0].name
+
+
+def test_install_refuses_a_unit_whose_bus_command_executable_is_absent(
+    tmp_path: Path,
+) -> None:
+    missing = str(tmp_path / "nowhere" / "bin" / "python")
+    overlay = _with_bus(
+        _overlay("/bin/true", PYTHON_APPEND),
+        **{
+            BUS_READ: f"{missing} -m omnibase_core.cli.cli_commands ledger query --stdin"
+        },
+    )
+    calls: list[list[str]] = []
+    result = _scheduler(overlay, tmp_path, calls).install(
+        _host(overlay),
+        omni_root=tmp_path / "root",
+        overlay_root=tmp_path / "unit-roots",
+        dry_run=True,
+    )
+    assert result.exit_code == 1
+    assert BUS_READ in result.stderr
+    assert missing in result.stderr
+    assert calls == []
+    assert not (tmp_path / "home" / ".config/systemd/user").exists()
+
+
+def test_install_accepts_a_unit_whose_bus_commands_are_executable(
+    tmp_path: Path,
+) -> None:
+    overlay = _with_bus(
+        _overlay("/bin/true", PYTHON_APPEND),
+        **{
+            BUS_READ: "/usr/bin/python3 -m omnibase_core.cli.cli_commands ledger query --stdin",
+            BUS_APPEND: "/usr/bin/python3 -m omnimarket.work_ledger_bus.cli append",
+        },
+    )
+    result = _scheduler(overlay, tmp_path, []).install(
+        _host(overlay),
+        omni_root=tmp_path / "root",
+        overlay_root=tmp_path / "unit-roots",
+        dry_run=True,
+    )
+    assert result.exit_code == 0, result.stderr
+
+
+def test_the_census_renders_no_unit_family_with_a_bin_onex_ledger_command(
+    tmp_path: Path,
+) -> None:
+    """Every unit family (registry units and the reading writer) renders its ledger bus commands as python -m, never bin/onex."""
+    from omnimarket.nodes.node_host_installer_registry_units.handlers.handler_registry_units import (
+        load_units,
+    )
+
+    families: dict[str, str] = {}
+    for name, unit in load_units().items():
+        for key, value in (unit.get("environment") or {}).items():
+            if key.startswith("ONEX_LEDGER_BUS_") and key.endswith("_COMMAND"):
+                families[f"{name}:{key}"] = str(value)
+    overlay = _overlay(
+        ONEX_READ.replace("bin/onex", "bin/python -m omnibase_core.cli.cli_commands"),
+        PYTHON_APPEND,
+    )
+    service = _service(overlay, tmp_path)
+    assert len(families) >= 8
+    for label, command in families.items():
+        assert command.split()[0].rsplit("/", 1)[-1] != "onex", label
+    assert "bin/onex" not in service

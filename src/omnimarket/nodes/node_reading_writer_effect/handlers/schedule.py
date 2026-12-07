@@ -11,6 +11,7 @@ two files, and it changes nothing else.
 
 from __future__ import annotations
 
+import os
 import re
 import shlex
 import subprocess
@@ -127,6 +128,24 @@ def _surface_switch(overlay: ModelReadingOverlay) -> dict[str, str]:
     return {}
 
 
+def absent_bus_commands(overlay: ModelReadingOverlay) -> list[str]:
+    """The ``ONEX_LEDGER_BUS_*_COMMAND`` unit variables whose command's first word is not an executable file on this host (OMN-26578).
+
+    A unit that names a launcher this host lacks reads and appends nothing, and every hourly piece fails on the one read error.
+    """
+    absent = []
+    for name, value in overlay.unit_environment.items():
+        if not (name.startswith("ONEX_LEDGER_BUS_") and name.endswith("_COMMAND")):
+            continue
+        try:
+            words = shlex.split(value)
+        except ValueError:
+            words = []
+        if not words or not (os.path.isfile(words[0]) and os.access(words[0], os.X_OK)):
+            absent.append(f"{name}={words[0] if words else value!r}")
+    return absent
+
+
 def render_units(
     schedule: ModelReadingSchedule,
     overlay: ModelReadingOverlay,
@@ -233,6 +252,16 @@ class ReadingScheduler:
             )
         except ValueError as exc:
             return ModelScheduleResult(exit_code=1, stderr=f"{exc}\n")
+        absent = absent_bus_commands(self.overlay)
+        if absent:
+            return ModelScheduleResult(
+                exit_code=1,
+                stderr=(
+                    "the unit's ledger bus command is not an executable file on this host: "
+                    + ", ".join(absent)
+                    + "; set it in the settings store and install again\n"
+                ),
+            )
         # A unit that runs from a worktree dies when the host reconcile removes the tree: refuse
         # before anything is written, naming the path (OMN-22735).
         try:
