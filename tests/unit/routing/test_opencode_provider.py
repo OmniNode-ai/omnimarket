@@ -113,7 +113,6 @@ def test_the_read_goes_to_the_catalogue_url_with_the_key() -> None:
         return _RECORDED
 
     list_byok_models("opencode", "fixture-key", get=get)
-    assert [call["url"] for call in seen] == [
-        "https://opencode.ai/inference/openai/v1/models"
-    ]
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 15): the documented URL.
+    assert [call["url"] for call in seen] == ["https://opencode.ai/inference/v1/models"]
     assert seen[0]["extra_headers"].get("Authorization") == "Bearer fixture-key"

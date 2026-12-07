@@ -842,16 +842,19 @@ async def postgres_fixture(
         pytest.skip("postgres_fixture requires @pytest.mark.integration")
     if not _POSTGRES_PASSWORD:
         pytest.skip("POSTGRES_PASSWORD not set — skipping integration postgres fixture")
+    # Amended 2026-12-07 (OMN-26620, CodeQL py/uninitialized-local-variable on
+    # #7450): the connection is used only on the branch where it was made.
     try:
         conn: asyncpg.Connection = await asyncpg.connect(_integration_dsn())
     except (TimeoutError, OSError) as exc:
         pytest.skip(
             f"no reachable Postgres at {_POSTGRES_HOST}:{_POSTGRES_PORT}: {exc}"
         )
-    try:
-        yield conn
-    finally:
-        await conn.close()
+    else:
+        try:
+            yield conn
+        finally:
+            await conn.close()
 
 
 @pytest.fixture
@@ -1235,6 +1238,50 @@ def _session_local_deployment_identity(
         _tenant_identity.reset_local_tenant_identity_cache()
         yield store
     _tenant_identity.reset_local_tenant_identity_cache()
+
+
+# =============================================================================
+# No dashboard in the developer's real home (OMN-26620)
+# =============================================================================
+# A test whose stand-in stops holding would otherwise start a real dashboard
+# server over the real store, or write its record and log under ~/.onex.
+_REAL_ONEX_HOME = Path.home() / ".onex"
+
+
+@pytest.fixture(autouse=True)
+def _no_dashboard_in_the_real_home(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """Fail a start or a record against the real home; keep its log elsewhere."""
+    from omnimarket.nodes.node_local_dashboard_serve_effect.handlers import (
+        handler_local_dashboard_serve as serving,
+    )
+    from omnimarket.nodes.node_onex_setup_effect.handlers import (
+        handler_setup_dashboard as lifecycle,
+    )
+
+    def guarded(name: str) -> None:
+        real = getattr(lifecycle.HandlerSetupDashboard, name)
+
+        def check(self: Any, *args: Any) -> Any:
+            if self._home == _REAL_ONEX_HOME:
+                raise AssertionError(f"a test reached dashboard {name} in ~/.onex")
+            return real(self, *args)
+
+        monkeypatch.setattr(lifecycle.HandlerSetupDashboard, name, check)
+
+    for name in ("start", "stop", "record_foreground"):
+        guarded(name)
+    log_home = serving._log_home
+    monkeypatch.setattr(
+        serving,
+        "_log_home",
+        lambda onex_home: (
+            tmp_path_factory.getbasetemp() / "dashboard-log-home"
+            if log_home(onex_home) == _REAL_ONEX_HOME
+            else log_home(onex_home)
+        ),
+    )
 
 
 # =============================================================================
