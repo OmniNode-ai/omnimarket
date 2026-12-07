@@ -25,7 +25,6 @@ import re
 from importlib import metadata
 from pathlib import Path
 
-import click
 import pytest
 from click.testing import CliRunner
 from omnibase_core.models.cli.model_cli_command_surface import internal_command_names
@@ -380,13 +379,31 @@ def test_h5_the_stack_failure_matches_onex_latest() -> None:
     )
 
 
-def test_h5_dashboard_start_with_no_identity_matches_onex_latest(
+def test_h5_dashboard_start_with_no_identity_starts_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(cli_dashboard, "read_local_tenant_identity", lambda: None)
-    with pytest.raises(click.ClickException, match="onex local init") as refused:
-        cli_dashboard._dashboard_lifecycle("start", False)
-    assert refused.value.message == _DASHBOARD_START_HINT
+    # OMN-25070: a new install signed in with no delegation yet has no identity.
+    # Start used to refuse it with _DASHBOARD_START_HINT, which the app showed as
+    # "Could not start the dashboard. Run /doctor."; the owner now mints it.
+    from omnimarket.nodes.node_onex_setup_effect.handlers import (
+        handler_setup_dashboard,
+    )
+
+    applied: list[str] = []
+    monkeypatch.setattr(
+        handler_setup_dashboard.HandlerSetupDashboard,
+        "apply",
+        lambda *_args: applied.append("apply"),
+    )
+    monkeypatch.setattr(
+        handler_setup_dashboard.HandlerSetupDashboard,
+        "observe",
+        lambda *_args: ModelSetupObservation(
+            step="dashboard", status="success", evidence={"running": "true"}
+        ),
+    )
+    cli_dashboard._dashboard_lifecycle("start", False)
+    assert applied == ["apply"]
 
 
 #: Fixes on paths no customer reaches yet, each with why. The two --replace

@@ -708,8 +708,12 @@ words:
   gate_sign_in: Login
   gate_exit: Exit
   gate_failed: The sign-in did not finish. Choose Login to try again.
+  gate_failed_again: The sign-in failed again. Quit onex, then run onex login in your terminal to see why.
   login_failed: The sign-in did not finish. Try /login again.
+  login_failed_again: The sign-in failed again. Type /quit, then run onex login in your terminal to see why.
   logout_failed: The sign-out did not finish. Try /logout again.
+  logout_unconfirmed: You are signed out on this machine, but the sign-in server did not confirm it. Check your connection before you sign in again.
+  logout_failed_again: The sign-out failed again. Type /quit, then run onex logout in your terminal to see why.
   signing_in: Signing in
   name_cut: "{shown}…"
   signing_out: Signing out
@@ -732,7 +736,9 @@ words:
   settings_theme_button: Change theme
   settings_reading: Reading your sign-in...
   settings_read_failed: Your settings could not be read. Press Esc, then open /settings again.
+  settings_read_failed_again: Your settings still cannot be read. Press Esc, type /quit, then run onex settings in your terminal to see why.
   settings_switch_failed: The environment could not be changed. Choose it again to retry.
+  settings_sign_out_unconfirmed: The sign-in server did not confirm the sign-out. Check your connection before you sign in again.
   status_first: "{model} first"
   # Claude Code delegation in the status bar, as it is (OMN-23413).
   delegation_off: "delegation off"

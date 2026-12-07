@@ -25,7 +25,7 @@ import shlex
 import signal
 import time
 import unicodedata
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from functools import partial
 from pathlib import Path
@@ -1010,6 +1010,23 @@ class _TabBar(Tabs):
     _TabBar Underline { width: 1fr; }
     """
 
+    def validate_active(self, active: str) -> str:
+        # The tabs mount in their own container: on a loaded runner the strip's
+        # Mount event can arrive before they exist, and Textual's check then
+        # raises "No Tab with id". Until they exist, take the id and light the
+        # tab once they do (`_light_when_mounted`).
+        if active and not self.query(f"#tabs-list > #{active}"):
+            self.call_after_refresh(self._light_when_mounted, active)
+        return active
+
+    def _light_when_mounted(self, active: str) -> None:
+        if self.active != active:
+            return
+        if self.query(f"#tabs-list > #{active}"):
+            self.watch_active("", active)
+        else:
+            self.set_timer(0.02, lambda: self._light_when_mounted(active))
+
     def compose(self) -> ComposeResult:
         with Container(id="tabs-scroll"), Vertical(id="tabs-list-bar"):
             with Horizontal(id="tabs-list"):
@@ -1336,6 +1353,29 @@ _SIGN_IN_CODE_LINE = re.compile(
     r" and enter code .+ to complete sign-in\."
 )
 _SIGN_IN_WAIT_LINE = "Waiting for sign-in to complete..."
+# What `settings_view` says during a switch: the first is shown as written, the
+# second ends in the server's raw reason and gets plain words instead.
+_SIGNED_OUT_LINE = re.compile(
+    r"Signed out of [\w.-]+"
+    r" (\([^\s()]+@[^\s()]+\) first|on this machine; it is not available)\."
+)
+_UNCONFIRMED_LINE = "The server-side sign-out could not be confirmed:"
+# `onex logout` exits 0 with this when only this machine is known to be signed out.
+_UNCONFIRMED_LOGOUT_LINE = (
+    "The sign-out was done on this machine, but the server-side sign-out "
+    "could not be confirmed:"
+)
+#: How much of a failed command's output is kept for the DEBUG log.
+_LOGGED_LINES = 20
+
+
+def _log_failed_command(command: str, code: int, said: Iterable[str]) -> None:
+    """The raw words of a failed sign-in or sign-out, for the DEBUG log only.
+
+    The line carrying the sign-in code is left out.
+    """
+    kept = "\n".join(x for x in said if not _SIGN_IN_CODE_LINE.search(x))
+    _LOG.debug("onex %s did not finish (%s): %s", command, code, kept)
 
 
 class SignInScreen(Screen[None]):
@@ -1362,6 +1402,7 @@ class SignInScreen(Screen[None]):
         #: Opened from /login by a signed-in person: closing it keeps the sign-in.
         self.again = again
         self._heard: list[str] = []
+        self._raw: deque[str] = deque(maxlen=_LOGGED_LINES)
         self._signing = False
 
     def compose(self) -> ComposeResult:
@@ -1385,7 +1426,9 @@ class SignInScreen(Screen[None]):
             self._choices(False)
             self.call_after_refresh(self._begin)
         else:
-            self.say(_say("gate_please"))
+            app = cast(OnexTui, self.app)
+            self.say(_say(app.gate_notice or "gate_please"))
+            app.gate_notice = ""
             self._choices(True)
 
     def on_resize(self) -> None:
@@ -1444,6 +1487,7 @@ class SignInScreen(Screen[None]):
             self._begin()
 
     def _hear(self, line: str) -> None:
+        self._raw.append(line)
         if line == _SIGN_IN_WAIT_LINE or (
             line.isprintable() and _SIGN_IN_CODE_LINE.fullmatch(line)
         ):
@@ -1454,8 +1498,13 @@ class SignInScreen(Screen[None]):
         self.say(_say(words))
         self._choices(True)
 
+    def _failed(self) -> None:
+        again = cast(OnexTui, self.app).sign_command_failed("login")
+        self._stopped("gate_failed_again" if again else "gate_failed")
+
     async def sign_in(self, runner: ProtocolTuiRunner, argv: tuple[str, ...]) -> None:
         self._heard = []
+        self._raw.clear()
         self._choices(False)
         self._signing = True
         try:
@@ -1465,15 +1514,17 @@ class SignInScreen(Screen[None]):
                 self._stopped("gate_cancelled")
             raise
         except OSError:
-            _LOG.debug("the sign-in could not start")
-            self._stopped("gate_failed")
+            _LOG.debug("the sign-in could not start", exc_info=True)
+            self._failed()
             return
         finally:
             self._signing = False
         if code or signed_in_account() is None:
-            self._stopped("gate_failed")
+            _log_failed_command("login", code, self._raw)
+            self._failed()
             return
         app = cast(OnexTui, self.app)
+        app.sign_command_worked("login")
         app.show_account(signed_in_account())
         app.refresh_status_soon()
         self.again = False
@@ -5321,18 +5372,19 @@ class SettingsScreen(ModalScreen[None]):
         said: list[str] = []
         try:
             view = await asyncio.to_thread(settings_view, environment, said.append)
-        except (click.ClickException, OSError):
+        except Exception:  # anything uncaught here closes the app with a traceback
+            _LOG.debug("settings failed after saying %s", said, exc_info=True)
+            words = "settings_switch_failed"
             if environment is None:
                 self.query_one("#saccount", Static).update("")
-            words = (
-                "settings_read_failed"
-                if environment is None
-                else "settings_switch_failed"
-            )
+                words = "settings_read_failed"
+                if cast("OnexTui", self.app).sign_command_failed("settings"):
+                    words += "_again"
             self.query_one("#snote", Static).update(
                 Text(_say(words), style=_style("warning"))
             )
             return
+        cast("OnexTui", self.app).sign_command_worked("settings")
         await self._show(view, said)
         if environment is not None:
             cast("OnexTui", self.app).refresh_status_soon()
@@ -5352,7 +5404,14 @@ class SettingsScreen(ModalScreen[None]):
         self.query_one("#stheme", Static).update(
             _say("settings_theme", theme=self.app.theme)
         )
-        self.query_one("#snote", Static).update("\n".join(said))
+        notes = []
+        for line in said:
+            if line.isprintable() and _SIGNED_OUT_LINE.fullmatch(line):
+                notes.append(line)
+            elif line.startswith(_UNCONFIRMED_LINE):
+                _LOG.debug("settings: %s", line)
+                notes.append(_say("settings_sign_out_unconfirmed"))
+        self.query_one("#snote", Static).update(Text("\n".join(notes)))
         envs = self.query_one("#senvs", Horizontal)
         await envs.remove_children()
         names = view.get("environments")
@@ -5620,6 +5679,10 @@ class OnexTui(App[int]):
         self._last_run_short = ""
         self._started = False
         self._welcome_tick = 0
+        #: Failures in a row of `onex login` and `onex logout`.
+        self._sign_failures: Counter[str] = Counter()
+        #: What the next sign-in screen says in place of "please sign in".
+        self.gate_notice = ""
         self._active_task: Worker[None] | None = None
         self._task_verb = ""
         self._task_started = 0.0
@@ -6146,6 +6209,15 @@ class OnexTui(App[int]):
         if len(shown) > _NAME_CELLS:
             shown = _say("name_cut", shown=shown[: _NAME_CELLS - 1])
         return Text(shown, style=_style(tone))
+
+    def sign_command_failed(self, command: str) -> bool:
+        """Count a failed `onex login`, `logout` or `settings` read; True from the
+        second in a row, when "try again" is no longer a next step."""
+        self._sign_failures[command] += 1
+        return self._sign_failures[command] > 1
+
+    def sign_command_worked(self, command: str) -> None:
+        del self._sign_failures[command]
 
     def run_sign_in(self, screen: SignInScreen, argv: tuple[str, ...]) -> None:
         self._start_task(
@@ -6756,16 +6828,41 @@ class OnexTui(App[int]):
 
     async def _run_sign_in(self, command: str) -> None:
         argv = _LOGIN_ARGV if command == "login" else (command,)
+        said: deque[str] = deque(maxlen=_LOGGED_LINES)
         try:
-            failed = bool(await self._runner.stream(argv, lambda _line: None))
+            code = await self._runner.stream(argv, said.append)
+            failed = bool(code)
+            if failed:
+                _log_failed_command(command, code, said)
         except OSError:
+            _LOG.debug("onex %s could not start", command, exc_info=True)
             failed = True
         if failed:
             self._finish_welcome()
             words = "login_failed" if command == "login" else "logout_failed"
+            if self.sign_command_failed(command):
+                words += "_again"
             self._write(Text(_say(words), style=_style("warning")))
+        else:
+            self.sign_command_worked(command)
+            self._say_unconfirmed_logout(said)
         self.refresh_status_soon()
         self.sync_gate()
+
+    def _say_unconfirmed_logout(self, said: Iterable[str]) -> None:
+        """Say that the server did not confirm a sign-out, where it will be read:
+        the log, and the sign-in screen that covers it (OMN-25070 AC9)."""
+        line = next((x for x in said if x.startswith(_UNCONFIRMED_LOGOUT_LINE)), "")
+        if not line:
+            return
+        _LOG.debug("onex logout: %s", line)
+        self._finish_welcome()
+        self._write(Text(_say("logout_unconfirmed"), style=_style("warning")))
+        gates = [s for s in self._screen_stack if isinstance(s, SignInScreen)]
+        if gates:  # the stored sign-in went before the command ended
+            gates[-1].say(_say("logout_unconfirmed"))
+        else:
+            self.gate_notice = "logout_unconfirmed"
 
     async def _shortcut(self, action: str) -> None:
         if action == "dashboard" and self.must_sign_in():

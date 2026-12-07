@@ -28,7 +28,10 @@ from omnibase_core.cli.cli_user_config import user_config_path
 from pydantic import SecretStr
 
 from omnimarket.inference.local_byok_credential_adapter import LocalByokCredentialStore
-from omnimarket.local_deployment.tenant_identity import read_local_tenant_identity
+from omnimarket.local_deployment.tenant_identity import (
+    mint_local_tenant_identity,
+    read_local_tenant_identity,
+)
 from omnimarket.nodes.node_onex_setup_effect.handlers.setup_contract_values import (
     loopback_url,
 )
@@ -248,7 +251,10 @@ class HandlerSetupDashboard:
                 self._stop_record(existing)
             identity = read_local_tenant_identity(db_path=self._store.db_path)
             if identity is None:
-                raise ValueError("Run onex local init before starting this dashboard")
+                # OMN-25070: a new install has signed in but run no delegation yet,
+                # so nothing has minted this install's identity. Mint it here, as
+                # onex setup does (idempotent), rather than refusing a new user.
+                identity = mint_local_tenant_identity(db_path=self._store.db_path)
             reference = "setup.dashboard.session"
             token = mint_dashboard_token().get_secret_value()
             asyncio.run(self._store.set_secret(reference, token))

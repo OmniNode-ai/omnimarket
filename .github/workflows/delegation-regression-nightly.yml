@@ -288,6 +288,17 @@ jobs:
           fi
           uv run python scripts/ci/preflight_delegation_lane.py
 
+      # OMN-26043: the wave does not start into a dev build that is still
+      # rolling. Run 46375081318 started six minutes after the deploy agent
+      # accepted a full build; the build replaced the runtime mid-wave and
+      # case I8 ended timeout. The node reads the agent's /health only.
+      - name: Hold the wave while the dev deploy agent rolls a build (OMN-26043)
+        run: |
+          # The host is the runner's own single resolution of the lane's address.
+          host="$(uv run python -c 'from tests.delegation_golden.runner import PG_HOST; print(PG_HOST)')"
+          uv run python -m omnimarket.nodes.node_delegation_deploy_wait_effect \
+            --lane "${ONEX_E2E_LANE}" --host "${host}"
+
       # OMN-19446 AC2: the xfail baseline can only shrink, and every run
       # prints the live count so a red night's reader (and this job's own
       # summary) can see at a glance how many cases the nightly cannot fail

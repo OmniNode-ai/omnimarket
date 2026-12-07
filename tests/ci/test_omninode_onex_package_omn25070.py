@@ -3,13 +3,15 @@
 """The customer package omninode-onex (OMN-25070, AC2, AC3 and AC5).
 
 omninode-onex is a metadata-only distribution: it carries no code, declares the
-two customer launchers ``onex`` and ``omni-agent`` with omnibase_core's CLI as
-their target, and pins each distribution it installs with ``==``. A customer
+one customer launcher ``onex`` with omnibase_core's CLI as
+its target (omnibase-core 0.47.85 on declares none), and pins each distribution it installs with ``==``. A customer
 runs ``uv tool install omninode-onex``, which links only the named package's
-launchers, so exactly ``onex`` and ``omni-agent`` land on PATH.
+launchers, so exactly ``onex`` lands on PATH; ``omni-agent`` is not a customer
+command (operator ruling, 2026-11-25).
 
 Failure modes each test catches: a launcher missing or an extra one added; a
-launcher whose target differs from the one omnibase_core declares; a range pin
+launcher whose target does not load from the installed omnibase_core, or differs
+from the one an earlier core still declares; a range pin
 that lets a customer resolve an unreviewed version; a wheel that copies another
 distribution's code; built wheel metadata that drifts from pyproject.toml; an omnimarket
 pin older than the first release carrying the onex setup fix.
@@ -45,7 +47,7 @@ from packaging.version import Version
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PACKAGE_DIR = REPO_ROOT / "packages" / "omninode-onex"
 PYPROJECT = PACKAGE_DIR / "pyproject.toml"
-CUSTOMER_LAUNCHERS = {"onex", "omni-agent"}
+CUSTOMER_LAUNCHERS = {"onex"}
 # Every first-party distribution a customer install contains, so a later
 # release of any of them cannot change what a customer gets.
 PINNED_DISTRIBUTIONS = {
@@ -87,13 +89,18 @@ def test_package_declares_exactly_the_customer_launchers() -> None:
 
 
 @pytest.mark.unit
-def test_launchers_target_the_cli_omnibase_core_declares() -> None:
+def test_launchers_load_the_cli_from_the_installed_omnibase_core() -> None:
     scripts = _project()["scripts"]
     assert isinstance(scripts, dict)
-    core_targets = _core_launcher_targets()
-    assert set(core_targets) == CUSTOMER_LAUNCHERS, core_targets
     for name in CUSTOMER_LAUNCHERS:
-        assert scripts[name] == core_targets[name], name
+        entry = importlib.metadata.EntryPoint(name, scripts[name], "console_scripts")
+        assert entry.module.split(".")[0] == "omnibase_core", name
+        assert callable(entry.load()), name
+    # omnibase-core 0.47.85 on declares neither launcher. An earlier core that
+    # still does must name the same target, or the two installs would disagree.
+    for name, declared in _core_launcher_targets().items():
+        if name in CUSTOMER_LAUNCHERS:
+            assert scripts[name] == declared, name
 
 
 @pytest.mark.unit
@@ -207,6 +214,22 @@ def test_omnimarket_pin_carries_the_onex_setup_fix() -> None:
     }
     pinned = Version(next(iter(pins["omnimarket"].specifier)).version)
     assert pinned >= ONEX_SETUP_FIX_RELEASE, pinned
+
+
+# omnimarket 0.4.335 carries the store read that survives a killed writer and
+# the dashboard start on a new install (OMN-25070, 2026-12-03).
+STORE_READ_FIX_RELEASE = Version("0.4.335")
+
+
+@pytest.mark.unit
+def test_omnimarket_pin_carries_the_store_read_fix() -> None:
+    dependencies = _project()["dependencies"]
+    assert isinstance(dependencies, list)
+    pins = {
+        Requirement(str(item)).name: Requirement(str(item)) for item in dependencies
+    }
+    pinned = Version(next(iter(pins["omnimarket"].specifier)).version)
+    assert pinned >= STORE_READ_FIX_RELEASE, pinned
 
 
 @pytest.mark.unit
@@ -360,9 +383,24 @@ def test_retargeted_run_by_lane_script_is_caught(tmp_path: Path) -> None:
 @pytest.mark.unit
 def test_run_by_lane_script_in_customer_package_is_caught(tmp_path: Path) -> None:
     name, target = next(iter(RUN_BY_LANE_LITERAL.items()))
-    old = 'omni-agent = "omnibase_core.cli.cli_commands:cli"\n'
+    old = 'onex = "omnibase_core.cli.cli_commands:cli"\n'
     scratch = _scratch_pyproject(
         tmp_path, PYPROJECT, old, old + f'{name} = "{target}"\n'
+    )
+    with pytest.raises(AssertionError):
+        check_customer_package_scripts(scratch, RUN_BY_LANE_LITERAL)
+
+
+@pytest.mark.unit
+def test_a_leaked_omni_agent_launcher_is_caught(tmp_path: Path) -> None:
+    # Negative control (OMN-25070 ruling 2026-11-25): the customer install
+    # exposes only onex, so a re-added omni-agent must fail the launcher check.
+    old = 'onex = "omnibase_core.cli.cli_commands:cli"\n'
+    scratch = _scratch_pyproject(
+        tmp_path,
+        PYPROJECT,
+        old,
+        old + 'omni-agent = "omnibase_core.cli.cli_commands:cli"\n',
     )
     with pytest.raises(AssertionError):
         check_customer_package_scripts(scratch, RUN_BY_LANE_LITERAL)
