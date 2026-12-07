@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - Hook Cloud Send Effect (OMN-27000)
+#
+# Durable hook capture from a developer machine straight to the cloud dev batch ingest door. The omniclaude hook journal
+# hard-links every hook.event record into the cloud spool while this node's accepting marker is there; this node drains
+# the spool in batches to the door and deletes a record only on the door's confirmation (a 202, or the published prefix
+# of a 503). The route (off, direct, via-lab), the door's address, the token reference, the topic and the batch bounds are
+# settings of the hook_cloud_capture overlay in the settings store; nothing is packaged as a fallback for them.
+name: node_hook_cloud_send_effect
+contract_name: node_hook_cloud_send_effect
+node_name: node_hook_cloud_send_effect
+node_type: EFFECT_GENERIC
+lifecycle: experimental
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+description: >
+  Drains this machine's cloud spool of Claude Code hook events to the cloud dev batch ingest door, in batches bounded by
+  the settings store, with the token the store's reference names. A record leaves the spool only when the door confirms
+  it; a network error, a 5xx or a refused token keeps every record and the sender backs off; a record the door refuses by
+  name is parked with the door's reason, still on disk. Each record's value is the spooled hook event, unchanged, keyed
+  by the hook event's own id.
+runtime_dispatch:
+  # Every 60 s on a developer machine, the host unit of node_host_installer_registry_units runs runtime_hook_cloud_send_tick (OMN-27010).
+  host_unit:
+    unit: hook-cloud-send
+descriptor:
+  node_archetype: effect
+  purity: impure
+  idempotent: false
+  timeout_ms: 120000
+  runtime_profiles: [effects]
+  side_effects: [http-post, file-write]
+input_model:
+  name: ModelHookCloudCaptureOverlay
+  module: omnimarket.models.overlay_documents.model_hook_cloud_capture_overlay
+  description: "The hook_cloud_capture settings: route, endpoint, token reference, topic, batch bounds and backoff."
+output_model:
+  name: ModelHookCloudSendOutcome
+  module: omnimarket.nodes.node_hook_cloud_send_effect.models.model_hook_cloud_send
+  description: "One drain cycle: state, records sent, parked and kept, the door's status and the sent hook event ids."
+handler:
+  module: omnimarket.nodes.node_hook_cloud_send_effect.handlers.handler_hook_cloud_send
+  class: HandlerHookCloudSend
+  input_model: omnimarket.models.overlay_documents.model_hook_cloud_capture_overlay.ModelHookCloudCaptureOverlay
+secret_dependencies:
+  GATEWAY_INGEST_TOKEN:
+    required: true
+    description: "The door token of this machine's tenant, named by the token_ref setting (aws-sm:<profile>:<secret id>#<field> or env:<VARIABLE>); held in memory only."
+dependencies:
+  packages:
+    - "omnibase_core>=0.39.0"
+    - "httpx"
+metadata:
+  transport_type: https
+  description: "Hook cloud send effect"
+  author: "OmniNode Platform Team"
+  related_tickets:
+    - "OMN-27000"
