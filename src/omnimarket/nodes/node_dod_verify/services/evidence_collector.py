@@ -611,6 +611,35 @@ _UV_INVOCATION_RE = re.compile(
 )
 
 
+# OMN-25856: a check whose command STARTS ``uv run [--frozen] onex `` would run the
+# venv's own ``onex``. That venv is built from this repo's uv.lock, which pins an
+# omnibase-infra older than the dispatch-guard fix, and every gate run builds a
+# new one, so repairing a host venv cannot help. The command runs through the
+# verifier's canonical wrapper instead; only the head of the command is matched.
+_UV_RUN_ONEX_RE = re.compile(r"^(\s*)uv\s+run\s+(?:--frozen\s+)?onex\s+(?=\S)")
+_CANONICAL_ONEX_WRAPPER = (
+    "env PYTHONDONTWRITEBYTECODE=1 ${OMNI_HOME:?}/omnibase_infra/scripts/onex"
+)
+_NODE_SUBCOMMAND_RE = re.compile(r"^node\s+(\S+)")
+_OMNIBASE_PATH_ARG = '--omnibase-path "${OMNI_HOME:?}"'
+
+
+def route_onex_through_canonical_wrapper(cmd_str: str) -> str:
+    """Rewrite a leading ``uv run [--frozen] onex`` into the canonical wrapper argv.
+
+    ``onex node <name>`` also gets ``--omnibase-path`` unless the command names
+    one. Any other command is returned unchanged.
+    """
+    head = _UV_RUN_ONEX_RE.match(cmd_str)
+    if head is None:
+        return cmd_str
+    rest = cmd_str[head.end() :]
+    node = _NODE_SUBCOMMAND_RE.match(rest)
+    if node is not None and "--omnibase-path" not in rest:
+        rest = f"{rest[: node.end()]} {_OMNIBASE_PATH_ARG}{rest[node.end() :]}"
+    return f"{head.group(1)}{_CANONICAL_ONEX_WRAPPER} {rest}"
+
+
 def _hermetic_sync_timeout_s() -> float:
     """Resolve the ceiling for BUILDING an ephemeral environment.
 
@@ -6801,6 +6830,10 @@ class EvidenceCollector:
         )
         if placeholder_err is not None:
             return False, placeholder_err
+
+        # OMN-25856: ``uv run [--frozen] onex ...`` runs the canonical wrapper, not the
+        # per-check venv's own (stale-pinned) onex.
+        cmd_str = route_onex_through_canonical_wrapper(cmd_str)
 
         # OMN-14637: when the evidence item is bound to a CONFIRMED-MERGED PR,
         # re-anchor any live-OPEN-state gate to the merged terminal state so a
