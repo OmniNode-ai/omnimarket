@@ -49,3 +49,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/ci/test_omn17427_contract_only_retirement_batch4_omn23278.py -q --no-cov
     cwd: .
+- id: dod-omn23278-ac1-omn19998-deleted-labels-retired
+  description: Runs tests/ci/test_omn19998_contract_only_retirement_drift_omn23278.py. It reads the 34 labels (AC4 to AC17 and AC132 to AC151) that the live OMN-19998 ticket no longer carries, none still declared in contracts/OMN-19998.yaml, the carrier item dod-omn-19998-criteria-drift-retirement with a retirement entry for every item that binds one of them and none for AC1 to AC3, and the evidence window line of ci.yml unchanged. At the merge base the carrier is absent and the retirement test fails.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/ci/test_omn19998_contract_only_retirement_drift_omn23278.py -q --no-cov
+    cwd: .
