@@ -23,8 +23,9 @@ def _route(total: int | None) -> ModelRulingRoute:
 
 
 @pytest.mark.unit
-def test_total_timeout_is_optional_and_positive() -> None:
-    assert _route(None).total_timeout_seconds is None
+def test_total_timeout_is_required_to_be_a_positive_bounded_integer() -> None:
     assert _route(25).total_timeout_seconds == 25
+    with pytest.raises(ValueError, match="valid integer"):
+        _route(None)
     with pytest.raises(ValueError, match="greater than or equal"):
         _route(0)
