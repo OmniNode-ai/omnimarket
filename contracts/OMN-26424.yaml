@@ -51,6 +51,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/scripts/ci/test_ci_summary_undeclared_read_strict_omn26424.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26424-lane-dispatch-overlay-roots
+  description: 'AC7: the lane dispatch unit of the host installer declares ONEX_SKILL_OVERLAY_ROOTS as the settings clone the host''s own lab_hosts row declares, so the lanes it places run the undeclared-read check against the declared_settings register; the rendered unit of a settings clone beside the registry root and one under it each carry that host''s root, and the check exits 3 without a root and 1 with the rendered one.'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_lane_dispatch_overlay_roots.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn26424-deploy-probe
   description: 'Deploy probe for AC7: the node contract read from GitHub at the checked-out commit names node_undeclared_read_check_compute. A head that does not carry the node there fails the probe.'
   source: manual

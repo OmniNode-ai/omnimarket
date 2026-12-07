@@ -118,11 +118,14 @@ class HandlerHookDelegate:
 
     @staticmethod
     def _turn_file(session_id: str) -> Path:
-        root = Path(os.environ.get("ONEX_STATE_DIR", str(Path.home() / ".onex_state")))
+        root = Path(os.environ.get("ONEX_STATE_DIR") or Path.home() / ".onex_state")
         return (
             root
             / "claude_hook_turns"
-            / (hashlib.sha256(session_id.encode()).hexdigest() + ".json")
+            / (
+                hashlib.sha256(session_id.encode("utf-8", "surrogatepass")).hexdigest()
+                + ".json"
+            )
         )
 
     @staticmethod
@@ -208,7 +211,12 @@ class HandlerHookDelegate:
         if declined is not None:
             return declined
         if ran.exit_code != 0:
-            return ModelHookDelegateResult(outcome=EnumHookDelegateOutcome.FAILED)
+            # A quality gate's veto exits non-zero with its receipt on stdout;
+            # keep who ran it, so the routing row can trace it (OMN-23413 B4).
+            model, run_id = read_run(ran.stdout)
+            return ModelHookDelegateResult(
+                outcome=EnumHookDelegateOutcome.FAILED, model=model, run_id=run_id
+            )
         return read_answer(ran.stdout)
 
 
@@ -277,22 +285,84 @@ def _replies(node: object, depth: int = 0) -> list[str]:
     return found
 
 
-def _model_of(doc: dict[str, Any]) -> str:
-    """The answering model, wherever this receipt shape keeps it: a run the
-    gates accepted carries result.model_name with no receipt wrapper, as
-    read_answer reads it; a vetoed one only its attempts' model_id."""
+def _terminals(doc: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every place this receipt can keep the delegation terminal, outermost
+    first. onex delegate --json prints the receipt itself (omnibase_infra
+    cli/cli_delegate.py _render_receipt_for_person); its terminal is the
+    result, or on a runtime summary result.terminal_payload, the payload of
+    the envelope there, or result.handler_result (cli/delegate_human_output.py
+    _terminal_of). An older wrapper keeps the receipt under "receipt"."""
     raw = doc.get("receipt")
-    receipt: dict[str, Any] = raw if isinstance(raw, dict) else {}
-    results = [doc.get("result"), receipt.get("result")]
-    for node in (doc, *results, receipt):
-        if isinstance(node, dict) and isinstance(node.get("model_name"), str):
-            return str(node["model_name"])
-    for node in (doc, *results):
-        attempts = node.get("attempts") if isinstance(node, dict) else None
-        for attempt in attempts if isinstance(attempts, list) else []:
-            if isinstance(attempt, dict) and isinstance(attempt.get("model_id"), str):
-                return str(attempt["model_id"])
+    found: list[dict[str, Any]] = []
+    for top in (doc, raw):
+        if not isinstance(top, dict):
+            continue
+        found.append(top)
+        result = top.get("result")
+        if not isinstance(result, dict):
+            continue
+        found.append(result)
+        for key in ("terminal_payload", "handler_result"):
+            carrier = result.get(key)
+            if isinstance(carrier, dict):
+                found.append(carrier)
+                payload = carrier.get("payload")
+                if key == "terminal_payload" and isinstance(payload, dict):
+                    found.append(payload)
+    return found
+
+
+def _model_of(doc: dict[str, Any]) -> str:
+    """The answering model: the terminal's model_name when it names one,
+    else the last attempt that names a model_id, the one whose answer came
+    back (R2-I2). Empty names are skipped."""
+    terminals = _terminals(doc)
+    for node in terminals:
+        name = node.get("model_name")
+        if isinstance(name, str) and name.strip():
+            return name
+    for node in terminals:
+        attempts = node.get("attempts")
+        named = [
+            attempt["model_id"]
+            for attempt in (attempts if isinstance(attempts, list) else [])
+            if isinstance(attempt, dict)
+            and isinstance(attempt.get("model_id"), str)
+            and attempt["model_id"].strip()
+        ]
+        if named:
+            return str(named[-1])
     return ""
+
+
+def _run_id_of(doc: dict[str, Any]) -> str:
+    """The run id, only when it is a non-empty string (R2-I2)."""
+    receipt = doc.get("receipt")
+    for top in (doc, receipt):
+        if isinstance(top, dict):
+            run_id = top.get("run_id")
+            if isinstance(run_id, str) and run_id:
+                return run_id
+    return ""
+
+
+def _is_receipt(doc: dict[str, Any]) -> bool:
+    """A delegate receipt carries a run id or a result; a progress line does not."""
+    return any(key in doc for key in ("run_id", "result", "receipt"))
+
+
+def read_run(stdout: str) -> tuple[str, str]:
+    """The model and run id of the last JSON receipt line, or empty strings.
+    JSON lines that are not a receipt are passed over."""
+    for line in reversed(stdout.splitlines()):
+        try:
+            doc = json.loads(line.strip())
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(doc, dict) or not _is_receipt(doc):
+            continue
+        return _model_of(doc), _run_id_of(doc)
+    return "", ""
 
 
 def read_decline(stdout: str, token: str) -> ModelHookDelegateResult | None:
@@ -310,18 +380,14 @@ def read_decline(stdout: str, token: str) -> ModelHookDelegateResult | None:
             doc = json.loads(line.strip())
         except json.JSONDecodeError:
             continue
-        if not isinstance(doc, dict):
-            continue
+        if not isinstance(doc, dict) or not _is_receipt(doc):
+            continue  # a progress line, not the receipt (R3-I1)
         if not any(_declares(reply, token) for reply in _replies(doc)):
             return None
-        receipt = doc.get("receipt")
-        run_id = doc.get("run_id") or (
-            receipt.get("run_id") if isinstance(receipt, dict) else ""
-        )
         return ModelHookDelegateResult(
             outcome=EnumHookDelegateOutcome.DECLINED,
             model=_model_of(doc),
-            run_id=str(run_id or ""),
+            run_id=_run_id_of(doc),
         )
     return None
 
@@ -333,8 +399,8 @@ def read_answer(stdout: str) -> ModelHookDelegateResult:
             doc = json.loads(line.strip())
         except json.JSONDecodeError:
             continue
-        if not isinstance(doc, dict):
-            continue
+        if not isinstance(doc, dict) or not _is_receipt(doc):
+            continue  # a progress line, not the receipt (R3-I1)
         receipt = doc.get("receipt", doc)
         if not isinstance(receipt, dict):
             break
@@ -355,13 +421,8 @@ def read_answer(stdout: str) -> ModelHookDelegateResult:
         if not isinstance(answer, str) or not answer.strip():
             break
         model = result.get("model_name")
-        run_id = doc.get("run_id") or receipt.get("run_id")
-        if (
-            not isinstance(model, str)
-            or not model
-            or not isinstance(run_id, str)
-            or not run_id
-        ):
+        run_id = _run_id_of(doc)
+        if not isinstance(model, str) or not model or not run_id:
             break
         correlation_id = result.get("correlation_id")
         try:
@@ -379,4 +440,7 @@ def read_answer(stdout: str) -> ModelHookDelegateResult:
             run_id=run_id,
             correlation_id=correlation_id,
         )
-    return ModelHookDelegateResult(outcome=EnumHookDelegateOutcome.NO_ANSWER)
+    model, run_id = read_run(stdout)
+    return ModelHookDelegateResult(
+        outcome=EnumHookDelegateOutcome.NO_ANSWER, model=model, run_id=run_id
+    )
