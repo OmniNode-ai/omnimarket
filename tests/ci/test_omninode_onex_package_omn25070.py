@@ -107,7 +107,15 @@ def test_launchers_load_the_cli_from_the_installed_omnibase_core() -> None:
 def test_every_dependency_is_pinned_exactly() -> None:
     dependencies = _project()["dependencies"]
     assert isinstance(dependencies, list)
-    assert "omninode-claude==0.28.0" in dependencies
+    # Amended 2026-12-07 (OMN-26620, onex 0.0.3): the latest release of every
+    # pinned distribution; omninode-claude 0.28.1 carries the --developer-hooks
+    # plugin (omniclaude #3374).
+    assert "omninode-claude==0.28.1" in dependencies
+    assert "omnibase-core==0.47.90" in dependencies
+    assert "omnibase-infra==0.38.96" in dependencies
+    assert "omnibase-spi==0.23.16" in dependencies
+    assert "omninode-memory==0.18.18" in dependencies
+    assert _project()["version"] == "0.0.3"
     requirements = [Requirement(str(item)) for item in dependencies]
     assert {r.name for r in requirements} == PINNED_DISTRIBUTIONS
     for requirement in requirements:
