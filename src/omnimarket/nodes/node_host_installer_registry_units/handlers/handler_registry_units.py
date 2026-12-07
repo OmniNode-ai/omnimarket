@@ -575,7 +575,15 @@ class HandlerRegistryUnits:
     def environment(
         self, request: ModelRegistryUnitsRequest, unit: dict[str, Any]
     ) -> dict[str, str]:
-        declared = dict(unit.get("environment") or {})
+        declared: dict[str, Any] = {}
+        donor = unit.get("environment_from")
+        if donor is not None:
+            if donor not in self.units:
+                raise ValueError(
+                    f"{request.unit} takes its environment from {donor!r}, which is not a declared unit"
+                )
+            declared.update(self.units[donor].get("environment") or {})
+        declared.update(unit.get("environment") or {})
         values = {"home": request.home, "registry_root": request.registry_root}
         if request.workspace_config_root:
             values["workspace_config_root"] = request.workspace_config_root
