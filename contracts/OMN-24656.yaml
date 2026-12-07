@@ -46,3 +46,12 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24656 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_claude_review_gateway_effect/test_review_key_credit_probe_schedule_omn24656.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn24656-ac2-tick-exits-and-heartbeat
+  description: 'AC2: one tick of the scheduled module runs the probe with the overlay, writes its heartbeat, and exits 1, 124, 3 or 4 on a failed, timed-out, overlay-less or state-dir-less run. Re-read at the head that carries the merge of the probe command (OMN-24658).'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_claude_review_gateway_effect/test_review_key_credit_probe_schedule_omn24656.py -q --no-cov -n 0 -p no:randomly -k "a_tick or timed_out or refusal_exit or bare_run"
+    cwd: .
