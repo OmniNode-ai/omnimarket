@@ -26,6 +26,10 @@ import yaml
 if TYPE_CHECKING:
     from temporalio.client import Client
 
+from omnimarket.models.temporal_run_bounds import (
+    DEFAULT_EXECUTION_TIMEOUT,
+    schedule_execution_timeout,
+)
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
     live_sources_from_env,
 )
@@ -134,6 +138,7 @@ async def create_schedule(
             plan.model_dump_json(),
             id=f"{schedule_id}-run",
             task_queue=queue,
+            execution_timeout=schedule_execution_timeout(every),
         ),
         spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=every, offset=offset)]),
         policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
@@ -168,6 +173,7 @@ async def start_seen_running(
         id=wf_id,
         task_queue=queue,
         id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
+        execution_timeout=DEFAULT_EXECUTION_TIMEOUT,
         start_signal=SEEN_RUNNING_SIGNAL,
         start_signal_args=[change],
     )
