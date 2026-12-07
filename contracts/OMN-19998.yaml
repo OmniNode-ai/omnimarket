@@ -1184,8 +1184,9 @@ dod_evidence:
         check_value: uv run --frozen pytest tests/unit/lab_work/test_lab_host_row_lane_env.py -q --no-cov -n 0 -p no:randomly
         cwd: .
   - id: dod-omn19998-alarm-channel-slack-timestamp
-    description: The lab alarm channel posts with chat.postMessage and returns the Slack timestamp the API answers with, so a delivered digest is marked sent. The recorded h053 line (alert_channel_alarm returned 0 but printed no Slack message timestamp) is the library sender's result; a library that exits 0 and prints nothing is still scored failed, an ok false answer and unresolved credentials are failed receipts without a secret. The digest status row carries the day's start as its stamp, so a second run the same day sends the same bytes under its day-keyed request id instead of different rows (the ledger refusal recorded on h053). Without the change the new tests fail on the base. This item binds no criterion; the live ticket carries AC1 to AC3 only.
+    description: The lab alarm channel posts with chat.postMessage and returns the Slack timestamp the API answers with, so a delivered digest is marked sent. The recorded h053 line (alert_channel_alarm returned 0 but printed no Slack message timestamp) is the library sender's result; a library that exits 0 and prints nothing is still scored failed, an ok false answer and unresolved credentials are failed receipts without a secret. The digest status row carries the day's start as its stamp, so a second run the same day sends the same bytes under its day-keyed request id instead of different rows (the ledger refusal recorded on h053). Without the change the new tests fail on the base. This item binds AC1, the one live criterion slot it can carry, so the merge-base control has a bound check; AC1's own read-retry claim is proved by its own item, and this item asserts none of AC1 to AC3.
     source: manual
+    binds_ac: [AC1]
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_lab_alarm_deliver_effect/test_channel_slack_api.py tests/nodes/node_lab_alarm/test_lab_alarm_severity_routing.py -q --no-cov -n 0 -p no:randomly
