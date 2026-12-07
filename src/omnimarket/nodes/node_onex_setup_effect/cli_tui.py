@@ -1303,7 +1303,8 @@ def _test_reason(provider: str, reason: str) -> str:
     if not raw:
         return ""
     _LOG.warning("model test: %s", raw)
-    said = plain_failure(raw, label=provider, local=provider == "local", app=True)
+    local = provider == _lazy(_MODEL_SETUP).LOCAL_URL_PROVIDER
+    said = plain_failure(raw, label=provider, local=local, app=True)
     if said == raw:  # not delegation's own words: shorten it as any reason
         said = plain_reason(raw, tui_design().reason_chars)
     return said
