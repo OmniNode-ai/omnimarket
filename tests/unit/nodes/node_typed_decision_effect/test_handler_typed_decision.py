@@ -98,6 +98,12 @@ def _digest(name: str) -> str:
     return "sha256:" + hashlib.sha256(name.lower().encode("utf-8")).hexdigest()
 
 
+def _empty_overlay_root(tmp: Path) -> Path:
+    root = tmp / "empty-overlay-roots"
+    root.mkdir(exist_ok=True)
+    return root
+
+
 def _handler(
     recorder: _Recorder, *, key: str | None = _FAKE_KEY, tmp: Path
 ) -> HandlerTypedDecision:
@@ -108,6 +114,9 @@ def _handler(
         bifrost_config_path=_BIFROST,
         bifrost_overlay_path=tmp / "no-overlay.yaml",
         refused_repositories=(_digest(_REFUSED_NAME),),
+        # The engine switch is a host overlay; a host that carries one (engine:
+        # local) must not turn these Jev-backend tests into local-engine calls.
+        overlay_environ={"ONEX_SKILL_OVERLAY_ROOTS": str(_empty_overlay_root(tmp))},
     )
 
 
@@ -264,6 +273,9 @@ def test_the_contract_refuses_by_digest_and_has_no_public_requirement(
         ),
         bifrost_config_path=_BIFROST,
         bifrost_overlay_path=tmp_path / "no-overlay.yaml",
+        overlay_environ={
+            "ONEX_SKILL_OVERLAY_ROOTS": str(_empty_overlay_root(tmp_path))
+        },
     )
     # The contract's own list is loaded: a synthetic name is admitted by it.
     assert (

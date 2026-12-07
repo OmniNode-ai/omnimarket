@@ -89,8 +89,8 @@ runtime:
   # The topic the delegation check probe publishes each run on: a probe naming a gateway_check reads that check's newest scheduled
   # run event (its verdict) here, not a workflow and not a file on any host (OMN-26723).
   check_result_topic: onex.evt.omnimarket.delegation-check-probe-completed.v1
-  # A scheduled run's reading older than two hours is unread on the board, never a stale verdict.
-  gateway_reading_max_age_seconds: 7200
+  # How far back the topic is read (two days). A run older than its probe's declared max_age_seconds reads stale on the board.
+  gateway_reading_window_seconds: 172800
   transport:
     connect_timeout_seconds: 10
     transfer_timeout_seconds: 30

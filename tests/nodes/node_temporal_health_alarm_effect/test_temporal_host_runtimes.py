@@ -152,3 +152,15 @@ def test_worker_unit_declares_the_overlay_root_its_read_step_needs() -> None:
     assert unit["environment"]["ONEX_SKILL_OVERLAY_ROOTS"] == "{overlays_root}"
     assert "ONEX_SKILL_OVERLAY_ROOTS" in unit["environment_path_overrides"]
     assert unit["environment_refuse_worktree_paths"] == ["ONEX_SKILL_OVERLAY_ROOTS"]
+
+
+@pytest.mark.unit
+def test_worker_unit_declares_the_workspace_root_the_closer_bus_call_needs() -> None:
+    """The closer's ticket-node call opens the dev bus lane from the workspace config root; with none the call is refused."""
+    unit = yaml.safe_load(UNITS.read_text(encoding="utf-8"))["units"][
+        "temporal-worker-systemd"
+    ]
+    assert (
+        unit["environment_inputs"]["ONEX_WORKSPACE_CONFIG_ROOT"]
+        == "workspace_config_root"
+    )
