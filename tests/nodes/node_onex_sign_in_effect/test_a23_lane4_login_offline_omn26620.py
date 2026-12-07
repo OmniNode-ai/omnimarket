@@ -14,23 +14,22 @@ import pytest
 from click.testing import CliRunner
 
 from omnimarket.nodes.node_onex_sign_in_effect.cli import login_command
+from tests.nodes.node_onex_sign_in_effect import test_sign_in_omn25070 as base
 from tests.nodes.node_onex_sign_in_effect.fake_sign_in_realm import FakeRealm
-from tests.nodes.node_onex_sign_in_effect.test_sign_in_omn25070 import (  # noqa: F401
-    _browser,
-    home,
-    realm,
-)
+
+home = base.home
+realm = base.realm
 
 pytestmark = pytest.mark.unit
 
 
 def test_no_connection_says_so_without_the_exception_name(
-    home: Path,  # noqa: F811
-    realm: FakeRealm,  # noqa: F811
+    home: Path,
+    realm: FakeRealm,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     realm.reachable = False
-    _browser(monkeypatch, realm)
+    base._browser(monkeypatch, realm)
     result = CliRunner().invoke(login_command, ["--timeout", "5"])
     assert result.exit_code == 1
     # Amended 2026-12-06 (OMN-26620 Amendment 23, item 22): "dev" is an

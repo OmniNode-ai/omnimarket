@@ -1,8 +1,7 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 # Textual has no public way to limit or take down a toast: its own collection of
-# notifications is read and written here, and nowhere else.
-# ruff: noqa: SLF001
+# notifications is read and written here, in ``ToastApp``, and nowhere else.
 """How the app says what an action came to (OMN-26620 AC27, AC28).
 
 Toasts, the spinner and job chip of a slow action, and the desktop
@@ -48,6 +47,38 @@ _SEVERITY: Mapping[str, SeverityLevel] = {
 _UNTIL_ESC = 365 * 24 * 3600.0
 
 
+#: The id Textual gives the holder of a toast, ahead of the notification's id.
+_HOLDER_PREFIX = "--textual-toast-"
+
+
+class ToastApp(App[int]):
+    """An app whose own toasts can be asked about, put up and taken down.
+
+    Textual keeps them in private members of ``App``; a subclass reaches them
+    through ``self``, so the one place that does is this class."""
+
+    def holds_toast(self, note: Notification) -> bool:
+        return note in self._notifications
+
+    def put_up_toast(self, note: Notification) -> None:
+        self._notifications.add(note)
+        self._refresh_notifications()
+
+    def take_down_toast(self, note: Notification, *, refresh: bool) -> None:
+        self._unnotify(note, refresh=refresh)
+
+    def redraw_toasts(self) -> None:
+        self._refresh_notifications()
+
+
+def _toast_identity(toast: Toast) -> str | None:
+    """The identity of the notification a drawn toast shows: its holder's id."""
+    holder_id = toast.parent.id if toast.parent is not None else None
+    if holder_id is None or not holder_id.startswith(_HOLDER_PREFIX):
+        return None
+    return holder_id.removeprefix(_HOLDER_PREFIX)
+
+
 class ToastStack:
     """At most ``most`` toasts; a new one pushes out the oldest that is not an
     error. Errors are never pushed out: with only errors shown, what comes next
@@ -55,7 +86,7 @@ class ToastStack:
 
     def __init__(
         self,
-        app: App[Any],
+        app: ToastApp,
         *,
         most: int,
         seconds: Mapping[str, float],
@@ -97,9 +128,7 @@ class ToastStack:
 
     def _live(self) -> list[Notification]:
         self._shown = [
-            n
-            for n in self._shown
-            if n in self._app._notifications and not n.has_expired
+            n for n in self._shown if self._app.holds_toast(n) and not n.has_expired
         ]
         return self._shown
 
@@ -113,10 +142,9 @@ class ToastStack:
                 self._waiting.append((note, kind))
                 return
             shown.remove(oldest)
-            self._app._unnotify(oldest, refresh=False)
+            self._app.take_down_toast(oldest, refresh=False)
         shown.append(note)
-        self._app._notifications.add(note)
-        self._app._refresh_notifications()
+        self._app.put_up_toast(note)
 
     def _short(self, words: str) -> str:
         """At most two lines of the toast's width, an ellipsis where it is cut."""
@@ -143,10 +171,11 @@ class ToastStack:
         self._seat()
         marked = set()
         for toast in self._app.screen.query(Toast):
-            kind = self._kinds.get(toast._notification.identity)
-            if kind:
+            identity = _toast_identity(toast)
+            kind = self._kinds.get(identity) if identity is not None else None
+            if identity is not None and kind:
                 toast.add_class("dp-toast", f"-{kind}")
-                marked.add(toast._notification.identity)
+                marked.add(identity)
         if tries and any(n.identity not in marked for n in self._live()):
             self._app.call_after_refresh(self.mark, tries - 1)
 
@@ -166,9 +195,9 @@ class ToastStack:
         errors = [n for n in self._live() if self._kinds.get(n.identity) == "error"]
         for note in errors:
             self._shown.remove(note)
-            self._app._unnotify(note, refresh=False)
+            self._app.take_down_toast(note, refresh=False)
         if errors:
-            self._app._refresh_notifications()
+            self._app.redraw_toasts()
             self.release()
         return bool(errors)
 
@@ -396,6 +425,7 @@ __all__ = [
     "NotificationStore",
     "RemovalUndo",
     "SlowJob",
+    "ToastApp",
     "ToastStack",
     "terminal_notification",
 ]

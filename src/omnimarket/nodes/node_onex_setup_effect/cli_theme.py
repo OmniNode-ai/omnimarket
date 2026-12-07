@@ -388,7 +388,9 @@ def recolour(text: Text, old: ModelTuiTheme, new: ModelTuiTheme) -> Text:
                 changes[part] = wanted
         if not changes:
             return style
-        return parsed + Style(**changes)  # type: ignore[arg-type]
+        return parsed + Style(
+            color=changes.get("color"), bgcolor=changes.get("bgcolor")
+        )
 
     again = text.copy()
     again.style = moved(text.style)

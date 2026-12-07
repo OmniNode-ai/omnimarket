@@ -130,9 +130,8 @@ def _owner(home: Path) -> setup.HandlerSetupDashboard:
 def _plant(monkeypatch: pytest.MonkeyPatch, plant: str) -> list[subprocess.Popen[Any]]:
     """The next dashboard the lifecycle starts runs with ``plant`` in it."""
     started: list[subprocess.Popen[Any]] = []
-    real = subprocess.Popen
 
-    class Planted(real):  # type: ignore[misc, type-arg, valid-type]
+    class Planted(subprocess.Popen[Any]):
         def __init__(self, args: Any, *rest: Any, **options: Any) -> None:
             if isinstance(args, Sequence) and list(args)[1:] == ["dashboard"]:
                 args = _command(plant)

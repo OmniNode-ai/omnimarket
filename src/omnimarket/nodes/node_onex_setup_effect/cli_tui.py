@@ -130,6 +130,7 @@ from omnimarket.nodes.node_onex_setup_effect.cli_feedback import (
     NotificationStore,
     RemovalUndo,
     SlowJob,
+    ToastApp,
     ToastStack,
     terminal_notification,
 )
@@ -5077,7 +5078,7 @@ class DelegationScreen(_TabbedScreen[None]):
 
         # The function, not read(): a read cancelled before it starts leaves
         # no coroutine behind that was never awaited.
-        self.run_worker(read, group="deleg-answer", exclusive=True)  # type: ignore[arg-type]
+        _: Worker[None] = self.run_worker(read, group="deleg-answer", exclusive=True)
 
     def _draw_answer(self, task: ModelTuiTask, past: PastTask | None) -> None:
         head = Text()
@@ -9960,7 +9961,7 @@ def _theme_ansi(name: str, theme: Theme | None = None) -> bool:
     return bool(theme.ansi) if theme is not None else False
 
 
-class OnexTui(App[int]):
+class OnexTui(ToastApp):
     """The onex terminal UI."""
 
     SCREENS = {"picker_keys": lambda: KeysScreen(picker=True)}

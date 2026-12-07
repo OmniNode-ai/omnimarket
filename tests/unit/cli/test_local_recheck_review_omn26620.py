@@ -24,6 +24,9 @@ import pytest
 
 from omnimarket.handlers.routing import local_byok_route
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import OnexTui
+from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command import (
+    HandlerOnexCommand,
+)
 from tests.unit.cli.test_local_recheck_omn26620 import (
     _A,
     _B,
@@ -171,14 +174,16 @@ async def test_the_details_read_leaves_a_failed_server_alone() -> None:
 
     rows = [listing(item(_A, "failed"))]
 
-    class Runner:
-        async def capture(self, args: tuple[str, ...]) -> tuple[int, str, str]:
+    class Runner(HandlerOnexCommand):
+        async def capture(
+            self, args: tuple[str, ...], stdin: str | None = None
+        ) -> tuple[int, str, str]:
             if args[:2] == ("models", "list"):
                 return 0, rows[0], ""
             return 0, json.dumps({"connections": [], "tests": []}), ""
 
     the_app = app()
-    the_app._runner = Runner()  # type: ignore[assignment]
+    the_app._runner = Runner()
     the_app._read_server = read
     await OnexTui.load_selection(the_app)
     assert asked == []

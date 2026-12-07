@@ -12,7 +12,7 @@ the row's tint starts, so every list gets it from one place.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from rich.segment import Segment
 from rich.style import Style
@@ -124,14 +124,23 @@ def _reversed(strip: Strip, accent: str | None, bar: bool) -> Strip:
     return Strip(out, strip.cell_length)
 
 
-class RowBar:
+if TYPE_CHECKING:
+    # To the type checker a mixin on a widget is a widget; at run time it must
+    # stay a plain class, or Textual's collection of component classes stops
+    # at it and the list under it loses its own.
+    _RowBarBase = Widget
+else:
+    _RowBarBase = object
+
+
+class RowBar(_RowBarBase):
     """A list whose selected row carries the bar (2026-12-05): on the row's
     first line only, and not while the list is scrolled sideways, where the
     row's own left edge is out of sight (review 2026-12-05)."""
 
     def render_line(self, y: int) -> Strip:
-        strip: Strip = super().render_line(y)  # type: ignore[misc]
-        variables = self.app.theme_variables  # type: ignore[attr-defined]
+        strip: Strip = super().render_line(y)
+        variables = self.app.theme_variables
         if variables.get(TINT) == ANSI_TINT:
             selected, first = self._row_at(y)
             if not selected:
@@ -147,7 +156,7 @@ class RowBar:
                 return strip
             if line:  # a later line of a row that wraps
                 return strip
-        return with_bar(self, strip)  # type: ignore[arg-type]
+        return with_bar(self, strip)
 
     def _row_at(self, y: int) -> tuple[bool, bool]:
         """Whether line ``y`` belongs to the selected row, and is its first."""

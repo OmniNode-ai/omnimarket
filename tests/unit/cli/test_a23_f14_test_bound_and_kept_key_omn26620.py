@@ -33,12 +33,7 @@ from omnimarket.handlers.routing.local_byok_route import local_url_backend_id
 from omnimarket.nodes.node_model_setup_effect.handlers import (
     handler_model_setup as setup,
 )
-from tests.projection.test_omn20816_dashboard_model_keys import (  # noqa: F401
-    _OAI_KEY,
-    _OAI_MODEL,
-    _backend,
-    delegations,
-)
+from tests.projection import test_omn20816_dashboard_model_keys as keys
 from tests.unit.cli.test_a23_f10_models_add_customer_words_omn26620 import (
     KEY,
     MODEL,
@@ -47,6 +42,8 @@ from tests.unit.cli.test_a23_f10_models_add_customer_words_omn26620 import (
     _Fake,
     _Handler,
 )
+
+delegations = keys.delegations
 
 pytestmark = pytest.mark.unit
 
@@ -83,17 +80,17 @@ def test_t1_the_pinned_run_uses_the_bound_of_its_backend(
     monkeypatch.setattr(setup.subprocess, "run", run)
     setup.run_pinned_delegation(local_url_backend_id(1))
     setup.run_pinned_delegation(local_url_backend_id(2))
-    setup.run_pinned_delegation(_backend("openai"))
+    setup.run_pinned_delegation(keys._backend("openai"))
     assert seen == [300, 300, 60]
 
 
-def test_t2_a_hosted_add_says_sixty_seconds(delegations: Any) -> None:  # noqa: F811
-    delegations.models[_backend("openai")] = _OAI_MODEL
+def test_t2_a_hosted_add_says_sixty_seconds(delegations: keys._Delegations) -> None:
+    delegations.models[keys._backend("openai")] = keys._OAI_MODEL
     added = CliRunner().invoke(
-        models_group, ["add", "openai", "--model", _OAI_MODEL], input=_OAI_KEY
+        models_group, ["add", "openai", "--model", keys._OAI_MODEL], input=keys._OAI_KEY
     )
     assert added.exit_code == 0, added.output
-    assert f"Waiting for {_OAI_MODEL} to answer (up to 60 s)..." in added.output
+    assert f"Waiting for {keys._OAI_MODEL} to answer (up to 60 s)..." in added.output
 
 
 def _serve(mode: str) -> _Fake:

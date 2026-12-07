@@ -46,9 +46,7 @@ class ModelSensitivityResult(BaseModel):
 
 # API keys / tokens. Every pattern is ASCII-only (re.A, OMN-23413): a key written
 # directly next to CJK or other non-ASCII text still meets a word boundary.
-_RE_BEARER = re.compile(  # secret-ok: compiled detector pattern, not a credential
-    r"\bBearer\s+[A-Za-z0-9\-._~+/]+=*", re.I | re.A
-)
+_RE_BEARER = re.compile(r"\bBearer\s+[A-Za-z0-9\-._~+/]+=*", re.I | re.A)
 # Provider-prefixed keys (Anthropic, OpenAI project or service, OpenRouter) take
 # hyphens; any other sk- key is 20+ alphanumerics, so sk-add-user-profile is a name.
 _RE_SK_PREFIX = re.compile(
@@ -58,24 +56,22 @@ _RE_PK_PREFIX = re.compile(r"\bpk_[A-Za-z0-9]{20,}", re.I | re.A)
 _RE_AKIA = re.compile(r"\b(?:AKIA[A-Z0-9]{16}\b|AIza[0-9A-Za-z_\-]{35})", re.A)
 # GitHub: classic 36+, fine-grained, and stateless App installation tokens
 # ghs_<app id>_<JWT> (about 520 characters with underscores and dots).
-_RE_GH_TOKEN = re.compile(  # secret-ok: compiled detector pattern, not a credential
+_RE_GH_TOKEN = re.compile(
     r"(?a)\b(?:gh[pousr]_[^\W_]{36,}|ghs_\d+_[\w-]+\.[\w.-]{20,}|github_pat_\w{22,})"
 )
-_RE_SLACK_TOKEN = re.compile(  # secret-ok: compiled detector pattern, not a credential
-    r"\bxox[baprs]-[A-Za-z0-9\-]{10,}", re.I | re.A
-)
-_RE_GENERIC_TOKEN = re.compile(  # secret-ok: compiled detector pattern, not a credential
+_RE_SLACK_TOKEN = re.compile(r"\bxox[baprs]-[A-Za-z0-9\-]{10,}", re.I | re.A)
+_RE_GENERIC_TOKEN = re.compile(
     r"\b(?:api[_-]?key|access[_-]?token|auth[_-]?token)\s*[:=]\s*['\"]?[A-Za-z0-9\-._~+/]{16,}",
     re.I | re.A,
 )
 
 # Private keys
-_RE_PRIVATE_KEY = re.compile(  # secret-ok: compiled detector pattern, not a credential
+_RE_PRIVATE_KEY = re.compile(
     r"-----BEGIN\s+(?:[A-Z\s]+\s+)?PRIVATE KEY-----", re.IGNORECASE
 )
 
 # Credentials in key=value patterns
-_RE_PASSWORD_KV = re.compile(  # secret-ok: compiled detector pattern, not a credential
+_RE_PASSWORD_KV = re.compile(
     r"\b(?:password|passwd|secret|token)\s*[=:]\s*[^\s,;\"']{4,}", re.I | re.A
 )
 

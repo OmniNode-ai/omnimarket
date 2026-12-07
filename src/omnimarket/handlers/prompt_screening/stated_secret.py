@@ -63,10 +63,17 @@ _DESCRIPTION = re.compile(
 )
 # A bare algorithm name after "key" or "token".
 _ALGORITHM = re.compile(_ALGORITHM_NAMES, _FLAGS)
+
+
+def _words(text: str) -> frozenset[str]:
+    """The whitespace-separated words of a block of text, as a set."""
+    return frozenset(text.split())
+
+
 # "Change your password to prevent attacks": a purpose, when more words follow.
-_PURPOSE_VERBS = frozenset(
+_PURPOSE_VERBS = _words(
     """avoid block comply deter ensure enhance improve keep maintain meet
-    prevent protect reduce secure stay stop strengthen""".split()  # noqa: SIM905
+    prevent protect reduce secure stay stop strengthen"""
 )
 _MORE_WORDS = re.compile(r"[ \t]{1,4}[a-z]", _FLAGS)
 # "The password is 123", but not "8 characters" or "8 to 64".
@@ -120,7 +127,7 @@ _USER_AND_PASSWORD = re.compile(
 )
 
 # Words that follow "the password is" without being one.
-_NOT_A_VALUE = frozenset(
+_NOT_A_VALUE = _words(
     """a about above after again all already also always an and any anything are as
     at available back bad be because been before behind below best blank both but by
     called can case change correct could current default different do does done due
@@ -135,9 +142,9 @@ _NOT_A_VALUE = frozenset(
     valid very was weak were what when where which who why will with within without
     wrong yet you your read held sent built found made given taken written seen
     lost put got safer stronger weaker better worse longer shorter easier
-    harder""".split()  # noqa: SIM905
+    harder"""
 )
-_NOT_A_VALUE |= frozenset(
+_NOT_A_VALUE |= _words(
     """acceptable access automatically available being blank changed compromised
     completely complex complicated confidential configurable continue correct
     currently definitely deleted disabled empty enabled encrypted expire expired
@@ -148,7 +155,7 @@ _NOT_A_VALUE |= frozenset(
     reusing reused revoked rotated salted sensitive shared sign simple
     something stored typically unavailable unchanged unlock unused updated
     usually valid very visible well working auto defined generated
-    insensitive self specific user verified""".split()  # noqa: SIM905
+    insensitive self specific user verified"""
 )
 # "is salted with", "is required to": a verb, though not in the list above.
 _VERB_FORM = re.compile(r"[a-z]{3,}(?:ed|ing)$")

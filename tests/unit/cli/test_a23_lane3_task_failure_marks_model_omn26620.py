@@ -31,6 +31,9 @@ from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup impor
 from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_request import (
     ModelModelSetupRequest,
 )
+from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_result import (
+    ModelModelStatus,
+)
 from omnimarket.nodes.node_onex_setup_effect.cli_config_page import _cause
 
 pytestmark = pytest.mark.unit
@@ -51,7 +54,7 @@ KEY_WORDS = "The key was refused."
 SERVER_WORDS = "onex could not connect to the server."
 
 
-def _status(handler: HandlerModelSetup, provider: str):  # type: ignore[no-untyped-def]
+def _status(handler: HandlerModelSetup, provider: str) -> ModelModelStatus:
     rows = handler.handle(ModelModelSetupRequest(operation="status")).providers
     return next(row for row in rows if row.provider == provider)
 

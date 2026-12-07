@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -248,12 +249,12 @@ def test_onex_dashboard_does_not_print_start_url_or_token(
     handed: list[ModelLocalDashboardServeRequest] = []
 
     class _Recorder:
-        def __init__(self, **hooks: object) -> None:
-            self.on_serving = hooks["on_serving"]
+        def __init__(self, *, on_serving: Callable[[], None], **hooks: object) -> None:
+            self.on_serving = on_serving
 
         async def handle(self, request: ModelLocalDashboardServeRequest) -> None:
             handed.append(request)
-            self.on_serving()  # type: ignore[operator]  # now it answers
+            self.on_serving()  # now it answers
 
     monkeypatch.setattr(cli_local, "HandlerLocalDashboardServe", _Recorder)
     monkeypatch.setattr(cli_local, "read_local_tenant_identity", lambda: None)

@@ -17,12 +17,11 @@ import pytest
 from click.testing import CliRunner
 
 from omnimarket.nodes.node_onex_sign_in_effect.cli import login_command
+from tests.nodes.node_onex_sign_in_effect import test_sign_in_omn25070 as base
 from tests.nodes.node_onex_sign_in_effect.fake_sign_in_realm import FakeRealm
-from tests.nodes.node_onex_sign_in_effect.test_sign_in_omn25070 import (  # noqa: F401
-    _browser,
-    home,
-    realm,
-)
+
+home = base.home
+realm = base.realm
 
 pytestmark = pytest.mark.unit
 
@@ -50,11 +49,11 @@ INTERNAL = (
 def test_a_server_error_says_wait_a_minute_and_names_no_internals(
     where: str,
     status: int,
-    home: Path,  # noqa: F811
-    realm: FakeRealm,  # noqa: F811
+    home: Path,
+    realm: FakeRealm,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _browser(monkeypatch, realm)
+    base._browser(monkeypatch, realm)
     real = realm._handle
 
     def outage(request: httpx.Request) -> httpx.Response:
@@ -72,11 +71,11 @@ def test_a_server_error_says_wait_a_minute_and_names_no_internals(
 
 
 def test_cancelling_in_the_browser_says_so_plainly(
-    home: Path,  # noqa: F811
-    realm: FakeRealm,  # noqa: F811
+    home: Path,
+    realm: FakeRealm,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _browser(monkeypatch, realm, error="access_denied")
+    base._browser(monkeypatch, realm, error="access_denied")
     result = CliRunner().invoke(login_command, ["--timeout", "5"])
     assert result.exit_code == 1
     assert CANCELLED in result.output, result.output
@@ -86,12 +85,12 @@ def test_cancelling_in_the_browser_says_so_plainly(
 
 
 def test_control_a_refused_code_still_names_its_refusal(
-    home: Path,  # noqa: F811
-    realm: FakeRealm,  # noqa: F811
+    home: Path,
+    realm: FakeRealm,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A 4xx refusal is not a server error: its words are kept."""
-    _browser(monkeypatch, realm, code="refused-code")
+    base._browser(monkeypatch, realm, code="refused-code")
     result = CliRunner().invoke(login_command, ["--timeout", "5"])
     assert result.exit_code == 1
     assert SERVER not in result.output
