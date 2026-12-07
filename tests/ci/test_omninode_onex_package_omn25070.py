@@ -422,6 +422,7 @@ def test_a_leaked_omni_agent_launcher_is_caught(tmp_path: Path) -> None:
 ONEX_003_CODE_RELEASE = Version("0.4.340")
 
 
+@pytest.mark.unit
 def test_the_omnimarket_pin_carries_the_onex_003_code() -> None:
     pins = {Requirement(r).name: Requirement(r) for r in _project()["dependencies"]}
     spec = list(pins["omnimarket"].specifier)
