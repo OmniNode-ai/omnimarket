@@ -17,6 +17,8 @@ class ModelGatewayObservation(BaseModel):
     status: int | None
     body: Any = None
     error: str | None = None
+    #: The Retry-After header of a refusal, when the gateway sent one.
+    retry_after: str | None = None
 
 
 class ModelCheckRoute(BaseModel):
