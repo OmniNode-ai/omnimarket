@@ -109,7 +109,6 @@ node_loop_state_reducer classifying
 node_loop_state_reducer complete
 node_loop_state_reducer filling
 node_loop_state_reducer verifying
-node_memory_retrieval_effect onex.evt.omnimemory.memory-retrieval-response.v1
 node_memory_storage_effect onex.evt.omnimemory.memory-deleted.v1
 node_memory_storage_effect onex.evt.omnimemory.memory-retrieved.v1
 node_memory_storage_effect onex.evt.omnimemory.memory-storage-completed.v1
