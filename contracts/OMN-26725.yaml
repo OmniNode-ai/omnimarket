@@ -1,0 +1,142 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-26725"
+title: "onex ticket transition reaches a terminal on dev, so proven tickets can be closed through the done gate"
+summary: "A Done transition runs the done gate's verifier on the consumer for up to 300 s, and the CLI waited 60 s, so a refusal read as no_terminal. The CLI now waits 330 s for a transition. The done gate refuses a ticket whose contract carries an evidence item that only the local Done gate runs (16 verified of 17 for the tenant provisioning ticket), so that ticket's contract drops its unbound local-only item; the tests it names are bound by its other items."
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn26725-terminal"
+    statement: |-
+      A Done transition returns a terminal, a completion or a typed refusal, before the CLI stops waiting.
+    acceptance:
+      - id: "AC1"
+        statement: |-
+          AC1: the cause of the missing terminal is named from the dev runtime's consumer list and log for the ticket transition command topic -- falsifier: the lane report names no consumer, topic and log line
+      - id: "AC2"
+        statement: |-
+          AC2: one `onex ticket transition` for a proven ticket on dev returns a terminal event and the ticket reads Done in Linear -- falsifier: the command output shows no terminal, or the Linear state read after it is not Done
+      - id: "AC3"
+        statement: |-
+          AC3: a transition for a ticket whose evidence fails returns a refusal terminal and leaves the ticket open -- falsifier: no refusal terminal, or the ticket state changes
+evidence_requirements:
+  - kind: "tests"
+    description: "The ticket CLI waits longer than the done gate's verifier run for a transition, and a bus-closed ticket's contract holds no item the hosted gate skips."
+    command: "uv run pytest tests/nodes/node_linear_ticket_write_effect/test_ticket_cli.py tests/nodes/node_linear_ticket_write_effect/test_done_gate_contract_scope.py -q -n 0 --no-cov"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn26725-transition-wait-outlasts-gate"
+    description: "A transition's default wait is 330 s against the gate's 300 s verifier bound while read and comment keep 60 s; an explicit --timeout-s still wins. The transition case fails at 60 s before the change."
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_linear_ticket_write_effect/test_ticket_cli.py -q -n 0 --no-cov -k default_wait"
+        cwd: "."
+  - id: "dod-omn26725-no-skipped-item-in-contract"
+    description: "The tenant provisioning ticket's contract holds no local_done_gate item, so the hosted done gate has no skipped check to count against it; the test fails on the contract as it stood."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_linear_ticket_write_effect/test_done_gate_contract_scope.py -q -n 0 --no-cov"
+        cwd: "."
+  - id: "dod-omn26725-integration-proof-bound"
+    description: "Run the ticket CLI's focused tests on a lab host at the pushed head, addressed to the declared dev bus lane; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check."
+    source: "manual"
+    execution_scope: local_done_gate
+    checks:
+      - check_type: "command"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --omnibase-path \"${OMNI_HOME:?}\" --repo OmniNode-ai/omnimarket --sha \"$(git rev-parse HEAD)\" --lane dod-integration-proof-26725 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_linear_ticket_write_effect -q --no-cov"
+        cwd: "."
+  - id: "dod-omn26725-lab-work-item-gets-verifier-lane"
+    description: "An item that runs onex lab-work with no --bus-lane gets the verifier's bus lane in ONEX_LAB_WORK_BUS_LANE and the CLI reads it, so the lab-work refusal 'names no broker' no longer stops it; a lane the caller set and a --bus-lane flag both win, and a command that is not lab-work gets none. The two lane tests fail on origin/dev."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/lab_work/test_bus_lane_env.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn26725-lab-env-prefix"
+    description: "A lab work unit whose command is env NAME=value then a program parses the assignments into the unit environment and judges the program against the allowlist: the recorded OMN-24028 item is placed and run, and env followed by a program outside the allowlist, a second env, an env option or no command is refused with nothing fetched."
+    source: "manual"
+    binds_ac: ["AC2", "AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_lab_work_unit_effect/test_env_prefix_omn26725.py -q -n 0 --no-cov"
+        cwd: "."
+  - id: "dod-omn26725-env-prefixed-uv-check-hermetic"
+    description: "A behaviour check whose command is uv behind an env prefix (env -u NAME uv run, env NAME=value uv run, NAME=value uv run) is routed into the verifier's hermetic environment, so on the runtime, where product clones are read-only, it no longer tries to rebuild .venv inside the clone; the six prefixed cases fail on origin/dev and a non-uv command stays unrouted."
+    source: "manual"
+    binds_ac: ["AC2", "AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn_26725_env_prefixed_uv_check_is_hermetic.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn26725-multi-contract-local-receipts"
+    description: "A local_done_gate run over a ticket governed by two contracts (omnibase_infra and omnimarket, as OMN-26118 is) writes one receipt per contract, each at that contract's merge commit with its items under their unprefixed ids, and the hosted gate counts each skipped item verified from its own contract's receipt; before the change the run's aggregate subject was unbound and no receipt was written."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn_26725_multi_contract_local_receipts.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn26725-integration-proof-declared-budget"
+    description: "An onex lab-work run command declares its own wait with --timeout and the verifier reads it as that item's ceiling (capped at 900 s, clamped by the dispatch budget), while a command that declares none keeps the global per-check ceiling; the tests fail before the change, where the proof module does not exist and a proof over the global ceiling gets no verdict."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn26725_clone_refresh_and_proof_budget.py -q -n 0 --no-cov -p no:cacheprovider -k 'timeout or budget or ceiling or declared'"
+        cwd: "."
+  - id: "dod-omn26725-behind-clone-fast-forwarded"
+    description: "When the runtime declares DOD_VERIFY_REFRESH_PRODUCT_CLONE, a clean product clone that is only behind its upstream is fast-forwarded before the verdict and the check runs; a dirty clone, a diverged clone and a runtime that declares no refresh are still refused with PRODUCT_CLONE_NOT_FRESH and left as they were."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn26725_clone_refresh_and_proof_budget.py -q -n 0 --no-cov -p no:cacheprovider -k 'clone'"
+        cwd: "."
+  - id: "dod-omn26725-behavior-check-withholds-broker-env"
+    description: "A behaviour check run by the hosted verifier does not inherit the verifier's Kafka login (KAFKA_* and prefixed *_KAFKA_* aliases, any SASL setting), so a product test that builds its own broker config from the environment passes on dev as it does in CI; a lab-work item keeps the login. The scrub test fails on the code as it stood (no such scrubber)."
+    source: "manual"
+    binds_ac: ["AC2", "AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn26725_behavior_check_broker_env.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn26725-asset-618-retried"
+    description: "A release asset download retries HTTP 618 jwt:expired from the release host's edge like a gateway failure and recovers on a later request, and still stops after the declared attempts; the 618 cases fail on origin/dev, where only 502, 503 and 504 are retried, and the statuses outside the declared set are still refused at once."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/test_github_release_asset_retry.py tests/test_release_asset_download.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn26725-local-gate-refresh-default"
+    description: "The local Done gate (--execution-audience local_done_gate) defaults DOD_VERIFY_REFRESH_PRODUCT_CLONE on with setdefault so an explicit 0 wins and hosted is unchanged; a clone one commit behind a bare upstream is fast-forwarded and its check runs, a dirty and a diverged clone are still refused, and the canonical omnimarket clone is never moved; the tests fail on origin/dev, where the audience default does not exist."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn26725_local_gate_refresh_default.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn26725-read-only-clone-measured"
+    description: "A product clone mounted read-only, whose git fetch exits 255 with Read-only file system, is measured against its host-synced remote-tracking ref instead of returned as freshness unknown with behind=None: a clone at that ref is verified and its behind count is 0, a clone behind that ref and a clone whose fetch failed for another reason are still refused with PRODUCT_CLONE_NOT_FRESH; the known-good case fails on origin/dev with the recorded refusal line."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn26725_read_only_clone_fetch.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: "dod-omn26725-skip-and-store-name-cause"
+    description: "A hosted skip of a local_done_gate item says why no receipt cleared it (no readable state root, no receipt for the ticket, receipts only at another contract revision, or no host's latest reading VERIFIED), and the receipt store consumer raises when a receipt arrives with no state root and logs the ticket, revision and path of each receipt it keeps; the cases fail on the code as it stood."
+    source: "manual"
+    binds_ac: ["AC1"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_dod_verify/test_omn26725_skipped_item_names_its_cause.py tests/nodes/node_local_done_gate_receipt_store_effect/test_omn26725_store_is_never_silent.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."

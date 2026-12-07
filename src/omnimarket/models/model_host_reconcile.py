@@ -24,7 +24,6 @@ class ModelHostReconcileCommand(BaseModel):
     guard_delegate: str | None = None
     receipt: str | None = None
     dispatch_venv: str | None = None
-    ledger: str = ""
     alert_command: str = ""
     ledger_append_command: str = ""
 
@@ -102,6 +101,8 @@ class ModelPathShadowFact(BaseModel):
     points_to_wrapper: bool
     is_dangling: bool = False
     is_dispatch_link: bool = False
+    is_absent: bool = False
+    created: bool = False
     moved_to: str = ""
     link_error: str = ""
 

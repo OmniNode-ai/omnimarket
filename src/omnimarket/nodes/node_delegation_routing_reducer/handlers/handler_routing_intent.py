@@ -35,6 +35,11 @@ from omnimarket.inference.provider_quota_state import (
     ProtocolProviderQuotaReader,
     read_provider_quota_snapshot,
 )
+from omnimarket.inference.secret_store_resolver import resolve_api_key_loop_safe
+from omnimarket.models.secret_store.model_secret_resolution_error import (
+    SecretResolutionError,
+    SecretStoreRefusedError,
+)
 from omnimarket.nodes.contract_topics import contract_publish_topics
 from omnimarket.nodes.node_delegation_routing_reducer.handlers.handler_delegation_routing import (
     delta as routing_delta,
@@ -83,6 +88,42 @@ def _get_routing_decision_topic() -> str:
 
 
 TOPIC_ROUTING_DECISION: str = _get_routing_decision_topic()
+
+
+_NOT_FOUND_CODE = "ONEX_CORE_085_RESOURCE_NOT_FOUND"
+
+
+def _is_secret_not_found(exc: Exception) -> bool:
+    """Whether ``exc`` is the store's own refusal that no secret exists."""
+    return type(exc).__name__ == "SecretResolutionError" and _NOT_FOUND_CODE in str(exc)
+
+
+def _tenant_key_secret_resolves(api_key_ref: str) -> bool:
+    """Whether a pool key's secret resolves in the lane's store (OMN-26043).
+
+    Only a completed read that finds no usable value reads ``False``. An
+    unreadable store leaves the key chosen as before, so an outage never
+    empties a tenant's pool.
+    """
+    try:
+        value = resolve_api_key_loop_safe(api_key_ref)
+    except SecretStoreRefusedError:
+        return True
+    except SecretResolutionError:
+        return False
+    except Exception as exc:
+        # The deployed store raises its own ``SecretResolutionError`` (the
+        # infra runtime's class, not the market one) with the not-found code
+        # when the lane store holds no secret for the reference. That is a
+        # completed read that found nothing; any other failure is unknown.
+        if _is_secret_not_found(exc):
+            return False
+        logger.warning(
+            "pool key secret check could not read the store; keeping the key",
+            exc_info=True,
+        )
+        return True
+    return value is not None and bool(value.get_secret_value().strip())
 
 
 class HandlerRoutingIntent:
@@ -176,6 +217,8 @@ class HandlerRoutingIntent:
             # OMN-20992: a tenant with several live keys for the routed
             # provider has one chosen per request, stably for this request.
             selector_key=str(intent.payload.correlation_id),
+            # OMN-26043: a pool key with no resolvable secret is skipped.
+            secret_resolvable=_tenant_key_secret_resolves,
         )
         # OMN-19528: the DoD overlay, read once per request under the request's
         # tenant (the lane's tenant when the request names none), threaded into

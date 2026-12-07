@@ -3,8 +3,8 @@
 """The onex terminal UI (OMN-23413 Amendments 2 and 3), driven headless.
 
 Failure modes:
-  F1. The `/` palette lists a hand-kept subset, so a command a package adds
-      through an entry point never appears (AC17).
+  F1. The `/` palette lists more or fewer commands than
+      ``tui_design.yaml``'s ``customer_commands`` declares (AC17).
   F2. A palette command runs something other than the CLI command it names.
   F3. Free text is not delegated, or its answer, model, cost and run id are lost
       (AC18).
@@ -22,7 +22,9 @@ Failure modes:
 
 from __future__ import annotations
 
+import asyncio
 import json
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -30,6 +32,7 @@ import click
 import pytest
 from textual.pilot import Pilot
 
+from omnimarket.handlers.routing.provider_feature_flags import provider_turned_off
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     ModelTuiStatus,
     OnexTui,
@@ -94,6 +97,17 @@ def _tick(app: OnexTui, *model_ids: str) -> None:
     )
 
 
+#: Ceiling for a listing that is still running after the fixed pause.
+_FIND_DEADLINE_SECONDS = 60.0
+
+
+def _find_running(app: OnexTui) -> bool:
+    """True while the model-list worker ("find" group) has not finished."""
+    return any(
+        worker.group == "find" and not worker.is_finished for worker in app.workers
+    )
+
+
 async def _wait_for_models[T](pilot: Pilot[T]) -> None:
     """The list loads on its own once the key or URL stops changing."""
     from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
@@ -102,6 +116,20 @@ async def _wait_for_models[T](pilot: Pilot[T]) -> None:
 
     await pilot.pause(tui_design().auto_find_seconds + 0.4)
     await pilot.pause()
+    # The fixed pause starts the listing; it does not finish it. On a loaded
+    # runner the worker thread ends later, so wait on the worker itself.
+    deadline = time.monotonic() + _FIND_DEADLINE_SECONDS
+    while _find_running(pilot.app) and time.monotonic() < deadline:
+        await pilot.pause(0.05)
+    await pilot.pause()
+
+
+async def _wait_for_row[T](pilot: Pilot[T], app: OnexTui, model_id: str) -> None:
+    """Wait until the list shows ``model_id``; a loaded runner can outlast the fixed pause."""
+    for _ in range(50):
+        if any(e.model_id == model_id for e in _found(app).entries):
+            return
+        await pilot.pause(0.2)
 
 
 _OLLAMA_DEFAULT = loopback_url(11434)
@@ -128,6 +156,17 @@ def _connect(yes: bool) -> None:
     """Connect a model server."""
 
 
+@_root.command("doctor")
+def _doctor() -> None:
+    """Check this install."""
+
+
+@_root.command("metering")
+@click.option("--key", prompt=True)
+def _metering(key: str) -> None:
+    """Show metering (prompts, so it runs in the real terminal)."""
+
+
 @_root.command("setup")
 @click.option("--interactive/--no-interactive", default=True)
 def _setup(interactive: bool) -> None:
@@ -137,7 +176,14 @@ def _setup(interactive: bool) -> None:
 def test_command_tree_lists_every_leaf_with_help_and_terminal_need() -> None:
     """F1, F5."""
     tree = {entry.path: entry for entry in command_tree(_root)}
-    assert set(tree) == {("models", "connections"), ("models", "connect"), ("setup",)}
+    assert set(tree) == {
+        ("models", "connections"),
+        ("models", "connect"),
+        ("doctor",),
+        ("metering",),
+        ("setup",),
+    }
+    assert tree[("metering",)].needs_terminal
     assert tree[("models", "connections")].help == "List named model connections."
     assert not tree[("models", "connections")].needs_terminal
     assert tree[("models", "connect")].needs_terminal
@@ -256,13 +302,14 @@ async def test_slash_opens_a_filtered_palette_and_escape_closes_it() -> None:
     """F1, F6."""
     app = _app(_Runner([]))
     async with app.run_test() as pilot:
-        await pilot.press("slash", "c", "o", "n", "n")
+        await pilot.press("slash", "d", "o", "c", "t")
         palette = app.query_one("#palette")
         assert palette.display
         shown = [str(option.prompt) for option in palette.options]
-        assert any("models connections" in text for text in shown)
-        assert any("models connect " in text for text in shown)
-        assert not any(text.startswith("/setup") for text in shown)
+        assert [next(w for w in t.split() if w.startswith("/")) for t in shown] == [
+            "/doctor"
+        ]
+        assert not any("/setup" in text for text in shown)
         await pilot.press("escape")
         assert not palette.display
 
@@ -272,11 +319,11 @@ async def test_enter_runs_the_named_cli_command_and_shows_its_output() -> None:
     runner = _Runner(["openrouter  ready  qwen/qwen3.8-27b"])
     app = _app(runner)
     async with app.run_test() as pilot:
-        for key in "/models connections":
+        for key in "/doctor":
             await pilot.press("space" if key == " " else "slash" if key == "/" else key)
         await pilot.press("enter")
         await pilot.pause()
-        assert _commands(runner) == [("models", "connections")]
+        assert _commands(runner) == [("doctor",)]
         assert "qwen/qwen3.8-27b" in _log_text(app)
 
 
@@ -339,12 +386,14 @@ async def test_plain_text_is_delegated_and_its_receipt_reaches_the_status_bar() 
         text = _log_text(app)
         assert "A receipt proves the run happened." in text
         assert "Qwen3.8-27B" in text
-        assert "2,257 tokens" in text
+        assert "2.3k tokens" in text
         assert "6.7 s" in text
         assert "saved $0.0104" in text
         status = str(app.query_one("#status").render())
         assert "$0.0000" in status
-        assert "175dde92" in status
+        # At 80 columns the run id stays on the task card, not cut off the
+        # status line (end-to-end pass 2026-11-26).
+        assert "175dde92" in text
 
 
 async def test_a_failed_command_shows_its_exit_and_the_app_keeps_running() -> None:
@@ -373,16 +422,27 @@ async def test_a_failed_command_shows_its_exit_and_the_app_keeps_running() -> No
         assert app.is_running
 
 
+@click.group()
+def _prompting_root() -> None:
+    """A root whose doctor prompts."""
+
+
+@_prompting_root.command("doctor")
+@click.option("--key", prompt=True)
+def _prompting_doctor(key: str) -> None:
+    """Check this install (prompts, so it runs in the real terminal)."""
+
+
 async def test_a_prompting_command_runs_in_the_real_terminal() -> None:
     """F5."""
     runner = _Runner([])
-    app = _app(runner)
+    app = OnexTui(root=_prompting_root, runner=runner, load_status=_status)
     async with app.run_test() as pilot:
-        for key in "/models connect":
+        for key in "/doctor":
             await pilot.press("space" if key == " " else "slash" if key == "/" else key)
         await pilot.press("enter")
         await pilot.pause()
-        assert runner.terminal_calls == [("models", "connect")]
+        assert runner.terminal_calls == [("doctor",)]
         assert _commands(runner) == []
 
 
@@ -439,15 +499,15 @@ async def test_shortcuts_lead_the_palette_like_coding_agent_tuis() -> None:
     async with app.run_test() as pilot:
         await pilot.press("slash")
         shown = [str(option.prompt) for option in app.query_one("#palette").options]
-        assert [text.split()[0] for text in shown[:5]] == [
+        names = [next(w for w in t.split() if w.startswith("/")) for t in shown]
+        assert names[:4] == [
             "/config",
             "/model",
             "/delegation",
             "/dashboard",
-            "/clear",
         ]
-        assert not any(text.split()[0] == "/setup" for text in shown)
-        assert any(text.startswith("/models connections") for text in shown)
+        assert "/setup" not in names
+        assert not any("/models connections" in text for text in shown)
 
 
 async def _press[T](pilot: Pilot[T], app: OnexTui, button_id: str) -> None:
@@ -460,9 +520,15 @@ async def _open_config[T](
 ) -> None:
     from omnimarket.nodes.node_onex_setup_effect.cli_tui import SetupScreen
 
+    # Adding models is its own screen on the Model tab, opened from a
+    # provider on /config (OMN-26688); these tests drive what it does.
     await _type(pilot, command)
     await pilot.press("enter")
-    await pilot.pause()
+    for _ in range(4):
+        await pilot.pause()
+    await app.open_add_models()
+    for _ in range(6):
+        await pilot.pause()
     assert isinstance(app.screen, SetupScreen)
     # Nothing fills a server URL in (OMN-23413): pick Local Model and type one,
     # as a user does; a hosted test switches provider after this.
@@ -497,6 +563,8 @@ async def test_config_finds_server_models_and_saves_the_ticked_ones(
         )
         assert [e.model_id for e in _found(app).entries] == ["llama3.2", "qwen3:8b"]
         _tick(app, "llama3.2", "qwen3:8b")
+        assert runner.terminal_calls == []
+        assert [e.model_id for e in _found(app).ticked] == ["llama3.2", "qwen3:8b"]
         await _press(pilot, app, "save")
         for _ in range(6):
             await pilot.pause()
@@ -591,14 +659,15 @@ async def test_config_takes_several_providers_and_keeps_keys_out_of_argv_and_log
         free = rows["openrouter/free"]
         assert free.output_usd_per_million is None  # not stated: never shown as free
         _tick(app, "qwen/qwen3.8-27b")
-        await _press(pilot, app, "add")
+        assert app.screen._add_current()  # as Save does, per provider
         screen.query_one("#provider").value = "local"
         await _wait_for_models(pilot)
+        await _wait_for_row(pilot, app, "llama3.2")
         _tick(app, "llama3.2")
-        await _press(pilot, app, "add")
+        assert app.screen._add_current()  # as Save does, per provider
         basket = str(screen.query_one("#basket").render())
-        assert "openrouter: qwen/qwen3.8-27b" in basket
-        assert "local: llama3.2" in basket
+        assert "◈ qwen/qwen3.8-27b" in basket  # OMN-26620: no provider prefix
+        assert "◈ llama3.2" in basket
         await _press(pilot, app, "save")
         await pilot.pause()
         for _ in range(6):
@@ -608,6 +677,46 @@ async def test_config_takes_several_providers_and_keeps_keys_out_of_argv_and_log
         assert runner.stdins[runner.calls.index(adds[0])] == "sk-or-secret-value\n"
         assert all("sk-or-secret-value" not in " ".join(call) for call in runner.calls)
         assert "sk-or-secret-value" not in _log_text(app)
+
+
+async def test_wait_for_models_waits_for_a_listing_slower_than_the_fixed_pause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """W1: the helper waits on the listing worker, not a fixed 1.2 s.
+
+    On a loaded CI runner the worker ended after the fixed pause, so a test went
+    on with an empty table (``KeyError: 'llama3.2'``, ``Tick at least one model
+    first``) while passing alone.
+    """
+    from omnimarket.handlers.routing.byok_model_listing import (
+        ModelByokListedModel,
+        ModelByokModelListing,
+    )
+
+    monkeypatch.chdir(tmp_path)
+
+    def slow_list_models(provider: str, key: str) -> ModelByokModelListing:
+        time.sleep(2.5)  # longer than the helper's old fixed pause of 0.8 + 0.4 s
+        return ModelByokModelListing(
+            provider=provider,
+            outcome="listed",
+            models=(ModelByokListedModel(id="vendor/slow-model", name="Slow"),),
+            message=None,
+        )
+
+    app = OnexTui(
+        root=_root,
+        runner=_Runner([]),
+        load_status=_status,
+        list_models=slow_list_models,
+    )
+    async with app.run_test(size=(140, 50)) as pilot:
+        await _open_config(pilot, app)
+        app.screen.query_one("#provider").value = "openrouter"
+        await pilot.pause()
+        app.screen.query_one("#key").value = "sk-or-secret-value"
+        await _wait_for_models(pilot)
+        assert [e.model_id for e in _found(app).entries] == ["vendor/slow-model"]
 
 
 async def test_a_long_list_is_searchable_and_ticks_survive_searching() -> None:
@@ -641,10 +750,50 @@ async def test_a_long_list_is_searchable_and_ticks_survive_searching() -> None:
             "vendor/model-07",
             "qwen/qwen3.8-27b",
         ]
-        await _press(pilot, app, "add")
-        assert "openrouter: vendor/model-07, qwen/qwen3.8-27b" in str(
+        assert app.screen._add_current()  # as Save does, per provider
+        assert "◈ vendor/model-07  ◈ qwen/qwen3.8-27b" in str(
             screen.query_one("#basket").render()
         )
+
+
+async def test_config_lists_the_providers_own_ids_exactly_and_no_catalogue_only_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AC21: the provider's list decides which models exist and their exact ids;
+    a model only models.dev knows is never offered."""
+    from omnimarket.handlers.model_catalog import ModelsDevIndex
+    from omnimarket.handlers.routing.byok_model_listing import list_byok_models
+    from omnimarket.nodes.node_onex_setup_effect import cli_tui
+
+    capture = Path(__file__).parents[3] / "fixtures/openrouter_models_2026_11_20.json"
+    body = json.loads(capture.read_text(encoding="utf-8"))
+    listing = list_byok_models("openrouter", "key", get=lambda **_: body)
+    only_in_catalogue = ("openrouter", "vendor/only-in-models-dev")
+    monkeypatch.setattr(
+        cli_tui,
+        "_default_index",
+        lambda: ModelsDevIndex(
+            models={**_MODELS_DEV, only_in_catalogue: {"name": "Catalogue only"}},
+            fetched_at="2026-11-12T00:00:00+00:00",
+            stale=False,
+            error=None,
+        ),
+    )
+    app = OnexTui(
+        root=_root,
+        runner=_Runner([]),
+        load_status=_status,
+        list_models=lambda _provider, _key: listing,
+    )
+    async with app.run_test(size=(140, 50)) as pilot:
+        await _open_config(pilot, app)
+        app.screen.query_one("#provider").value = "openrouter"
+        await pilot.pause()
+        app.screen.query_one("#key").value = "sk-or-test"
+        await _wait_for_models(pilot)
+        shown = sorted(entry.model_id for entry in _found(app).entries)
+    assert shown == sorted(row["id"] for row in body["data"])
+    assert only_in_catalogue[1] not in shown
 
 
 async def test_a_refused_key_shows_the_provider_message_and_lists_nothing() -> None:
@@ -695,6 +844,21 @@ async def test_config_refuses_to_save_with_no_model_selected() -> None:
         assert not [call for call in runner.calls if call[0] == "setup"]
 
 
+async def test_config_refusal_note_survives_the_late_auto_find() -> None:
+    """The auto-find that the typed URL starts lands after Save was refused.
+
+    On a loaded runner the find result arrives between the Save press and the
+    note read, so the refusal note must not be replaced by the find's own text.
+    """
+    runner = _Runner([])
+    app = _app(runner)
+    async with app.run_test(size=(100, 44)) as pilot:
+        await _open_config(pilot, app)
+        await _press(pilot, app, "save")
+        await _wait_for_models(pilot)
+        assert "at least one model" in str(app.screen.query_one("#note").render())
+
+
 def _selected_rows(*, connection: bool) -> dict[tuple[str, ...], str]:
     """`models list` and `models connections` as the CLI prints them."""
     rows = "\n".join(
@@ -721,7 +885,8 @@ def _selected_rows(*, connection: bool) -> dict[tuple[str, ...], str]:
 
 
 async def test_delegation_asks_for_nothing_and_shows_the_selected_models() -> None:
-    """F8: no URL, model or credential field; the table is the stored selection."""
+    """F8: no URL, model or credential field, and no models table: the Model
+    tab lists the stored selection (OMN-26688, operator 2026-11-26)."""
     from textual.widgets import Input
 
     from omnimarket.nodes.node_onex_setup_effect.cli_tui import DelegationScreen
@@ -737,13 +902,7 @@ async def test_delegation_asks_for_nothing_and_shows_the_selected_models() -> No
         assert isinstance(screen, DelegationScreen)
         typed = [i.id for i in screen.query(Input) if i.id != "mt-search"]
         assert typed == []
-        table = screen.query_one("#selected")
-        shown = [(e.provider, e.model_id, e.status) for e in table.entries]
-        assert shown == [
-            ("openrouter", "qwen/qwen3.8-27b", "ready"),
-            ("ollama", "llama3.2", "untested"),
-        ]
-        assert table.entries[0].capabilities["Tools"] == "yes"  # same rows as /config
+        assert list(screen.query("ModelTable")) == []
 
 
 async def test_delegation_hook_mode_runs_the_design_commands_on_and_off() -> None:
@@ -760,7 +919,7 @@ async def test_delegation_hook_mode_runs_the_design_commands_on_and_off() -> Non
         await pilot.pause()
         await pilot.pause()
         app.screen.set_all(True)
-        await _press(pilot, app, "dsave")
+        await pilot.press("ctrl+s")  # no Save button (OMN-26688)
         for _ in range(6):
             await pilot.pause()
         assert _actions(runner)[-len(hook.enable) :] == list(hook.enable)
@@ -769,7 +928,7 @@ async def test_delegation_hook_mode_runs_the_design_commands_on_and_off() -> Non
 
         # The tab stays open: switch off from the same screen.
         app.screen.set_all(False)
-        await _press(pilot, app, "dsave")
+        await pilot.press("ctrl+s")  # no Save button (OMN-26688)
         for _ in range(6):
             await pilot.pause()
         assert _actions(runner)[-len(hook.disable) :] == list(hook.disable)
@@ -793,31 +952,13 @@ async def test_delegation_refuses_to_turn_on_with_no_selected_model() -> None:
         await pilot.pause()
         before = len(runner.calls)
         app.screen.set_all(True)
-        await _press(pilot, app, "dsave")
+        await pilot.press("ctrl+s")  # no Save button (OMN-26688)
         await pilot.pause()
         assert isinstance(app.screen, DelegationScreen)
         assert tui_design().delegation.no_models in str(
             app.screen.query_one("#dnote").render()
         )
         assert len(runner.calls) == before
-
-
-def test_welcome_banner_names_omninode_delegation_and_the_main_commands() -> None:
-    from omnimarket.nodes.node_onex_setup_effect.cli_tui import welcome_banner
-
-    text = welcome_banner().plain
-    from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
-        tui_design,
-    )
-
-    design = tui_design()
-    for word in ("WELCOME TO", "OMNINODE", "DELEGATION"):
-        first_row = "  ".join(design.font[c][0] for c in word)
-        assert first_row in text, word  # every banner word drawn big
-    assert "█" in text
-    for command in ("/config", "/model", "/delegation"):
-        assert command in text
-    assert "/setup" not in text
 
 
 async def test_model_lists_set_up_models_and_makes_the_choice_first() -> None:
@@ -846,9 +987,7 @@ async def test_model_lists_set_up_models_and_makes_the_choice_first() -> None:
         await pilot.pause()
         table = app.screen.query_one("#models")
         assert [e.model_id for e in table.entries] == ["llama3.2", "qwen3:8b"]
-        assert "Now: llama3.2 (Local Model)" in str(
-            app.screen.query_one("#pnow").render()
-        )
+        assert "Tried first: ◈ llama3.2" in str(app.screen.query_one("#pnow").render())
         assert table.query_one(DataTable).has_focus
         await pilot.press("down", "enter")
         for _ in range(6):
@@ -863,16 +1002,97 @@ async def test_model_lists_set_up_models_and_makes_the_choice_first() -> None:
         assert _actions(runner)[-1] == ("models", "first", "--clear")
 
 
+async def test_the_table_says_when_a_provider_list_has_expired(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OMN-23413, operator decision 23413-AC4-SHOWEXPIRED (2026-11-22): once the
+    24-hour provider list has expired the table says so (AC4: a stale catalogue
+    fails visibly), and while it is fresh it says nothing; models.dev still
+    fills the facts after expiry (23413-G10-FALLBACK). The words are the
+    configured ones (model_table.listing_expired, AC27)."""
+    import os
+
+    from textual.widgets import DataTable
+
+    from omnimarket.handlers import model_catalog
+    from omnimarket.handlers.routing.byok_model_listing import (
+        ModelByokListedModel,
+        ModelByokModelListing,
+    )
+    from omnimarket.nodes.node_onex_setup_effect import cli_model_table
+    from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
+        tui_design,
+    )
+
+    monkeypatch.setattr(model_catalog, "_onex_home", lambda: tmp_path)
+    configured = tui_design().model_table.listing_expired
+    rows = json.dumps(
+        {"provider": "openrouter", "set_up": True, "models": ["qwen/qwen3.8-27b"]}
+    )
+
+    async def shown_row() -> str:
+        app = _app(_Runner([], by_command={("models", "list"): rows}))
+        async with app.run_test(size=(160, 40)) as pilot:
+            await _type(pilot, "/model")
+            await pilot.press("enter")
+            await pilot.pause()
+            await pilot.pause()
+            grid = app.screen.query_one("#models").query_one(DataTable)
+            assert grid.row_count == 1
+            return "  ".join(str(cell) for cell in grid.get_row_at(0))
+
+    # No list was ever kept: nothing has expired, so no marker either.
+    never = await shown_row()
+    assert "262k" in never
+    assert configured not in never, never
+
+    model_catalog.remember_provider_listing(
+        ModelByokModelListing(
+            provider="openrouter",
+            outcome="listed",
+            models=(
+                ModelByokListedModel(
+                    id="qwen/qwen3.8-27b", name="Qwen listed", context_tokens=16_000
+                ),
+            ),
+        )
+    )
+    fresh = await shown_row()
+    assert "16k" in fresh  # the provider's own list
+    assert configured not in fresh, fresh
+
+    os.utime(model_catalog._listing_path("openrouter", tmp_path), (0, 0))
+    expired = await shown_row()
+    assert "262k" in expired  # models.dev fills the facts
+    assert configured in expired, (
+        f"the table shows no {configured!r} marker after the provider list "
+        f"expired: {expired}"
+    )
+
+    # The words are read from the configuration, not written into the code.
+    real_table = cli_model_table._table()
+    monkeypatch.setattr(
+        cli_model_table,
+        "_table",
+        lambda: real_table.model_copy(update={"listing_expired": "LIST GONE STALE"}),
+    )
+    reworded = await shown_row()
+    assert "LIST GONE STALE" in reworded, reworded
+    assert configured not in reworded, reworded
+
+
 async def test_model_with_nothing_set_up_points_to_setup() -> None:
+    from omnimarket.nodes.node_onex_setup_effect import cli_tui
+
     app = _app(_Runner([], by_command={("models", "list"): ""}))
     async with app.run_test() as pilot:
         await _type(pilot, "/model")
         await pilot.press("enter")
-        await pilot.pause()
-        await pilot.pause()
-        assert "Type /config to connect one." in str(
-            app.screen.query_one("#pnote").render()
-        )
+        for _ in range(6):  # the tab opens at once; the setup read fills it
+            await pilot.pause()
+        note = str(app.screen.query_one("#pnote").render())
+        assert cli_tui._say("nothing_set_up") in note, note
+        assert "Config tab" in note, note
 
 
 async def test_clear_empties_the_output() -> None:
@@ -884,9 +1104,8 @@ async def test_clear_empties_the_output() -> None:
         assert _log_text(app).strip() == ""
 
 
-def test_config_providers_come_from_the_traits_file_in_its_order() -> None:
-    """Nothing hard-coded: the choices, their order, labels and hints are data;
-    Local Model is last and no server URL is made up (operator 2026-11-13)."""
+def test_config_providers_follow_declared_then_catalogue_order() -> None:
+    """Declared providers stay first, followed by catalog entries."""
     from omnimarket.nodes.node_onex_setup_effect import cli_tui
     from omnimarket.nodes.node_onex_setup_effect.models.model_setup_provider_traits import (
         setup_provider_traits,
@@ -894,14 +1113,38 @@ def test_config_providers_come_from_the_traits_file_in_its_order() -> None:
 
     traits = setup_provider_traits()
     choices = cli_tui._picker()
-    assert choices == traits.picker  # the file's order, not sorted
+    # The file's order first, then the shipped catalog list.
+    assert choices == tuple(  # less a provider its feature flag keeps off
+        e for e in traits.picker_providers() if provider_turned_off(e.provider) is None
+    )
+    declared = [e.provider for e in traits.picker]
+    catalog = [e.provider for e in choices if e.provider not in declared]
+    assert [e.provider for e in choices if e.provider in declared] == [
+        p for p in declared if provider_turned_off(p) is None
+    ]
+    assert choices.index(next(e for e in choices if e.provider == "local")) < min(
+        choices.index(next(e for e in choices if e.provider == p)) for p in catalog
+    )
     # One entry for every OpenAI-compatible server: no separate Ollama or vLLM.
-    assert [entry.provider for entry in choices] == [
-        "gemini",
-        "openai",
-        "openrouter",
-        "reflection",
-        "local",
+    assert [e.provider for e in choices if e in traits.picker] == [
+        name
+        for name in [
+            "gemini",
+            "openai",
+            "openrouter",
+            "reflection",
+            # Operator 2026-11-26: more providers. setup already adds and lists
+            # both (onex models add anthropic|glm; each backend's models_url).
+            "anthropic",
+            "glm",
+            # Operator 2026-11-26, from its own docs (OMN-26688).
+            "hopscotch",
+            # Operator 2026-11-26, from its own docs (OMN-26688).
+            "opencode",
+            "opencode-go",
+            "local",
+        ]
+        if provider_turned_off("hopscotch") is None or name != "hopscotch"
     ]
     assert [e.provider for e in choices if not cli_tui._hosted(e.provider)] == ["local"]
     assert not hasattr(cli_tui, "_default_url")  # no made-up server URL
@@ -909,6 +1152,8 @@ def test_config_providers_come_from_the_traits_file_in_its_order() -> None:
     for entry in choices:
         assert cli_tui._hosted(entry.provider) is not traits.needs_url(entry.provider)
     assert "openrouter.ai/keys" in cli_tui._hint("openrouter")
+    assert "platform.claude.com/settings/keys" in cli_tui._hint("anthropic")
+    assert "z.ai/manage-apikey/apikey-list" in cli_tui._hint("glm")
 
 
 async def test_entering_a_key_loads_the_models_without_pressing_find() -> None:
@@ -926,24 +1171,25 @@ async def test_entering_a_key_loads_the_models_without_pressing_find() -> None:
         screen.query_one("#key").value = "sk-or"
         await pilot.pause(1.2)
         assert seen == []  # too short to be a key: nothing is sent
+        # No wall-clock gap between the two keys: a loaded runner stretched the
+        # old 0.2 s pause past the debounce, so the first key was read in time.
         screen.query_one("#key").value = "sk-or-first-attempt"
-        await pilot.pause(0.2)
         screen.query_one("#key").value = "sk-or-final-key-value"
         await pilot.pause(1.5)
         assert seen == [("openrouter", "sk-or-final-key-value")]
         assert len(_found(app).entries) == 2
-        assert "2 found" in str(screen.query_one("#note").render())
+        assert "2 models found" in str(screen.query_one("#note").render())
 
 
 async def test_enter_on_a_partial_command_runs_the_highlighted_entry() -> None:
-    from omnimarket.nodes.node_onex_setup_effect.cli_tui import SetupScreen
+    from omnimarket.nodes.node_onex_setup_effect.cli_tui import ProvidersScreen
 
     app = _app(_Runner([]))
     async with app.run_test(size=(120, 50)) as pilot:
         await _type(pilot, "/conf")
         await pilot.press("enter")
         await pilot.pause()
-        assert isinstance(app.screen, SetupScreen)
+        assert isinstance(app.screen, ProvidersScreen)
         assert "no onex command matches" not in _log_text(app)
 
 
@@ -962,9 +1208,9 @@ async def test_every_model_is_listed_with_no_cap_and_any_number_can_be_ticked() 
         assert len(_found(app).entries) == 466
         _tick(app, *(e.model_id for e in _found(app).entries))
         await pilot.pause()
-        await _press(pilot, app, "add")
+        assert app.screen._add_current()  # as Save does, per provider
         basket = str(screen.query_one("#basket").render())
-        assert basket.count(",") == 465
+        assert basket.count("◈") == 466  # one mark per model
 
 
 async def test_a_failed_setup_step_shows_its_fix_and_no_ready_line(
@@ -1025,42 +1271,30 @@ async def test_setup_is_not_a_tui_command_config_is() -> None:
         assert not [call for call in runner.calls if call[0] == "setup"]
 
 
-async def test_the_banner_sits_in_the_middle_of_a_wide_screen() -> None:
-    app = _app(_Runner([]))
-    async with app.run_test(size=(140, 40)) as pilot:
+@pytest.mark.parametrize("code", [0, 3])
+async def test_guided_setup_uses_the_cli_terminal_from_the_config_tab(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    from textual.widgets import Button
+
+    class WorkspaceRunner(_Runner):
+        def in_terminal(self, argv: tuple[str, ...]) -> int:
+            assert Path.cwd() == tmp_path
+            super().in_terminal(argv)
+            return code
+
+    monkeypatch.chdir(tmp_path)
+    runner = WorkspaceRunner([])
+    app = _app(runner)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await _type(pilot, "/config")
+        await pilot.press("enter", "ctrl+g")
         await pilot.pause()
-        lines = [str(line.text) for line in app.query_one("#output").lines]
-        tagline = next(line for line in lines if "costs least" in line)
-        left = len(tagline) - len(tagline.lstrip())
-        assert left > 20  # centred, not pinned to the left edge
-
-
-async def test_centred_banner_keeps_letters_and_tips_aligned() -> None:
-    """Each section is centred as a block: a word's three rows, and the tips,
-    start in the same column."""
-    app = _app(_Runner([]))
-    async with app.run_test(size=(140, 40)) as pilot:
-        await pilot.pause()
-        lines = [str(line.text) for line in app.query_one("#output").lines]
-
-        def start(line: str) -> int:
-            return len(line) - len(line.lstrip())
-
-        from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
-            tui_design,
-        )
-
-        design = tui_design()
-        for word in design.banner.words:
-            rows = ["  ".join(design.font[c][r] for c in word.text) for r in range(3)]
-            columns = {
-                next(line.index(row) for line in lines if row in line) for row in rows
-            }
-            assert len(columns) == 1, word.text  # all three rows share one column
-        keys = [tip.key for tip in design.banner.tips]
-        tips = [line for line in lines if any(f" {key}" in line for key in keys[1:3])]
-        assert len({start(t) for t in tips}) == 1
-        assert start(tips[0]) > 20
+        assert runner.terminal_calls == [("setup",)]
+        assert app.screen.query_one("#guided-setup", Button).display
+        if code:  # said plainly, not as the exit code (verify pass 2026-11-26)
+            assert "did not finish" in str(app.screen.query_one("#note").render())
+        assert not [call for call in runner.calls if call[:2] == ("models", "add")]
 
 
 async def test_save_stays_on_screen_with_a_long_list_and_ctrl_s_saves(
@@ -1083,14 +1317,13 @@ async def test_save_stays_on_screen_with_a_long_list_and_ctrl_s_saves(
         await pilot.pause()
         screen.query_one("#key").value = "sk-or-long-list"
         await _wait_for_models(pilot)
-        for button in ("add", "save", "cancel"):
+        for button in ("save", "cancel"):
             region = screen.query_one(f"#{button}").region
             assert region.height > 0, button
             assert region.bottom <= 30, button
-        from omnimarket.nodes.node_onex_setup_effect.cli_model_table import keycaps
-
-        assert str(screen.query_one("#keys").render()) == str(
-            keycaps(tui_design().model_table.help["config"])
+        assert (
+            str(screen.query_one("#keys").render())
+            == (tui_design().words["tab_hint_add_models"])
         )
         _tick(app, "qwen/qwen3.8-27b")
         await pilot.pause()
@@ -1216,23 +1449,18 @@ async def test_model_names_each_local_model_by_the_server_that_runs_it() -> None
             ("http://vllm.test:8000", ("Qwen3.8-27B",)),
         ]
         grid = app.screen.query_one("#models").query_one(DataTable)
+        # OMN-26620: the Model tab names the server in the model cell.
         cells = {
-            str(grid.get_row_at(i)[1]): [str(c) for c in grid.get_row_at(i)]
+            str(grid.get_row_at(i)[0]): [str(c) for c in grid.get_row_at(i)]
             for i in range(grid.row_count)
         }
         mark = tui_design().model_table.unknown_mark
-        bar = tui_design().model_table.row_bar
-        assert (
-            cells["saluki:latest"][0]
-            == f"{bar} Local Model · Ollama  ollama.test:11434"
-        )
-        assert cells["saluki:latest"][2] == "41K"
-        columns = [c.key for c in tui_design().model_table.columns if c.key != "pick"]
-        caps = columns.index("capabilities")
-        assert "Tools" in cells["saluki:latest"][caps]
-        assert cells["Qwen3.8-27B"][0] == f"{bar} Local Model · vLLM  vllm.test:8000"
-        assert cells["Qwen3.8-27B"][2] == mark
-        assert cells["Qwen3.8-27B"][caps] == mark
+        ollama = next(v for k, v in cells.items() if "saluki:latest" in k)
+        vllm = next(v for k, v in cells.items() if "Qwen3.8-27B" in k)
+        assert "saluki:latest on ollama.test:11434" in ollama[0]
+        assert ollama[1] == "41k"
+        assert "Qwen3.8-27B on vllm.test:8000" in vllm[0]
+        assert vllm[1] == mark
         assert not any("?" in c for row in cells.values() for c in row)
         assert isinstance(grid.get_row_at(0)[0], Text)
 
@@ -1257,34 +1485,80 @@ async def test_tab_and_shift_tab_cycle_the_three_screens_and_a_click_opens_one()
     from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
         DashboardScreen,
         DelegationScreen,
+        DockerScreen,
         ModelPickScreen,
+        ProvidersScreen,
         SetupScreen,
     )
 
     app = _app(_Runner([], by_command=_selected_rows(connection=False)))
     async with app.run_test(size=(140, 44)) as pilot:
-        await _open_config(pilot, app)
+        await _open_config(pilot, app)  # adding models, on the Model tab
         seen = [type(app.screen)]
-        for _ in range(4):  # four tabs, then round to the first again
+        for _ in range(5):  # five tabs, then round to the first again
             await pilot.press("tab")
             for _ in range(4):
                 await pilot.pause()
             seen.append(type(app.screen))
         assert seen == [
             SetupScreen,
-            ModelPickScreen,
             DelegationScreen,
             DashboardScreen,
-            SetupScreen,
+            DockerScreen,
+            ProvidersScreen,
+            ModelPickScreen,
         ]
-        await pilot.press("shift+tab")  # back from the first is the last
+        await pilot.press("shift+tab")  # back from Model is Config
         for _ in range(4):
             await pilot.pause()
-        assert isinstance(app.screen, DashboardScreen)
+        assert isinstance(app.screen, ProvidersScreen)
         await pilot.click("#tab-model")
         await pilot.pause()
         await pilot.pause()
         assert isinstance(app.screen, ModelPickScreen)
+
+
+class _HeldDiscoverRunner(_Runner):
+    """A runner whose `models discover` waits until the test lets it answer."""
+
+    def __init__(self) -> None:
+        super().__init__([], by_command=_selected_rows(connection=False))
+        self.release = asyncio.Event()
+
+    async def capture(
+        self, argv: tuple[str, ...], stdin: str | None = None
+    ) -> tuple[int, str, str]:
+        if argv[:2] == ("models", "discover"):
+            self.calls.append(argv)
+            await self.release.wait()
+            return 0, json.dumps({"status": "ready", "models": ["llama3.2"]}), ""
+        return await super().capture(argv, stdin)
+
+
+async def test_a_list_that_answers_after_the_config_tab_was_left_is_dropped() -> None:
+    """The list answers after the user tabbed away (a slow runner answers late,
+    as in CI, after the screen is gone but before its worker is cancelled):
+    nothing is read from the departed screen and nothing raises."""
+    from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
+        DelegationScreen,
+        SetupScreen,
+    )
+
+    runner = _HeldDiscoverRunner()
+    app = _app(runner)
+    async with app.run_test(size=(140, 44)) as pilot:
+        await _open_config(pilot, app)
+        setup = app.screen
+        assert isinstance(setup, SetupScreen)
+        loading = asyncio.create_task(setup._find())
+        await pilot.pause()
+        assert not loading.done()  # `models discover` is still out
+        await pilot.press("tab")  # the add screen is the Model tab's
+        for _ in range(6):
+            await pilot.pause()
+        assert isinstance(app.screen, DelegationScreen)
+        runner.release.set()
+        await loading  # the late answer lands on a screen that is gone
 
 
 async def test_one_click_ticks_a_row_and_the_list_takes_focus_when_it_loads() -> None:
@@ -1303,7 +1577,7 @@ async def test_one_click_ticks_a_row_and_the_list_takes_focus_when_it_loads() ->
         await _wait_for_models(pilot)
         rows = _found(app).query_one(DataTable)
         assert rows.has_focus
-        await pilot.click(rows, offset=(30, 2))  # the second data row, once
+        await pilot.click(rows, offset=(30, 1))  # the second row (no header), once
         await pilot.pause()
         assert len(_found(app).ticked) == 1
 
@@ -1318,6 +1592,10 @@ async def test_saving_with_nothing_ticked_warns_and_runs_nothing() -> None:
     app = _app(runner)
     async with app.run_test(size=(120, 44)) as pilot:
         await _open_config(pilot, app)
+        # The URL just typed starts an auto find; let it end first, or on a slow
+        # runner its "no models found" lands after the warning and replaces it.
+        await _wait_for_models(pilot)
+        await app.workers.wait_for_complete()
         await pilot.press("ctrl+s")
         await pilot.pause()
         assert tui_design().delegation.nothing_ticked in str(
@@ -1353,7 +1631,7 @@ async def test_a_failed_switch_prints_one_line_with_the_step_and_its_fix() -> No
         await pilot.pause()
         await pilot.pause()
         app.screen.set_all(True)
-        await _press(pilot, app, "dsave")
+        await pilot.press("ctrl+s")  # no Save button (OMN-26688)
         await pilot.pause()
         await pilot.pause()
         text = _log_text(app)
@@ -1363,3 +1641,24 @@ async def test_a_failed_switch_prints_one_line_with_the_step_and_its_fix() -> No
         assert "Install or repair the customer asset bundle" in flat
         assert "Welcome To OmniNode" not in text
         assert "The rest" not in text
+
+
+async def test_switching_provider_never_lists_models_with_the_previous_providers_key() -> (
+    None
+):
+    list_models, seen = _hosted_listing()
+    app = OnexTui(
+        root=_root, runner=_Runner([]), load_status=_status, list_models=list_models
+    )
+    async with app.run_test(size=(120, 50)) as pilot:
+        await _open_config(pilot, app)
+        screen = app.screen
+        screen.query_one("#provider").value = "openrouter"
+        await pilot.pause()
+        screen.query_one("#key").value = "sk-or-switching"
+        await _wait_for_models(pilot)
+        seen.clear()
+        screen.query_one("#provider").value = "gemini"
+        await _wait_for_models(pilot)
+        assert screen.query_one("#key").value == ""
+        assert [call for call in seen if call[0] == "gemini"] == []

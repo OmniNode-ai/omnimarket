@@ -1,0 +1,59 @@
+schema_version: 1.0.0
+ticket_id: OMN-26709
+title: The agent message CLI undeclared-broker test injects its overlay root and never reads the host environment
+summary: tests/cli/test_agent_message_cli.py::test_a_node_with_no_declared_broker_is_a_typed_refusal builds its own overlay root with a node overlay that declares no event_bus, so it answers undeclared_broker on a host that sets OMNI_HOME and ONEX_WORKSPACE_CONFIG_ROOT as it does on a clean one.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements: []
+evidence_requirements:
+- kind: tests
+  description: The agent message CLI tests.
+  command: uv run pytest tests/cli/test_agent_message_cli.py -q --no-cov -n 0 -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn26709-undeclared-broker-injected-overlay
+  description: The undeclared-broker test writes its own overlay root under tmp_path and passes in the host-like and the clean environment.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/cli/test_agent_message_cli.py -q --no-cov -n 0 -p no:randomly -k no_declared_broker
+    cwd: .
+- id: dod-omn26709-deleted-criteria-retired
+  description: AC4 is no longer on the ticket; this item carries its typed retirement, and its test checks that the contract retires exactly that one binding.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/contracts/test_omn26709_deleted_criteria_retired.py --no-cov -n 0 -p no:randomly
+    cwd: .
+  supersedes_ac_binding:
+  - item: dod-omn26709-undeclared-broker-injected-overlay
+    label: AC4
+    reason_kind: no_longer_applicable
+    reason: OMN-26709 carries no AC4 on the ticket now (AC1, AC2 and AC3 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.
+    retired_by: q-close26709x-181500
+    retired_at: '2026-11-28T13:55:00Z'
+- id: dod-omn26709-quoted-wrapper-budget
+  description: The Done gate killed omnibase_infra's post-deploy lab-work items at the 30 s per-check ceiling because the budget reader needed whitespace right after onex and those items quote the wrapper path (the closing quote sits before the space). The reader now accepts a quoted wrapper; the test fails on dev's reader for the exact quoted shape and keeps prose that merely names the words at no budget.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -q tests/unit/nodes/node_dod_verify/test_omn26709_quoted_wrapper_budget.py --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn26709-quoted-wrapper-integration-proof
+  description: Run the quoted-wrapper budget tests on a lab host at the pushed head; the local Done gate runs this unbound check, which declares its own wait.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 ${OMNI_HOME:?}/omnibase_infra/scripts/onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26709 --kind test --timeout 600 -- uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn26709_quoted_wrapper_budget.py -q --no-cov
+    cwd: .

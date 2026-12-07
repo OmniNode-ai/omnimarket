@@ -43,6 +43,8 @@ class ModelRowsWindowCacheSettings(BaseModel):
 
     ttl_seconds: int = Field(ge=1)
     max_windows: int = Field(ge=1)
+    # Held whole-window reads, one per request shape (OMN-26152): more shapes poll than max_windows.
+    max_read_windows: int = Field(ge=1)
 
 
 class ModelRowsWindowCacheOverlay(BaseModel):
@@ -52,6 +54,7 @@ class ModelRowsWindowCacheOverlay(BaseModel):
 
     rows_window_cache_ttl_seconds: int | None = Field(default=None, ge=1)
     rows_window_cache_max_windows: int | None = Field(default=None, ge=1)
+    rows_window_cache_max_read_windows: int | None = Field(default=None, ge=1)
 
 
 def _contract_rows_window_cache(contract_path: Path) -> ModelRowsWindowCacheSettings:
@@ -63,7 +66,7 @@ def _contract_rows_window_cache(contract_path: Path) -> ModelRowsWindowCacheSett
     if not isinstance(cache, dict):
         raise ValueError("work_ledger_query.rows_window_cache must be a mapping")
     values: dict[str, int] = {}
-    for key in ("ttl_seconds", "max_windows"):
+    for key in ("ttl_seconds", "max_windows", "max_read_windows"):
         value = cache.get(key)
         if not isinstance(value, int) or isinstance(value, bool) or value < 1:
             raise ValueError(
@@ -90,9 +93,15 @@ def load_rows_window_cache_settings(
         return settings
     ttl = overlay.rows_window_cache_ttl_seconds
     max_windows = overlay.rows_window_cache_max_windows
+    max_read_windows = overlay.rows_window_cache_max_read_windows
     return ModelRowsWindowCacheSettings(
         ttl_seconds=ttl if ttl is not None else settings.ttl_seconds,
         max_windows=max_windows if max_windows is not None else settings.max_windows,
+        max_read_windows=(
+            max_read_windows
+            if max_read_windows is not None
+            else settings.max_read_windows
+        ),
     )
 
 
@@ -121,6 +130,14 @@ class RowsWindowCache:
         self._entries: dict[tuple[object, ...], tuple[WindowSnapshot, float]] = {}
         self.hits = 0
         self.misses = 0
+
+    @property
+    def settings(self) -> ModelRowsWindowCacheSettings:
+        return self._settings
+
+    @property
+    def clock(self) -> Callable[[], float]:
+        return self._clock
 
     def get(self, key: tuple[object, ...]) -> WindowSnapshot | None:
         """The held snapshot for ``key``, or None when absent or expired."""

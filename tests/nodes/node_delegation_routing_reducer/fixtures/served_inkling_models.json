@@ -1,0 +1,38 @@
+{
+  "endpoint_env": "BIFROST_LOCAL_CODER_ENDPOINT_URL",
+  "endpoint_port": 8111,
+  "request": "GET /v1/models",
+  "http_status": 200,
+  "read_at": "2026-11-29T03:20Z",
+  "read_from": "a lab host, the endpoint both local rungs share (OMN-26775: Inkling-2-Mini on the 5090, port 8111; host address left out)",
+  "body": {
+    "object": "list",
+    "data": [
+      {
+        "id": "Inkling-2-Mini",
+        "object": "model",
+        "created": 1795923457,
+        "owned_by": "vllm",
+        "root": "/model",
+        "parent": null,
+        "max_model_len": 334848,
+        "permission": [
+          {
+            "id": "modelperm-881b56d9d7c555cf",
+            "object": "model_permission",
+            "created": 1795923457,
+            "allow_create_engine": false,
+            "allow_sampling": true,
+            "allow_logprobs": true,
+            "allow_search_indices": false,
+            "allow_view": true,
+            "allow_fine_tuning": false,
+            "organization": "*",
+            "group": null,
+            "is_blocking": false
+          }
+        ]
+      }
+    ]
+  }
+}

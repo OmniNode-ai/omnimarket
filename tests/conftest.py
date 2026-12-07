@@ -11,7 +11,7 @@ import hashlib
 import os
 import sys
 import time
-from collections.abc import AsyncGenerator, Callable, Generator
+from collections.abc import AsyncGenerator, Callable, Generator, Mapping
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote_plus
@@ -232,17 +232,59 @@ def _ensure_omni_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _no_real_models_dev_price_reads(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No unit test reads models.dev to price a call (OMN-23413 AC35).
+def _declared_dod_verify_start_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Declare the overlay's dod-verify start budget for every test (OMN-25856).
 
-    A delegation call on a customer key falls back to models.dev's price; every
-    test sees an empty index unless it serves its own.
+    A hosted dod-verify-start command refuses to start without the budget the
+    overlay declares, so a test of the verifier declares the overlay's 540 s the
+    way the runtime does. A test of the refusal removes it in its own body.
     """
-    from omnimarket.handlers import model_catalog
+    monkeypatch.setenv("DOD_VERIFY_START_BUDGET_S", "540")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_models_dev_price_reads(
+    monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> None:
+    """No unit test reads models.dev, to price a call or to refresh the price list.
+
+    A delegation call on a customer key falls back to the kept models.dev copy or
+    the shipped price list, and the projection read prices a stored run from
+    models.dev read live; every test sees an empty index unless it serves its own,
+    and the setup and refresh reads of models.dev return the empty index. A test that asks for
+    the ``models_dev_home`` fixture reads its own copy under that home.
+    """
+    from omnimarket.handlers import model_catalog, models_dev_historical_read
 
     monkeypatch.setattr(
         model_catalog, "pricing_models_dev_index", lambda: model_catalog.EMPTY_INDEX
     )
+    monkeypatch.setattr(
+        model_catalog,
+        "refresh_models_dev",
+        lambda _onex_home=None: model_catalog.EMPTY_INDEX,
+    )
+    if "models_dev_home" not in request.fixturenames:
+        monkeypatch.setattr(
+            models_dev_historical_read,
+            "historical_models_dev_index",
+            lambda: model_catalog.EMPTY_INDEX,
+        )
+
+
+@pytest.fixture(autouse=True)
+def _no_real_onex_home_model_copies(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """No unit test reads the developer's own kept model copies (OMN-23413 AC35).
+
+    Route resolution reads the models.dev copy and the provider lists kept under
+    the ONEX home. Point that home at an empty per-test folder; a test that
+    serves its own copies sets ``_onex_home`` in its body.
+    """
+    from omnimarket.handlers import model_catalog
+
+    monkeypatch.setattr(model_catalog, "_onex_home", lambda: tmp_path / "onex-home")
 
 
 @pytest.fixture(autouse=True)
@@ -429,6 +471,36 @@ def _scrub_inherited_git_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GIT_EDITOR", "true")
 
 
+# OMN-26911: prefixes under which a host binds its own deployment (overlay paths,
+# workspace roots, routing pins). Unit tests run against the committed contracts.
+_AMBIENT_BINDING_PREFIXES: tuple[str, ...] = (
+    "ONEX_",
+    "OMNIBASE_",
+    "DELEGATION_",
+    "BIFROST_",
+)
+# The names under those prefixes the suite itself sets for every test (above and in
+# the fixtures that run beside ``_isolate_unit_env``), so the strip must leave them.
+_SUITE_BOUND_ENV_NAMES: frozenset[str] = frozenset(
+    {
+        "BIFROST_CONTRACT_PATH",
+        "DELEGATION_ROUTING_TIERS_PATH",
+        "ONEX_SKILL_OVERLAY_ROOTS",
+        "ONEX_STATE_DIR",
+    }
+)
+
+
+def _ambient_binding_names(environ: Mapping[str, str]) -> list[str]:
+    """Names in ``environ`` a host bound that a unit test must not inherit."""
+    return [
+        name
+        for name in environ
+        if name.startswith(_AMBIENT_BINDING_PREFIXES)
+        and name not in _SUITE_BOUND_ENV_NAMES
+    ]
+
+
 @pytest.fixture(autouse=True)
 def _isolate_unit_env(
     request: pytest.FixtureRequest,
@@ -493,6 +565,18 @@ def _isolate_unit_env(
     # is set (OMN-21099); a lane shell exports the host's live journal, which
     # the resident drainer publishes, so a test falls back to ONEX_STATE_DIR.
     monkeypatch.delenv("ONEX_HOOK_EMIT_JOURNAL_DIR", raising=False)
+
+    # OMN-26911: a lab host's shell binds DELEGATION_ROUTING_OVERLAY_PATH and
+    # ONEX_WORKSPACE_CONFIG_ROOT at its own deployment; an enumeration of those
+    # names goes stale at the next binding, so strip the whole prefix families.
+    for name in _ambient_binding_names(os.environ):
+        monkeypatch.delenv(name, raising=False)
+    # Both directories exist (handlers launch children with ``cwd=Path.home()``) and sit
+    # beside ``tmp_path``, so a test that lists its own directory finds only its own files.
+    env_root = tmp_path.parent / f"{tmp_path.name}_env"
+    for variable, directory in (("HOME", "home"), ("OMNI_HOME", "registry_root")):
+        (env_root / directory).mkdir(parents=True, exist_ok=True)
+        monkeypatch.setenv(variable, str(env_root / directory))
 
 
 @pytest.fixture(autouse=True)
@@ -1218,13 +1302,8 @@ def _code_budget_overlay_in_roots(
 ) -> None:
     # OMN-23826: load_delegation_routing_overlay reads the delegation_routing document under these roots before the
     # DELEGATION_ROUTING_OVERLAY_PATH pin, so a host whose roots hold the house document would route every test through
-    # it; the ambient roots that hold one are left out. A test that wants one names its own root.
-    ambient = [
-        root
-        for root in os.environ.get("ONEX_SKILL_OVERLAY_ROOTS", "").split(os.pathsep)
-        if root and not (Path(root) / "delegation_routing" / "overlay.yaml").is_file()
-    ]
-    roots = [str(code_budget_overlay_root), *ambient]
+    # it; no ambient root is kept (a bootstrap root names the host store). A test that wants one names its own root.
+    roots = [str(code_budget_overlay_root)]
     monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", os.pathsep.join(roots))
 
 
@@ -1405,3 +1484,17 @@ def host_capacity_overlay(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Pa
     target.write_text(example.read_text(encoding="utf-8"), encoding="utf-8")
     monkeypatch.setenv("ONEX_SKILL_OVERLAY_ROOTS", str(root))
     return target
+
+
+@pytest.fixture
+def operator_command_surface(monkeypatch: pytest.MonkeyPatch) -> None:
+    """OMN-26706: list and run the operator commands (`onex setup`, `onex models`).
+
+    omnibase_core#2362 hides the INTERNAL command groups unless
+    ``ONEX_CLI_SHOW_ALL_COMMANDS`` is on, and a locked core that carries it
+    answers ``No such command 'setup'`` to every test that drives the setup walk.
+    A test that needs the operator surface names it through this fixture instead
+    of inheriting whatever the host environment carries; a subprocess it starts
+    inherits the switch too.
+    """
+    monkeypatch.setenv("ONEX_CLI_SHOW_ALL_COMMANDS", "1")

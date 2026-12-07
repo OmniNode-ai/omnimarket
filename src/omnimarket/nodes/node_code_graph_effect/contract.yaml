@@ -7,6 +7,10 @@
 # controls; appends one reading row per run through the configured append command and writes each
 # repository's version into Memgraph (OMN-26104) when a Bolt address resolves. It writes
 # code graph rows and nothing else: a reading is never a gate, a stop or an admission.
+#
+# The refresh verb is the on-merge refresh: a short-cadence timer compares the declared
+# repositories' heads with the heads of the last build and runs the same build only when a head
+# moved, so a merge reaches the graph minutes after it lands instead of waiting for the nightly.
 name: node_code_graph_effect
 contract_name: node_code_graph_effect
 node_name: node_code_graph_effect
@@ -26,7 +30,15 @@ description: >
   answers from Memgraph by Cypher and falls back to the file store, with a typed reason on the answer,
   only when Memgraph is unreachable. Its locate question (OMN-26202) answers where a node, its
   contract.yaml, metadata.yaml, overlay.yaml or overlay.example.yaml and the workflow files that name it
-  live, from the stored version, indexed through the overlay's contract_globs and command_globs. An unreadable
+  live, from the stored version, indexed through the overlay's contract_globs and command_globs. The
+  compare_selection operation (OMN-26273) asks REACH of the graph for a merged pull request's changed files and
+  compares its test files with the parse selection, in a worker terminated at the overlay's lookup deadline, with
+  a separate fallback deadline for the file store; selection_verdict writes the two-part verdict over the rows.
+  Its handlers
+  question answers one row per operation of each contract's handler_routing: the handler class and module, the
+  input and output model, the topics, the declared failure causes and examples, read through the contract graph
+  import and resolved against the version's definition index; a reference it cannot place is marked UNRESOLVED and
+  an operation with no command topic and no subscribed topic with an observable output is NO_ROUTE. An unreadable
   repository, pull request source or an append that does not land are typed failures.
 
 handler:
@@ -58,6 +70,18 @@ handler_routing:
         module: omnimarket.nodes.node_code_graph_effect.handlers.handler_code_graph_requested
       input_model: omnimarket.models.model_code_graph_lookup.ModelCodeGraphLookupCommand
       output_model: omnimarket.models.model_code_graph_lookup.ModelCodeGraphLookupResult
+    - operation: compare_selection
+      handler:
+        name: HandlerCodeGraphCompareSelectionRequested
+        module: omnimarket.nodes.node_code_graph_effect.handlers.handler_code_graph_requested
+      input_model: omnimarket.models.model_code_graph_selection_compare.ModelSelectionCompareCommand
+      output_model: omnimarket.models.model_code_graph_selection_compare.ModelSelectionCompareResult
+    - operation: selection_verdict
+      handler:
+        name: HandlerCodeGraphSelectionVerdictRequested
+        module: omnimarket.nodes.node_code_graph_effect.handlers.handler_code_graph_requested
+      input_model: omnimarket.models.model_code_graph_selection_verdict.ModelSelectionVerdictRequest
+      output_model: omnimarket.models.model_code_graph_selection_verdict.ModelSelectionVerdict
 
 descriptor:
   node_archetype: effect
@@ -76,7 +100,9 @@ output_model:
   module: omnimarket.models.model_code_graph
   description: Per repository counts and unreachable modules, the sample outcome, the verdict and the row.
 
-terminal_event: onex.evt.omnimarket.code-graph-run-completed.v1
+# The one command the runtime consumes is the lookup, so its answer is the terminal event; the nightly and shadow
+# verbs publish their own events from the CLI and the timers (OMN-25354).
+terminal_event: onex.evt.omnimarket.code-graph-lookup-answered.v1
 
 runtime_dispatch:
   external_trigger: true
@@ -95,11 +121,31 @@ topics:
   code_graph_shadow_failed: onex.evt.omnimarket.code-graph-shadow-failed.v1
   code_graph_lookup_requested: onex.cmd.omnimarket.code-graph-lookup-requested.v1
   code_graph_lookup_answered: onex.evt.omnimarket.code-graph-lookup-answered.v1
+  code_graph_compare_selection_requested: onex.cmd.omnimarket.code-graph-compare-selection-requested.v1
+  code_graph_selection_compared: onex.evt.omnimarket.code-graph-selection-compared.v1
+  code_graph_selection_verdict_requested: onex.cmd.omnimarket.code-graph-selection-verdict-requested.v1
+  code_graph_selection_verdict_written: onex.evt.omnimarket.code-graph-selection-verdict-written.v1
 
+# The runtime consumes the lookup command and answers on the answered event (OMN-25354). The nightly and
+# shadow verbs run from their own timers, so the other command topics stay unsubscribed.
 event_bus:
-  subscribe_topics: []
-  publish_topics: []
+  subscribe_topics:
+    - onex.cmd.omnimarket.code-graph-lookup-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.code-graph-lookup-answered.v1
 
+# The runtime principal reads the lookup command and writes its answer (OMN-25354).
+broker_acl_grants:
+- principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+  grants:
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.code-graph-lookup-requested.v1, operation: READ}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.code-graph-lookup-requested.v1, operation: DESCRIBE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.code-graph-lookup-answered.v1, operation: WRITE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.code-graph-lookup-answered.v1, operation: DESCRIBE}
+
+externally_produced_topics:
+  - topic: onex.cmd.omnimarket.code-graph-lookup-requested.v1
+    producer: "the onex node dispatcher (`onex run-node`) and lookup callers, which publish the lookup command directly -- not a node contract"
 externally_consumed_topics:
   - onex.evt.omnimarket.code-graph-run-started.v1
   - onex.evt.omnimarket.code-graph-repo-read.v1
@@ -109,6 +155,8 @@ externally_consumed_topics:
   - onex.evt.omnimarket.code-graph-shadow-completed.v1
   - onex.evt.omnimarket.code-graph-shadow-failed.v1
   - onex.evt.omnimarket.code-graph-lookup-answered.v1
+  - onex.evt.omnimarket.code-graph-selection-compared.v1
+  - onex.evt.omnimarket.code-graph-selection-verdict-written.v1
 
 # The node's own nightly schedule, installed by `schedule install --host <name>` as a systemd user
 # timer on a host the overlay declares, removed by `schedule uninstall` (the rollback).
@@ -142,6 +190,29 @@ shadow_schedule:
     randomized_delay: 120s
     persistent: true
     description: hourly at minute 20 UTC, after the reading writer's window rows of the previous hour
+
+# The on-merge refresh: a short-cadence tick that reads the declared repositories' heads, compares
+# them with the heads of the last build (the state directory's code-graph-built.json marker), and
+# runs the nightly build only when a head moved and neither the last build nor the last attempt is
+# less than 15 minutes old, so a burst of merges builds once and a failing build is not rerun every
+# tick. A tick with nothing to do appends nothing and touches no marker. The marker, the attempt
+# record and the one build lock of the state directory live in handlers/code_graph_state.py: the
+# marker is written only for a build whose ledger row is written or already-written, the result
+# reads it back after the build, and the nightly unit takes the same lock, so the refresh and the
+# nightly (both fire at 06:40 UTC) never build at once.
+refresh_schedule:
+  verb: refresh
+  unit_name: onex-code-graph-refresh
+  description: ONEX code graph refresh on merge (rebuilds when a repository head moved)
+  timer_description: ONEX code graph refresh tick
+  log_stem: code-graph-refresh
+  state_directory: .onex_state/code-graph
+  timeout_seconds: 3600
+  cadence:
+    on_calendar: "*-*-* *:0/10:00 UTC"
+    randomized_delay: 60s
+    persistent: false
+    description: every 10 minutes; builds only when a repository head moved since the last build and the last build is at least 15 minutes old
 
 # The scheduled drill: a run with an injected fault that writes a row with drill=yes, which no operational
 # reading reads. Twice a day keeps the newest error event under 12 hours old, inside the floor's 24 hour window.

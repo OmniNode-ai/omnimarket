@@ -24,6 +24,15 @@
 repos:
   - repo: local
     hooks:
+      # OMN-26638: no store address, port, database, key prefix or implementation kind is written into the settings-store
+      # surface of source or contracts; the wiring gives every value. The CI gate is tests/settings_store/test_no_reader_backend_choice.py.
+      - id: settings-store-address-check
+        name: Settings store surface holds no address, port, prefix or kind (OMN-26638)
+        entry: uv run --frozen python -m omnimarket.handlers.overlay_store.store_address_check
+        language: system
+        files: ^(src/omnimarket/handlers/(overlay_store/.*|floor_fill_scheduled_tick\.py)|src/omnimarket/nodes/(node_floor_fill_scheduled_effect|node_host_table_keys_ingest_effect)/.*)$
+        pass_filenames: false
+        stages: [pre-commit]
       - id: github-webhook-http
         name: GitHub webhook runtime HTTP boundary
         entry: uv run --frozen pytest tests/nodes/node_github_webhook_ingress_effect/test_http_ingress.py tests/nodes/node_github_webhook_ingress_effect/test_http_runtime_profiles.py -q --no-cov
@@ -128,10 +137,10 @@ repos:
       # nodes fail them today: handler-di-gate, check-no-io-outside-effects and the contracts-and-DI
       # validator (validator_contracts_and_di, which core publishes no hook for).
       - id: canonical-handler-shape-ratchet
-        files: ^src/omnimarket/nodes/(node_floor_fill_[^/]+|node_floor_task_ticket_[^/]+|node_lane_process_effect|node_remote_lane_start_[^/]+)/.*\.py$
+        files: ^src/omnimarket/nodes/(node_floor_fill_[^/]+|node_floor_task_ticket_[^/]+|node_lane_process_effect|node_remote_lane_start_[^/]+|node_agent_performance_review_[^/]+)/.*\.py$
         require_serial: true
       - id: check-binding-conformance
-        files: ^src/omnimarket/nodes/(node_floor_fill_[^/]+|node_floor_task_ticket_[^/]+|node_lane_process_effect|node_remote_lane_start_[^/]+)/(handlers/[^/]+|handler_[^/]+)\.py$
+        files: ^src/omnimarket/nodes/(node_floor_fill_[^/]+|node_floor_task_ticket_[^/]+|node_lane_process_effect|node_remote_lane_start_[^/]+|node_agent_performance_review_[^/]+)/(handlers/[^/]+|handler_[^/]+)\.py$
         require_serial: true
       # OMN-14172 integration silent-skip guard: the --selftest drives the decision
       # over synthetic reports and validates scripts/ci/integration_skip_guard.yaml
@@ -152,13 +161,6 @@ repos:
       - id: precommit-interpreter-resolution
         require_serial: true
         always_run: true
-      # OMN-16344 release-identity gate: no packaged-source change on a published
-      # version without a bump. pass_filenames hands the hook the staged paths that
-      # match its files filter, which is what the local hook's --staged did; CI keeps
-      # the PR-base comparison (ci.yml job 'release-identity-gate').
-      - id: check-release-identity
-        require_serial: true
-        pass_filenames: true
       # OMN-18790 skip-count ratchet selftest. The data file is this repo's
       # config/skip_count_baseline.yaml; the CI job 'skip-count-ratchet' reads it
       # with --baseline. The files filter keeps the local hook's triggers except the
@@ -176,6 +178,16 @@ repos:
       - id: exposed-identifier-gate
         require_serial: true
         args: [--mode, blocking, --denylist, scripts/validation/exposed_identifiers_denylist.json]
+  # OMN-26770: the core dev-merge tag that adds --context. Commits use branch context.
+  # The CI gate reads this pin and selects release context for a release ref or PR.
+  # pass_filenames hands the hook staged paths. The args replace the defaults, so --root stays.
+  - repo: https://github.com/OmniNode-ai/omnibase_core
+    rev: dev-20261128144606-8aae578540c3
+    hooks:
+      - id: check-release-identity
+        args: [--root, ., --context, branch]
+        require_serial: true
+        pass_filenames: true
   # OMN-19998: a public workflow selects no lab runner. No baseline: a job still on the
   # lab has a typed route packaged with this core, and the routes only shrink. CI twin:
   # the last steps of job public-runner-placement in .github/workflows/ci.yml read this rev.
@@ -1558,6 +1570,18 @@ repos:
         language: system
         entry: uv run --frozen pytest tests/unit/nodes/node_llm_delegation_call_effect/test_delegation_targets.py -q --no-cov
         files: ^(src/omnimarket/models/delegation/model_delegation_target\.py|src/omnimarket/nodes/(node_llm_delegation_call_effect|node_model_router|node_lab_job_reducer|node_lab_job_submit_effect|node_projection_lab_job)/.*|tests/unit/nodes/node_llm_delegation_call_effect/test_delegation_targets\.py)$
+        pass_filenames: false
+        require_serial: true
+        stages: [pre-commit]
+
+      # OMN-26424: a staged change that ADDS a read of a setting (an environment variable, a workflow `vars.` variable, an image build
+      # argument) that no overlay declares is refused. Reads the declared_settings register under the overlay roots of this host
+      # (ONEX_SKILL_OVERLAY_ROOTS); a staged diff that adds no read passes without them. A merge commit is judged against the merged-in branch, so only this change counts and not what that branch brought. SYNC with ci.yml job undeclared-read-check.
+      - id: undeclared-read-check
+        name: Undeclared read check (OMN-26424)
+        language: system
+        entry: bash -c 'base=HEAD; test -f "$(git rev-parse --git-path MERGE_HEAD)" && base=MERGE_HEAD; git diff --cached -U0 --no-color --no-renames "$base" | uv run python -m omnimarket.nodes.node_undeclared_read_check_compute.runtime_undeclared_read_check --overlays-root "${ONEX_SKILL_OVERLAY_ROOTS:-}"'
+        files: ^(src/|scripts/|docker/|\.github/workflows/|Dockerfile)
         pass_filenames: false
         require_serial: true
         stages: [pre-commit]

@@ -43,6 +43,7 @@ class ModelRowsWindowOverlay(BaseModel):
     # means the contract's work_ledger_query.rows_window_cache values.
     rows_window_cache_ttl_seconds: int | None = Field(default=None, ge=1)
     rows_window_cache_max_windows: int | None = Field(default=None, ge=1)
+    rows_window_cache_max_read_windows: int | None = Field(default=None, ge=1)
 
 
 def _contract_window_days(contract_path: Path) -> int:

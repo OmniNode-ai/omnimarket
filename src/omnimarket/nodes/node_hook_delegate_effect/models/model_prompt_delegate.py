@@ -108,9 +108,10 @@ class ModelPromptDelegateResult(BaseModel):
     hook_output: str = Field(
         default="",
         description=(
-            'The UserPromptSubmit hook\'s stdout: {"decision": "block"} with the '
-            "answer, additionalContext with delegated exchanges Claude has not "
-            "seen, or nothing. Plain stdout would become Claude's context."
+            "The UserPromptSubmit hook's stdout: additionalContext that orders Claude "
+            "to reply with the answer (never a block, which Claude Code draws as a "
+            "warning, OMN-26776), additionalContext with delegated exchanges Claude "
+            "has not seen, or nothing. Plain stdout would become Claude's context."
         ),
     )
 

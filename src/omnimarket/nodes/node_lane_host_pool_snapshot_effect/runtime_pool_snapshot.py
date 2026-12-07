@@ -90,7 +90,6 @@ def run_once(
             correlation_id=request.correlation_id.hex,
             origin="real",
         )
-        chain.start()
     handler = HandlerPoolSnapshot(
         overlay=overlay,
         advertisement_source=ports.advertisements,
@@ -102,12 +101,19 @@ def run_once(
         clock=now,
     )
     result = handler.handle(request)
+    # The snapshot and its record are written by now; the chain's emissions publish on the bus (the emission mirror), which can stall
+    # for the whole run limit. They follow the write, so a stalled mirror cannot hold the snapshot back past the fill's age bound.
+    if chain is not None:
+        chain.start()
     line: dict[str, object] = {
         "status": result.status.value,
         "correlation_id": str(request.correlation_id),
         "hosts": len(result.record.hosts) if result.record else 0,
         "free_slots_total": result.record.free_slots_total if result.record else 0,
+        "hosts_unread": len(result.record.unread_hosts) if result.record else 0,
     }
+    if result.record and result.record.unread_hosts:
+        line["unread_hosts"] = list(result.record.unread_hosts)
     if result.status is EnumPoolSnapshotStatus.WRITTEN:
         if chain is not None:
             chain.success(

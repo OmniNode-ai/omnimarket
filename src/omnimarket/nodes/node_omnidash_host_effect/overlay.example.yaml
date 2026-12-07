@@ -23,3 +23,9 @@ hosts:
     # poll_interval_seconds: 300   # optional; the contract's schedule carries the default
     # omnimarket_src: /srv/dashboard-host/omnimarket-src   # optional; defaults to the venv's own
     python: /srv/dashboard-host/venv/bin/python
+    # Serve mode (instead of the dev server): pin a ref, build it, and run the dashboard's server entry
+    # with these env files (absolute, read in order) on `port`.
+    # mode: serve
+    # serve_ref: dev   # a branch name or a commit
+    # env_files:
+    #   - /srv/dashboard-host/env/server.env

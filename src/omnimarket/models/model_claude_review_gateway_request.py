@@ -9,7 +9,9 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from omnimarket.handlers.network_bindings import network_host
-from omnimarket.projection.credential_publisher import LAB_HOST_NAME_PATTERN
+from omnimarket.models.model_inference_credential_create_request import (
+    LAB_HOST_NAME_PATTERN,
+)
 
 
 class ModelClaudeReviewGatewayRequest(BaseModel):

@@ -14,9 +14,11 @@ from collections.abc import Sequence
 from datetime import timedelta
 from uuid import UUID
 
-from omnimarket.events import ModelDelegationAcceptanceJudgedEvent
 from omnimarket.models.delegation_acceptance_judge.enum_acceptance_origin import (
     EnumAcceptanceOrigin,
+)
+from omnimarket.models.delegation_acceptance_judge.model_delegation_acceptance_judged_event import (
+    ModelDelegationAcceptanceJudgedEvent,
 )
 from omnimarket.nodes.node_projection_delegation_judged_acceptance.models import (
     ModelJudgedAcceptanceCell,

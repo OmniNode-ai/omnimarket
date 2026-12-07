@@ -37,6 +37,15 @@ def _stop(process: asyncio.subprocess.Process) -> None:
             process.kill()
 
 
+#: The locked core resolves a group it classes INTERNAL (config, delegation, models)
+#: only with this switch on; the TUI runs its own customer list, so its onex runs set it.
+_CORE_SURFACE_SWITCH = "ONEX_CLI_SHOW_ALL_COMMANDS"
+
+
+def _env() -> dict[str, str]:
+    return {**os.environ, _CORE_SURFACE_SWITCH: "1"}
+
+
 class HandlerOnexCommand:
     """Runs the installed `onex` beside this interpreter, as a user would."""
 
@@ -58,6 +67,7 @@ class HandlerOnexCommand:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
             start_new_session=True,
+            env=_env(),
         )
         assert process.stdout is not None
         if stdin is not None and process.stdin is not None:
@@ -84,6 +94,7 @@ class HandlerOnexCommand:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             start_new_session=True,
+            env=_env(),
         )
         try:
             out, err = await process.communicate(
@@ -99,4 +110,4 @@ class HandlerOnexCommand:
         )
 
     def in_terminal(self, argv: tuple[str, ...]) -> int:
-        return subprocess.run([self._onex, *argv], check=False).returncode
+        return subprocess.run([self._onex, *argv], check=False, env=_env()).returncode

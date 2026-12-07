@@ -57,11 +57,21 @@ TASK_CLASS_CONTRACTS: dict[str, Any] = yaml.safe_load(
 SERVED = json.loads(
     (Path(__file__).parent / "fixtures/served_local_models.json").read_text()
 )
-# The raw GET /v1/models body of the endpoint both local rungs read (port 8000;
-# the unserved port-8001 host of the contract is a different endpoint).
-SERVED_MODEL: dict[str, Any] = next(
-    m for m in SERVED["body"]["data"] if m["id"] == "Qwen3.8-27B"
+# The raw GET /v1/models body of the endpoint both local rungs read (port 8111,
+# Inkling-2-Mini on the 5090, OMN-26775; the unserved port-8001 host of the
+# contract is a different endpoint).
+SERVED_INKLING = json.loads(
+    (Path(__file__).parent / "fixtures/served_inkling_models.json").read_text()
 )
+SERVED_MODEL: dict[str, Any] = next(
+    m for m in SERVED_INKLING["body"]["data"] if m["id"] == "Inkling-2-Mini"
+)
+# The previous endpoint (Qwen3.8-27B, window 131072, retired by RULING
+# 2026-11-25T22:10:56Z) stays recorded: the dense-prompt readings below were
+# metered against it and their negative controls name its window.
+QWEN_WINDOW: int = next(m for m in SERVED["body"]["data"] if m["id"] == "Qwen3.8-27B")[
+    "max_model_len"
+]
 SERVED_MAX_MODEL_LEN: int = SERVED_MODEL["max_model_len"]
 RECORDED = json.loads(
     (Path(__file__).parent / "fixtures/delegate_stdout_local.json").read_text()
@@ -91,16 +101,18 @@ DENSE_READINGS: dict[str, Any] = READINGS["dense_prompt_readings"]["samples"]
 PEER: dict[str, Any] = READINGS["spread_peer"]
 # The coarse input budget in the handler's characters-over-four estimate. It is
 # not the window guard; the tier's max_input_token_bound is (below).
-INPUT_BUDGET = 35000
+OLD_INPUT_BUDGET = 35000  # the estimate gate of the old 131072 window (the dense readings were taken at it)
+# OMN-26775: the coarse budget sits above every member's bound (the rungs' 268288 bound is about 125000 estimated tokens of filler).
+INPUT_BUDGET = 150000
 # The tier-level bound on the metered input tokens, written out, sized for the
 # smallest member: the spread peer's slot (65536) less its output reserve
 # (16384) and the wrapper margin (1024). local-coder and local-heavy-reasoning
-# could take 64512 (131072 - 65536 - 1024); the peer takes 48128.
+# could take 268288 (334848 - 65536 - 1024); the peer takes 48128.
 BOUND_CEILING = PEER["window_per_slot_tokens"] - PEER["max_tokens"] - WRAPPER_MARGIN
 assert BOUND_CEILING == 48128
 # The rungs' bound: served window less the output reserve and the wrapper margin.
 RUNG_BOUND = SERVED_MAX_MODEL_LEN - OUTPUT_RESERVE - WRAPPER_MARGIN
-assert RUNG_BOUND == 64512
+assert RUNG_BOUND == 268288
 # Filler text of plain 12-letter words: a word and its space bound at 7 tokens
 # per 13 characters (letters at two per token, the space at one).
 FILLER_WORD = "abcdefghijkl "
@@ -307,14 +319,14 @@ def test_unpinned_calls_route_literally_per_class_and_token_count(task: str) -> 
         assert (decision.tier_name, decision.selected_backend_ref) == ("local", local)
         assert decision.selected_backend_ref not in pin_only
     # Past the local budget the literal table says where the prompt goes.
-    for tokens in (X_EST_LIMIT + 1, 65536, 65537):
+    for tokens in (X_EST_LIMIT + 1, X_EST_LIMIT + 2):
         assert_outcome(task, tokens, beyond)
 
 
 def beyond_local_outcome(task: str) -> str:
     """What the public handler does with an unpinned prompt past every local budget."""
     try:
-        decision = routing.delta(request(task, 65537))
+        decision = routing.delta(request(task, X_EST_LIMIT + 2))
     except ProtocolConfigurationError:
         return "refused"
     return f"{decision.tier_name}/{decision.selected_backend_ref}"
@@ -378,7 +390,7 @@ def test_served_model_list_is_the_raw_body_of_the_shared_endpoint_not_port_8001(
     assert set(SERVED["body"]) == {"object", "data"}
     assert SERVED["body"]["object"] == "list"
     assert SERVED_MODEL["object"] == "model"
-    assert SERVED_MODEL["max_model_len"] == 131072
+    assert SERVED_MODEL["max_model_len"] == 334848
     for backend_id in (model["backend_id"] for model in LOCAL_MODELS):
         assert (
             PACKAGED_BACKENDS[backend_id]["endpoint_url_env"] == SERVED["endpoint_env"]
@@ -399,7 +411,9 @@ def test_both_local_rungs_fit_the_served_window(model: dict[str, Any]) -> None:
     # Both rungs read one endpoint; the recorded read of its served model names
     # the window the tier bound, the wrapper and the output reserve must fit.
     assert backend["endpoint_url_env"] == SERVED["endpoint_env"]
-    assert model["id"] == SERVED_MODEL["id"]
+    # The packaged ladder still names the recorded Qwen id (its contract identity, OMN-18626); the served model
+    # (Inkling-2-Mini, OMN-26775) is bound onto the rung by the delegation_routing overlay.
+    assert model["id"] == next(m for m in SERVED["body"]["data"])["id"]
     assert backend["max_tokens"] == OUTPUT_RESERVE
     assert "max_context_tokens" not in model
     assert RUNG_BOUND + WRAPPER_MAX + backend["max_tokens"] <= SERVED_MAX_MODEL_LEN
@@ -417,7 +431,7 @@ def test_each_member_declares_its_own_input_bound_not_one_tier_bound() -> None:
         "local-heavy-reasoning": RUNG_BOUND,
         PEER["backend_id"]: BOUND_CEILING,
     } == dict(LOCAL_MEMBER_INPUT_BOUNDS)
-    assert BOUND_CEILING < RUNG_BOUND == 64512
+    assert BOUND_CEILING < RUNG_BOUND == 268288
     assert (
         BOUND_CEILING + WRAPPER_MAX + PEER["max_tokens"]
         <= PEER["window_per_slot_tokens"]
@@ -425,12 +439,11 @@ def test_each_member_declares_its_own_input_bound_not_one_tier_bound() -> None:
     assert RUNG_BOUND + WRAPPER_MAX + OUTPUT_RESERVE <= SERVED_MAX_MODEL_LEN
     # Negative control: the old 35000-estimate gate at the densest reading of
     # the generated code overflows the peer's slot and, for 140000 characters,
-    # the served window too.
+    # the retired Qwen window (131072) too; the Inkling window (334848) holds it.
     digit_code = DENSE_READINGS["code_digit_named_140000"]
-    assert digit_code["characters"] // 4 == INPUT_BUDGET
+    assert digit_code["characters"] // 4 == OLD_INPUT_BUDGET
     assert (
-        digit_code["metered_input_tokens"] + WRAPPER_MAX + OUTPUT_RESERVE
-        > SERVED_MAX_MODEL_LEN
+        digit_code["metered_input_tokens"] + WRAPPER_MAX + OUTPUT_RESERVE > QWEN_WINDOW
     )
     assert (
         digit_code["metered_input_tokens"] + WRAPPER_MAX + PEER["max_tokens"]
@@ -470,21 +483,29 @@ def test_every_local_class_reserves_output_and_wrapper(
 def test_prompt_estimated_at_the_old_ceiling_is_refused_not_accepted(
     backend: str, task: str
 ) -> None:
-    # 65536 estimated tokens with a 65536 max_tokens filled the 131072 window
+    # OMN-26775: an estimate past the rungs' bound (the old 65536 estimate filled the old 131072 window
+    # with a 65536 max_tokens before one wrapper token) is refused.
     # before a single wrapper token was added.
     with pytest.raises(ProtocolConfigurationError, match="not routable"):
-        routing.delta(request(task, 65536, backend))
+        routing.delta(request(task, X_EST_LIMIT + 1, backend))
 
 
 def test_overlay_above_the_reserve_does_not_widen_a_pinned_prompt(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    overlay(monkeypatch, tmp_path, 131072)
-    assert measured_correct_ceiling("local-heavy-reasoning", "summarization") == 131072
+    overlay(monkeypatch, tmp_path, SERVED_MAX_MODEL_LEN)
+    assert (
+        measured_correct_ceiling("local-heavy-reasoning", "summarization")
+        == SERVED_MAX_MODEL_LEN
+    )
     with pytest.raises(ProtocolConfigurationError, match="not routable"):
-        routing.delta(request("summarization", 65537, "local-heavy-reasoning"))
+        routing.delta(
+            request("summarization", X_EST_LIMIT + 2, "local-heavy-reasoning")
+        )
     with pytest.raises(ProtocolConfigurationError, match="not routable"):
-        routing.delta(request("summarization", 65536, "local-heavy-reasoning"))
+        routing.delta(
+            request("summarization", X_EST_LIMIT + 1, "local-heavy-reasoning")
+        )
     assert (
         routing.delta(
             request("summarization", X_EST_LIMIT, "local-heavy-reasoning")
@@ -601,31 +622,61 @@ def test_the_densest_reading_is_the_digit_named_code_the_review_names() -> None:
     # 2.21 of ledger text the old budget was fitted to, and not 4.
     assert reading["metered_input_tokens"] == 69445
     assert round(reading["characters"] / reading["metered_input_tokens"], 2) == 2.02
+    # (against the retired Qwen window: the reading overflowed it, OMN-24980)
     assert reading["metered_input_tokens"] > (
-        SERVED_MAX_MODEL_LEN - OUTPUT_RESERVE - WRAPPER_MAX
+        QWEN_WINDOW - OUTPUT_RESERVE - WRAPPER_MAX
     )
     letters = DENSE_READINGS["code_letter_named_140000"]
     assert round(letters["characters"] / letters["metered_input_tokens"], 2) == 2.45
     assert DENSE_READINGS["digits_140000"]["at_least_input_tokens"] > 130000
 
 
+# OMN-26775: the Inkling-2-Mini tokenizer's counts of the same generated prompts, read 2026-11-29 from POST
+# /tokenize on the served endpoint (port 8111 of the 5090 host, model Inkling-2-Mini). The bound must not undercount any of them.
+INKLING_METERED: dict[str, int] = {
+    "base64_blob_140000": 93186,
+    "code_digit_named_140000": 69557,
+    "code_digit_named_58000": 28555,
+    "code_digit_named_61000": 30055,
+    "code_letter_named_140000": 70652,
+    "code_letter_named_61000": 30634,
+    "digits_140000": 46667,
+    "hex_lines_140000": 79752,
+    "json_floats_140000": 68540,
+    "uuid_lines_140000": 92870,
+}
+
+
+@pytest.mark.parametrize("key", sorted(INKLING_METERED))
+def test_the_bound_never_undercounts_what_the_inkling_endpoint_metered(
+    key: str,
+) -> None:
+    assert set(INKLING_METERED) == set(DENSE_READINGS)
+    assert input_token_upper_bound(reading_text(key)) >= INKLING_METERED[key], key
+
+
 @pytest.mark.parametrize("key", AT_OLD_BUDGET)
 @pytest.mark.parametrize(("backend", "task"), LOCAL_CLASSES)
-def test_a_dense_prompt_at_the_old_budget_is_never_sent_to_a_local_rung(
+def test_a_dense_prompt_at_the_old_budget_fits_the_inkling_rung(
     backend: str, task: str, key: str
 ) -> None:
     prompt = reading_text(key)
-    # At the old gate (35000 estimated tokens) this prompt was accepted by the
-    # rung; the endpoint then metered at least the recorded count, which with the
-    # full output reserve passes the window for the digit-named code text.
-    assert len(prompt) // 4 <= INPUT_BUDGET
-    with pytest.raises(ProtocolConfigurationError, match="not routable"):
-        routing.delta(dense_request(task, prompt, backend))
-    try:
-        decision = routing.delta(dense_request(task, prompt))
-    except ProtocolConfigurationError:
-        return
-    assert decision.tier_name != "local", key
+    assert len(prompt) // 4 <= OLD_INPUT_BUDGET
+    # Inside the rungs' bound (268288): the rung takes it, and the Inkling endpoint's own count plus the
+    # wrapper and the full output reserve fits its window.
+    assert input_token_upper_bound(prompt) <= RUNG_BOUND
+    decision = routing.delta(dense_request(task, prompt, backend))
+    assert decision.selected_backend_ref == backend
+    assert (
+        INKLING_METERED[key] + WRAPPER_BY_CLASS[task] + decision.max_tokens
+        <= SERVED_MAX_MODEL_LEN
+    )
+    # Control against the retired window: the same prompt overflowed 131072 for the digit-named code reading.
+    if key == "code_digit_named_140000":
+        assert (
+            metered_or_at_least(key) + WRAPPER_BY_CLASS[task] + OUTPUT_RESERVE
+            > QWEN_WINDOW
+        )
 
 
 @pytest.mark.parametrize("key", BELOW_BOUND)
@@ -721,9 +772,10 @@ def test_a_dense_prompt_at_the_old_budget_never_reaches_the_spread_peer(
     # 131072 and the rung's 35000), but its slot holds 65536 less a 16384
     # reserve: an input ceiling of 49152 against metered counts of 57171 and up.
     assert metered_or_at_least(key) > PEER["input_ceiling_tokens"] or "code" in key
-    members, tiers = local_choices("summarization", prompt)
-    assert members == set(), key
-    assert "local" not in tiers
+    members, _ = local_choices("summarization", prompt)
+    # The peer's bound (48128) is below every one of these prompts' bound; the rung takes them (OMN-26775).
+    assert PEER["backend_id"] not in members, key
+    assert members <= {LOCAL_HEAVY}
 
 
 @pytest.mark.parametrize("key", ["code_digit_named_140000", "code_letter_named_140000"])
@@ -747,6 +799,9 @@ def random_mixed_case(characters: int, seed: int = 11) -> str:
 PEER_OVERFLOW_TOKENS = 48732
 RUNG_OVERFLOW_TOKENS = 65116
 RANDOM_LETTERS = 96256  # twice the peer's bound of 48128
+RANDOM_LETTERS_OVER_RUNG = (
+    RUNG_BOUND + 1000
+)  # one token per letter at least: past the rungs' bound (OMN-26775)
 
 
 def test_input_token_bound_counts_random_mixed_case_letters_at_least_per_letter() -> (
@@ -773,7 +828,7 @@ def test_input_token_bound_counts_a_long_lowercase_run_per_letter() -> None:
 def test_random_mixed_case_letters_are_never_sent_to_a_local_rung(
     backend: str,
 ) -> None:
-    prompt = random_mixed_case(RANDOM_LETTERS)
+    prompt = random_mixed_case(RANDOM_LETTERS_OVER_RUNG)
     task = "code_generation" if backend == LOCAL_CODER else "summarization"
     with pytest.raises(ProtocolConfigurationError, match="not routable"):
         routing.delta(dense_request(task, prompt, backend))

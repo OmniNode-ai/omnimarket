@@ -34,6 +34,8 @@ from uuid import uuid4
 import pytest
 import yaml
 
+from tests.ci.lint_jobs import lint_steps
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SRC_ROOT = REPO_ROOT / "src" / "omnimarket"
 FIXTURES = REPO_ROOT / "tests" / "fixtures" / "routing_sources"
@@ -195,11 +197,7 @@ def test_routing_sources_inventory_is_enforced_by_the_gate() -> None:
     """The named lint step and the hook run the inventory cases, on every path a new source can arrive by."""
     module = "tests/test_routing_sources_omn20601.py"
     ci = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text("utf-8"))
-    steps = [
-        step["run"]
-        for step in ci["jobs"]["lint"]["steps"]
-        if module in step.get("run", "")
-    ]
+    steps = [step["run"] for step in lint_steps(ci) if module in step.get("run", "")]
     hooks = [
         hook
         for repo in yaml.safe_load(
@@ -580,6 +578,41 @@ def _probe_model_scope_local_tiers(
     assert local_scope_tiers() == frozenset({"deployment_tier"})
 
 
+def _probe_lane_work_help_tiers(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from omnimarket.nodes.node_lane_work_orchestrator.handlers.overlay_help_tiers import (
+        NODE_NAME,
+        HelpTiersError,
+        load_help_tiers,
+    )
+
+    environ = {
+        "HOME": str(tmp_path / "home"),
+        "OMNIBASE_PATH": str(tmp_path / "registry" / "root"),
+        "ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "declared"),
+    }
+    with pytest.raises(HelpTiersError):
+        load_help_tiers(environ)
+    example = Path(__file__).parent.parent / (
+        "src/omnimarket/nodes/node_lane_work_orchestrator/overlay.example.yaml"
+    )
+    document = yaml.safe_load(example.read_text(encoding="utf-8"))
+    document["help_tiers"] = [
+        {
+            "name": "probe",
+            "backend_id": "probe-backend",
+            "harness": "h",
+            "model": "m",
+            "effort": "high",
+        }
+    ]
+    folder = tmp_path / "declared" / NODE_NAME
+    folder.mkdir(parents=True)
+    (folder / "overlay.yaml").write_text(yaml.safe_dump(document), encoding="utf-8")
+    assert [tier.backend_id for tier in load_help_tiers(environ)] == ["probe-backend"]
+
+
 PROBES: dict[str, Probe] = {
     "adr_segmentation_bridge_key": _adr_segmentation_bridge_key,
     "routing_tiers_ladder": _probe_routing_tiers_ladder,
@@ -590,6 +623,7 @@ PROBES: dict[str, Probe] = {
     "build_loop_model_policy": _probe_build_loop_model_policy,
     "inference_bridge_endpoints": _probe_inference_bridge_endpoints,
     "model_scope_local_tiers": _probe_model_scope_local_tiers,
+    "lane_work_help_tiers": _probe_lane_work_help_tiers,
 }
 
 
@@ -650,7 +684,7 @@ def test_overlay_precedence_proofs_are_wired_in_the_gate() -> None:
     ci = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text("utf-8"))
     steps = [
         step
-        for step in ci["jobs"]["lint"]["steps"]
+        for step in lint_steps(ci)
         if "tests/test_routing_sources_omn20601.py" in step.get("run", "")
     ]
     assert len(steps) == 1, "the lint job runs this module in exactly one named step"

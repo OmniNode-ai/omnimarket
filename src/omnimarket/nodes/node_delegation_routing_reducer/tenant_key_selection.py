@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Protocol, runtime_checkable
 
@@ -18,6 +19,10 @@ from omnimarket.handlers.routing.byok_provider_backends import (
 )
 from omnimarket.handlers.tenant_identity_forms import sync_tenant_identity_forms
 from omnimarket.handlers.tenant_model_candidates import selected_key_models
+from omnimarket.projection.tenant_isolation import (
+    HOUSE_TENANT_SLUG,
+    HOUSE_TENANT_UUID,
+)
 
 # The resolver's logger name, so these warnings read exactly as before the move.
 logger = logging.getLogger("omnimarket.routing.tenant_overlay_resolver")
@@ -38,6 +43,10 @@ class ProtocolTenantOverlayReader(Protocol):
 #: OMN-20992: the pool the router chooses from. One row per registered key,
 #: keyed by ``api_key_ref``, with ``revoked_at`` and (since 0006) ``expires_at``.
 TENANT_CREDENTIALS_TABLE = "tenant_inference_credentials"
+
+
+class TenantKeyPoolDeadError(Exception):
+    """The pool holds catalogued keys and none is usable (house rung is dead)."""
 
 
 def _selected_key_model(
@@ -73,6 +82,8 @@ def _select_pool_secret_ref(
     selector_key: str | None,
     now: datetime,
     exact_ref_only: bool = False,
+    secret_resolvable: Callable[[str], bool] | None = None,
+    raise_on_dead_pool: bool = False,
 ) -> str | None:
     """Choose the key this request runs on from the tenant's pool (OMN-20992).
 
@@ -97,6 +108,18 @@ def _select_pool_secret_ref(
       of it over the candidates sorted by ref: stable for one request, spread
       across the pool over many, and independent of the order a read returns.
     * Without one, the overlay's own ref is kept while it is a candidate.
+    * With ``secret_resolvable`` (OMN-26043, operator ruling 2026-11-28T21:48:49Z)
+      a live key whose secret cannot be resolved is skipped: the hash's own
+      pick is tried first and the next live keys after it in sorted order are
+      tried until one resolves, so a failing key never ends the run while a
+      sibling key of the same provider works. The pool stays the customer's own
+      provider: when no live key resolves the result is ``None`` and the call
+      fails closed.
+    * With ``raise_on_dead_pool`` (the house tenant, OMN-26043, operator rulings
+      2026-11-28T21:54:27Z and 2026-11-29T00:24:56Z) a pool with catalogued keys
+      and none usable raises :class:`TenantKeyPoolDeadError` without a warning, so the
+      caller drops that dead rung and the next live one answers. Only a
+      customer's own-key session keeps failing closed.
     * Catalogued keys with none live: ``None``. The row is kept, so the tenant
       fails closed at the effect boundary instead of falling back to a house
       key (OMN-17372 ruling 3).
@@ -144,14 +167,21 @@ def _select_pool_secret_ref(
         return None if exact_ref_only else overlay_secret_ref
     live = sorted(
         str(row["api_key_ref"])
-        for row in catalogued
-        if row.get("api_key_ref")
-        and row.get("revoked_at") is None
-        and _not_expired(row.get("expires_at"), now)
-        and not row.get("bound_host")
-        and (not exact_ref_only or row.get("api_key_ref") == overlay_secret_ref)
+        for row in _newest_per_name(
+            [
+                row
+                for row in catalogued
+                if row.get("api_key_ref")
+                and row.get("revoked_at") is None
+                and _not_expired(row.get("expires_at"), now)
+                and not row.get("bound_host")
+                and (not exact_ref_only or row.get("api_key_ref") == overlay_secret_ref)
+            ]
+        )
     )
     if not live:
+        if raise_on_dead_pool:
+            raise TenantKeyPoolDeadError(provider)
         logger.warning(
             "tenant key pool has no live key: tenant_id=%s provider=%s "
             "catalogued=%d; the route is kept with no key so the call fails "
@@ -162,9 +192,81 @@ def _select_pool_secret_ref(
         )
         return None
     if selector_key is None:
-        return overlay_secret_ref if overlay_secret_ref in live else live[0]
-    digest = hashlib.sha256(selector_key.encode("utf-8")).digest()
-    return live[int.from_bytes(digest[:8], "big") % len(live)]
+        start = live.index(overlay_secret_ref) if overlay_secret_ref in live else 0
+    else:
+        digest = hashlib.sha256(selector_key.encode("utf-8")).digest()
+        start = int.from_bytes(digest[:8], "big") % len(live)
+    if secret_resolvable is None:
+        return live[start]
+    for offset in range(len(live)):
+        ref = live[(start + offset) % len(live)]
+        if secret_resolvable(ref):
+            if offset:
+                logger.warning(
+                    "tenant key pool skipped %d key(s) with no resolvable "
+                    "secret: tenant_id=%s provider=%s",
+                    offset,
+                    tenant_id,
+                    provider,
+                )
+            return ref
+    if raise_on_dead_pool:
+        raise TenantKeyPoolDeadError(provider)
+    logger.warning(
+        "tenant key pool has no key with a resolvable secret: tenant_id=%s "
+        "provider=%s live=%d; the route is kept with no key so the call fails "
+        "closed",
+        tenant_id,
+        provider,
+        len(live),
+    )
+    return None
+
+
+def _created_at(value: object) -> datetime | None:
+    if isinstance(value, datetime):
+        stamp = value
+    else:
+        try:
+            stamp = datetime.fromisoformat(str(value))
+        except ValueError:
+            return None
+    return stamp if stamp.tzinfo is not None else stamp.replace(tzinfo=UTC)
+
+
+def _newest_per_name(rows: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Keep only the newest live key of each name (OMN-26730).
+
+    Registering a key again under the same name replaces the earlier one: the
+    customer's latest registration is the one whose model they chose. Without
+    this the pool spread requests over every live registration and an older key
+    answered on its own, now unchosen, model. Keys of different names stay
+    pooled, and a row with no readable ``created_at`` is never superseded.
+    """
+    newest: dict[str, datetime] = {}
+    for row in rows:
+        stamp = _created_at(row.get("created_at"))
+        name = row.get("name")
+        if (
+            stamp is not None
+            and isinstance(name, str)
+            and name
+            and (name not in newest or stamp > newest[name])
+        ):
+            newest[name] = stamp
+    kept = []
+    for row in rows:
+        stamp = _created_at(row.get("created_at"))
+        name = row.get("name")
+        if (
+            stamp is not None
+            and isinstance(name, str)
+            and name
+            and stamp < newest[name]
+        ):
+            continue
+        kept.append(row)
+    return kept
 
 
 def _not_expired(value: object, now: datetime) -> bool:
@@ -186,3 +288,51 @@ def _not_expired(value: object, now: datetime) -> bool:
     if expires_at.tzinfo is None:
         expires_at = expires_at.replace(tzinfo=UTC)
     return expires_at > now
+
+
+_HOUSE_TENANT_FORMS = frozenset({HOUSE_TENANT_SLUG, str(HOUSE_TENANT_UUID)})
+
+
+def _select_pool_key_and_models(
+    db: ProtocolTenantOverlayReader,
+    *,
+    tenant_id: str,
+    provider: str | None,
+    overlay_secret_ref: str | None,
+    overlay_model: str,
+    selector_key: str | None,
+    now: datetime | None,
+    secret_resolvable: Callable[[str], bool] | None,
+) -> tuple[str | None, tuple[str, ...]] | None:
+    """Pick the pooled key and its models, or ``None`` to drop the house rung.
+
+    OMN-26043 (operator rulings 2026-11-28T21:54:27Z and 2026-11-29T00:24:56Z):
+    the house tenant whose pool has no usable key returns ``None`` so the next
+    live rung answers. A customer's own-key session keeps failing closed.
+    """
+    try:
+        secret_ref = _select_pool_secret_ref(
+            db,
+            tenant_id=tenant_id,
+            provider=provider,
+            overlay_secret_ref=overlay_secret_ref,
+            selector_key=selector_key,
+            now=now if now is not None else datetime.now(UTC),
+            secret_resolvable=secret_resolvable,
+            raise_on_dead_pool=tenant_id in _HOUSE_TENANT_FORMS,
+        )
+    except TenantKeyPoolDeadError:
+        logger.info(
+            "house tenant overlay for provider=%s skipped: its key pool has no "
+            "usable key",
+            provider,
+        )
+        return None
+    models = selected_key_models(
+        db,
+        tenant_id=tenant_id,
+        provider=provider,
+        secret_ref=secret_ref,
+        overlay_model=overlay_model,
+    )
+    return secret_ref, models

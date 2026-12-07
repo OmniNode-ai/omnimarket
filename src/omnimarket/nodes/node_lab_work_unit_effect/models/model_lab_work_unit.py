@@ -30,6 +30,7 @@ from omnibase_core.enums.enum_delegation_traffic_class import (
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from omnimarket.models.model_delegated_code_edit import (
+    MAX_TURNS_CEILING,
     ModelCodeEditResult,
     ModelDeclaredCheck,
 )
@@ -58,6 +59,31 @@ def _check_name(value: str) -> str:
 
 WorkKind = Literal["test", "build", "lint", "code_draft", "other"]
 
+_ENV_ASSIGNMENT = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.DOTALL)
+
+
+def split_env_prefix(argv: list[str]) -> tuple[dict[str, str], list[str]]:
+    """Split ``env NAME=value ... <command>`` into the assignments and the command.
+
+    Only the plain form is read: ``env``, then zero or more ``NAME=value``
+    words, then the real command. An argv that does not start with ``env`` comes
+    back unchanged with no assignments. An ``env`` option (``-i``, ``-u``, ...)
+    is not an assignment, so it ends up as the first word of the command, which
+    no allowlist holds. The command may be empty (``env`` alone, or only
+    assignments); the caller refuses that.
+    """
+    if not argv or PurePosixPath(argv[0]).name != "env":
+        return {}, list(argv)
+    assignments: dict[str, str] = {}
+    index = 1
+    while index < len(argv):
+        match = _ENV_ASSIGNMENT.match(argv[index])
+        if match is None:
+            break
+        assignments[match.group(1)] = match.group(2)
+        index += 1
+    return assignments, list(argv[index:])
+
 
 class EnumLabWorkUnitStatus(StrEnum):
     """How a unit ended. ``completed`` means the command ran to an exit code,
@@ -72,6 +98,28 @@ class EnumLabWorkUnitStatus(StrEnum):
 #: Upper bound of ``ModelLabCodeDraft.max_diff_bytes``; the caller's overlay
 #: value is checked against it, never defaulted from it.
 MAX_DRAFT_DIFF_BYTES: int = 5_000_000
+
+
+class ModelSeedFile(BaseModel):
+    """One file the runner writes into the unit's worktree before the loop starts.
+
+    The loop's own check reads it (a graded test) and the model sees it as
+    context; the unit's diff leaves it out, so the score step restores it from
+    the contract's revision instead of taking it from the draft.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    path: str = Field(..., min_length=1)
+    content: str
+
+    @field_validator("path")
+    @classmethod
+    def _inside_the_tree(cls, value: str) -> str:
+        pure = PurePosixPath(value)
+        if pure.is_absolute() or ".." in pure.parts or "." in pure.parts:
+            raise ValueError(f"a seed file path stays inside the tree: {value!r}")
+        return value
 
 
 class ModelLabCodeDraft(BaseModel):
@@ -90,9 +138,13 @@ class ModelLabCodeDraft(BaseModel):
     writable_globs: tuple[str, ...] = Field(..., min_length=1)
     context_paths: tuple[str, ...] = ()
     file_list: tuple[str, ...] = ()
+    #: Files written into the worktree before the loop (a graded test); never in the diff.
+    seed_files: tuple[ModelSeedFile, ...] = ()
     checks: tuple[ModelDeclaredCheck, ...] = Field(..., min_length=1)
     formatter: tuple[tuple[str, ...], ...] = ()
-    max_turns: int = Field(..., ge=1, le=40)
+    max_turns: int = Field(..., ge=1, le=MAX_TURNS_CEILING)
+    #: Wall seconds the loop may use; None leaves the loop request without a limit.
+    wall_budget_seconds: int | None = Field(default=None, ge=1, le=7200)
     caller_lane: str | None = None
     ticket: str | None = Field(default=None, pattern=r"^OMN-[0-9]+$")
     traffic_class: EnumDelegationTrafficClass | None = None

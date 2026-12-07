@@ -189,6 +189,7 @@ class HandlerLabJobDelegation:
             EnumLabJobEngine.OPUS: "claude-code",
             EnumLabJobEngine.SONNET: "claude-code",
             EnumLabJobEngine.GLM: "claude-glm",
+            EnumLabJobEngine.LOCAL: "lab-agent",
         }
         if spec.engine not in targets:
             raise ValueError("lab job engine has no coding-session adapter")

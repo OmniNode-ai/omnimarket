@@ -22,7 +22,6 @@ def _state_home() -> Path:
 
 # The calendar-fired jobs of launchd/morning-workflows and their fire spacing in seconds.
 CALENDAR_JOB_INTERVALS: dict[str, int] = {
-    "ai.omninode.lab-fill": 1200,
     "ai.omninode.hourly-tick": 3600,
     "ai.omninode.merged-worktree-reaper": 3600,
     "ai.omninode.morning-ground-state": 86400,
@@ -34,8 +33,6 @@ class ModelSilentFailureAlarmOptions(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     registry_root: Path
-    ledger: Path | None = None
-    ledger_lock: str | None = None
     # queue-status keeps its trend here, outside every repository.
     trend_file: Path = Field(
         default_factory=lambda: _state_home() / "omni/queue-status/last.json"
@@ -50,6 +47,9 @@ class ModelSilentFailureAlarmOptions(BaseModel):
     # How long a lane the lab fill handed to a detached send job may read ``pending`` with no CLAIM
     # row before the placement alarm counts it unplaced: the fill's own send cap (sendCapS 900 s).
     lane_send_cap_minutes: int = Field(default=15, ge=1)
+    # Minutes the landing controller may merge nothing, by its own decisions.jsonl, while it holds
+    # merge decisions deferred (OMN-26950). Zero turns the measure off.
+    controller_merge_window: int = Field(default=60, ge=0)
     controller_state_dir: Path = Field(
         default_factory=lambda: Path.home() / ".local/state/omni/landing"
     )
@@ -173,6 +173,11 @@ class ModelSilentFailureAlarmOptions(BaseModel):
         if config:
             path = Path(config)
             document = json.loads(path.read_text())
+            if isinstance(document, dict):
+                # A configuration written before the ledger moved to the bus still names a ledger file and its
+                # appender; neither is used, so they are dropped here rather than refused.
+                document.pop("ledger", None)
+                document.pop("ledger_lock", None)
             table = document.get("host_table") if isinstance(document, dict) else None
             if table and not Path(table).is_absolute():
                 # A relative table path is read from the configuration file's own directory.

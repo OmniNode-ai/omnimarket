@@ -28,7 +28,7 @@ def _http_error(status: int) -> urllib.error.HTTPError:
     return urllib.error.HTTPError(_URL, status, "asset refused", Message(), None)
 
 
-@pytest.mark.parametrize("status", [502, 503, 504])
+@pytest.mark.parametrize("status", [502, 503, 504, 618])
 @pytest.mark.parametrize("failures", [1, 2])
 def test_gateway_failure_recovers_before_writing_asset(
     status: int, failures: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -55,7 +55,7 @@ def test_gateway_failure_recovers_before_writing_asset(
         assert request_call.kwargs == {"timeout": 30.0}
 
 
-@pytest.mark.parametrize("status", [502, 503, 504])
+@pytest.mark.parametrize("status", [502, 503, 504, 618])
 def test_persistent_gateway_failure_stops_after_the_declared_attempts(
     status: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

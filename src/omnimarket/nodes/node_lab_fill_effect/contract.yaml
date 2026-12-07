@@ -160,7 +160,7 @@ send_gate:
 # OMN-23376: the public canonical clones whose default branches the merged-ticket skip reads beside the PR watcher's state (no GitHub
 # read). The private repositories the deployment also reads are the overlay's extra_repos, never named here.
 merged_history:
-  repos: [omnimarket, omnibase_core, omnibase_infra, omnibase_spi, omnibase_compat, omniclaude, omniintelligence, omnimemory]
+  repos: [omnimarket, omnibase_core, omnibase_infra, omnibase_spi, omniclaude, omniintelligence, omnimemory]
   base_refs: [origin/dev, origin/main]
   since_days: 120
   evidence_prefix: "evidence("
@@ -180,6 +180,8 @@ runtime_dispatch:
   terminal_events:
     success: "onex.evt.omnimarket.lab-fill-effect-completed.v1"
     failure: "onex.evt.omnimarket.lab-fill-effect-failed.v1"
+  host_unit:
+    unit: lab-fill-tick-systemd
 published_events:
   - event_type: ModelLabFillStatusWriteResult
     topic: onex.evt.omnimarket.lab-fill-effect-completed.v1

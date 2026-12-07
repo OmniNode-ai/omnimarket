@@ -18,6 +18,7 @@
         "sonnet",
         "codex",
         "glm",
+        "local",
         "code-edit",
         "shell"
       ],

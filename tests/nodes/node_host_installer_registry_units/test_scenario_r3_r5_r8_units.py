@@ -29,24 +29,28 @@ UNITS = {
         "entry": "src/omnimarket/nodes/node_delegation_scenario_r3_effect/runtime_scenario_r3_tick.py",
         "module": "omnimarket.nodes.node_delegation_scenario_r3_effect.runtime_scenario_r3_tick",
         "start_interval": 21600,
+        "run_timeout_s": 900,
     },
     "scenario-r5-systemd": {
         "label": "onex-delegation-scenario-r5",
         "entry": "src/omnimarket/nodes/node_delegation_scenario_r5_effect/runtime_scenario_r5_tick.py",
         "module": "omnimarket.nodes.node_delegation_scenario_r5_effect.runtime_scenario_r5_tick",
         "start_interval": 3600,
+        "run_timeout_s": 900,
     },
     "scenario-r8-systemd": {
         "label": "onex-delegation-scenario-r8",
         "entry": "src/omnimarket/nodes/node_delegation_scenario_r8_effect/runtime_scenario_r8_tick.py",
         "module": "omnimarket.nodes.node_delegation_scenario_r8_effect.runtime_scenario_r8_tick",
         "start_interval": 21600,
+        "run_timeout_s": 1800,
     },
     "scenario-r9-systemd": {
         "label": "onex-delegation-scenario-r9",
         "entry": "src/omnimarket/nodes/node_delegation_scenario_r9_effect/runtime_scenario_r9_tick.py",
         "module": "omnimarket.nodes.node_delegation_scenario_r9_effect.runtime_scenario_r9_tick",
         "start_interval": 3600,
+        "run_timeout_s": 1800,
     },
 }
 
@@ -137,6 +141,8 @@ def test_install_renders_the_timer_and_the_environment_file_line(
         expected_revision=revision,
         path_overrides={},
         ledger_host_name="h201",
+        # R8 and R9 refuse an install without the dev host their tick waits on (OMN-25878); the other units ignore it.
+        dev_readiness_host="h201",
         workspace_config_root=str(tmp_path / "config"),
     )
     result = HandlerRegistryUnits(run).handle(request)
@@ -150,10 +156,58 @@ def test_install_renders_the_timer_and_the_environment_file_line(
     assert '"ONEX_HOST_NAME=h201"' in service
     assert f'"ONEX_WORKSPACE_CONFIG_ROOT={tmp_path}/config"' in service
     assert f'"-m" "{spec["module"]}"' in service
-    assert "TimeoutStartSec=900" in service
+    assert f"TimeoutStartSec={spec['run_timeout_s']}\n" in service
     assert f"OnUnitActiveSec={spec['start_interval']}" in timer
     # The scenario runs `onex` by name: the registry's launcher directory leads the unit's search path.
     assert f'"PATH={tmp_path}/omni/omnibase_infra/scripts:' in service
+
+
+def test_the_r3_install_renders_the_overlay_root_line(tmp_path: Path) -> None:
+    """The R3 service carries the overlay root its delegation run finds the code budget overlay under (OMN-23182)."""
+    unit = "scenario-r3-systemd"
+    spec = UNITS[unit]
+    path, revision = _checkout(tmp_path, spec["entry"])
+    result = HandlerRegistryUnits(base.Recorder()).handle(
+        base.request(
+            tmp_path,
+            unit=unit,
+            mode="install",
+            project_path=str(path),
+            expected_revision=revision,
+            path_overrides={"ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "ov")},
+            ledger_host_name="h201",
+            workspace_config_root=str(tmp_path / "config"),
+        )
+    )
+    assert result.status == "success", result.stderr
+    unit_dir = tmp_path / "home" / ".config/systemd/user"
+    service = (unit_dir / f"{spec['label']}.service").read_text(encoding="utf-8")
+    assert f'"ONEX_SKILL_OVERLAY_ROOTS={tmp_path}/ov"' in service
+
+
+def test_the_r2_install_renders_the_overlay_root_line(tmp_path: Path) -> None:
+    """The R2 service carries the overlay root its delegation run finds the local tier under (OMN-23172)."""
+    unit = "scenario-r2-systemd"
+    entry = "src/omnimarket/nodes/node_delegation_scenario_r2_effect/runtime_scenario_r2_tick.py"
+    path, revision = _checkout(tmp_path, entry)
+    result = HandlerRegistryUnits(base.Recorder()).handle(
+        base.request(
+            tmp_path,
+            unit=unit,
+            mode="install",
+            project_path=str(path),
+            expected_revision=revision,
+            path_overrides={"ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "ov")},
+            ledger_host_name="h201",
+            workspace_config_root=str(tmp_path / "config"),
+        )
+    )
+    assert result.status == "success", result.stderr
+    unit_dir = tmp_path / "home" / ".config/systemd/user"
+    service = (unit_dir / "onex-delegation-scenario-r2.service").read_text(
+        encoding="utf-8"
+    )
+    assert f'"ONEX_SKILL_OVERLAY_ROOTS={tmp_path}/ov"' in service
 
 
 @pytest.mark.parametrize("unit", sorted(UNITS))

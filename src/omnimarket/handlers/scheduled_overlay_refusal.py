@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 
-from omnimarket.handlers.node_overlay_reader import NodeOverlayNotFoundError
+from omnimarket.handlers.node_overlay_reader import NodeOverlayError
 from omnimarket.models.scheduled_overlay import ModelScheduledOverlayRefusal
 
 
@@ -25,7 +25,7 @@ class ScheduledOverlayRefusalLatch:
         self._latched: ModelScheduledOverlayRefusal | None = None
 
     def refuse(
-        self, error: NodeOverlayNotFoundError
+        self, error: NodeOverlayError | RuntimeError
     ) -> ModelScheduledOverlayRefusal | None:
         """Build the typed refusal; log one ERROR line only when the cause is new."""
         refusal = ModelScheduledOverlayRefusal(

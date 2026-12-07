@@ -8,7 +8,7 @@ exception of the same class makes the queue dispatch a lane to mechanize that cl
 The queue is a JSON-lines file in the state directory: one row per case, and a ``resolves`` line that closes a row.
 A case is its class and key: the same open case reported again is one row, so a detector that re-reads it every
 tick never counts it twice; a case that recurs after it was resolved is a new occurrence. On a class's second
-occurrence the emit writes a mechanize brief (every row of the class, verbatim) and starts it detached through the
+occurrence the emit writes a byte-bounded mechanize brief (verbatim history when it fits) and starts it detached through the
 remote-lane runner, once per class; a refused start is recorded unsent and the class's next emit retries it.
 """
 
@@ -40,6 +40,7 @@ from omnimarket.nodes.node_lab_placement_compute.handlers.handler_lab_lane_prior
 from omnimarket.nodes.node_lane_model_policy_compute.handlers.handler_lane_model_policy import (
     require_lane_model,
 )
+from omnimarket.protocols.protocol_ledger_rows_reader import ProtocolLedgerRowsReader
 
 from .models import (
     ModelExceptionCliRequest,
@@ -72,6 +73,12 @@ TICKET = "OMN-17427"
 AUDIENCES = ("operator", "orchestrator")
 # The remote-lane runner is the file ONEX_EXCEPTION_RUNNER names; with none set the queue starts no dispatch.
 RUNNER: Path | None = None
+# A mechanize brief once pasted every row of its class verbatim and reached 455 KB. The brief now pastes the newest
+# rows that fit this bound, and names the queue file that holds the rest. Fields are cut only when the full
+# history exceeds the byte bound; a history that fits keeps every field verbatim.
+BRIEF_MAX_BYTES = 64_000
+FIELD_MAX_CHARS = 2_000
+ROW_FIELDS = ("id", "key", "source", "evidence", "tried", "proposed_fix")
 
 
 def state_dir() -> Path:
@@ -154,24 +161,75 @@ def _brief(
         "(6) SECOND OCCURRENCE BECOMES CODE",
         "",
     ]
-    for row in rows:
-        for field in ("id", "key", "source", "evidence", "tried", "proposed_fix"):
-            lines.append(f"{field}: {row[field]}")
-        lines.append("")
-    lines.extend(
-        [
-            "Build a detector that recognises this class, an actor that resolves it in code, and a scenario in the",
-            "friction replay suite (lane friction-replay-suite) that replays these rows.",
-            "The actor emits to the exception queue (queue_status.py --exception emit) only a case it still cannot resolve.",
-            "A decision row is never resolved by the lane.",
-            "Read PRs only with pr_state_local.py; never merge, arm, rerun or poll CI.",
-            "/omni:pr-handoff the PR; report once at terminal.",
-        ]
-    )
+    tail = [
+        "Build a detector that recognises this class, an actor that resolves it in code, and a scenario in the",
+        "friction replay suite (lane friction-replay-suite) that replays these rows.",
+        "The actor emits to the exception queue (queue_status.py --exception emit) only a case it still cannot resolve.",
+        "A decision row is never resolved by the lane.",
+        "Read PRs only with pr_state_local.py; never merge, arm, rerun or poll CI.",
+        "/omni:pr-handoff the PR; report once at terminal.",
+    ]
+    lines.extend(_bounded_rows(request.state_dir, rows, lines, tail))
+    lines.extend(tail)
     path = request.state_dir / "briefs" / f"{lane}.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
+
+
+def _cut(value: object) -> str:
+    text = str(value)
+    if len(text) <= FIELD_MAX_CHARS:
+        return text
+    return (
+        f"{text[:FIELD_MAX_CHARS]} [cut: {len(text) - FIELD_MAX_CHARS} more characters]"
+    )
+
+
+def _bounded_rows(
+    state_dir: Path,
+    rows: list[dict[str, Any]],
+    head: list[str],
+    tail: list[str],
+) -> list[str]:
+    """The newest rows that fit BRIEF_MAX_BYTES beside the head and tail, in queue order, and a left-out note."""
+
+    def size(block: list[str]) -> int:
+        return sum(len(line.encode("utf-8")) + 1 for line in block)
+
+    budget = BRIEF_MAX_BYTES - size(head) - size(tail)
+    verbatim: list[str] = []
+    verbatim_size = 0
+    for row in rows:
+        block = [f"{field}: {row[field]}" for field in ROW_FIELDS] + [""]
+        block_size = size(block)
+        if verbatim_size + block_size > budget:
+            break
+        verbatim.extend(block)
+        verbatim_size += block_size
+    else:
+        return verbatim
+
+    def note(left_out: int) -> list[str]:
+        return [
+            f"{left_out} rows left out (the oldest of {len(rows)}); full rows and "
+            f"unabridged fields: {state_dir / QUEUE_FILE}.",
+            "",
+        ]
+
+    budget -= size(note(len(rows)))
+    kept: list[list[str]] = []
+    for row in reversed(rows):
+        block = [f"{field}: {_cut(row[field])}" for field in ROW_FIELDS] + [""]
+        if size(block) > budget:
+            break
+        budget -= size(block)
+        kept.append(block)
+    if rows and not kept:
+        raise ValueError("brief metadata leaves no room for the newest exception row")
+    return note(len(rows) - len(kept)) + [
+        line for block in reversed(kept) for line in block
+    ]
 
 
 def _mechanize(request: ModelExceptionEmitRequest, rows: list[dict[str, Any]]) -> str:
@@ -488,15 +546,16 @@ class HandlerStopEvent:
 class HandlerOpenStops:
     """The stops not yet cleared or declared false, and the recorded refusals, for ``stop_gate`` and the read."""
 
-    def __init__(self, *, ledger_path: Path | None = None) -> None:
-        self._ledger_path = ledger_path
+    def __init__(
+        self, *, ledger_reader: ProtocolLedgerRowsReader | None = None
+    ) -> None:
+        self._ledger_reader = ledger_reader
 
     def handle(self, request: ModelOpenStopsRequest) -> ModelOpenStopsResult:
         from omnimarket.models.stop_gate import ModelStopRecord
 
         reports: tuple[str, ...] = ()
-        ledger_path = request.ledger_path or self._ledger_path
-        if ledger_path is not None:
+        if self._ledger_reader is not None:
             from omnimarket.models.model_andon_ledger_holds import (
                 ModelAndonLedgerHoldsRequest,
             )
@@ -506,11 +565,10 @@ class HandlerOpenStops:
             )
 
             reports = (
-                create_handler_andon_ledger_holds()
+                create_handler_andon_ledger_holds(self._ledger_reader)
                 .handle(
                     ModelAndonLedgerHoldsRequest(
                         state_dir=request.state_dir,
-                        ledger_path=ledger_path,
                         now=request.now
                         if request.now is not None
                         else datetime.now(UTC),

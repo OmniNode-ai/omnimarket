@@ -52,19 +52,22 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import UTC, datetime
+from collections.abc import Callable
+from datetime import datetime
 
-from omnimarket.handlers.tenant_model_candidates import selected_key_models
 from omnimarket.models.model_tenant_routing_overlay_backend import (
     ModelTenantRoutingOverlayBackend as ModelTenantRoutingOverlayBackend,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.tenant_key_selection import (
     TENANT_CREDENTIALS_TABLE,
     ProtocolTenantOverlayReader,
-    _select_pool_secret_ref,
+    _select_pool_key_and_models,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.tenant_key_selection import (
     _not_expired as _not_expired,
+)
+from omnimarket.nodes.node_delegation_routing_reducer.tenant_key_selection import (
+    _select_pool_secret_ref as _select_pool_secret_ref,
 )
 from omnimarket.nodes.node_delegation_routing_reducer.tenant_key_selection import (
     _selected_key_model as _selected_key_model,
@@ -160,6 +163,7 @@ def resolve_tenant_overlay(
     task_type: str,
     selector_key: str | None = None,
     now: datetime | None = None,
+    secret_resolvable: Callable[[str], bool] | None = None,
 ) -> ModelTenantRoutingOverlayBackend | None:
     """Resolve a tenant's routing overlay for one ``task_type``, or ``None``.
 
@@ -215,9 +219,7 @@ def resolve_tenant_overlay(
     routing tenant-zero's endpoint to a mis-shapen tenant row would be worse
     than failing loudly.
     """
-    if not tenant_id:
-        return None
-    if db is None:
+    if not tenant_id or db is None:
         return None
     try:
         rows = db.query(
@@ -247,21 +249,19 @@ def resolve_tenant_overlay(
         return None
     row = rows[0]
     provider = _optional_str(row.get("provider"))
-    secret_ref = _select_pool_secret_ref(
+    picked = _select_pool_key_and_models(
         db,
         tenant_id=tenant_id,
         provider=provider,
         overlay_secret_ref=_optional_str(row.get("secret_ref")),
-        selector_key=selector_key,
-        now=now if now is not None else datetime.now(UTC),
-    )
-    models = selected_key_models(
-        db,
-        tenant_id=tenant_id,
-        provider=provider,
-        secret_ref=secret_ref,
         overlay_model=str(row["model_name"]),
+        selector_key=selector_key,
+        now=now,
+        secret_resolvable=secret_resolvable,
     )
+    if picked is None:
+        return None
+    secret_ref, models = picked
     return ModelTenantRoutingOverlayBackend(
         tenant_id=str(row["tenant_id"]),
         # OMN-17372: the REQUESTED task type, not the stored one. A sentinel
@@ -292,9 +292,7 @@ def _optional_int(value: object) -> int | None:
         return None
     if isinstance(value, bool):
         raise ValueError(f"expected an int-like value, got bool: {value!r}")
-    if isinstance(value, int):
-        return value
-    if isinstance(value, str):
+    if isinstance(value, int | str):
         return int(value)
     raise ValueError(
         f"expected an int-like value, got {type(value).__name__}: {value!r}"

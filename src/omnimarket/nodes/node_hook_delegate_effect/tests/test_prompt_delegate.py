@@ -14,7 +14,9 @@ Spec: OMN-23413 Amendment 9. Failure modes, each caught below:
   P7  that history repeats or grows without bound.
   S1  an accepted answer only adds context, so Claude still runs (and is billed)
       for the same prompt. decision "block" makes Claude Code skip the model call
-      (verified 2026-11-13: num_turns 0, total_cost_usd 0).
+      (verified 2026-11-13: num_turns 0, total_cost_usd 0), but it also draws a
+      yellow "operation blocked by hook" warning, so OMN-26776 delivers the answer
+      as additionalContext and Claude replies with it.
   S2  a prompt that passes through prints anything but context for Claude.
   L1  the prompt is graded by the task class's rubric: a short decline was
       vetoed and retried down the ladder (run a165bc2e: 4 attempts, 48 s) and a
@@ -125,10 +127,8 @@ def test_receipt_and_correlation_identity_are_not_interchanged(wrapped: bool) ->
     result = _ask(_Cli(doc), "Explain how a mutex differs from a semaphore")
     assert result.run_id == "receipt-run"
     assert result.correlation_id == correlation
-    reason = json.loads(result.hook_output)["reason"]
+    reason = _shown(result.hook_output)
     assert "run receipt-run" in reason
-    assert f"correlation {correlation}" in reason
-    assert f"/workflow?correlation_id={correlation}" in reason
     assert f"onex dashboard open --correlation-id {correlation}" in reason
 
 
@@ -208,18 +208,31 @@ def test_sensitive_conversation_is_never_sent_with_the_prompt(tmp_path: Path) ->
     assert "How do TCP and UDP differ?" in _task(argv)
 
 
-def test_any_prompt_is_delegated_and_its_answer_blocks_claude() -> None:
-    """P1, S1: a greeting has no delegatable intent; it is delegated anyway, and the
-    accepted answer blocks the prompt with the answer, model and run id."""
+def _shown(hook_output: str) -> str:
+    """What the answered prompt hands Claude: context, never a block (OMN-26776)."""
+    out = json.loads(hook_output)
+    assert "decision" not in out
+    assert "reason" not in out
+    assert set(out) == {"hookSpecificOutput"}
+    assert out["hookSpecificOutput"]["hookEventName"] == "UserPromptSubmit"
+    shown = out["hookSpecificOutput"]["additionalContext"]
+    assert isinstance(shown, str)
+    return shown
+
+
+def test_any_prompt_is_delegated_and_its_answer_reaches_the_user() -> None:
+    """P1, S1, OMN-26776 AC1 and AC2: a greeting has no delegatable intent; it is
+    delegated anyway. Claude Code draws every "block" as a yellow "operation blocked
+    by hook" warning, so the answer is non-blocking context that orders Claude to
+    reply with exactly the answer, which names the model and run id."""
     cli = _Cli(_doc("Hello! How can I help?", "r-hi"))
     result = _ask(cli, "hello there, how are you today?")
     assert result.outcome is EnumPromptDelegateOutcome.ANSWERED
-    out = json.loads(result.hook_output)
-    assert out["decision"] == "block"
-    assert out["reason"].startswith("Hello! How can I help?")
-    assert "Qwen3.8-27B" in out["reason"]
-    assert "run r-hi" in out["reason"]
-    assert "@claude" in out["reason"]
+    shown = _shown(result.hook_output)
+    assert "Hello! How can I help?" in shown
+    assert "Qwen3.8-27B" in shown
+    assert "run r-hi" in shown
+    assert "@claude" in shown
     ((argv, _),) = cli.calls
     assert "--task-type" not in argv
 
@@ -443,7 +456,7 @@ def test_informational_questions_still_show_the_delegated_answer(prompt: str) ->
     result = _ask(cli, prompt)
     assert result.outcome is EnumPromptDelegateOutcome.ANSWERED
     assert len(cli.calls) == 1
-    assert _ANSWER in json.loads(result.hook_output)["reason"]
+    assert _ANSWER in _shown(result.hook_output)
 
 
 def test_a_correction_receives_delegated_history_once_without_another_model_call() -> (

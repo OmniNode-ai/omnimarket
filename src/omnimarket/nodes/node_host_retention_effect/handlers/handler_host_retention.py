@@ -14,7 +14,7 @@ import fnmatch
 import os
 import re
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -28,6 +28,7 @@ from omnimarket.handlers.node_overlay_reader import (
 )
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_pass import (
     _Pass,
+    describe_error,
 )
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports import (
     ArchivePort,
@@ -38,6 +39,7 @@ from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports i
     read_references_portable,
 )
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_uv_cache_cap import (
+    evict_for_free_disk,
     evict_over_cap,
 )
 from omnimarket.nodes.node_host_retention_effect.models.model_host_retention import (
@@ -56,6 +58,7 @@ from omnimarket.nodes.node_host_retention_effect.models.model_host_retention imp
     ModelTerminalGuard,
     ModelUvBucketBound,
     ModelUvCache,
+    ModelUvFreeDiskRule,
 )
 from omnimarket.nodes.node_retention_cleanup.handlers.handler_file_retention import (
     load_file_policy,
@@ -101,7 +104,7 @@ def load_overlay(overlay_file: str = "") -> ModelHostRetentionOverlay:
             document = yaml.safe_load(Path(overlay_file).read_text(encoding="utf-8"))
         except (OSError, UnicodeError, yaml.YAMLError) as exc:
             raise RefusalError(
-                f"overlay {overlay_file} is unreadable ({type(exc).__name__})"
+                f"overlay {overlay_file} is unreadable ({describe_error(exc)})"
             ) from None
         if not isinstance(document, dict):
             raise RefusalError(
@@ -189,20 +192,45 @@ def consent_archive_roots() -> dict[str, str]:
     return {path: ", ".join(names) for path, names in labels.items()}
 
 
+def _outside_lane_run_roots(
+    row: ModelHostRetention, age: ModelAgeClass, lane_run_roots_only: bool
+) -> bool:
+    """True when the pass is restricted to lane run roots and this lane_results class is not on one."""
+    return (
+        lane_run_roots_only
+        and age.kind == "lane_results"
+        and age.root not in row.lane_run_roots
+    )
+
+
 def validate_declarations(
     row: ModelHostRetention,
     bounds: ModelRetentionBounds,
     consent_roots: Mapping[str, str] | None = None,
+    classes: Collection[str] = (),
+    lane_run_roots_only: bool = False,
 ) -> list[str]:
     """Every refusal text for a host row (empty when valid).
 
     ``consent_roots`` defaults to the folders node_retention_cleanup's policy archives: a lane_results
     class on one of them that does not archive is refused.
+
+    ``classes`` is the classes the pass is asked to run (empty: every class). A declaration is checked for each
+    class that runs and for no other: a pass that only trims the uv cache never touches the runner roots, and a
+    declaration it never reads cannot make a removal unsafe. Every check of a class that runs applies in full.
+    ``lane_run_roots_only`` leaves out the lane_results classes that are not on a declared lane run root.
     """
+
+    def runs(kind: str) -> bool:
+        return not classes or kind in classes
+
     refusals: list[str] = row.consent_refusals(
-        consent_archive_roots() if consent_roots is None else consent_roots
+        consent_archive_roots() if consent_roots is None else consent_roots,
+        classes,
     )
     for age in row.age_classes:
+        if not runs(age.kind) or _outside_lane_run_roots(row, age, lane_run_roots_only):
+            continue
         try:
             _check_declared_path(
                 age.root, bounds.root_leaf_names[age.kind], "age class root"
@@ -225,7 +253,7 @@ def validate_declarations(
             refusals.append(
                 f"{age.name}: index_db {age.index_db!r} must sit directly inside the root"
             )
-    for group in row.runner_groups:
+    for group in row.runner_groups if runs("runner_work") else ():
         for runner_id in group.ids:
             if not _RUNNER_ID.fullmatch(runner_id):
                 refusals.append(f"runner id {runner_id!r} must match [A-Za-z0-9_-]+")
@@ -255,25 +283,31 @@ def validate_declarations(
                 refusals.append(
                     f"container root {container_root!r} is not under an allowed container root"
                 )
-    for cache in row.uv_caches:
+    for cache in row.uv_caches if runs("uv_cache") else ():
         try:
             _check_declared_path(
                 cache.path, bounds.root_leaf_names["uv_cache"], "uv cache path"
             )
         except RefusalError as exc:
             refusals.append(str(exc))
-        cap = cache.cap
-        if cap is not None:
-            for bucket in cap.buckets:
+        if cache.timeout_seconds > bounds.uv_cache_max_timeout_seconds:
+            refusals.append(
+                f"uv cache {cache.path}: timeout_seconds {cache.timeout_seconds:g} is above the "
+                f"contract maximum {bounds.uv_cache_max_timeout_seconds:g}"
+            )
+        for label, rule in (("cap", cache.cap), ("free_disk", cache.free_disk)):
+            if rule is None:
+                continue
+            for bucket in rule.buckets:
                 if bucket not in bounds.uv_evictable_buckets:
                     refusals.append(
-                        f"uv cache {cache.path}: cap bucket {bucket!r} is not named by "
+                        f"uv cache {cache.path}: {label} bucket {bucket!r} is not named by "
                         f"the contract, which allows only "
                         f"{', '.join(sorted(bounds.uv_evictable_buckets)) or 'none'}"
                     )
-            if cap.keep_days < bounds.min_keep_days:
+            if rule.keep_days < bounds.min_keep_days:
                 refusals.append(
-                    f"uv cache {cache.path}: cap keep_days {cap.keep_days} is below the "
+                    f"uv cache {cache.path}: {label} keep_days {rule.keep_days} is below the "
                     f"contract minimum {bounds.min_keep_days}"
                 )
     return refusals
@@ -370,6 +404,9 @@ def _age_class(
     archive_root = archive.root() if age.archive else None
     archive_unavailable_reported = False
     for entry in sorted(root.iterdir(), key=lambda item: item.name):
+        if out.spent():
+            out.errors.append(f"{age.name}: time budget spent")
+            break
         try:
             info = entry.lstat()
         except OSError:
@@ -415,15 +452,14 @@ def _age_class(
         dest: Path | None = None
         if age.archive:
             if archive_root is None:
-                if dry_run:
-                    # One error per class, not per entry: a dry run removes nothing anyway.
-                    if not archive_unavailable_reported:
-                        out.errors.append(
-                            f"{age.name}: archive root unavailable: a real run would "
-                            "remove nothing"
-                        )
-                        archive_unavailable_reported = True
-                else:
+                # One error per class, not per entry: the dry run and the real run both say so.
+                if not archive_unavailable_reported:
+                    out.errors.append(
+                        f"{age.name}: archive root unavailable: a real run would "
+                        "remove nothing"
+                    )
+                    archive_unavailable_reported = True
+                if not dry_run:
                     out.keep(age.name, path, "archive_unavailable")
                     continue
             else:
@@ -449,7 +485,7 @@ def _age_class(
             try:
                 result = store.forget(age.index_db, path)
             except OSError as exc:
-                out.errors.append(f"{entry}: {type(exc).__name__}")
+                out.errors.append(f"{entry}: {describe_error(exc)}")
                 continue
             if result == "locked":
                 out.keep(age.name, path, "store_locked")
@@ -462,15 +498,15 @@ def _age_class(
                     continue
                 archive.verify(entry, dest)
             except OSError as exc:
-                out.errors.append(f"{entry}: archive {type(exc).__name__}")
+                out.errors.append(f"{entry}: archive {describe_error(exc)}")
                 continue
             out.archived_one(age.name)
         try:
             _remove(entry, uid)
         except OSError as exc:
-            out.errors.append(f"{entry}: {type(exc).__name__}")
+            out.errors.append(f"{entry}: {describe_error(exc)}")
             continue
-        out.done(age.name, size)
+        out.done(age.name, size, path)
 
 
 def _runner_mount(
@@ -515,7 +551,7 @@ def _runner_mount(
                     container, group.container_user, container_path
                 )
             except OSError as exc:
-                out.errors.append(f"{entry}: {type(exc).__name__}")
+                out.errors.append(f"{entry}: {describe_error(exc)}")
                 continue
             if os.path.lexists(entry):
                 out.errors.append(f"{entry}: still present")
@@ -562,6 +598,40 @@ def _runner_group(
                 )
 
 
+def _uv_cache_free_disk(
+    cache: ModelUvCache,
+    rule: ModelUvFreeDiskRule,
+    *,
+    now: float,
+    dry_run: bool,
+    buckets: dict[str, ModelUvBucketBound],
+    refs: ProcessReferences | None,
+    ports: HostRetentionPorts,
+    out: _Pass,
+) -> None:
+    """The free-disk and age rule: one disk read, and the cache is walked only when the disk is low (never sized, never pruned)."""
+    try:
+        free = ports.disk.reading(cache.path).free_bytes
+    except OSError as exc:
+        out.os_error(UV_CACHE, cache.path, exc)
+        return
+    if free >= rule.min_free_gib * _GIB:
+        out.keep(UV_CACHE, cache.path, "free_disk_ok")
+        return
+    out.under_bar = out.under_bar or not dry_run
+    evict_for_free_disk(
+        cache,
+        rule,
+        free_bytes=free,
+        now=now,
+        dry_run=dry_run,
+        buckets=buckets,
+        refs=refs,
+        ports=ports,
+        out=out,
+    )
+
+
 def _uv_cache(
     cache: ModelUvCache,
     *,
@@ -576,14 +646,30 @@ def _uv_cache(
     if not Path(cache.path).is_dir():
         out.errors.append(f"{cache.path}: absent")
         return
+    if cache.free_disk is not None:
+        _uv_cache_free_disk(
+            cache,
+            cache.free_disk,
+            now=now,
+            dry_run=dry_run,
+            buckets=buckets,
+            refs=refs,
+            ports=ports,
+            out=out,
+        )
+        return
+    min_gib = cache.min_gib
+    if min_gib is None:  # the model admits exactly one of min_gib and free_disk
+        out.errors.append(f"{cache.path}: no uv cache rule declared")
+        return
     try:
         size = ports.uv_cache.size_bytes(
-            cache.uv_binary, cache.path, cache.timeout_seconds
+            cache.uv_binary, cache.path, out.remaining(cache.timeout_seconds)
         )
     except OSError as exc:
-        out.errors.append(f"{cache.path}: {type(exc).__name__}")
+        out.os_error(UV_CACHE, cache.path, exc)
         return
-    if size < cache.min_gib * _GIB:
+    if size < min_gib * _GIB:
         # Below min_gib the cache is also under cap_gib (the model validates cap_gib >= min_gib),
         # so the cap pass has nothing to do here either.
         out.keep(UV_CACHE, cache.path, "below_min")
@@ -613,14 +699,17 @@ def _uv_cache(
     after = size
     try:
         ports.uv_cache.prune(
-            cache.uv_binary, cache.path, cache.ci_prune, cache.timeout_seconds
+            cache.uv_binary,
+            cache.path,
+            cache.ci_prune,
+            out.remaining(cache.timeout_seconds),
         )
         after = ports.uv_cache.size_bytes(
-            cache.uv_binary, cache.path, cache.timeout_seconds
+            cache.uv_binary, cache.path, out.remaining(cache.timeout_seconds)
         )
     except OSError as exc:
         # The cap has its own guards and does not depend on the prune: it measures from the size read before the prune.
-        out.errors.append(f"{cache.path}: {type(exc).__name__}")
+        out.os_error(UV_CACHE, cache.path, exc)
     else:
         out.done(UV_CACHE, max(0, size - after))
     evict_over_cap(
@@ -669,7 +758,10 @@ class HandlerHostRetention:
         references: Callable[[], ProcessReferences | None] = read_references_portable,
         ports: HostRetentionPorts | None = None,
         uid: int | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
+        self.clock = clock
+        self.on_removed: Callable[[str, str, int], None] | None = None
         self.now = now
         self.references = references
         self.ports = ports
@@ -689,7 +781,12 @@ class HandlerHostRetention:
         try:
             bounds = load_bounds()
             row = host_row(load_overlay(request.overlay_file), request.host_name)
-            refusals = validate_declarations(row, bounds)
+            refusals = validate_declarations(
+                row,
+                bounds,
+                classes=request.classes,
+                lane_run_roots_only=request.lane_run_roots_only,
+            )
         except (RefusalError, ValidationError, NodeOverlayError) as exc:
             return self._refused(request, str(exc)[:300])
         if refusals:
@@ -700,15 +797,25 @@ class HandlerHostRetention:
         def runs(kind: str) -> bool:
             return not wanted or kind in wanted
 
-        out = _Pass()
+        out = _Pass(on_removed=self.on_removed, clock=self.clock)
+        total_deadline: float | None = None
+        if request.class_budget_seconds > 0:
+            total_deadline = self.clock() + request.class_budget_seconds
+            out.deadline = total_deadline
         before = _disk_readings(_declared_paths(row), ports)
         now = self.now()
         unreadable = 0
-        age_classes = [age for age in row.age_classes if runs(age.kind)]
+        age_classes = [
+            age
+            for age in row.age_classes
+            if runs(age.kind)
+            and not _outside_lane_run_roots(row, age, request.lane_run_roots_only)
+        ]
         # The uv cache cap pass guards its evictions with the same process references the age
         # classes read, so it is read once for both (and not at all when neither needs it).
         wants_uv_cap = runs("uv_cache") and any(
-            cache.cap is not None for cache in row.uv_caches
+            cache.cap is not None or cache.free_disk is not None
+            for cache in row.uv_caches
         )
         refs = self.references() if (age_classes or wants_uv_cap) else None
         if age_classes:
@@ -738,7 +845,13 @@ class HandlerHostRetention:
                 closures: dict[
                     ModelLedgerLoader, dict[str, LaneLedgerState] | None
                 ] = {}
-                for age in age_classes:
+                for position, age in enumerate(age_classes):
+                    if total_deadline is not None:
+                        # Each age class gets an equal share of what is left of the kind's budget (OMN-26097):
+                        # a slow first class cannot starve the classes after it, and an unused share carries on.
+                        now_s = self.clock()
+                        left = max(0.0, total_deadline - now_s)
+                        out.deadline = now_s + left / (len(age_classes) - position)
                     terminal = age.terminal
                     states: dict[str, LaneLedgerState] | None = None
                     if terminal is not None:
@@ -769,6 +882,7 @@ class HandlerHostRetention:
                         host=request.host_name,
                         out=out,
                     )
+        out.deadline = total_deadline
         if runs("runner_work"):
             for group in row.runner_groups:
                 _runner_group(
@@ -808,10 +922,13 @@ class HandlerHostRetention:
             )
             for name in out.ran
         )
+        # A tick with an uv cache OSError, or a real run that found a free-disk cache under its placement bar and freed 0 bytes there,
+        # failed: it is never read as ok (h105, 2026-11-30: exit 3, 0 bytes freed, class status ok, nothing alarmed).
+        failed = out.uv_failed or (out.under_bar and out.freed.get(UV_CACHE, 0) == 0)
         return ModelHostRetentionResult(
             host=request.host_name,
             dry_run=request.dry_run,
-            status="ok",
+            status="failed" if failed else "ok",
             items=tuple(sorted(out.items, key=lambda i: (i.class_name, i.path))),
             kept=tuple(out.kept),
             totals=totals,
@@ -821,5 +938,6 @@ class HandlerHostRetention:
             if request.dry_run
             else _disk_readings(_declared_paths(row), ports),
             errors=tuple(out.errors),
+            error_details=tuple(out.error_details),
             unreadable_process_count=unreadable,
         )

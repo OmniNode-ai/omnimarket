@@ -40,6 +40,9 @@ from omnimarket.models.delegation.model_delegation_target import (
     ModelDelegationTargetResult,
 )
 from omnimarket.nodes.node_model_router import HandlerModelRouter, ModelRoutingRequest
+from omnimarket.protocols.protocol_local_rung_dispatch import (
+    ProtocolLocalRungDispatch,
+)
 from omnimarket.protocols.protocol_overlay_document import ProtocolOverlayDocument
 from omnimarket.protocols.protocol_process_environment import (
     ProtocolProcessEnvironment,
@@ -68,9 +71,15 @@ def load_delegation_config(
 
 
 class HandlerClaudeCodeArguments:
-    """Claude Code session; the agent retains its permission checks."""
+    """Claude Code session; the agent retains its permission checks.
 
-    def argv(self, request: ModelDelegationTargetRequest, *, model: str) -> list[str]:
+    ``request`` is unused here: a text-only harness call (OMN-26219) has no
+    repository or commit, so it passes ``None``.
+    """
+
+    def argv(
+        self, request: ModelDelegationTargetRequest | None, *, model: str
+    ) -> list[str]:
         return [
             "claude",
             "-p",
@@ -317,7 +326,9 @@ class HandlerDelegationTarget:
         event_bus: Any,
         config: dict[str, Any] | None = None,
         dependencies: Mapping[str, object] | None = None,
+        local_rung: ProtocolLocalRungDispatch | None = None,
     ) -> None:
+        self._local_rung = local_rung
         self._bus = event_bus
         self._given = (config, dependencies)
         self._resolved: tuple[dict[str, Any], ProtocolProcessEnvironment] | None = None
@@ -380,7 +391,34 @@ class HandlerDelegationTarget:
             timeout = min(timeout, request.timeout_seconds)
         if request.target == "model-call":
             return await self._model_call(request, site, timeout)
+        if request.target == "lab-agent":
+            return await self._lab_agent(request, timeout)
         return await self._agent_session(request, site, timeout)
+
+    async def _lab_agent(
+        self, request: ModelDelegationTargetRequest, timeout: float
+    ) -> ModelDelegationTargetResult:
+        """The local tier's lane: the least-busy local model through the plain local rung, no checkout (OMN-26775)."""
+        from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_lab_agent_local_rung import (
+            HandlerLabAgentLocalRung,
+        )
+
+        rung = self._local_rung or HandlerLabAgentLocalRung()
+        receipt = await rung.dispatch(
+            prompt=request.brief, task_type="document", timeout_seconds=timeout
+        )
+        done = receipt.exit_cause == "completed"
+        return ModelDelegationTargetResult(
+            request_id=request.request_id,
+            target=request.target,
+            status="completed" if done else "failed",
+            content=receipt.answer,
+            exit_code=0 if done else 1,
+            model_used=receipt.model,
+            commit_sha=request.commit_sha,
+            duration_seconds=receipt.wall_seconds,
+            detail=receipt.detail,
+        )
 
     async def _model_call(
         self,

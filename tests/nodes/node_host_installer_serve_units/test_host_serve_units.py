@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from omnimarket.handlers.work_root_volume_bar import ModelVolumeReading
 from omnimarket.models.overlay_keys import ModelLabHostsTable
 from omnimarket.nodes.node_host_installer_serve_units.handlers.handler_serve_units import (
     NODE_DIR,
@@ -24,12 +25,20 @@ from omnimarket.nodes.node_host_installer_serve_units.models.model_serve_units i
 )
 
 ROOTS_ENV = "ONEX_SKILL_OVERLAY_ROOTS"
+GIB = 1024**3
 SERVE_ENV = "serve-a.env"
 REFRESH_ENV = "refresh-a.env"
 SERVE_UNIT = "unit-a.service"
 REFRESH_UNIT = "unit-b.service"
 KB_VARIABLE = "KB_CLONE_PATH"
 CONFIG_ROOT_VARIABLE = "ONEX_WORKSPACE_CONFIG_ROOT"
+
+
+def _quiet_volume(path: Path) -> ModelVolumeReading:
+    """A volume at 30 percent used, so a test's outcome does not depend on the runner's own disk."""
+    return ModelVolumeReading(
+        path=str(path), used_bytes=300 * GIB, available_bytes=700 * GIB
+    )
 
 
 def _overlay(roots: dict[str, list[str]]) -> ModelServeUnitsOverlay:
@@ -80,6 +89,8 @@ class Host:
         (self.kb / ".git").mkdir(parents=True)
         self.commands: list[list[str]] = []
         self.linger, self.probe_rc, self.active = linger, probe_rc, "inactive\n"
+        # What the host answers about the running serve: its start, the serve clone's HEAD commit time, its children.
+        self.started, self.head_time, self.children = 2_000, 1_000, 0
         self.roots = {
             "pool-a": ["$OMNI_HOME/plugin-overlays", "$OMNI_HOME/private-overlays"]
         }
@@ -98,6 +109,15 @@ class Host:
             return subprocess.CompletedProcess(argv, 0, f"{self.linger}\n", "")
         if argv[:3] == ["systemctl", "--user", "is-active"]:
             return subprocess.CompletedProcess(argv, 0, self.active, "")
+        if argv[:3] == ["systemctl", "--user", "show"]:
+            if "MainPID" in argv:
+                return subprocess.CompletedProcess(argv, 0, "4242\n", "")
+            return subprocess.CompletedProcess(argv, 0, f"@{self.started}\n", "")
+        if argv[:1] == ["git"] and "log" in argv:
+            return subprocess.CompletedProcess(argv, 0, f"{self.head_time}\n", "")
+        if argv[:1] == ["pgrep"]:
+            kids = "".join(f"{5000 + n}\n" for n in range(self.children))
+            return subprocess.CompletedProcess(argv, 0 if kids else 1, kids, "")
         return subprocess.CompletedProcess(argv, 0, "ok\n", "")
 
     def table(
@@ -127,6 +147,7 @@ class Host:
             "hosts": kw.pop("hosts", self.table),
             "overlay": kw.pop("overlay", lambda: _overlay(self.roots)),
             "user": lambda: "lab",
+            "volume": kw.pop("volume", _quiet_volume),
             **kw,
         }
 
@@ -224,6 +245,51 @@ def test_second_install_changes_nothing_and_restarts_nothing(tmp_path: Path) -> 
     assert again.changed is False
     assert "no change" in again.stdout
     assert not [c for c in host.commands if "restart" in c or "daemon-reload" in c]
+
+
+def _installed_and_running(tmp_path: Path) -> Host:
+    host = Host(tmp_path)
+    host.handler().handle(host.request(mode="install"))
+    host.commands.clear()
+    host.active = "active\n"
+    return host
+
+
+def _restarts(host: Host) -> list[list[str]]:
+    return [c for c in host.commands if c[:3] == ["systemctl", "--user", "restart"]]
+
+
+def test_install_restarts_a_serve_started_before_its_clone_head_commit(
+    tmp_path: Path,
+) -> None:
+    host = _installed_and_running(tmp_path)
+    host.started, host.head_time = 1_000, 2_000
+    result = host.handler().handle(host.request(mode="install"))
+    assert result.status == "success", result.stderr
+    assert result.changed is True
+    assert [c[3] for c in _restarts(host)] == [SERVE_UNIT, REFRESH_UNIT]
+
+
+def test_install_leaves_a_serve_started_after_its_clone_head_commit(
+    tmp_path: Path,
+) -> None:
+    host = _installed_and_running(tmp_path)
+    result = host.handler().handle(host.request(mode="install"))
+    assert result.changed is False
+    assert not _restarts(host)
+
+
+def test_install_holds_the_restart_while_the_serve_runs_a_lab_work_unit(
+    tmp_path: Path,
+) -> None:
+    host = _installed_and_running(tmp_path)
+    host.started, host.head_time, host.children = 1_000, 2_000, 1
+    result = host.handler().handle(host.request(mode="install"))
+    assert result.status == "success", result.stderr
+    assert result.reason == "serve-restart-held"
+    assert result.changed is False
+    assert "held" in result.stdout
+    assert not _restarts(host)
 
 
 def test_uninstall_removes_what_install_wrote(tmp_path: Path) -> None:
@@ -334,6 +400,7 @@ def test_host_command_failure_ends_the_run_with_its_status(tmp_path: Path) -> No
         hosts=host.table,
         overlay=lambda: _overlay(host.roots),
         user=lambda: "lab",
+        volume=_quiet_volume,
     ).handle(host.request(mode="install"))
     assert result.status == "failure"
     assert result.exit_code == 5

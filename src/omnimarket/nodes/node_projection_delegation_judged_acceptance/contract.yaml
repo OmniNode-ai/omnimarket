@@ -53,3 +53,9 @@ outputs:
     type: int
   underpowered_cell_count:
     type: int
+
+runtime_dispatch:
+  # A pure fold with no subscription yet; the writer change that subscribes it is separate.
+  on_demand:
+    command: uv run onex node node_projection_delegation_judged_acceptance --input <request.json>
+    owner: OmniNode Platform Team

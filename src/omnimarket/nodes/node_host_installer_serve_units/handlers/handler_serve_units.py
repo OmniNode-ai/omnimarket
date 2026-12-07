@@ -12,8 +12,11 @@ from __future__ import annotations
 
 import getpass
 import os
+import plistlib
+import re
 import shlex
 import subprocess
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -22,6 +25,18 @@ import yaml
 
 from omnimarket.handlers.node_overlay_reader import load_structured_overlay
 from omnimarket.handlers.overlay_keys import resolve_lab_hosts_table
+from omnimarket.handlers.work_root_volume_bar import (
+    VolumeReader,
+    WorkRootVolumeError,
+    read_live_volume,
+    refuse_work_root_over_bar,
+)
+from omnimarket.handlers.worktree_root_link import (
+    WorktreeRootPlan,
+    WorktreeRootRefusalError,
+    apply_worktree_root,
+    plan_worktree_root,
+)
 from omnimarket.models.overlay_keys import ModelLabHostRow, ModelLabHostsTable
 from omnimarket.nodes.node_host_installer_serve_units.models.model_serve_units import (
     ModelServeUnitsOverlay,
@@ -99,10 +114,34 @@ def _quoted_env_value(argv: str) -> str:
     return '"' + argv.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def _lines_of(text: str) -> dict[str, str]:
+    """The ``NAME=value`` lines of a rendered environment file, its comment lines left out."""
+    return dict(
+        line.split("=", 1)
+        for line in text.splitlines()
+        if "=" in line and not line.startswith("#")
+    )
+
+
+def _elapsed_seconds(etime: str) -> int | None:
+    """``ps -o etime=`` as seconds: ``[[dd-]hh:]mm:ss``, or bare seconds."""
+    found = re.fullmatch(r"(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)|(\d+)", etime)
+    if found is None:
+        return None
+    if found.group(5) is not None:
+        return int(found.group(5))
+    days, hours, minutes, seconds = (int(g or 0) for g in found.groups()[:4])
+    return ((days * 24 + hours) * 60 + minutes) * 60 + seconds
+
+
 def _tail(path: Path, lines: int) -> str:
     return "".join(
         path.read_text(encoding="utf-8", errors="replace").splitlines(True)[-lines:]
     )
+
+
+UNLOAD_POLLS = 20
+UNLOAD_POLL_SECONDS = 0.5
 
 
 class HandlerServeUnits:
@@ -116,7 +155,15 @@ class HandlerServeUnits:
         overlay: OverlayLoader = load_node_overlay,
         user: Callable[[], str] = getpass.getuser,
         contract_path: Path | None = None,
+        volume: VolumeReader = read_live_volume,
+        uid: Callable[[], int] = os.getuid,
+        clock: Callable[[], float] = time.time,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
+        self._sleep = sleep
+        self._volume = volume
+        self._uid = uid
+        self._clock = clock
         self._run = run
         self._hosts = hosts
         self._overlay = overlay
@@ -128,6 +175,11 @@ class HandlerServeUnits:
     def handle(self, request: ModelServeUnitsRequest) -> ModelServeUnitsResult:
         try:
             declared = self._overlay()
+            if request.platform == "launchd" and request.mode in (
+                "status",
+                "uninstall",
+            ):
+                return self._launchd_status_or_uninstall(request, declared)
             if request.mode == "status":
                 return self._status(request, declared)
             if request.mode == "uninstall":
@@ -203,7 +255,7 @@ class HandlerServeUnits:
             raise RefusalError(
                 2, "no-bus-lane", "the lab_hosts overlay declares no bus_lane"
             )
-        if row.local:
+        if row.local and request.platform == "systemd":
             raise RefusalError(
                 64,
                 "local-host",
@@ -324,17 +376,38 @@ class HandlerServeUnits:
                 )
         kb_path = self._knowledge_base(request, row, declared)
         lane_values = self._lane_values(row, request.registry_root, declared)
+        work_root = self._work_root(request, row)
+        lane_roots = self._lane_roots(row)
+        try:
+            worktrees = plan_worktree_root(
+                request.registry_root, row.lab_worktree_root, volume=self._volume
+            )
+        except WorktreeRootRefusalError as exc:
+            raise RefusalError(exc.code, exc.reason, str(exc)) from exc
         texts = self._render(
-            request, declared, row, bus_lane, overlay_roots, kb_path, lane_values
+            request,
+            declared,
+            row,
+            bus_lane,
+            overlay_roots,
+            kb_path,
+            lane_values,
+            work_root,
+            lane_roots,
         )
         if request.mode == "dry-run":
+            if request.platform == "launchd":
+                texts = self._plists(request, declared, texts)
             return ModelServeUnitsResult(
                 unit=request.unit,
                 mode=request.mode,
                 status="success",
                 stdout="".join(texts.values()),
                 environments=texts,
+                worktree_root=worktrees.state(dry_run=True),
             )
+        if request.platform == "launchd":
+            return self._write_launchd(request, declared, texts, work_root, worktrees)
         user = self._user()
         linger = self._run(["loginctl", "show-user", user, "-p", "Linger", "--value"])
         if (linger.stdout or "").rstrip("\n") != "yes":
@@ -343,7 +416,38 @@ class HandlerServeUnits:
                 "linger-off",
                 f"linger is off; run: sudo loginctl enable-linger {user}",
             )
-        return self._write(request, declared, texts)
+        return self._write(request, declared, texts, work_root, worktrees)
+
+    def _work_root(self, request: ModelServeUnitsRequest, row: ModelLabHostRow) -> Path:
+        """The serve unit's lane work root: the host row's declared root, else the home directory's, refused above the volume bar."""
+        root = (
+            Path(row.lab_work_root)
+            if row.lab_work_root
+            else Path(request.home) / str(self._unit["work_directory"])
+        )
+        try:
+            refuse_work_root_over_bar(root, reader=self._volume)
+        except WorkRootVolumeError as exc:
+            raise RefusalError(75, "work-root-volume-over-bar", str(exc)) from exc
+        return root
+
+    def _lane_roots(self, row: ModelLabHostRow) -> list[str]:
+        """The serve environment lines for the row's declared temp and cache roots, each refused above the volume bar."""
+        lines: list[str] = []
+        for key, declared, reason in (
+            ("TMPDIR", row.lab_tmp_root, "tmp-root-volume-over-bar"),
+            ("XDG_CACHE_HOME", row.lab_cache_root, "cache-root-volume-over-bar"),
+        ):
+            if declared is None:
+                continue
+            try:
+                refuse_work_root_over_bar(Path(declared), reader=self._volume)
+            except WorkRootVolumeError as exc:
+                raise RefusalError(75, reason, str(exc)) from exc
+            lines.append(f"{key}={declared}")
+            if key == "XDG_CACHE_HOME":
+                lines.append(f"UV_CACHE_DIR={declared}/uv")
+        return lines
 
     def _render(
         self,
@@ -354,15 +458,19 @@ class HandlerServeUnits:
         overlay_roots: str,
         kb_path: str,
         lane_values: dict[str, str],
+        work_root: Path,
+        lane_roots: list[str],
     ) -> dict[str, str]:
         unit = self._unit
-        path = str(unit["path"]).format(home=request.home)
+        path = str(
+            unit["launchd"]["path"] if request.platform == "launchd" else unit["path"]
+        ).format(home=request.home)
         root = request.registry_root
 
         def header(entry: ModelUnitDeclaration) -> str:
             return str(unit["header"]).format(ticket=entry.ticket)
 
-        def lab_lines(lane: str, work_directory: str) -> list[str]:
+        def lab_lines(lane: str, lane_work_root: str) -> list[str]:
             lines = [
                 f"OMNIBASE_PATH={request.serve_root}",
                 f"LAB_WORK_HOST_NAME={row.name}",
@@ -375,11 +483,12 @@ class HandlerServeUnits:
                 lines.append(f"OMNI_HOME={root}")
                 lines.extend(f"{key}={value}" for key, value in lane_values.items())
             lines.append(f"{SKILL_OVERLAY_ROOTS_ENV}={overlay_roots}")
-            lines.append(f"LAB_WORK_ROOT={request.home}/{work_directory}")
+            lines.append(f"LAB_WORK_ROOT={lane_work_root}")
+            lines.extend(lane_roots)
             lines.append(f"PATH={path}")
             return lines
 
-        lab = lab_lines(bus_lane, str(unit["work_directory"]))
+        lab = lab_lines(bus_lane, str(work_root))
 
         sync = _quoted_env_value(
             shlex.join(["python3", f"{root}/{unit['sync_engine']}", "sync", "--repo"])
@@ -408,7 +517,10 @@ class HandlerServeUnits:
         }
         for entry in declared.lane_serves:
             texts[Path(entry.env_file).name] = header(entry) + "".join(
-                f"{line}\n" for line in lab_lines(entry.bus_lane, entry.work_directory)
+                f"{line}\n"
+                for line in lab_lines(
+                    entry.bus_lane, f"{request.home}/{entry.work_directory}"
+                )
             )
         return texts
 
@@ -417,12 +529,15 @@ class HandlerServeUnits:
         request: ModelServeUnitsRequest,
         declared: ModelServeUnitsOverlay,
         texts: dict[str, str],
+        work_root: Path,
+        worktrees: WorktreeRootPlan,
     ) -> ModelServeUnitsResult:
         unit = self._unit
         home = Path(request.home)
         unit_dir = home / str(unit["unit_directory"])
         unit_dir.mkdir(parents=True, exist_ok=True)
-        (home / str(unit["work_directory"])).mkdir(parents=True, exist_ok=True)
+        work_root.mkdir(parents=True, exist_ok=True)
+        linked = apply_worktree_root(worktrees)
         for lane_serve in declared.lane_serves:
             (home / lane_serve.work_directory).mkdir(parents=True, exist_ok=True)
         changed = False
@@ -443,24 +558,256 @@ class HandlerServeUnits:
         out = ""
         if changed:
             self._checked(["systemctl", "--user", "daemon-reload"])
+        held: list[str] = []
         for _role, entry in self._declared_units(declared):
             self._checked(["systemctl", "--user", "enable", entry.name])
             active = self._run(["systemctl", "--user", "is-active", entry.name])
-            if changed or (active.stdout or "").strip() != "active":
+            running = (active.stdout or "").strip() == "active"
+            behind = running and not changed and self._behind_clone(request, entry)
+            if behind and self._work_units(entry):
+                held.append(entry.name)
+                behind = False
+            if changed or not running or behind:
                 self._checked(["systemctl", "--user", "restart", entry.name])
                 changed = True
             out += self._checked(
                 ["systemctl", "--user", "status", entry.name, "--no-pager"]
             )
-        if not changed:
+        for name in held:
+            out = (
+                f"held: {name} runs lab work units and started before its clone's HEAD; install again when idle\n"
+                + out
+            )
+        if not changed and not held:
             out = "no change\n" + out
         return ModelServeUnitsResult(
             unit=request.unit,
             mode=request.mode,
             status="success",
+            reason="serve-restart-held" if held else "",
             stdout=out,
-            changed=changed,
+            changed=changed or linked,
             environments=texts,
+            worktree_root=worktrees.state(dry_run=False),
+        )
+
+    def _unit_value(self, unit_name: str, prop: str) -> str:
+        done = self._run(
+            [
+                "systemctl",
+                "--user",
+                "show",
+                "--timestamp=unix",
+                "-p",
+                prop,
+                "--value",
+                unit_name,
+            ]
+        )
+        return (done.stdout or "").strip()
+
+    def _behind_clone(
+        self, request: ModelServeUnitsRequest, entry: ModelUnitDeclaration
+    ) -> bool:
+        """Whether the running unit started before the commit its serve clone's HEAD stands on, so it runs older code.
+
+        A service that stays up never reloads what a merge brought into its clone, and the unit files did not change, so
+        without this an install of an up-to-date unit restarted nothing (OMN-19998). A reading that cannot be made
+        counts as not behind: no restart on a guess.
+        """
+        started = self._unit_value(entry.name, "ExecMainStartTimestamp").removeprefix(
+            "@"
+        )
+        stamp = self._clone_head_time(request)
+        return started.isdigit() and stamp is not None and int(started) < stamp
+
+    def _clone_head_time(self, request: ModelServeUnitsRequest) -> int | None:
+        head = self._run(
+            [
+                "git",
+                "-C",
+                f"{request.serve_root}/omnimarket",
+                "log",
+                "-1",
+                "--format=%ct",
+                "HEAD",
+            ]
+        )
+        stamp = (head.stdout or "").strip()
+        return int(stamp) if stamp.isdigit() else None
+
+    def _work_units(self, entry: ModelUnitDeclaration) -> bool:
+        """Whether the unit's serve has a child process: a running lab work unit a restart would cut off."""
+        pid = self._unit_value(entry.name, "MainPID")
+        if not pid.isdigit() or pid == "0":
+            return False
+        return bool((self._run(["pgrep", "-P", pid]).stdout or "").strip())
+
+    # -- launchd (macOS host) -------------------------------------------------------------------
+
+    def _launchd_units(
+        self, declared: ModelServeUnitsOverlay
+    ) -> list[tuple[str, ModelUnitDeclaration]]:
+        """The units a launchd host runs: the serve and its lane serves; the clone refresh is a systemd unit only."""
+        return [
+            (role, e) for role, e in self._declared_units(declared) if role == "serve"
+        ]
+
+    def _label(self, entry: ModelUnitDeclaration) -> str:
+        launchd = self._unit["launchd"]
+        name = entry.name.removesuffix(".service").removeprefix(
+            str(launchd["label_strip_prefix"])
+        )
+        return f"{launchd['label_prefix']}.{name}"
+
+    def _plists(
+        self,
+        request: ModelServeUnitsRequest,
+        declared: ModelServeUnitsOverlay,
+        texts: dict[str, str],
+    ) -> dict[str, str]:
+        """One property list per launchd unit, its environment the lines of the rendered environment file."""
+        launchd = self._unit["launchd"]
+        plists: dict[str, str] = {}
+        for _role, entry in self._launchd_units(declared):
+            environment = _lines_of(texts[Path(entry.env_file).name])
+            log = f"{request.home}/{entry.log_directory}/serve.log"
+            document = {
+                "Label": self._label(entry),
+                "ProgramArguments": ["/bin/bash", "-c", str(launchd["command"])],
+                "EnvironmentVariables": environment,
+                "RunAtLoad": True,
+                "KeepAlive": True,
+                "ThrottleInterval": int(launchd["throttle_interval"]),
+                "StandardOutPath": log,
+                "StandardErrorPath": log,
+            }
+            plists[f"{self._label(entry)}.plist"] = plistlib.dumps(document).decode()
+        return plists
+
+    def _domain(self) -> str:
+        return f"gui/{self._uid()}"
+
+    def _serve_pid(self, label: str) -> int | None:
+        """The serve's pid (0: loaded, not running), or None when launchd has not loaded the label."""
+        done = self._run(["launchctl", "print", f"{self._domain()}/{label}"])
+        if done.returncode:
+            return None
+        found = re.search(r"^\s*pid = (\d+)", done.stdout or "", re.MULTILINE)
+        return int(found.group(1)) if found else 0
+
+    def _await_unloaded(self, label: str) -> None:
+        """``launchctl bootout`` returns before the label is gone, and a bootstrap of a label still loaded fails with 5."""
+        for _ in range(UNLOAD_POLLS):
+            if self._serve_pid(label) is None:
+                return
+            self._sleep(UNLOAD_POLL_SECONDS)
+        raise FailureError(
+            5,
+            f"launchd label {label} is still loaded {UNLOAD_POLLS} polls after bootout",
+        )
+
+    def _started_at(self, pid: int) -> float | None:
+        """When the process began, from its elapsed time (macOS ps has no etimes)."""
+        done = self._run(["ps", "-o", "etime=", "-p", str(pid)])
+        elapsed = _elapsed_seconds((done.stdout or "").strip())
+        return None if elapsed is None else self._clock() - elapsed
+
+    def _launchd_behind_clone(self, request: ModelServeUnitsRequest, pid: int) -> bool:
+        started = self._started_at(pid)
+        stamp = self._clone_head_time(request)
+        return started is not None and stamp is not None and started < stamp
+
+    def _children(self, pid: int) -> bool:
+        return bool((self._run(["pgrep", "-P", str(pid)]).stdout or "").strip())
+
+    def _write_launchd(
+        self,
+        request: ModelServeUnitsRequest,
+        declared: ModelServeUnitsOverlay,
+        texts: dict[str, str],
+        work_root: Path,
+        worktrees: WorktreeRootPlan,
+    ) -> ModelServeUnitsResult:
+        home = Path(request.home)
+        agents = home / str(self._unit["launchd"]["agents_directory"])
+        agents.mkdir(parents=True, exist_ok=True)
+        work_root.mkdir(parents=True, exist_ok=True)
+        linked = apply_worktree_root(worktrees)
+        for lane_serve in declared.lane_serves:
+            (home / lane_serve.work_directory).mkdir(parents=True, exist_ok=True)
+        plists = self._plists(request, declared, texts)
+        changed, held, out = False, [], ""
+        for _role, entry in self._launchd_units(declared):
+            label = self._label(entry)
+            (home / entry.log_directory).mkdir(parents=True, exist_ok=True)
+            destination = agents / f"{label}.plist"
+            wanted = plists[f"{label}.plist"].encode()
+            pid = self._serve_pid(label)
+            rewritten = not destination.is_file() or destination.read_bytes() != wanted
+            if rewritten:
+                destination.write_bytes(wanted)
+                destination.chmod(0o644)
+            if rewritten and pid is not None:
+                self._checked(["launchctl", "bootout", f"{self._domain()}/{label}"])
+                self._await_unloaded(label)
+            if rewritten or pid is None:
+                self._checked(
+                    ["launchctl", "bootstrap", self._domain(), str(destination)]
+                )
+                out += f"bootstrapped {label}\n"
+                changed = True
+            elif pid and self._launchd_behind_clone(request, pid):
+                if self._children(pid):
+                    held.append(label)
+                    out = (
+                        f"held: {label} runs lab work units and started before its clone's HEAD; install again when idle\n"
+                        + out
+                    )
+                else:
+                    self._checked(
+                        ["launchctl", "kickstart", "-k", f"{self._domain()}/{label}"]
+                    )
+                    out += f"restarted {label} (started before its clone's HEAD)\n"
+                    changed = True
+        if not changed and not held:
+            out = "no change\n" + out
+        return ModelServeUnitsResult(
+            unit=request.unit,
+            mode=request.mode,
+            status="success",
+            reason="serve-restart-held" if held else "",
+            stdout=out,
+            changed=changed or linked,
+            environments=plists,
+            worktree_root=worktrees.state(dry_run=False),
+        )
+
+    def _launchd_status_or_uninstall(
+        self, request: ModelServeUnitsRequest, declared: ModelServeUnitsOverlay
+    ) -> ModelServeUnitsResult:
+        home = Path(request.home)
+        agents = home / str(self._unit["launchd"]["agents_directory"])
+        code, out = 0, ""
+        for _role, entry in self._launchd_units(declared):
+            label = self._label(entry)
+            if request.mode == "uninstall":
+                self._run(["launchctl", "bootout", f"{self._domain()}/{label}"])
+                (agents / f"{label}.plist").unlink(missing_ok=True)
+                continue
+            done = self._run(["launchctl", "print", f"{self._domain()}/{label}"])
+            out += done.stdout or ""
+            code = done.returncode or code
+            log = home / entry.log_directory / "serve.log"
+            if log.is_file():
+                out += _tail(log, LOG_TAIL_LINES)
+        return ModelServeUnitsResult(
+            unit=request.unit,
+            mode=request.mode,
+            status="success" if not code else "failure",
+            exit_code=code,
+            stdout=out,
+            changed=request.mode == "uninstall",
         )
 
     # -- status and uninstall -----------------------------------------------------------------

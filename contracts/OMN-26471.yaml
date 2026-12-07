@@ -1,0 +1,72 @@
+schema_version: 1.0.0
+ticket_id: OMN-26471
+title: 'omnibase_infra: a least-grant tenant_identity_writer role and the omninode_cloud topology entry exist on the dev lane'
+summary: This pull request adds node_cross_owner_ask_check_compute, which checks a request to another owner about that owner's repository against that repository, read at the owner's base through the canonical clone, before the request is drafted. It does not carry the ticket's role criteria.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn26471-pinned-topology
+  statement: The pinned omnibase_infra topology resolves omninode_cloud for omnimarket in every topology profile.
+  acceptance:
+  - id: AC6
+    statement: 'AC6: the pinned topology resolves omninode_cloud for omnimarket after the release and pin raise -- falsifier: on that pin `uv run pytest tests/unit/runtime/test_topology_strict_wiring_omn15655.py -q` fails on T3''s or T7''s branch, or the PR adds a residual row'
+evidence_requirements:
+- kind: tests
+  description: The cross-owner ask check tests pass at the pushed head.
+  command: uv run pytest tests/nodes/node_cross_owner_ask_check_compute -q -n 0 --no-cov -p no:cacheprovider
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn26471-ac7-cross-owner-ask-check
+  description: 'AC7: the focused tests pass, among them the real-shape entry (kind sequence, domain OMNINODE_INTERNAL, no schema) refused as present for the qualified name public.tenant_event_outbox_id_seq and an undeclared object allowed.'
+  source: manual
+  binds_ac:
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_cross_owner_ask_check_compute -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26471-ac7-integration-proof
+  description: 'AC7: the node runs through the onex CLI over a request shaped like the real entry and answers present for the qualified name.'
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: uv run --frozen onex node node_cross_owner_ask_check_compute --input tests/fixtures/cross_owner_ask_present_omn26471.json --state-root .onex_state/cross-owner-ask
+    cwd: .
+  - check_type: command
+    check_value: 'grep -F ''"verdict": "present"'' .onex_state/cross-owner-ask/workflow_result.json'
+    cwd: .
+- id: dod-omn26471-ac7-hosted-deploy-probe
+  description: 'Deploy scope: the pushed head carries the cross-owner ask check handler, read from GitHub at the checked-out revision so the hosted runner can run it.'
+  source: manual
+  checks:
+  - check_type: command
+    check_value: bash -o pipefail -c 'gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_cross_owner_ask_check_compute/handlers/handler_cross_owner_ask_check.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | grep -F "class HandlerCrossOwnerAskCheck" >/dev/null'
+    cwd: .
+- id: dod-omn26471-retired-label-pinned
+  description: The contract retires AC7, which was deleted from the live ticket, through supersedes_ac_binding; the retired items keep running their checks and this item binds no criterion the ticket carries.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/test_contract_retired_label_omn26471.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+  supersedes_ac_binding:
+  - item: dod-omn26471-ac7-cross-owner-ask-check
+    label: AC7
+    reason_kind: no_longer_applicable
+    reason: AC7 was deleted from the live OMN-26471 ticket (read 2026-11-28 by q-donesweep2-164500), which carries AC1 to AC6; this repository's contract declared it for the cross-owner ask check. Its check keeps running under its own item.
+    retired_by: q-close26471x-181500h
+    retired_at: '2026-11-28T14:45:00Z'
+- id: dod-omn26471-omnimarket-ac6-pinned-topology
+  description: 'AC6: on the omnibase_infra and omnibase_core pins dev carries, every topology profile resolves omninode_cloud with the tenant_identity_writer binding on TENANT_IDENTITY_DATABASE_DSN, and the strict-wiring topology test passes; the control names a database absent from the topology and raises KeyError.'
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/runtime/test_omninode_cloud_topology_pin_omn26471.py tests/unit/runtime/test_topology_strict_wiring_omn15655.py -q
+    cwd: .

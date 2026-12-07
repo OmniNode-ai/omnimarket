@@ -21,9 +21,6 @@ from omnimarket.handlers.delegation_hook_switch import delegation_switch_enabled
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_command import (
     HandlerSetupCommand,
 )
-from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_environment import (
-    _read,
-)
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_claude_request import (
     ModelSetupClaudeRequest,
 )
@@ -36,6 +33,9 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_setup_observation impo
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_plan import (
     ModelSetupPlan,
 )
+from omnimarket.nodes.node_onex_setup_effect.setup_file_read import (
+    _read,  # not handler_setup_environment: it imports the inference stack
+)
 from omnimarket.nodes.node_onex_setup_effect.setup_legacy_hooks import (
     ClaudeSettingsError,
     hook_rows,
@@ -44,6 +44,25 @@ from omnimarket.nodes.node_onex_setup_effect.setup_legacy_hooks import (
     read_claude_settings,
     record_installed_hooks,
 )
+
+#: The hook assets could not be read at all (no broken-file evidence); the delegation
+#: status keys its healthy-off decision on this exact text, so both import it.
+HOOK_ASSETS_UNREADABLE_FIX = (
+    "The Claude Code delegation files are missing from this onex installation. "
+    "Reinstall onex, then switch delegation on again."
+)
+
+#: This onex's packages carry no Claude Code delegation files at all: the
+#: omninode-claude it installs declares no customer assets. Reinstalling the
+#: same version changes nothing (decision A, 2026-12-02).
+DELEGATION_NOT_IN_THIS_VERSION = (
+    "Claude Code delegation isn't available in this version of onex yet."
+)
+
+
+class DelegationNotInThisVersionError(ValueError):
+    """No package of this onex declares the Claude Code delegation files."""
+
 
 #: The shell's ONEX_HOOKS_MASK wins over the switch onex saves (the hooks read it first).
 SWITCH_OVERRIDE_FIX = (
@@ -58,6 +77,12 @@ def _settings_problem(step: str, error: ClaudeSettingsError) -> ModelSetupObserv
         step=step,
         status="action_required",
         fix=f"Claude Code's settings cannot be used: {error}. Fix that, then run onex delegation on again.",
+    )
+
+
+def _not_in_this_version(step: str) -> ModelSetupObservation:
+    return ModelSetupObservation(
+        step=step, status="action_required", fix=DELEGATION_NOT_IN_THIS_VERSION
     )
 
 
@@ -254,11 +279,13 @@ class HandlerSetupClaude:
                     )
                 except ClaudeSettingsError as error:
                     return _settings_problem(self.name, error)
+                except DelegationNotInThisVersionError:
+                    return _not_in_this_version(self.name)
                 except (OSError, ValueError, RuntimeError):
                     return ModelSetupObservation(
                         step=self.name,
                         status="action_required",
-                        fix="Install or repair the packaged delegation hook assets with onex install omninode-claude and check the selected Claude settings, then retry setup.",
+                        fix=HOOK_ASSETS_UNREADABLE_FIX,
                     )
                 if legacy.status != "success":
                     return legacy
@@ -421,12 +448,10 @@ class HandlerSetupClaude:
         entries = tuple(
             metadata.entry_points(group="onex.claude", name="customer_assets")
         )
+        if not entries:
+            raise DelegationNotInThisVersionError(DELEGATION_NOT_IN_THIS_VERSION)
         if len(entries) != 1:
-            raise ValueError(
-                "Install the packaged customer assets with onex install omninode-claude "
-                "(or a selected local wheel), then repeat setup. The customer_assets "
-                "entry point is missing or ambiguous."
-            )
+            raise ValueError(HOOK_ASSETS_UNREADABLE_FIX)
         assets = entries[0].load()()
         if not isinstance(assets, dict):
             raise ValueError("The customer asset resolver returned no asset mapping")
@@ -451,9 +476,7 @@ class HandlerSetupClaude:
     def _legacy_installer(cls) -> Path:
         value = cls._customer_assets().get("installer")
         if value is None or not Path(value).is_absolute() or not Path(value).is_file():
-            raise ValueError(
-                "Install the customer hook bundle with onex install omninode-claude, then retry"
-            )
+            raise ValueError(HOOK_ASSETS_UNREADABLE_FIX)
         return Path(value)
 
     def remove_delegation_hooks(self, *, preserve_history: bool = False) -> None:
@@ -526,11 +549,13 @@ class HandlerSetupClaude:
                 legacy = observe_legacy_hooks(installer, self._claude)
             except ClaudeSettingsError as error:
                 return _settings_problem(self.name, error)
+            except DelegationNotInThisVersionError:
+                return _not_in_this_version(self.name)
             except (OSError, ValueError, RuntimeError):
                 return ModelSetupObservation(
                     step=self.name,
                     status="action_required",
-                    fix="Install or repair the packaged delegation hook assets with onex install omninode-claude, then retry setup.",
+                    fix=HOOK_ASSETS_UNREADABLE_FIX,
                 )
             if legacy.evidence.get("bundle_missing"):
                 return legacy  # AC38: reinstalling this bundle can never reach "on"
@@ -586,11 +611,13 @@ class HandlerSetupClaude:
         else:
             try:
                 marketplace = self._customer_marketplace()
+            except DelegationNotInThisVersionError:
+                return _not_in_this_version(self.name)
             except Exception:
                 return ModelSetupObservation(
                     step=self.name,
                     status="action_required",
-                    fix="Install or repair the customer asset bundle with onex install omninode-claude (or the selected local wheel), then repeat setup. The installed customer_assets entry point could not be resolved.",
+                    fix=HOOK_ASSETS_UNREADABLE_FIX,
                 )
         if not self._claude_code_installed():
             # OMN-23413, operator 2026-11-13: Claude Code is the user's own

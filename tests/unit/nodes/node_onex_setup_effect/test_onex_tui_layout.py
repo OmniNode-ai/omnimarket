@@ -38,7 +38,16 @@ _KEYS = {
     "/model": ("#pkeys", None),
     "/delegation": ("#dkeys", "#dbuttons"),
     "/dashboard": ("#bkeys", "#bbuttons"),
+    "/docker": ("#xkeys", "#xbuttons"),
 }
+
+
+def _hint(tab: str, words: dict[str, str]) -> str:
+    """The tab's footer line (OMN-26620 mockups): plain words from the design."""
+    name = tab.strip("/")
+    return words[
+        "tab_hint_dashboard_stopped" if name == "dashboard" else f"tab_hint_{name}"
+    ]
 
 
 async def _open(pilot, tab: str) -> None:
@@ -68,16 +77,20 @@ async def test_the_key_line_shows_whole_above_the_buttons(tab: str) -> None:
         keys_id, buttons_id = _KEYS[tab]
         keys = app.screen.query_one(keys_id)
         text = _shown(keys)
-        hint = tui_design().model_table.help[tab.strip("/")]
+        hint = _hint(tab, tui_design().words)
         for word in hint.replace("·", " ").split():
             assert word in text, (word, text)
-        if buttons_id:
-            assert _gap(keys, app.screen.query_one(buttons_id)) >= 0
+        if buttons_id:  # the footer line is whole and clear of the buttons
+            buttons = app.screen.query_one(buttons_id)
+            assert not keys.region.intersection(buttons.region), (
+                keys.region,
+                buttons.region,
+            )
 
 
 @pytest.mark.parametrize(
     ("tab", "upper", "lower"),
-    [("/config", "#provider", "#key"), ("/delegation", "#on-state", "#claude")],
+    [("/delegation", "#on-state", "#claude")],
 )
 async def test_sections_have_room_between_them(
     tab: str, upper: str, lower: str
@@ -127,4 +140,6 @@ async def test_model_names_auto_once() -> None:
         await _open(pilot, "/model")
         label = tui_design().model_table.auto_label
         texts = [_shown(app.screen.query_one(i)) for i in ("#pnow", "#auto")]
-        assert sum(label in " ".join(t.split()) for t in texts) == 1
+        # never twice; with Auto already on there is no button to choose it
+        assert sum(label in " ".join(t.split()) for t in texts) <= 1
+        assert not app.screen.query_one("#auto").display

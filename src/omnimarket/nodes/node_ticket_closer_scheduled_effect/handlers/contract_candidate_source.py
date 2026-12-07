@@ -6,8 +6,9 @@
 default branch and the merges naming them: a ticket is a candidate when its contract
 exists, its newest default-branch squash merge names it, none of its pull requests is
 still open, and its own state is an eligible one with unchecked criteria. Each call
-rotates a cursor through the contract ids, scanning at most ``scan_limit`` of them, so
-the same unflippable tickets are not re-read every run. A part of the reading that
+rotates a cursor through the contract ids, newest first, scanning at most ``scan_limit``
+of them, so the same unflippable tickets are not re-read every run and a fresh process
+reads the recent tickets before the long-closed ones. A part of the reading that
 cannot be read is ``None``: the reading is unread, never an empty success.
 """
 
@@ -16,6 +17,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+from collections.abc import Collection
 from datetime import datetime
 from pathlib import Path
 from typing import Protocol
@@ -28,6 +30,7 @@ from omnimarket.models.closeout_scope_overlay import (
 )
 from omnimarket.models.runtime_proof.model_runtime_proof_close import (
     ModelProofCloseRequest,
+    ModelRuntimeReceipt,
 )
 from omnimarket.models.ticket_closer import ModelCloserCandidate
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_contract_index import (
@@ -49,9 +52,10 @@ class ProtocolCloserTicketReader(Protocol):
 class ProtocolCloserMergeReader(Protocol):
     """One ticket's merge on the product default branches."""
 
-    def merge(self, ticket_id: str) -> tuple[str, str] | None:
-        """The (clone path, merge commit sha) of the newest squash merge naming the ticket
-        on a repository's default branch; None when there is none."""
+    def merge_many(self, ticket_ids: Collection[str]) -> dict[str, tuple[str, str]]:
+        """The (clone path, merge commit sha) of the newest squash merge naming each
+        ticket on a repository's default branch, read once for the whole set; an id with
+        no merge is absent."""
         ...
 
 
@@ -64,22 +68,52 @@ class ProtocolCloserOpenPullRequests(Protocol):
         ...
 
 
+class ProtocolCloserRuntimeReceipts(Protocol):
+    """The passing runtime receipts of the build the dev runtime runs (OMN-26906)."""
+
+    def read(self) -> tuple[ModelRuntimeReceipt, ...] | None:
+        """The lab-pass and deploy-agent receipts, read once for the run; None when they
+        cannot be read."""
+        ...
+
+
 def _suffix(ticket_id: str) -> int:
     return int(ticket_id.rsplit("-", 1)[-1])
 
 
 class GitCloneMergeReader:
-    """The newest squash merge naming the ticket on each listed repository's ``origin``
+    """The newest squash merge naming each ticket on each listed repository's ``origin``
     default branch.
 
-    A repository that cannot be read — no clone, no ``origin`` branch, a failed log — is
-    skipped: the answer comes from the repositories that were read, and is None when none
-    of them names the ticket.
+    ``merge_many`` reads each clone once per run (OMN-26152): one ``git log`` of the
+    subject and body of the commits since a bounded horizon, an id to merge map built in
+    memory, every id answered from it. The answer is the one the per-ticket
+    ``git log -1 --grep`` gave: the first commit in log order naming the id on a clone,
+    and the newest committer time across clones. A repository that cannot be read — no
+    clone, no ``origin`` branch, a failed log — is skipped, and so is every repository
+    past ``max_git_processes`` for the run: the answer comes from the repositories that
+    were read, and an id no read repository names is absent.
     """
 
-    def __init__(self, home: Path, overlay: ModelCloseoutScopeOverlay) -> None:
+    # An id as the per-ticket grep matched it: not glued to a digit on either side.
+    _ID = re.compile(r"(?<![0-9])(OMN-[0-9]+)(?![0-9])")
+    _RECORD = "\x1e"
+    _FIELD = "\x1f"
+
+    def __init__(
+        self,
+        home: Path,
+        overlay: ModelCloseoutScopeOverlay,
+        *,
+        horizon_days: int | None = 400,
+        max_git_processes: int = 16,
+    ) -> None:
+        if max_git_processes <= 0:
+            raise ValueError("max_git_processes must be positive")
         self._home = home
         self._overlay = overlay
+        self._horizon_days = horizon_days
+        self._max_git_processes = max_git_processes
 
     @staticmethod
     def _git(clone: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -91,41 +125,60 @@ class GitCloneMergeReader:
             env=scrub_git_location_env(os.environ),
         )
 
-    def merge(self, ticket_id: str) -> tuple[str, str] | None:
-        grep = f"(^|[^0-9]){re.escape(ticket_id)}([^0-9]|$)"
-        newest: tuple[int, str, Path] | None = None  # (committer time, sha, clone)
+    def _index(self, clone: Path, ref: str) -> dict[str, tuple[int, str]] | None:
+        """The first commit naming each id on the clone's ref, in log order; None when
+        the log cannot be read."""
+        args = ["log", ref, f"--format=%H{self._FIELD}%ct{self._FIELD}%B{self._RECORD}"]
+        if self._horizon_days is not None:
+            args.append(f"--since={self._horizon_days}.days.ago")
+        log = self._git(clone, *args)
+        if log.returncode != 0:
+            return None
+        index: dict[str, tuple[int, str]] = {}
+        for record in log.stdout.split(self._RECORD):
+            sha, _, rest = record.strip("\n").partition(self._FIELD)
+            stamp, _, message = rest.partition(self._FIELD)
+            if not sha:
+                continue
+            when = int(stamp) if stamp.isdigit() else -1
+            for ticket_id in self._ID.findall(message):
+                index.setdefault(ticket_id, (when, sha.strip()))
+        return index
+
+    def merge_many(self, ticket_ids: Collection[str]) -> dict[str, tuple[str, str]]:
+        """The (clone path, merge sha) of each id's newest merge; ids with none absent."""
+        wanted = frozenset(ticket_ids)
+        newest: dict[str, tuple[int, str, Path]] = {}
+        spawned = 0
         for repository in self._overlay.pr_repositories:
             clone = clone_path(self._home, repository)
             if not clone.is_dir():
                 continue
-            ref = f"origin/{repository.default_branch}"
-            if self._git(clone, "rev-parse", "-q", "--verify", ref).returncode != 0:
+            if spawned >= self._max_git_processes:
+                break
+            spawned += 1
+            index = self._index(clone, f"origin/{repository.default_branch}")
+            if index is None:
                 continue
-            log = self._git(
-                clone,
-                "log",
-                ref,
-                "-1",
-                "--extended-regexp",
-                "--grep",
-                grep,
-                "--format=%H%x09%ct",
-            )
-            if log.returncode != 0:
-                continue
-            for line in log.stdout.splitlines():
-                sha, _, stamp = line.partition("\t")
-                when = int(stamp) if stamp.isdigit() else -1
-                if newest is None or when > newest[0]:
-                    newest = (when, sha.strip(), clone)
-        return None if newest is None else (str(newest[2]), newest[1])
+            for ticket_id in wanted & index.keys():
+                when, sha = index[ticket_id]
+                held = newest.get(ticket_id)
+                if held is None or when > held[0]:
+                    newest[ticket_id] = (when, sha, clone)
+        return {t: (str(clone), sha) for t, (_, sha, clone) in newest.items()}
+
+    def merge(self, ticket_id: str) -> tuple[str, str] | None:
+        return self.merge_many((ticket_id,)).get(ticket_id)
 
 
 class ContractCandidateSource:
     """The real backend candidate source: contracts, merges, tickets and open pull requests.
 
-    Each call rotates a cursor through the contract ids, scanning at most ``scan_limit``
-    of them, so the same unflippable tickets are not re-read every run. ``None`` is the
+    Each call rotates a cursor through the contract ids from the highest id down, scanning
+    at most ``scan_limit`` of them, so the same unflippable tickets are not re-read every
+    run. The cursor lives in the process and restarts with it, so the scan starts at the
+    newest ids: a ticket merged today is reached in the first run, not after the thousands
+    of long-Done contracts below it (OMN-26704). ``None`` is the
     reading that could not be taken — the contracts could not be listed, or the open
     pull requests could not be read — never an empty success.
     """
@@ -139,6 +192,7 @@ class ContractCandidateSource:
         open_prs: ProtocolCloserOpenPullRequests,
         eligible_states: frozenset[str],
         scan_limit: int,
+        receipts: ProtocolCloserRuntimeReceipts | None = None,
     ) -> None:
         if scan_limit <= 0:
             raise ValueError("scan_limit must be positive")
@@ -148,11 +202,24 @@ class ContractCandidateSource:
         self._open_prs = open_prs
         self._eligible = frozenset(state.lower() for state in eligible_states)
         self._scan_limit = scan_limit
-        self._cursor = 0  # the integer suffix last scanned
+        self._receipts = receipts
+        self._cursor: int | None = (
+            None  # the integer suffix last scanned; None before the first run
+        )
+        # Reads of the last run that returned nothing, and why the run was unread
+        # because of them ("" when it was not).
+        self.ticket_read_failed = 0
+        self.unread_cause = ""
 
     def _window(self, ids: list[str]) -> list[str]:
+        # ids are newest first; the next window is the ids below the cursor, wrapping
+        # to the newest when none is left.
         start = next(
-            (i for i, ticket_id in enumerate(ids) if _suffix(ticket_id) > self._cursor),
+            (
+                i
+                for i, ticket_id in enumerate(ids)
+                if self._cursor is None or _suffix(ticket_id) < self._cursor
+            ),
             0,
         )
         window = ids[start : start + self._scan_limit]
@@ -163,23 +230,35 @@ class ContractCandidateSource:
     def candidates(
         self, now: datetime, limit: int
     ) -> list[ModelCloserCandidate] | None:
-        ids = sorted(self._contracts.contract_ids(), key=_suffix)
+        self.ticket_read_failed = 0
+        self.unread_cause = ""
+        ids = sorted(self._contracts.contract_ids(), key=_suffix, reverse=True)
         if not ids:
             return None
-        merges: dict[str, tuple[str, str]] = {}
-        for ticket_id in self._window(ids):
-            found = self._merges.merge(ticket_id)
-            if found is not None:
-                merges[ticket_id] = found
+        window = self._window(ids)
+        found = self._merges.merge_many(window)
+        merges = {t: found[t] for t in window if t in found}
         open_ids = self._open_prs.open_for(frozenset(merges))
         if open_ids is None:
             return None
+        # Receipts of the running build, read once per run. An unreadable reader gives no
+        # receipts, so every merged ticket is held, never closed on a guess.
+        receipts = (self._receipts.read() if self._receipts is not None else None) or ()
         candidates: list[ModelCloserCandidate] = []
+        reads = 0
+        failed = 0
+        first_cause = ""
         for ticket_id, (clone, sha) in merges.items():
             if ticket_id in open_ids:
                 continue  # an open pull request means not all merged
+            reads += 1
             reading = self._tickets.read(ticket_id)
             if reading is None:
+                failed += 1
+                self.ticket_read_failed = failed
+                first_cause = first_cause or str(
+                    getattr(self._tickets, "last_failure", None) or "no answer"
+                )
                 continue
             state, description = reading
             if state.lower() not in self._eligible:
@@ -197,9 +276,15 @@ class ContractCandidateSource:
                         change_merged=True,
                         change_sha=sha,
                         repo_path=clone,
+                        receipts=receipts,
                     ),
                 )
             )
             if len(candidates) >= limit:
                 break
+        # All or over half of the reads failed: the run did not read its tickets, it
+        # did not find none to close.
+        if failed and (failed == reads or failed * 2 > reads):
+            self.unread_cause = f"ticket_read:{first_cause}"
+            return None
         return candidates

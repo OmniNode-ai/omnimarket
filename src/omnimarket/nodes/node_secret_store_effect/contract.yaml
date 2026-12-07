@@ -77,6 +77,14 @@ handler_routing:
       event_model:
         name: ModelGenerateKeyRequest
         module: omnimarket.models.secret_store.model_generate_key_request
+    # OMN-24611: deliver a declared generated key into the host env file its env_file_deliveries entry names; the answer never carries the value.
+    - operation: deliver_key_to_env_file
+      handler:
+        name: HandlerDeliverKeyToEnvFile
+        module: omnimarket.nodes.node_secret_store_effect.handlers.handler_deliver_key
+      event_model:
+        name: ModelDeliverKeyRequest
+        module: omnimarket.models.secret_store.model_deliver_key_request
     # OMN-22417: a house model key (LLM_<PROVIDER>_API_KEY) is the secret of that
     # name in the house folder /shared/env. In process the result carries the
     # value to the host's harness login; on the bus it carries the outcome, the
@@ -119,6 +127,39 @@ generated_keys:
   nut_secondary_password: {folder: /shared/env, key: NUT_SECONDARY_PASSWORD, bytes: 24, prefix: ""}
   # (OMN-24115) the dev probe user's password, read by node_dev_identity_provision_effect
   dev_probe_user_password: {folder: /shared/env, key: DEV_PROBE_USER_PASSWORD, bytes: 24, prefix: "Dp1!"}
+  # (OMN-25103) the password of the read-only dev OmniDash user, created by node_dev_identity_provision_effect in user-only mode
+  dev_dashboard_reader_password: {folder: /shared/env, key: DEV_DASHBOARD_READER_PASSWORD, bytes: 24, prefix: "Dp1!"}
+  # (OMN-25103) the password of the second dev proof tenant's user (cli-run-b-pool, no own provider key), created by node_dev_identity_provision_effect
+  dev_pool_tenant_password: {folder: /shared/env, key: DEV_POOL_TENANT_PASSWORD, bytes: 24, prefix: "Dp1!"}
+  # (OMN-26586) the stability gateway key node_stability_gateway_key_provision_effect hashes into tenant_api_keys; prefix is the gateway's API key prefix.
+  # (OMN-26121) `key` is the name the stability probes (C15, C16, C11) read from the stability Infisical, so it carries their STABILITY_TEST_ name.
+  stability_gateway_api_key: {folder: /shared/env, key: STABILITY_TEST_CHAIN_CANARY_GATEWAY_API_KEY, bytes: 32, prefix: "onxk_"}
+  # (OMN-26566) the stability gateway key of check C16 alone: its own name, so a C16 provision never touches the name C11 reads.
+  stability_gateway_api_key_c16: {folder: /shared/env, key: STABILITY_TEST_C16_GATEWAY_API_KEY, bytes: 32, prefix: "onxk_"}
+  # (OMN-26476) the dev gateway proof keys of node_stability_gateway_key_provision_effect's dev_lane block: the live key and the key that expires.
+  dev_gateway_api_key: {folder: /shared/env, key: DEV_GATEWAY_PROOF_API_KEY, bytes: 32, prefix: "onxk_"}
+  dev_gateway_api_key_expiry: {folder: /shared/env, key: DEV_GATEWAY_PROOF_EXPIRY_API_KEY, bytes: 32, prefix: "onxk_"}
+  # (OMN-24052) the dev settings store's login passwords, read by node_settings_store_provision_effect. The writer's key name is the
+  # secret name the store's Valkey backend asks for (ONEX_SETTINGS_STORE_PASSWORD); the reader's and cache's are declared with it and
+  # generated only once a consent names them.
+  settings_store_writer_password: {folder: /shared/env, key: ONEX_SETTINGS_STORE_PASSWORD, bytes: 32, prefix: ""}
+  settings_store_reader_password: {folder: /shared/env, key: ONEX_SETTINGS_STORE_READER_PASSWORD, bytes: 32, prefix: ""}
+  settings_store_cache_password: {folder: /shared/env, key: ONEX_SETTINGS_STORE_CACHE_PASSWORD, bytes: 32, prefix: ""}
+  # (OMN-24611) the dev-only signing key of the dev deploy agent; the live agent's key is a different name and is never read or written here.
+  deploy_agent_dev_signing_key: {folder: /shared/env, key: DEPLOY_AGENT_DEV_HMAC_SECRET, bytes: 32, prefix: ""}
+
+# Deliveries of generated keys into a host env file (OMN-24611): one operation writes the stored
+# value of the generated_keys entry `key_id` names as one `<env_name>=<value>` line into the file
+# `home_relative_path` names under the user's home, mode `mode`, so the dev deploy agent's unit
+# reads this file through EnvironmentFile= and no person types or sees the value.
+# The mode is enforced on every run: a target left at any other mode is chmodded back to `mode`,
+# and no `mode` wider than 0600 is accepted.
+env_file_deliveries:
+  deploy_agent_dev_signing_key:
+    key_id: deploy_agent_dev_signing_key
+    home_relative_path: .omnibase/deploy-agent-dev-signing-key.env
+    env_name: DEPLOY_AGENT_HMAC_SECRET
+    mode: "0600"
 
 # A reference's first segment, when it names one of these, maps through it:
 # secret://onex/captured/<digest> is key CAPTURED_<digest> in folder /captured
@@ -134,6 +175,11 @@ reference_namespaces:
   # never the folder.
   tenant:
     folder: /tenant-inference-credentials
+    key_template: "{name}"
+  # A tenant's gateway key kept in the dev secret store (`onex tenant key mint --store-dev-secret`):
+  # secret://onex/gateway_key/<name> is key <name> in /tenant-gateway-keys. A caller holds the reference, never the folder.
+  gateway_key:
+    folder: /tenant-gateway-keys
     key_template: "{name}"
   # OMN-21921: a provider key a backend's routing declares (llm.<provider>.<name>)
   # is key <ref> in /provider-credentials: secret://onex/provider/<ref>. The
@@ -179,3 +225,4 @@ metadata:
     - "OMN-21921"
     - "OMN-22417"
     - "OMN-23695"
+    - "OMN-24611"

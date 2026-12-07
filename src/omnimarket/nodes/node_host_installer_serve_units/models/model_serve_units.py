@@ -15,7 +15,8 @@ class ModelServeUnitsRequest(BaseModel):
 
     ``host_name`` is a row of the lab_hosts overlay. ``serve_root`` is the registry root whose omnimarket venv runs the
     serve (``OMNIBASE_PATH`` in the unit's environment) and ``registry_root`` the registry root the lanes and the clone
-    sync work under; on a host served from its registry root they are the same path. ``skill_overlay_roots`` replaces the
+    sync work under; ``platform`` is ``launchd`` for a macOS host (property lists in the home's LaunchAgents, the serve
+    and its lane serves only) and ``systemd`` for a Linux one; on a host served from its registry root they are the same path. ``skill_overlay_roots`` replaces the
     roots this node's overlay declares for the host; neither supplying any is a refusal, never a default.
     """
 
@@ -23,6 +24,7 @@ class ModelServeUnitsRequest(BaseModel):
 
     unit: Literal["lab-work-serve-systemd"] = "lab-work-serve-systemd"
     mode: Literal["dry-run", "install", "status", "uninstall"] = "dry-run"
+    platform: Literal["systemd", "launchd"] = "systemd"
     host_name: str
     serve_root: str
     registry_root: str
@@ -49,6 +51,8 @@ class ModelServeUnitsResult(BaseModel):
     stderr: str = ""
     changed: bool = False
     environments: dict[str, str] = Field(default_factory=dict)
+    # The registry root's omni_worktrees: undeclared, would-link, linked, already-linked or held: <n> entries ... (OMN-26371).
+    worktree_root: str = ""
 
 
 class ModelUnitDeclaration(BaseModel):

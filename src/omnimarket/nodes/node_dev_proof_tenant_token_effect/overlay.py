@@ -51,6 +51,8 @@ class ModelDevProofTenantTokenOverlay(BaseModel):
     signing_key: ModelSigningKeyOverlay
     token_folder: str = Field(pattern=r"^/")
     issuer: str | None = Field(default=None, min_length=1)
+    #: The gateway that minted the proof tenants' keys. A key is valid only there.
+    gateway_origin: str | None = Field(default=None, pattern=r"^https?://")
     tenants: list[ModelProofTenantOverlay] = Field(min_length=1)
 
     @model_validator(mode="after")

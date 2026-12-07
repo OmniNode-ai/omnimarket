@@ -26,8 +26,8 @@ description: >
   every prompt omniclaude's prompt hook (onex_delegate_prompts.sh, UserPromptSubmit) submits: slash
   commands, prompts starting with @claude, sensitive prompts and prompts with a pasted image go to Claude; any other prompt is delegated with the recent conversation (sent only when the caller's sensitivity check,
   run on every turn the excerpt touches, passes it; without a check it is never sent), its own
-  rules, criteria, token cap, 90 s limit and decline token. It returns the hook's whole output: a block
-  carrying an accepted answer, so Claude Code makes no model call, or, when the prompt passes to Claude,
+  rules, criteria, token cap, 90 s limit and decline token. It returns the hook's whole output: non-blocking
+  context carrying an accepted answer for Claude to relay, or, when the prompt passes to Claude,
   the delegated exchanges Claude has not yet seen, once.
 handler:
   module: omnimarket.nodes.node_hook_delegate_effect.handlers.handler_hook_delegate
@@ -53,6 +53,12 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: Direct Python invocation by omniclaude's UserPromptSubmit and PreToolUse delegation hook runner.
+  callers:
+    - path: src/omnimarket/nodes/node_onex_setup_effect/cli_delegation.py
+  # Claude Code runs the hook on a user's prompt or an Agent/Task call; no topic, timer or host unit does.
+  on_demand:
+    command: omniclaude's delegation hook runner (onex_delegate_prompts.sh, onex_delegate_subagents.sh), which calls the handlers in process and prints the hook's output
+    owner: OmniNode Platform Team
 dependency_ownership:
 - cli
 protocol_dependencies:
