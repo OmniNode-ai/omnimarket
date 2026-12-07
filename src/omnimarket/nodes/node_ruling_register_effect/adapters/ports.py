@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import shlex
 import subprocess
-import time
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -85,19 +84,9 @@ class CommandRulingReadPort:
         self._route = route
         self._runner = runner
         self._clock = clock
-        self._started: float | None = None
 
     def read(self, row: ModelRulingRow) -> ModelRulingReading:
         host = row.read.host
-        timeout = self._route.timeout_seconds
-        if (total := self._route.total_timeout_seconds) is not None:
-            now = time.monotonic()
-            if self._started is None:
-                self._started = now
-            remaining = total - (now - self._started)
-            if remaining <= 0:
-                return self._unread(row, detail="total timeout spent")
-            timeout = max(1, min(timeout, int(remaining)))
         if host in self._route.local_hosts:
             argv = list(row.read.argv)
         elif (target := self._route.host_targets.get(host)) is None:
@@ -109,7 +98,7 @@ class CommandRulingReadPort:
             ]
             argv = [*prefix, shlex.join(list(row.read.argv))]
         try:
-            exit_code, stdout = self._runner(argv, timeout)
+            exit_code, stdout = self._runner(argv, self._read_timeout())
         except (
             OSError,
             subprocess.TimeoutExpired,
@@ -132,6 +121,13 @@ class CommandRulingReadPort:
             stdout=stdout,
             read_at=self._clock(),
         )
+
+    def _read_timeout(self) -> int:
+        """One read never runs past the route's bound on the whole register read."""
+        total = self._route.total_timeout_seconds
+        if total is None:
+            return self._route.timeout_seconds
+        return min(self._route.timeout_seconds, total)
 
     def _unread(
         self,

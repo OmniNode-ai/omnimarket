@@ -220,8 +220,13 @@ class ModelUnreadCheck(_Frozen):
     reason: str
 
 
-class ModelRegressionScanRequest(_Frozen):
-    """One scan. ``now`` is the detection time (the replay clock in a replay)."""
+class ModelRegressionScanRequest(BaseModel):
+    """One scan. ``now`` is the detection time (the replay clock in a replay).
+
+    The scan is bound to the runtime tick topic, so the payload is the runtime's tick; the tick's other fields are ignored.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
 
     now: AwareDatetime
     #: False reads and decides and writes nothing: no event, no alarm, no fix lane, no seen record.
