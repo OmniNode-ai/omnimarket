@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The /metering page (OMN-26620)."""
+"""Read an ``onex metering --json`` answer for the Dashboard's Usage panel
+(OMN-26620 AC48)."""
 
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from omnimarket.nodes.node_onex_setup_effect.cli_dashboard_page import compact_tokens
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
     tui_design,
 )
@@ -60,11 +62,7 @@ def _compact_tokens(value: Any) -> str:
         n = int(value)
     except (TypeError, ValueError):
         return "0"
-    if n >= 1_000_000:
-        return f"{n / 1_000_000:.1f}M"
-    if n >= 1_000:
-        return f"{n / 1_000:.1f}k"
-    return str(n)
+    return compact_tokens(n)
 
 
 def _money(value: Any, unmeasured: str) -> str:
@@ -122,20 +120,21 @@ def _summary_mapping(payload: Mapping[str, Any]) -> Mapping[str, Any]:
 
 @dataclass(frozen=True)
 class MeteringSummary:
-    """What the Metering screen shows: the totals as words, and one row per model."""
+    """What the By model panel shows: the totals as words, and one row per model:
+    name, tasks, tokens, cost and savings."""
 
     period: str
     tasks: int
     tokens: str
     cost: str
     saved: str
-    models: tuple[tuple[str, int, str, str], ...]
+    models: tuple[tuple[str, int, str, str, str], ...]
 
 
 def parse_metering(payload: Any) -> MeteringSummary | None:
     """The totals and per-model rows of an ``onex metering`` answer, or None when it is not one.
 
-    A figure that was not measured reads "not measured", never 0."""
+    A figure that was not measured reads "Not measured", never 0."""
     report = _coerce(payload)
     if report is None:
         return None
@@ -147,7 +146,7 @@ def parse_metering(payload: Any) -> MeteringSummary | None:
         ) + int(report.get("tokens_out", summary.get("tokens_out", 0)) or 0)
     except (TypeError, ValueError):
         tokens_total = 0
-    rows: list[tuple[str, int, str, str]] = []
+    rows: list[tuple[str, int, str, str, str]] = []
     for row in report.get("by_model", summary.get("by_model", [])) or []:
         if not isinstance(row, Mapping):
             continue
@@ -161,12 +160,18 @@ def parse_metering(payload: Any) -> MeteringSummary | None:
             )
         except (TypeError, ValueError):
             tokens = 0
+        measured = row.get("runs_measured")
+        # A money figure that covers only some of the model's runs is marked.
+        mark = "*" if isinstance(measured, int) and 0 < measured < runs else ""
+        spent = _money(row.get("spend_usd", row.get("cost")), unmeasured)
+        saved = _money(row.get("savings_usd"), unmeasured)
         rows.append(
             (
                 str(row.get("model", "")).strip(),
                 runs,
                 _compact_tokens(tokens),
-                _money(row.get("spend_usd", row.get("cost")), unmeasured),
+                spent + mark if spent != unmeasured else spent,
+                saved + mark if saved != unmeasured else saved,
             )
         )
     return MeteringSummary(
@@ -177,101 +182,3 @@ def parse_metering(payload: Any) -> MeteringSummary | None:
         saved=_money(report.get("savings_usd", summary.get("savings_usd")), unmeasured),
         models=tuple(rows),
     )
-
-
-def render_metering_page(
-    payload: Any = None,
-    *,
-    text: str | None = None,
-    width: int = 140,
-    raw: Any = None,
-) -> list[str]:
-    report = _coerce(payload if payload is not None else text)
-    if report is None:
-        from .plain_messages import plain_message
-
-        title = _g("title")
-        sentence = plain_message(
-            raw, what="read your usage", next_step="Run /metering."
-        )
-        return [f"{title}  {sentence}"]
-
-    summary = _summary_mapping(report)
-    unmeasured = _g("unmeasured")
-    title = _g("title")
-    period = _period(report, summary)
-    # Fall back if format fails.
-    try:
-        period_text = _g("period").format(period=period)
-    except (KeyError, ValueError, IndexError):
-        period_text = period
-
-    tasks = _task_count(report, summary)
-    tokens_in = report.get("tokens_in", summary.get("tokens_in", 0))
-    tokens_out = report.get("tokens_out", summary.get("tokens_out", 0))
-    try:
-        tokens_total = int(tokens_in or 0) + int(tokens_out or 0)
-    except (TypeError, ValueError):
-        tokens_total = 0
-    cost = _money(report.get("spend_usd", summary.get("spend_usd")), unmeasured)
-    saved_amount = _money(
-        report.get("savings_usd", summary.get("savings_usd")), unmeasured
-    )
-    saved_text = _g("saved").format(amount=saved_amount)
-
-    gap = max(1, width - len(title) - len(period_text))
-    lines: list[str] = [title + (" " * gap) + period_text]
-    task_label = _g("tasks")
-    token_label = _g("tokens")
-    cost_label = _g("cost")
-    lines.append(
-        f"{task_label} {tasks}    {token_label} {_compact_tokens(tokens_total)}    "
-        f"{cost_label} {cost}    {saved_text}"
-    )
-    lines.append("")
-    model_h = _g("model")
-    task_h = _g("tasks")
-    token_h = _g("tokens")
-    cost_h = _g("cost")
-    name_w = 30
-    lines.append(
-        f"  {model_h:<{name_w}} {task_h:>6} {token_h:>8} {cost_h:>12}".rstrip()
-    )
-    for row in report.get("by_model", summary.get("by_model", [])) or []:
-        if not isinstance(row, Mapping):
-            continue
-        name = str(row.get("model", "")).strip()
-        row_tasks = row.get("runs", row.get("tasks", 0))
-        try:
-            row_tasks = int(row_tasks)
-        except (TypeError, ValueError):
-            row_tasks = 0
-        row_tokens = int(row.get("tokens_in", 0) or 0) + int(
-            row.get("tokens_out", 0) or 0
-        )
-        row_cost = _money(row.get("spend_usd", row.get("cost")), unmeasured)
-        if len(name) > name_w:
-            name = name[: name_w - 1] + _g("ellipsis")
-        lines.append(
-            f"  {name:<{name_w}} "
-            f"{row_tasks:>6} {_compact_tokens(row_tokens):>8} {row_cost:>12}".rstrip()
-        )
-    lines.append("")
-    lines.append(_g("savings_line"))
-    return lines
-
-
-class MeteringPage:
-    @staticmethod
-    def render(
-        payload: Any = None,
-        *,
-        text: str | None = None,
-        width: int = 140,
-        raw: Any = None,
-    ) -> list[str]:
-        return render_metering_page(payload, text=text, width=width, raw=raw)
-
-    @staticmethod
-    def parse(text: str) -> Any:
-        return _coerce(text)

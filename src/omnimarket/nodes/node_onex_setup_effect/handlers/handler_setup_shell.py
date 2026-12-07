@@ -52,7 +52,9 @@ class HandlerSetupShell:
         self._env = dict(os.environ if environment is None else environment)
         self._policy = ModelSetupShellPolicy.model_validate(
             yaml.safe_load(
-                (Path(__file__).parents[1] / "shell_policy.yaml").read_text()
+                (Path(__file__).parents[1] / "shell_policy.yaml").read_text(
+                    encoding="utf-8"
+                )
             )
         )
         _, previous = _previous_state(self._onex / "setup.json")
