@@ -29,12 +29,18 @@ context:
       - label: AC1
         criterion_hash: 02454bc16ed45d194b4d1f0f85a9e7affeb36d1c121e3c80b382d58bc69423ca
         proposed_by: q-drift7452-0030c
+        accepted_by: q-drift7452-2345cx
+        accepted_at: "2026-12-07T01:26:00Z"
       - label: AC2
         criterion_hash: ec632184173e93ceb0c8b294f9e943f157c50aeaf6f0228b0cf71708bf8acce9
         proposed_by: q-drift7452-0030c
+        accepted_by: q-drift7452-2345cx
+        accepted_at: "2026-12-07T01:26:00Z"
       - label: AC3
         criterion_hash: d63e5c670d5ed59303373fae6a8fde3ef2bc24940ed2161dcaf415a462c457d3
         proposed_by: q-drift7452-0030c
+        accepted_by: q-drift7452-2345cx
+        accepted_at: "2026-12-07T01:26:00Z"
 dod_evidence:
 - id: dod-omn22452-ac1
   description: AC1 a refusing pre-push hook is reported with its id and finding, the staged change is in the range, and a commit-stage hook is not run by the pre-push stage.

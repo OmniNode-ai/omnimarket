@@ -97,3 +97,15 @@ def test_the_requirements_declare_the_live_criteria() -> None:
 def test_seeded_control_an_edited_criterion_is_read_as_drift() -> None:
     edited = TICKET_BODY.replace("also runs", "never runs")
     assert any("AC1" in line for line in _drift(_contract(), edited))
+
+
+def test_each_pin_is_accepted_by_a_lane_other_than_its_proposer() -> None:
+    item = next(i for i in _items(_contract()) if i["id"] == NEW_ITEM)
+    for record in item["ac_bindings"]:
+        assert record.get("accepted_by"), record
+        assert record.get("accepted_at"), record
+        assert record["accepted_by"] != record["proposed_by"], record
+    pins = extract_criteria_pins(_contract(), _items(_contract()))
+    assert pins is not None
+    accepted = {p.label for p in pins.bindings if p.accepted and p.item_id == NEW_ITEM}
+    assert accepted == {"AC1", "AC2", "AC3"}
