@@ -224,3 +224,17 @@ def test_the_newest_install_row_decides_the_order(tmp_path: Path) -> None:
         _install("2026-11-17T10:00:00Z", MERGED),
     ]
     assert _run(tmp_path, rows) != 0
+
+
+def test_the_check_ships_with_the_flag_fix_it_proves_installed() -> None:
+    """The running-reading check rides with the result model that names GitHub's flag.
+
+    The check proves the merged fix runs on h053; it has meaning only beside the runner group
+    result that carries ``restricted_to_workflows``. At the merge base the model still carries
+    the old field name, so this fails there.
+    """
+    from omnimarket.models.model_repo_write_io import ModelRepoWriteRunnerGroup
+
+    fields = ModelRepoWriteRunnerGroup.model_fields
+    assert "restricted_to_workflows" in fields
+    assert "restricted_to_selected_workflows" not in fields
