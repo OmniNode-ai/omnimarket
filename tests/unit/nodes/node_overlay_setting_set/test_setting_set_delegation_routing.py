@@ -111,7 +111,7 @@ def test_the_contract_declares_the_routing_rows_with_the_loaders_model() -> None
 
 async def test_the_backends_list_is_set_and_stored() -> None:
     handler, bus, _ = build({OVERLAY_ID: routing_record()})
-    backends: JsonValue = [backend("gpu-a", URL_B, "model-b")]  # type: ignore[list-item]
+    backends: Any = [backend("gpu-a", URL_B, "model-b")]
     result = await handler.handle(request("local_endpoints.backends", backends))
     assert result.setting_path == "local_endpoints/backends"
     document = stored_documents(bus)[0]
@@ -136,8 +136,8 @@ async def test_one_backends_field_is_set_and_the_other_backend_is_untouched(
     assert result.setting_path == (
         f"local_endpoints/backends/[backend_id=gpu-b]/{field}"
     )
-    document = stored_documents(bus)[0]
-    backends = document["local_endpoints"]["backends"]  # type: ignore[index,call-overload]
+    document: Any = stored_documents(bus)[0]
+    backends = document["local_endpoints"]["backends"]
     assert backends[0] == backend("gpu-a", URL_A)
     assert backends[1][field] == value
     assert backends[1]["backend_id"] == "gpu-b"
