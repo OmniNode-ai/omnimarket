@@ -181,7 +181,7 @@ def ask_choices(
             if len(catalog.models) > probe_limit:
                 ordered_catalog = _suggested_order(backend, catalog.models)
                 click.echo(
-                    f"The endpoint lists {len(catalog.models)} models. These IDs have not been probed. Choose at most {probe_limit} to check."
+                    f"The endpoint lists {len(catalog.models)} model{'' if len(catalog.models) == 1 else 's'}. These IDs have not been probed. Choose at most {probe_limit} to check."
                 )
                 for name in ordered_catalog:
                     click.echo(name)
