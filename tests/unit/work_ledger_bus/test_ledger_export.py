@@ -92,7 +92,7 @@ def test_the_export_waits_for_the_file_judges_lock(tmp_path: Path) -> None:
         lock_wait_s=0.2,
     )
     exporter.init_watermark(4)
-    fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
+    fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         assert exporter.export_once() == 0

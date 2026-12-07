@@ -150,7 +150,7 @@ class LedgerExporter:
     def _locked(self) -> Iterator[bool]:
         lock = ledger_lock_path(self._ledger)
         lock.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
+        fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
         try:
             deadline = time.monotonic() + self._lock_wait_s
             while True:
