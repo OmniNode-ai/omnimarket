@@ -72,6 +72,14 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/ci/test_no_lab_values_in_product_source_omn19184.py -q --no-cov -n 0
         cwd: .
+  - id: dod-omn26878-bound-profile-watcher-wiring
+    description: "AC1: the bound closer profile builds its candidate source on the watcher merge index beside the gateway open-pull-request source, so a merge the watcher recorded is offered; the gateway golden chain reads through the same wiring."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_ticket_closer_scheduled_effect/test_bound_profile.py tests/nodes/node_ticket_closer_scheduled_effect/test_gateway_open_prs.py -k "merged_after_lane_end or gateway_double" -q --no-cov -n 0
+        cwd: .
   - id: dod-omn26878-integration-proof
     description: "The change runs on a lab host at the pushed head through the node's own tests and the sibling contract lookup, and the watcher merge index names the 2026-12-03 merge tickets from the live watcher state; hosted CI cannot reach the lab, so the local Done gate runs this unbound check after the branch install on dev."
     source: manual
