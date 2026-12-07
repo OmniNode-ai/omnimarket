@@ -22,7 +22,7 @@ acceptance:
     - '{answer}'
     environment:
       path: uv.lock
-      sha256: c0ac01d3f3c6231b16131a094d5e4bd82e19919b37395aaa730c5a9f677ede3a
+      sha256: c6be21b93fa1d80c6bfad847d74f12dd0cf3b3606c9d5c464237821d9dc8badb
     expected_exit: 0
     target: src/omnibase_core/models/core/model_extracted_block.py
     patch:

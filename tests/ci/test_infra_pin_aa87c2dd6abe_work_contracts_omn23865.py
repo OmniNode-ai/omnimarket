@@ -25,8 +25,8 @@ pytestmark = pytest.mark.unit
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LOCK_PATH = REPO_ROOT / "uv.lock"
 INFRA_LOCK_URL = (
-    "omnibase_infra.git?tag=dev-20261203074800-84ddc711b304"
-    "#84ddc711b3043d011a38ec473dc8b8c34cbf169e"
+    "omnibase_infra.git?tag=dev-20261130193341-306a044050b5"
+    "#306a044050b567f7d464861330a037dd80677156"
 )
 CONTRACTS_GLOB = "src/omnimarket/configs/work_contracts/contracts/*.yaml"
 LOCK_PIN_MARKER = "path: uv.lock"
@@ -35,7 +35,7 @@ MIN_CONTRACT_FILES = 70
 
 
 def test_the_lock_names_the_pinned_infra_build() -> None:
-    """The relocked uv.lock names the dev merge tag and commit of the pinned infra build (moved to a679b44e2cfe by OMN-25505, then to b6f27747506c by OMN-26115, then to e1c7b1f075d2 by OMN-26286, then to 0f7f2b730399 by OMN-25103, then to 0ecba67c8fee by OMN-26495, then to c2bc2ccf8f10 by OMN-26635, then to 277c1f2fe0b2 by OMN-26721)."""
+    """The relocked uv.lock names the dev merge tag and commit of the pinned infra build (moved to a679b44e2cfe by OMN-25505, then to b6f27747506c by OMN-26115, then to e1c7b1f075d2 by OMN-26286, then to 0f7f2b730399 by OMN-25103, then to 0ecba67c8fee by OMN-26495, then to c2bc2ccf8f10 by OMN-26635, then to 277c1f2fe0b2 by OMN-26706, then to 306a044050b5 by OMN-26781)."""
     lock_text = LOCK_PATH.read_text(encoding="utf-8")
     assert INFRA_LOCK_URL in lock_text
 

@@ -6,6 +6,16 @@ is_seam_ticket: false
 interface_change: true
 interfaces_touched: [events, public_api]
 requirements:
+  - id: req-omn19998-smoke-pinned-core
+    statement: The Latest Core Smoke installs the omnibase-core this change pins and still fails when that core breaks a node.
+  - id: req-omn19998-floor-current-gate
+    statement: The floor uses the newest verdict across the gate's configured wave spellings and names a failed check's recorded cause.
+  - id: req-omn19998-floor-stop-ownership
+    statement: Manifest and fallback table lines attribute failing CI only to their own PR work.
+  - id: req-omn19998-job-exit-finding
+    statement: A job exit declared as a finding opens a finding episode and directs the repair lane to the reported condition.
+  - id: req-omn19998-job-log-accounting
+    statement: Failed lane reads that never attempt bus publication release their reservations, and default log windows use the existing gateway byte cap.
   - id: req-omn19998-heal-read-retry
     statement: A heal read answered with a gateway error is retried a bounded number of times, and nothing else is.
     acceptance:
@@ -26,6 +36,132 @@ requirements:
     acceptance:
       - id: AC3
         statement: 'AC3: an unresolved Linear key answers reason secret_unavailable with finding linear_api_key_unresolved instead of operation_failed, and a missing lane declaration answers bus_unavailable with detail and fix naming ONEX_WORKSPACE_CONFIG_ROOT -- falsifier: uv run pytest tests/nodes/node_linear_ticket_write_effect -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-pool-probe-overlay
+    statement: The Claude pool refill passes a lane overlay to the credential probe that requires it.
+  - id: req-omn19998-snapshot-record-boundary
+    statement: Snapshot publication refuses a complete Kafka record larger than the runner-owned producer accepts before opening the transport.
+  - id: req-omn19998-quiet-host-capture-repair
+    statement: The migrated alarm effect keeps quiet-host findings while independently observing and safely repairing capture per declared host.
+  - id: req-omn19998-workspace-lab-hosts
+    statement: Lab placement discovers the declared workspace config owner's host overlay without a manual overlay-root export.
+  - id: req-omn19998-delegation-floor-read
+    statement: The floor reads delegation projection events through the node's public runtime without circular handler imports.
+  - id: req-omn19998-delegation-floor-publish
+    statement: The floor and report catalogue publish the projection-backed delegation report.
+  - id: req-omn19998-error-normalization
+    statement: Error producers receive pure reproducible class keys from caller-supplied normalization facts.
+  - id: req-omn19998-error-corpus-integrity
+    statement: Scrubbed frozen replay rows and captured acceptance evidence are pinned without treating unmeasured cases as accepted.
+  - id: req-omn19998-error-normalizer-bus
+    statement: The canonical runtime bus adapter preserves every frozen corpus key under the selected transport profile.
+  - id: req-omn19998-lane-failure-class
+    statement: Lane receipts distinguish a guard OOM kill from independent runner retention failures.
+  - id: req-omn19998-lane-failure-recovery
+    statement: OOM memory and repository changes contribute to the same shared attempt family.
+  - id: req-omn19998-uv-retention-failed-tick
+    statement: A uv cache retention tick that hit an OSError, or freed 0 bytes under the placement bar, reports failed and alarms on the declared failure topic.
+  - id: req-omn19998-retention-install-readback
+    statement: Read-only scans distinguish receipts started after installation from older artifacts.
+  - id: req-omn19998-checkpoint-prior-drivers
+    statement: A checkpoint read names the running workflows of the session that stopped before the current one.
+  - id: req-omn19998-publish-recovery
+    statement: Finished lane commits survive a moving PR head through the remote-lane effect node.
+  - id: req-omn19998-install-only-preserve
+    statement: A declared install-only node missing from a replacement stage is retained from the live install.
+  - id: req-omn19998-cloud-limit-ending
+    statement: Cloud placement distinguishes a terminal limit ending from subscription telemetry and uses recorded credit balances.
+  - id: req-omn19998-process-range
+    statement: The Process page plots a chosen measure and recalculates details for the selected range against the immediately preceding equal-length window.
+  - id: req-omn19998-capture-provenance
+    statement: The work-event projection retains supplied capture attribution and explicit causal edges alongside the governed directory shape.
+  - id: req-omn19998-morning-readme-heading
+    statement: The morning README tool selects a unique exact heading before considering substring matches and refuses ambiguous matches.
+  - id: req-omn19998-plan-ticket-window
+    statement: The plan-state tool reads every tracked plan before filtering its date window and paginating the results.
+  - id: req-omn19998-floor-source-wiring
+    statement: The floor reuses the existing fleet observation and delegation projection producers across publishing hosts.
+  - id: req-omn19998-host-model-serving
+    statement: A typed lab host declares model serving independently of lane and unit placement, defaulting to its existing availability when omitted.
+  - id: req-omn19998-prepush-missing-base
+    statement: The ticket-contract hook resolves its comparison base before checking the outgoing commit, fetching only an absent configured remote branch.
+  - id: req-omn19998-ruling-failed-recovery
+    statement: A failed mechanism lane remains unfinished work for the existing ruling recovery dispatcher and its retry limit.
+  - id: req-omn19998-finished-clone-retention
+    statement: Final remote run retention archives reports before removing a clean clone whose commits are reachable on remote refs.
+  - id: req-omn19998-floor-worker-occupancy
+    statement: A finished receipt or an absent worker process removes an unclosed claim from worker occupancy; silence alone does not.
+  - id: req-omn19998-floor-cloud-source
+    statement: The floor reads current cloud account state through the existing cloud placement node and records the evidence behind stopped lines.
+  - id: req-omn19998-floor-publish-interval
+    statement: The existing floor publisher keeps large process series off the shared floor payload, retains lossless report detail, and renders a prepared timer environment with its declared projection host.
+  - id: req-omn19998-floor-phoenix-timer-env
+    statement: The installed floor timer persists the Phoenix URL the floor reads its trace count and newest span age from.
+  - id: req-omn19998-ledger-detail-reference-retention
+    statement: Ledger detail retention preserves old units cited by declared local readers and refuses removal when readers cannot be checked or change during archival.
+  - id: req-omn19998-automatic-fix-install
+    statement: A model-free lab tick installs the superset of released and exact-head proven fixes through deployment-bound existing installers.
+  - id: req-omn19998-brief-frozen-destinations
+    statement: The pre-placement brief node refuses code and test write destinations in repositories frozen by its deployment overlay.
+  - id: req-omn19998-delegation-daily-cap
+    statement: A recorded daily provider cap blocks the credential until reset, and delegation moves past the blocked route without spending its transient retry allowance.
+  - id: req-omn19998-lab-host-toolchain
+    statement: The existing toolchain nodes declare build and script tools and reject masked missing-command results.
+  - id: req-omn19998-remote-ref-before-send
+    statement: Remote lane ref resolution checks the default branch and requested branch before send and returns typed refusals.
+  - id: req-omn19998-brief-input-placement
+    statement: Remote lane placement refuses hosts missing an input required by the brief before selecting a host for the send.
+  - id: req-omn19998-auto-wire-test-budget
+    statement: The in-process auto-wiring test, which wires every node contract in one pass, keeps its own pytest timeout so a growing node count does not fail the shard that runs it.
+  - id: req-omn19998-heal-read-truncated-body
+    statement: A heal read whose response body arrives cut short is retried like a gateway error, and a write never is.
+  - id: req-omn19998-job-log-404-hold
+    statement: A job whose log the gateway answers as not cached with HTTP 404 on a live read is held for the overlay's not_found_hold_seconds instead of being read every pass.
+  - id: req-omn19998-h053-tmp-retention
+    statement: The h053 temp retention overlay row ages out the root disk /tmp the way the h051 row does.
+  - id: req-omn19998-baseline-cluster-ticket
+    statement: One command per failing dev-baseline test cluster finds the cluster's open ticket by its signature line and comments on it, and files a ticket only when none exists.
+  - id: "req-omn19998-remove-compat"
+    statement: "Operator RULING 2026-11-15T17:59:49Z (ledger row, ticket OMN-19998): the retired sibling package is removed and nothing uses it. This
+      repository no longer installs, checks out, imports, pins or lists it, in any file this change edits."
+  - id: "req-omn19998-compat-replays-retargeted"
+    statement: "No CI job, benchmark scorer or vendoring helper installs the retired package for a replayed
+      historical tree; the wire-gate and delegation-ladder replays point their trees at the symbol's home."
+  - id: req-omn19998-duplicate-guard-added-lines
+    statement: The pull request duplicate guard scores one share over all the changed lines of both diffs, less the removed lines a deployment declares shared catalog lines, so two pull requests that replace one declared catalog line with different content are not one fix.
+  - id: req-omn19998-evidence-binding-check-type
+    statement: An accepted-binding evidence item that runs a test names it in a test_passes check, so the repo binds-every-criterion test finds the test file.
+  - id: req-omn19998-lab-agent-local-rung
+    statement: The lab-agent harness runs the local least-busy model through the plain local rung instead of returning launch_failed.
+  - id: req-omn19998-hmac-key-store
+    statement: The branch deploy command resolves its signing key from the environment first and then from the declared secret store, so a host that holds the key only in the store can send the command.
+  - id: req-omn19998-key-check-store
+    statement: The deploy agent key check resolves the expected key from the environment first and then from the declared secret store folder and key the overlay names, so a host that holds the key only in the store can serve its check value.
+  - id: req-omn19998-key-check-store-passthrough
+    statement: The runtime-built key check handler, which receives no injected store, resolves the key through the real secret store reader when the overlay names a store folder or key, and asks no store when the overlay names none.
+  - id: req-omn19998-scratch-postgres-packaged
+    statement: The scratch Postgres fixture finds initdb and pg_ctl in the pixeltable-pgserver dev dependency on a host with no system Postgres, so the api-key expiry tests run on lab hosts.
+  - id: req-omn19998-tick-units-no-sync
+    statement: Every registry module tick unit runs its launchd job with --no-sync, so no tick syncs a canonical clone's venv back to its own lock.
+  - id: req-omn19998-inference-lazy-exports
+    statement: Importing one omnimarket.inference submodule does not build the task-class, protocol and bridge models, so the review gateway handler import stays inside the composed-runtime boot loop-hold bound.
+  - id: req-omn19998-lane-chain-escalation
+    statement: A lane tenant whose chain the settings store declares climbs to the chain's next live tier when its answer is an ambiguous unmarked deliverable, and a customer's own-key session never leaves its chosen provider.
+  - id: req-omn19998-tui-prompt-changed-off-main
+    statement: The onex TUI handles a prompt change while a tab or modal is open without raising NoMatches for its palette.
+  - id: req-omn19998-venv-floor-reconcile
+    statement: The host reconcile judges the dispatch venv against the lower bounds omnimarket declares, so a dist the infra lock pins below a floor is reported unhealthy instead of passing on the build lock alone.
+  - id: req-omn19998-tui-enter-in-flight-search
+    statement: Enter in the TUI key or URL field starts no second model search while the typing-scheduled search for the same provider and source is already in flight.
+  - id: req-omn19998-alarm-unit-runtime-imports
+    statement: The lab alarm schedule install refuses an interpreter that cannot import what the verb loads at run time, and the alarm digest scores a send that returns no Slack timestamp as failed with a reason.
+  - id: req-omn19998-externally-consumed-topic-apply
+    statement: The topic provision apply creates a contract's own publish topic that the contract lists as externally consumed.
+  - id: req-omn19998-host-retention-example-overlay-host-independent
+    statement: The host retention example overlay tests read each declared path as written, so a CI shard on a host whose runner roots are symlinks no longer fails them on an unchanged tree.
+  - id: req-omn19998-pool-ssh-transport-retry
+    statement: The Claude pool rotation tick retries a dropped or slow ssh connection to the marks source instead of ending exit 3.
+  - id: req-omn19998-lab-host-row-lane-env
+    statement: A lab host row may declare lane_env, the variables set in the environment of a lane that runs on the host, so the overlay that declares them loads.
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -63,6 +199,9 @@ evidence_requirements:
   - kind: tests
     description: The host reconcile handler runs against a fixture workspace; an installed textual 0.89.1 under a declared floor surfaces as UNHEALTHY and 8.2.8 does not.
     command: uv run --frozen pytest tests/test_host_reconcile_venv_floor_effect.py -q --no-cov -n 0 -p no:randomly
+  - kind: tests
+    description: The lab host row model accepts lane_env, defaults it to empty and refuses a name that is not an environment variable name.
+    command: uv run --frozen pytest tests/unit/lab_work/test_lab_host_row_lane_env.py -q --no-cov -n 0 -p no:randomly
 emergency_bypass:
   enabled: false
   justification: ''
@@ -784,6 +923,22 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest src/omnimarket/nodes/node_baseline_cluster_ticket_effect/tests tests/nodes/node_baseline_cluster_ticket -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: "dod-omn19998-remove-compat"
+    description: "The files this change edits no longer name the retired package: the workflow, the delegation-ladder scorer and the vendoring helper's directory print no line, and the deleted vendoring helper stays deleted. The check names its files, so the hosted runner runs it without the origin/dev ref."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/test_no_retired_package_running_references.py -q --no-cov -n 0 -p no:randomly -k test_nothing_in_the_running_trees"
+        cwd: "."
+    binds_ac: ["AC135"]
+  - id: "dod-omn19998-compat-install-guard"
+    description: "The install guard finds no CI job, scorer, script or helper installing the retired package."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/test_no_retired_package_running_references.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+    binds_ac: ["AC136"]
   - id: dod-omn19998-duplicate-guard-added-lines
     description: Recorded catalog diffs run through parse_diff and HandlerPrDuplicateGuard. Different added lines under one declared catalog line pass; identical added lines and two deletions of one line still refuse; the replaces suite keeps refusing an overlap from a commit outside the replaced change. This scoped proof binds the guard tests and does not assert the landing controller criteria of the ticket.
     source: manual
@@ -1018,10 +1173,680 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_claude_token_pool_effect/test_ssh_transport_retry.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+
+  - id: dod-omn19998-lab-host-row-lane-env
+    description: The lab host row model declares lane_env. Before the change a row carrying lane_env was refused as an extra field and the lab_hosts overlay with ONEX_LAB_BROKER_SSH_TARGET failed the overlay load; with it the row and the table validate and a name that is not an upper-case environment variable name is refused.
+    source: manual
+    binds_ac: [AC151]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/lab_work/test_lab_host_row_lane_env.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn-19998-criteria-drift-retirement
+    description: Retires the claims of the 34 labels (AC4 to AC17 and AC132 to AC151) that the live OMN-19998 ticket no longer carries; each retired item still runs its own tests as a regression guard, and this item carries one check of its own.
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/ci/test_omn19998_contract_only_retirement_drift_omn23278.py -q -n 0 --no-cov --refuse-skips
+        cwd: .
+    supersedes_ac_binding:
+      - item: dod-omn19998-smoke-pinned-core
+        label: AC147
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC147 was deleted from it; this contract still bound it. dod-omn19998-smoke-pinned-core still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-floor-current-gate
+        label: AC12
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC12 was deleted from it; this contract still bound it. dod-omn19998-floor-current-gate still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-floor-current-gate-deploy
+        label: AC12
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC12 was deleted from it; this contract still bound it. dod-omn19998-floor-current-gate-deploy still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-floor-stop-ownership
+        label: AC11
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC11 was deleted from it; this contract still bound it. dod-omn19998-floor-stop-ownership still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-floor-stop-ownership-deploy
+        label: AC11
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC11 was deleted from it; this contract still bound it. dod-omn19998-floor-stop-ownership-deploy still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-remote-ref-before-send
+        label: AC13
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC13 was deleted from it; this contract still bound it. dod-omn19998-remote-ref-before-send still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-ledger-detail-reference-retention
+        label: AC12
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC12 was deleted from it; this contract still bound it. dod-omn19998-ledger-detail-reference-retention still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-ledger-detail-retention-wiring
+        label: AC12
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC12 was deleted from it; this contract still bound it. dod-omn19998-ledger-detail-retention-wiring still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-lane-failure-class
+        label: AC11
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC11 was deleted from it; this contract still bound it. dod-omn19998-lane-failure-class still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-lane-failure-class
+        label: AC12
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC12 was deleted from it; this contract still bound it. dod-omn19998-lane-failure-class still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-lane-failure-class
+        label: AC13
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC13 was deleted from it; this contract still bound it. dod-omn19998-lane-failure-class still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-lane-failure-runtime
+        label: AC11
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC11 was deleted from it; this contract still bound it. dod-omn19998-lane-failure-runtime still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-lane-failure-runtime
+        label: AC12
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC12 was deleted from it; this contract still bound it. dod-omn19998-lane-failure-runtime still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-lab-host-toolchain
+        label: AC11
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC11 was deleted from it; this contract still bound it. dod-omn19998-lab-host-toolchain still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-lab-host-toolchain-deploy
+        label: AC11
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC11 was deleted from it; this contract still bound it. dod-omn19998-lab-host-toolchain-deploy still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-ruling-failed-recovery
+        label: AC11
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC11 was deleted from it; this contract still bound it. dod-omn19998-ruling-failed-recovery still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-ruling-failed-recovery-deploy
+        label: AC11
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC11 was deleted from it; this contract still bound it. dod-omn19998-ruling-failed-recovery-deploy still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-job-log-accounting
+        label: AC10
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC10 was deleted from it; this contract still bound it. dod-omn19998-job-log-accounting still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-job-log-accounting-deploy
+        label: AC10
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC10 was deleted from it; this contract still bound it. dod-omn19998-job-log-accounting-deploy still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-prepush-missing-base
+        label: AC10
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC10 was deleted from it; this contract still bound it. dod-omn19998-prepush-missing-base still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-prepush-missing-base-deploy
+        label: AC10
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC10 was deleted from it; this contract still bound it. dod-omn19998-prepush-missing-base-deploy still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-floor-publish-interval
+        label: AC10
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC10 was deleted from it; this contract still bound it. dod-omn19998-floor-publish-interval still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-floor-publish-wiring
+        label: AC10
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC10 was deleted from it; this contract still bound it. dod-omn19998-floor-publish-wiring still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-job-exit-finding
+        label: AC11
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC11 was deleted from it; this contract still bound it. dod-omn19998-job-exit-finding still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-publish-recovery
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC8 was deleted from it; this contract still bound it. dod-omn19998-publish-recovery still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-publish-recovery-deploy
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC8 was deleted from it; this contract still bound it. dod-omn19998-publish-recovery-deploy still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-morning-readme-heading
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC8 was deleted from it; this contract still bound it. dod-omn19998-morning-readme-heading still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-plan-ticket-window
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC8 was deleted from it; this contract still bound it. dod-omn19998-plan-ticket-window still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-plan-ticket-window-deploy
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC8 was deleted from it; this contract still bound it. dod-omn19998-plan-ticket-window-deploy still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-host-model-serving
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC8 was deleted from it; this contract still bound it. dod-omn19998-host-model-serving still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-host-model-serving-deploy
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC8 was deleted from it; this contract still bound it. dod-omn19998-host-model-serving-deploy still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-snapshot-record-boundary
+        label: AC5
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC5 was deleted from it; this contract still bound it. dod-omn19998-snapshot-record-boundary still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-workspace-lab-hosts
+        label: AC5
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC5 was deleted from it; this contract still bound it. dod-omn19998-workspace-lab-hosts still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-workspace-lab-hosts-deploy
+        label: AC5
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC5 was deleted from it; this contract still bound it. dod-omn19998-workspace-lab-hosts-deploy still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-pool-probe-overlay
+        label: AC4
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC4 was deleted from it; this contract still bound it. dod-omn19998-pool-probe-overlay still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-pool-probe-overlay-deploy
+        label: AC4
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC4 was deleted from it; this contract still bound it. dod-omn19998-pool-probe-overlay-deploy still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-snapshot-record-deploy
+        label: AC5
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC5 was deleted from it; this contract still bound it. dod-omn19998-snapshot-record-deploy still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-quiet-host-repair
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC8 was deleted from it; this contract still bound it. dod-omn19998-quiet-host-repair still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-quiet-host-deploy
+        label: AC9
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC9 was deleted from it; this contract still bound it. dod-omn19998-quiet-host-deploy still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-delegation-floor-read
+        label: AC7
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC7 was deleted from it; this contract still bound it. dod-omn19998-delegation-floor-read still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-delegation-floor-read
+        label: AC6
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC6 was deleted from it; this contract still bound it. dod-omn19998-delegation-floor-read still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-delegation-floor-publish
+        label: AC6
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC6 was deleted from it; this contract still bound it. dod-omn19998-delegation-floor-publish still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-delegation-floor-deploy
+        label: AC7
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC7 was deleted from it; this contract still bound it. dod-omn19998-delegation-floor-deploy still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-error-normalizer
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC8 was deleted from it; this contract still bound it. dod-omn19998-error-normalizer still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-error-corpus
+        label: AC9
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC9 was deleted from it; this contract still bound it. dod-omn19998-error-corpus still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-error-normalizer-deploy
+        label: AC10
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC10 was deleted from it; this contract still bound it. dod-omn19998-error-normalizer-deploy still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-checkpoint-prior-drivers
+        label: AC6
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC6 was deleted from it; this contract still bound it. dod-omn19998-checkpoint-prior-drivers still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-checkpoint-prior-drivers-deploy
+        label: AC6
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC6 was deleted from it; this contract still bound it. dod-omn19998-checkpoint-prior-drivers-deploy still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-install-only-preserve
+        label: AC6
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC6 was deleted from it; this contract still bound it. dod-omn19998-install-only-preserve still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-install-only-preserve-deploy
+        label: AC6
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC6 was deleted from it; this contract still bound it. dod-omn19998-install-only-preserve-deploy still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-cloud-limit-ending
+        label: AC6
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC6 was deleted from it; this contract still bound it. dod-omn19998-cloud-limit-ending still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-cloud-limit-deploy
+        label: AC6
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC6 was deleted from it; this contract still bound it. dod-omn19998-cloud-limit-deploy still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-process-range
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC8 was deleted from it; this contract still bound it. dod-omn19998-process-range still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-process-range-deploy
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC8 was deleted from it; this contract still bound it. dod-omn19998-process-range-deploy still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-capture-provenance
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC8 was deleted from it; this contract still bound it. dod-omn19998-capture-provenance still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-floor-source-wiring
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC8 was deleted from it; this contract still bound it. dod-omn19998-floor-source-wiring still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-floor-source-deploy
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC8 was deleted from it; this contract still bound it. dod-omn19998-floor-source-deploy still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-finished-clone-retention
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC8 was deleted from it; this contract still bound it. dod-omn19998-finished-clone-retention still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-finished-clone-retention-deploy
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC8 was deleted from it; this contract still bound it. dod-omn19998-finished-clone-retention-deploy still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-floor-cloud-source
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC8 was deleted from it; this contract still bound it. dod-omn19998-floor-cloud-source still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-floor-worker-occupancy
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC8 was deleted from it; this contract still bound it. dod-omn19998-floor-worker-occupancy still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-floor-worker-occupancy-deploy
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC8 was deleted from it; this contract still bound it. dod-omn19998-floor-worker-occupancy-deploy still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-floor-phoenix-timer-env
+        label: AC11
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC11 was deleted from it; this contract still bound it. dod-omn19998-floor-phoenix-timer-env still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-automatic-fix-install
+        label: AC10
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC10 was deleted from it; this contract still bound it. dod-omn19998-automatic-fix-install still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-automatic-fix-install-deploy
+        label: AC11
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC11 was deleted from it; this contract still bound it. dod-omn19998-automatic-fix-install-deploy still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-brief-frozen-destinations
+        label: AC132
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC132 was deleted from it; this contract still bound it. dod-omn19998-brief-frozen-destinations still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-brief-frozen-destinations-deploy
+        label: AC132
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC132 was deleted from it; this contract still bound it. dod-omn19998-brief-frozen-destinations-deploy still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-delegation-daily-cap
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC8 was deleted from it; this contract still bound it. dod-omn19998-delegation-daily-cap still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-delegation-daily-cap-dispatch
+        label: AC8
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC8 was deleted from it; this contract still bound it. dod-omn19998-delegation-daily-cap-dispatch still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-brief-input-placement
+        label: AC13
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC13 was deleted from it; this contract still bound it. dod-omn19998-brief-input-placement still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-auto-wire-test-budget
+        label: AC14
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC14 was deleted from it; this contract still bound it. dod-omn19998-auto-wire-test-budget still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-auto-wire-test-budget-deploy
+        label: AC14
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC14 was deleted from it; this contract still bound it. dod-omn19998-auto-wire-test-budget-deploy still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-heal-read-truncated-body
+        label: AC15
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC15 was deleted from it; this contract still bound it. dod-omn19998-heal-read-truncated-body still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-job-log-404-hold
+        label: AC16
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC16 was deleted from it; this contract still bound it. dod-omn19998-job-log-404-hold still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-job-log-404-hold-deploy
+        label: AC16
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC16 was deleted from it; this contract still bound it. dod-omn19998-job-log-404-hold-deploy still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-h053-tmp-retention
+        label: AC17
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC17 was deleted from it; this contract still bound it. dod-omn19998-h053-tmp-retention still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-h053-tmp-retention-deploy
+        label: AC17
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC17 was deleted from it; this contract still bound it. dod-omn19998-h053-tmp-retention-deploy still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-baseline-cluster-ticket
+        label: AC14
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC14 was deleted from it; this contract still bound it. dod-omn19998-baseline-cluster-ticket still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-remove-compat
+        label: AC135
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC135 was deleted from it; this contract still bound it. dod-omn19998-remove-compat still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-compat-install-guard
+        label: AC136
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC136 was deleted from it; this contract still bound it. dod-omn19998-compat-install-guard still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-duplicate-guard-added-lines
+        label: AC133
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC133 was deleted from it; this contract still bound it. dod-omn19998-duplicate-guard-added-lines still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-evidence-binding-check-type
+        label: AC134
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC134 was deleted from it; this contract still bound it. dod-omn19998-evidence-binding-check-type still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-lab-agent-local-rung
+        label: AC135
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC135 was deleted from it; this contract still bound it. dod-omn19998-lab-agent-local-rung still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-bare-cache-origin
+        label: AC136
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC136 was deleted from it; this contract still bound it. dod-omn19998-bare-cache-origin still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-serve-restart-behind-clone
+        label: AC136
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC136 was deleted from it; this contract still bound it. dod-omn19998-serve-restart-behind-clone still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-serve-launchd-path
+        label: AC136
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC136 was deleted from it; this contract still bound it. dod-omn19998-serve-launchd-path still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-hmac-key-store
+        label: AC137
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC137 was deleted from it; this contract still bound it. dod-omn19998-hmac-key-store still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-key-check-store
+        label: AC138
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC138 was deleted from it; this contract still bound it. dod-omn19998-key-check-store still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-key-check-store-passthrough
+        label: AC139
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC139 was deleted from it; this contract still bound it. dod-omn19998-key-check-store-passthrough still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-scratch-postgres-packaged-binaries
+        label: AC140
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC140 was deleted from it; this contract still bound it. dod-omn19998-scratch-postgres-packaged-binaries still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-tick-units-no-sync
+        label: AC141
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC141 was deleted from it; this contract still bound it. dod-omn19998-tick-units-no-sync still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-inference-lazy-exports
+        label: AC142
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC142 was deleted from it; this contract still bound it. dod-omn19998-inference-lazy-exports still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-tui-prompt-changed-off-main
+        label: AC144
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC144 was deleted from it; this contract still bound it. dod-omn19998-tui-prompt-changed-off-main still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-venv-floor-reconcile
+        label: AC145
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC145 was deleted from it; this contract still bound it. dod-omn19998-venv-floor-reconcile still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-closer-space-list-selector
+        label: AC141
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC141 was deleted from it; this contract still bound it. dod-omn19998-closer-space-list-selector still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-hook-parse-probe-short-tmp-root
+        label: AC141
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC141 was deleted from it; this contract still bound it. dod-omn19998-hook-parse-probe-short-tmp-root still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-topic-provision-apply-timer
+        label: AC141
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC141 was deleted from it; this contract still bound it. dod-omn19998-topic-provision-apply-timer still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-gw-named-tests-no-file-refused
+        label: AC141
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC141 was deleted from it; this contract still bound it. dod-omn19998-gw-named-tests-no-file-refused still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-lane-chain-escalation
+        label: AC143
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC143 was deleted from it; this contract still bound it. dod-omn19998-lane-chain-escalation still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-tui-enter-in-flight-search
+        label: AC146
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC146 was deleted from it; this contract still bound it. dod-omn19998-tui-enter-in-flight-search still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-alarm-unit-runtime-imports
+        label: AC147
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC147 was deleted from it; this contract still bound it. dod-omn19998-alarm-unit-runtime-imports still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-code-ref-pin-form
+        label: AC143
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC143 was deleted from it; this contract still bound it. dod-omn19998-code-ref-pin-form still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-externally-consumed-topic-apply
+        label: AC148
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC148 was deleted from it; this contract still bound it. dod-omn19998-externally-consumed-topic-apply still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-landing-venv-retention
+        label: AC143
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC143 was deleted from it; this contract still bound it. dod-omn19998-landing-venv-retention still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-uv-retention-failed-tick
+        label: AC148
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC148 was deleted from it; this contract still bound it. dod-omn19998-uv-retention-failed-tick still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-dodverify-symlink-containment
+        label: AC148
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC148 was deleted from it; this contract still bound it. dod-omn19998-dodverify-symlink-containment still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-retention-overlay-host-independent
+        label: AC149
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC149 was deleted from it; this contract still bound it. dod-omn19998-retention-overlay-host-independent still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-pool-ssh-transport-retry
+        label: AC150
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC150 was deleted from it; this contract still bound it. dod-omn19998-pool-ssh-transport-retry still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
+      - item: dod-omn19998-lab-host-row-lane-env
+        label: AC151
+        reason_kind: no_longer_applicable
+        reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC151 was deleted from it; this contract still bound it. dod-omn19998-lab-host-row-lane-env still runs its own tests.
+        retired_by: q-5wdriftbatch-1330c
+        retired_at: "2026-12-06T14:00:00Z"
   - id: dod-omn19998-lab-proof-record
     description: The writer's own output for a head is accepted by the parser; the five prose Lab bodies deferred at tick 13230, a record with a missing, renamed or short-head field, and a FAIL status are refused; the writer refuses each missing field. The record is core's ModelDodReceipt carrying host, known_good and known_bad. The live post and read-back are on the pull request's Lab comment.
     source: manual
-    binds_ac: [AC151]
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/test_lab_proof_record.py -q --no-cov -n 0 -p no:randomly
@@ -1033,671 +1858,4 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: 'uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19998 -- bash -c ''H=$(git rev-parse HEAD); uv run --frozen python -m omnimarket.nodes.node_lab_proof_record_compute write --lane dod-integration-proof-19998 --ticket OMN-19998 --head "$H" --host lab --command "write then check" --observed "record written" --known-good "writer output accepted at its head" --known-bad "another head refused" | uv run --frozen python -m omnimarket.nodes.node_lab_proof_record_compute check --head "$H"'''
-        cwd: .
-    supersedes_ac_binding:
-      - item: dod-omn19998-smoke-pinned-core
-        label: AC147
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-floor-current-gate
-        label: AC12
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-floor-current-gate-deploy
-        label: AC12
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-floor-stop-ownership
-        label: AC11
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-floor-stop-ownership-deploy
-        label: AC11
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-remote-ref-before-send
-        label: AC13
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-ledger-detail-reference-retention
-        label: AC12
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-ledger-detail-retention-wiring
-        label: AC12
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-lane-failure-class
-        label: AC11
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-lane-failure-class
-        label: AC12
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-lane-failure-class
-        label: AC13
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-lane-failure-runtime
-        label: AC11
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-lane-failure-runtime
-        label: AC12
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-lab-host-toolchain
-        label: AC11
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-lab-host-toolchain-deploy
-        label: AC11
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-ruling-failed-recovery
-        label: AC11
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-ruling-failed-recovery-deploy
-        label: AC11
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-job-log-accounting
-        label: AC10
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-job-log-accounting-deploy
-        label: AC10
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-prepush-missing-base
-        label: AC10
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-prepush-missing-base-deploy
-        label: AC10
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-floor-publish-interval
-        label: AC10
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-floor-publish-wiring
-        label: AC10
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-job-exit-finding
-        label: AC11
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-publish-recovery
-        label: AC8
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-publish-recovery-deploy
-        label: AC8
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-morning-readme-heading
-        label: AC8
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-plan-ticket-window
-        label: AC8
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-plan-ticket-window-deploy
-        label: AC8
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-host-model-serving
-        label: AC8
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-host-model-serving-deploy
-        label: AC8
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-snapshot-record-boundary
-        label: AC5
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-workspace-lab-hosts
-        label: AC5
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-workspace-lab-hosts-deploy
-        label: AC5
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-pool-probe-overlay
-        label: AC4
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-pool-probe-overlay-deploy
-        label: AC4
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-snapshot-record-deploy
-        label: AC5
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-quiet-host-repair
-        label: AC8
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-quiet-host-deploy
-        label: AC9
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-delegation-floor-read
-        label: AC6
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-delegation-floor-read
-        label: AC7
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-delegation-floor-publish
-        label: AC6
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-delegation-floor-deploy
-        label: AC7
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-error-normalizer
-        label: AC8
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-error-corpus
-        label: AC9
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-error-normalizer-deploy
-        label: AC10
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-checkpoint-prior-drivers
-        label: AC6
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-checkpoint-prior-drivers-deploy
-        label: AC6
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-install-only-preserve
-        label: AC6
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-install-only-preserve-deploy
-        label: AC6
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-cloud-limit-ending
-        label: AC6
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-cloud-limit-deploy
-        label: AC6
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-process-range
-        label: AC8
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-process-range-deploy
-        label: AC8
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-capture-provenance
-        label: AC8
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-floor-source-wiring
-        label: AC8
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-floor-source-deploy
-        label: AC8
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-finished-clone-retention
-        label: AC8
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-finished-clone-retention-deploy
-        label: AC8
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-floor-cloud-source
-        label: AC8
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-floor-worker-occupancy
-        label: AC8
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-floor-worker-occupancy-deploy
-        label: AC8
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-floor-phoenix-timer-env
-        label: AC11
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-automatic-fix-install
-        label: AC10
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-automatic-fix-install-deploy
-        label: AC11
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-brief-frozen-destinations
-        label: AC132
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-brief-frozen-destinations-deploy
-        label: AC132
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-delegation-daily-cap
-        label: AC8
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-delegation-daily-cap-dispatch
-        label: AC8
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-brief-input-placement
-        label: AC13
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-auto-wire-test-budget
-        label: AC14
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-auto-wire-test-budget-deploy
-        label: AC14
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-heal-read-truncated-body
-        label: AC15
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-job-log-404-hold
-        label: AC16
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-job-log-404-hold-deploy
-        label: AC16
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-h053-tmp-retention
-        label: AC17
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-h053-tmp-retention-deploy
-        label: AC17
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-baseline-cluster-ticket
-        label: AC14
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-duplicate-guard-added-lines
-        label: AC133
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-evidence-binding-check-type
-        label: AC134
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-lab-agent-local-rung
-        label: AC135
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-bare-cache-origin
-        label: AC136
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-serve-restart-behind-clone
-        label: AC136
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-serve-launchd-path
-        label: AC136
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-hmac-key-store
-        label: AC137
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-key-check-store
-        label: AC138
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-key-check-store-passthrough
-        label: AC139
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-scratch-postgres-packaged-binaries
-        label: AC140
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-tick-units-no-sync
-        label: AC141
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-inference-lazy-exports
-        label: AC142
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-tui-prompt-changed-off-main
-        label: AC144
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-venv-floor-reconcile
-        label: AC145
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-closer-space-list-selector
-        label: AC141
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-hook-parse-probe-short-tmp-root
-        label: AC141
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-topic-provision-apply-timer
-        label: AC141
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-gw-named-tests-no-file-refused
-        label: AC141
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-lane-chain-escalation
-        label: AC143
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-tui-enter-in-flight-search
-        label: AC146
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-alarm-unit-runtime-imports
-        label: AC147
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-code-ref-pin-form
-        label: AC143
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-externally-consumed-topic-apply
-        label: AC148
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-landing-venv-retention
-        label: AC143
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-uv-retention-failed-tick
-        label: AC148
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-dodverify-symlink-containment
-        label: AC148
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-retention-overlay-host-independent
-        label: AC149
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-pool-ssh-transport-retry
-        label: AC150
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-      - item: dod-omn19998-lab-proof-record
-        label: AC151
-        reason_kind: no_longer_applicable
-        reason: The ticket's live criteria are AC1 to AC3 only; this criterion is no longer on the ticket.
-        retired_by: q-auto7134-1441
-        retired_at: '2026-12-04T15:20:00Z'
-  - id: dod-omn19998-ac1-landing-claim-hold-refusals
-    description: AC1 is bound to the claim registry and the merge hold marker tests in this repository. A PR holding a registry claim or a hold marker is refused by the claim and hold handlers. The controller's own rule table test, tests/test_landing_rules.py, lives outside this repository and is not run here.
-    source: manual
-    binds_ac: [AC1]
-    checks:
-      - check_type: test_passes
-        check_value: uv run --frozen pytest tests/test_pr_claim_registry_effect.py tests/test_merge_hold_marker_omn15483.py -q --no-cov -n 0 -p no:randomly
-        cwd: .
-  - id: dod-omn19998-ac2-hash-mismatch-refusal
-    description: AC2 is bound to the lane dispatch contract test that refuses a hand-edited dispatch with DISPATCH-HASH-MISMATCH. The controller's LOCKED and G-ACT-MISSING refusals are tested by tests/test_landing_controller.py outside this repository and are not run here.
-    source: manual
-    binds_ac: [AC2]
-    checks:
-      - check_type: test_passes
-        check_value: uv run --frozen pytest tests/nodes/test_lane_dispatch_contract.py -q --no-cov -n 0 -p no:randomly
-        cwd: .
-  - id: dod-omn19998-ac3-landing-tick-bounds
-    description: AC3 is bound to the landing tick bounds golden chain, which compares a landing tick's phase durations with its target and names the slowest phases. The launchctl list reading and the receipt log age on the controller host are not run by hosted verification.
-    source: manual
-    binds_ac: [AC3]
-    checks:
-      - check_type: test_passes
-        check_value: uv run --frozen pytest tests/nodes/node_landing_tick_bounds_compute -q --no-cov -n 0 -p no:randomly
         cwd: .

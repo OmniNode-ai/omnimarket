@@ -70,6 +70,9 @@ from omnimarket.nodes.node_dod_verify.models.model_ticket_criteria_read import (
 from omnimarket.nodes.node_dod_verify.services.ac_binding_retirements import (
     resolve_retirements,
 )
+from omnimarket.nodes.node_dod_verify.services.ac_delivered_by import (
+    delivered_by_entries,
+)
 from omnimarket.nodes.node_dod_verify.services.ac_falsifier_checks import (
     _canonical_label as _retirement_label,
 )
@@ -180,6 +183,12 @@ def extract_criteria_pins(
                     accepted=is_accepted_binding(record),
                 )
             )
+    # OMN-26934: a criterion bound as delivered by another change is claimed, so
+    # it is neither ADDED nor DELETED; it carries no pin, so it cannot go stale.
+    for entry in delivered_by_entries(dod_items):
+        engaged = True
+        note(canonical_ac_label(entry.label))
+        claim(entry.item_id, entry.label)
     if not engaged:
         return None
     every = tuple(
