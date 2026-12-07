@@ -7,6 +7,26 @@ summary: 'node_floor_fill_temporal_workflow: a Temporal Schedule every 15 minute
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn24927-ac2:
+    - label: AC2
+      criterion_hash: c471b3f075adfdeeb6dee0a6043cb41ef12daeaa56d35b13801bd98b4b5a776f
+      proposed_by: lane=dod-closeout-bind-2026-12-07T1745Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-12-07T1745Z-c1
+      accepted_at: '2026-12-07T18:28:57Z'
+    dod-omn24927-ac3:
+    - label: AC3
+      criterion_hash: d53d8cc9ea74305492a77c35601b83078631982f381cc3f18aade8508ba1f606
+      proposed_by: lane=dod-closeout-bind-2026-12-07T1745Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-12-07T1745Z-c1
+      accepted_at: '2026-12-07T18:28:57Z'
+    dod-omn24927-ac4:
+    - label: AC4
+      criterion_hash: 4fca8c4c14128a069a8b7ac5749cf82d77b61b721b86e77a01ff032884fe6f16
+      proposed_by: lane=dod-closeout-bind-2026-12-07T1745Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-12-07T1745Z-c1
+      accepted_at: '2026-12-07T18:28:57Z'
 requirements:
 - id: req-omn24927-floor-fill-schedule
   statement: The floor fill runs on a Temporal Schedule whose every step is one of our nodes, and an alarm row is written when it stops placing lanes or a placed lane never claims.
