@@ -23,9 +23,7 @@ import asyncio
 import fcntl
 import json
 import os
-import signal
 import sqlite3
-import threading
 from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -34,13 +32,13 @@ from typing import Any, Literal
 
 from pydantic import SecretStr, ValidationError
 
-from omnimarket.handlers import model_key_snapshot
+from omnimarket.handlers import model_key_add
 from omnimarket.handlers import openai_compatible_endpoint as endpoints
+from omnimarket.handlers.model_check_progress import while_checking
+from omnimarket.handlers.model_key_words import key_check_refusal, model_not_chosen_line
 from omnimarket.handlers.model_provider_labels import MODEL_LABELS
 from omnimarket.handlers.routing import byok_catalog_providers as catalog
-from omnimarket.handlers.routing.byok_model_discovery import (
-    discover_byok_model_sync,
-)
+from omnimarket.handlers.routing.byok_model_discovery import discover_byok_model_sync
 from omnimarket.handlers.routing.byok_plan_detection import detect_byok_plan
 from omnimarket.handlers.routing.byok_provider_backends import (
     ByokPlanNotPermittedError,
@@ -53,7 +51,6 @@ from omnimarket.handlers.routing.byok_provider_backends import (
 from omnimarket.inference.local_byok_credential_adapter import (
     LocalByokCredentialStore,
     resolve_local_byok_credential_models,
-    resolve_local_byok_credential_plan,
     resolve_local_byok_credential_ref,
 )
 from omnimarket.nodes.node_local_secret_store_effect.handlers.handler_local_secret_store import (
@@ -71,7 +68,6 @@ from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup impor
     PROVIDERS,
     HandlerModelSetup,
     ModelSetupRefusedError,
-    model_test_bound,
 )
 from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_request import (
     ModelModelSetupRequest,
@@ -236,85 +232,6 @@ def resolve_plan(
 STILL_CHECKING_SECONDS = 10.0
 
 
-def _while_checking(work: Callable[[], Any], echo: Echo) -> Any:
-    """``work()`` in a thread; "still checking…" every STILL_CHECKING_SECONDS."""
-    done = threading.Event()
-    outcome: dict[str, Any] = {}
-
-    def run() -> None:
-        try:
-            outcome["value"] = work()
-        except BaseException as error:  # handed back to the caller below
-            outcome["error"] = error
-        finally:
-            done.set()
-
-    threading.Thread(target=run, daemon=True, name="model-check").start()
-    while not done.wait(STILL_CHECKING_SECONDS):
-        echo("still checking\u2026")
-    if "error" in outcome:
-        raise outcome["error"]
-    return outcome["value"]
-
-
-def key_check_refusal(
-    provider: str, discovery: Any, *, adding: bool = True
-) -> str | None:
-    """Why the provider's model list refused this key, in one plain line, or ``None``.
-
-    OMN-26620 Amendment 23 fixer f10, item 1: the provider by its label, never a typed
-    code, the raw id or the provider's own text. Fixer f17, item 1: every refusal
-    outcome has its own line here, so the coded form ``describe_discovery_refusal``
-    keeps for machine channels never reaches a person. ``adding`` is false for a
-    command that saves nothing (the default-model picker): no "Nothing was saved.".
-    """
-    label = MODEL_LABELS.get(provider, provider)
-    fixes = {
-        "rejected": f"{label} refused this key. Nothing was saved. Copy the whole key "
-        "from the provider's key page, then add it again.",
-        "billing": f"{label} says this account has no credit. Nothing was saved. Add "
-        "credit with the provider, then add it again.",
-        "refused": f"{label} refused this account. Nothing was saved. Check the "
-        "account with the provider, then add it again.",
-        "not_listed": f"{label} does not list {getattr(discovery, 'chosen', None)} for "
-        "this key. Nothing was saved. Check the model id on the provider's model "
-        "page, then add it again.",
-        "no_match": f"{label} lists no model onex can use with this key. Nothing was "
-        "saved. Name one with --model, then add it again.",
-    }
-    line = fixes.get(str(getattr(discovery, "outcome", "")))
-    if line is None or adding:
-        return line
-    return line.replace(" Nothing was saved.", "").replace(
-        "add it again.", "try again."
-    )
-
-
-def listed_default_model(provider: str, read_key: Callable[[], str]) -> str:
-    """The best match on the key's own model list, or a plain refusal naming the way out.
-
-    ``onex models default-model``'s body, moved from cli_secret (OMN-26620 Amendment 23
-    fixer f17, item 2). ``read_key`` is called only when there is a list to read.
-    """
-    label = MODEL_LABELS.get(provider, provider)
-    choose = f"Name one with onex models add {provider} --model <model id>"
-    backend = resolve_byok_provider_backend(provider)
-    if backend is None or backend.endpoint_from_registration:
-        raise ModelKeyRefusedError(
-            f"{label} has no model list to read a default from. {choose}"
-        )
-    discovery = discover_byok_model_sync(backend, read_key())
-    refusal = key_check_refusal(provider, discovery, adding=False)
-    if refusal is not None:
-        raise ModelKeyRefusedError(refusal)
-    if discovery.model is None:
-        raise ModelKeyRefusedError(
-            f"could not read {label}'s model list just now, so no default can be "
-            f"named. {choose}"
-        )
-    return discovery.model
-
-
 def check_chosen_model(
     provider: str, plan: str | None, value: str, chosen: str, echo: Echo = _quiet
 ) -> str:
@@ -331,8 +248,10 @@ def check_chosen_model(
     # seconds while a slow list is read, so the check never looks stuck.
     label = MODEL_LABELS.get(provider, provider)
     echo(f"Checking that {label} lists {chosen} for your key.")
-    discovery = _while_checking(
-        lambda: discover_byok_model_sync(backend, value, chosen=chosen), echo
+    discovery = while_checking(
+        lambda: discover_byok_model_sync(backend, value, chosen=chosen),
+        echo,
+        STILL_CHECKING_SECONDS,
     )
     refusal = key_check_refusal(provider, discovery)
     if refusal is not None:
@@ -345,20 +264,6 @@ def check_chosen_model(
         return chosen
     echo(f"Model: {chosen} (your choice, listed for your key).")
     return chosen
-
-
-def model_not_chosen_line(provider: str) -> str:
-    """The plain line a person reads when their key has no model chosen (OMN-20844).
-
-    OMN-26620 Amendment 23: the provider by its label and the command, never the
-    internal ``BYOK_MODEL_NOT_CHOSEN`` code, which stays on the machine channel.
-    """
-    label = MODEL_LABELS.get(provider, provider)
-    return (
-        f"{label} needs you to choose the model your key runs. Nothing was saved. "
-        f"Name one with onex models add {provider} --model <model id>; "
-        f"{label}'s model page lists the ids."
-    )
 
 
 def resolve_model(
@@ -795,49 +700,6 @@ def model_handler() -> HandlerModelSetup:
     return HandlerModelSetup(write_model_list=_write_model_list)
 
 
-def key_was_kept(status: str) -> bool:
-    """Whether :func:`add_key` keeps a key whose first test ended ``status``.
-
-    A throttled test is no verdict on the key (OMN-21464).
-    """
-    return status in ("passed", "throttled")
-
-
-_STOP_SIGNALS = tuple(
-    getattr(signal, name)
-    for name in ("SIGINT", "SIGTERM", "SIGHUP")
-    if hasattr(signal, name)
-)
-
-
-@contextmanager
-def _stops_put_back() -> Iterator[None]:
-    """SIGTERM and SIGHUP end an add as Ctrl-C does, so its ``finally`` runs.
-
-    OMN-26620 Amendment 23 fixer f10, item 3: an add stopped during its test (a
-    ``timeout``, a closed terminal) kept the untested key. The first stop raises
-    ``KeyboardInterrupt``; later ones are ignored until the old key is back.
-    Only the main thread can take signals; elsewhere nothing changes.
-    """
-    if threading.current_thread() is not threading.main_thread():
-        yield
-        return
-
-    def stop(signum: int, frame: object) -> None:
-        for each in _STOP_SIGNALS:
-            signal.signal(each, signal.SIG_IGN)
-        raise KeyboardInterrupt
-
-    before = {each: signal.getsignal(each) for each in _STOP_SIGNALS}
-    for each in _STOP_SIGNALS:
-        signal.signal(each, stop)
-    try:
-        yield
-    finally:
-        for each, handler in before.items():
-            signal.signal(each, handler)
-
-
 def add_key(
     provider: str,
     key: str,
@@ -860,81 +722,7 @@ def add_key(
     drain_pending_credential_events(LocalByokCredentialStore().db_path)
     if len(set(models)) != len(models):
         raise ModelKeyRefusedError("a model is named twice. Nothing was stored.")
-    plan = resolve_local_byok_credential_plan(provider)
-    # OMN-21263: a generic endpoint's key is checked and stored with its URL.
-    handler = model_handler()
-    with _stops_put_back():
-        return _add_key(provider, key, models, url, ask_model, echo, plan, handler)
-
-
-def _add_key(
-    provider: str,
-    key: str,
-    models: tuple[str, ...],
-    url: str | None,
-    ask_model: AskModel | None,
-    echo: Echo,
-    plan: str | None,
-    handler: HandlerModelSetup,
-) -> ModelModelTestResult:
-    """:func:`add_key`'s store, test and put-back, with stops already caught."""
-    store_path = LocalByokCredentialStore().db_path
-    kept = False
-    before: model_key_snapshot.ModelKeySnapshot | None = None
-    try:
-        with model_membership_lock():
-            before = model_key_snapshot.take(provider, handler)
-            with endpoints.registering_endpoint(provider, url, ModelKeyRefusedError):
-                for extra in models[1:]:
-                    check_chosen_model(provider, plan, key, extra, echo)
-                store_key(
-                    f"llm.{provider}.api_key",
-                    key,
-                    force=True,
-                    model_option=models[0] if models else None,
-                    ask_model=ask_model,
-                    echo=echo,
-                    receipt=False,
-                )
-            if len(models) > 1:
-                try:
-                    listed = handler.handle(
-                        ModelModelSetupRequest(
-                            operation="add_models",
-                            provider=provider,
-                            models=tuple(models[1:]),
-                        )
-                    )
-                except ModelSetupRefusedError as refusal:
-                    raise ModelKeyRefusedError(
-                        f"{refusal}. Nothing was changed."
-                    ) from None
-                label = MODEL_LABELS[provider]
-                echo(
-                    f"Your {label} models, first tried first: "
-                    f"{', '.join(listed.models)}"
-                )
-        # A23 fixer f10, item 3: say what is being waited for, and for how long.
-        waited = models[0] if models else MODEL_LABELS.get(provider, provider)
-        # A23 fixer f14, item 1: the real bound, five minutes for a near server.
-        limit = model_test_bound(provider, url or endpoints.stored_base_url(provider))
-        echo(f"Waiting for {waited} to answer (up to {limit} s)...")
-        (result,) = handler.handle(
-            ModelModelSetupRequest(operation="test", provider=provider)
-        ).tests
-        kept = key_was_kept(result.status)
-    finally:
-        # Also on a refusal or Ctrl-C part way: nothing untested stays behind.
-        if not kept and before is not None:
-            with model_membership_lock():
-                model_key_snapshot.put_back(
-                    before,
-                    handler,
-                    lambda changed: fold_credential_events(changed, store_path),
-                )
-    if kept:
-        echo(f"Saved your {MODEL_LABELS.get(provider, provider)} key.")
-    return result
+    return model_key_add.store_and_test_key(provider, key, models, url, ask_model, echo)
 
 
 def list_providers() -> tuple[ModelModelStatus, ...]:
@@ -1026,10 +814,10 @@ __all__ = [
     "fold_credential_events",
     "key_check_refusal",
     "list_providers",
-    "listed_default_model",
     "model_chosen_by",
     "model_handler",
     "model_membership_lock",
+    "model_not_chosen_line",
     "refuse_last_usable",
     "remove_key",
     "resolve_model",

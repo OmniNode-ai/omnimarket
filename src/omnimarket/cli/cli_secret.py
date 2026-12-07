@@ -52,7 +52,12 @@ import omnimarket.nodes.node_claude_review_gateway_effect.handlers.handler_lab_h
 import omnimarket.nodes.node_review_key_credit_probe_effect.handlers.handler_review_key_credit_probe as key_probe
 from omnimarket.handlers import handler_model_keys as model_keys
 from omnimarket.handlers import model_provider_labels as provider_labels
-from omnimarket.handlers.local_settings_file import LocalSettingsUnreadableError
+from omnimarket.handlers.model_default_listing import listed_default_model
+from omnimarket.handlers.models_add_flow import (
+    add_hosted_key,
+    add_local_model,
+    say_failed_test,
+)
 from omnimarket.handlers.models_group import MODELS_HELP, ModelsGroup
 from omnimarket.handlers.models_list_edit_commands import (
     LIST_EDIT_COMMANDS,
@@ -62,9 +67,6 @@ from omnimarket.handlers.models_list_ladder import ladder_option, model_json
 from omnimarket.handlers.models_only_command import MODEL_COMMANDS, listed, models_text
 from omnimarket.handlers.models_test_output import (
     NOT_ROUTED,
-    model_test_words,
-    nothing_saved_words,
-    show_detail,
     show_model_test,
 )
 from omnimarket.handlers.routing.byok_provider_backends import (
@@ -91,6 +93,7 @@ from omnimarket.handlers.secret_environment_option import (
     check_secret_environment,
     secret_environment_option,
 )
+from omnimarket.handlers.secret_group_options import SecretGroup, model_verbose
 from omnimarket.inference.local_byok_credential_adapter import (
     LocalByokCredentialStore,
     local_credential_registered_at,
@@ -216,19 +219,7 @@ def _read_value(secret_ref: str) -> str:
     return sys.stdin.read().strip()
 
 
-class _SecretGroup(click.Group):
-    """``onex secret`` group: a damaged settings file is one sentence, exit 1
-    (OMN-26620 Amendment 23 item 1), as ``onex models`` already does."""
-
-    def invoke(self, ctx: click.Context) -> object:
-        try:
-            return super().invoke(ctx)
-        except LocalSettingsUnreadableError as error:
-            click.echo(str(error), err=True)
-            ctx.exit(1)
-
-
-@click.group("secret", cls=_SecretGroup)
+@click.group("secret", cls=SecretGroup)
 def secret_group() -> None:  # stub-ok: a click group's body IS its subcommands
     """Manage the provider credentials this computer resolves references to.
 
@@ -822,10 +813,6 @@ _LABEL_WIDTH = provider_labels.LABEL_WIDTH
 _LOCAL_HOW = model_keys.LOCAL_HOW
 _NOT_ROUTED = NOT_ROUTED
 _show_model_test = show_model_test
-_show_detail = show_detail
-model_verbose = click.option(
-    "--verbose", is_flag=True, help="Also show the raw cause of a failed test."
-)
 
 
 def _model_handler() -> HandlerModelSetup:
@@ -948,66 +935,12 @@ def add_model(
     if name == "local":
         if url is None or not model_options:
             raise click.ClickException(_LOCAL_HOW)
-        if not as_json:  # A23 fixer f14, item 1: say the real bound here too
-            from omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup import (
-                model_test_bound,
-            )
-
-            click.echo(
-                f"Waiting for {model_options[0]} to answer "
-                f"(up to {model_test_bound('local', url)} s)..."
-            )
-        try:
-            added = handler.handle(
-                ModelModelSetupRequest(
-                    operation="add_local", url=url, models=model_options
-                )
-            )
-        except ModelSetupRefusedError as refusal:
-            if verbose:
-                _show_detail(getattr(refusal, "detail", None), verbose)
-            raise click.ClickException(str(refusal)) from None
-        # The add ran one pinned test delegation per named model already.
-        saved = all(result.status != "failed" for result in added.tests)
-        for result in added.tests:
-            _show_model_test(result, as_json, verbose=verbose, saved=saved)
-        if not saved and not as_json:
-            click.echo(nothing_saved_words(added.tests))
-        if any(result.status != "passed" for result in added.tests):
-            sys.exit(1)
+        add_local_model(handler, model_options, url, as_json, verbose)
         return
     if len(set(model_options)) != len(model_options):
         raise click.ClickException("a model is named twice. Nothing was stored.")
     key = _read_model_key(name)
-    # OMN-20816: the shared path; the dashboard's GET /models lists what it stores.
-    try:
-        result = model_keys.add_key(
-            name, key, model_options, url=url, ask_model=_ask_model, echo=click.echo
-        )
-    except model_keys.ModelKeyRefusedError as refusal:
-        # OMN-26620 Amendment 23 fixer f10, item 1: one plain line with the command
-        # that adds it again, and no "Error:" prefix (as models list words a refusal).
-        said = str(refusal)
-        if said.endswith("then add it again."):
-            said = (
-                said.removesuffix("add it again.")
-                + f"run onex models add {name} again."
-            )
-        click.echo(said, err=True)
-        sys.exit(1)
-    except KeyboardInterrupt:
-        # A23 fixer f10, item 3: Ctrl-C, a closed terminal or a timeout part way.
-        click.echo(
-            "onex models add stopped before the test finished. Nothing was saved.",
-            err=True,
-        )
-        sys.exit(130)
-    saved = model_keys.key_was_kept(result.status)
-    _show_model_test(result, as_json, verbose=verbose, saved=saved)
-    if not saved and not as_json:
-        click.echo(nothing_saved_words([result]))
-    if result.status != "passed":
-        sys.exit(1)
+    add_hosted_key(name, key, model_options, url, _ask_model, as_json, verbose)
 
 
 @models_group.command("test")
@@ -1074,16 +1007,7 @@ def list_models(as_json: bool, verbose: bool) -> None:
                 f"({last.model}){models}"
             )
         else:
-            failed_on = f" on {last.model}" if last.model else ""
-            click.echo(
-                f"{label} set up, last test FAILED {last.tested_at}{failed_on}: "
-                f"{model_test_words(last)}{models}"
-            )
-            _show_detail(last.reason, verbose)
-            # A keyed provider; a keyless Local Model has none.
-            keyed = resolve_byok_provider_backend(row.provider) is not None
-            routed = f"{_NOT_ROUTED} " if keyed else ""
-            click.echo(f"  {routed}Run: onex models test {row.provider}")
+            say_failed_test(row, label, models, verbose)
 
 
 @models_group.command("default-model")
@@ -1104,9 +1028,7 @@ def default_model(provider: str) -> None:
     if name not in OVERLAY_DEFAULT_PROVIDERS:
         # A23 fixer f17, item 1: one plain line and no "Error:" prefix, as models add.
         try:
-            click.echo(
-                model_keys.listed_default_model(name, lambda: _read_model_key(name))
-            )
+            click.echo(listed_default_model(name, lambda: _read_model_key(name)))
         except model_keys.ModelKeyRefusedError as refusal:
             click.echo(str(refusal), err=True)
             sys.exit(1)
