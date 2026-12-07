@@ -11,6 +11,11 @@ requirements:
     acceptance:
       - id: AC1
         statement: 'AC1: the prefix-hash movement cases pass and the different-hash, short-hash and different-release cases still read DID_NOT_MOVE -- falsifier: uv run --frozen pytest tests/test_host_reconcile_compute.py -q --no-cov -n 0 -p no:randomly -k versions_match_abbreviated_hash'
+  - id: req-omn19998-lab-proof-record
+    statement: A Lab proof record the writer emits for a head is accepted by the parser at that head, and prose Lab bodies and hand-edited records are refused.
+    acceptance:
+      - id: AC2
+        statement: 'AC2: the writer output for a head is accepted at that head; the five prose Lab bodies, a renamed field, a short head, a missing host and a FAIL status are refused -- falsifier: uv run --frozen pytest tests/test_lab_proof_record.py -q --no-cov -n 0 -p no:randomly'
   - id: req-omn19998-smoke-pinned-core
     statement: The Latest Core Smoke installs the omnibase-core this change pins and still fails when that core breaks a node.
   - id: req-omn19998-floor-current-gate
@@ -1860,6 +1865,7 @@ dod_evidence:
   - id: dod-omn19998-lab-proof-record
     description: The writer's own output for a head is accepted by the parser; the five prose Lab bodies deferred at tick 13230, a record with a missing, renamed or short-head field, and a FAIL status are refused; the writer refuses each missing field. The record is core's ModelDodReceipt carrying host, known_good and known_bad. The live post and read-back are on the pull request's Lab comment.
     source: manual
+    binds_ac: [AC2]
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/test_lab_proof_record.py -q --no-cov -n 0 -p no:randomly
