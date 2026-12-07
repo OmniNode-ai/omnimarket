@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -102,6 +103,43 @@ def test_bound_profile_golden_builds_the_real_adapters(
     assert isinstance(parts.source, ContractCandidateSource)
     assert isinstance(parts.verifier, DodVerifyReader)
     assert isinstance(parts.writer, BusTicketDoneWriter)
+
+
+def test_bound_profile_merged_after_lane_end_candidate_comes_from_watcher_merges(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A ticket named only by a watcher merge is offered, whatever lane text says (OMN-26878)."""
+    make_clone_root(tmp_path)
+    scope = load_scope_overlay(PACKAGED_OVERLAY)
+    state = tmp_path / ".claude_scratch" / "pr-watcher" / "state.json"
+    state.parent.mkdir(parents=True, exist_ok=True)
+    state.write_text(
+        json.dumps(
+            {
+                "schema": scope.watcher_state_schema,
+                "repos": {},
+                "prs": {},
+                "last_tick": "2026-11-13T11:59:00Z",
+                "last_full_resync": "2026-11-13T11:30:00Z",
+                "merges": {
+                    "r#1": {
+                        "title": "OMN-26811: merged after its lane ended",
+                        "merged_at": "2026-11-12T10:00:00Z",
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.bound_profile.load_scope_overlay",
+        lambda: scope,
+    )
+    parts = bound_closer_parts(
+        contract_schedule(), {"TEST_HOME": str(tmp_path)}, clock=lambda: T0
+    )
+    assert isinstance(parts.source, ContractCandidateSource)
+    assert parts.source._contracts.contract_ids() == frozenset({"OMN-26811"})
 
 
 @pytest.mark.parametrize(
