@@ -2,6 +2,8 @@
 
 Operator ruling 2026-12-06: when a provider refuses, onex shows only its own plain
 line (what happened and how to fix it); the provider's sentence goes to a debug log.
+Amended 2026-12-07 (CodeQL alert 5098 on #7450): describe_provider_refusal logs only
+the refusal class and status, never the provider's sentence.
 """
 
 from __future__ import annotations
@@ -46,7 +48,13 @@ def test_provider_refusal_message_has_no_provider_text(
     assert SENTENCE not in message
     assert "provider said" not in message.lower()
     assert message.strip()
-    assert SENTENCE in caplog.text
+    # Amended 2026-12-07 (OMN-26620, CodeQL alert 5098 on #7450, operator: "Fix it
+    # in #7450 now"): the provider's sentence reaches no log either; the log
+    # names only the refusal class and status.
+    assert "marmalade" not in caplog.text
+    assert SENTENCE not in caplog.text
+    assert failure_class.value in caplog.text
+    assert f"HTTP {status}" in caplog.text
 
 
 @pytest.mark.unit

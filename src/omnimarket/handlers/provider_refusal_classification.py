@@ -14,7 +14,6 @@ from collections.abc import Mapping
 from typing import Any
 
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
-from omnimarket.handlers.provider_secret_scrubbing import provider_message_from_text
 
 _log = logging.getLogger("omnimarket.inference.provider_response_error")
 
@@ -262,16 +261,13 @@ def describe_provider_refusal(
     Starts with the class name in capitals so the refusal is recognisable in any
     text channel and ends with what the customer can do about it. Amended
     2026-12-06 (OMN-26620 Amendment 23, provider-text ruling): the message is
-    onex's own plain line only; the provider's sentence (credential shapes
-    scrubbed) goes to the debug log, never to the customer.
+    onex's own plain line only. Amended 2026-12-07 (OMN-26620, CodeQL alert
+    5098 on #7450): the provider's sentence reaches no log either; the debug
+    log names only the refusal class and status.
     """
     status = f"HTTP {status_code}" if status_code is not None else "provider error"
     model = f" for model {model_id!r}" if model_id else ""
-    said = provider_message_from_text(provider_text, secrets)
-    if said:
-        _log.debug(
-            "provider refusal text (%s, %s): %s", failure_class.value, status, said
-        )
+    _log.debug("provider refusal (%s, %s)", failure_class.value, status)
     if kind is None:
         kind = provider_refusal_kind(status_code, provider_text)
     remedy = _KIND_REMEDIATION.get(kind or "") or _REFUSAL_REMEDIATION.get(
