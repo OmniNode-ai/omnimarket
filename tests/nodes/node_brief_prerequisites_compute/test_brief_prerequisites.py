@@ -94,3 +94,11 @@ def test_refusal_names_the_launching_host_report_path():
         NodeBriefPrerequisitesCompute().handle(
             ModelBriefPrerequisitesRequest(f"Task: {CITED}", None)
         )
+
+
+def test_inline_sections_turn_a_refused_report_path_into_a_pass():
+    """The same cited path is refused bare and passes once its sections are carried inline."""
+    node = NodeBriefPrerequisitesCompute()
+    with pytest.raises(ValueError, match=re.escape(REPORT)):
+        node.handle(ModelBriefPrerequisitesRequest(f"Task: {CITED}", None))
+    node.handle(ModelBriefPrerequisitesRequest(f"Task: {CITED}\n{INLINE}", None))

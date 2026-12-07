@@ -38,13 +38,15 @@ dod_evidence:
         cwd: "."
   - id: "dod-omn27018-inline-sections-pass"
     description: >-
-      AC2: the paired passing cases in the same test file: a brief carrying the Problem, Root cause and Smallest fix
-      sections inline, or a Host-local inputs line, passes the check.
+      AC2: the paired case in the same test file: the same cited report path is refused bare and passes once the brief
+      carries the Problem, Root cause and Smallest fix sections inline; it fails at the merge base (the bare brief is not
+      refused there) and passes on the head. The inline-only passing cases pass at the merge base too, so they cannot
+      be the bound control.
     source: "manual"
     binds_ac: ["AC2"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/nodes/node_brief_prerequisites_compute/test_brief_prerequisites.py -q --no-cov -k cited_local_report_with_content_or_host_passes"
+        check_value: "uv run pytest tests/nodes/node_brief_prerequisites_compute/test_brief_prerequisites.py -q --no-cov -k inline_sections_turn_a_refused_report_path_into_a_pass"
         cwd: "."
   - id: "dod-omn27018-integration-proof"
     description: >-
