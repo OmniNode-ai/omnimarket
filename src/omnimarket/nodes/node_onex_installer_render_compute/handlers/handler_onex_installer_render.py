@@ -134,17 +134,18 @@ if [ -t 2 ] && [ -z "${NO_COLOR:-}" ]; then
     RED="$(printf '\033[31m')"
     YELLOW="$(printf '\033[33m')"
     RESET="$(printf '\033[0m')"
-    # The TUI's primary colour, #F0B90B, or its nearest of 256.
+    # The onex TUI's main colour (tui_design.yaml theme.primary, #60A5FA), or
+    # its nearest of 256. A test reads the design file and fails on any drift.
     case "${COLORTERM:-}" in
-        *truecolor* | *24bit*) GOLD="$(printf '\033[38;2;240;185;11m')" ;;
-        *) GOLD="$(printf '\033[38;5;214m')" ;;
+        *truecolor* | *24bit*) PRIMARY="$(printf '\033[38;2;96;165;250m')" ;;
+        *) PRIMARY="$(printf '\033[38;5;75m')" ;;
     esac
 else
     BOLD=""
     RED=""
     YELLOW=""
     RESET=""
-    GOLD=""
+    PRIMARY=""
 fi
 
 say() { printf '%s==>%s %s\n' "$BOLD" "$RESET" "$*" >&2; }
@@ -192,11 +193,11 @@ card() {
 header_card() {
     [ "$INTERACTIVE" = "1" ] || return 0
     if [ "$UTF8" = "1" ]; then
-        card "${GOLD}▄▀▄ █▄ █ █▀▀ ▀▄▀${RESET}" "${GOLD}▀▄▀ █ ▀█ ██▄ █ █${RESET}" "" \
+        card "${PRIMARY}▄▀▄ █▄ █ █▀▀ ▀▄▀${RESET}" "${PRIMARY}▀▄▀ █ ▀█ ██▄ █ █${RESET}" "" \
             "Build more. Spend less." "The right intelligence, at the right cost." "" \
             "OmniNode Delegation · $ONEX_VERSION"
     else
-        card "${GOLD}ONEX${RESET}" "" \
+        card "${PRIMARY}ONEX${RESET}" "" \
             "Build more. Spend less." "The right intelligence, at the right cost." "" \
             "OmniNode Delegation - $ONEX_VERSION"
     fi
@@ -587,7 +588,7 @@ EOF
         restart_dashboard "$bin_dir/onex"
     fi
     path_guidance "$bin_dir"
-    say "Done. Run 'onex' to open ONEX: use /config to set up a model, then type a task to delegate it."
+    say "Done. Run 'onex' to open onex: use /config to set up a model, then type a task to delegate it."
     ready_card "$bin_dir/onex" "$reported"
 }
 
