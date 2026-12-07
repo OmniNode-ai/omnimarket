@@ -64,14 +64,15 @@ def test_watchdog_missing_credentials_fail_when_send_reports_nothing(
     assert "returned 2" in receipt.failure
 
 
-def test_watchdog_missing_credentials_fail_when_success_prints_no_timestamp(
+def test_watchdog_missing_credentials_positive_control_silent_exit_zero_delivers(
     tmp_path: Path,
 ) -> None:
+    """The library returns 0 and prints nothing on success (OMN-26511)."""
     lib = _library(tmp_path, "alert_channel_alarm() { return 0; }\n")
     receipt = _send(lib)
-    assert receipt.delivered is False
-    assert receipt.failure is not None
-    assert "no Slack message timestamp" in receipt.failure
+    assert receipt.delivered is True
+    assert receipt.failure is None
+    assert receipt.message_ref is not None
 
 
 def test_watchdog_missing_credentials_fail_when_library_is_absent(
