@@ -138,7 +138,12 @@ def test_the_cases_reach_every_refusal_outcome_discovery_declares(
     assert declared - {"resolved"} <= reached, declared - reached
 
 
-@pytest.mark.parametrize(("name", "status", "text", "listed", "chosen"), _CASES)
+# Amended 2026-12-07 (OMN-26620, Skip Count Ratchet on #7450): the picker names
+# no model, so a case that names one is not generated instead of always skipped.
+_PICKER_CASES = [case for case in _CASES if case[-1] is None]
+
+
+@pytest.mark.parametrize(("name", "status", "text", "listed", "chosen"), _PICKER_CASES)
 def test_the_default_model_picker_says_it_in_plain_words(
     name: str,
     status: int | None,
@@ -148,8 +153,7 @@ def test_the_default_model_picker_says_it_in_plain_words(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """F1: ``onex models default-model openai`` for each outcome."""
-    if chosen is not None:
-        pytest.skip("the picker names no model, so nothing is checked against a list")
+    assert chosen is None, name
     _provider(monkeypatch, status, text, listed)
 
     result = CliRunner().invoke(models_group, ["default-model", "openai"], input=_KEY)

@@ -85,14 +85,15 @@ def test_a_plain_terminal_is_not_promised_truecolour(
     assert app().console.color_system != "truecolor"
 
 
-@pytest.mark.parametrize("theme", ["ansi-dark", "ansi-light", "textual-ansi"])
+# Amended 2026-12-07 (OMN-26620, Skip Count Ratchet on #7450): the onex TUI
+# offers ansi-dark and ansi-light; textual-ansi is not offered, so it is not a case.
+@pytest.mark.parametrize("theme", ["ansi-dark", "ansi-light"])
 async def test_an_ansi_theme_keeps_the_terminals_colours(theme: str) -> None:
     """TC3."""
     the_app = app()
     async with the_app.run_test(size=(140, 40)) as pilot:
         await start(pilot)
-        if theme not in the_app.available_themes:
-            pytest.skip(f"{theme} is not offered")
+        assert theme in the_app.available_themes, theme
         the_app.theme = theme
         await settle(pilot)
         converting = [
