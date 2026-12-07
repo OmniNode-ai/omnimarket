@@ -365,14 +365,18 @@ def key_looks_like(value: str, for_provider: str | None = None) -> str | None:
     return key_provider_hint(value, for_provider)
 
 
-def _onex_command() -> list[str]:
-    """The onex launcher beside this interpreter or on PATH, else the module it names (OMN-25070)."""
+def _onex_executable() -> str:
     beside = Path(sys.executable).with_name("onex")
     if beside.is_file():
-        return [str(beside)]
-    found = shutil.which("onex")
-    if found:
-        return [found]
+        return str(beside)
+    return shutil.which("onex") or "onex"
+
+
+def _onex_command() -> list[str]:
+    """The onex executable when one exists, else the module the launcher names (OMN-25070)."""
+    executable = _onex_executable()
+    if executable != "onex":
+        return [executable]
     return onex_argv()
 
 

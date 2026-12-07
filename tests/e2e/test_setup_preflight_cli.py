@@ -125,7 +125,7 @@ def test_windows_without_unix_locks_reports_wsl_remedy(
         import platform
         import shutil
         import sys
-        from importlib.metadata import entry_points
+        from omnibase_core.cli.cli_commands import cli
         from unittest.mock import patch
 
         def unreadable_disk(path):
@@ -136,9 +136,7 @@ def test_windows_without_unix_locks_reports_wsl_remedy(
             patch.object(platform, "system", return_value="Windows"),
             patch.object(shutil, "disk_usage", unreadable_disk),
         ):
-            entry_points(group="console_scripts", name="onex")["onex"].load()(
-                prog_name="onex"
-            )
+            cli(prog_name="onex")
         """
     )
     result = subprocess.run(

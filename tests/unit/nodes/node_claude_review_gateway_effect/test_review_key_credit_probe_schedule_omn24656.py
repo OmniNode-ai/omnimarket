@@ -36,6 +36,7 @@ from tests.nodes.node_host_installer_registry_units.test_registry_units import (
     make_checkout,
     request,
 )
+from tests.onex_cli import ONEX_ARGV
 
 pytestmark = pytest.mark.unit
 
@@ -245,8 +246,10 @@ def _run_real_probe(
 ) -> subprocess.CompletedProcess[str]:
     """The real command, with the argv a tick builds, under only the given environment and an empty key store."""
     (tmp_path / "home").mkdir(exist_ok=True)
+    argv = _tick_argv(tmp_path, host)
     return subprocess.run(
-        _tick_argv(tmp_path, host),
+        # the tick's argv names the launcher beside the interpreter; core no longer declares one
+        [*ONEX_ARGV, *argv[1:]],
         env=tick.child_environment(environment) if child_switch else environment,
         capture_output=True,
         text=True,

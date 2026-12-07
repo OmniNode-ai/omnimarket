@@ -113,7 +113,7 @@ def _onex(
     home: Path, *args: str, key: str | None = None
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [ONEX, *args],
+        [*ONEX, *args],
         input=(key + "\n") if key else None,
         capture_output=True,
         text=True,
