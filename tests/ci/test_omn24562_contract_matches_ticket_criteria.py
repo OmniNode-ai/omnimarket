@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""OMN-24562: the alert channel post policy item pins the live AC1 and every other binding is retired.
+"""OMN-24562: the contract binds the one criterion its ticket carries and retires the rest.
 
 The live ticket carries AC1 only. The contract once claimed AC2 to AC16 for work that
 shipped under this ticket id and pinned an AC1 text the ticket no longer carries, so the
@@ -25,7 +25,7 @@ from omnimarket.occ_contract_pin import criterion_hash
 pytestmark = pytest.mark.unit
 
 CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "OMN-24562.yaml"
-NEW_ITEM = "dod-omn24562-alert-channel-post-policy"
+NEW_ITEM = "dod-omn24562-outbox-flush-runtime-trigger"
 
 AC1 = (
     "AC1: a resolved, wired mechanism enforces RULING 2026-11-15T01:57:48Z "
