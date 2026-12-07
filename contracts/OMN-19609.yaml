@@ -9,11 +9,19 @@ is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
-  - id: "req-omn19609-ac1-same-answer"
-    statement: "A rows read narrowed in the store answers exactly as the whole-window read, for every row type and lane of the fixture, a MSG addressed to the lane included."
+  - id: "req-omn19609-ledger-publish"
+    statement: "Rolling ledger rows reach the committed ledger on a timer, without a session lane, and the publisher never drops a committed row."
     acceptance:
       - id: "AC1"
-        statement: "AC1: a narrowed rows read answers as the whole-window read and the store is asked to narrow -- falsifier: uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_rows_read_narrowed_in_store.py -q"
+        statement: "AC1: the publisher refuses to publish a snapshot that is missing any row already committed on origin/main (ledger plus archive splits). -- falsifier: uv run pytest tests/test_ledger_publish.py -k refuses_a_snapshot_missing_a_committed_row"
+      - id: "AC2"
+        statement: "AC2: a publish run leaves the shared tree's index and working tree byte-identical. -- falsifier: uv run pytest tests/test_ledger_publish.py -k leaves_the_shared_tree_untouched"
+      - id: "AC3"
+        statement: "AC3: a run with nothing new to publish makes no commit and no GitHub write. -- falsifier: uv run pytest tests/test_ledger_publish.py -k nothing_new_is_a_noop"
+      - id: "AC4"
+        statement: "AC4: the ai.omninode.ledger-publish launchd agent is loaded and has fired. -- falsifier: launchctl print gui/$(id -u)/ai.omninode.ledger-publish shows runs of 2 or more and its stdout log has a line from the last two hours"
+      - id: "AC5"
+        statement: "AC5: the newest committed row on origin/main is under two hours old on two reads at least a day apart. -- falsifier: the newest row of the ledger file on origin/main (git show of the tracked ledger piped to tail -1), read on two days; the live falsifier names the tracked ledger path, which the ledger file census would count as a reader here"
 evidence_requirements:
   - kind: "tests"
     description: "AC1: every kind, every lane and every kind-and-lane pair of the fixture answer the same narrowed and whole; a read with no start reads the window whole."
@@ -30,7 +38,6 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/work_ledger_bus/test_ledger_export.py -q --no-cov --tb=line"
         cwd: "."
-    binds_ac: ["AC1"]
   - id: "dod-omn19609-flip-sequencing-merged"
     description: "The serve's database writer and the projection persist through one path that also carries the provisional sequence for unsequenced live rows; the flip tests and the sequencing tests pass on the merged head."
     source: "manual"
@@ -38,7 +45,6 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/work_ledger_bus/test_database_only_flip.py tests/unit/nodes/node_projection_work_ledger/test_provisional_sequence_next_judged.py -q --no-cov --tb=line"
         cwd: "."
-    binds_ac: ["AC1"]
   - id: "dod-omn19609-export-ci-reds-cleared"
     description: "The export branch's own CI reds are cleared at their causes: the append node's metadata names asyncpg and click, the database writer reads the projection contract by the right path without importing the projection node's model, the running-path seam binds a judge on the bus mode, and the relation inventory is current; each focused test passes on the head."
     source: "manual"
@@ -46,7 +52,6 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/test_node_metadata_dependency_scope.py tests/unit/work_ledger_bus/test_projection_latest_row_types.py tests/test_no_cross_node_reach_in.py tests/nodes/node_work_ledger_append_effect/test_running_path_seam.py tests/unit/scripts/test_application_relation_inventory.py -q --no-cov --tb=line"
         cwd: "."
-    binds_ac: ["AC1"]
   - id: "dod-omn19609-ac1-same-answer"
     description: "AC1 compares the handler's answer through a reader that narrows in the store against the whole-window reader for every kind and lane of the golden chain fixture, and asserts the narrowing method was the one called."
     source: "manual"
@@ -78,3 +83,18 @@ dod_evidence:
       - check_type: "command"
         check_value: "bash -c 'set -euo pipefail; now=$(date -u +%Y-%m-%dT%H:%M:%SZ); since=$(date -u -d \"36 hours ago\" +%Y-%m-%dT%H:%M:%SZ); printf \"{\\\"query\\\":\\\"rows\\\",\\\"since\\\":\\\"%s\\\",\\\"until\\\":\\\"%s\\\",\\\"kinds\\\":[\\\"STATUS\\\"],\\\"limit\\\":20000,\\\"lane\\\":\\\"work-ledger-parity\\\"}\" \"$since\" \"$now\" | timeout 60 uv run onex ledger query --stdin | python3 -c \"import json,sys; a = json.load(sys.stdin); assert a[\\\"matched\\\"] >= 1 and len(a[\\\"rows\\\"]) == a[\\\"matched\\\"], a[\\\"matched\\\"]\"'"
         cwd: "."
+  - id: "dod-omn19609-publisher-delivered-by"
+    description: "AC1 to AC5 are the criteria of the ledger publisher and its launchd agent, which change 6 of the ledger-publisher repository delivers (the publisher module, tests/test_ledger_publish.py with the three falsifier tests of AC1 to AC3, and the ledger-publish launchd files). This pull request, the read-only ledger file export, delivers none of them, so this item only pins them at the live text and proves none; the core package's ticket-contract model has no delivered_by field yet, so the delivery is named here and not by entry. AC4 and AC5 are readings of a running host and of origin/main on two days; this change makes neither reading, so the ticket is not finished by this change. The check pins the contract's shape: every live label is declared at its live hash and the delivering change is named beside the pins."
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3", "AC4", "AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_omn19609_ac_bindings.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+    supersedes_ac_binding:
+      - item: "dod-omn19609-ac1-same-answer"
+        label: "AC1"
+        reason_kind: no_longer_applicable
+        reason: "The live AC1 of OMN-19609 is about the ledger publisher; the criterion this item was bound to (a narrowed rows read answers as the whole-window read) is no longer on the ticket. The item still runs its own check."
+        retired_by: "q-rebind7417-1710c"
+        retired_at: "2026-12-07T17:20:00Z"
