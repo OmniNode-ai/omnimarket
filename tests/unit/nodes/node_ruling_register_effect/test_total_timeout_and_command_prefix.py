@@ -5,26 +5,31 @@ from __future__ import annotations
 import pytest
 
 from omnimarket.nodes.node_ruling_register_effect.models.model_ruling_register_effect import (
+    MAX_TOTAL_TIMEOUT_SECONDS,
     EnumRouteKind,
     ModelRulingRoute,
 )
 
 
-def _route(total: int | None) -> ModelRulingRoute:
-    return ModelRulingRoute(
-        kind=EnumRouteKind.INMEMORY,
-        timeout_seconds=25,
-        total_timeout_seconds=total,
-        remote_argv_prefix=("ssh", "{target}"),
-        local_hosts=("local",),
-        host_targets={},
-        journal_env="J",
+def _route(**extra: object) -> ModelRulingRoute:
+    return ModelRulingRoute.model_validate(
+        {
+            "kind": EnumRouteKind.INMEMORY,
+            "timeout_seconds": 25,
+            "remote_argv_prefix": ("ssh", "{target}"),
+            "local_hosts": ("local",),
+            "host_targets": {},
+            "journal_env": "J",
+            **extra,
+        }
     )
 
 
 @pytest.mark.unit
-def test_total_timeout_is_optional_and_positive() -> None:
-    assert _route(None).total_timeout_seconds is None
-    assert _route(25).total_timeout_seconds == 25
+def test_total_timeout_defaults_to_the_ceiling_and_is_positive() -> None:
+    assert _route().total_timeout_seconds == MAX_TOTAL_TIMEOUT_SECONDS
+    assert _route(total_timeout_seconds=25).total_timeout_seconds == 25
+    with pytest.raises(ValueError, match="valid integer"):
+        _route(total_timeout_seconds=None)
     with pytest.raises(ValueError, match="greater than or equal"):
-        _route(0)
+        _route(total_timeout_seconds=0)

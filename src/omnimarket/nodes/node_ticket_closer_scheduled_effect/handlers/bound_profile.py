@@ -4,16 +4,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 from omnimarket.handlers.scm.handler_gateway_read_client import (
     HandlerGatewayReadClient,
 )
 from omnimarket.models.ticket_closer import ModelTicketCloserScheduleOverlay
-from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_contract_index import (
-    GitCloneContractIndex,
+from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_pr_sources import (
+    watcher_state_path,
 )
 from omnimarket.nodes.node_dod_closeout_sweep_compute.handlers.closer_scope_overlay import (
     load_scope_overlay,
@@ -45,6 +46,9 @@ from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_done_w
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_reader import (
     BusTicketReader,
 )
+from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.watcher_merge_index import (
+    WatcherMergeIndex,
+)
 
 
 class BoundProfileRefusedError(Exception):
@@ -63,6 +67,7 @@ class CloserParts:
 def bound_closer_parts(
     schedule: ModelTicketCloserScheduleOverlay,
     environ: Mapping[str, str],
+    clock: Callable[[], datetime] | None = None,
 ) -> CloserParts:
     """Build the real adapters from the schedule overlay, or refuse naming the missing thing."""
     if schedule.home_env is None:
@@ -86,6 +91,7 @@ def bound_closer_parts(
         raise BoundProfileRefusedError(
             f"scope overlay could not be loaded: {type(exc).__name__}"
         ) from exc
+    now_clock = clock if clock is not None else (lambda: datetime.now(UTC))
     root = Path(home)
     if not any(
         (root / repository.name).is_dir() and (root / repository.name / ".git").exists()
@@ -100,7 +106,9 @@ def bound_closer_parts(
         workspace_config_root=schedule.workspace_config_root,
     )
     source = ContractCandidateSource(
-        contracts=GitCloneContractIndex(root, scope),
+        contracts=WatcherMergeIndex(
+            watcher_state_path(root, environ), scope, now_clock
+        ),
         merges=GitCloneMergeReader(root, scope),
         tickets=BusTicketReader(call, schedule.lane),
         open_prs=GatewayOpenPullRequests(HandlerGatewayReadClient(), scope),
