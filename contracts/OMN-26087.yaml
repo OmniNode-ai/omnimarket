@@ -61,6 +61,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_lab_stack_reaper_effect/test_lab_stack_reaper_effect.py -k standing_declaration -q -p no:cacheprovider
     cwd: .
+- id: dod-omn26087-snapshot-and-lock
+  description: The ledger-host snapshot script and the writer lock tests pass on the head that merged the base branch in.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_stack_reaper_effect/test_ledger_snapshot_and_lock.py -q -p no:cacheprovider
+    cwd: .
 - id: dod-omn26087-integration-proof
   description: The local Done gate runs the node's tests on a lab host at the pushed head; no criterion binds to it, the focused tests above bind the criteria.
   source: manual
