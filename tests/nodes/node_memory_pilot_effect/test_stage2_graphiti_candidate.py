@@ -78,7 +78,7 @@ def test_stage2_is_frozen_and_a_changed_question_breaks_the_freeze(
 def test_stage2_bar_names_no_served_model_id() -> None:
     """The frozen bar is product source: the model the run asked is the overlay's fact, not the bar's (OMN-19184)."""
     bar = json.loads((STAGE2_DIR / "bar.json").read_text(encoding="utf-8"))
-    assert bar["models"]["chat"].endswith("(the model id the run's overlay names)")
+    assert bar["models"]["chat"].endswith("(named by the contract overlay)")
     assert not re.search(r"Qwen3\.8-27B", json.dumps(bar), re.IGNORECASE)
 
 
