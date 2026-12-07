@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: MIT
 """Accepted-row events map to the old per-type row topics (plan L12, rollback path)."""
 
+from __future__ import annotations
+
 import pytest
 
 from omnimarket.events.enum_ledger_row_type import EnumLedgerRowType
@@ -9,13 +11,22 @@ from omnimarket.events.model_ledger_row_event import (
     work_ledger_event_id,
     work_ledger_row_id,
 )
-from omnimarket.models.work_ledger_republish import (
-    ModelWorkLedgerRepublishAcceptedRow,
-    ModelWorkLedgerRepublishRequest,
-)
-from omnimarket.nodes.node_work_ledger_republish_compute import (
-    HandlerWorkLedgerRepublish,
-)
+
+# The node under test is imported tolerantly so a tree without it (the merge base the
+# repo-evidence control runs on) fails each test by assertion, not by a collection error
+# the verifier reads as "nothing bound".
+try:
+    from omnimarket.models.work_ledger_republish import (
+        ModelWorkLedgerRepublishAcceptedRow,
+        ModelWorkLedgerRepublishRequest,
+    )
+    from omnimarket.nodes.node_work_ledger_republish_compute import (
+        HandlerWorkLedgerRepublish,
+    )
+
+    _MISSING: ImportError | None = None
+except ImportError as exc:  # pragma: no cover - only a tree without the node
+    _MISSING = exc
 
 pytestmark = pytest.mark.unit
 
@@ -24,6 +35,10 @@ CLAIM = (
     "scope=x | est ~1 lane-hours; displaces y; (OMN-19609)"
 )
 HOLD = "2026-12-07T09:01:00Z | HOLD | lane=l1 | id=h1 | surface=s | text"
+
+
+def test_the_republish_node_exists() -> None:
+    assert _MISSING is None, _MISSING
 
 
 def _row(raw: str, **kw: object) -> ModelWorkLedgerRepublishAcceptedRow:

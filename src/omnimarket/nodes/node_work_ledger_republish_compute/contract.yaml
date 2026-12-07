@@ -37,6 +37,10 @@ descriptor:
   timeout_ms: 5000
 runtime_dispatch:
   external_trigger: true
+  # The republish command is run by hand for a rollback; it never runs on a timer.
+  on_demand:
+    command: uv run onex run-node node_work_ledger_republish_compute --input <request.json>, which maps the accepted-row events of the request to the events of their old per-type row topics
+    owner: OmniNode Platform Team
 event_bus:
   subscribe_topics: []
   publish_topics: []
