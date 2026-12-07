@@ -15,6 +15,9 @@ import pytest
 import yaml
 
 from omnimarket.enums.enum_criteria_drift_kind import EnumCriteriaDriftKind
+from omnimarket.models.floor_projection.model_floor_projection import (
+    ModelFloorProjectionPublishOverlay,
+)
 from omnimarket.nodes.node_dod_verify.services.criteria_drift import (
     compare_criteria,
     extract_criteria_pins,
@@ -79,3 +82,15 @@ def test_the_pins_are_accepted_by_a_second_lane() -> None:
         assert record["accepted_by"]
         assert record["accepted_by"] != record["proposed_by"]
         assert record["accepted_at"]
+
+
+def test_the_slice_the_pins_sit_beside_routes_the_pass_event_by_lane() -> None:
+    """The pins ride with the AC4 change, so this file fails where that change is absent."""
+    overlay = ModelFloorProjectionPublishOverlay(
+        bus="kafka",
+        bus_lane="dev",
+        kafka_bootstrap="floor.example:9092",
+        projection_id="integration",
+    )
+    assert overlay.for_event().kafka_bootstrap is None
+    assert overlay.for_event().bus_lane == "dev"
