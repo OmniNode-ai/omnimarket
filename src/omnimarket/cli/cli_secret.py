@@ -52,6 +52,12 @@ import omnimarket.nodes.node_claude_review_gateway_effect.handlers.handler_lab_h
 import omnimarket.nodes.node_review_key_credit_probe_effect.handlers.handler_review_key_credit_probe as key_probe
 from omnimarket.handlers import handler_model_keys as model_keys
 from omnimarket.handlers import model_provider_labels as provider_labels
+from omnimarket.handlers.model_default_listing import listed_default_model
+from omnimarket.handlers.models_add_flow import (
+    add_hosted_key,
+    add_local_model,
+    say_failed_test,
+)
 from omnimarket.handlers.models_group import MODELS_HELP, ModelsGroup
 from omnimarket.handlers.models_list_edit_commands import (
     LIST_EDIT_COMMANDS,
@@ -59,11 +65,9 @@ from omnimarket.handlers.models_list_edit_commands import (
 )
 from omnimarket.handlers.models_list_ladder import ladder_option, model_json
 from omnimarket.handlers.models_only_command import MODEL_COMMANDS, listed, models_text
-from omnimarket.handlers.models_test_output import NOT_ROUTED, show_model_test
-from omnimarket.handlers.routing.byok_model_discovery import (
-    describe_discovery_refusal,
-    discover_byok_model_sync,
-    model_not_chosen_message,
+from omnimarket.handlers.models_test_output import (
+    NOT_ROUTED,
+    show_model_test,
 )
 from omnimarket.handlers.routing.byok_provider_backends import (
     resolve_byok_provider_backend,
@@ -89,6 +93,7 @@ from omnimarket.handlers.secret_environment_option import (
     check_secret_environment,
     secret_environment_option,
 )
+from omnimarket.handlers.secret_group_options import SecretGroup, model_verbose
 from omnimarket.inference.local_byok_credential_adapter import (
     LocalByokCredentialStore,
     local_credential_registered_at,
@@ -163,9 +168,7 @@ def _ask_model(provider: str) -> str:
     the model and when no ``--model`` was given. Nothing is picked for them.
     """
     if not _stdin_is_tty():
-        raise click.ClickException(
-            f"{model_not_chosen_message(provider)} Nothing was stored."
-        )
+        raise click.ClickException(model_keys.model_not_chosen_line(provider))
     label = _MODEL_LABELS.get(provider, provider)
     answer = str(
         click.prompt(
@@ -175,9 +178,7 @@ def _ask_model(provider: str) -> str:
         )
     ).strip()
     if not answer:
-        raise click.ClickException(
-            f"{model_not_chosen_message(provider)} Nothing was stored."
-        )
+        raise click.ClickException(model_keys.model_not_chosen_line(provider))
     return answer
 
 
@@ -218,9 +219,9 @@ def _read_value(secret_ref: str) -> str:
     return sys.stdin.read().strip()
 
 
-@click.group("secret")
+@click.group("secret", cls=SecretGroup)
 def secret_group() -> None:  # stub-ok: a click group's body IS its subcommands
-    """Manage the provider credentials this machine resolves references to.
+    """Manage the provider credentials this computer resolves references to.
 
     Values are held in this machine's local store with owner-only file
     permissions. They are NOT encrypted at rest: anyone who can read the file
@@ -886,14 +887,18 @@ models_group = ModelsGroup(
     ),
 )
 @model_json
+@model_verbose
 def add_model(
     provider: str,
     model_options: tuple[str, ...],
     url: str | None,
     needs_key: bool,
     as_json: bool,
+    verbose: bool,
 ) -> None:
     """Store PROVIDER's key, then test it with one delegation pinned to it.
+
+    Nothing is saved when the test fails.
 
     PROVIDER is gemini, openai, openrouter, reflection, anthropic, zai, local,
     openai_compatible or the id of an OpenAI-API provider on the models.dev
@@ -930,51 +935,46 @@ def add_model(
     if name == "local":
         if url is None or not model_options:
             raise click.ClickException(_LOCAL_HOW)
-        try:
-            added = handler.handle(
-                ModelModelSetupRequest(
-                    operation="add_local", url=url, models=model_options
-                )
-            )
-        except ModelSetupRefusedError as refusal:
-            raise click.ClickException(str(refusal)) from None
-        # The add ran one pinned test delegation per named model already.
-        for result in added.tests:
-            _show_model_test(result, as_json)
-        if any(result.status != "passed" for result in added.tests):
-            sys.exit(1)
+        add_local_model(handler, model_options, url, as_json, verbose)
         return
     if len(set(model_options)) != len(model_options):
         raise click.ClickException("a model is named twice. Nothing was stored.")
     key = _read_model_key(name)
-    # OMN-20816: the shared path; the dashboard's GET /models lists what it stores.
-    try:
-        result = model_keys.add_key(
-            name, key, model_options, url=url, ask_model=_ask_model, echo=click.echo
-        )
-    except model_keys.ModelKeyRefusedError as refusal:
-        raise _refused(refusal) from None
-    _show_model_test(result, as_json)
-    if result.status != "passed":
-        sys.exit(1)
+    add_hosted_key(name, key, model_options, url, _ask_model, as_json, verbose)
 
 
 @models_group.command("test")
 @click.argument("provider", required=False, type=_model_choice)
+@click.option(
+    "--each-model", is_flag=True, hidden=True, help="Test every model, one each."
+)
+@click.option("--model", default=None, help="Test this saved hosted model.")
 @model_json
-def test_models(provider: str | None, as_json: bool) -> None:
+@model_verbose
+def test_models(
+    provider: str | None,
+    each_model: bool,
+    as_json: bool,
+    model: str | None,
+    verbose: bool,
+) -> None:
     """Test PROVIDER, or every set-up provider, with one pinned delegation each."""
     request = ModelModelSetupRequest(
         operation="test",
         provider=provider.lower() if provider else None,
+        each_model=each_model,
+        models=(model,) if model else (),
     )
-    tests = _model_handler().handle(request).tests
+    try:
+        tests = _model_handler().handle(request).tests
+    except ModelSetupRefusedError as refusal:
+        raise click.ClickException(str(refusal)) from None
     if not tests:
         raise click.ClickException(
             "no model is set up. Add one with: onex models add <provider>"
         )
     for result in tests:
-        _show_model_test(result, as_json)
+        _show_model_test(result, as_json, verbose=verbose)
     if any(result.status != "passed" for result in tests):
         sys.exit(1)
 
@@ -982,7 +982,8 @@ def test_models(provider: str | None, as_json: bool) -> None:
 @models_group.command("list")
 @ladder_option
 @model_json
-def list_models(as_json: bool) -> None:
+@model_verbose
+def list_models(as_json: bool, verbose: bool) -> None:
     """Each provider: set up or not, and its last test result."""
     rows = listed(as_json)  # OMN-21267: the rule in force first
     if not as_json:
@@ -1006,14 +1007,7 @@ def list_models(as_json: bool) -> None:
                 f"({last.model}){models}"
             )
         else:
-            failed_on = f" on {last.model}" if last.model else ""
-            click.echo(
-                f"{label} set up, last test FAILED {last.tested_at}{failed_on}: "
-                f"{last.reason}{models}"
-            )
-            # A keyed provider; a keyless Local Model has none.
-            if resolve_byok_provider_backend(row.provider) is not None:
-                click.echo(f"  {_NOT_ROUTED} Run: onex models test {row.provider}")
+            say_failed_test(row, label, models, verbose)
 
 
 @models_group.command("default-model")
@@ -1032,7 +1026,12 @@ def default_model(provider: str) -> None:
     """
     name = provider.lower()
     if name not in OVERLAY_DEFAULT_PROVIDERS:
-        click.echo(_listed_default_model(name))
+        # A23 fixer f17, item 1: one plain line and no "Error:" prefix, as models add.
+        try:
+            click.echo(listed_default_model(name, lambda: _read_model_key(name)))
+        except model_keys.ModelKeyRefusedError as refusal:
+            click.echo(str(refusal), err=True)
+            sys.exit(1)
         return
     request = ModelModelSetupRequest(operation="default_model", provider=name)
     try:
@@ -1040,27 +1039,6 @@ def default_model(provider: str) -> None:
     except ModelSetupRefusedError as refusal:
         raise click.ClickException(str(refusal)) from None
     click.echo(result.models[0])
-
-
-def _listed_default_model(provider: str) -> str:
-    """The best match on the key's own model list, or a refusal naming the way out."""
-    choose = f"Name one with onex models add {provider} --model <model id>"
-    backend = resolve_byok_provider_backend(provider)
-    if backend is None or backend.endpoint_from_registration:
-        raise click.ClickException(
-            f"{_MODEL_LABELS.get(provider, provider)} has no model list to read a "
-            f"default from. {choose}"
-        )
-    discovery = discover_byok_model_sync(backend, _read_model_key(provider))
-    refusal = describe_discovery_refusal(discovery)
-    if refusal is not None:
-        raise click.ClickException(refusal)
-    if discovery.model is None:
-        raise click.ClickException(
-            f"could not read {_MODEL_LABELS[provider]}'s model list just now, so "
-            f"no default can be named. {choose}"
-        )
-    return discovery.model
 
 
 @models_group.command("remove")
@@ -1077,8 +1055,20 @@ def _listed_default_model(provider: str) -> str:
     help="Local only: the server to remove from (with --model, only that "
     "server's copy); needed when two servers run the model.",
 )
+@click.option(
+    "--allow-last",
+    is_flag=True,
+    hidden=True,
+    help="The terminal app's remove, after its own confirmation: skips the "
+    "last-usable refusal (OMN-26620 amendment 15).",
+)
+@click.option("--expect-model", "expected_models", multiple=True, hidden=True)
 def remove_model(
-    provider: str, model_options: tuple[str, ...], url: str | None
+    provider: str,
+    model_options: tuple[str, ...],
+    url: str | None,
+    allow_last: bool,
+    expected_models: tuple[str, ...] = (),
 ) -> None:
     """Delete PROVIDER's stored key, or with --model just those models from its list."""
     name = provider.lower()
@@ -1109,7 +1099,12 @@ def remove_model(
     # OMN-20816: the shared remove, which refuses the last usable provider here
     # as it does on the local dashboard.
     try:
-        model_keys.remove_key(name, click.echo)
+        if expected_models:
+            model_keys.remove_key(
+                name, click.echo, allow_last=allow_last, expected_models=expected_models
+            )
+        else:
+            model_keys.remove_key(name, click.echo, allow_last=allow_last)
     except model_keys.ModelKeyRefusedError as refusal:
         raise _refused(refusal) from None
 
