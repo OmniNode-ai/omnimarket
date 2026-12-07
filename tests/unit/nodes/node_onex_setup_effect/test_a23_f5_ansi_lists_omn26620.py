@@ -65,10 +65,10 @@ LONG = (
 ).ljust(90, "x")[:90]
 
 
-def _truecolour(the_app: object) -> list[tuple[int, str, str]]:
+def _truecolour(the_app: cli_tui.OnexTui) -> list[tuple[int, str, str]]:
     """Every drawn word whose colour is a truecolour value."""
     found = []
-    for y, strip in enumerate(the_app.screen._compositor.render_strips()):  # type: ignore[attr-defined]
+    for y, strip in enumerate(the_app.screen._compositor.render_strips()):
         for segment in strip:
             colour = segment.style.color if segment.style else None
             if (
@@ -76,7 +76,7 @@ def _truecolour(the_app: object) -> list[tuple[int, str, str]]:
                 and colour is not None
                 and colour.type is ColorType.TRUECOLOR
             ):
-                found.append((y, segment.text.strip()[:24], colour.triplet.hex))
+                found.append((y, segment.text.strip()[:24], colour.get_truecolor().hex))
     return found
 
 
@@ -189,10 +189,10 @@ async def test_resume_list_has_no_scrollbar_against_the_marks(size, monkeypatch)
             assert not set(after) & set("▁▂▃▄▅▆▇█"), row
 
 
-def _lowest(the_app: object) -> int:
+def _lowest(the_app: cli_tui.OnexTui) -> int:
     shown = [
         w
-        for w in the_app.screen.query(".dp-panel, #tlist, #tpreview")  # type: ignore[attr-defined]
+        for w in the_app.screen.query(".dp-panel, #tlist, #tpreview")
         if w.display and w.region.area and w.region.y > 3
     ]
     assert shown

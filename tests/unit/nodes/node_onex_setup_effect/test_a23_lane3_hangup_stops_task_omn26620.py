@@ -25,6 +25,7 @@ import subprocess
 import sys
 import textwrap
 import time
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -58,7 +59,7 @@ DRIVER = textwrap.dedent(
     folder = Path({folder!r})
     from omnimarket.nodes.node_onex_setup_effect.cli_tui import ModelTuiStatus, OnexTui
     from omnimarket.nodes.node_onex_setup_effect.handlers.handler_onex_command import HandlerOnexCommand
-    from textual.command import CommandPalette  # noqa: F401
+    from textual.command import CommandPalette
 
     import click
 
@@ -101,7 +102,7 @@ def _ticks(folder: Path) -> int:
 
 
 @pytest.fixture
-def run(tmp_path: Path):  # type: ignore[no-untyped-def]
+def run(tmp_path: Path) -> Iterator[Callable[[], subprocess.Popen[bytes]]]:
     stand_in = tmp_path / "onex"
     stand_in.write_text(STAND_IN.format(python=sys.executable, folder=str(tmp_path)))
     stand_in.chmod(0o755)
@@ -120,9 +121,10 @@ def run(tmp_path: Path):  # type: ignore[no-untyped-def]
             stderr=subprocess.STDOUT,
         )
         started.append(process)
+        assert process.stdout is not None
         deadline = time.monotonic() + 60
         while not (tmp_path / "ready").exists():
-            assert process.poll() is None, process.stdout.read().decode()  # type: ignore[union-attr]
+            assert process.poll() is None, process.stdout.read().decode()
             assert time.monotonic() < deadline, "the TUI never started the task"
             time.sleep(0.05)
         return process
@@ -138,9 +140,9 @@ def run(tmp_path: Path):  # type: ignore[no-untyped-def]
 
 @pytest.mark.parametrize("sent", [signal.SIGHUP, signal.SIGTERM])
 def test_a_hangup_or_terminate_stops_the_running_task(
-    run,
+    run: Callable[[], subprocess.Popen[bytes]],
     tmp_path: Path,
-    sent: signal.Signals,  # type: ignore[no-untyped-def]
+    sent: signal.Signals,
 ) -> None:
     process = run()
     # The task is running: its heartbeat is ticking.

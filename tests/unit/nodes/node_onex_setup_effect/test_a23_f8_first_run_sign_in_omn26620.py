@@ -35,8 +35,10 @@ from tests.unit.nodes.node_onex_setup_effect.test_onex_tui_sign_in_gate_omn25070
     _app,
     _Disk,
     _said,
-    disk,  # noqa: F401 - the fixture
+    disk,
 )
+
+__all__ = ["disk"]
 
 pytestmark = pytest.mark.unit
 
@@ -126,7 +128,7 @@ def test_item3_a_token_error_and_a_timeout_each_name_their_cause(
     ],
 )
 async def test_item3_the_sign_in_screen_says_the_cause_not_did_not_finish(
-    disk: _Disk,  # noqa: F811
+    disk: _Disk,
     raw: str,
     says: str,
 ) -> None:
@@ -160,7 +162,7 @@ async def test_item3_the_sign_in_screen_says_the_cause_not_did_not_finish(
     ],
 )
 async def test_item3_login_outside_the_sign_in_screen_says_its_cause(
-    disk: _Disk,  # noqa: F811
+    disk: _Disk,
     raw: str,
     says: str,
 ) -> None:

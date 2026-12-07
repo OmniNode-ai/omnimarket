@@ -22,8 +22,10 @@ from tests.unit.nodes.node_onex_setup_effect.test_onex_tui_sign_in_gate_omn25070
     _Disk,
     _Onex,
     _said,
-    disk,  # noqa: F401 - the fixture
+    disk,
 )
+
+__all__ = ["disk"]
 
 pytestmark = pytest.mark.unit
 
@@ -43,7 +45,7 @@ def _column(lines: list[str], words: str) -> int:
 
 @pytest.mark.parametrize("size", [(80, 24), (120, 34)])
 async def test_the_screen_says_a_browser_opens_and_offers_an_account(
-    disk: _Disk,  # noqa: F811
+    disk: _Disk,
     size: tuple[int, int],
 ) -> None:
     onex = _Onex(disk)
@@ -72,7 +74,7 @@ async def test_the_screen_says_a_browser_opens_and_offers_an_account(
         assert "OmniNode sends" not in shown
 
 
-def _failing(disk: _Disk, said: str) -> _Onex:  # noqa: F811
+def _failing(disk: _Disk, said: str) -> _Onex:
     onex = _Onex(disk, code=1, stores=None)
     real = onex.stream
 
@@ -123,7 +125,7 @@ SERVER = "OmniNode could not sign you in just now. Wait a minute, then choose Si
     ],
 )
 async def test_each_failure_says_its_own_cause_every_time(
-    disk: _Disk,  # noqa: F811
+    disk: _Disk,
     raw: str,
     expected: str,
 ) -> None:

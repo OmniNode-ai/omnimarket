@@ -25,10 +25,15 @@ import re
 
 import pytest
 from rich.cells import cell_len
+from textual.pilot import Pilot
 from textual.widgets._toast import Toast
 
 from omnimarket.nodes.node_onex_setup_effect import cli_shell
-from omnimarket.nodes.node_onex_setup_effect.cli_tui import OnexTui
+from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
+    DelegationScreen,
+    ModelTuiSelection,
+    OnexTui,
+)
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     app,
     command,
@@ -56,7 +61,7 @@ def _toasts(the_app: OnexTui) -> list[Toast]:
     return list(the_app.screen.query(Toast))
 
 
-async def _raise_three(the_app: OnexTui, pilot: object) -> None:
+async def _raise_three(the_app: OnexTui, pilot: Pilot[int]) -> None:
     the_app.toast(
         "Delegation is on: the onex plugin is enabled in Claude Code.",
         "success",
@@ -64,7 +69,7 @@ async def _raise_three(the_app: OnexTui, pilot: object) -> None:
     )
     the_app.toast(LONG_ERROR, "error", title="Failed")
     the_app.toast("Key saved for OpenRouter", "info")
-    await settle(pilot, 12)  # type: ignore[arg-type]
+    await settle(pilot, 12)
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -111,7 +116,8 @@ async def test_w6_recent_task_detail_first_line_wraps(size: tuple[int, int]) -> 
             # is tested, so show it.
             screen.add_class("-answered")
             await settle(pilot, 8)
-            screen._show_answer(0)  # type: ignore[attr-defined]
+            assert isinstance(screen, DelegationScreen), screen
+            screen._show_answer(0)
             await settle(pilot, 8)
         head = one(the_app, "#deleg-answer-head")
         # The head wraps: its height follows its text, not one fixed line.
@@ -179,7 +185,7 @@ async def test_r1_18_a_failed_model_count_comes_before_the_providers(
         selection,
     )
 
-    def chosen() -> object:
+    def chosen() -> ModelTuiSelection:
         base = selection()
         entries = tuple(
             e.model_copy(update={"status": "failed"})
@@ -193,7 +199,7 @@ async def test_r1_18_a_failed_model_count_comes_before_the_providers(
             else base
         )
 
-    the_app = app(chosen=chosen)  # type: ignore[arg-type]
+    the_app = app(chosen=chosen)
     async with the_app.run_test(size=size, notifications=True) as pilot:
         await start(pilot)
         await command(pilot, "model")

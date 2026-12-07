@@ -25,7 +25,11 @@ from pathlib import Path
 import pytest
 from textual.color import Color
 
+from omnimarket.nodes.node_onex_setup_effect.cli_tui import OnexTui
 from omnimarket.nodes.node_onex_setup_effect.cli_usage import read_usage
+from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import (
+    ModelTuiUsage,
+)
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     app,
     command,
@@ -72,7 +76,7 @@ def _store(path: Path, rows: list[tuple[str, str | None]]) -> Path:
     return path
 
 
-def _read(db: Path, now: datetime):  # type: ignore[no-untyped-def]
+def _read(db: Path, now: datetime) -> ModelTuiUsage:
     return read_usage(db_path=db, tests_path=db.with_name("none.json"), now=now)
 
 
@@ -129,13 +133,13 @@ def test_failures_are_counted_and_told_apart(
     assert (got.handled_today, got.kept_today, got.failed_today) == (1, 1, 3)  # D31c
 
 
-def _usage_with(handled: int, kept: int, failed: int | None):  # type: ignore[no-untyped-def]
+def _usage_with(handled: int, kept: int, failed: int | None) -> ModelTuiUsage:
     return usage().model_copy(
         update={"handled_today": handled, "kept_today": kept, "failed_today": failed}
     )
 
 
-def _title_row(the_app) -> str:  # type: ignore[no-untyped-def]
+def _title_row(the_app: OnexTui) -> str:
     return " ".join(text_in(the_app, one(the_app, "#page-title")).split())
 
 

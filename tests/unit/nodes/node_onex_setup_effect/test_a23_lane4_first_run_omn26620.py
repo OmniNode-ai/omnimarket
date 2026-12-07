@@ -68,13 +68,15 @@ def _first_run(models: int, delegation: str) -> OnexTui:
     """A first launch whose setup read says ``models`` and ``delegation``."""
 
     async def status() -> ModelTuiStatus:
-        return ModelTuiStatus(
-            model="Qwen3.8-27B" if models else None,
-            models=models,
-            delegation=delegation,  # type: ignore[arg-type]
-            hooks={"prompt_hook": "installed"} if delegation == "hook" else {},
-            signed_in=True,
-            account="sample.person@example.test",
+        return ModelTuiStatus.model_validate(
+            {
+                "model": "Qwen3.8-27B" if models else None,
+                "models": models,
+                "delegation": delegation,
+                "hooks": {"prompt_hook": "installed"} if delegation == "hook" else {},
+                "signed_in": True,
+                "account": "sample.person@example.test",
+            }
         )
 
     async def load_usage() -> Any:

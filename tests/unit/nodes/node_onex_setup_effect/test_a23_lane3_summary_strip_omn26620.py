@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import pytest
 
-from omnimarket.nodes.node_onex_setup_effect.cli_tui import ModelTuiSelection
+from omnimarket.nodes.node_onex_setup_effect.cli_tui import ModelTuiSelection, OnexTui
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     AION2,
     AION3,
@@ -42,7 +42,7 @@ NARROW = SIZES
 PAGES = ["config", "model", "delegation"]
 
 
-def _strip(the_app) -> str:  # type: ignore[no-untyped-def]
+def _strip(the_app: OnexTui) -> str:
     return " ".join(text_in(the_app, one(the_app, "#page-title")).split())
 
 

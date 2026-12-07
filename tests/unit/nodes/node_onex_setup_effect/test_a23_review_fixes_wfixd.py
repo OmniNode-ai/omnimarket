@@ -12,11 +12,27 @@ import json
 import os
 import re
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 from click.testing import CliRunner
 
 from omnimarket.nodes.node_onex_setup_effect import cli_delegation
+from omnimarket.nodes.node_onex_setup_effect.cli_model_table import _Rows
+
+if TYPE_CHECKING:
+    from textual.app import ComposeResult
+    from textual.events import Click
+    from textual.pilot import Pilot
+    from textual.screen import Screen
+
+    from omnimarket.nodes.node_onex_setup_effect.cli_tui import OnexTui
+    from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_claude import (
+        HandlerSetupClaude,
+    )
+    from omnimarket.nodes.node_onex_setup_effect.models.model_setup_observation import (
+        ModelSetupObservation,
+    )
 
 pytestmark = pytest.mark.unit
 
@@ -136,7 +152,7 @@ _LEGACY = "onex-delegation@onex-delegation-local"
 
 def _claude_with(
     home: Path, names: tuple[str, ...]
-) -> tuple[object, list[tuple[str, ...]]]:
+) -> tuple[HandlerSetupClaude, list[tuple[str, ...]]]:
     from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_claude import (
         HandlerSetupClaude,
     )
@@ -151,10 +167,14 @@ def _claude_with(
     )
     binary = home / "claude"
     binary.write_text("")
-    step = HandlerSetupClaude(claude_home=claude, executable=binary)
     ran: list[tuple[str, ...]] = []
-    step._run = lambda argv, **_kw: ran.append(tuple(argv)) or ""  # type: ignore[method-assign]
-    return step, ran
+
+    class _Recording(HandlerSetupClaude):
+        def _run(self, argv: tuple[str, ...], *, network: bool = False) -> str:
+            ran.append(tuple(argv))
+            return ""
+
+    return _Recording(claude_home=claude, executable=binary), ran
 
 
 @pytest.mark.parametrize("enabled", [True, False])
@@ -164,7 +184,7 @@ def test_d3_legacy_plugin_does_not_block_the_customer_plugin(
     """D3: with onex@omninode-tools and the legacy plugin both registered,
     set_enabled changes the customer plugin and never enables the legacy one."""
     step, ran = _claude_with(fake_home, (_CUSTOMER, _LEGACY))
-    step.set_enabled(enabled)  # type: ignore[attr-defined]
+    step.set_enabled(enabled)
     verb = "enable" if enabled else "disable"
     assert any(argv[2:4] == (verb, _CUSTOMER) for argv in ran), ran
     assert not any(argv[2:4] == ("enable", _LEGACY) for argv in ran), ran
@@ -175,7 +195,7 @@ def test_d3_legacy_plugin_alone_is_never_enabled(fake_home: Path) -> None:
     enables it (the customer plugin is what has to be installed)."""
     step, ran = _claude_with(fake_home, (_LEGACY,))
     with pytest.raises(ValueError, match="install the selected"):
-        step.set_enabled(True)  # type: ignore[attr-defined]
+        step.set_enabled(True)
     assert not any(argv[2:3] == ("enable",) for argv in ran), ran
 
 
@@ -363,7 +383,7 @@ def test_d15_unreadable_routing_log_is_a_plain_sentence(
 # --- D9 ---------------------------------------------------------------------
 
 
-async def _open_local_window(pilot: object, app: object) -> object:
+async def _open_local_window(pilot: Pilot[int], app: OnexTui) -> Screen[object]:
     """Open Local Model's model window: it ends in the add-another-server row."""
     from tests.unit.nodes.node_onex_setup_effect.test_config_more_local_servers import (
         _on,
@@ -371,16 +391,16 @@ async def _open_local_window(pilot: object, app: object) -> object:
     )
 
     await _on(pilot, app, "local")
-    await pilot.press("enter")  # type: ignore[attr-defined]
+    await pilot.press("enter")
     await _wait(pilot)
-    return app.screen  # type: ignore[attr-defined]
+    return app.screen
 
 
-def _first_column_click(rows: object, key: str) -> tuple[int, int]:
+def _first_column_click(rows: _Rows, key: str | None) -> tuple[int, int]:
     """Where the first column of the row ``key`` is, inside ``rows``: one line
     per entry of ``_y_offsets``, under the one-line header."""
-    lines = [k.value for k, _y in rows._y_offsets]  # type: ignore[attr-defined]
-    return (1, 1 + lines.index(key) - int(rows.scroll_offset.y))  # type: ignore[attr-defined]
+    lines = [k.value for k, _y in rows._y_offsets]
+    return (1, 1 + lines.index(key) - int(rows.scroll_offset.y))
 
 
 @pytest.mark.parametrize("column", ["first", "second"])
@@ -399,7 +419,7 @@ async def test_d9_first_column_click_on_add_another_server_opens_it(
     app, _ = _app()
     async with app.run_test(size=(140, 40)) as pilot:
         screen = await _open_local_window(pilot, app)
-        rows = screen.query_one("#mt-rows")
+        rows = screen.query_one("#mt-rows", _Rows)
         assert list(rows.rows)[-1].value == "another-server"
         x, y = _first_column_click(rows, "another-server")
         if column == "second":
@@ -423,15 +443,15 @@ async def test_d9_first_column_click_on_a_group_heading_falls_through(
     seen: list[object] = []
     base = cli_model_table._Rows._on_click
 
-    async def spy(self: object, event: object) -> None:
+    async def spy(self: _Rows, event: Click) -> None:
         seen.append(event)
-        await base(self, event)  # type: ignore[arg-type]
+        await base(self, event)
 
     monkeypatch.setattr(cli_model_table._Rows, "_on_click", spy)
     app, _ = _app()
     async with app.run_test(size=(140, 40)) as pilot:
         screen = await _open_local_window(pilot, app)
-        rows = screen.query_one("#mt-rows")
+        rows = screen.query_one("#mt-rows", _Rows)
         heading = next(k.value for k in rows.rows if str(k.value).startswith("group:"))
         x, y = _first_column_click(rows, heading)
         seen.clear()
@@ -464,7 +484,7 @@ async def test_d10_s_in_the_found_layout_does_not_claim_a_sort() -> None:
     from tests.unit.nodes.node_onex_setup_effect.tabs_redesign_support import entry
 
     class Host(App[None]):
-        def compose(self):  # type: ignore[no-untyped-def]
+        def compose(self) -> ComposeResult:
             yield ModelTable(selectable=True, layout="found", id="found")
 
     app = Host()
@@ -589,7 +609,8 @@ def _named_commands(sentence: str) -> list[tuple[str, str | None]]:
     ]
 
 
-def _check_actionable(sentence: str) -> None:
+def _check_actionable(sentence: str | None) -> None:
+    assert sentence is not None, "no sentence to name a command"
     from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
         tui_design,
     )
@@ -634,7 +655,7 @@ def _claude_for_observe(
     return claude, binary
 
 
-def _observe(claude: Path, binary: Path, home: Path) -> object:
+def _observe(claude: Path, binary: Path, home: Path) -> ModelSetupObservation:
     from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_claude import (
         HandlerSetupClaude,
     )
@@ -672,7 +693,7 @@ def test_d8_claude_code_not_installed_names_a_command(
     """D8: line 246's sentence."""
     claude, _ = _claude_for_observe(fake_home, monkeypatch)
     result = _observe(claude, fake_home / "missing", fake_home)
-    _check_actionable(result.fix)  # type: ignore[attr-defined]
+    _check_actionable(result.fix)
 
 
 def test_d8_signed_out_names_a_command(
@@ -681,8 +702,8 @@ def test_d8_signed_out_names_a_command(
     """D8: line 686's sentence."""
     claude, binary = _claude_for_observe(fake_home, monkeypatch, signed_in=False)
     result = _observe(claude, binary, fake_home)
-    assert result.evidence["claude_code"] == "signed_out"  # type: ignore[attr-defined]
-    _check_actionable(result.fix)  # type: ignore[attr-defined]
+    assert result.evidence["claude_code"] == "signed_out"
+    _check_actionable(result.fix)
 
 
 def test_d8_both_profiles_registered_names_a_command(
@@ -700,8 +721,8 @@ def test_d8_both_profiles_registered_names_a_command(
         },
     )
     result = _observe(claude, binary, fake_home)
-    assert result.status == "action_required"  # type: ignore[attr-defined]
-    _check_actionable(result.fix)  # type: ignore[attr-defined]
+    assert result.status == "action_required"
+    _check_actionable(result.fix)
 
 
 def test_d8_duplicate_registrations_name_a_command(
@@ -712,8 +733,8 @@ def test_d8_duplicate_registrations_name_a_command(
     row = {"scope": "user", "installPath": str(fake_home)}
     _register(claude, {"onex@omninode-tools": [row, dict(row)]})
     result = _observe(claude, binary, fake_home)
-    assert result.status == "action_required"  # type: ignore[attr-defined]
-    _check_actionable(result.fix)  # type: ignore[attr-defined]
+    assert result.status == "action_required"
+    _check_actionable(result.fix)
 
 
 def test_d8_stale_manifest_names_a_command(
@@ -731,8 +752,8 @@ def test_d8_stale_manifest_names_a_command(
         {"onex@omninode-tools": [{"scope": "user", "installPath": str(folder)}]},
     )
     result = _observe(claude, binary, fake_home)
-    assert result.status == "unavailable"  # type: ignore[attr-defined]
-    _check_actionable(result.fix)  # type: ignore[attr-defined]
+    assert result.status == "unavailable"
+    _check_actionable(result.fix)
 
 
 def test_d8_unreadable_registry_names_a_command(
@@ -742,8 +763,8 @@ def test_d8_unreadable_registry_names_a_command(
     claude, binary = _claude_for_observe(fake_home, monkeypatch)
     (claude / "plugins" / "installed_plugins.json").write_text('{"version": 9}')
     result = _observe(claude, binary, fake_home)
-    assert result.status == "failure"  # type: ignore[attr-defined]
-    _check_actionable(result.fix)  # type: ignore[attr-defined]
+    assert result.status == "failure"
+    _check_actionable(result.fix)
 
 
 def test_d1_an_error_after_the_lock_is_not_called_a_locked_folder(

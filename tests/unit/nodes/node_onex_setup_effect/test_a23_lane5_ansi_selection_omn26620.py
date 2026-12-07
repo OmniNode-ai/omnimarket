@@ -15,11 +15,13 @@ Failure modes:
 from __future__ import annotations
 
 import pytest
+from rich.color import Color as RichColor
 from rich.color import ColorType
 from rich.segment import Segment
 from textual.color import Color
 
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import contrast
+from omnimarket.nodes.node_onex_setup_effect.cli_tui import OnexTui
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     app,
     command,
@@ -44,10 +46,10 @@ def _seen(segment: Segment, terminal: str) -> tuple[Color, Color]:
     the segment keeps the terminal's, swapped where it is reverse video."""
     ink, ground = TERMINALS[terminal]
 
-    def resolve(colour: object, default: Color) -> Color:
-        if colour is None or colour.type is ColorType.DEFAULT:  # type: ignore[attr-defined]
+    def resolve(colour: RichColor | None, default: Color) -> Color:
+        if colour is None or colour.type is ColorType.DEFAULT:
             return default
-        t = colour.get_truecolor()  # type: ignore[attr-defined]
+        t = colour.get_truecolor()
         return Color(t.red, t.green, t.blue)
 
     style = segment.style
@@ -70,8 +72,8 @@ def test_the_reading_catches_the_old_tint() -> None:
         assert contrast(*_seen(new, terminal)) >= 4.5
 
 
-def _selected_row(the_app: object) -> tuple[int, list[Segment]]:
-    strips = the_app.screen._compositor.render_strips()  # type: ignore[attr-defined]
+def _selected_row(the_app: OnexTui) -> tuple[int, list[Segment]]:
+    strips = the_app.screen._compositor.render_strips()
     for y, strip in enumerate(strips):
         text = "".join(s.text for s in strip)
         if "▌" in text and y > 3:

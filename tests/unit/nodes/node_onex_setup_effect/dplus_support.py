@@ -34,6 +34,9 @@ from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     ModelTuiStatus,
     OnexTui,
 )
+from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import (
+    ModelTuiUsage,
+)
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import _root, _Runner
 
 SECTIONS = ("config", "model", "delegation", "dashboard", "docker", "settings")
@@ -92,13 +95,12 @@ def selection(*, first_name: str = QWEN) -> ModelTuiSelection:
     )
 
 
-def usage(*, task_title: str | None = None) -> Any:
+def usage(*, task_title: str | None = None) -> ModelTuiUsage:
     """Seven measured days and five recent tasks: 42 tasks, $4.12 saved."""
     from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import (
         ModelTuiDay,
         ModelTuiModelUse,
         ModelTuiTask,
-        ModelTuiUsage,
     )
 
     today = date(2026, 12, 4)
@@ -144,12 +146,8 @@ def usage(*, task_title: str | None = None) -> Any:
     )
 
 
-def no_usage() -> Any:
+def no_usage() -> ModelTuiUsage:
     """A machine that has measured nothing."""
-    from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import (
-        ModelTuiUsage,
-    )
-
     return ModelTuiUsage()
 
 
@@ -245,6 +243,20 @@ class Backend(_Runner):
         return code
 
 
+class FixedSelectionTui(OnexTui):
+    """An ``OnexTui`` whose selection read answers from ``chosen``, not the CLI."""
+
+    def __init__(
+        self, *, chosen: Callable[[], ModelTuiSelection], **kwargs: Any
+    ) -> None:
+        super().__init__(**kwargs)
+        self._chosen = chosen
+
+    async def load_selection(self) -> ModelTuiSelection:
+        self._selection = self._chosen()
+        return self._selection
+
+
 def app(
     backend: Backend | None = None,
     *,
@@ -271,14 +283,13 @@ def app(
     extra: dict[str, Any] = {}
     if "load_usage" in inspect.signature(OnexTui.__init__).parameters:
         extra["load_usage"] = load_usage
-    made = OnexTui(root=_root, runner=backend or Backend(), load_status=status, **extra)
-
-    async def load_selection() -> ModelTuiSelection:
-        made._selection = chosen()
-        return made._selection
-
-    made.load_selection = load_selection  # type: ignore[method-assign]
-    return made
+    return FixedSelectionTui(
+        chosen=chosen,
+        root=_root,
+        runner=backend or Backend(),
+        load_status=status,
+        **extra,
+    )
 
 
 @pytest.fixture(autouse=True)

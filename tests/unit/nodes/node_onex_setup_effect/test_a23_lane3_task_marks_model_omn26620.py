@@ -22,9 +22,10 @@ from omnimarket.inference.local_byok_credential_adapter import (
     local_model_tests_path,
     register_local_byok_credential,
 )
-from omnimarket.nodes.node_onex_setup_effect.cli_tui import ModelTuiStatus, OnexTui
+from omnimarket.nodes.node_onex_setup_effect.cli_tui import ModelTuiStatus
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     AION3,
+    FixedSelectionTui,
     offline,
     selection,
     settle,
@@ -73,13 +74,9 @@ async def _fail_with(reason: str) -> dict[str, Any]:
         "openrouter", "sk-or-v1-" + "k" * 48, models=(AION3,)
     )
     runner = _Runner([], code=1, captured=_failed(reason))
-    app = OnexTui(root=_root, runner=runner, load_status=_status)
-
-    async def load_selection() -> Any:
-        app._selection = selection()
-        return app._selection
-
-    app.load_selection = load_selection  # type: ignore[method-assign]
+    app = FixedSelectionTui(
+        chosen=selection, root=_root, runner=runner, load_status=_status
+    )
     async with app.run_test(size=(120, 34)) as pilot:
         app._selection = selection()
         for key in "hi":

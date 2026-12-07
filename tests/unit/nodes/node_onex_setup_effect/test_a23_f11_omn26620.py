@@ -16,7 +16,7 @@ Failure modes:
 from __future__ import annotations
 
 import pytest
-from rich.color import ColorType
+from rich.color import Color, ColorType
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
@@ -50,10 +50,10 @@ GREEN = {2, 10}
 RED_OR_YELLOW = {1, 3, 9, 11}
 
 
-def _colours(the_app: object, words: str) -> list[object]:
+def _colours(the_app: cli_tui.OnexTui, words: str) -> list[Color | None]:
     """The colours of the drawn segments inside ``words``."""
     found = []
-    for strip in the_app.screen._compositor.render_strips():  # type: ignore[attr-defined]
+    for strip in the_app.screen._compositor.render_strips():
         line = "".join(segment.text for segment in strip)
         if words not in line:
             continue
@@ -67,7 +67,7 @@ def _colours(the_app: object, words: str) -> list[object]:
     return found
 
 
-def _ansi(colours: list[object], numbers: set[int]) -> bool:
+def _ansi(colours: list[Color | None], numbers: set[int]) -> bool:
     return bool(colours) and all(
         c is not None and c.type is ColorType.STANDARD and c.number in numbers
         for c in colours
@@ -119,7 +119,10 @@ async def test_picker_rows_restyle_when_the_theme_changes():
         await _wait_for_models(pilot)
         await settle(pilot)
         rows = made.screen.query_one("#mt-rows").region
-        inside = lambda found: [f for f in found if rows.y <= f[0] < rows.bottom]  # noqa: E731
+
+        def inside(found: list[tuple[int, str, str]]) -> list[tuple[int, str, str]]:
+            return [f for f in found if rows.y <= f[0] < rows.bottom]
+
         # Positive control: onex-dark draws the model rows in truecolour.
         assert inside(_truecolour(made))
         made.theme = "ansi-light"

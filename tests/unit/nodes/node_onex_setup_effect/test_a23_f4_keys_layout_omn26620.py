@@ -24,10 +24,12 @@ from __future__ import annotations
 
 import inspect
 from pathlib import Path
+from typing import Any
 
 import pytest
 from rich.cells import cell_len
-from rich.segment import Segment
+from textual.binding import Binding
+from textual.screen import Screen
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
@@ -102,6 +104,15 @@ def test_no_keys_window_without_its_page() -> None:
     assert 'push_screen("picker_keys")' not in source
 
 
+def _binding_keys(screen: type[Screen[Any]]) -> set[str]:
+    """Every key a screen binds: a binding is a ``Binding`` or a key tuple."""
+    return {
+        key.strip()
+        for b in screen.BINDINGS
+        for key in (b.key if isinstance(b, Binding) else b[0]).split(",")
+    }
+
+
 # Amended 2026-12-06 (OMN-26620 Amendment 23, fixer f12): SignInScreen is out.
 # The sign-in gate wins: no key, ? included, opens a window behind it
 # (test_onex_tui_sign_in_gate_omn25070::test_g1_no_key_gets_past).
@@ -110,21 +121,13 @@ def test_no_keys_window_without_its_page() -> None:
 )
 def test_confirm_dialogs_bind_question_mark(name: str) -> None:
     """F1: ? works in every dialog too."""
-    keys = {
-        key.strip()
-        for b in getattr(cli_tui, name).BINDINGS
-        for key in b.key.split(",")  # type: ignore[union-attr]
-    }
+    keys = _binding_keys(getattr(cli_tui, name))
     assert "question_mark" in keys, (name, keys)
 
 
 def test_the_sign_in_gate_does_not_bind_question_mark() -> None:
     """The sign-in gate wins over F1: ? opens nothing behind it."""
-    keys = {
-        key.strip()
-        for b in cli_tui.SignInScreen.BINDINGS
-        for key in b.key.split(",")  # type: ignore[union-attr]
-    }
+    keys = _binding_keys(cli_tui.SignInScreen)
     assert "question_mark" not in keys, keys
 
 
@@ -198,12 +201,11 @@ async def test_models_details_below_the_fold_and_pgdn_shows_them_whole() -> None
 # F3 ------------------------------------------------------------------------
 
 
-def _cells(the_app):  # type: ignore[no-untyped-def]
+def _cells(the_app: cli_tui.OnexTui) -> list[list[tuple[str, tuple[int, ...] | None]]]:
     rows = []
     for y in range(the_app.size.height):
-        row = []
+        row: list[tuple[str, tuple[int, ...] | None]] = []
         for seg in the_app.screen._compositor.render_strips()[y]:
-            seg: Segment
             colour = seg.style.bgcolor if seg.style else None
             bg = tuple(colour.get_truecolor()) if colour is not None else None
             for char in seg.text:

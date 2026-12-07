@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import pytest
 
+from omnimarket.nodes.node_onex_setup_effect.cli_tui import OnexTui
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     app,
     command,
@@ -40,9 +41,9 @@ PAGES = (
 )
 
 
-def _lowest(the_app: object) -> int:
+def _lowest(the_app: OnexTui) -> int:
     """The row under the lowest panel frame on the page."""
-    screen = the_app.screen  # type: ignore[attr-defined]
+    screen = the_app.screen
     shown = [
         w
         for w in screen.query(".dp-panel, #tlist, #tpreview")

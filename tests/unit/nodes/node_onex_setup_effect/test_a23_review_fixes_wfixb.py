@@ -156,7 +156,9 @@ async def test_arrows_scroll_an_open_task(monkeypatch: pytest.MonkeyPatch) -> No
         assert card.scroll_y > 0, card.scroll_y
 
 
-async def test_a_good_action_whose_reread_fails_still_shows_its_outcome() -> None:
+async def test_a_good_action_whose_reread_fails_still_shows_its_outcome(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """T1-2: the outcome shows first; the failed read-again is worded as such."""
     the_app = app()
     async with the_app.run_test(size=(120, 34)) as pilot:
@@ -167,7 +169,7 @@ async def test_a_good_action_whose_reread_fails_still_shows_its_outcome() -> Non
         async def reread() -> None:
             raise RuntimeError("the read failed")
 
-        the_app.load_selection = reread  # type: ignore[method-assign]
+        monkeypatch.setattr(the_app, "load_selection", reread)
 
         async def action(_app):
             return "Ready: the model answered."

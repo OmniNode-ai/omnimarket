@@ -26,9 +26,11 @@ from pathlib import Path
 
 import pytest
 import yaml
+from textual.widgets import OptionList
 
 import omnimarket
 from omnimarket.nodes.node_onex_setup_effect.cli_docs_export import DOCS_EXPORT
+from omnimarket.nodes.node_onex_setup_effect.cli_tui import OnexTui
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     Backend,
@@ -74,8 +76,8 @@ def _py_strings(path: Path) -> list[str]:
     ]
 
 
-def _menu(the_app: object) -> list[str]:
-    options = the_app.screen.query_one("#palette").options  # type: ignore[attr-defined]
+def _menu(the_app: OnexTui) -> list[str]:
+    options = the_app.screen.query_one("#palette", OptionList).options
     return [
         next(w for w in str(o.prompt).split() if w.startswith("/")) for o in options
     ]

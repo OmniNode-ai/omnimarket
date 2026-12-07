@@ -21,10 +21,14 @@ import inspect
 
 import pytest
 from textual.binding import Binding
+from textual.pilot import Pilot
 from textual.widgets import Collapsible
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
-from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
+from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
+    ModelTuiKeyGroup,
+    tui_design,
+)
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     app,
     command,
@@ -62,7 +66,7 @@ _LABELS = {
 }
 
 
-def _group(page: str):  # type: ignore[no-untyped-def]
+def _group(page: str) -> ModelTuiKeyGroup:
     return next(g for g in tui_design().keys if g.page == page)
 
 
@@ -72,7 +76,7 @@ def _title(tab: str) -> str:
     return words["keys_title_page"].format(page=name)
 
 
-async def _open_keys(pilot, the_app, page: str) -> None:  # type: ignore[no-untyped-def]
+async def _open_keys(pilot: Pilot[int], the_app: cli_tui.OnexTui, page: str) -> None:
     if page != "main":
         await command(pilot, page)
     await pilot.press("question_mark")

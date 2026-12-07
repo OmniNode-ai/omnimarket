@@ -180,7 +180,9 @@ def test_each_provider_has_a_row_from_its_last_test_with_a_fix() -> None:
 
 def test_every_problem_has_a_fix_and_none_sends_you_to_onex_doctor() -> None:
     report = _fresh(_not_running())
-    report["checks"].append(  # type: ignore[union-attr]
+    checks = report["checks"]
+    assert isinstance(checks, list)
+    checks.append(
         {
             "name": "Some new check",
             "status": "unhealthy",
