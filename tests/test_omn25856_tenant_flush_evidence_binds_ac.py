@@ -40,32 +40,30 @@ def _declared_acs(document: dict[str, Any]) -> set[str]:
     return {ac["id"] for req in document["requirements"] for ac in req["acceptance"]}
 
 
-def _retired_labels(document: dict[str, Any]) -> set[str]:
-    """Labels the contract retires for this item through supersedes_ac_binding."""
-    return {
-        entry["label"]
-        for evidence in document["dod_evidence"]
-        for entry in evidence.get("supersedes_ac_binding", [])
-        if entry.get("item") == ITEM_ID
-    }
+def _retired(document: dict[str, Any]) -> dict[str, set[str]]:
+    retired: dict[str, set[str]] = {}
+    for item in document["dod_evidence"]:
+        for entry in item.get("supersedes_ac_binding", []):
+            retired.setdefault(entry["item"], set()).add(entry["label"])
+    return retired
 
 
 def test_criterion_ids_are_unique() -> None:
     document = _document()
     ids = [ac["id"] for req in document["requirements"] for ac in req["acceptance"]]
-    for ac_id in set(ids):
-        assert ids.count(ac_id) == 1, f"{ac_id} is declared more than once"
+    assert len(ids) == len(set(ids)), "a criterion is declared more than once"
 
 
-def test_item_binds_only_declared_or_retired_criteria() -> None:
-    """The contract tracks the ticket's live criteria (rebound, never widened).
-
-    The item may still name a label the ticket no longer carries, but only
-    while the contract retires that label for this item.
-    """
+def test_item_binds_a_declared_or_retired_criterion() -> None:
+    # The live ticket carries AC1 to AC6; the item's own criterion was retired from it, and the
+    # contract records that retirement instead of declaring a criterion the ticket no longer has.
     document = _document()
     bound = set(_item(document).get("binds_ac", []))
-    assert bound <= _declared_acs(document) | _retired_labels(document)
+    assert bound, "the tenant provisioning item binds no criterion"
+    declared = _declared_acs(document)
+    retired = _retired(document).get(ITEM_ID, set())
+    assert bound <= declared | retired
+    assert not (bound & declared) or not (bound & retired)
 
 
 def test_control_accepts_the_item_as_own_evidence() -> None:
