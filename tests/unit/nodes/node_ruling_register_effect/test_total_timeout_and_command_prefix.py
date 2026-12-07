@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from omnimarket.nodes.node_ruling_register_effect.models.model_ruling_register_effect import (
@@ -11,11 +13,11 @@ from omnimarket.nodes.node_ruling_register_effect.models.model_ruling_register_e
 )
 
 
-def _route(**total: int | None) -> ModelRulingRoute:
+def _route(**total: Any) -> ModelRulingRoute:
     return ModelRulingRoute(
         kind=EnumRouteKind.INMEMORY,
         timeout_seconds=25,
-        **total,  # type: ignore[arg-type]
+        **total,
         remote_argv_prefix=("ssh", "{target}"),
         local_hosts=("local",),
         host_targets={},
