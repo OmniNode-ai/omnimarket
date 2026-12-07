@@ -117,7 +117,7 @@ dod_evidence:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/contracts/test_omn24239_deleted_criteria_retired.py -q --no-cov -n 0 -p no:cacheprovider
+    check_value: uv run --frozen pytest tests/contracts/test_omn24239_deleted_criteria_retired.py tests/nodes/node_ledger_outbox_settle_effect -q --no-cov -n 0 -p no:cacheprovider
     cwd: .
   supersedes_ac_binding:
   - item: dod-omn24239-outbox-settle
