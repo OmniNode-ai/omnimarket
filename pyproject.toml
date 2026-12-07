@@ -311,6 +311,9 @@ dependencies = [
 dep-health = [
     "graphifyy==0.8.2",
 ]
+temporal = [
+    "temporalio>=1.35.0,<2.0.0",
+]
 intelligence = [
     "adaptive-classifier>=0.1.2",
 ]
@@ -756,6 +759,7 @@ node_exemplar_admission_compute = "omnimarket.nodes.node_exemplar_admission_comp
 node_exemplar_registry_reconcile_compute = "omnimarket.nodes.node_exemplar_registry_reconcile_compute"
 node_external_deadman_check_compute = "omnimarket.nodes.node_external_deadman_check_compute"
 node_extraction_rung_harness_compute = "omnimarket.nodes.node_extraction_rung_harness_compute"
+node_fable_review_gate_compute = "omnimarket.nodes.node_fable_review_gate_compute"
 node_factory_floor_compute = "omnimarket.nodes.node_factory_floor_compute"
 node_factory_floor_effect = "omnimarket.nodes.node_factory_floor_effect"
 node_factory_floor_publish_effect = "omnimarket.nodes.node_factory_floor_publish_effect"
@@ -769,6 +773,8 @@ node_finding_aggregator_compute = "omnimarket.nodes.node_finding_aggregator_comp
 node_fixer_dispatcher = "omnimarket.nodes.node_fixer_dispatcher"
 node_fleet_partition_key_compute = "omnimarket.nodes.node_fleet_partition_key_compute"
 node_floor_compare_effect = "omnimarket.nodes.node_floor_compare_effect"
+node_floor_cost_throughput_compute = "omnimarket.nodes.node_floor_cost_throughput_compute"
+node_floor_cost_throughput_effect = "omnimarket.nodes.node_floor_cost_throughput_effect"
 node_floor_delegation_effect = "omnimarket.nodes.node_floor_delegation_effect"
 node_floor_delegation_history_compute = "omnimarket.nodes.node_floor_delegation_history_compute"
 node_floor_delegation_history_effect = "omnimarket.nodes.node_floor_delegation_history_effect"
@@ -781,6 +787,7 @@ node_floor_fill_orchestrator = "omnimarket.nodes.node_floor_fill_orchestrator"
 node_floor_fill_owner_count_compute = "omnimarket.nodes.node_floor_fill_owner_count_compute"
 node_floor_fill_reducer = "omnimarket.nodes.node_floor_fill_reducer"
 node_floor_fill_scheduled_effect = "omnimarket.nodes.node_floor_fill_scheduled_effect"
+node_floor_fill_temporal_workflow = "omnimarket.nodes.node_floor_fill_temporal_workflow"
 node_floor_owner_map_publish_effect = "omnimarket.nodes.node_floor_owner_map_publish_effect"
 node_floor_page_api_effect = "omnimarket.nodes.node_floor_page_api_effect"
 node_floor_panel_answer_effect = "omnimarket.nodes.node_floor_panel_answer_effect"
@@ -1354,6 +1361,7 @@ node_projection_worktree_reconcile = "omnimarket.nodes.node_projection_worktree_
 node_projection_write_effect = "omnimarket.nodes.node_projection_write_effect"
 node_prompt_cost_estimate_compute = "omnimarket.nodes.node_prompt_cost_estimate_compute"
 node_prompt_intent_classify_compute = "omnimarket.nodes.node_prompt_intent_classify_compute"
+node_prove_running_workflow = "omnimarket.nodes.node_prove_running_workflow"
 node_provider_model_catalogue_effect = "omnimarket.nodes.node_provider_model_catalogue_effect"
 node_provider_rung_canary_effect = "omnimarket.nodes.node_provider_rung_canary_effect"
 node_prrp_snapshot_publish_effect = "omnimarket.nodes.node_prrp_snapshot_publish_effect"

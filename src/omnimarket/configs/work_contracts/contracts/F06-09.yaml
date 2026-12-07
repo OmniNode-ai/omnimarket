@@ -22,7 +22,7 @@ acceptance:
     - '{answer}'
     environment:
       path: uv.lock
-      sha256: 49df56c62da0974a32ab93503807864a80e5921e8187f7eb958966163fa42153
+      sha256: 8654fd467dd84abddf1c7cb0a705a462c33306f1f303793f2241e61281bc2678
     expected_exit: 0
     target: src/omnibase_core/models/delegation/model_invocation_command.py
     patch:
