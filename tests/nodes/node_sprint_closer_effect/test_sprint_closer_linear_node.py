@@ -15,12 +15,18 @@ from pydantic import JsonValue
 from omnimarket.handlers.ticket.ticket_cli import load_ticket_topics
 from omnimarket.models.scm import ModelScmBusReceipt, ModelScmTerminal
 from omnimarket.models.ticket_write_io import ModelTicketWriteRequest
+from omnimarket.nodes.node_sprint_closer_effect import runtime_sprint_closer
 from omnimarket.nodes.node_sprint_closer_effect.handlers import (
     sprint_closer_sources as sources,
 )
 from omnimarket.nodes.node_sprint_closer_effect.handlers.sprint_closer_sources import (
     BusTicketCall,
     LinearTicketNode,
+)
+from omnimarket.nodes.node_sprint_closer_effect.models.model_sprint_closer import (
+    EnumCloserAction,
+    EnumCloserVerdict,
+    ModelTicketOutcome,
 )
 from omnimarket.nodes.node_ticket_closer_scheduled_effect.handlers.ticket_bus_call import (
     TicketBusCallError,
@@ -199,3 +205,36 @@ def test_the_closer_carries_no_direct_linear_access() -> None:
         assert "api.linear.app" not in text, path
         assert "urllib.request" not in text, path
         assert "LINEAR_API_KEY" not in text, path
+
+
+class FailingFirstTicketSources:
+    """The first ticket's close attempt raises (a refused Done write, a failed terminal); the second closes."""
+
+    def list_ticket_ids(self, plan: object) -> list[str]:
+        return ["OMN-1", "OMN-2"]
+
+    def run_ticket(self, plan: object, ticket_id: str) -> ModelTicketOutcome:
+        if ticket_id == "OMN-1":
+            raise TicketBusCallError("done_write_refused: dod_verify not PASS")
+        return ModelTicketOutcome(
+            ticket_id=ticket_id,
+            verdict=EnumCloserVerdict.CLOSE,
+            action=EnumCloserAction.SET_DONE,
+        )
+
+
+def test_run_once_exits_nonzero_when_a_ticket_left_open_by_a_failed_close(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(
+        runtime_sprint_closer,
+        "live_sources_from_env",
+        lambda _home: FailingFirstTicketSources(),
+    )
+    rc = runtime_sprint_closer.main(["run-once", "--omni-home", str(tmp_path)])
+    captured = capsys.readouterr()
+    assert "OMN-2" in captured.out  # the other ticket still ran
+    assert "done_write_refused" in captured.err  # the failure is named
+    assert rc != 0, "a run that left a ticket open must not report success"
