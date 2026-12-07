@@ -90,7 +90,9 @@ async def test_the_agents_are_listed_one_line_each(size: tuple[int, int]) -> Non
         legend = str(app.screen.query_one("#dlegend", Static).render())
         title = str(app.screen.query_one("#dtitle", Static).render())
         text = sup.screen_text(app)
-    assert [name.replace(MARK, "").strip() for name in names] == AGENTS, names
+    # The row with the keyboard starts with the selection marker (OMN-26620 AC20).
+    plain = [name.replace(MARK, "").replace("\u276f", "").strip() for name in names]
+    assert plain == AGENTS, names
     assert heights == {1}, heights
     assert title == "Agent delegation", title
     for agent, name in zip(AGENTS, names, strict=True):
@@ -108,7 +110,8 @@ async def test_no_models_table_on_the_delegation_tab(size: tuple[int, int]) -> N
         tables = list(app.screen.query("ModelTable"))
         text = sup.screen_text(app)
     assert tables == [], tables
-    for model_word in ("Tried in this order", "qwen3", "gemini", "In $/1M"):
+    # Page 04 names the models on a task's path; there is still no table.
+    for model_word in ("Tried in this order", "In $/1M"):
         assert model_word not in text, (model_word, text)
 
 
@@ -191,9 +194,11 @@ async def test_each_switch_is_the_pill_in_the_theme_colours(theme: str) -> None:
     assert "ON" in claude.drawn.plain
     assert "OFF" in codex.drawn.plain
     assert on_paint["track"] == found["toggle-on"], on_paint
-    assert on_paint["knob"] == on_paint["ink"] == found["success"], on_paint
+    # Amended 2026-12-05 (operator: more contrast): the tracks stand out from
+    # the page, so the word and knob take the colour that reads best on them
+    # (measured in test_delegation_switching_1205 C1), not green and grey.
+    assert on_paint["knob"] == on_paint["ink"], on_paint
     assert off_paint["track"] == found["toggle-off"], off_paint
-    assert off_paint["ink"] == found["muted"], off_paint
     assert off_paint["knob"] not in (off_paint["ink"], off_paint["track"]), off_paint
 
 
@@ -206,9 +211,11 @@ async def test_the_window_is_the_size_of_the_other_tabs(size: tuple[int, int]) -
         for tab in ("config", "model", "delegation", "dashboard"):
             await sup.open_tab(pilot, app, tab)
             box = app.screen.query_one("#deleg, #form, #pick, #board")
-            boxes[tab] = (box.outer_size.width, box.outer_size.height)
+            boxes[tab] = (box.outer_size.width, box.region.y)
             app.pop_screen()
             await sup.settle(pilot, 3)
+    # A9 amended 2026-12-05 ("fit, pairs end together"): every tab starts in one
+    # place at one width; a page that fits its words ends where they end.
     assert len(set(boxes.values())) == 1, boxes
 
 
@@ -217,7 +224,7 @@ async def test_the_row_with_the_keyboard_is_marked() -> None:
     app = sup.app()
     async with app.run_test(size=(140, 40)) as pilot:
         await sup.open_tab(pilot, app, "delegation")
-        primary = app.get_css_variables()["primary"]
+        # The one selection style's colour is the theme accent (OMN-26620 AC20).
 
         def marked() -> list[str]:
             return [
@@ -226,21 +233,21 @@ async def test_the_row_with_the_keyboard_is_marked() -> None:
                 if row.has_class("-current")
             ]
 
-        def name_colour(row: str) -> str:
-            name = app.screen.query_one(f"#{row} .agent-name", Static)
-            return name.styles.color.hex.lower()
+        def fill(row: str) -> str:
+            return app.screen.query_one(f"#{row}").styles.background.hex.lower()
 
         first = marked()
-        first_colour = name_colour("row-claude_code")
+        first_fill = fill("row-claude_code")
         await pilot.press("down", "down")
         await sup.settle(pilot)
         moved = marked()
-        moved_colour = name_colour("row-opencode")
-        left_colour = name_colour("row-claude_code")
+        moved_fill = fill("row-opencode")
+        left_fill = fill("row-claude_code")
     assert first == ["row-claude_code"], first
     assert moved == ["row-opencode"], moved
-    assert first_colour == moved_colour == primary.lower(), (first_colour, primary)
-    assert left_colour != primary.lower(), left_colour
+    # AC25 (D+) replaced the AC20 accent name: the row is tinted instead.
+    assert first_fill == moved_fill, (first_fill, moved_fill)
+    assert left_fill != moved_fill, left_fill
 
 
 @pytest.mark.parametrize("size", [*sup.SIZES, (173, 42)])

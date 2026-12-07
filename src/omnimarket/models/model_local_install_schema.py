@@ -450,6 +450,30 @@ def add_usage_by_model_day_backends(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {declaration}")
 
 
+def create_hook_routing_decisions(conn: sqlite3.Connection) -> None:
+    """Add the local hook log when a pre-routing store can first be written."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS hook_routing_decisions (
+            decision_id    TEXT PRIMARY KEY NOT NULL,
+            recorded_at    TEXT NOT NULL,
+            session_sha256 TEXT NOT NULL,
+            route          TEXT NOT NULL CHECK (route IN ('delegated', 'claude')),
+            reason_code    TEXT NOT NULL,
+            rule           TEXT NOT NULL,
+            prompt_length  INTEGER NOT NULL,
+            prompt_sha256  TEXT NOT NULL,
+            model          TEXT,
+            run_id         TEXT,
+            outcome        TEXT,
+            CHECK ((route = 'claude' AND model IS NULL AND run_id IS NULL AND outcome IS NULL)
+                OR (route = 'delegated' AND outcome IS NOT NULL
+                    AND outcome IN ('answered', 'declined', 'returned_to_claude')))
+        )
+        """
+    )
+
+
 # The run-level one-time store steps (step, apply, what it did), run by SqliteDatabaseAdapter in this order.
 LOCAL_RUN_STORE_STEPS: tuple[
     tuple[str, Callable[[sqlite3.Connection], None], str], ...
@@ -468,6 +492,11 @@ LOCAL_RUN_STORE_STEPS: tuple[
         USAGE_BY_MODEL_DAY_BACKENDS_STEP,
         add_usage_by_model_day_backends,
         "added the usage-by-model-day backend columns",
+    ),
+    (
+        "omn23413_hook_routing_decisions",
+        create_hook_routing_decisions,
+        "created the hook routing log",
     ),
 )
 

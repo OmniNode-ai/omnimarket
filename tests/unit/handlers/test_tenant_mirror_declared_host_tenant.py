@@ -196,8 +196,11 @@ def test_tenant_declared_for_another_host_is_refused(
 def test_declared_tenant_is_refused_when_the_lane_names_no_host(
     tmp_path: Path, lab_host: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """With no ``ONEX_LANE_HOST`` there is no host row to read: the refusal stands."""
+    """With no ``ONEX_LANE_HOST`` and a hostname no row names, the refusal stands."""
+    from omnimarket.handlers import tenant_mirror_requirement as requirement
+
     monkeypatch.delenv("ONEX_LANE_HOST")
+    monkeypatch.setattr(requirement.socket, "gethostname", lambda: "unlisted-host")
     db_path = tmp_path / "delegation.sqlite"
 
     with pytest.raises(TenantRegistryResolutionError, match="OMN-22221"):
@@ -356,3 +359,34 @@ def test_lab_lane_in_process_delegate_with_undeclared_tenant_is_refused_before_a
     finally:
         conn.close()
     assert count == 0
+
+
+def test_declared_host_tenant_falls_back_to_the_native_short_hostname(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no ``ONEX_LANE_HOST``, the lab_hosts row matching the short hostname declares the tenant."""
+    from omnimarket.handlers import tenant_mirror_requirement as requirement
+    from omnimarket.projection.tenant_isolation import HOUSE_TENANT_UUID
+
+    table = tmp_path / "lab_hosts.yaml"
+    table.write_text(
+        yaml.safe_dump(
+            {
+                "hosts": [
+                    {
+                        "name": "h105",
+                        "target": "h105.example",
+                        "tenant_id": str(HOUSE_TENANT_UUID),
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ONEX_LAB_RUN_HOSTS", str(table))
+    monkeypatch.delenv("ONEX_LANE_HOST", raising=False)
+    monkeypatch.setattr(requirement.socket, "gethostname", lambda: "h105.lab.example")
+
+    assert requirement.declared_host_tenant() == UUID(
+        "820272f9-4aaf-5add-a2df-0af942852ab2"
+    )
