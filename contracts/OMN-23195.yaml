@@ -40,3 +40,22 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/chain/test_landing_whole_flow.py -q --no-cov --tb=line
     cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn23195-ac1-accepted-20261128t2145z
+  description: 'AC1 binding (accepted 2026-11-28T2145Z, proposed by lane=dod-closeout-bind-2026-11-28T2145Z-c2, accepted by lane=dod-closeout-accept-2026-11-28T2145Z-c2). Re-run at origin/dev 19b6852f5f: 1 passed, 104 deselected. With the landing_chain.py change of 95f2d416ac reverted, test_bus_start_failure_stops_the_bus fails (assert [0] == [1]).'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/chain/test_landing_bus_start_failure.py::test_bus_start_failure_stops_the_bus -q --no-cov --tb=line
+    cwd: ${OMNI_HOME}/omnimarket
+  - check_type: command
+    check_value: grep -Pzq 'try:\n\s+await bus\.start\(\)' tests/chain/landing_chain.py
+    cwd: ${OMNI_HOME}/omnimarket
+context:
+  ac_binding_provenance:
+    dod-omn23195-ac1-accepted-20261128t2145z:
+    - label: AC1
+      criterion_hash: ae3f56529851a21e86361ed1914db31cd68f4f672a76212134116742d9324d78
+      proposed_by: lane=dod-closeout-bind-2026-11-28T2145Z-c2
+      accepted_by: lane=dod-closeout-accept-2026-11-28T2145Z-c2
