@@ -485,6 +485,24 @@ def test_an_allowed_commands_register_refuses_a_row_outside_it_and_accepts_one_i
         ModelRulingRegisterPolicy(max_reading_age_seconds=600, rows=(the_row,))
 
 
+def test_an_allowed_command_may_name_a_head_of_several_words() -> None:
+    """``sh -c`` allows a row whose argv starts with those two words and no other ``sh``."""
+    shell = row("row-shell", argv=("sh", "-c", "uptime"))
+    accepted = ModelRulingRegisterPolicy(
+        max_reading_age_seconds=600, rows=(shell,), allowed_commands=("sh -c",)
+    )
+    assert accepted.allowed_commands == ("sh -c",)
+    refused = ModelRulingRegisterPolicy(
+        max_reading_age_seconds=600,
+        rows=(row("row-bare", argv=("sh", "script.sh")),),
+        allowed_commands=("sh -c",),
+    )
+    assert refused.rows == ()
+    (bare,) = refused.refused_rows
+    assert bare.row_id == "row-bare"
+    assert bare.reason == "runs sh, which is not in allowed_commands"
+
+
 # ---- the CLI -------------------------------------------------------------------------------------
 
 
