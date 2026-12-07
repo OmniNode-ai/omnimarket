@@ -21,7 +21,7 @@ from omnimarket.nodes.node_floor_owner_map_publish_effect.handlers import (
 )
 
 
-class HandlerIntegrationReadingPublish:
+class IntegrationReadingPublishPass:
     """One publication of the projection it is handed, through the injected publisher."""
 
     def __init__(
@@ -58,4 +58,4 @@ class HandlerIntegrationReadingPublish:
         )
 
 
-__all__ = ["HandlerIntegrationReadingPublish"]
+__all__ = ["IntegrationReadingPublishPass"]
