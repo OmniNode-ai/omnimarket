@@ -628,3 +628,12 @@ dod_evidence:
       reason: "The live ticket no longer carries AC9 and nothing on it replaces it; the item stays and still runs."
       retired_by: "q-reacc7376-0420c"
       retired_at: "2026-12-05T04:15:51Z"
+- id: dod-omn26043-run-reading-clause-table
+  description: "The kept clauses of the delegation run reading are pinned as a set of ten (three_files_agree, receipt_tier, receipt_model, receipt_endpoint, attempt_tiers, attempt_hops, accepted_last, escalated, cost_usd, no_checkout); the identity clause names only omnibase_core, omnibase_infra and omnimarket and reads False when any one of the three is a checkout, so the one removed assertion is omnibase_compat in the runtime identity (retired, RULING 2026-11-03T18:02:39Z). The negative control, a kept set carrying one extra name, fails the first test. This binds AC1."
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_probe_clause_table_omn26043.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
