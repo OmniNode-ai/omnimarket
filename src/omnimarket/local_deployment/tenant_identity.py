@@ -46,7 +46,6 @@ from __future__ import annotations
 import sqlite3
 import threading
 from datetime import UTC, datetime
-from enum import StrEnum, unique
 from pathlib import Path
 from typing import Final
 from uuid import UUID, uuid4
@@ -55,11 +54,14 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.handlers.adapter_sqlite_existing_read import connect_existing_for_read
 from omnimarket.handlers.local_identity_mirror import write_mirror_row
-from omnimarket.handlers.local_settings_file import (
-    LocalSettingsUnreadableError,
-    is_settings_damage,
-    settings_unreadable_words,
+from omnimarket.handlers.local_identity_refusal import (
+    INIT_COMMAND,
+    EnumLocalTenantIdentityRefusalReason,
+    LocalIdentityStoreUnreadableError,
+    LocalTenantIdentityError,
+    ModelLocalTenantIdentityRefusal,
 )
+from omnimarket.handlers.local_settings_file import is_settings_damage
 from omnimarket.models.model_local_identity_fold import apply_local_identity_minted
 from omnimarket.models.model_local_identity_minted import ModelLocalIdentityMinted
 from omnimarket.projection.sqlite_database import (
@@ -99,9 +101,6 @@ LOCAL_DEPLOYMENT_IDENTITY_TABLE: Final[str] = "local_deployment_identity"
 #: read by this name; nothing reads position or "the only row".
 LOCAL_TENANT_IDENTITY_KEY: Final[str] = "local_deployment.tenant_id"
 
-#: Named once so every refusal points at the same remedy.
-INIT_COMMAND: Final[str] = "onex local init"
-
 _IDENTITY_DDL: Final[str] = f"""
 CREATE TABLE IF NOT EXISTS {LOCAL_DEPLOYMENT_IDENTITY_TABLE} (
     key         TEXT NOT NULL UNIQUE,
@@ -129,95 +128,6 @@ CREATE TABLE IF NOT EXISTS {TENANT_REGISTRY_MIRROR_TABLE} (
 #: What the mint records as the local registry row's provenance. A local install
 #: is its own registrar; naming that is honest, where borrowing the tenant
 #: projection node's name would claim an event stream that never ran.
-
-
-@unique
-class EnumLocalTenantIdentityRefusalReason(StrEnum):
-    """Why a local deployment could not resolve its own tenant identity."""
-
-    #: No identity has ever been minted on this install.
-    IDENTITY_ABSENT = "identity_absent"
-    #: An identity is recorded but is not a UUID. Never silently re-minted: a
-    #: corrupted identity and an absent one call for different repairs.
-    IDENTITY_MALFORMED = "identity_malformed"
-    #: A different identity was named for an install that already has one.
-    IDENTITY_CONFLICT = "identity_conflict"
-
-
-_REMEDIATION: Final[dict[EnumLocalTenantIdentityRefusalReason, str]] = {
-    EnumLocalTenantIdentityRefusalReason.IDENTITY_ABSENT: (
-        f"Run `{INIT_COMMAND}` once to mint this install's tenant identity."
-    ),
-    EnumLocalTenantIdentityRefusalReason.IDENTITY_MALFORMED: (
-        f"Run `{INIT_COMMAND} --tenant-id <uuid>` naming the identity this "
-        "install's existing records already carry."
-    ),
-    EnumLocalTenantIdentityRefusalReason.IDENTITY_CONFLICT: (
-        "This install already has an identity and it does not move. Re-run "
-        f"`{INIT_COMMAND}` with no --tenant-id to see it."
-    ),
-}
-
-
-class ModelLocalTenantIdentityRefusal(BaseModel):
-    """A typed, non-retryable refusal from the local tenant-identity seam.
-
-    ``retryable`` is derived rather than settable: a caller that could set it
-    could set it wrongly, and a missing identity is a configuration fact that
-    re-asking the same question cannot turn into a present one.
-    """
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    reason: EnumLocalTenantIdentityRefusalReason = Field(
-        description="Which identity condition refused this local run."
-    )
-    detail: str = Field(
-        description="What was observed, in the operator's terms. Never a secret."
-    )
-
-    @property
-    def retryable(self) -> bool:
-        """Always ``False``. See the class docstring."""
-        return False
-
-    @property
-    def remediation(self) -> str:
-        """The single action that clears this refusal."""
-        return _REMEDIATION[self.reason]
-
-    @property
-    def message(self) -> str:
-        """The one sentence a caller shows a human."""
-        return (
-            f"OMN-18699 {self.reason.value}: {self.detail} {self.remediation} "
-            "This local deployment records under its own tenant identity; the "
-            "shared house tenant is not a fallback."
-        )
-
-
-class LocalTenantIdentityError(RuntimeError):
-    """Raised when a local run has no resolvable deployment tenant identity."""
-
-    def __init__(self, refusal: ModelLocalTenantIdentityRefusal) -> None:
-        super().__init__(refusal.message)
-        self.refusal = refusal
-
-
-class LocalIdentityStoreUnreadableError(
-    LocalSettingsUnreadableError, LocalTenantIdentityError
-):
-    """The settings file holding the identity is damaged (OMN-26620 Amendment 23
-    item 2). Both kinds on purpose: ``onex delegate`` catches the identity error
-    type and shows the one settings sentence instead of SQLite's own words."""
-
-    def __init__(self, db_path: Path) -> None:
-        refusal = ModelLocalTenantIdentityRefusal(
-            reason=EnumLocalTenantIdentityRefusalReason.IDENTITY_MALFORMED,
-            detail=settings_unreadable_words(db_path),
-        )
-        RuntimeError.__init__(self, settings_unreadable_words(db_path))
-        self.refusal = refusal
 
 
 class ModelLocalTenantIdentity(BaseModel):

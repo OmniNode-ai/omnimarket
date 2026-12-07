@@ -29,6 +29,7 @@ from typing import Any, Literal, NoReturn
 import click
 import yaml
 
+from omnimarket.handlers import metering_task_words as words
 from omnimarket.local_deployment.tenant_identity import (
     LocalTenantIdentityError,
     require_local_tenant_identity,
@@ -66,10 +67,7 @@ from omnimarket.projection.sqlite_metering_summary import (
 )
 
 WINDOWS = ("all", "today")
-_NO_TASKS = (
-    "No tasks yet. Adding or testing a model is not counted. "
-    "Usage shows after your first delegated task."
-)
+_runs = words.runs_text
 
 
 def _usd(value: Decimal | None, places: str = "0.0001") -> str:
@@ -77,11 +75,6 @@ def _usd(value: Decimal | None, places: str = "0.0001") -> str:
     if value is None:
         return "unknown"
     return f"${value.quantize(Decimal(places)):,}"
-
-
-def _runs(count: int) -> str:
-    """``1 run``, ``2 runs``."""
-    return f"{count:,} run{'' if count == 1 else 's'}"
 
 
 def render_text(summary: ModelMeteringSummary, db_path: Path) -> str:
@@ -134,16 +127,7 @@ def render_text(summary: ModelMeteringSummary, db_path: Path) -> str:
     lines.append("")
 
     recon = summary.reconciliation
-    lines.append(
-        f"Savings recorded at the time  {_usd(recon.recorded_savings_usd)} "
-        f"over {_runs(recon.recorded_savings_runs)}"
-    )
-    lines.append(
-        "  The savings recorded when each task ran. The price they were compared with"
-    )
-    lines.append(
-        "  was not kept, so use them as a check only. They are not the figure above."
-    )
+    lines.extend(words.recorded_savings_lines(recon, _usd))
 
     if summary.by_model:
         lines.append("")
@@ -418,13 +402,9 @@ def metering_command(
         # OMN-17427: the summary row is keyed on this install's own minted
         # tenant identity (`onex local init`), never a literal.
         tenant_id = str(require_local_tenant_identity(db_path=resolved_db))
-        # OMN-26620 AC56: a store holding only model checks has no task to report.
-        if (
-            not as_json
-            and kind == "all"
-            and not read_tenant_records(tenant_id, resolved_db)
+        if words.said_no_tasks(
+            as_json, kind, lambda: read_tenant_records(tenant_id, resolved_db)
         ):
-            click.echo(_NO_TASKS)
             return
         baseline_model = served_baseline(baseline, resolved_db, tenant_id, kind, start)
         row = read_served_row(resolved_db, tenant_id, kind, start, baseline_model)
