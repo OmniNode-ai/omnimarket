@@ -107,7 +107,10 @@ def _keyed(url: str, model: str) -> ModelInferenceIntent:
 @pytest.mark.parametrize(
     ("url", "model"),
     [
-        ("https://openrouter.ai/api/v1/chat/completions", "openai/gpt-oss-20b"),
+        (
+            "https://openrouter.ai/api/v1/chat/completions",
+            "openrouter/cypher-alpha:free",
+        ),
         (
             "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
             "gemini-2.5-flash",

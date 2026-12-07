@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import logging
-import sqlite3
 from contextlib import closing
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
@@ -22,6 +21,7 @@ from typing import Any
 
 from omnimarket.cli.cli_metering import check_row_current, read_served_row, row_payload
 from omnimarket.handlers import delegation_first_choice
+from omnimarket.handlers.adapter_sqlite_existing_read import connect_existing_for_read
 from omnimarket.handlers.routing.byok_provider_backends import (
     BYOK_MODEL_UNRESOLVED,
     resolve_byok_provider_backend,
@@ -169,7 +169,7 @@ def _today(db: Path, midnight: datetime) -> tuple[int, int, int]:
     handled = kept = failed = 0
     # A stamp's date part is at most a day away from the same instant in UTC.
     coarse = (midnight.astimezone(UTC) - timedelta(days=1)).date().isoformat()
-    with closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)) as store:
+    with closing(connect_existing_for_read(db)) as store:
         _, caller_column = optional_event_columns(store)
         lane_column = caller_lane_column(store)
         for created, cause, caller, lane in store.execute(
@@ -262,7 +262,7 @@ def _key_table_ready(db: Path) -> bool:
     router creates and migrates its key tables on open; this page writes nothing."""
     if not db.is_file():
         return True
-    with closing(sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)) as conn:
+    with closing(connect_existing_for_read(db)) as conn:
         columns = {
             str(row[1])
             for row in conn.execute(f"PRAGMA table_info({LOCAL_CREDENTIAL_TABLE})")

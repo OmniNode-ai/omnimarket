@@ -52,6 +52,7 @@ import omnimarket.nodes.node_claude_review_gateway_effect.handlers.handler_lab_h
 import omnimarket.nodes.node_review_key_credit_probe_effect.handlers.handler_review_key_credit_probe as key_probe
 from omnimarket.handlers import handler_model_keys as model_keys
 from omnimarket.handlers import model_provider_labels as provider_labels
+from omnimarket.handlers.local_settings_file import LocalSettingsUnreadableError
 from omnimarket.handlers.models_group import MODELS_HELP, ModelsGroup
 from omnimarket.handlers.models_list_edit_commands import (
     LIST_EDIT_COMMANDS,
@@ -92,7 +93,6 @@ from omnimarket.handlers.secret_environment_option import (
 )
 from omnimarket.inference.local_byok_credential_adapter import (
     LocalByokCredentialStore,
-    LocalSettingsUnreadableError,
     local_credential_registered_at,
 )
 from omnimarket.nodes.node_captured_secret_resolve_effect.handlers.handler_captured_secret_resolve import (

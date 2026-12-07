@@ -20,9 +20,14 @@ import pytest
 from click.testing import CliRunner
 
 from omnimarket.cli.cli_secret import secret_group
-from omnimarket.inference.local_byok_credential_adapter import (
+
+# Amended 2026-12-07 (OMN-26620, Canonical File Shape OMN-20304): the settings
+# damage words and error moved to their own handler module; nothing else changed.
+from omnimarket.handlers.local_settings_file import (
     SETTINGS_UNREADABLE_START,
     LocalSettingsUnreadableError,
+)
+from omnimarket.inference.local_byok_credential_adapter import (
     open_local_credentials,
     register_local_byok_credential,
 )

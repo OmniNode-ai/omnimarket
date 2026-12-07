@@ -279,7 +279,11 @@ def test_a_pinned_run_asks_nothing(
     assert effect.calls == [_A]
 
 
-async def test_the_callers_result_carries_the_notes() -> None:
+async def test_the_callers_result_carries_no_notes_key_in_0_0_3() -> None:
+    # Amended 2026-12-07 (OMN-26620, operator ruling "Notes out of 0.0.3"): the
+    # notes stay in the local run's own result, never on the wire, because the
+    # omniclaude-pinned consumer refuses the key (Wire Compatibility Gate,
+    # OMN-18868). Re-adding the field to the wire models fails here.
     """C7: the typed response ``onex delegate`` prints, not only the port's dict."""
     said = f"{_A} is back online"
 
@@ -309,10 +313,10 @@ async def test_the_callers_result_carries_the_notes() -> None:
             correlation_id=uuid4(),
         )
     )
-    assert terminal.local_model_notes == (said,)
-    assert said in terminal.model_dump_json()
-    bare = terminal.model_copy(update={"local_model_notes": ()})
-    assert "local_model_notes" not in bare.model_dump_json()
+    assert "local_model_notes" not in type(terminal).model_fields
+    assert said not in terminal.model_dump_json()
+    # Positive control: the run itself still answered.
+    assert terminal.status == "completed", terminal
 
 
 @pytest.mark.parametrize("listed", [True, False])

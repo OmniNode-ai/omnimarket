@@ -216,14 +216,18 @@ def test_every_refusal_outcome_has_its_own_plain_line(
     outcome: str, adding: bool
 ) -> None:
     """F2/F3: the one plain function names the provider by its label."""
-    discovery = ModelByokModelDiscovery(
-        provider="openai",
-        plan="api",
-        outcome=outcome,  # type: ignore[arg-type]
-        http_status=403,
-        provider_message=_SENTENCE,
-        chosen="acme/not-a-model",
-        listed_count=2,
+    # Amended 2026-12-07 (OMN-26620, Canonical File Shape OMN-20304): built
+    # through the model's own validation, so no type-checker suppression.
+    discovery = ModelByokModelDiscovery.model_validate(
+        {
+            "provider": "openai",
+            "plan": "api",
+            "outcome": outcome,
+            "http_status": 403,
+            "provider_message": _SENTENCE,
+            "chosen": "acme/not-a-model",
+            "listed_count": 2,
+        }
     )
 
     line = model_keys.key_check_refusal("openai", discovery, adding=adding)

@@ -676,7 +676,7 @@ class SqliteDatabaseAdapter(CredentialSqliteStore):
 
     def _connect(self) -> sqlite3.Connection:
         # OMN-26620 Amendment 23 fixer f10, item 5: a folder made here is 0700.
-        from omnimarket.private_files import make_private_dirs
+        from omnimarket.handlers.private_files import make_private_dirs
 
         make_private_dirs(self._db_path.parent)
         # This IS the ProtocolProjectionDatabaseSync I/O boundary adapter (the SQLite

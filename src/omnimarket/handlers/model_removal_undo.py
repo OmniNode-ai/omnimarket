@@ -18,6 +18,7 @@ from pathlib import Path
 
 from omnimarket.handlers import handler_model_keys as model_keys
 from omnimarket.handlers import model_key_snapshot
+from omnimarket.handlers.adapter_sqlite_existing_read import connect_existing_for_read
 from omnimarket.handlers.delegation_first_choice import first_choice_path
 from omnimarket.inference import local_byok_credential_adapter as storage
 
@@ -44,8 +45,7 @@ def _connection_rows(connection_ids: Sequence[str]) -> tuple[_ROW, ...]:
     if not connection_ids or not path.is_file():
         return ()
     found: list[_ROW] = []
-    conn = sqlite3.connect(path)
-    conn.row_factory = sqlite3.Row
+    conn = connect_existing_for_read(path, row_factory=sqlite3.Row)
     try:
         for connection_id in connection_ids:
             for row in conn.execute(
@@ -126,7 +126,7 @@ def put_back(snapshot: ModelRemovalSnapshot) -> bool:
                     ),
                 )
         if snapshot.before.rows != snapshot.after.rows:
-            conn = sqlite3.connect(store_path)
+            conn = storage.open_local_credentials(store_path)
             try:
                 # OMN-26620 AC119: a replaced row may hold a key; clear what it frees.
                 conn.execute("PRAGMA secure_delete = ON")

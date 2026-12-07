@@ -879,17 +879,6 @@ class ModelDelegateSkillResponse(BaseModel):
         ),
     )
 
-    # OMN-26620 AC97: only the in-process local run sets it, and an empty one is
-    # left off the wire, so a consumer released before it sees no new key.
-    local_model_notes: tuple[str, ...] = Field(
-        default=(),
-        exclude_if=lambda value: not value,
-        description=(
-            "Each local model the run skipped for a failed test and why, or "
-            "found back online."
-        ),
-    )
-
     @field_validator("session_id", mode="before")
     @classmethod
     def _canonical_session_id(cls, value: object) -> str | None:

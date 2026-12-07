@@ -1071,7 +1071,7 @@ class ProviderModelTable(ModelTable, inherit_bindings=False):
         Binding("slash", "search", show=False),
     ]
 
-    class AnotherServer(Message):
+    class AddAnotherEndpointChosen(Message):
         pass
 
     DEFAULT_CSS = """
@@ -1196,7 +1196,7 @@ class ProviderModelTable(ModelTable, inherit_bindings=False):
         event.stop()
         event.prevent_default()
         if event.row_key.value == "another-server":
-            self.post_message(self.AnotherServer())
+            self.post_message(self.AddAnotherEndpointChosen())
         else:
             self.action_details()
 

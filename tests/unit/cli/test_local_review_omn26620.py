@@ -105,15 +105,18 @@ def test_nothing_left_is_a_handoff_to_claude(
     assert terminal.attempts_count == 0
     assert terminal.attempts == []
     assert [t.returned_to_claude for t in read_history(evidence)] == [True]
-    said = " ".join(terminal.local_model_notes)
-    assert _A in said, terminal
-    assert _B in said, terminal
+    # Amended 2026-12-07 (OMN-26620, operator ruling "Notes out of 0.0.3"): the
+    # skipped-model notes are no longer on the caller's terminal.
 
 
 def test_a_key_answer_still_says_what_was_skipped(
     server: str, pinned: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """F2: in the JSON the caller receives."""
+    """F2: the key answer still runs after both local models are skipped.
+
+    Amended 2026-12-07 (OMN-26620, operator ruling "Notes out of 0.0.3"): the
+    JSON the caller receives no longer names the skipped models.
+    """
     _two_models(server)
     _key()
     _test_local(pinned, "local-url", "local-url-2")
@@ -121,8 +124,7 @@ def test_a_key_answer_still_says_what_was_skipped(
     terminal, _ = _delegate(monkeypatch, tmp_path, effect)
     assert effect.calls == [_KEY_MODEL]
     printed = terminal.model_dump_json()
-    for model in (_A, _B):
-        assert f"local model {model} skipped" in printed, printed
+    assert "local_model_notes" not in printed, printed
 
 
 def _page_failed() -> set[str]:

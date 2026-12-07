@@ -55,9 +55,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.handlers.adapter_sqlite_existing_read import connect_existing_for_read
 from omnimarket.handlers.local_identity_mirror import write_mirror_row
-from omnimarket.inference.local_byok_credential_adapter import (
+from omnimarket.handlers.local_settings_file import (
     LocalSettingsUnreadableError,
-    _is_damage,
+    is_settings_damage,
     settings_unreadable_words,
 )
 from omnimarket.models.model_local_identity_fold import apply_local_identity_minted
@@ -308,7 +308,7 @@ def _read_rows_read_only(
     try:
         conn = connect_existing_for_read(db_path, row_factory=sqlite3.Row)
     except sqlite3.DatabaseError as exc:
-        if not isinstance(exc, sqlite3.OperationalError) and _is_damage(exc):
+        if not isinstance(exc, sqlite3.OperationalError) and is_settings_damage(exc):
             raise LocalIdentityStoreUnreadableError(db_path) from exc
         raise
     try:
@@ -323,13 +323,13 @@ def _read_rows_read_only(
                 return []
             raise
         except sqlite3.DatabaseError as exc:
-            if _is_damage(exc):
+            if is_settings_damage(exc):
                 raise LocalIdentityStoreUnreadableError(db_path) from exc
             raise
         try:
             return [dict(row) for row in cursor.fetchall()]
         except sqlite3.DatabaseError as exc:
-            if _is_damage(exc):
+            if is_settings_damage(exc):
                 raise LocalIdentityStoreUnreadableError(db_path) from exc
             raise
     finally:

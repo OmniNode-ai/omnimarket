@@ -286,6 +286,7 @@ _LOGIN_ARGV: tuple[str, ...] = ("login", "--code")
 _LOCAL = "omnimarket.handlers.local_model_details"
 #: The local settings database's adapter: the sentence it says when damaged.
 _BYOK_STORE = "omnimarket.inference.local_byok_credential_adapter"
+_SETTINGS_FILE = "omnimarket.handlers.local_settings_file"
 #: The setup handler: where a failed test is recorded (the `t` key's own record).
 _MODEL_SETUP = "omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup"
 
@@ -1275,8 +1276,13 @@ def _not_saved(
     raw = " ".join(str(row.get("reason") or "").split())
     provider = str(row.get("provider") or (argv[2:3] and argv[2]) or "")
     endpoint = row.get("endpoint")
-    local = provider == "local"
     # Loaded on use: the module pulls in the inference stack (fast start).
+    local = (
+        provider
+        == _lazy(
+            "omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup"
+        ).LOCAL_URL_PROVIDER
+    )
     labels = _lazy("omnimarket.handlers.model_provider_labels").MODEL_LABELS
     reason = plain_failure(
         raw,
@@ -4250,7 +4256,7 @@ class ProviderModelsScreen(SetupScreen):
         if _hosted(self._provider()) and not self._busy:
             self._ask_source()
 
-    @on(ProviderModelTable.AnotherServer)
+    @on(ProviderModelTable.AddAnotherEndpointChosen)
     def _ask_source(self) -> None:
         if self._busy:
             return
@@ -12323,7 +12329,7 @@ class OnexTui(App[int]):
             self._runner.capture(("models", "list", "--json")),
             self._runner.capture(("models", "connections", "--json")),
         )
-        damaged_start = _lazy(_BYOK_STORE).SETTINGS_UNREADABLE_START
+        damaged_start = _lazy(_SETTINGS_FILE).SETTINGS_UNREADABLE_START
         self.settings_damaged = next(
             (
                 line.strip()

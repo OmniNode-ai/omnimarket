@@ -14,6 +14,7 @@ read, the cache) are data in configs/model_catalog.yaml.
 from __future__ import annotations
 
 import contextlib
+import importlib
 import json
 import os
 import stat
@@ -50,6 +51,8 @@ _PRICE_LIST_DIR = Path(__file__).resolve().parents[1] / "data" / "model_prices"
 
 #: Reads a URL within a timeout and returns its body; raises on any failure.
 FetchBytes = Callable[[str, float], bytes]
+
+_MODEL_SETUP = "omnimarket.nodes.node_model_setup_effect.handlers.handler_model_setup"
 
 
 class ModelsDevIndex(NamedTuple):
@@ -727,7 +730,9 @@ def stored_entries(
                 status, reason = stored_status(model_id, record)
                 # OMN-26620 AC97: "Not working" is what routing skips, by the
                 # same check.
-                if provider == "local":
+                # Loaded on use: the setup module imports this catalogue.
+                local = importlib.import_module(_MODEL_SETUP).LOCAL_URL_PROVIDER
+                if provider == local:
                     if local_model_test_failed(url, model_id, last_test=record or {}):
                         status = "failed"
                     elif status == "failed":

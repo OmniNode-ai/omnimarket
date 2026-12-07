@@ -978,12 +978,6 @@ def _attempt_records(
     return records
 
 
-def _local_model_notes(result: dict[str, object]) -> tuple[str, ...]:
-    """What the run said about local models that failed a test (OMN-26620 AC97)."""
-    raw = result.get("local_model_notes")
-    return tuple(str(note) for note in raw) if isinstance(raw, list) else ()
-
-
 def _response_source_attempt(
     result: dict[str, object], attempts: list[ModelDelegateSkillAttemptRecord]
 ) -> ModelResponseSourceAttempt | None:
@@ -1378,7 +1372,6 @@ def _response_from_result(
         ]
         deciding_attempt = updated_attempt
     return ModelDelegateSkillResponse(
-        local_model_notes=_local_model_notes(result),
         status=status_value,
         finish_reason=deciding_attempt.finish_reason if deciding_attempt else None,
         truncated=deciding_attempt.truncated if deciding_attempt else False,

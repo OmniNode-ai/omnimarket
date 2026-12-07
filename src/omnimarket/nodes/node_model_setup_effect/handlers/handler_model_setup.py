@@ -264,7 +264,7 @@ def _proof_lock(path: Path) -> Iterator[None]:
     import fcntl
 
     # OMN-26620 Amendment 23 fixer f10, item 5: the lock file is 0600.
-    from omnimarket.private_files import private_append
+    from omnimarket.handlers.private_files import private_append
 
     with private_append(path.with_suffix(".lock")) as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -1280,7 +1280,9 @@ class HandlerModelSetup:
             )
         self._refuse_unread_overlay()
         path = self.overrides_path()
-        from omnimarket.private_files import private_write_text  # A23 f10 item 5
+        from omnimarket.handlers.private_files import (
+            private_write_text,
+        )  # A23 f10 item 5
 
         private_write_text(path, text)
 
@@ -1377,7 +1379,9 @@ class HandlerModelSetup:
 
     def _write_results(self, results: dict[str, object]) -> None:
         path = self._results_path()
-        from omnimarket.private_files import private_write_text  # A23 f10 item 5
+        from omnimarket.handlers.private_files import (
+            private_write_text,
+        )  # A23 f10 item 5
 
         private_write_text(path, json.dumps(results, indent=2, sort_keys=True))
 
@@ -1467,7 +1471,9 @@ class HandlerModelSetup:
                 if isinstance(row, dict) and row.get("backend_id") != backend_id
             ]
             data[key] = [*rows, result.model_dump(mode="json")]
-            from omnimarket.private_files import private_write_text  # A23 f10 item 5
+            from omnimarket.handlers.private_files import (
+                private_write_text,
+            )  # A23 f10 item 5
 
             private_write_text(path, json.dumps(data, indent=2, sort_keys=True))
         return result

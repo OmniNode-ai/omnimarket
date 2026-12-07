@@ -13,9 +13,7 @@ from __future__ import annotations
 import click
 
 from omnimarket.handlers import model_provider_labels as provider_labels
-from omnimarket.inference.local_byok_credential_adapter import (
-    LocalSettingsUnreadableError,
-)
+from omnimarket.handlers.local_settings_file import LocalSettingsUnreadableError
 
 MODELS_HELP = (
     "Set up the models delegation can use: Google Gemini, OpenRouter, OpenAI, "

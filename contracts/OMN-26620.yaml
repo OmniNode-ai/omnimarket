@@ -37,6 +37,14 @@ emergency_bypass:
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
+- id: dod-omn26620-deploy-onex-003-on-pypi
+  description: 'Deploy: onex 0.0.3, built from this change, is published on PyPI as omninode-onex 0.0.3; before the release the probe is red.'
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: curl -fsS -m 20 https://pypi.org/pypi/omninode-onex/0.0.3/json | python3 -c "import json,sys; assert json.load(sys.stdin)['info']['version'] == '0.0.3'"
+    cwd: .
 - id: dod-omn26620-ac2
   description: 'AC2: the start screen header is at most four lines and the full tips show only on the first launch.'
   source: manual

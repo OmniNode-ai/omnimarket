@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from omnimarket.handlers.adapter_sqlite_existing_read import connect_existing_for_read
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
     tui_design,
 )
@@ -113,7 +114,7 @@ def read_history(path: Path | None = None) -> tuple[PastTask, ...]:
     if not store.is_file():
         return ()
     try:
-        with closing(sqlite3.connect(f"{store.as_uri()}?mode=ro", uri=True)) as conn:
+        with closing(connect_existing_for_read(store)) as conn:
             cost, caller = optional_event_columns(conn)
             lane = caller_lane_column(conn)
             rows = conn.execute(
