@@ -32,7 +32,7 @@ direction is not a thing that happens, whereas a writer that never populated
 the columns is the overwhelmingly common case here. ``cost_usd`` is nullable
 and is passed through honestly: null in, ``None`` out.
 
-The connection is read-only (``mode=ro``) and no statement in this module
+The connection is query-only (``connect_existing_for_read``) and no statement in this module
 writes. A metering readout must never be able to damage the evidence it reads.
 """
 
@@ -43,6 +43,7 @@ from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 
+from omnimarket.handlers.adapter_sqlite_existing_read import connect_existing_for_read
 from omnimarket.nodes.node_metering_summary_compute.models.model_metering_record_row import (
     METERING_CALLS_PRESENT,
     METERING_CAUSE_COLUMN,
@@ -103,10 +104,9 @@ def _iter_rows(db_path: Path) -> Iterator[sqlite3.Row]:
         raise MeteringRecordsUnavailableError(
             f"no local delegation evidence database at {db_path}"
         )
-    # Read-only URI: a readout must not be able to damage the evidence.
-    uri = f"file:{db_path}?mode=ro"
+    # Query-only: a readout must not be able to damage the evidence (OMN-25070).
     try:
-        conn = sqlite3.connect(uri, uri=True)  # no-contract-check: projection boundary
+        conn = connect_existing_for_read(db_path)
     except sqlite3.Error as exc:
         raise MeteringRecordsUnavailableError(
             f"cannot open the local delegation evidence database at {db_path}: {exc}"

@@ -449,6 +449,9 @@ def test_no_sibling_projection_runner_claims_in_process_dispatch() -> None:
     # FloorIntegrationProjectionWriter is node_projection_floor_integration's only
     # DB writer, dispatched once per consumed integration pass event by runtime
     # auto-wiring; it has no separate pure fold handler.
+    # LaneWorkProjectionWriter (OMN-26721) is node_projection_lane_work's only
+    # routed handler: the runtime dispatches it once per consumed lane work
+    # transition receipt, and it calls its pure fold in process.
     assert declared == {
         "AgentActionsProjectionWriter",
         "AlertChannelLivenessProjectionWriter",

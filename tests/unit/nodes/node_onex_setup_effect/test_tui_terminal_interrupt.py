@@ -21,6 +21,7 @@ def _app_main() -> None:
     import fcntl
     import termios
 
+    from omnimarket.nodes.node_onex_setup_effect import cli_tui
     from omnimarket.nodes.node_onex_setup_effect.cli_tui import OnexTui
     from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import (
         _index,
@@ -44,6 +45,7 @@ def _app_main() -> None:
                 check=False,
             ).returncode
 
+    cli_tui.signed_in_account = lambda: "tester"  # past the sign-in screen
     app = OnexTui(
         root=_root,
         runner=Runner(["terminal still accepts commands"]),

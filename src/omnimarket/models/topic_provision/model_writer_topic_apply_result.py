@@ -12,6 +12,7 @@ class ModelWriterTopicApplyResult(BaseModel):
 
     planned: tuple[str, ...]
     host_unit_planned: tuple[str, ...] = ()
+    externally_consumed_planned: tuple[str, ...] = ()
     created: tuple[str, ...]
     existing: tuple[str, ...]
     num_partitions: int

@@ -975,6 +975,10 @@ def _routing_tier_name(backend: ModelResolvedDelegationBackend) -> str:
     for a backend not declared in routing_tiers.yaml at all (should not occur
     for a resolved backend).
     """
+    # A probe ladder's rung names its own tier and no routing config declares it, so the
+    # lookup would only load the host's composed config for a backend it cannot hold.
+    if _ACTIVE_PROBE_LADDER.get() is not None:
+        return backend.tier
     return tier_for_backend(backend.backend_id) or backend.tier
 
 
@@ -2547,12 +2551,19 @@ class LocalDelegationDispatchPort:
         # Escalation budget from the task-class contract escalation_policy
         # (OMN-13849). None -> the class declares no budget; fall back to the bus
         # orchestrator's default so both paths escalate the same bounded count.
-        max_escalations = resolve_task_class_max_escalations(task_type)
-        if max_escalations is None:
-            max_escalations = _DEFAULT_MAX_ESCALATIONS
-        # OMN-21212: a probe ladder may climb every rung it names, and no more.
+        # OMN-21212: a probe ladder may climb every rung it names, and no more. It
+        # never reads the budget from the routing config, which a host's own bifrost
+        # overlay shapes: an overlay the packaged tiers refuse would end the run
+        # before its first rung and turn a synthetic probe red on that host alone.
         if probe_walk is not None:
             max_escalations = probe_walk.length - 1
+        else:
+            declared_escalations = resolve_task_class_max_escalations(task_type)
+            max_escalations = (
+                _DEFAULT_MAX_ESCALATIONS
+                if declared_escalations is None
+                else declared_escalations
+            )
 
         # OMN-21214: rung deadlines with a reserve. The chain has the class's
         # execution budget from now. Each rung's attempts (its retries and
@@ -4770,6 +4781,10 @@ class LocalDelegationDispatchPort:
         Returns ``{}`` when nothing was withheld, so the key stays absent rather
         than null on every other terminal.
         """
+        # A probe ladder walks rungs of its own, so the production ladder holds no rung
+        # this run failed to reach, and reading it would load the host's composed config.
+        if _ACTIVE_PROBE_LADDER.get() is not None:
+            return {}
         # OMN-20154: a rung the provider's quota state withholds is not a
         # credential problem, so the projection's blocks are honoured here too.
         rung = credential_withheld_rung(task_type, quota_state=self._quota_snapshot(()))

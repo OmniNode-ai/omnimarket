@@ -253,6 +253,12 @@ retention_policy:
         pattern: "*"
         keep_days: 7
         readers: [node_dod_verify hermetic environments, rebuilt from uv.lock on the next check]
+      # Landing virtual environments left under ~/.cache by landing lanes. Rebuildable, removed whole, never archived.
+      - name: landing-venvs
+        path: ~/.cache
+        pattern: "landing-*"
+        keep_days: 14
+        readers: [landing lanes, rebuilt on the next landing run]
 
 metadata:
   transport_type: kafka

@@ -80,6 +80,21 @@ class ModelRuntimeSettings(BaseModel):
     revision_source: ModelRuntimeRevisionSource | None = None
 
 
+class ModelOverlayDriftStore(BaseModel):
+    """Where the settings store's current documents are read: its snapshot topic and the group that reads it.
+
+    With this block set, each overlay whose setting declares a document_model (node_overlay_setting_set_effect's contract) has
+    its current store document judged through that model, in the same runtime as each pinned file. The broker is the one
+    node_overlay_store_load_effect's overlay names. Absent: the store is not read.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    snapshot_topic: str = Field(min_length=1)
+    group_prefix: str = Field(min_length=1)
+    read_window_s: float = Field(gt=0)
+
+
 class ModelOverlayDriftPublish(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -164,6 +179,8 @@ class ModelOverlayDriftOverlay(BaseModel):
     emission: ModelOverlayDriftEmission | None = None
     #: The upstream piece this read answers; absent means the row never names an upstream chain.
     upstream: ModelOverlayDriftUpstream | None = None
+    #: The settings store whose documents are judged beside the pinned files; absent means the store is not read.
+    store: ModelOverlayDriftStore | None = None
 
     @model_validator(mode="after")
     def _shape(self) -> ModelOverlayDriftOverlay:
@@ -184,6 +201,7 @@ class ModelOverlayDriftOverlay(BaseModel):
                     if self.pin_history
                     else {}
                 ),
+                **({"store": self.store.model_dump(mode="json")} if self.store else {}),
                 **(
                     {"emission": self.emission.model_dump(mode="json")}
                     if self.emission
@@ -206,6 +224,7 @@ __all__ = [
     "ModelOverlayDriftOverlay",
     "ModelOverlayDriftPublish",
     "ModelOverlayDriftScheduleHost",
+    "ModelOverlayDriftStore",
     "ModelOverlayHomeSettings",
     "ModelRuntimeRevisionSource",
     "ModelRuntimeSettings",

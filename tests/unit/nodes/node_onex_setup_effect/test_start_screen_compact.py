@@ -1,12 +1,13 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""OMN-26620 AC2 (D5): the start screen is the approved compact one at every
-terminal size: a header of at most four lines, no large welcome, no Setup Guide
-or How it works, and the full tips only on the first launch.
+"""The start screen: the large welcome in a roomy terminal, the compact header in
+a small one, with the full tips there only on the first launch. OMN-26620 AC2 (D5)
+had the compact header at every size; the operator kept the large welcome on
+2026-12-01 (YES ONEX-FIX-A, OMN-25070).
 
 Failure modes:
-  D5-F1  at a roomy size (120x40, 140x40) the large welcome fills the screen.
-  D5-F2  the Setup Guide or the How it works diagram is drawn on the start screen.
+  D5-F1  the large welcome is drawn in a small terminal, or missing in a roomy one.
+  D5-F2  the Setup Guide or the How it works diagram is drawn in a small terminal.
   D5-F3  the first-launch tips show again on a second launch.
 """
 
@@ -43,7 +44,7 @@ async def _start(size: tuple[int, int]) -> tuple[str, int]:
         return shown, rows
 
 
-@pytest.mark.parametrize("size", [(120, 40), (140, 40)])
+@pytest.mark.parametrize("size", [(80, 24), (90, 28)])
 async def test_the_start_screen_is_the_compact_header(size: tuple[int, int]) -> None:
     shown, rows = await _start(size)
     design = tui_design()
@@ -56,10 +57,21 @@ async def test_the_start_screen_is_the_compact_header(size: tuple[int, int]) -> 
         assert words not in shown, (words, shown)
 
 
-@pytest.mark.parametrize("size", [(120, 40), (140, 40)])
+@pytest.mark.parametrize("size", [(80, 24), (90, 28)])
 async def test_the_tips_show_on_the_first_launch_only(size: tuple[int, int]) -> None:
     tips = tui_design().words["tips_first_launch"]
     first, _ = await _start(size)
     second, _ = await _start(size)
     assert tips in first, first
     assert tips not in second, second
+
+
+@pytest.mark.parametrize("size", [(120, 40), (140, 40)])
+async def test_a_roomy_terminal_gets_the_large_welcome(size: tuple[int, int]) -> None:
+    """D5-F1."""
+    app = sup.app(_Runner([]))
+    async with app.run_test(size=size) as pilot:
+        await sup.settle(pilot)
+        assert app.query_one("#welcome").display
+        assert not app.query_one("#header").display
+        assert tui_design().welcome.headline in sup.screen_text(app)

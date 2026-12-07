@@ -34,8 +34,8 @@ def _lab_work_commands() -> list[tuple[str, str]]:
     ]
 
 
-def test_known_bad_uv_run_prefix_declares_no_budget() -> None:
-    bad = "uv run --frozen onex lab-work run --bus-lane dev --timeout 600 -- uv run pytest x"
+def test_lab_worker_server_declares_no_proof_budget() -> None:
+    bad = "uv run --frozen onex lab-work serve --bus-lane dev"
     assert integration_proof_ceiling_s(bad) is None
 
 

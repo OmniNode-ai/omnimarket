@@ -257,6 +257,28 @@ class TestCatalogueIsExactlyTheHandlerBackedSet:
         assert all(p == p.lower() for p in catalogue)
         assert "openrouter" in catalogue
 
+    def test_catalogue_includes_byok_catalog_providers(self) -> None:
+        from omnimarket.handlers.routing.byok_catalog_providers import (
+            load_byok_catalog_providers,
+        )
+        from omnimarket.handlers.routing.provider_feature_flags import (
+            provider_turned_off,
+        )
+
+        catalog_provs = {
+            pid: p
+            for pid, p in load_byok_catalog_providers().items()
+            if provider_turned_off(pid) is None
+        }
+        assert catalog_provs, (
+            "byok_catalog_providers.yaml must ship at least one provider"
+        )
+        catalogue = customer_provider_catalogue()
+        missing = set(catalog_provs) - set(catalogue)
+        assert not missing, (
+            f"catalog providers {missing} missing from customer_provider_catalogue()"
+        )
+
 
 #: The house platform has no Anthropic key and no Claude rung. That rule is about
 #: the PLATFORM contract and still holds; only the customer catalogue's refusal

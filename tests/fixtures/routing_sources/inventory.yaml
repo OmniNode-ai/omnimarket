@@ -135,6 +135,15 @@ sources:
       - "src/omnimarket/handlers/delegation_model_scope.py:resolve_path_config(MODEL_SCOPE_CONFIG_PATH_ENV_KEY)"
     precedence:
       probe: model_scope_local_tiers
+  - id: lane_work_help_tiers
+    selects: the help escalation chain, which backend, harness, model and effort each help tier runs with
+    resolver: omnimarket.nodes.node_lane_work_orchestrator.handlers.overlay_help_tiers:load_help_tiers
+    packaged_defaults: []
+    overlay: the node_lane_work_orchestrator overlay document, settings store root first and then the declared ONEX_SKILL_OVERLAY_ROOTS file; no overlay document is a refusal, there is no built-in chain
+    resolution_sites:
+      - "src/omnimarket/nodes/node_lane_work_orchestrator/handlers/overlay_help_tiers.py:find_node_overlay(NODE_NAME)"
+    precedence:
+      probe: lane_work_help_tiers
 not_routing_resolution_sites:
   - site: "src/omnimarket/nodes/node_host_installer_overlay_env_probe/handlers/handler_overlay_env_probe.py:find_node_overlay(node)"
     reason: finds the overlay file of a node to read the names of the environment variables it declares; it chooses no backend, model, tier or provider
@@ -198,6 +207,8 @@ not_routing_resolution_sites:
     reason: reads the closeout scope overlay, the ranking rules, reserve and caps of the ticket closer's bundle; it ranks tickets and chooses no backend, model, tier or provider
   - site: "src/omnimarket/nodes/node_question_guard_compute/overlay.py:find_node_overlay(OVERLAY_ID)"
     reason: the rule data and bus transport of a guard that refuses a question a ruling in force answers; it chooses no backend, model or tier
+  - site: "src/omnimarket/handlers/overlay_store/declared_source.py:find_node_overlay(PROVISION_NODE)"
+    reason: finds the settings store provision overlay to read the path of the bootstrap file it declares, the inputs that build the settings store for a handler the runtime wires; it is a store address and chooses no backend, model, tier or provider
   - site: "src/omnimarket/nodes/node_agent_review_gate_accept_effect/overlay.py:find_node_overlay(OVERLAY_ID)"
     reason: the publisher identity, verifier endpoint and bus transport of the node that decides whether a verified agent receipt replaces lost review voters; it decides one gate attempt and chooses no backend, model or tier
   - site: "src/omnimarket/nodes/node_prompt_cost_estimate_compute/handlers/contract_config.py:find_node_overlay(OVERLAY_ID)"
@@ -234,6 +245,10 @@ not_routing_resolution_sites:
     reason: hosts and URLs a sweep probes; probe targets, not routes for delegated work
   - site: "src/omnimarket/handlers/lab_sli_pack_gate.py:load_node_overlay(LAB_SLI_PACK_OVERLAY)"
     reason: whether a deployment enables the lab SLI pack; an on or off switch for four nodes, not a route for delegated work
+  - site: "src/omnimarket/nodes/node_dod_verify/services/standard_ticket_contract.py:load_node_overlay(NODE_NAME)"
+    reason: the date and first ticket number from which dod-verify applies the standard ticket rules to a contract; it judges a ticket contract and chooses no backend, model, tier or provider
+  - site: "src/omnimarket/nodes/node_dod_verify/services/standard_ticket_contract.py:find_node_overlay(NODE_NAME)"
+    reason: asks whether the dod-verify overlay file exists when it names no cutover value, so an overlay that is present but empty is refused instead of read as no overlay; it judges a ticket contract and chooses no backend, model, tier or provider
   - site: "src/omnimarket/nodes/node_ilo_redfish_effect/runtime_ilo_redfish_cli.py:find_node_overlay(NODE_NAME)"
     reason: locates the directory of the iLO host overlay so a pinned certificate file can be read beside it; the overlay holds server management addresses and credential key names and selects no backend, model or tier
   - site: "src/omnimarket/nodes/node_lane_census_effect/handlers/adapter_lane_census_schedule.py:find_node_overlay(NODE_NAME)"
@@ -254,6 +269,8 @@ not_routing_resolution_sites:
     reason: locates the exposure probe overlay directory so the install verb can pin its root in the scheduler unit; the overlay holds the runner group source, the reading schedule and ledger locations and selects no delegation backend, model or tier
   - site: "src/omnimarket/nodes/node_broker_load_reading_effect/runtime_broker_load.py:find_node_overlay(NODE_NAME)"
     reason: locates the broker load overlay directory so the install verb can pin its root in the scheduler unit; the overlay holds the broker load schedule and reading locations and selects no backend, model or tier
+  - site: "src/omnimarket/nodes/node_broker_auth_refusal_reading_effect/runtime_broker_auth_refusal.py:find_node_overlay(NODE_NAME)"
+    reason: locates the broker authentication refusal overlay directory so the install verb can pin its root in the scheduler unit; the overlay holds the refusal schedule and reading locations and selects no backend, model or tier
   - site: "src/omnimarket/nodes/node_start_path_drill_effect/runtime_start_path_drill.py:find_node_overlay(NODE_NAME)"
     reason: locates the start-path drill overlay directory so the install verb can pin its root in the scheduler unit; the overlay holds the start-path census, the drill gate and the schedule host and selects no backend, model or tier
   - site: "src/omnimarket/nodes/node_reading_writer_effect/runtime_reading_writer.py:find_node_overlay(NODE_NAME)"
@@ -300,6 +317,8 @@ not_routing_resolution_sites:
     reason: reads the extra_repos of the lab fill overlay, the private clone names the merged-history read also covers; it chooses no backend, model, tier or provider
   - site: "src/omnimarket/handlers/delegation_eval_read_binding.py:resolve_setting(OVERLAY_ID)"
     reason: the name of the environment variable that holds the read connection string for the delegation eval label and event tables; a database address for tenant-scoped reads, and it chooses no backend, model, tier or provider
+  - site: "src/omnimarket/nodes/node_lease_receipt_reducer/overlay.py:find_node_overlay(NODE_NAME)"
+    reason: finds the lease overlay file to read which lease kinds exist, their key patterns, admitted callers and ttl bounds; it chooses no backend, model, tier or provider
 not_routing_configs:
   - path: src/omnimarket/configs/model_catalog.yaml
     reason: what the onex TUI's model table shows (the models.dev catalogue address and cache, provider id map, capability columns, context fields, and how long a local server's answer is remembered); it displays models and chooses no backend, model, tier or provider (OMN-23413)

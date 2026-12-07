@@ -18,6 +18,9 @@
 #   upstream         optional (join J3): the ledger to read, the floor's piece event rule of the upstream piece (copied as it
 #                    stands in the floor overlay) and the row cell that names the upstream chain a run answers; with it a run
 #                    takes the newest successful upstream chain no earlier run named and writes its id in that cell
+#   store            optional: the settings store's snapshot topic, the consumer group prefix that reads it and the read window; with
+#                    it each overlay whose setting node_overlay_setting_set_effect declares a document_model has its current store
+#                    document judged through that model (the broker is node_overlay_store_load_effect's overlay's)
 #   injected_fault   the fault injected on purpose that must turn the reading NOT WORKING
 #   schedule_hosts   hosts that install the daily systemd user timer
 #   unit_environment environment the installed unit carries
@@ -76,6 +79,10 @@ upstream:
     failure_default: no_result_by_deadline
     error_drill_cell: drill
     lookback_days: 7
+store:
+  snapshot_topic: example.snapshot.projection.overlay-store.v1
+  group_prefix: example-overlay-drift.live
+  read_window_s: 30
 injected_fault: An overlay key the runtime rejects (the rung_order case)
 schedule_hosts:
 - name: host-a

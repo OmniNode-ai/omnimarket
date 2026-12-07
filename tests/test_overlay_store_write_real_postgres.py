@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import types
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -199,3 +200,46 @@ async def test_concurrent_sets_on_one_revision_one_commits_and_one_conflicts() -
             )
         )
         assert stored == current["document"]
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_the_projection_writes_the_committed_set_to_the_settings_store(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OMN-24052: the record read back from the real table is the record the settings store is handed, JSON and whole.
+
+    Real Postgres only: ``_store`` skips without ``INTEGRATION_POSTGRES_PASSWORD`` and a reachable database.
+    """
+    from omnimarket.handlers.overlay_store.store_in_memory import InMemoryOverlayStore
+    from omnimarket.nodes.node_projection_overlay_store.handlers.handler_overlay_store_projection import (
+        HandlerOverlayStoreProjectionRunner,
+    )
+    from tests.unit.nodes.node_projection_overlay_store.support import (
+        LOADED_TOPIC,
+        META,
+        NOW,
+    )
+
+    async def _no_publish(topic: str, key: bytes | None, value: bytes) -> None:
+        return None
+
+    async with _store() as (store, _pool):
+        mirror = InMemoryOverlayStore()
+        runner = HandlerOverlayStoreProjectionRunner(
+            publish_keyed_fn=_no_publish,
+            store_factory=lambda _pool: store,
+            mirror_store_factory=lambda: mirror,
+            clock=lambda: NOW,
+        )
+        monkeypatch.setattr(
+            HandlerOverlayStoreProjectionRunner,
+            "db_for",
+            lambda _self, _table, **_options: types.SimpleNamespace(pool=None),
+        )
+        await runner.project_event(LOADED_TOPIC, default_load(), META)
+        await runner.project_event(LOADED_TOPIC, set_write(based_on_revision=1), META)
+        held = await mirror.read_current(OVERLAY_ID)
+        assert held is not None
+        assert (held["revision"], held["document"]["owner"]) == (2, "owner-b")
+        assert held["heartbeat_at"] == NOW.isoformat()

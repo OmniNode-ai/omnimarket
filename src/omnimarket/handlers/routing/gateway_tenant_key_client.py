@@ -214,10 +214,10 @@ def register_through_gateway(
         if isinstance(view, dict):
             return view
         raise GatewayKeyRegistrationError("the gateway answered an unreadable view")
-    raise GatewayKeyRegistrationError(_refusal_text(response))
+    raise GatewayKeyRegistrationError(_refusal_text(response, base_url))
 
 
-def _refusal_text(response: httpx.Response) -> str:
+def _refusal_text(response: httpx.Response, origin: str) -> str:
     detail: object = None
     try:
         decoded = response.json()
@@ -226,7 +226,11 @@ def _refusal_text(response: httpx.Response) -> str:
         detail = None
     text = detail if isinstance(detail, str) else f"HTTP {response.status_code}"
     if response.status_code == 401:
-        text = "the gateway did not accept this sign-in; run 'onex cloud login' again"
+        text = (
+            f"the gateway at {origin} did not accept this sign-in. A key is valid "
+            "only at the gateway that minted it; run 'onex cloud login "
+            "--base-url <the origin that minted the key>' again"
+        )
     return f"the gateway refused the key: {text}. Nothing was stored."
 
 
