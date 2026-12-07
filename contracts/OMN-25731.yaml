@@ -46,3 +46,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/ci/test_repo_evidence_caller_workflow.py -q --no-cov -p no:randomly
     cwd: .
+- id: dod-omn25731-split2-contract-fixture-headroom
+  description: AC2 the two narrowed-path contract tests in test_detect_test_paths.py pass on dev head, because their fixture contract is node_merge_sweep_effect and its narrowed selection holds half the weight bound or less; at the base commit edff6f62b4 the two tests fail with fixture drifted, since node_remote_lane_compute narrowed to 1801.96 recorded seconds against the 1800 bound and took the full suite.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/scripts/test_detect_test_paths.py -q --no-cov -n 0 -p no:randomly -k "contract_change or headroom or inventory"
+    cwd: .
