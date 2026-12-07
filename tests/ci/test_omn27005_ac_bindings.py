@@ -51,3 +51,9 @@ def test_each_pin_sits_on_an_item_that_binds_its_label() -> None:
 
 def test_a_stale_hash_is_found() -> None:
     assert criterion_hash(LIVE["AC3"] + " edited") != criterion_hash(LIVE["AC3"])
+
+
+def test_no_pin_is_accepted_by_the_lane_that_proposed_it() -> None:
+    pins = _pins(yaml.safe_load(CONTRACT.read_text()))
+    for label, pin in pins.items():
+        assert pin["accepted_by"] != pin["proposed_by"], label
