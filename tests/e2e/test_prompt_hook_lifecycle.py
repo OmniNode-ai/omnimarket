@@ -24,6 +24,12 @@ from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_claude impor
 
 pytestmark = [pytest.mark.e2e, pytest.mark.release_proof]
 
+# Amended 2026-12-07 (OMN-26620): read at import. The suite's autouse
+# _isolate_unit_env (OMN-26911) removes ONEX_* names from each test's
+# environment, which made these two switches silently do nothing.
+_HOOK_SOURCE = os.environ.get("ONEX_COMBINED_HOOK_SOURCE")
+_REQUIRE_COMPLETE = os.environ.get("ONEX_E2E_REQUIRE_COMPLETE") == "1"
+
 
 # Amended 2026-12-07 (OMN-26620, one customer plugin from omniclaude #3371)
 # A customer install writes no rollback manifest, hook config or hook copy, so
@@ -35,20 +41,17 @@ def test_cli_on_off_owns_both_registrations_and_preserves_settings(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refusal: str | None
 ) -> None:
     source = Path(
-        os.environ.get(
-            "ONEX_COMBINED_HOOK_SOURCE",
-            str(Path(__file__).resolve().parents[2].parent / "omniclaude"),
-        )
+        _HOOK_SOURCE or str(Path(__file__).resolve().parents[2].parent / "omniclaude")
     )
     installer = source / "scripts/install-delegation.sh"
     if not installer.is_file():
         message = "Set ONEX_COMBINED_HOOK_SOURCE to the customer bundle"
-        if os.environ.get("ONEX_E2E_REQUIRE_COMPLETE") == "1":
+        if _REQUIRE_COMPLETE:
             pytest.fail(message)
         pytest.skip(message)
     real_claude = shutil.which("claude")
     if real_claude is None:
-        if os.environ.get("ONEX_E2E_REQUIRE_COMPLETE") == "1":
+        if _REQUIRE_COMPLETE:
             pytest.fail("Real Claude CLI required for native plugin lifecycle proof")
         pytest.skip("Real Claude CLI required for native plugin lifecycle proof")
     home, config = tmp_path / "home", tmp_path / "claude"

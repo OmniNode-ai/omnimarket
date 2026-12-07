@@ -19,6 +19,12 @@ import pytest
 
 pytestmark = [pytest.mark.e2e, pytest.mark.release_proof]
 
+# Amended 2026-12-07 (OMN-26620): read at import. The suite's autouse
+# _isolate_unit_env (OMN-26911) removes ONEX_* names from each test's
+# environment, which made these two switches silently do nothing.
+_HOOK_SOURCE = os.environ.get("ONEX_COMBINED_HOOK_SOURCE")
+_REQUIRE_COMPLETE = os.environ.get("ONEX_E2E_REQUIRE_COMPLETE") == "1"
+
 _TASK = "What is a Python list comprehension? Answer in one sentence."
 _AGENT_TASK = "Write one sentence explaining what a Python list comprehension is."
 _ANSWER = "A list comprehension builds a list from an iterable in one expression."
@@ -28,15 +34,12 @@ def test_installed_combined_switch_preserves_configuration_and_returns_answers(
     tmp_path: Path,
 ) -> None:
     repo = Path(
-        os.environ.get(
-            "ONEX_COMBINED_HOOK_SOURCE",
-            str(Path(__file__).resolve().parents[2].parent / "omniclaude"),
-        )
+        _HOOK_SOURCE or str(Path(__file__).resolve().parents[2].parent / "omniclaude")
     )
     installer = repo / "scripts/install-delegation.sh"
     if not installer.is_file():
         message = "Set ONEX_COMBINED_HOOK_SOURCE to the customer bundle"
-        if os.environ.get("ONEX_E2E_REQUIRE_COMPLETE") == "1":
+        if _REQUIRE_COMPLETE:
             pytest.fail(message)
         pytest.skip(message)
     home, config = tmp_path / "home", tmp_path / "claude"
