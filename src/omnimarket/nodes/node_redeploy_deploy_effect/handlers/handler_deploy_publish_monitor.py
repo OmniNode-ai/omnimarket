@@ -6,36 +6,28 @@ Absorbs the ``node_redeploy`` ``HandlerRedeployKafka`` (publish-monitor) and
 ``DeploymentAdapterKafka`` (rollback) into one canonical EFFECT node. The only
 real I/O in the redeploy decomposition lives here: publish the HMAC-signed
 rebuild command to the external ``.201`` deploy agent on
-``onex.cmd.deploy.rebuild-requested.v1``, and — when the agent's completion on
-``onex.evt.deploy.rebuild-completed.v1`` reports a deploy that succeeded then failed
-post-deploy health — emit the rolled-back event on
+``onex.cmd.deploy.rebuild-requested.v1``, poll ``onex.evt.deploy.rebuild-completed.v1``
+for the matching correlation_id, and — on a deploy that succeeded then failed
+post-deploy health — publish the rolled-back event on
 ``onex.evt.omnimarket.redeploy-rolled-back.v1``.
-
-THE COMMAND ARM DOES NOT WAIT FOR THE AGENT (OMN-18143 AC3). A real rebuild takes
-about 20 minutes and recreates this effect's own container; the runtime abandons any
-dispatch after 600 s (OMN-19355) and quarantines it to the DLQ. Until this change the
-command arm waited up to 600 s for the answer, so the first dispatch of every real
-deploy was quarantined and replayed, and the serial consumer held every later
-deploy-publish command behind it. The command arm now publishes, records the command
-under ``ONEX_STATE_DIR`` with what the rollback decision needs, and returns. The
-completion is observed where it arrives, by the ``rebuild-completed`` arm on its own
-committed consumer group, which reads that record.
 
 This handler never SSHes, never calls rpk directly, has no subprocess calls. The
 actual Docker rebuild and image restore are the external deploy agent's job; this
-effect publishes the command, observes the agent's terminal events, and records
-the outcome. The
+effect publishes the command, monitors the bus, and records the outcome. The
 event bus is DI-injected; topics are resolved from the contract.
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
 import logging
 import os
 import re
+import time
+from collections import OrderedDict
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -50,31 +42,18 @@ from omnimarket.events.runtime_deployment import (
     EnumProdGrantReason,
     EnumRedeployPhase,
     EnumRedeployStatus,
-    EnumRuntimeLane,
     ModelDeployRebuildCommand,
     ModelDeployRebuildCompleted,
     ModelDeployRebuildRejected,
     ModelDeployRefusedEvent,
     ModelDeployRejectionRow,
+    ModelRedeployResult,
     ModelRedeployRolledBackEvent,
     verify_prod_deploy_grant_binding,
-)
-from omnimarket.handlers.node_overlay_reader import NodeOverlayNotFoundError
-from omnimarket.models.model_dev_deploy_route import (
-    ModelDevDeployHealth,
 )
 from omnimarket.nodes.contract_topics import (
     contract_publish_topics,
     contract_subscribe_topics,
-)
-from omnimarket.nodes.node_dev_roll_window_gate_effect.overlay import (
-    load_gate_policy,
-)
-from omnimarket.nodes.node_redeploy_deploy_effect.handlers.deploy_publish_record import (
-    DeployPublishRecord,
-)
-from omnimarket.nodes.node_redeploy_deploy_effect.handlers.dev_deploy_routing_store import (
-    DevDeployRoutingStore,
 )
 from omnimarket.nodes.node_redeploy_deploy_effect.models.model_deploy_publish_command import (
     ModelDeployPublishCommand,
@@ -85,6 +64,13 @@ logger = logging.getLogger(__name__)
 HANDLER_ID = "redeploy-deploy-publish-monitor-effect"
 
 _CONTRACT = Path(__file__).resolve().parent.parent / "contract.yaml"
+_DEFAULT_TIMEOUT_S = 600.0
+_POLL_INTERVAL_S = 2.0
+
+# How many answered correlations one handler instance remembers (OMN-19377). A repeat
+# arrives within seconds to hours of the original, never thousands of deploys later,
+# so a bounded window covers it without growing for the life of the lane.
+_ANSWERED_MEMORY = 4096
 _DEPLOY_AGENT_HMAC_SECRET_ENV = "DEPLOY_AGENT_HMAC_SECRET"
 
 # Contract-declared topics (no hardcoded strings).
@@ -114,16 +100,12 @@ TOPIC_REBUILD_COMPLETED = _topic_with_suffix(
 TOPIC_REBUILD_REJECTED = _topic_with_suffix(
     _SUBSCRIBE, "deploy.rebuild-rejected.v1", "subscribe_topics"
 )
-TOPIC_DEV_DEPLOY_HEALTH = _topic_with_suffix(
-    _SUBSCRIBE, "deploy.dev-deploy-health.v1", "subscribe_topics"
-)
 TOPIC_ROLLED_BACK = _topic_with_suffix(
     _PUBLISH, "redeploy-rolled-back.v1", "publish_topics"
 )
 TOPIC_DEPLOY_REFUSED = _topic_with_suffix(
     _PUBLISH, "redeploy-deploy-refused.v1", "publish_topics"
 )
-TOPIC_DEV_ROLL_HOLD = _topic_with_suffix(_PUBLISH, "dev-roll-hold.v1", "publish_topics")
 
 # OMN-17888. ``envelope.event_type`` reaches a handler in whichever of the two live wire
 # forms the producer used: the consume boundary prefers the event body's own
@@ -133,19 +115,6 @@ TOPIC_DEV_ROLL_HOLD = _topic_with_suffix(_PUBLISH, "dev-roll-hold.v1", "publish_
 # THIS topic arrives in the full form today; reducing both forms to the bare event name
 # means a future enveloped publisher does not silently fall through to the command arm.
 _EVENT_VERSION_SUFFIX = re.compile(r"\.v\d+$")
-
-
-def _dev_roll_gate_live() -> bool:
-    """True when the dev roll window gate overlay is installed and live (OMN-19998).
-
-    No gate overlay installed means no gate: the effect publishes exactly as before. A
-    gate overlay that is installed and invalid raises, so a broken overlay never turns
-    the gate off unseen.
-    """
-    try:
-        return load_gate_policy().mode == "live"
-    except NodeOverlayNotFoundError:
-        return False
 
 
 def _event_name(event_type: str) -> str:
@@ -174,10 +143,6 @@ if _event_name(TOPIC_REBUILD_REJECTED) != EVENT_REBUILD_REJECTED:
         f"contract's subscribe topic {TOPIC_REBUILD_REJECTED!r} reduces to "
         f"({_event_name(TOPIC_REBUILD_REJECTED)!r}); the event arm would be dead"
     )
-
-EVENT_DEV_DEPLOY_HEALTH = "dev-deploy-health"
-if _event_name(TOPIC_DEV_DEPLOY_HEALTH) != EVENT_DEV_DEPLOY_HEALTH:
-    raise ValueError("dev deploy health branch differs from its contract topic")
 
 
 def _normalize_completion_payload(payload: dict[str, Any]) -> dict[str, Any]:
@@ -258,25 +223,23 @@ def _as_uuid(value: Any) -> UUID:
 
 
 def _rollback_reason(
-    completed: ModelDeployRebuildCompleted, smoke_test: bool
+    result: ModelRedeployResult | None, smoke_test: bool
 ) -> str | None:
     """Return a rollback reason for a successful deploy that fails post-checks.
 
     A deploy the agent reports as ``failed`` is NOT a rollback — the artifact
     never went live, so the FSM circuit breaker handles it. Rollback is only for a
-    deploy that succeeded then failed post-deploy verification: a failing
-    ``/health`` check, or a requested smoke probe with no live runtime proof (fails
-    closed, OMN-9579).
-
-    There is no timeout reason any more (OMN-18143). The effect used to roll back a
-    deploy whose answer had not arrived after 600 s, but a real rebuild takes about 20
-    minutes, so that rollback called a healthy rebuild still in progress a failure,
-    from a dispatch the runtime had already abandoned and quarantined. Silence from the agent is the deploy agent's and the lab convergence
-    guard's to report (OMN-18144), not a rollback.
+    deploy that succeeded then failed post-deploy verification: a publish-monitor
+    timeout, a failing ``/health`` check, or a requested smoke probe with no live
+    runtime proof (fails closed, OMN-9579).
     """
-    if completed.status != EnumRedeployStatus.SUCCESS:
+    if result is None:
         return None
-    failing_health = [hc for hc in completed.health_checks if hc.status == "fail"]
+    if result.timed_out:
+        return "deploy agent timed out before completion; rolling back"
+    if not result.success:
+        return None
+    failing_health = [hc for hc in result.health_checks if hc.status == "fail"]
     if failing_health:
         endpoints = ", ".join(hc.endpoint for hc in failing_health)
         return f"post-deploy health check failed ({endpoints}); rolling back"
@@ -285,19 +248,35 @@ def _rollback_reason(
     return None
 
 
+def _agent_answered_for_good(result: ModelRedeployResult) -> bool:
+    """Whether the agent's answer settles every repeat of this correlation (OMN-19377).
+
+    The agent writes a job record for every command it accepts, and refuses any later
+    arrival of that correlation as ``duplicate``; every refusal but one is likewise
+    final for the same bytes. ``busy`` is the exception: the agent commits past the
+    command without a record, so a re-publish is the only way that deploy runs. A
+    timeout is no answer at all, because the command may still be queued behind a
+    running job.
+    """
+    if result.timed_out:
+        return False
+    return result.rejection_reason is not EnumDeployRejectionReason.BUSY
+
+
 class HandlerDeployPublishMonitor:
-    """Publish + rollback effect for the external deploy agent.
+    """Publish-monitor + rollback effect for the external deploy agent.
 
     The event bus is DI-injected (any ``ProtocolEventBus`` — ``EventBusInmemory``
     for tests, ``EventBusKafka`` in the runtime). ``handle`` publishes the rebuild
-    command and returns; on the agent's completion it evaluates rollback from the
-    durable record and returns any rolled-back event as an EFFECT event.
+    command, polls for completion, evaluates rollback, and returns the result and
+    any rolled-back event as EFFECT events.
     """
 
     def __init__(
         self,
         event_bus: Any,
-        publish_record: DeployPublishRecord | None = None,
+        timeout_s: float = _DEFAULT_TIMEOUT_S,
+        poll_interval_s: float = _POLL_INTERVAL_S,
     ) -> None:
         if event_bus is None:
             raise RuntimeError(  # error-ok: mis-wired constructor
@@ -305,14 +284,15 @@ class HandlerDeployPublishMonitor:
                 "EventBusKafka in the runtime, or pass EventBusInmemory for tests."
             )
         self._bus: Any = event_bus
-        # OMN-19377 AC5, OMN-18143 AC3. On disk under ONEX_STATE_DIR, not in this
-        # instance: the rebuild this effect publishes recreates its container, the
-        # runtime builds a fresh instance per routing entry, and the completion that
-        # settles a command reaches a different instance, often in a new container.
-        self._published = publish_record or DeployPublishRecord.from_env()
-        self._dev_routes = DevDeployRoutingStore(
-            self._published.path.parent / "dev_deploy_routing.json"
-        )
+        self._timeout_s = timeout_s
+        self._poll_interval_s = poll_interval_s
+        self._answered: OrderedDict[UUID, None] = OrderedDict()
+
+    def _remember_answered(self, correlation_id: UUID) -> None:
+        self._answered[correlation_id] = None
+        self._answered.move_to_end(correlation_id)
+        while len(self._answered) > _ANSWERED_MEMORY:
+            self._answered.popitem(last=False)
 
     @property
     def bus(self) -> Any:
@@ -322,7 +302,7 @@ class HandlerDeployPublishMonitor:
     async def handle(
         self, envelope: ModelEventEnvelope[Any]
     ) -> ModelHandlerOutput[None]:
-        """Route by event name: settle a completion, observe a rejection, else publish.
+        """Route by event name: observe a completion, else publish/monitor the command.
 
         This contract subscribes to TWO topics of two different categories — the
         publish-monitor COMMAND and the deploy agent's completion EVENT — and the
@@ -340,20 +320,6 @@ class HandlerDeployPublishMonitor:
         is byte-for-byte unchanged.
         """
         event_name = _event_name(envelope.event_type or "")
-
-        if event_name == EVENT_DEV_DEPLOY_HEALTH:
-            raw = envelope.payload
-            reading = ModelDevDeployHealth.model_validate(
-                raw.model_dump() if hasattr(raw, "model_dump") else raw
-            )
-            self._dev_routes.record(reading)
-            return ModelHandlerOutput.for_effect(
-                input_envelope_id=envelope.envelope_id,
-                correlation_id=envelope.correlation_id or uuid4(),
-                handler_id=HANDLER_ID,
-                events=(),
-                metrics={"dev_deploy_health_observed": 1.0},
-            )
 
         if event_name == EVENT_REBUILD_COMPLETED:
             return self._observe_rebuild_completed(envelope)
@@ -373,83 +339,63 @@ class HandlerDeployPublishMonitor:
         if refusal is not None:
             return await self._refuse(envelope, command, refusal)
 
-        # Checked before the roll window gate: the gate reads its overlay on every call (about 9 ms),
-        # so a backlog of 1000 repeats waited 9 s in front of the next real command (OMN-26906).
-        # OMN-19377. A correlation whose rebuild command already reached the broker is
-        # not published again: the agent keeps a job for every command it accepts and
-        # refuses a repeat as ``duplicate``, and a command still queued behind a running
-        # job is consumed when the agent gets to it. On 2026-09-23 this effect sent
-        # 52,414 copies of one decision; on 2026-09-24/25, after the in-process memory
-        # landed, 50 more copies of 43 commands arrived through DLQ replays and
-        # redeliveries to a recreated container, which that memory could not see.
-        if self._published.contains(command.correlation_id):
+        # OMN-19377. A repeat of a correlation the agent has already answered gets the
+        # same answer again, so it is not asked. On 2026-09-23 this effect sent 52,414
+        # copies of one decision to the agent, one round trip each, and seven real
+        # dev-lane commands queued behind them for 3h18m to 5h14m.
+        if command.correlation_id in self._answered:
             return self._skip_answered_repeat(envelope, command)
 
-        # OMN-19998. While the dev roll window gate is live a dev command is handed to
-        # node_dev_roll_window_gate_effect, which releases every held command together
-        # once per window; a released command comes back here marked and is published.
-        if (
-            command.runtime_lane is EnumRuntimeLane.DEV
-            and not command.roll_window_released
-            and _dev_roll_gate_live()
-        ):
-            # Enveloped: the gate node consumes through the runtime dispatch, which
-            # refuses a bare payload (unlike the deploy agent's rebuild-requested topic).
-            hold_envelope: ModelEventEnvelope[Any] = ModelEventEnvelope(
-                payload=command.model_dump(mode="json"),
-                correlation_id=command.correlation_id,
-                event_type=TOPIC_DEV_ROLL_HOLD,
-                payload_type=type(command).__name__,
-            )
-            await self._bus.publish(
-                TOPIC_DEV_ROLL_HOLD,
-                key=str(command.correlation_id).encode(),
-                value=hold_envelope.model_dump_json().encode(),
-                headers=_headers_for(TOPIC_DEV_ROLL_HOLD, command.correlation_id),
-            )
-            logger.info(
-                "Dev redeploy command handed to the roll window gate",
-                extra={
-                    "correlation_id": str(command.correlation_id),
-                    "topic": TOPIC_DEV_ROLL_HOLD,
-                },
-            )
-            return ModelHandlerOutput.for_effect(
-                input_envelope_id=envelope.envelope_id,
-                correlation_id=envelope.correlation_id
-                or command.correlation_id
-                or uuid4(),
-                handler_id=HANDLER_ID,
-                events=(),
-                metrics={"dev_roll_held": 1.0},
-            )
+        result = await self.publish_and_monitor(command)
+        if _agent_answered_for_good(result):
+            self._remember_answered(command.correlation_id)
 
-        await self.publish_rebuild_command(command)
+        emitted: list[ModelEventEnvelope[Any]] = []
+        reason = _rollback_reason(result, command.smoke_test)
+        if reason is not None:
+            rolled_back = self.rollback(
+                correlation_id=command.correlation_id,
+                runtime_lane=command.runtime_lane,
+                restored_image=command.rollback_target,
+                failure_reason=reason,
+                failed_phase=EnumRedeployPhase.VERIFY_HEALTH,
+            )
+            emitted.append(
+                ModelEventEnvelope(
+                    payload=rolled_back,
+                    correlation_id=envelope.correlation_id or command.correlation_id,
+                    event_type=TOPIC_ROLLED_BACK,
+                )
+            )
 
         return ModelHandlerOutput.for_effect(
             input_envelope_id=envelope.envelope_id,
             correlation_id=envelope.correlation_id or command.correlation_id or uuid4(),
             handler_id=HANDLER_ID,
-            events=(),
+            events=tuple(emitted),
             metrics={
-                "rebuild_published": 1.0,
+                "rebuild_success": 1.0 if result.success else 0.0,
+                "timed_out": 1.0 if result.timed_out else 0.0,
+                "rolled_back": 1.0 if reason is not None else 0.0,
+                "rebuild_rejected": 1.0 if result.rejection_reason is not None else 0.0,
                 "duplicate_skipped": 0.0,
-                "pending_depth": self._pending_depth(command.runtime_lane.value),
             },
         )
 
     def _observe_rebuild_completed(
         self, envelope: ModelEventEnvelope[Any]
     ) -> ModelHandlerOutput[None]:
-        """Record one deploy-agent completion, and decide rollback for it (OMN-18143).
+        """Record one deploy-agent completion under the model that really describes it.
 
-        THIS ARM IS WHERE A DEPLOY'S OUTCOME IS DECIDED. The command arm returns once
-        the command is published, so no instance is waiting for this event. The state
-        the decision needs cannot live on an instance either:
+        WHY THIS ARM DOES NOT RESOLVE THE IN-FLIGHT DEPLOY, stated rather than implied.
         ``ServiceHandlerResolver.resolve`` constructs a FRESH handler instance for every
-        ``handler_routing`` entry and caches none, and the rebuild this event answers
-        has usually recreated the container. It lives in the durable record the command
-        arm wrote, and :meth:`_settle_completion` reads it, once per correlation.
+        ``handler_routing`` entry and caches none, so the instance the runtime dispatches
+        this event to is not the instance awaiting a completion future inside
+        :meth:`publish_and_monitor`. A shared pending-correlation registry would have to
+        be class- or module-level mutable state, which would also be wrong across the two
+        runtime processes that load this contract. The correlation-scoped subscription
+        :meth:`publish_and_monitor` opens is therefore the monitoring path and stays; this
+        durable arm is the platform's record that a completion arrived at all.
 
         It is typed, not permissive: a completion that does not validate still raises and
         still dead-letters, because a malformed terminal event from the deploy agent is a
@@ -469,7 +415,6 @@ class HandlerDeployPublishMonitor:
                 f"got {type(payload).__name__}"
             )
         completed = ModelDeployRebuildCompleted(**_normalize_completion_payload(raw))
-        rolled_back, lane = self._settle_completion(completed)
 
         logger.info(
             "Deploy-agent rebuild completion observed",
@@ -491,90 +436,13 @@ class HandlerDeployPublishMonitor:
             input_envelope_id=envelope.envelope_id,
             correlation_id=envelope.correlation_id or uuid4(),
             handler_id=HANDLER_ID,
-            events=(
-                (
-                    ModelEventEnvelope(
-                        payload=rolled_back,
-                        correlation_id=rolled_back.correlation_id,
-                        event_type=TOPIC_ROLLED_BACK,
-                    ),
-                )
-                if rolled_back is not None
-                else ()
-            ),
+            events=(),
             metrics={
                 "rebuild_completed_observed": 1.0,
                 "rebuild_completed_success": (
                     1.0 if completed.status == EnumRedeployStatus.SUCCESS else 0.0
                 ),
-                "rolled_back": 1.0 if rolled_back is not None else 0.0,
-                **self._pending_depth_metric(lane),
             },
-        )
-
-    def _pending_depth(self, runtime_lane: str) -> float:
-        """Published commands for this lane that nothing has answered yet (OMN-18143 AC2)."""
-        return float(self._published.pending_depth(runtime_lane))
-
-    def _pending_depth_metric(self, runtime_lane: str | None) -> dict[str, float]:
-        """The ``pending_depth`` metric, or nothing when the arm cannot name a lane."""
-        if runtime_lane is None:
-            return {}
-        return {"pending_depth": self._pending_depth(runtime_lane)}
-
-    def _settle_completion(
-        self, completed: ModelDeployRebuildCompleted
-    ) -> tuple[ModelRedeployRolledBackEvent | None, str | None]:
-        """Decide rollback for a completion of a command THIS effect published (OMN-18143).
-
-        The command arm returned long before this completion arrived, and the rebuild
-        it answers has usually recreated the container since, so everything the
-        decision needs comes from the durable record: the command's rollback target
-        and smoke flag. :meth:`DeployPublishRecord.settle` hands the entry back once,
-        so a redelivered completion decides nothing and emits nothing: the
-        orchestrator terminalises every rolled-back fact it receives (OMN-16939).
-
-        A completion with no entry is observed only. It answers a command this effect
-        did not publish, or one published before the record carried a rollback target,
-        and a rollback it cannot name a target for is not one to emit.
-
-        Returns the rollback, if any, and the lane the completion settles: the lane the
-        command was sent to, else the one the completion names, else ``None``.
-        """
-        try:
-            correlation_id = _as_uuid(completed.correlation_id)
-        except ValueError:
-            logger.warning(
-                "Deploy-agent completion with a non-UUID correlation; observed only",
-                extra={"correlation_id": completed.correlation_id},
-            )
-            return None, None
-        lane = self._published.lane_of(correlation_id) or (
-            completed.runtime_lane.value if completed.runtime_lane is not None else None
-        )
-        entry = self._published.settle(correlation_id, outcome=completed.status.value)
-        if entry is None:
-            return None, lane
-        rollback_target = entry.get("rollback_target")
-        if not isinstance(rollback_target, str) or not rollback_target:
-            logger.warning(
-                "Completion of a published rebuild command whose record carries no "
-                "rollback target; no rollback is decided for it",
-                extra={"correlation_id": str(correlation_id)},
-            )
-            return None, lane
-        reason = _rollback_reason(completed, bool(entry.get("smoke_test", False)))
-        if reason is None:
-            return None, lane
-        return (
-            self.rollback(
-                correlation_id=correlation_id,
-                runtime_lane=EnumRuntimeLane(entry["runtime_lane"]),
-                restored_image=rollback_target,
-                failure_reason=reason,
-                failed_phase=EnumRedeployPhase.VERIFY_HEALTH,
-            ),
-            lane,
         )
 
     def _observe_rebuild_rejected(
@@ -597,9 +465,12 @@ class HandlerDeployPublishMonitor:
         will never run under that name. Two of the four merges of 2026-09-19 needed
         exactly that distinction and did not get it.
 
-        No instance waits on this event (OMN-18143): the command arm returns once the
-        command is published. This arm is the platform's durable record that the
-        rejection arrived, and the one place a ``busy`` releases the publish record.
+        LIKE THE COMPLETION ARM, this does not resolve an in-flight deploy:
+        ``ServiceHandlerResolver.resolve`` builds a fresh handler instance per routing
+        entry, so this instance cannot see the future another instance is awaiting. It
+        is the platform's durable record that the rejection arrived. Ending the wait is
+        the job of the correlation-scoped rejection subscription that
+        :meth:`publish_and_monitor` opens beside its completion subscription (OMN-19242).
 
         Typed, not permissive: a rejection that does not validate still raises and still
         dead-letters. A malformed terminal event from the deploy agent is a real defect,
@@ -632,25 +503,6 @@ class HandlerDeployPublishMonitor:
         )
 
         is_superseded = rejected.reason is EnumDeployRejectionReason.SUPERSEDED
-        lane = self._published.lane_of(rejected.correlation_id)
-        if rejected.reason not in (
-            EnumDeployRejectionReason.DUPLICATE,
-            EnumDeployRejectionReason.BUSY,
-        ):
-            # OMN-18143 AC2. The agent will never complete this command, so it stops
-            # counting toward the lane's pending depth. A ``duplicate`` refuses a copy
-            # while the original is still pending, and ``busy`` is released below. A
-            # completion that still arrives for a settled command decides nothing,
-            # which is right: a command that did not run has nothing to roll back.
-            self._published.settle(
-                rejected.correlation_id, outcome=rejected.reason.value
-            )
-        if rejected.reason is EnumDeployRejectionReason.BUSY:
-            # OMN-19377. The command arm does not wait for an answer (OMN-18143), so this
-            # arm is the only place a busy is seen. It sees every rejection once, on its
-            # own committed consumer group, so a busy never leaves the correlation
-            # marked as published while the agent holds no job for it.
-            self._published.release_busy(rejected.correlation_id)
         logger.info(
             "Deploy-agent rebuild rejection observed",
             extra={
@@ -676,7 +528,6 @@ class HandlerDeployPublishMonitor:
             metrics={
                 "rebuild_rejected_observed": 1.0,
                 "rebuild_rejected_superseded": 1.0 if is_superseded else 0.0,
-                **self._pending_depth_metric(lane),
             },
         )
 
@@ -685,19 +536,18 @@ class HandlerDeployPublishMonitor:
         envelope: ModelEventEnvelope[Any],
         command: ModelDeployPublishCommand,
     ) -> ModelHandlerOutput[None]:
-        """Answer a repeat of a published correlation without asking the agent again.
+        """Answer a repeat of an answered correlation without asking the agent again.
 
         Nothing is published and nothing is subscribed. The skip is its own outcome,
         not a rejection by the agent, a timeout or a rollback, so that a storm of
         repeats is visible as one and never reads as the agent refusing work.
         """
         logger.warning(
-            "Deploy-publish repeat for a correlation whose rebuild command was "
-            "already published; not publishing it again",
+            "Deploy-publish repeat for a correlation the deploy agent already "
+            "answered; not publishing it again",
             extra={
                 "correlation_id": str(command.correlation_id),
                 "envelope_id": str(envelope.envelope_id),
-                "record": str(self._published.path),
             },
         )
         return ModelHandlerOutput.for_effect(
@@ -710,9 +560,7 @@ class HandlerDeployPublishMonitor:
                 "timed_out": 0.0,
                 "rolled_back": 0.0,
                 "rebuild_rejected": 0.0,
-                "rebuild_published": 0.0,
                 "duplicate_skipped": 1.0,
-                "pending_depth": self._pending_depth(command.runtime_lane.value),
             },
         )
 
@@ -776,35 +624,13 @@ class HandlerDeployPublishMonitor:
             },
         )
 
-    async def publish_rebuild_command(self, command: ModelDeployPublishCommand) -> None:
-        """Publish the signed rebuild command and record it. Does not wait for an answer.
-
-        The answer arrives on the agent's completion or rejection topic, usually after
-        this effect's container has been recreated by the rebuild itself, and is read
-        by the durable arms of :meth:`handle` (OMN-18143 AC3).
-        """
+    async def publish_and_monitor(
+        self, command: ModelDeployPublishCommand
+    ) -> ModelRedeployResult:
+        """Publish the rebuild command and wait for the matching completion event."""
         corr_id = str(command.correlation_id)
 
-        # A single durable decision precedes signing and publishing. Independent
-        # agents/CI must use this decision, not each re-evaluate changing health.
-        # Only dev CI rebuilds migrate here; other deployment lifecycles retain
-        # their existing gates and wire shape.
-        dev_route = None
-        requester = re.fullmatch(r"gha/([a-z][a-z0-9_]*)/.+", command.requested_by)
-        if command.dev_deploy_protocol is not None:
-            if command.runtime_lane is not EnumRuntimeLane.DEV or requester is None:
-                raise ValueError("health routing requires a dev CI requester")
-            dev_route = self._dev_routes.choose(
-                command.correlation_id,
-                request_fingerprint=hashlib.sha256(
-                    command.model_dump_json().encode()
-                ).hexdigest(),
-                repository=requester.group(1),
-                now=datetime.now(UTC),
-            )
-
         rebuild_command = ModelDeployRebuildCommand(
-            dev_deploy_route=dev_route,
             correlation_id=corr_id,
             requested_by=command.requested_by,
             scope=command.scope,
@@ -817,6 +643,52 @@ class HandlerDeployPublishMonitor:
             requested_at=command.requested_at,
         )
 
+        # Resolved by whichever terminal fact arrives first for THIS correlation: the
+        # agent's completion, or its rejection (OMN-19242). Until the rejection arm
+        # existed the monitor waited the full timeout after the agent had already
+        # refused the command, which held the record past the consumer's poll budget.
+        completion_future: asyncio.Future[
+            ModelDeployRebuildCompleted | ModelDeployRebuildRejected
+        ] = asyncio.get_event_loop().create_future()
+
+        async def _on_completion(message: Any) -> None:
+            if completion_future.done():
+                return
+            try:
+                payload = _decode_message(message.value)
+                if payload.get("correlation_id", "") != corr_id:
+                    return  # different rebuild, ignore
+                payload = _normalize_completion_payload(payload)
+                completion_future.set_result(ModelDeployRebuildCompleted(**payload))
+            except Exception as exc:  # boundary-ok: bus message parse
+                logger.warning(
+                    "Failed to parse rebuild-completed event: %s", exc, exc_info=True
+                )
+
+        async def _on_rejection(message: Any) -> None:
+            if completion_future.done():
+                return
+            try:
+                payload = _decode_message(message.value)
+                if str(payload.get("correlation_id", "")) != corr_id:
+                    return  # a different command's rejection, ignore
+                completion_future.set_result(ModelDeployRebuildRejected(**payload))
+            except Exception as exc:  # boundary-ok: bus message parse
+                logger.warning(
+                    "Failed to parse rebuild-rejected event: %s", exc, exc_info=True
+                )
+
+        unsubscribe = await self._bus.subscribe(
+            TOPIC_REBUILD_COMPLETED,
+            on_message=_on_completion,
+            group_id=f"redeploy-deploy-effect-{corr_id[:8]}",
+        )
+        unsubscribe_rejected = await self._bus.subscribe(
+            TOPIC_REBUILD_REJECTED,
+            on_message=_on_rejection,
+            group_id=f"redeploy-deploy-effect-rejected-{corr_id[:8]}",
+        )
+
         # OMN-18121: an unstated ref is OMITTED from the wire, never sent as a
         # literal or as null. The deploy agent's own ModelRebuildRequested
         # defaults git_ref from DEPLOY_AGENT_TRACKING_REF, the branch the target
@@ -825,8 +697,6 @@ class HandlerDeployPublishMonitor:
         # ref this side invented is what reset the shared deploy clone onto the
         # release branch five times.
         rebuild_payload = rebuild_command.model_dump(mode="json")
-        if rebuild_payload.get("dev_deploy_route") is None:
-            rebuild_payload.pop("dev_deploy_route", None)
         if rebuild_payload.get("git_ref") is None:
             rebuild_payload.pop("git_ref", None)
         # OMN-19270: likewise an unknown request time is omitted, so the agent
@@ -834,32 +704,11 @@ class HandlerDeployPublishMonitor:
         if rebuild_payload.get("requested_at") is None:
             rebuild_payload.pop("requested_at", None)
         command_payload = _sign_envelope(rebuild_payload)
-        # Staged before the publish, so a completion that overtakes the record write
-        # below can still be settled with this command's rollback target. A staged
-        # command does not count as published (OMN-18143).
-        self._published.stage(
-            command.correlation_id,
-            runtime_lane=command.runtime_lane.value,
-            git_ref=command.git_ref,
-            rollback_target=command.rollback_target,
-            smoke_test=command.smoke_test,
-        )
-        publish_started_at = datetime.now(UTC)
         await self._bus.publish(
             TOPIC_REBUILD_REQUESTED,
             key=corr_id.encode(),
             value=json.dumps(command_payload).encode(),
             headers=_headers_for(TOPIC_REBUILD_REQUESTED, command.correlation_id),
-        )
-        # Recorded only once the publish returned, so a publish that raised leaves no
-        # record and its redelivery is published (OMN-19377 AC4).
-        self._published.record(
-            command.correlation_id,
-            runtime_lane=command.runtime_lane.value,
-            git_ref=command.git_ref,
-            rollback_target=command.rollback_target,
-            smoke_test=command.smoke_test,
-            publish_started_at=publish_started_at,
         )
         logger.info(
             "Redeploy command published",
@@ -872,6 +721,102 @@ class HandlerDeployPublishMonitor:
                 "image_digest": command.image_digest,
                 "topic": TOPIC_REBUILD_REQUESTED,
             },
+        )
+
+        start_time = time.monotonic()
+        timed_out = False
+        outcome: ModelDeployRebuildCompleted | ModelDeployRebuildRejected | None = None
+        try:
+            outcome = await asyncio.wait_for(completion_future, timeout=self._timeout_s)
+        except TimeoutError:
+            timed_out = True
+            logger.error(
+                "Redeploy timed out after %ss waiting for correlation_id=%s",
+                self._timeout_s,
+                corr_id,
+            )
+        finally:
+            await unsubscribe()
+            await unsubscribe_rejected()
+
+        elapsed = time.monotonic() - start_time
+
+        if isinstance(outcome, ModelDeployRebuildRejected):
+            logger.warning(
+                "Deploy agent rejected the command; ending the wait",
+                extra={
+                    "correlation_id": corr_id,
+                    "reason": outcome.reason.value,
+                    "elapsed_seconds": elapsed,
+                },
+            )
+            return ModelRedeployResult(
+                correlation_id=corr_id,
+                success=False,
+                status=EnumRedeployStatus.FAILED,
+                duration_seconds=elapsed,
+                timed_out=False,
+                rejection_reason=outcome.reason,
+                errors=[
+                    f"Deploy agent rejected the command: {outcome.reason.value} "
+                    f"(correlation_id={corr_id})"
+                ],
+            )
+        completed = outcome
+
+        if timed_out or completed is None:
+            return ModelRedeployResult(
+                correlation_id=corr_id,
+                success=False,
+                status=EnumRedeployStatus.FAILED,
+                duration_seconds=elapsed,
+                timed_out=True,
+                errors=[
+                    f"Timed out after {self._timeout_s}s waiting for deploy agent "
+                    f"completion (correlation_id={corr_id})"
+                ],
+            )
+
+        phase_results: dict[str, str] = {}
+        if completed.phase_results:
+            phase_results = {
+                "git": completed.phase_results.git.value,
+                "core": completed.phase_results.core.value,
+                "runtime": completed.phase_results.runtime.value,
+                "verification": completed.phase_results.verification.value,
+                "publish": completed.phase_results.publish.value,
+            }
+
+        duration = (
+            completed.duration_seconds if completed.duration_seconds > 0 else elapsed
+        )
+        success = completed.status == EnumRedeployStatus.SUCCESS
+
+        logger.info(
+            "Redeploy completed",
+            extra={
+                "correlation_id": corr_id,
+                "status": completed.status,
+                "duration_seconds": duration,
+                "git_sha": completed.git_sha,
+                "services_restarted": completed.services_restarted,
+            },
+        )
+
+        return ModelRedeployResult(
+            correlation_id=corr_id,
+            success=success,
+            status=completed.status,
+            duration_seconds=duration,
+            git_sha=completed.git_sha,
+            runtime_lane=completed.runtime_lane,
+            image_ref=completed.image_ref,
+            image_digest=completed.image_digest,
+            services_restarted=completed.services_restarted,
+            phase_results=phase_results,
+            errors=completed.errors,
+            timed_out=False,
+            health_checks=list(completed.health_checks),
         )
 
     def rollback(
