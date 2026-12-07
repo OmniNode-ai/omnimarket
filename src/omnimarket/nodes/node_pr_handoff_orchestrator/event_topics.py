@@ -17,11 +17,13 @@ from collections.abc import Mapping
 from pydantic import BaseModel
 
 from omnimarket.events.topics import (
+    CODE_GRAPH_LOOKUP_REQUESTED_TOPIC_V1,
     PR_HANDOFF_ACCEPTED_TOPIC_V1,
     PR_HANDOFF_FAILED_TOPIC_V1,
     PR_HANDOFF_HANDED_OFF_TOPIC_V1,
     PR_HANDOFF_LEDGER_APPEND_REQUESTED_TOPIC_V1,
 )
+from omnimarket.models.model_code_graph_lookup import ModelCodeGraphLookupCommand
 from omnimarket.models.pr_handoff import (
     ModelPrHandoffAccepted,
     ModelPrHandoffFailed,
@@ -34,6 +36,7 @@ PR_HANDOFF_EVENT_TOPICS: Mapping[type[BaseModel], str] = {
     ModelPrHandoffHandedOff: PR_HANDOFF_HANDED_OFF_TOPIC_V1,
     ModelPrHandoffFailed: PR_HANDOFF_FAILED_TOPIC_V1,
     ModelPrHandoffLedgerAppendCommand: PR_HANDOFF_LEDGER_APPEND_REQUESTED_TOPIC_V1,
+    ModelCodeGraphLookupCommand: CODE_GRAPH_LOOKUP_REQUESTED_TOPIC_V1,
 }
 
 

@@ -21,6 +21,7 @@ from uuid import UUID, uuid4, uuid5
 
 from omnibase_core.models.dispatch.model_handler_output import ModelHandlerOutput
 
+from omnimarket.models.model_code_graph_lookup import ModelCodeGraphLookupCommand
 from omnimarket.models.pr_handoff import (
     ModelPrHandoffAccepted,
     ModelPrHandoffFailed,
@@ -110,6 +111,7 @@ class HandlerPrHandoffOrchestrator:
         | ModelPrHandoffHandedOff
         | ModelPrHandoffFailed
         | ModelPrHandoffLedgerAppendCommand
+        | ModelCodeGraphLookupCommand
     ]:
         """Apply one message to its PR's handoff row; return what to publish, in order."""
         key = request.handoff_key

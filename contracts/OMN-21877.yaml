@@ -71,3 +71,25 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/unit/nodes/node_pr_landing_decision_compute/test_landing_merged_tree_replay.py tests/unit/nodes/node_pr_landing_decision_compute/test_landing_merged_tree_gate.py -q --no-cov"
         cwd: "."
+  - id: "dod-impact-step-001"
+    description: "The impact step's fixture-pinned chain tests exist and bind the exact table, zero answers, duplicate, late, superseded and unasked cases"
+    source: "generated"
+    checks:
+      - check_type: "command"
+        check_value: "grep -c 'async def test_' tests/chains/pr_handoff/test_impact_step.py"
+  - id: "dod-impact-step-002"
+    description: "The orchestrator contract declares the lookup command it publishes and the answer it consumes"
+    source: "generated"
+    checks:
+      - check_type: "command"
+        check_value: "grep -c 'code-graph-lookup' src/omnimarket/nodes/node_pr_handoff_orchestrator/contract.yaml"
+  - id: "dod-impact-step-integration-proof"
+    description: >-
+      The pushed head ran the impact-step chain tests and the handoff orchestrator contract tests on a lab host
+      through the lab work runner and exited 0. Hosted CI cannot reach the lab, so only the local Done gate runs this.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-21877 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/chains/pr_handoff tests/unit/nodes/node_pr_handoff_orchestrator -q --no-cov -m "not kafka"'
+        cwd: "."
