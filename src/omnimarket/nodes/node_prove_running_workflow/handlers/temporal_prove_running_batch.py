@@ -20,6 +20,10 @@ from temporalio.common import RetryPolicy, WorkflowIDReusePolicy
 from temporalio.exceptions import ChildWorkflowError, WorkflowAlreadyStartedError
 
 with workflow.unsafe.imports_passed_through():
+    from omnimarket.models.temporal_run_bounds import (
+        ACTIVITY_SCHEDULE_TO_START,
+        DEFAULT_EXECUTION_TIMEOUT,
+    )
     from omnimarket.nodes.node_prove_running_workflow.handlers.handler_prove_running_rows import (
         alarm_result_kind,
     )
@@ -127,6 +131,7 @@ class ProveRunningBatchWorkflow:
                     BATCH_ACTIVITY_NAME,
                     args=[list(argv), step_input.model_dump_json()],
                     start_to_close_timeout=timedelta(seconds=plan.step_timeout_seconds),
+                    schedule_to_start_timeout=ACTIVITY_SCHEDULE_TO_START,
                     retry_policy=RetryPolicy(maximum_attempts=plan.step_max_attempts),
                 )
             )
@@ -139,6 +144,7 @@ class ProveRunningBatchWorkflow:
                     EARLIER_ACTIVITY_NAME,
                     args=[change.workflow_id],
                     start_to_close_timeout=timedelta(seconds=EARLIER_TIMEOUT_SECONDS),
+                    schedule_to_start_timeout=ACTIVITY_SCHEDULE_TO_START,
                     retry_policy=RetryPolicy(maximum_attempts=plan.step_max_attempts),
                 )
             )
@@ -198,6 +204,7 @@ class ProveRunningBatchWorkflow:
                         id=child_id,
                         id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
                         task_queue=info.task_queue,
+                        execution_timeout=DEFAULT_EXECUTION_TIMEOUT,
                         result_type=str,
                     )
                 except WorkflowAlreadyStartedError:

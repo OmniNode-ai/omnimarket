@@ -16,6 +16,7 @@ from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
 
 with workflow.unsafe.imports_passed_through():
+    from omnimarket.models.temporal_run_bounds import ACTIVITY_SCHEDULE_TO_START
     from omnimarket.nodes.node_prove_running_workflow.handlers.step_runner import (
         run_step_process,
     )
@@ -76,6 +77,7 @@ class ProveRunningWorkflow:
                     ACTIVITY_NAME,
                     args=[list(argv), step_input.model_dump_json()],
                     start_to_close_timeout=timedelta(seconds=plan.step_timeout_seconds),
+                    schedule_to_start_timeout=ACTIVITY_SCHEDULE_TO_START,
                     heartbeat_timeout=timedelta(seconds=60),
                     retry_policy=RetryPolicy(
                         maximum_attempts=plan.step_max_attempts,

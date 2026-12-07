@@ -51,6 +51,10 @@ from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus, workspac
 from omnimarket.models.floor_projection import ModelFloorProjectionReadOverlay
 from omnimarket.models.integration_reading import ModelIntegrationReadingBatch
 from omnimarket.models.model_merged_change_reading import ModelMcrResult
+from omnimarket.models.temporal_run_bounds import (
+    DEFAULT_EXECUTION_TIMEOUT,
+    schedule_execution_timeout,
+)
 from omnimarket.nodes.node_prove_running_workflow.handlers import (
     HandlerProveRunningRows,
     HandlerProveRunningStarter,
@@ -183,6 +187,9 @@ def build_schedule(cfg: dict[str, Any], task_queue: str) -> Schedule:
             build_batch_plan(cfg).model_dump_json(),
             id=batch["schedule_id"],
             task_queue=task_queue,
+            execution_timeout=schedule_execution_timeout(
+                timedelta(seconds=int(batch["interval_seconds"]))
+            ),
         ),
         spec=ScheduleSpec(
             intervals=[
@@ -496,6 +503,7 @@ async def start_changes(
                 plan.model_dump_json(),
                 id=change.workflow_id,
                 task_queue=task_queue,
+                execution_timeout=DEFAULT_EXECUTION_TIMEOUT,
                 id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
                 id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
             )
