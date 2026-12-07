@@ -185,6 +185,31 @@ def test_the_r3_install_renders_the_overlay_root_line(tmp_path: Path) -> None:
     assert f'"ONEX_SKILL_OVERLAY_ROOTS={tmp_path}/ov"' in service
 
 
+def test_the_r2_install_renders_the_overlay_root_line(tmp_path: Path) -> None:
+    """The R2 service carries the overlay root its delegation run finds the local tier under (OMN-23172)."""
+    unit = "scenario-r2-systemd"
+    entry = "src/omnimarket/nodes/node_delegation_scenario_r2_effect/runtime_scenario_r2_tick.py"
+    path, revision = _checkout(tmp_path, entry)
+    result = HandlerRegistryUnits(base.Recorder()).handle(
+        base.request(
+            tmp_path,
+            unit=unit,
+            mode="install",
+            project_path=str(path),
+            expected_revision=revision,
+            path_overrides={"ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "ov")},
+            ledger_host_name="h201",
+            workspace_config_root=str(tmp_path / "config"),
+        )
+    )
+    assert result.status == "success", result.stderr
+    unit_dir = tmp_path / "home" / ".config/systemd/user"
+    service = (unit_dir / "onex-delegation-scenario-r2.service").read_text(
+        encoding="utf-8"
+    )
+    assert f'"ONEX_SKILL_OVERLAY_ROOTS={tmp_path}/ov"' in service
+
+
 @pytest.mark.parametrize("unit", sorted(UNITS))
 def test_an_install_without_the_required_host_name_is_refused(
     tmp_path: Path, unit: str

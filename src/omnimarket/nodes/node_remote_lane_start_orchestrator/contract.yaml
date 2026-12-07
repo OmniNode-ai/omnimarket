@@ -86,6 +86,9 @@ runtime_dispatch:
   terminal_events:
     success: "onex.evt.omnimarket.remote-lane-start-completed.v1"
     failure: "onex.evt.omnimarket.remote-lane-start-failed.v1"
+  on_demand:
+    command: uv run onex node node_remote_lane_start_orchestrator --help
+    owner: OmniNode Platform Team
 published_events:
   - event_type: ModelRemoteLaneStartResult
     topic: onex.evt.omnimarket.remote-lane-start-completed.v1

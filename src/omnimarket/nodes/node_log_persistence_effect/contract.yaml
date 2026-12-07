@@ -52,6 +52,15 @@ event_bus:
     - onex.evt.omnimarket.delegate-skill-failed.v1
   publish_topics:
     - onex.evt.omnimarket.log-persistence-completed.v1
+    # OMN-26860: the address the consume boundary answers at when a record on a
+    # subscribed topic fails for good. APPENDED, never prepended: the success
+    # terminal is the top-level terminal_event.
+    - onex.evt.omnimarket.log-persistence-failed.v1
+  # OMN-26860: a record this handler rejects is routed here as a durable failure
+  # signal instead of the platform quarantine fallback the runtime logs at ERROR
+  # for a contract that declares none.
+  dlq_topics:
+    - onex.dlq.omnimarket.log-persistence-malformed.v1
 
 descriptor:
   node_archetype: effect
@@ -75,3 +84,20 @@ externally_produced_topics:
 # No node contract subscribes to these; they leave the ONEX node graph here.
 externally_consumed_topics:
   - onex.evt.omnimarket.log-persistence-completed.v1
+  - onex.evt.omnimarket.log-persistence-failed.v1
+
+# OMN-26860: the runtime principal publishes the failure terminal.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.log-persistence-failed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.log-persistence-failed.v1, operation: DESCRIBE}
+
+# OMN-26860: the runtime answers a failed EVENT consumption only at exactly one
+# declared failure terminal (_resolve_boundary_terminal_answer_topic). Declared
+# under runtime_dispatch beside the success terminal, the site both the boundary
+# and the broker read through extract_terminal_event_topics.
+runtime_dispatch:
+  terminal_events:
+    success: onex.evt.omnimarket.log-persistence-completed.v1
+    failure: onex.evt.omnimarket.log-persistence-failed.v1

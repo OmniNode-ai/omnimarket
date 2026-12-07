@@ -6,29 +6,32 @@ The rule is the one the host applies to its run directories, applied to the entr
 skip: an entry that sits directly under a declared temp directory is removed when
 
 * its owner is the user running the pass,
-* no live process holds it (a process whose working directory is inside it, or whose command line,
-  environment or open files name it),
-* nothing under it was modified inside the retention window (the long window, or the short one once
-  the filesystem holding the directory is past the pressure mark), and
+* a fresh process read before removal finds no working directory, command, environment or open file
+  that holds it,
+* nothing under it has a modification or change time inside the retention window,
+* it contains no declared lock name or kernel-locked inode, and
 * it holds no socket, pipe or other filesystem, because a live daemon may be listening there.
 
+The filesystem enters the shorter retention window when either byte or inode use reaches the pressure mark.
 A directory is removed whole and a symlink is removed itself, never its target. A package store is
 emptied, oldest version directory first, only when its filesystem is past the pressure mark, it is
 over its declared ceiling and no live process names it: the store's index refers to the files in
 it, so a partial eviction would leave an index row without a file.
 
-Without a readable ``/proc`` nothing is removed, because a held entry cannot be ruled out.
+Retention requires a readable process and kernel lock table.
 """
 
 from __future__ import annotations
 
 import contextlib
+import fnmatch
 import os
 import re
 import shutil
 import stat
+import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -73,21 +76,23 @@ class ProcessReferences:
     environment, working directory and open files) and each command line alone."""
 
     directories: list[Path] = field(default_factory=list)
-    blobs: list[str] = field(default_factory=list)
-    commands: list[str] = field(default_factory=list)
+    blobs: list[str] = field(default_factory=list, repr=False)
+    commands: list[str] = field(default_factory=list, repr=False)
     unreadable: list[int] = field(
         default_factory=list
     )  # same-user processes that refused a read
+    locks: frozenset[tuple[int, int]] = (
+        frozenset()
+    )  # (device, inode) of kernel-locked files
 
 
 def read_process_references() -> ProcessReferences | None:
     """The working directory of every readable process and its command line, environment and fd links.
 
-    None when ``/proc`` is not readable. A process of another user that cannot be read contributes
-    nothing, and the owner check keeps that user's entries out of reach. A process of the running user
-    that refuses a read is listed in ``unreadable``: it may hold an entry the pass cannot see, and a
-    login manager or a session of the running user is commonly such a process, so the pass reports the
-    count (``unreadable_count``) with its result and does not stop on it.
+    None when the process or kernel lock table cannot be read. A process of another user that
+    cannot be read contributes nothing, and the owner check keeps that user's entries out of reach.
+    A process of the running user that refuses a read is listed in ``unreadable``: it may hold an
+    entry the pass cannot see, so the pass reports the count (``unreadable_count``) with its result.
     """
     proc = Path("/proc")
     if not (proc / "self").is_dir():
@@ -137,12 +142,35 @@ def read_process_references() -> ProcessReferences | None:
         if refused and same_user:
             found.unreadable.append(int(entry.name))
         found.blobs.append("\n".join(parts))
-    return found
+    try:
+        lock_table = (proc / "locks").read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return None
+    lock_set: set[tuple[int, int]] = set()
+    for line in lock_table.splitlines():
+        parts = line.split()
+        if len(parts) < 7:
+            continue
+        try:
+            major, minor, inode = parts[5].split(":")
+            device = os.makedev(int(major, 16), int(minor, 16))
+            lock_set.add((device, int(inode)))
+        except (ValueError, OSError):
+            continue
+    return replace(found, locks=frozenset(lock_set))
 
 
 def used_percent(path: Path) -> float:
     usage = shutil.disk_usage(path)
-    return 100.0 * usage.used / usage.total if usage.total else 0.0
+    bytes_percent = 100.0 * usage.used / usage.total if usage.total else 0.0
+    with contextlib.suppress(OSError):
+        statvfs = os.statvfs(path)
+        if statvfs.f_files:
+            inode_percent = (
+                100.0 * (statvfs.f_files - statvfs.f_ffree) / statvfs.f_files
+            )
+            return max(bytes_percent, inode_percent)
+    return bytes_percent
 
 
 def load_contract(contract_path: Path = CONTRACT_PATH) -> dict[str, Any]:
@@ -202,14 +230,21 @@ def host_row(
 # ---------------------------------------------------------------------------------------- reading
 
 
-def _check_declared_path(path: str, leaf_names: tuple[str, ...], what: str) -> Path:
+def _check_declared_path(
+    path: str,
+    leaf_names: tuple[str, ...],
+    what: str,
+    leaf_patterns: tuple[str, ...] = (),
+) -> Path:
     declared = Path(path)
     if not declared.is_absolute() or os.path.normpath(path) != path or path == "/":
         raise RefusalError(f"{what} {path!r} must be an absolute, normalised path")
-    if declared.name not in leaf_names:
+    if declared.name not in leaf_names and not any(
+        fnmatch.fnmatchcase(declared.name, pattern) for pattern in leaf_patterns
+    ):
         raise RefusalError(
-            f"{what} {path!r} is named {declared.name!r}; the contract allows only "
-            f"{', '.join(leaf_names)}"
+            f"{what} {path!r} is named {declared.name!r}. The contract allows only "
+            f"leaf names {leaf_names!r} or leaf patterns {leaf_patterns!r}"
         )
     if declared.is_symlink() or os.path.realpath(path) != path:
         raise RefusalError(f"{what} {path!r} is a symlink or sits under one")
@@ -218,15 +253,19 @@ def _check_declared_path(path: str, leaf_names: tuple[str, ...], what: str) -> P
 
 def validate_declarations(
     row: ModelTempRetentionHost, bounds: ModelRetentionBounds
-) -> list[list[re.Pattern[str]]]:
+) -> list[tuple[list[re.Pattern[str]], list[re.Pattern[str]]]]:
     """Refuse every unsafe declaration of a host row before anything is read or removed.
 
-    Returns, for each temp directory in declaration order, its compiled protected-name patterns.
+    Returns, for each temp directory in declaration order, its compiled protected-name and
+    lock-name patterns.
     """
-    patterns: list[list[re.Pattern[str]]] = []
+    patterns: list[tuple[list[re.Pattern[str]], list[re.Pattern[str]]]] = []
     for declared in row.temp_roots:
         _check_declared_path(
-            declared.path, bounds.temp_root_leaf_names, "temp directory"
+            declared.path,
+            bounds.temp_root_leaf_names,
+            "temp directory",
+            bounds.temp_root_leaf_patterns,
         )
         compiled: list[re.Pattern[str]] = []
         for pattern in declared.protected_name_patterns:
@@ -236,7 +275,15 @@ def validate_declarations(
                 raise RefusalError(
                     f"protected name pattern {pattern!r} does not compile ({exc})"
                 ) from None
-        patterns.append(compiled)
+        lock_patterns: list[re.Pattern[str]] = []
+        for pattern in declared.lock_name_patterns:
+            try:
+                lock_patterns.append(re.compile(pattern))
+            except re.error as exc:
+                raise RefusalError(
+                    f"lock name pattern {pattern!r} does not compile ({exc})"
+                ) from None
+        patterns.append((compiled, lock_patterns))
     for ceiling in row.store_ceilings:
         _check_declared_path(
             ceiling.path, (bounds.store_leaf_names[ceiling.kind],), "package store"
@@ -248,14 +295,28 @@ def validate_declarations(
 class _Scan:
     newest: float
     special: bool
+    locked: bool = False
 
 
-def _scan(path: Path, root_device: int, stop_after: float) -> _Scan:
-    """The newest modification time anywhere under ``path`` (symlinks not followed), read until it passes
-    ``stop_after``; ``special`` when a socket, pipe, device or other filesystem is inside."""
-    info = path.lstat()
-    newest = info.st_mtime
+def _scan(
+    path: Path,
+    root_device: int,
+    stop_after: float,
+    locks: frozenset[tuple[int, int]] = frozenset(),
+    lock_patterns: tuple[re.Pattern[str], ...] = (),
+) -> _Scan:
+    """The newest of the times that apply anywhere under ``path`` (symlinks not followed), read until it
+    passes ``stop_after``; ``special`` when a socket, pipe, device or other filesystem is inside;
+    ``locked`` when any inode under it holds a kernel lock or a name matches a lock pattern."""
+    try:
+        info = path.lstat()
+    except OSError:
+        return _Scan(newest=float("inf"), special=False)
+    newest = max(info.st_mtime, info.st_ctime)
     special = info.st_dev != root_device or _is_special(info.st_mode)
+    locked = (info.st_dev, info.st_ino) in locks or any(
+        p.fullmatch(path.name) for p in lock_patterns
+    )
     stack = [path] if stat.S_ISDIR(info.st_mode) else []
     while stack and newest < stop_after:
         directory = stack.pop()
@@ -269,14 +330,18 @@ def _scan(path: Path, root_device: int, stop_after: float) -> _Scan:
                             "inf"
                         )  # an unreadable child counts as just touched
                         continue
-                    newest = max(newest, child.st_mtime)
+                    newest = max(newest, child.st_mtime, child.st_ctime)
                     if child.st_dev != root_device or _is_special(child.st_mode):
                         special = True
+                    if (child.st_dev, child.st_ino) in locks or any(
+                        p.fullmatch(entry.name) for p in lock_patterns
+                    ):
+                        locked = True
                     if stat.S_ISDIR(child.st_mode):
                         stack.append(Path(entry.path))
         except OSError:
             newest = float("inf")
-    return _Scan(newest=newest, special=special)
+    return _Scan(newest=newest, special=special, locked=locked)
 
 
 def _is_special(mode: int) -> bool:
@@ -378,6 +443,7 @@ def _remove(path: Path, uid: int) -> None:
 def _pass_root(
     declared: ModelTempRoot,
     protected: list[re.Pattern[str]],
+    lock_patterns: tuple[re.Pattern[str], ...],
     row: ModelTempRetentionHost,
     bounds: ModelRetentionBounds,
     *,
@@ -386,10 +452,16 @@ def _pass_root(
     dry_run: bool,
     refs: ProcessReferences,
     used: Callable[[Path], float],
+    deadline: float | None,
+    clock: Callable[[], float],
     out: dict[str, Any],
+    refresh: Callable[[], ProcessReferences | None],
 ) -> None:
     root = _check_declared_path(
-        declared.path, bounds.temp_root_leaf_names, "temp directory"
+        declared.path,
+        bounds.temp_root_leaf_names,
+        "temp directory",
+        bounds.temp_root_leaf_patterns,
     )
     if not root.is_dir():
         out["refused"].append(f"{root}: not a directory, so nothing was read")
@@ -400,7 +472,13 @@ def _pass_root(
     cutoff = now - hours * 3600
     held = _held_names(root, refs)
     device = root.lstat().st_dev
-    for entry in sorted(root.iterdir(), key=lambda item: item.name):
+    locks = refs.locks
+    entries = sorted(root.iterdir(), key=lambda item: item.name)
+    for index, entry in enumerate(entries):
+        if deadline is not None and clock() >= deadline:
+            out["deferred"] += len(entries) - index
+            out["budget_exhausted"] = True
+            break
         try:
             info = entry.lstat()
         except OSError:
@@ -411,12 +489,29 @@ def _pass_root(
         if entry.name in held:
             out["busy"].append(str(entry))
             continue
-        scan = _scan(entry, device, cutoff)
-        if scan.special or scan.newest >= cutoff:
+        scan = _scan(entry, device, cutoff, locks, lock_patterns)
+        if scan.special or scan.newest >= cutoff or scan.locked:
             out["kept"] += 1
             continue
         size = tree_bytes(entry)
         if not dry_run:
+            # A process can open or lock an entry during the initial scan.
+            fresh = refresh()
+            if fresh is None:
+                out["errors"].append(
+                    f"{root}: process references unreadable; skipped remaining entries"
+                )
+                return
+            out["unreadable"] = max(out["unreadable"], len(fresh.unreadable))
+            held = _held_names(root, fresh)
+            locks = fresh.locks
+            if entry.name in held:
+                out["busy"].append(str(entry))
+                continue
+            rescan = _scan(entry, device, cutoff, locks, lock_patterns)
+            if rescan.special or rescan.newest >= cutoff or rescan.locked:
+                out["kept"] += 1
+                continue
             try:
                 _remove(entry, uid)
             except OSError as exc:
@@ -495,8 +590,11 @@ def run_pass(
     references: Callable[[], ProcessReferences | None] = read_process_references,
     used_percent: Callable[[Path], float] = used_percent,
     list_cap: int = LIST_CAP,
+    budget_seconds: float | None = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> ModelRetentionPass:
     """One pass over one host's declared temp directories and stores."""
+    deadline = clock() + budget_seconds if budget_seconds is not None else None
     out: dict[str, Any] = {
         "removed": [],
         "busy": [],
@@ -505,6 +603,8 @@ def run_pass(
         "stores": [],
         "windows": {},
         "kept": 0,
+        "deferred": 0,
+        "budget_exhausted": False,
         "freed": 0,
         "unreadable": 0,
     }
@@ -514,18 +614,32 @@ def run_pass(
     # long scan of an earlier one is seen by the next.
     roots = list(zip(row.temp_roots, protected, strict=True))
     for index in range(len(roots) + len(row.store_ceilings)):
+        # The first root checks the deadline before its first entry. Check it here before
+        # preparing any subsequent root or store, even if the previous root finished.
+        if out["budget_exhausted"] or (
+            index > 0 and deadline is not None and clock() >= deadline
+        ):
+            out["budget_exhausted"] = True
+            if index < len(roots):
+                declared, _ = roots[index]
+                # Count names without inspecting any of the entries in this root.
+                with contextlib.suppress(OSError), os.scandir(declared.path) as entries:
+                    out["deferred"] += sum(1 for _ in entries)
+            else:
+                ceiling = row.store_ceilings[index - len(roots)]
+                out["stores"].append(f"{ceiling.path}: skipped, the pass budget ended")
+            continue
         refs = references()
         if refs is None:
-            out["errors"].append(
-                "process references unreadable (no /proc); nothing removed"
-            )
+            out["errors"].append("process references unreadable; retention stopped")
             break
         out["unreadable"] = max(out["unreadable"], len(refs.unreadable))
         if index < len(roots):
-            declared, patterns = roots[index]
+            declared, (patterns, lock_patterns) = roots[index]
             _pass_root(
                 declared,
                 patterns,
+                tuple(lock_patterns),
                 row,
                 bounds,
                 now=now,
@@ -533,7 +647,10 @@ def run_pass(
                 dry_run=dry_run,
                 refs=refs,
                 used=used_percent,
+                deadline=deadline,
+                clock=clock,
                 out=out,
+                refresh=references,
             )
         else:
             _pass_store(
@@ -555,6 +672,8 @@ def run_pass(
         busy=tuple(out["busy"][:list_cap]),
         busy_count=len(out["busy"]),
         kept_count=out["kept"],
+        deferred_count=out["deferred"],
+        budget_exhausted=out["budget_exhausted"],
         unreadable_count=out["unreadable"],
         refused=tuple(out["refused"]),
         windows=out["windows"],
@@ -572,8 +691,6 @@ class HandlerTempRetention:
         now: Callable[[], float] | None = None,
         references: Callable[[], ProcessReferences | None] = read_process_references,
     ) -> None:
-        import time
-
         self.now = now or time.time
         self.references = references
 
@@ -586,4 +703,5 @@ class HandlerTempRetention:
             uid=os.getuid(),
             dry_run=request.dry_run,
             references=self.references,
+            budget_seconds=request.budget_seconds,
         )

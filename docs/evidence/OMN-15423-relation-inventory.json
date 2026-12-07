@@ -9099,6 +9099,7 @@
         "node_goal_scope_admission_compute",
         "node_gpu_power_caps_effect",
         "node_host_down_reading_effect",
+        "node_host_drain_effect",
         "node_host_introspection_announce_effect",
         "node_host_table_keys_ingest_effect",
         "node_host_table_keys_read_effect",
@@ -12040,7 +12041,8 @@
         "node_work_ledger_emit_effect",
         "node_work_ledger_query_effect",
         "node_work_ledger_seq_gap_effect",
-        "node_work_progress_alert_effect"
+        "node_work_progress_alert_effect",
+        "node_worktree_reconcile_effect"
       ],
       "target_schema": "omninode_internal",
       "writers": [
