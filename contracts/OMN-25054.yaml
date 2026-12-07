@@ -1,0 +1,98 @@
+schema_version: 1.0.0
+ticket_id: OMN-25054
+title: 'Make omnimarket PR 5678 run where it belongs: the work-state projection floor lane list handles one run on the dev runtime on h201'
+summary: The scheduled work-state projection in the runtime now publishes the projection as the work_state floor projection after its run, as the node's own CLI did; before this the publish ran only from the CLI, so the dev runtime wrote the file and the projected event but never the bus projection the floor reads. The publish needs a publish overlay that names a bus the runtime may write; with none the tick publishes nothing, and a bus that refuses is logged and leaves the run and its event intact. The installed reading on the dev runtime on h201 and the ledger STATUS row are the lane's, written after the change runs there.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn25054-ac1
+  statement: a STATUS row on the rolling ledger reads kv pr=omnimarket#5678 installed=<host>:<revision> observed=<what ran> read_at=<UTC>, written by the lane after it read one run of the merged change on the dev runtime on h201 itself
+  acceptance:
+  - id: AC1
+    statement: 'AC1: a STATUS row on the rolling ledger reads kv pr=omnimarket#5678 installed=<host>:<revision> observed=<what ran> read_at=<UTC>, written by the lane after it read one run of the merged change on the dev runtime on h201 itself'
+- id: req-omn25054-ac2
+  statement: the dev runtime on h201 shows one run line, dispatch or health read of the merged change after the install, or the STATUS row names the single cause that keeps it from running and who must act
+  acceptance:
+  - id: AC2
+    statement: 'AC2: the dev runtime on h201 shows one run line, dispatch or health read of the merged change after the install, or the STATUS row names the single cause that keeps it from running and who must act -- falsifier: no run line is found on the dev runtime and the STATUS row names no cause and no actor'
+- id: req-omn25054-ac3
+  statement: 'no host file, unit or plist was edited by hand: every change went through the declared installer, read from the installer''s own receipt'
+  acceptance:
+  - id: AC3
+    statement: 'AC3: no host file, unit or plist was edited by hand: every change went through the declared installer, read from the installer''s own receipt -- falsifier: the STATUS row cites no installer receipt, or the installed revision differs from the one the receipt names'
+evidence_requirements:
+- kind: tests
+  description: The scheduled work-state projection tests pass at the pushed head.
+  command: uv run --frozen pytest tests/nodes/node_work_state_projection_scheduled_effect/test_publishes_floor_projection.py -q -n 0 -p no:cacheprovider --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn25054-ac1
+  description: >-
+    The hosted check compares the snapshot payload with the file written by the same
+    scheduled tick and checks the snapshot topic and key. The h201 observation and
+    ledger STATUS row are recorded after the live read.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: >-
+      uv run --frozen pytest
+      tests/nodes/node_work_state_projection_scheduled_effect/test_publishes_floor_projection.py::test_golden_the_scheduled_tick_publishes_the_projection_it_just_wrote
+      -q -n 0 -p no:cacheprovider --no-cov
+    cwd: .
+- id: dod-omn25054-ac2
+  description: >-
+    The hosted check exercises a broker refusal and verifies the scheduled handler
+    still returns the projected event for that tick and logs the refusal. The h201
+    run is read separately after installation.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: >-
+      uv run --frozen pytest
+      tests/nodes/node_work_state_projection_scheduled_effect/test_publishes_floor_projection.py::test_error_chain_a_bus_that_refuses_leaves_the_run_and_its_event_intact
+      -q -n 0 -p no:cacheprovider --no-cov
+    cwd: .
+- id: dod-omn25054-runtime-settings-route
+  description: >-
+    The hosted container smoke loads the schedule and publish settings through the scheduled
+    handler. It checks the projection reaches the configured state directory and the
+    bus opener receives the configured lane and workspace. The h201 installer receipt
+    is read separately and cited in the STATUS row.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: >-
+      uv run --frozen pytest
+      tests/nodes/node_work_state_projection_scheduled_effect/test_publishes_floor_projection.py::test_runtime_overlays_route_the_scheduled_snapshot
+      -q -n 0 -p no:cacheprovider --no-cov
+    cwd: .
+  - check_type: command
+    check_value: >-
+      packages="$(uv run --frozen python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')" &&
+      libdir="$(basename "$(dirname "$packages")")" &&
+      docker run --rm --network none
+      --mount "type=bind,source=$PWD,target=/checkout,readonly"
+      --mount "type=bind,source=$packages,target=/opt/proof-venv/lib/$libdir/site-packages,readonly"
+      --workdir /checkout --env PYTHONDONTWRITEBYTECODE=1 --env PYTHONPATH=/checkout/src
+      "python:${libdir#python}-slim"
+      sh -ec 'python -m venv --without-pip /opt/proof-venv &&
+      /opt/proof-venv/bin/python -m pytest "$1" -q -n 0 -p no:cacheprovider --no-cov' sh
+      tests/nodes/node_work_state_projection_scheduled_effect/test_publishes_floor_projection.py::test_runtime_overlays_route_the_scheduled_snapshot
+    cwd: .
+- id: dod-omn25054-integration-proof
+  description: The scheduled projection tests run on a lab host at the pushed head, the publish golden chain included; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check. The reading on the dev runtime on h201 after the branch is installed is the lane's ledger STATUS row and the pull request Lab comment.
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25054 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_work_state_projection_scheduled_effect -q --no-cov

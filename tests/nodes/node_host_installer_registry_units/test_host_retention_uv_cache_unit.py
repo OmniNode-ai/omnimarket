@@ -49,7 +49,10 @@ def test_golden_the_unit_declares_its_module_overlay_root_and_host_input() -> No
     assert unit["entry_file"] == ENTRY
     assert unit["probe_argv"] == ["--probe"]
     assert unit["environment"]["ONEX_SKILL_OVERLAY_ROOTS"] == "{overlays_root}"
-    assert unit["environment_inputs"] == {"ONEX_HOST_NAME": "ledger_host_name"}
+    assert unit["environment_inputs"] == {
+        "ONEX_HOST_NAME": "ledger_host_name",
+        "ONEX_RETENTION_ARCHIVE_ROOT": "retention_archive_root",
+    }
     assert unit["required_environment_inputs"] == ["ONEX_HOST_NAME"]
     assert unit["environment_path_overrides"] == ["ONEX_SKILL_OVERLAY_ROOTS"]
     assert unit["environment_refuse_worktree_paths"] == ["ONEX_SKILL_OVERLAY_ROOTS"]

@@ -349,7 +349,11 @@ def test_a_failing_switch_is_reported_not_raised(tmp_path, monkeypatch, command)
     assert result.exception is None or isinstance(result.exception, SystemExit)
     assert result.exit_code == 1
     doc = json.loads(result.output.strip().splitlines()[-1])
-    assert "onex hooks" in str(doc["fix"])
+    verb = "enable" if command == "on" else "disable"
+    assert doc["fix"] == (
+        f"onex hooks {verb} POST_SKILL_DELEGATION_ENFORCER failed; run it yourself "
+        f"to see why, then run onex delegation {command} again."
+    )
 
 
 def test_a_refused_off_leads_with_the_removals_fix(tmp_path, monkeypatch):

@@ -621,6 +621,32 @@ def _c28(s: _Session) -> tuple[ModelCheckClause, ...]:
     )
 
 
+def _providers_called(receipt: Mapping[str, Any] | None) -> set[str]:
+    """Every provider the receipt names: the one that answered and each entry of its attempt list."""
+    if receipt is None:
+        return set()
+    named = {v for v in (_text(receipt.get("provider")),) if v}
+    attempts = receipt.get("attempts")
+    if isinstance(attempts, list):
+        for entry in attempts:
+            value = _text(entry.get("provider")) if isinstance(entry, Mapping) else None
+            if value:
+                named.add(value)
+    return named
+
+
+def _only_chosen_provider_clause(receipt: Mapping[str, Any] | None) -> ModelCheckClause:
+    """A customer's own-key session talks only to the provider the customer chose (OMN-26043)."""
+    called = _providers_called(receipt)
+    return _clause(
+        "only_chosen_provider_called",
+        receipt is not None and len(called) == 1,
+        f"the receipt names one provider, {sorted(called)[0]}, across its route and attempts"
+        if receipt is not None and len(called) == 1
+        else f"the receipt names {sorted(called) or 'no provider'}: exactly one provider may have been called",
+    )
+
+
 def _c29(s: _Session) -> tuple[ModelCheckClause, ...]:
     workflow_id, status, receipt, answered = _healthy(s)
     houses = _house_refs(receipt)
@@ -628,6 +654,7 @@ def _c29(s: _Session) -> tuple[ModelCheckClause, ...]:
     return (
         _completed("completed_under_tenant_key", status, answered, workflow_id),
         _identity_clause("receipt_names_provider_and_model", receipt),
+        _only_chosen_provider_clause(receipt),
         # Own key: the run is not routed through the chain; only the tenant's chosen provider may answer it.
         grade_no_model_named(s.payloads),
         *(
@@ -748,19 +775,32 @@ assert set(_GRADERS) == set(GATEWAY_CHECKS)
 assert set(get_args(CheckId)) >= set(GATEWAY_CHECKS) | set(CUSTOMER_LOCAL_CHECKS)
 
 
+#: The one status a runtime answers while it is still starting; any other answer is the runtime's own reading and is graded.
+STARTING_STATUS: Final = 503
+
+
+def _is_ready(client: ProtocolGatewayClient) -> bool:
+    status = client.call("GET", "/health", auth="none").status
+    return status is not None and status != STARTING_STATUS
+
+
 def _settled(
     client: ProtocolGatewayClient,
     settings: GatewayRunSettings,
     sleep: Callable[[float], None],
     monotonic: Callable[[], float],
 ) -> bool:
-    """Wait up to ``settle_s`` for GET /health to answer; True when it did, so the check is graded rather than read unmeasured."""
+    """Wait up to ``settle_s`` for GET /health to answer other than 503 or nothing; True when it did, so the check is graded.
+
+    A runtime still starting answers 503, which is an answer but not readiness (a scheduled run that began minutes after a
+    recreate read C11's positive control against one). Any other answer, a 401 included, is the runtime's own reading and the check grades it.
+    """
     deadline = monotonic() + settings.settle_s
     while monotonic() < deadline:
-        if client.call("GET", "/health", auth="none").status is not None:
+        if _is_ready(client):
             return True
         sleep(settings.settle_poll_s)
-    return client.call("GET", "/health", auth="none").status is not None
+    return _is_ready(client)
 
 
 def run_gateway_check(
@@ -776,6 +816,15 @@ def run_gateway_check(
 ) -> ModelDelegationCheckReading:
     """Grade one check, or the gateway leg of a customer-local check, by requests to ``client`` alone."""
     head = {"endpoint": client.gateway_url, "tenant_slug": client.tenant_slug}
+    # A run that starts during a recreate waits (bounded) for the runtime to be ready before it grades anything; a runtime
+    # still not ready after the window is a typed not-measured reading, never a pass and never a clause read against a
+    # starting runtime.
+    if not _settled(client, settings, sleep, monotonic):
+        return ModelDelegationCheckReading(
+            **head,
+            not_measured=f"the gateway was not ready: /health did not leave 503 or silence within {settings.settle_s:g} s",
+            not_measured_cause="gateway",
+        )
     waited = False
     while True:
         session = _Session(

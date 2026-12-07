@@ -53,6 +53,8 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: Direct Python invocation by omniclaude's UserPromptSubmit and PreToolUse delegation hook runner.
+  callers:
+    - path: src/omnimarket/nodes/node_onex_setup_effect/cli_delegation.py
   # Claude Code runs the hook on a user's prompt or an Agent/Task call; no topic, timer or host unit does.
   on_demand:
     command: omniclaude's delegation hook runner (onex_delegate_prompts.sh, onex_delegate_subagents.sh), which calls the handlers in process and prints the hook's output

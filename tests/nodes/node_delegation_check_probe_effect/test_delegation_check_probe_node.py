@@ -47,6 +47,7 @@ from omnimarket.nodes.node_delegation_check_probe_effect.models.model_delegation
     ModelBrokenCommandCase,
     ModelDelegateObservation,
     ModelDelegationCheckRequest,
+    ModelDelegationHop,
     ModelRoutingCollection,
     ModelSurfaceObservation,
 )
@@ -83,6 +84,12 @@ READINGS = {
 CLOCK = iter(range(10_000))
 
 
+@pytest.fixture(autouse=True)
+def _leg_off_unless_a_test_turns_it_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests grade the tick without the fall-through leg; the contract's declared setting is switched off here."""
+    monkeypatch.setattr(tick, "contract_fall_through", lambda: None)
+
+
 def _clock() -> datetime:
     return datetime(2026, 11, 23, 20, 0, next(CLOCK) % 60, tzinfo=UTC)
 
@@ -98,6 +105,14 @@ def good_delegation(
         receipt_model=model,
         receipt_endpoint=base,
         attempt_tiers=("local",),
+        attempt_hops=(
+            ModelDelegationHop(
+                tier="local",
+                backend="local-omnipc2-chat",
+                model=model,
+                outcome="accept",
+            ),
+        ),
         accepted_last=True,
         egress_recorded=True,
         model_connects=3,
@@ -210,6 +225,7 @@ def test_c14_reads_pass_on_all_three_rows() -> None:
         and c.name not in ("no_model_named_in_request", "serving_tier_is_chain_pick")
     } == {
         "no_checkout",
+        "receipt_hops_chain_order",
         "row1_local_answer_ends_chain",
         "row2_no_unbindable_tier",
         "row4_reviewer_unmetered",
