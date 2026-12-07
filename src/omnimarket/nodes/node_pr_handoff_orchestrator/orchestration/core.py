@@ -25,6 +25,7 @@ from typing import Protocol
 from uuid import NAMESPACE_OID, UUID, uuid5
 
 from omnimarket.events.pr_state import ModelPrStateEmitRequest
+from omnimarket.models.model_code_graph_lookup import ModelCodeGraphLookupCommand
 from omnimarket.models.pr_handoff import (
     EnumPrHandoffErrorCode,
     EnumPrHandoffLedgerStatus,
@@ -40,6 +41,9 @@ from omnimarket.models.pr_handoff import (
     ModelPrHandoffRequested,
     ModelPrHandoffReviewStatus,
 )
+from omnimarket.nodes.node_pr_handoff_orchestrator.models.model_pr_handoff_impact_answer_ingress import (
+    ModelPrHandoffImpactAnswerIngress,
+)
 from omnimarket.nodes.node_pr_handoff_orchestrator.models.model_pr_handoff_observation_ingress import (
     ModelPrHandoffObservationIngress,
 )
@@ -47,6 +51,9 @@ from omnimarket.nodes.node_pr_handoff_orchestrator.models.model_pr_handoff_workf
     ANSWERED_MEMORY,
     ModelPrHandoffEpisode,
     ModelPrHandoffWorkflowRow,
+)
+from omnimarket.nodes.node_pr_handoff_orchestrator.orchestration import (
+    impact as impact_step,
 )
 
 PR_HANDOFF_NAMESPACE = uuid5(NAMESPACE_OID, "onex.omnimarket.pr-handoff")
@@ -86,11 +93,13 @@ PrHandoffEmission = (
     | ModelPrHandoffHandedOff
     | ModelPrHandoffFailed
     | ModelPrHandoffLedgerAppendCommand
+    | ModelCodeGraphLookupCommand
 )
 PrHandoffMessage = (
     ModelPrHandoffRequested
     | ModelPrHandoffObservationIngress
     | ModelPrHandoffLedgerAppended
+    | ModelPrHandoffImpactAnswerIngress
 )
 
 
@@ -292,7 +301,8 @@ class _Leg:
             self.emit(_failed(request, E.INVALID_REQUEST, S.REFUSED, reason, at))
             return
         deadline = at + timedelta(seconds=request.wait_budget_s)
-        self._move("accepted", deadline_at=deadline)
+        impact = impact_step.plan_impact(request, self.ports.landing_scope)
+        self._move("accepted", deadline_at=deadline, impact=impact)
         self.emit(
             ModelPrHandoffAccepted(
                 correlation_id=request.correlation_id,
@@ -305,6 +315,14 @@ class _Leg:
                 deadline_at=deadline,
             )
         )
+        if impact is not None:
+            for command in impact_step.lookup_commands(request, impact):
+                self.emit(command)
+
+    def record_impact(self, answer: ModelPrHandoffImpactAnswerIngress) -> None:
+        episode = _req(self.episode, "an episode")
+        kept = impact_step.record(_req(episode.impact, "the impact asks"), answer)
+        self._set_episode(episode.model_copy(update={"impact": kept}))
 
     def evaluate(self, now: datetime) -> None:
         episode = _req(self.episode, "an episode")
@@ -337,8 +355,16 @@ class _Leg:
         if decision.verdict is EnumPrHandoffVerdict.READY:
             rows = _req(decision.rows, "the ready decision's rows")
             ledger_id = ledger_request_id_for(request.correlation_id)
+            table = (
+                impact_step.render_table(
+                    episode.impact, request.repo, request.pr_number
+                )
+                if episode.impact is not None
+                else None
+            )
             self._move(
                 "evaluated_ready",
+                impact_table=table,
                 last_decision=decision,
                 ledger_request_id=ledger_id,
                 rows=rows,
@@ -407,6 +433,7 @@ class _Leg:
                         episode.ledger_request_id, "the ledger request id"
                     ),
                     ledger_lines=answer.ledger_lines,
+                    impact_table=episode.impact_table,
                     handed_off_at=at,
                 )
             )
@@ -457,6 +484,8 @@ def message_key(message: PrHandoffMessage) -> str:
         return f"request:{message.correlation_id}"
     if isinstance(message, ModelPrHandoffObservationIngress):
         return f"observed:{message.observed_at}:{message.digest or message.head_sha}"
+    if isinstance(message, ModelPrHandoffImpactAnswerIngress):
+        return f"impact-answer:{message.correlation_id}:{message.status}"
     return (
         f"answer:{message.ledger_request_id}:{message.attempt}:{message.status.value}"
     )
@@ -526,6 +555,24 @@ def _on_answer(leg: _Leg, message: ModelPrHandoffLedgerAppended) -> str | None:
     return None
 
 
+def _on_impact_answer(
+    leg: _Leg, message: ModelPrHandoffImpactAnswerIngress
+) -> str | None:
+    """Keep a code graph answer on the waiting request it was asked for; drop any other."""
+    episode = leg.episode
+    if episode is None:
+        return "an impact answer with no request"
+    if episode.request.correlation_id != message.request_correlation_id:
+        return "an impact answer for another request"
+    if episode.state is not S.WAITING:
+        return f"a late impact answer: the request is {episode.state.value}"
+    reason = impact_step.drop_reason(episode.impact, message)
+    if reason is not None:
+        return reason
+    leg.record_impact(message)
+    return None
+
+
 def run_leg(
     row: ModelPrHandoffWorkflowRow | None,
     message: PrHandoffMessage,
@@ -561,6 +608,8 @@ def run_leg(
             if episode is not None and episode.state is S.WAITING:
                 # A decision is never made earlier than the request it answers.
                 leg.evaluate(max(_observed_at(message), episode.request.requested_at))
+    elif isinstance(message, ModelPrHandoffImpactAnswerIngress):
+        dropped = _on_impact_answer(leg, message)
     else:
         dropped = _on_answer(leg, message)
     if dropped is not None:

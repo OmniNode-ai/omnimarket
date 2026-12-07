@@ -33,6 +33,11 @@ class ModelPrHandoffHandedOff(BaseModel):
     msg_id: str
     ledger_request_id: UUID
     ledger_lines: tuple[int, ...] = ()
+    impact_table: str | None = Field(
+        default=None,
+        max_length=16000,
+        description="The impact step's table at ready (OMN-21877); None when the request named no changed files.",
+    )
     terminal_outcome: Literal["handed_off"] = "handed_off"
     handed_off_at: Annotated[datetime, AwareDatetime]
 

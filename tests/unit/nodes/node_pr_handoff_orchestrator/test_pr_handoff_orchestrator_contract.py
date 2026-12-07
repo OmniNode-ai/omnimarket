@@ -101,6 +101,7 @@ def test_published_events_are_the_event_topic_map() -> None:
         topics.PR_HANDOFF_REQUESTED_TOPIC_V1,
         topics.PR_STATE_OBSERVED_TOPIC_V1,
         topics.PR_HANDOFF_LEDGER_APPENDED_TOPIC_V1,
+        topics.CODE_GRAPH_LOOKUP_ANSWERED_TOPIC_V1,
     }
     with pytest.raises(ValueError, match="not an emission"):
         publish_topic_for(b.request(b.new_cid()))
