@@ -100,6 +100,19 @@ dod_evidence:
   - AC3
   - AC4
   - AC5
+  ac_bindings:
+    - label: AC2
+      criterion_hash: "38230762cebcb4d5f048572f2ba1e4057d586c6d696d98faac616ed228c12649"
+      proposed_by: lane=q-rebind6433-1940c
+    - label: AC3
+      criterion_hash: "0c625da7506ca5b830891486b5b216562ab393c2f22a3f65c954a43800c30232"
+      proposed_by: lane=q-rebind6433-1940c
+    - label: AC4
+      criterion_hash: "539ef3fdb602fc09815904f753712c2e367b082f54bcc361207b3066e44170c5"
+      proposed_by: lane=q-rebind6433-1940c
+    - label: AC5
+      criterion_hash: "2faebbc6ccdabaa7c7b39f447a097f0bf11b36b8962673e00b2146792ce17b2d"
+      proposed_by: lane=q-rebind6433-1940c
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/ci/test_omn25633_ac_bindings.py -q -n 0 --no-cov -p no:cacheprovider
