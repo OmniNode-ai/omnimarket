@@ -220,6 +220,8 @@ class ModelDelegationCheckReading(_Frozen):
     # A gateway-graded check names the gateway address it talked to and the tenant it acted as (OMN-26642).
     endpoint: str | None = None
     tenant_slug: str | None = None
+    # The backend the gateway's receipt says served the request (``<provider>:<model>``), so the fallback share is readable.
+    served_by: str | None = None
 
     def verdict(self) -> EnumCheckVerdict:
         if any(not p.present for p in self.preconditions):
@@ -263,6 +265,7 @@ class ModelDelegationCheckResult(_Frozen):
     # The gateway address and test tenant of a gateway-graded check; the runner is always this node, never a workflow.
     gateway_url: str | None = None
     tenant_slug: str | None = None
+    served_by: str | None = None
     runner: str = "omnimarket-node"
     # Where the chain this check resolved was declared; None when no responders row was served at all.
     chain_source: ModelChainSource | None = None
