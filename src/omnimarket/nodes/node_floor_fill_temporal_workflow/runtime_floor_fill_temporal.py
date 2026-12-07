@@ -312,12 +312,19 @@ def build_schedule(cfg: dict[str, Any], task_queue: str) -> Any:
         raise ValueError(
             "workflow 2's Schedule skips a fire while a run is in progress"
         )
+    plan = build_plan(cfg)
+    # A run that placed lanes waits out the claim window, so its bound is that window plus the three step timeouts:
+    # a run still open past it is stuck, and ends so that Skip stops dropping every later tick.
+    run_bound = timedelta(
+        seconds=plan.rule.claim_window_seconds + 3 * plan.step_timeout_seconds
+    )
     return Schedule(
         action=ScheduleActionStartWorkflow(
             WORKFLOW_NAME,
-            build_plan(cfg).model_dump_json(),
+            plan.model_dump_json(),
             id=str(cfg["schedule_id"]),
             task_queue=task_queue,
+            execution_timeout=run_bound,
         ),
         spec=ScheduleSpec(
             intervals=[
