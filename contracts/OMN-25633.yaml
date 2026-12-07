@@ -6,6 +6,21 @@ is_seam_ticket: false
 interface_change: true
 interfaces_touched:
 - public_api
+context:
+  ac_binding_provenance:
+    dod-omn25633-ac2-ac5-pinned:
+      - label: AC2
+        criterion_hash: "38230762cebcb4d5f048572f2ba1e4057d586c6d696d98faac616ed228c12649"
+        proposed_by: lane=q-g6433-1905c
+      - label: AC3
+        criterion_hash: "0c625da7506ca5b830891486b5b216562ab393c2f22a3f65c954a43800c30232"
+        proposed_by: lane=q-g6433-1905c
+      - label: AC4
+        criterion_hash: "539ef3fdb602fc09815904f753712c2e367b082f54bcc361207b3066e44170c5"
+        proposed_by: lane=q-g6433-1905c
+      - label: AC5
+        criterion_hash: "2faebbc6ccdabaa7c7b39f447a097f0bf11b36b8962673e00b2146792ce17b2d"
+        proposed_by: lane=q-g6433-1905c
 requirements:
 - id: req-omn25633-codex-routing
   statement: Apply the Codex model and effort ruling at lane dispatch.
@@ -76,4 +91,16 @@ dod_evidence:
   - check_type: command
     check_value: bash -ec 'cd "${CODEX_ROUTING_PLUGIN_WORKTREE:?}"; uv run --no-project --with-requirements tests/skill_suites_requirements.txt python -B -m pytest plugins/omni/skills/remote-lane/tests
       -q -p no:cacheprovider -k codex'
+    cwd: .
+- id: dod-omn25633-ac2-ac5-pinned
+  description: AC2 to AC5 are not delivered by this change; it delivers the node (AC1) only. The remote-lane runner and lane-brief changes (AC2, AC3) live in the paired plugin change, and the install and Lab-line readings (AC4, AC5) are read from the ledger and the pull requests. This item pins the four criteria at their live hash so the criteria-drift check sees every live criterion bound, and proves no delivery. Their falsifiers are the local_done_gate items below, which the hosted check cannot run.
+  source: manual
+  binds_ac:
+  - AC2
+  - AC3
+  - AC4
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omn25633_ac_bindings.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
