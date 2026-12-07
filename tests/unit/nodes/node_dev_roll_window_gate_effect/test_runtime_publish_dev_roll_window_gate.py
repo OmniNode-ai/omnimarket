@@ -3,7 +3,7 @@
 """The gate's release reaches the bus through the runtime's own result normalization (OMN-26501).
 
 The tick handler the contract declares must hand the runtime the released commands in a shape the runtime
-publishes with the multi-event (def-B fan-out) seam at its default, OFF. With the seam OFF the runtime drops
+publishes. Until omnibase_infra#6477 (OMN-26800) the multi-event (def-B fan-out) seam defaulted OFF, and with it OFF the runtime dropped
 a bare ``Sequence[BaseModel]`` return (``output_events=[]``, status SUCCESS), so a gate that returned its
 released commands as a list marked them released in its own state, published none of them, and held every later
 command behind a roll the agent never saw until the completion deadline abandoned it (dev, 2026-11-23: rolls
@@ -54,13 +54,6 @@ CONTRACT = (
 )
 
 
-@pytest.fixture(autouse=True)
-def seam_at_its_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The runtime ships with the fan-out seam OFF; prove the test runs in that state."""
-    monkeypatch.delenv(handler_wiring.ENV_MULTI_EVENT_PUBLISH_SEAM, raising=False)
-    assert handler_wiring.multi_event_seam_enabled() is False
-
-
 def a_tick(gate: Gate) -> ModelRuntimeTick:
     return ModelRuntimeTick(
         now=gate.clock.now,
@@ -102,7 +95,7 @@ def declared_tick_handler(gate: Gate, *, policy=POLICY) -> object:
 
 
 def published_by_the_runtime(result: object) -> list[BaseModel]:
-    """What the runtime publishes for one handler return: the real normalization, the seam at its default."""
+    """What the runtime publishes for one handler return: the real normalization."""
     dispatched = handler_wiring._normalize_handler_result(
         result, {"payload": {}}, "ModelRuntimeTick", EnumNodeKind.EFFECT
     )
@@ -123,12 +116,17 @@ def commands_in(published: list[BaseModel]) -> list[ModelDeployPublishCommand]:
     return [m for m in published if isinstance(m, ModelDeployPublishCommand)]
 
 
-def test_control_a_bare_sequence_return_is_dropped_by_the_runtime_with_the_seam_off() -> (
-    None
-):
-    """Positive control: the failure mode this file guards is real, not an artifact of the helper."""
-    assert published_by_the_runtime([command(number=1)]) == []
-    assert published_by_the_runtime(command(number=1)) != []
+def test_control_the_runtime_publishes_a_bare_sequence_and_a_single_return() -> None:
+    """Positive control: the helper reads what the runtime publishes. Since omnibase_infra#6477 (OMN-26800,
+    infra dev-20261206180148-e216c16caf18 and later) the runtime publishes a fan-out result unconditionally, with no
+    seam switch, so a bare sequence is published whole; the declared handler still hands over one command a tick."""
+    one = command(number=1)
+    assert [c.correlation_id for c in commands_in(published_by_the_runtime([one]))] == [
+        one.correlation_id
+    ]
+    assert [c.correlation_id for c in commands_in(published_by_the_runtime(one))] == [
+        one.correlation_id
+    ]
 
 
 def test_the_declared_tick_handler_publishes_every_released_command_oldest_first(
