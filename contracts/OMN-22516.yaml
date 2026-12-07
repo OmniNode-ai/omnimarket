@@ -55,5 +55,5 @@ dod_evidence:
   - AC14
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_cold_store.py tests/nodes/node_host_retention_effect/test_runtime_host_retention_cold_store_tick.py tests/nodes/node_host_installer_registry_units/test_host_retention_cold_store_launchd_unit.py -q --no-cov -n 0 -p no:randomly
+    check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_cold_store.py tests/nodes/node_host_retention_effect/test_runtime_host_retention_cold_store_tick.py tests/nodes/node_host_installer_registry_units/test_dev_host_config_unit.py -q --no-cov -n 0 -p no:randomly
     cwd: .
