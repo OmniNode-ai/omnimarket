@@ -119,7 +119,7 @@ class HandlerSetupCompletion:
             return
         # Record the attempt before delivery: a crash must never surprise the
         # user with a repeated sound or notification during repair.
-        with os.fdopen(fd, "w") as target:
+        with os.fdopen(fd, "w", encoding="utf-8") as target:
             target.write('{"status":"attempted"}\n')
             target.flush()
             os.fsync(target.fileno())
@@ -144,7 +144,7 @@ class HandlerSetupCompletion:
         fd, filename = tempfile.mkstemp(prefix=f".{self.name}-", dir=self._home)
         temporary = Path(filename)
         try:
-            with os.fdopen(fd, "w") as target:
+            with os.fdopen(fd, "w", encoding="utf-8") as target:
                 json.dump(
                     {"status": "completed" if result.returncode == 0 else "failed"},
                     target,
