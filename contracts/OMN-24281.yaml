@@ -6,6 +6,13 @@ is_seam_ticket: true
 interface_change: true
 interfaces_touched:
 - public_api
+context:
+  ac_binding_provenance:
+    dod-omn24281-ac1:
+    - label: AC1
+      criterion_hash: 4c540c57a7c7d269d970b5e2dd570f09d915702e75ca56cc435daa0805d376cd
+      proposed_by: lane=dod-closeout-bind-2026-12-03T2145Z-c1
+      accepted_by: lane=dod-closeout-accept-2026-12-03T2145Z-c1
 requirements:
 - id: req-omn24281-steps
   statement: The publish cycle runs the owner map publisher and the work-state publisher, each as a step that is not required and has its own overlay time limit.
@@ -51,6 +58,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_floor_projection_read_effect/test_publisher_reader_seam.py -q -p no:randomly --no-cov
     cwd: .
+- id: dod-omn24281-ac1-steps-declared
+  description: 'AC1: the cycle contract declares the owner-map and work-state steps ahead of the projection step, each not required; the test fails at the merge base with the merged fix reverted, where neither step is declared.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_factory_floor_publish_effect/test_floor_projection_publish_steps.py -q -p no:randomly --no-cov -k contract_declares_the_step
+    cwd: .
 - id: dod-omn24281-ac3
   description: 'hosted proxy for AC3: with a time limit for each new step in the cycle limits, the cycle declares the steps in its longest path; the test fails at the merge base, where the steps are not declared. The overlays repository test is run in that repository at its pushed head.'
   source: manual
@@ -76,3 +92,4 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24281 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_factory_floor_publish_effect/test_floor_projection_publish_steps.py tests/nodes/node_floor_projection_read_effect/test_publisher_reader_seam.py -q --no-cov -p no:randomly
+    cwd: .
