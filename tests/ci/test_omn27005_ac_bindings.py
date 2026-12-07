@@ -1,0 +1,53 @@
+"""The contract of OMN-27005 pins each live criterion AC1 to AC3 at its hash.
+
+The pinned omnibase_core ModelTicketContract forbids unknown top-level keys, so
+the contract does not carry a ``delivers`` list; it binds every live criterion.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import yaml
+from omnibase_core.models.ticket.model_ticket_contract import ModelTicketContract
+
+from omnimarket.occ_contract_pin import criterion_hash
+
+CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "OMN-27005.yaml"
+LIVE = {
+    "AC1": "AC1: hook capture events carry the full prompt and tool payload unmodified, so a planted test string in a prompt and in a tool payload arrives byte for byte in the content.captured record -- falsifier: uv run pytest tests/unit/nodes/node_event_emit_effect/test_content_redact_before_emit_omn24062.py -q --no-cov -k full_payload fails at the merge base of omnimarket#7454 and passes at its head",
+    "AC2": "AC2: no redaction step and no redaction_state field exists in the capture path, so the emit registry declares no redact_capture transform for content.captured -- falsifier: uv run pytest tests/unit/nodes/node_event_emit_effect/test_content_redact_before_emit_omn24062.py -q --no-cov -k passthrough fails at the merge base of omnimarket#7454 and passes at its head",
+    "AC3": "AC3: integrated: a planted test string sent through a hook on a lab host is read back byte for byte from the cloud ingest record, with no redaction_state present -- falsifier: the record read from the cloud ingest after the install differs from the planted string or carries redaction_state",
+}
+
+
+def _pins(contract: dict) -> dict[str, dict]:
+    return {
+        b["label"]: b
+        for item in contract["dod_evidence"]
+        for b in item.get("ac_bindings", [])
+    }
+
+
+def test_the_contract_parses_under_the_pinned_core_model() -> None:
+    ModelTicketContract.model_validate(yaml.safe_load(CONTRACT.read_text()))
+
+
+def test_each_live_criterion_has_an_accepted_pin_at_its_hash() -> None:
+    pins = _pins(yaml.safe_load(CONTRACT.read_text()))
+    assert set(pins) == set(LIVE)
+    for label, text in LIVE.items():
+        assert pins[label]["criterion_hash"] == criterion_hash(text), label
+        assert pins[label]["accepted_by"], label
+        assert pins[label]["accepted_at"], label
+
+
+def test_each_pin_sits_on_an_item_that_binds_its_label() -> None:
+    contract = yaml.safe_load(CONTRACT.read_text())
+    for item in contract["dod_evidence"]:
+        for b in item.get("ac_bindings", []):
+            assert b["label"] in item["binds_ac"], (item["id"], b["label"])
+
+
+def test_a_stale_hash_is_found() -> None:
+    assert criterion_hash(LIVE["AC3"] + " edited") != criterion_hash(LIVE["AC3"])

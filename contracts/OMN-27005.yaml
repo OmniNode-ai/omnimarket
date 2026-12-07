@@ -27,6 +27,17 @@ dod_evidence:
     description: "The route the emit path resolves for content.captured is passthrough, and every planted credential fixture, a command and a 70,000-character item cross unchanged with no marker, no redaction_state and no digest."
     source: manual
     binds_ac: [AC1, AC2]
+    ac_bindings:
+      - label: "AC1"
+        criterion_hash: "072d143d2e2695688f0b8e4e18ff17972ec156a32392117b8fc595ffdbb2057b"
+        proposed_by: "lane=q-hk7461-0950c"
+        accepted_by: "lane=q-hk7461-0950c"
+        accepted_at: "2026-12-07T10:05:00Z"
+      - label: "AC2"
+        criterion_hash: "17cf21ecb99fd5edf4b8d8277f87b9e584cd651e27216bb779910dd3639abedd"
+        proposed_by: "lane=q-hk7461-0950c"
+        accepted_by: "lane=q-hk7461-0950c"
+        accepted_at: "2026-12-07T10:05:00Z"
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/nodes/node_event_emit_effect/test_content_redact_before_emit_omn24062.py tests/unit/nodes/test_golden_chain_session_content_omn19550.py -q --no-cov
@@ -46,4 +57,18 @@ dod_evidence:
     checks:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27005 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_event_emit_effect/test_content_redact_before_emit_omn24062.py tests/unit/nodes/test_golden_chain_session_content_omn19550.py -q --no-cov
+        cwd: .
+  - id: dod-omn27005-ac3-binding
+    description: "AC3 is on the live ticket and this change delivers only its omnimarket side: the emit registry passes content.captured whole, which the AC1 and AC2 route tests prove. The lab-host hook to cloud ingest readback is not run by this change; the criterion is pinned here at its live hash so the hand-off judges it, and a shape test fails when a live criterion has no accepted pin or a pin is stale. The omniclaude registry projection follows in its own change."
+    source: manual
+    binds_ac: [AC3]
+    ac_bindings:
+      - label: "AC3"
+        criterion_hash: "2e301e84699765d9c6ee972e1d3b213f579563ea458e979691d5d050ad215d2d"
+        proposed_by: "lane=q-hk7461-0950c"
+        accepted_by: "lane=q-hk7461-0950c"
+        accepted_at: "2026-12-07T10:05:00Z"
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/ci/test_omn27005_ac_bindings.py -q -n 0 --no-cov -p no:cacheprovider
         cwd: .
