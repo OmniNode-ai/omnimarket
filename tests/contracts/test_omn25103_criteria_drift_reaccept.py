@@ -52,7 +52,19 @@ def _drift(items: list[dict[str, Any]], criteria: str = _LIVE_CRITERIA) -> list[
 
 
 def _items() -> list[dict[str, Any]]:
-    return list(_document()["dod_evidence"])
+    """The items as the verifier reads them: provenance records rejoin their item.
+
+    The repo bans an ``ac_bindings`` key on a contract item, so the records live
+    under ``context.ac_binding_provenance``.
+    """
+    document = _document()
+    provenance = (document.get("context") or {}).get("ac_binding_provenance", {})
+    return [
+        {**item, "ac_bindings": provenance[item["id"]]}
+        if item["id"] in provenance
+        else item
+        for item in document["dod_evidence"]
+    ]
 
 
 def test_the_live_criteria_show_no_drift() -> None:

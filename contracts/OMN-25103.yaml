@@ -197,7 +197,13 @@ dod_evidence:
       - AC2
       - AC3
       - AC5
-    ac_bindings:
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest -q tests/contracts/test_omn25103_criteria_drift_reaccept.py
+        cwd: "${OMNI_HOME}/omnimarket"
+context:
+  ac_binding_provenance:
+    dod-omn25103-criteria-drift-reaccept:
       - label: AC2
         criterion_hash: "f40a41c39d442a46bb9d5a65ad98aceb9f017751cf72b85d3c721fdba1159718"
         proposed_by: "lane=q-drift7127-1705cn"
@@ -213,7 +219,3 @@ dod_evidence:
         proposed_by: "lane=q-drift7127-1705cn"
         accepted_by: "lane=q-drift7127-1705c"
         accepted_at: "2026-12-06T20:00:00Z"
-    checks:
-      - check_type: test_passes
-        check_value: uv run pytest -q tests/contracts/test_omn25103_criteria_drift_reaccept.py
-        cwd: "${OMNI_HOME}/omnimarket"
