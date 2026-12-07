@@ -625,7 +625,8 @@ class TestHandlerLlmDelegationCall:
         # that is the key being refused, not the model being unavailable: it is
         # the non-retryable PROVIDER_AUTH_FAILED, as a 401 is.
         assert result.failure_class == EnumDelegationFailureClass.PROVIDER_AUTH_FAILED
-        assert "Please pass a valid API key" in result.error_message
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, operator ruling 2026-12-06): onex shows only its own plain line.
+        assert "Please pass a valid API key" not in result.error_message
 
     @pytest.mark.unit
     def test_http_status_error_without_body_falls_back_to_bare_message(
