@@ -52,6 +52,9 @@ runtime_dispatch:
     python -m omnimarket.nodes.node_sprint_closer_effect worker runs the worker on the task queue below against the
     shared Temporal server; schedule creates the every-2-hours schedule; seen-running --change <repo>#<n> starts one
     run for a change the integration reader marked SEEN RUNNING; run-once runs the same activities in process.
+  on_demand:
+    command: uv run python -m omnimarket.nodes.node_sprint_closer_effect schedule
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: effect
   purity: effectful

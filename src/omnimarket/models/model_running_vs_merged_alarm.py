@@ -120,6 +120,9 @@ class ModelRunningVsMergedRequest(BaseModel):
     branch_installs_max_age_minutes: int = Field(default=15, gt=0)
     bound_minutes: int = Field(default=60, gt=0)
     fleet_max_age_minutes: int = Field(default=45, gt=0)
+    # A declared branch hold ending within this many minutes is a finding before it lapses
+    # (OMN-26951): its pull request is open until it merges, so extend the hold or land it.
+    hold_lapse_warn_minutes: int = Field(default=90, gt=0)
 
 
 class ModelRunningVsMergedFinding(BaseModel):
