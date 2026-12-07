@@ -14,6 +14,11 @@ requirements:
     acceptance:
       - id: "AC1"
         statement: "AC1: a narrowed rows read answers as the whole-window read and the store is asked to narrow -- falsifier: uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_rows_read_narrowed_in_store.py -q"
+  - id: "req-omn19609-snapshot-manifest"
+    statement: "The daily work-ledger snapshot names the rows at or before one snapshot_seq in the ordering contract and hashes them, so a restore drill compares one hash against the live table."
+    acceptance:
+      - id: "AC10"
+        statement: "AC10: the snapshot manifest orders imported history by legacy_ordinal then sequenced rows by ledger_seq, excludes rows above snapshot_seq, and reports a restore missing a row as not matching live -- falsifier: uv run pytest tests/nodes/node_work_ledger_snapshot_compute/test_snapshot_manifest.py -q --no-cov"
 evidence_requirements:
   - kind: "tests"
     description: "AC1: every kind, every lane and every kind-and-lane pair of the fixture answer the same narrowed and whole; a read with no start reads the window whole."
@@ -54,3 +59,11 @@ dod_evidence:
       - check_type: "command"
         check_value: "bash -c 'set -euo pipefail; now=$(date -u +%Y-%m-%dT%H:%M:%SZ); since=$(date -u -d \"36 hours ago\" +%Y-%m-%dT%H:%M:%SZ); printf \"{\\\"query\\\":\\\"rows\\\",\\\"since\\\":\\\"%s\\\",\\\"until\\\":\\\"%s\\\",\\\"kinds\\\":[\\\"STATUS\\\"],\\\"limit\\\":20000,\\\"lane\\\":\\\"work-ledger-parity\\\"}\" \"$since\" \"$now\" | timeout 60 uv run onex ledger query --stdin | python3 -c \"import json,sys; a = json.load(sys.stdin); assert a[\\\"matched\\\"] >= 1 and len(a[\\\"rows\\\"]) == a[\\\"matched\\\"], a[\\\"matched\\\"]\"'"
         cwd: "."
+  - id: dod-omn19609-snapshot-manifest
+    description: "The snapshot manifest node orders, bounds and hashes the rows of one snapshot_seq, and a restored copy missing a row does not match the live hash. The test file is new to this pull request, so this item is its own evidence and not carried from the merge base."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_work_ledger_snapshot_compute/test_snapshot_manifest.py -q --no-cov --tb=line"
+        cwd: "."
+    binds_ac: ["AC10"]
