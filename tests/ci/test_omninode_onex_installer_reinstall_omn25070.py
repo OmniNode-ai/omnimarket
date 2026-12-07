@@ -470,11 +470,43 @@ def test_the_header_logo_is_the_tui_wordmark() -> None:
         assert row in script
 
 
-@pytest.mark.parametrize(
-    ("colorterm", "code"), [("truecolor", "38;2;240;185;11"), ("", "38;5;214")]
-)
+def _nearest_of_256(red: int, green: int, blue: int) -> int:
+    """The xterm 256-colour index nearest to an RGB colour (6x6x6 cube or grey)."""
+    levels = (0, 95, 135, 175, 215, 255)
+
+    def step(value: int) -> int:
+        return min(range(6), key=lambda i: abs(levels[i] - value))
+
+    r, g, b = step(red), step(green), step(blue)
+    cube = 16 + 36 * r + 6 * g + b
+    cube_rgb = (levels[r], levels[g], levels[b])
+    grey_index = min(
+        range(24), key=lambda i: abs(8 + 10 * i - (red + green + blue) // 3)
+    )
+    grey = 8 + 10 * grey_index
+
+    def distance(other: tuple[int, int, int]) -> int:
+        return sum((x - y) ** 2 for x, y in zip(other, (red, green, blue), strict=True))
+
+    return (
+        cube if distance(cube_rgb) <= distance((grey, grey, grey)) else 232 + grey_index
+    )
+
+
+def test_the_nearest_of_256_control() -> None:
+    # Positive controls: the old gold and the xterm cube's own corners.
+    assert _nearest_of_256(240, 185, 11) == 214
+    assert _nearest_of_256(255, 255, 255) == 231
+    assert _nearest_of_256(0, 0, 0) == 16
+
+
+# Amended 2026-12-07 (OMN-26620, operator ruling "Blue, like the TUI"): the header card
+# takes the onex TUI's main colour, read here from tui_design.yaml rather than
+# pinned, so the installer cannot drift from the TUI again. Direction D moved the
+# TUI from gold #F0B90B to blue #60A5FA.
+@pytest.mark.parametrize("colorterm", ["truecolor", ""])
 def test_the_header_card_reads_like_the_tui_start_screen(
-    tmp_path: Path, colorterm: str, code: str
+    tmp_path: Path, colorterm: str
 ) -> None:
     design = yaml.safe_load(
         (
@@ -484,8 +516,12 @@ def test_the_header_card_reads_like_the_tui_start_screen(
     welcome = design["welcome"]
     # The primary colour as the truecolour sequence a terminal takes.
     primary = design["theme"]["primary"].lstrip("#")
-    rgb = ";".join(str(int(primary[i : i + 2], 16)) for i in (0, 2, 4))
-    assert rgb == "240;185;11"
+    red, green, blue = (int(primary[i : i + 2], 16) for i in (0, 2, 4))
+    code = (
+        f"38;2;{red};{green};{blue}"
+        if colorterm
+        else f"38;5;{_nearest_of_256(red, green, blue)}"
+    )
     machine = Machine(tmp_path)
     machine.env["COLORTERM"] = colorterm
     status, screen = machine.run_in_terminal("l")
