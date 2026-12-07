@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 from pathlib import Path
 
@@ -72,6 +73,13 @@ def test_stage2_is_frozen_and_a_changed_question_breaks_the_freeze(
     (copy / "questions.json").write_text(json.dumps(changed), encoding="utf-8")
     with pytest.raises(PilotNotFrozenError, match=r"questions\.json changed"):
         verify_frozen(copy, _stage2_hash())
+
+
+def test_stage2_bar_names_no_served_model_id() -> None:
+    """The frozen bar is product source: the model the run asked is the overlay's fact, not the bar's (OMN-19184)."""
+    bar = json.loads((STAGE2_DIR / "bar.json").read_text(encoding="utf-8"))
+    assert bar["models"]["chat"].endswith("(named by the contract overlay)")
+    assert not re.search(r"Qwen3\.8-27B", json.dumps(bar), re.IGNORECASE)
 
 
 def test_stage2_questions_have_known_answers_and_the_shape_the_bar_names() -> None:

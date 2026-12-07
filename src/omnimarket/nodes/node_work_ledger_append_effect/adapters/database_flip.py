@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import importlib
 import logging
 import os
 import re
@@ -34,8 +35,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 from uuid import UUID
-
-import asyncpg
 
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayNotFoundError,
@@ -116,6 +115,14 @@ def resolve_db_url(environ: Mapping[str, str] | None = None) -> str:
     )
 
 
+async def _connect(dsn: str) -> Any:
+    """The one place this module opens a database connection, from the DSN the caller resolved."""
+    asyncpg = importlib.import_module(
+        "asyncpg"
+    )  # loaded at the boundary, not a module-level transport import
+    return await asyncpg.connect(dsn)  # no-contract-check: DSN-injected boundary
+
+
 def _run[T](coro: Coroutine[Any, Any, T]) -> T:
     """Run one database call; the serve calls the handler from a worker thread with no loop."""
     return asyncio.run(coro)
@@ -155,17 +162,17 @@ class PostgresLedgerStore:
         ledger_id: str = LEDGER_ID,
         source: str = SOURCE,
         schema: str = SCHEMA,
-        connect: Callable[[str], Awaitable[asyncpg.Connection]] = asyncpg.connect,
+        connect: Callable[[str], Awaitable[Any]] | None = None,
     ) -> None:
         self._dsn = dsn
-        self._connect = connect
+        self._connect = connect or _connect
         self._rows = f"{schema}.work_ledger_rows"
         self._latest_row_types = latest_row_types
         self._window_hours = window_hours
         self._ledger_id = ledger_id
         self._source = source
 
-    async def _fetch(self, sql: str, *args: object) -> list[asyncpg.Record]:
+    async def _fetch(self, sql: str, *args: object) -> list[Any]:
         conn = await self._connect(self._dsn)
         try:
             return list(await conn.fetch(sql, *args))

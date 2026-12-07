@@ -8,10 +8,10 @@ from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from omnimarket.nodes.node_floor_fill_orchestrator.models.enum_floor_fill_command import (
+from omnimarket.models.floor_fill.enum_floor_fill_command import (
     EnumFloorFillCommand,
 )
-from omnimarket.nodes.node_floor_fill_orchestrator.models.enum_floor_fill_status import (
+from omnimarket.models.floor_fill.enum_floor_fill_status import (
     EnumFloorFillStatus,
 )
 
@@ -40,6 +40,12 @@ class ModelFloorFillAnswer(BaseModel):
     exit_code: int = Field(ge=0)
     state_seq: int = Field(default=0, ge=0)
     observed_at: AwareDatetime | None = None
+    # The pool read of this pass: None when it was not read (a failed read is never a count of 0).
+    free_slots: int | None = Field(default=None, ge=0)
+    # The floor lines that still had a task to start when the pass read them.
+    unowned_work: int | None = Field(default=None, ge=0)
+    # Each source this pass could not read, as ``<source>:<cause>``.
+    unread: tuple[str, ...] = ()
 
     def decision_projection(self) -> dict[str, object]:
         """What parity compares: the lines, the status, the exit code and each key's result."""
@@ -54,7 +60,12 @@ class ModelFloorFillAnswer(BaseModel):
 
 
 class ModelFloorFillStoredAnswer(BaseModel):
-    """The second row of the table, key ``<scope>:answer``."""
+    """The second row of the table, key ``<scope>:answer``.
+
+    ``seq`` rises by one per stored answer, so a reader that keeps its own history of the runs sees a gap in it.
+    ``free_slots`` is the count of free slots this run's pool read saw, None when the read failed (a failed read is never
+    a count of 0); ``lanes_started`` is the number of lanes this run started.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -63,6 +74,8 @@ class ModelFloorFillStoredAnswer(BaseModel):
     observed_at: AwareDatetime
     seq: int = Field(ge=0)
     state_seq: int = Field(ge=0)
+    free_slots: int | None = Field(default=None, ge=0)
+    lanes_started: int = Field(default=0, ge=0)
 
 
 __all__: list[str] = [

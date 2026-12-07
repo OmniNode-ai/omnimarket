@@ -8,7 +8,6 @@ import asyncio
 import contextlib
 import json
 import logging
-import re
 import shlex
 import signal
 import sys
@@ -46,6 +45,9 @@ from omnimarket.handlers.work_ledger_consume.consume_watch import (
 )
 from omnimarket.handlers.work_ledger_consume.writer_overlay_watch import (
     follow_overlay_writers,
+)
+from omnimarket.handlers.work_ledger_consume.writer_principal_option import (
+    split_writer_principals as _writer_principals,
 )
 from omnimarket.lab_work.bus import _bytes, _subscribe
 from omnimarket.lab_work.cli import _with_bus_options
@@ -91,14 +93,6 @@ def work_ledger_group(ctx: click.Context) -> None:
 
 
 work_ledger_group.add_command(export_command)
-
-
-def _writer_principals(
-    ctx: click.Context, param: click.Parameter, values: tuple[str, ...]
-) -> tuple[str, ...]:
-    return tuple(
-        name for value in values for name in re.split(r"[,\s]+", value) if name
-    )
 
 
 @work_ledger_group.command("serve")
