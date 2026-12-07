@@ -70,6 +70,8 @@ _BUDGET_SPENT = "read-budget-spent"
 #: The ledger token of a piece whose source stayed unreadable through its inline retries and is held for the end-of-run
 #: final pass, which reads the source again; no row is written for the piece until that pass.
 _DEFERRED = "deferred-final-read"
+#: The ledger token of a piece whose replay check could not read the ledger; the read error follows it.
+_REPLAY_CHECK_FAILED = "append-failed:replay-check-"
 #: The row type and source cell of every reading row; other handlers of this node import them.
 ROW_TYPE = _ROW_TYPE
 ROW_SOURCE_CELL = _ROW_SOURCE_CELL
@@ -86,6 +88,34 @@ def load_revision(path: Path = COMPUTE_CONTRACT) -> str:
     contract = yaml.safe_load(path.read_text(encoding="utf-8"))
     version = contract["node_version"]
     return f"{version['major']}.{version['minor']}.{version['patch']}"
+
+
+def load_friction(path: Path = WRITER_CONTRACT) -> dict[str, str]:
+    """The ticket and cost the all-pieces-unreadable FRICTION row cites, from the writer's contract."""
+    contract = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return {key: str(value) for key, value in contract["friction"].items()}
+
+
+def _shared_read_error(outcomes: tuple[ModelReadingPieceOutcome, ...]) -> str | None:
+    """The one read error every piece of a window failed on, or None.
+
+    A piece fails on a read when its source is unreadable (reason ``source-unreadable:<source>:<error>``) or its
+    replay check could not read the ledger (ledger ``append-failed:replay-check-<error>``). A piece with no producer
+    reads no source and is left out; any other piece makes the answer None, as do two different errors.
+    """
+    errors: set[str] = set()
+    for piece in outcomes:
+        if piece.ledger.startswith(_REPLAY_CHECK_FAILED):
+            errors.add(piece.ledger.removeprefix(_REPLAY_CHECK_FAILED))
+        elif piece.outcome is EnumReadingOutcome.SOURCE_UNREADABLE:
+            errors.update(
+                reason.split(":", 2)[2]
+                for reason in piece.reasons
+                if reason.startswith("source-unreadable:") and reason.count(":") >= 2
+            )
+        elif not any(reason.startswith("no-producer") for reason in piece.reasons):
+            return None
+    return errors.pop() if len(errors) == 1 else None
 
 
 def load_topics(path: Path = WRITER_CONTRACT) -> dict[str, str]:
@@ -238,6 +268,7 @@ class HandlerReadingWriter:
                     outcomes, deferred, start, end, cutoff, now, reread
                 )
             outcomes = self._retry_failed(outcomes, start, end, cutoff, now)
+            self._record_friction(outcomes, start, now)
         return ModelReadingWindowResult(
             correlation_id=command.correlation_id,
             status="completed",
@@ -246,6 +277,34 @@ class HandlerReadingWriter:
             cutoff=cutoff,
             pieces=outcomes,
         )
+
+    def _record_friction(
+        self,
+        outcomes: tuple[ModelReadingPieceOutcome, ...],
+        start: datetime,
+        now: datetime,
+    ) -> None:
+        """One FRICTION row for a window whose every failing piece failed on the same read error (OMN-26578).
+
+        Eighteen UNKNOWN readings an hour on one cause (a read command that exits 2) used to leave no row that names the
+        cause once. The row's request id is fixed by the window and the error, so a rerun of the window appends it once.
+        A failed append of this row changes no outcome: the readings above are the node's output.
+        """
+        error = _shared_read_error(outcomes)
+        if error is None:
+            return
+        friction = load_friction()
+        cause = reason_token(error)
+        row = (
+            f"{stamp_text(now)} | FRICTION | lane={self._overlay.publish.lane} | "
+            f"existing={friction['existing']} | cost={friction['cost']} | class=read-failure | "
+            f"window_start={stamp_text(start)} | pieces={len(outcomes)} | error={cause} | "
+            f"every piece of the window failed on the one read error {cause}"
+        )
+        request_id = str(
+            uuid.uuid5(uuid.NAMESPACE_URL, f"friction|{stamp_text(start)}|{cause}")
+        )
+        self._appender.append(row + "\n", request_id)
 
     def _retry_failed(
         self,
