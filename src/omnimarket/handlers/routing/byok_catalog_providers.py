@@ -59,6 +59,10 @@ WITHHELD_PROVIDERS_PATH = Path(__file__).with_name(
     "byok_catalog_withheld_providers.yaml"
 )
 WITHHELD_PROVIDERS_SCHEMA = "byok_catalog_withheld_providers.v1"
+#: OMN-26620 Amendment 23, item 16: measured repairs to the generated list's docs
+#: links, kept apart so a regeneration from models.dev does not undo them.
+DOC_LINKS_PATH = Path(__file__).with_name("byok_catalog_doc_links.yaml")
+DOC_LINKS_SCHEMA = "byok_catalog_doc_links.v1"
 CATALOG_PROVIDERS_SCHEMA = "byok_catalog_providers.v1"
 PLAN_RULINGS_SCHEMA = "byok_catalog_plan_rulings.v1"
 OPENAI_COMPATIBLE_PACKAGE = "@ai-sdk/openai-compatible"
@@ -96,6 +100,9 @@ class ModelByokCatalogProvider(BaseModel):
     api: str = Field(pattern=r"^https://[^\s${}\x00-\x1f\x7f]+[^/\s]$")
     #: The provider's own documentation page; onboarding guidance only.
     doc: str | None = Field(default=None, pattern=r"^https://[^\s\x00-\x1f\x7f]+$")
+    #: The page the provider's own docs name for making a key, when they name one
+    #: (OMN-26620 Amendment 23, item 16). Absent, the docs link is the fallback.
+    key_page: str | None = Field(default=None, pattern=r"^https://[^\s\x00-\x1f\x7f]+$")
 
     @property
     def backend_id(self) -> str:
@@ -132,7 +139,11 @@ class ModelByokCatalogAddedProvider(ModelByokCatalogProvider):
 
     def listed(self) -> ModelByokCatalogProvider:
         return ModelByokCatalogProvider(
-            id=self.id, name=self.name, api=self.api, doc=self.doc
+            id=self.id,
+            name=self.name,
+            api=self.api,
+            doc=self.doc,
+            key_page=self.key_page,
         )
 
 
@@ -259,8 +270,12 @@ def load_byok_catalog_providers() -> dict[str, ModelByokCatalogProvider]:
     """Every provider offered from a list, by id: the generated models.dev list,
     then the operator's additions. Cached: both ship inside the wheel."""
     held = {w.provider for w in load_byok_catalog_withheld()}
+    # OMN-26620 Amendment 23, item 16: the measured docs-link repairs sit on the
+    # list a customer is offered, not on the generated file, which stays exactly
+    # what the generator writes.
+    repairs = load_byok_catalog_doc_links()
     found = {
-        pid: row
+        pid: row.model_copy(update=repairs[pid]) if pid in repairs else row
         for pid, row in load_generated_catalog_providers().items()
         if pid not in held
     }
@@ -291,6 +306,23 @@ def load_generated_catalog_providers() -> dict[str, ModelByokCatalogProvider]:
                 f"{provider.id!r} is a plan with no row in {PLAN_RULINGS_PATH.name}"
             )
         found[provider.id] = provider
+    return found
+
+
+@lru_cache(maxsize=1)
+def load_byok_catalog_doc_links() -> dict[str, dict[str, str | None]]:
+    """The measured repairs to the list's docs links, by provider id: ``doc`` (a
+    final address, or None for a link that answered nothing) and ``key_page``.
+    Only the fields a row states are changed."""
+    rows = _read_yaml(DOC_LINKS_PATH, DOC_LINKS_SCHEMA).get("links")
+    if not isinstance(rows, list):
+        raise ByokCatalogListError(f"{DOC_LINKS_PATH} has no 'links' list")
+    found: dict[str, dict[str, str | None]] = {}
+    for row in rows:
+        pid = str(row["provider"])
+        if pid in found:
+            raise ByokCatalogListError(f"{DOC_LINKS_PATH.name} names {pid!r} twice")
+        found[pid] = {k: row[k] for k in ("doc", "key_page") if k in row}
     return found
 
 
