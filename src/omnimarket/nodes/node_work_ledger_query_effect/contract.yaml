@@ -37,6 +37,13 @@ description: >
   updated, asked about and put on hold, never the rows. It narrows by subject_kind, lanes or tickets, kinds (row
   types) and since (newest-at start), carries the point queries' status, page_size, watermark and next_cursor, and a
   reader with no latest table answers status=error, never an empty page.
+  An open-rulings query naming a lane instead of a ticket is a direct lookup (OMN-18645): the
+  lane's newest CLAIM from work_ledger_latest by its key, then the RULING rows and the lane's own
+  ACK rows stamped at or after that CLAIM (or an earlier since) from work_ledger_rows by its row_ts
+  index; one naming a row_ref (<stamp> or <stamp>:<lane>) answers the RULING at that key. No row
+  text is matched or parsed to select a row. When the latest table or an index the lookup reads is
+  missing, the answer is status=refused with a missing_state refusal naming it, never an empty page
+  and never a window read in its place.
   A rows query carrying page_size answers one keyset page, oldest first, with the
   rows' lines and a next_cursor while more remain; its lanes are a union.
   A rows query with no since (and no row_ref or history) is bounded (OMN-23541): it reads back only
@@ -190,6 +197,10 @@ dod_evidence:
     description: "The reader node paging the query node by next_cursor reads the store once for the window"
   - test: tests/unit/nodes/node_work_ledger_query_effect/test_request_deadline_omn26609.py::test_recorded_incident_backlog_never_reaches_the_query_work
     description: "A request whose caller's deadline passed is answered deadline_expired and never reaches the query work"
+  - test: tests/unit/nodes/node_work_ledger_query_effect/test_ruling_lookup_omn18645.py::test_golden_rulings_since_answers_the_claim_rulings_and_acks_by_lookup
+    description: "A lane's rulings since its CLAIM are answered by lookup, with the CLAIM and the lane's ACK rows"
+  - test: tests/unit/nodes/node_work_ledger_query_effect/test_ruling_lookup_omn18645.py::test_error_missing_state_is_a_typed_refusal_never_an_empty_page
+    description: "A missing table or index answers a typed missing_state refusal, never an empty page"
 metadata:
   transport_type: kafka
-  related_tickets: [OMN-20738, OMN-19513, OMN-21948, OMN-23541, OMN-23694, OMN-24031, OMN-26433, OMN-26609]
+  related_tickets: [OMN-18645, OMN-20738, OMN-19513, OMN-21948, OMN-23541, OMN-23694, OMN-24031, OMN-26433, OMN-26609]
