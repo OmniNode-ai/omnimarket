@@ -106,11 +106,11 @@ dod_evidence:
       - check_type: test_passes
         check_value: >-
           uv run pytest tests/unit/delegation/test_harness_pin_injected_port_omn26219.py -q --no-cov -n 0 -p no:randomly
-  - id: dod-omn26219-stage2-bar-lab-value-free
-    description: "The frozen stage-two pilot bar carries no lab served-model id, so the no-lab-values scan passes on a tree that contains it (the scan failed on the dev base, which red-gated every open pull request in test shard 7/20); FROZEN.sha256 names the file's new hash."
+  - id: dod-omn26219-dev-merge-lock-bar-and-pin-green
+    description: "After dev is merged into the branch, the dev lock floor (websockets 17.4), the dev stage-two bar and the harness pin tests are green together on the merged head: the pin tests pass, the lock floor test and the no-lab-values scan pass on the tree the pull request carries, and the branch holds the dev copies of the stage-two bar and FROZEN.sha256 rather than its own."
     source: manual
     binds_ac: [AC3]
     checks:
       - check_type: test_passes
         check_value: >-
-          uv run pytest tests/ci/test_no_lab_values_in_product_source_omn19184.py tests/nodes/node_memory_pilot_effect -q --no-cov -n 0 -p no:randomly
+          uv run pytest tests/unit/delegation/test_harness_pin_injected_port_omn26219.py tests/test_uv_lock_security_floors_omn17427.py tests/ci/test_no_lab_values_in_product_source_omn19184.py tests/nodes/node_memory_pilot_effect -q --no-cov -n 0 -p no:randomly
