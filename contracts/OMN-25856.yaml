@@ -285,3 +285,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/delegation/test_omn25856_terminal_carries_provider_generation_id.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn25856-closer-ac7-wrapper-proof
+  description: The evidence collector builds the canonical wrapper argv (with --omnibase-path for onex node) for a check whose command starts uv run onex, so the local Done gate no longer reads such an item as failed on the per-check venv's stale-pinned onex entry.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_dod_verify/test_omn_25856_onex_check_routed_through_wrapper.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
