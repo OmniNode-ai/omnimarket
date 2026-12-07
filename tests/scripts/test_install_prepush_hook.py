@@ -360,11 +360,11 @@ def test_stale_adapter_is_replaced_by_the_current_one(tmp_path: Path) -> None:
     hooks.mkdir(exist_ok=True)
     adapter = hooks / installer.ADAPTER_NAME
     adapter.write_text(_STALE_ADAPTER.read_text(encoding="utf-8"), encoding="utf-8")
-    assert adapter.read_bytes() != installer._adapter_source().read_bytes()
+    assert adapter.read_bytes() != installer.ADAPTER_SOURCE.read_bytes()
 
     _install(repo)
 
-    assert adapter.read_bytes() == installer._adapter_source().read_bytes()
+    assert adapter.read_bytes() == installer.ADAPTER_SOURCE.read_bytes()
     assert installer.check_installation(cwd=repo)[0]
 
 
