@@ -32,14 +32,13 @@ from typing import Any, Literal
 
 from pydantic import SecretStr, ValidationError
 
+from omnimarket.handlers import model_key_add
 from omnimarket.handlers import openai_compatible_endpoint as endpoints
+from omnimarket.handlers.model_check_progress import while_checking
+from omnimarket.handlers.model_key_words import key_check_refusal, model_not_chosen_line
 from omnimarket.handlers.model_provider_labels import MODEL_LABELS
 from omnimarket.handlers.routing import byok_catalog_providers as catalog
-from omnimarket.handlers.routing.byok_model_discovery import (
-    describe_discovery_refusal,
-    discover_byok_model_sync,
-    model_not_chosen_message,
-)
+from omnimarket.handlers.routing.byok_model_discovery import discover_byok_model_sync
 from omnimarket.handlers.routing.byok_plan_detection import detect_byok_plan
 from omnimarket.handlers.routing.byok_provider_backends import (
     ByokPlanNotPermittedError,
@@ -51,7 +50,7 @@ from omnimarket.handlers.routing.byok_provider_backends import (
 )
 from omnimarket.inference.local_byok_credential_adapter import (
     LocalByokCredentialStore,
-    resolve_local_byok_credential_plan,
+    resolve_local_byok_credential_models,
     resolve_local_byok_credential_ref,
 )
 from omnimarket.nodes.node_local_secret_store_effect.handlers.handler_local_secret_store import (
@@ -229,6 +228,10 @@ def resolve_plan(
     )
 
 
+#: How long a check may run before "still checking…" is said, and again after.
+STILL_CHECKING_SECONDS = 10.0
+
+
 def check_chosen_model(
     provider: str, plan: str | None, value: str, chosen: str, echo: Echo = _quiet
 ) -> str:
@@ -241,14 +244,21 @@ def check_chosen_model(
     backend = endpoints.key_backend(provider, plan)
     if backend is None:
         return chosen
-    echo(f"Checking that {provider} lists {chosen} for your key.")
-    discovery = discover_byok_model_sync(backend, value, chosen=chosen)
-    refusal = describe_discovery_refusal(discovery)
+    # A23 item 24 (AC136): the provider by its name, and a line every few
+    # seconds while a slow list is read, so the check never looks stuck.
+    label = MODEL_LABELS.get(provider, provider)
+    echo(f"Checking that {label} lists {chosen} for your key.")
+    discovery = while_checking(
+        lambda: discover_byok_model_sync(backend, value, chosen=chosen),
+        echo,
+        STILL_CHECKING_SECONDS,
+    )
+    refusal = key_check_refusal(provider, discovery)
     if refusal is not None:
-        raise ModelKeyRefusedError(f"{refusal} Nothing was stored.")
+        raise ModelKeyRefusedError(refusal)
     if discovery.model is None:
         echo(
-            f"Model: {chosen} (your choice; {provider}'s model list could not be "
+            f"Model: {chosen} (your choice; {label}'s model list could not be "
             "read just now, so it could not be checked)."
         )
         return chosen
@@ -284,9 +294,7 @@ def resolve_model(
     backend = endpoints.key_backend(provider, plan)
     if chosen is None and backend is not None and backend.customer_chooses_model:
         if ask_model is None:
-            raise ModelKeyRefusedError(
-                f"{model_not_chosen_message(provider)} Nothing was stored."
-            )
+            raise ModelKeyRefusedError(model_not_chosen_line(provider))
         chosen = ask_model(provider)
     if chosen is not None:
         return check_chosen_model(provider, plan, value, chosen, echo)
@@ -297,9 +305,9 @@ def resolve_model(
         return None
     echo(f"Asking {provider} which models your key can use.")
     discovery = discover_byok_model_sync(backend, value)
-    refusal = describe_discovery_refusal(discovery)
+    refusal = key_check_refusal(provider, discovery)
     if refusal is not None:
-        raise ModelKeyRefusedError(f"{refusal} Nothing was stored.")
+        raise ModelKeyRefusedError(refusal)
     if discovery.model is None:
         echo(
             f"Could not read {provider}'s model list just now; the model will be "
@@ -548,6 +556,7 @@ def store_key(
     model_option: str | None = None,
     ask_model: AskModel | None = None,
     echo: Echo = _quiet,
+    receipt: bool = True,
 ) -> ModelLocalSecretResult:
     """Store ``value`` under ``secret_ref`` and register a provider key's route.
 
@@ -593,7 +602,8 @@ def store_key(
         )
     except LocalSecretStoreRefusedError as refusal:
         raise ModelKeyRefusedError(str(refusal)) from None
-    echo(f"Stored {secret_ref} in {store.db_path} (owner-only).")
+    if receipt:
+        echo(f"Stored {secret_ref} in {store.db_path} (owner-only).")
     if provider is not None and catalog.is_keyed(provider, PROVIDERS):
         # OMN-21259: a new key starts untested; the old key's failed test
         # must not keep it out of routing.
@@ -601,7 +611,7 @@ def store_key(
             ModelModelSetupRequest(operation="forget", provider=provider)
         )
     route_ref = result.route_ref
-    if provider is not None and route_ref is not None:
+    if receipt and provider is not None and route_ref is not None:
         details = [
             f"plan: {plan}" if plan is not None else None,
             f"model: {model}" if model is not None else None,
@@ -704,44 +714,15 @@ def add_key(
     A stored key is replaced, with ``models`` as its ordered list.
     Each model is checked against this key's provider list first.
     Without a model, a terminal is asked (``ask_model``); others refused.
-    The test is recorded and returned, passed or failed; the key stays.
+    The test is returned. A key that fails it is not saved: what was there
+    before is put back (OMN-26620 AC52).
     """
     catalog.refuse_turned_off(provider, ModelKeyRefusedError)  # OMN-26688
     # Credentials-page updates an earlier change could not apply go first, in order.
     drain_pending_credential_events(LocalByokCredentialStore().db_path)
     if len(set(models)) != len(models):
         raise ModelKeyRefusedError("a model is named twice. Nothing was stored.")
-    plan = resolve_local_byok_credential_plan(provider)
-    # OMN-21263: a generic endpoint's key is checked and stored with its URL.
-    with endpoints.registering_endpoint(provider, url, ModelKeyRefusedError):
-        for extra in models[1:]:
-            check_chosen_model(provider, plan, key, extra, echo)
-        store_key(
-            f"llm.{provider}.api_key",
-            key,
-            force=True,
-            model_option=models[0] if models else None,
-            ask_model=ask_model,
-            echo=echo,
-        )
-    handler = model_handler()
-    if len(models) > 1:
-        try:
-            listed = handler.handle(
-                ModelModelSetupRequest(
-                    operation="add_models",
-                    provider=provider,
-                    models=tuple(models[1:]),
-                )
-            )
-        except ModelSetupRefusedError as refusal:
-            raise ModelKeyRefusedError(f"{refusal}. Nothing was changed.") from None
-        label = MODEL_LABELS[provider]
-        echo(f"Your {label} models, first tried first: {', '.join(listed.models)}")
-    (result,) = handler.handle(
-        ModelModelSetupRequest(operation="test", provider=provider)
-    ).tests
-    return result
+    return model_key_add.store_and_test_key(provider, key, models, url, ask_model, echo)
 
 
 def list_providers() -> tuple[ModelModelStatus, ...]:
@@ -778,10 +759,25 @@ def refuse_last_usable(provider: str) -> None:
     )
 
 
-def remove_key(provider: str, echo: Echo = _quiet) -> None:
+@contextmanager
+def model_membership_lock() -> Iterator[None]:
+    """Serialize CLI model list edits with conditional last-model removal."""
+    with _removal_lock(LocalByokCredentialStore().db_path):
+        yield
+
+
+def remove_key(
+    provider: str,
+    echo: Echo = _quiet,
+    *,
+    allow_last: bool = False,
+    expected_models: tuple[str, ...] = (),
+) -> None:
     """Delete ``provider``'s stored key, unless it is the last usable model.
 
     Keys only; a Local Model is removed in the terminal, and the guard excludes it.
+    ``allow_last`` skips that refusal; only the terminal app passes it, after
+    the person confirmed the removal in its own window (OMN-26620 amendment 15).
     """
     handler = model_handler()
     if not catalog.is_keyed(provider, KEYED_PROVIDERS):
@@ -791,7 +787,14 @@ def remove_key(provider: str, echo: Echo = _quiet) -> None:
     if not handler.is_set_up(provider):
         raise ModelKeyRefusedError(f"no {MODEL_LABELS[provider]} key is stored.")
     with _removal_lock(LocalByokCredentialStore().db_path):
-        refuse_last_usable(provider)
+        if expected_models and set(
+            resolve_local_byok_credential_models(provider)
+        ) != set(expected_models):
+            raise ModelKeyRefusedError(
+                "The saved models changed. Reopen the provider and try again."
+            )
+        if not allow_last:
+            refuse_last_usable(provider)
         _delete_key(f"llm.{provider}.api_key", echo)
         handler.handle(ModelModelSetupRequest(operation="forget", provider=provider))
 
@@ -809,9 +812,12 @@ __all__ = [
     "delete_key",
     "drain_pending_credential_events",
     "fold_credential_events",
+    "key_check_refusal",
     "list_providers",
     "model_chosen_by",
     "model_handler",
+    "model_membership_lock",
+    "model_not_chosen_line",
     "refuse_last_usable",
     "remove_key",
     "resolve_model",
