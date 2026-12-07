@@ -10,6 +10,8 @@ from typing import Any
 import pytest
 import yaml
 
+from omnimarket.models.model_ask_state import ModelAskStateReport
+
 pytestmark = pytest.mark.unit
 
 CONTRACT = (
@@ -35,6 +37,8 @@ def test_event_bus_subscribes_the_command_topic_and_publishes_both_terminal_even
         dispatch["terminal_events"]["success"],
         dispatch["terminal_events"]["failure"],
     ]
+    # The runtime publishes the success terminal for the handler: the contract names it (OMN-24993).
+    assert contract["terminal_event"] == dispatch["terminal_events"]["success"]
 
 
 def test_every_declared_topic_has_the_broker_grant_its_direction_needs() -> None:
@@ -48,6 +52,17 @@ def test_every_declared_topic_has_the_broker_grant_its_direction_needs() -> None
     for topic in bus["publish_topics"]:
         assert {(topic, "WRITE"), (topic, "DESCRIBE")} <= seen
     assert len(seen) == len(grants[0]["grants"])
+    # The granted node also names who owns its on-demand trigger (OMN-24993).
+    assert contract["runtime_dispatch"]["on_demand"]["owner"]
+    # The failed topic is reachable only through the report's failure cause, which the fold leaves None.
+    assert "terminal_failure_cause" in ModelAskStateReport.model_fields
+    assert ModelAskStateReport.model_fields["terminal_failure_cause"].default is None
+
+
+def test_on_demand_trigger_names_the_effect_node_command() -> None:
+    on_demand = _contract()["runtime_dispatch"]["on_demand"]
+    assert "node_ask_state_effect" in on_demand["command"]
+    assert on_demand["owner"]
 
 
 def test_result_events_are_declared_as_externally_consumed() -> None:
