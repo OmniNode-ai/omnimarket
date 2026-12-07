@@ -3633,7 +3633,9 @@ jobs:
   event-chain-generation:
     name: Generated Event Chains (walker paths)
     needs: [repo-evidence-preflight, zone-filter]
-    if: needs.repo-evidence-preflight.result == 'success' && (github.event_name == 'merge_group' || needs.zone-filter.outputs.docs_only != 'true') && !(github.event_name == 'push' && github.ref == 'refs/heads/dev')
+    # OMN-19546: runs on a dev push too. It was excluded there, so a red on dev
+    # showed only when a lane merged dev and staged a contract.yaml.
+    if: needs.repo-evidence-preflight.result == 'success' && (github.event_name == 'merge_group' || needs.zone-filter.outputs.docs_only != 'true')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
