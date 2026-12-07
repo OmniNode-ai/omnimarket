@@ -14,9 +14,12 @@ requirements:
     statement: >-
       The store address and logins are injected from bootstrap inputs and the three Valkey logins are applied by a node.
     acceptance:
-      - id: "AC4"
-        statement: >-
-          AC4: the node applies three logins with a new credential each, connecting from the bootstrap inputs, and refuses naming any missing input before reading a secret or connecting -- falsifier: the acl apply test fails when one input is removed and passes with all nine
+      - id: "AC1"
+        statement: "AC1: not delivered by this change (the push guard on each lab host); the live criterion text is pinned by hash in dod-omn26774-live-criteria-not-delivered-here"
+      - id: "AC2"
+        statement: "AC2: not delivered by this change (smart test narrowing in CI); the live criterion text is pinned by hash in dod-omn26774-live-criteria-not-delivered-here"
+      - id: "AC3"
+        statement: "AC3: not delivered by this change (engine lane counts); the live criterion text is pinned by hash in dod-omn26774-live-criteria-not-delivered-here"
 evidence_requirements: []
 emergency_bypass:
   enabled: false
@@ -106,3 +109,56 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/settings_store/test_valkey_acl_rules.py tests/settings_store/test_settings_store_acl_apply.py -q -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26774-live-criteria-not-delivered-here"
+    description: >-
+      AC1, AC2 and AC3 are the live criteria of OMN-26774 (the lab push guard, CI test narrowing, engine lane counts). This change adds the settings store acl apply node and delivers none of them (delivers false); a follow-up change on the ticket delivers them. This item pins each at its live hash so the criteria-drift check sees every live criterion bound; the shape test fails when a live criterion has no pin at its hash or a gone AC4 binding has no retirement.
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3"]
+    ac_bindings:
+      - label: "AC1"
+        criterion_hash: "67f54dd9f7f50e70a83066d0561c99b49f4b491219bd5be7be6cc26c6e9f0ad5"
+      - label: "AC2"
+        criterion_hash: "2280509dc0369a98c0e851bc4e41f1bb765273b4013e8fe82b45c8ae5428b296"
+      - label: "AC3"
+        criterion_hash: "8103fbfcd01b408dea72f3c9454747c0bc0711e591f96b1601e71652c654476d"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_omn26774_ac_bindings.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "${OMNI_HOME}/omnimarket"
+    supersedes_ac_binding:
+      - item: "dod-omn26774-store-acl-apply"
+        label: "AC4"
+        reason_kind: no_longer_applicable
+        reason: "The live ticket OMN-26774 carries AC1, AC2 and AC3 only, so AC4 is no longer on it; the item still runs its own checks."
+        retired_by: "q-g7126-1805c"
+        retired_at: "2026-12-07T18:50:00Z"
+      - item: "dod-omn26774-store-acl-apply-adapter-entry"
+        label: "AC4"
+        reason_kind: no_longer_applicable
+        reason: "The live ticket OMN-26774 carries AC1, AC2 and AC3 only, so AC4 is no longer on it; the item still runs its own checks."
+        retired_by: "q-g7126-1805c"
+        retired_at: "2026-12-07T18:50:00Z"
+      - item: "dod-omn26774-bootstrap-overlay-model"
+        label: "AC4"
+        reason_kind: no_longer_applicable
+        reason: "The live ticket OMN-26774 carries AC1, AC2 and AC3 only, so AC4 is no longer on it; the item still runs its own checks."
+        retired_by: "q-g7126-1805c"
+        retired_at: "2026-12-07T18:50:00Z"
+      - item: "dod-omn26774-overlay-logins-secret-store"
+        label: "AC4"
+        reason_kind: no_longer_applicable
+        reason: "The live ticket OMN-26774 carries AC1, AC2 and AC3 only, so AC4 is no longer on it; the item still runs its own checks."
+        retired_by: "q-g7126-1805c"
+        retired_at: "2026-12-07T18:50:00Z"
+      - item: "dod-omn26774-level-with-dev-settings-suite"
+        label: "AC4"
+        reason_kind: no_longer_applicable
+        reason: "The live ticket OMN-26774 carries AC1, AC2 and AC3 only, so AC4 is no longer on it; the item still runs its own checks."
+        retired_by: "q-g7126-1805c"
+        retired_at: "2026-12-07T18:50:00Z"
+      - item: "dod-omn26774-acl-rules-and-apply-after-dev-merge"
+        label: "AC4"
+        reason_kind: no_longer_applicable
+        reason: "The live ticket OMN-26774 carries AC1, AC2 and AC3 only, so AC4 is no longer on it; the item still runs its own checks."
+        retired_by: "q-g7126-1805c"
+        retired_at: "2026-12-07T18:50:00Z"
