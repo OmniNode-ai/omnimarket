@@ -1203,6 +1203,7 @@ dod_evidence:
   - id: dod-omn19998-read-only-file-tools
     description: Drives the delegation call effect handler with a faked chat transport. A read_file call on README.md returns its text and is recorded on the result; absolute, dot-dot and symlink paths out of the root, binary and oversize files and calls past the limit are refused; with no root no tools are sent; a 400 on the tools field is retried without tools and answers in text. The no-tools-sent case is the known bad control. This scoped proof does not assert the controller criteria AC1 to AC3, which this PR does not deliver.
     source: manual
+    binds_ac: [AC1]
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/test_omn19998_read_only_file_tools.py -q --no-cov -n 0 -p no:randomly
