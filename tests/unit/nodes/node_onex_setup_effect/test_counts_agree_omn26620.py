@@ -56,14 +56,14 @@ COUNTED = (
 )
 
 
-def _one_model() -> object:
+def _one_model() -> cli_tui.ModelTuiSelection:
     only = model_entry(QWEN, provider="local", url=LOCAL_URL)
     return selection().model_copy(update={"entries": (only,)})
 
 
 async def test_config_says_one_provider_and_one_model() -> None:
     """CA1: where the counts are read now there is no sidebar."""
-    the_app = app(chosen=_one_model)  # type: ignore[arg-type]
+    the_app = app(chosen=_one_model)
     async with the_app.run_test(size=(140, 40)) as pilot:
         await start(pilot)
         await command(pilot, "config")
@@ -75,7 +75,7 @@ async def test_config_says_one_provider_and_one_model() -> None:
 @pytest.mark.parametrize("page", ["config", "model", "delegation", "dashboard"])
 async def test_no_page_says_one_of_a_plural(page: str) -> None:
     """CA2."""
-    the_app = app(chosen=_one_model)  # type: ignore[arg-type]
+    the_app = app(chosen=_one_model)
     async with the_app.run_test(size=(140, 40)) as pilot:
         await start(pilot)
         await command(pilot, page)

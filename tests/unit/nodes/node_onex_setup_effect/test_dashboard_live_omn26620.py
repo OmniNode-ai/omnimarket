@@ -19,6 +19,7 @@ import json
 from pathlib import Path
 
 import pytest
+from textual.pilot import Pilot
 
 from omnimarket.nodes.node_onex_setup_effect import cli_history, cli_tui
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import (
@@ -43,32 +44,34 @@ __all__ = ["offline"]
 
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 
-_REPORT = {
+_BY_MODEL: list[dict[str, str | int]] = [
+    {
+        "model": QWEN,
+        "runs": 200,
+        "runs_measured": 200,
+        "tokens_in": 6000,
+        "tokens_out": 800,
+        "spend_usd": "0.00",
+        "savings_usd": "2.25",
+    },
+    {
+        "model": "Qwen4-35B-A3B",
+        "runs": 100,
+        "runs_measured": 40,
+        "tokens_in": 3000,
+        "tokens_out": 400,
+        "spend_usd": "0.00",
+        "savings_usd": "0.75",
+    },
+]
+
+_REPORT: dict[str, object] = {
     "runs_total": 300,
     "tokens_in": 9000,
     "tokens_out": 1200,
     "spend_usd": "0.00",
     "savings_usd": "3.00",
-    "by_model": [
-        {
-            "model": QWEN,
-            "runs": 200,
-            "runs_measured": 200,
-            "tokens_in": 6000,
-            "tokens_out": 800,
-            "spend_usd": "0.00",
-            "savings_usd": "2.25",
-        },
-        {
-            "model": "Qwen4-35B-A3B",
-            "runs": 100,
-            "runs_measured": 40,
-            "tokens_in": 3000,
-            "tokens_out": 400,
-            "spend_usd": "0.00",
-            "savings_usd": "0.75",
-        },
-    ],
+    "by_model": _BY_MODEL,
 }
 
 
@@ -102,9 +105,9 @@ class _Store:
             handle.write(b"more")
 
 
-async def _waited(pilot: object, seconds: float = 0.4) -> None:
+async def _waited(pilot: Pilot[int], seconds: float = 0.4) -> None:
     await asyncio.sleep(seconds)
-    await settle(pilot)  # type: ignore[arg-type]
+    await settle(pilot)
 
 
 def test_the_history_is_watched_every_two_seconds() -> None:
@@ -199,7 +202,7 @@ async def test_one_table_lists_each_model_once(size: tuple[int, int]) -> None:
 
 async def test_a_fully_measured_table_has_no_mark() -> None:
     """T2, the control."""
-    report = {**_REPORT, "by_model": _REPORT["by_model"][:1]}  # type: ignore[index]
+    report = {**_REPORT, "by_model": _BY_MODEL[:1]}
     the_app = app(_backend(report))
     async with the_app.run_test(size=(160, 48)) as pilot:
         await start(pilot)

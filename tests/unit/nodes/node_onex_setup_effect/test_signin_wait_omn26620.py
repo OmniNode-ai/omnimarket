@@ -13,6 +13,8 @@ Failure modes:
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pytest
 
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui_sign_in_gate_omn25070 import (
@@ -56,7 +58,12 @@ async def test_esc_hint_shows_before_the_first_line(disk: _Disk) -> None:
     import asyncio
 
     class _Quiet(_Onex):
-        async def stream(self, argv, emit, stdin=None):  # type: ignore[no-untyped-def]
+        async def stream(
+            self,
+            argv: tuple[str, ...],
+            emit: Callable[[str], None],
+            stdin: str | None = None,
+        ) -> int:
             self.calls.append(argv)
             await asyncio.Event().wait()
             return 0

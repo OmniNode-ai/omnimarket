@@ -62,7 +62,7 @@ def _machine(
             return 1, json.dumps({"status": "failed", "fix": _REFUSED}), ""
         return await capture(argv, stdin)
 
-    store.capture = run  # type: ignore[method-assign]
+    monkeypatch.setattr(store, "capture", run)
     made = store.make_app()
     load_status = made._load_status
 

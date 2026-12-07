@@ -44,10 +44,12 @@ import json
 import re
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from click.testing import CliRunner
+from rich.color import Color as RichColor
+from rich.color_triplet import ColorTriplet
 
 from omnimarket.nodes.node_onex_setup_effect import cli_delegation, cli_tui
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_claude import (
@@ -70,8 +72,10 @@ from tests.unit.nodes.node_onex_setup_effect.test_cli_delegation import (
 from tests.unit.nodes.node_onex_setup_effect.test_delegation_plugin_omn26620 import (
     CUSTOMER,
     LEGACY,
-    machine,  # noqa: F401 (a fixture the E2E-2 tests use)
+    machine,
 )
+
+__all__ = ["machine"]  # a fixture the E2E-2 tests use
 
 OUT_OF_DATE = (
     "Your onex plugin is out of date. Run onex update, then turn delegation on again."
@@ -125,7 +129,9 @@ def _shown_by_cli(source: str) -> list[str]:
     tree = ast.parse(source)
     found: list[str] = []
 
-    def take(node: ast.AST) -> None:
+    def take(node: ast.AST | None) -> None:
+        if node is None:  # a bare annotation holds no sentence
+            return
         found.extend(
             sub.value
             for sub in ast.walk(node)
@@ -147,7 +153,7 @@ def _shown_by_cli(source: str) -> list[str]:
             if names & {"fix", "_USER_STEP", "_RESTART"} or any(
                 n.endswith(("_FIX", "_WORDS")) for n in names
             ):
-                take(node.value)  # type: ignore[arg-type]
+                take(node.value)
         elif isinstance(node, ast.FunctionDef) and node.decorator_list:
             doc = ast.get_docstring(node)
             if doc:
@@ -183,6 +189,20 @@ def test_a_shell_override_is_said_in_plain_words(
     assert not [f for f in _fixes(doc) if BANNED.search(f)], doc
 
 
+class _Raising:
+    """A setup step whose ``apply`` raises; everything else is the step's own."""
+
+    def __init__(self, step: object, error: BaseException) -> None:
+        self._step = step
+        self._error = error
+
+    def apply(self, _plan: object) -> None:
+        raise self._error
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._step, name)
+
+
 class _Failing(_Claude):
     """A developer setup whose plugin step raises ``error`` when turned on."""
 
@@ -198,10 +218,7 @@ class _Failing(_Claude):
         if name == "claude-hooks":
             error = self.error
 
-            def apply(_plan: object) -> None:
-                raise error
-
-            step.apply = apply  # type: ignore[attr-defined]
+            return _Raising(step, error)
         return step
 
 
@@ -325,7 +342,13 @@ def _panel(the_app: cli_tui.OnexTui) -> str:
     return " ".join(" ".join(parts).replace("│", " ").split())
 
 
-def _with_profile(made: cli_tui.OnexTui, profile: str, *, plugin: str) -> None:
+def _with_profile(
+    monkeypatch: pytest.MonkeyPatch,
+    made: cli_tui.OnexTui,
+    profile: str,
+    *,
+    plugin: str,
+) -> None:
     fixture = made._load_status
 
     async def read() -> Any:
@@ -337,7 +360,7 @@ def _with_profile(made: cli_tui.OnexTui, profile: str, *, plugin: str) -> None:
         }
         return (await fixture()).model_copy(update={"hooks": hooks})
 
-    made._load_status = read  # type: ignore[method-assign]
+    monkeypatch.setattr(made, "_load_status", read)
 
 
 async def _open(pilot: Any) -> None:
@@ -352,14 +375,18 @@ async def _open(pilot: Any) -> None:
     [("hook", "Delegation is on", ON_LINE), ("off", "Delegation is off", OFF_LINE)],
 )
 async def test_developer_and_customer_read_the_same_words(
-    profile: str, state: str, head: str, line: str
+    profile: str,
+    state: str,
+    head: str,
+    line: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """W1-d."""
     made = sup.app(delegation=state)
     # A developer's plugin stays on while delegation is off; a customer's
     # plugin is the switch.
     plugin = "on" if profile == "developer" or state == "hook" else "off"
-    _with_profile(made, profile, plugin=plugin)
+    _with_profile(monkeypatch, made, profile, plugin=plugin)
     async with made.run_test(size=(120, 40)) as pilot:
         await _open(pilot)
         said = _panel(made)
@@ -372,13 +399,18 @@ async def test_developer_and_customer_read_the_same_words(
     assert not BANNED.search(said), said
 
 
+def _hex_of(colour: RichColor) -> str:
+    """The #rrggbb a drawn colour resolves to (a truecolor one always has it)."""
+    return cast(ColorTriplet, colour.triplet).hex
+
+
 def _cells(the_app: cli_tui.OnexTui, words: str) -> set[str]:
     """The colours the screen draws ``words`` in, where it draws them."""
     colours: set[str] = set()
     for strip in the_app.screen._compositor.render_strips():
         for segment in strip:
             if words in segment.text and segment.style and segment.style.color:
-                colours.add(segment.style.color.triplet.hex)  # type: ignore[union-attr]
+                colours.add(_hex_of(segment.style.color))
     return colours
 
 
@@ -416,7 +448,7 @@ async def test_a_failed_switch_says_why_once_in_red_and_drops_later_steps(
         colours = _cells(made, "onex could not")
         steps = _steps(made)
         head = str(made.screen.query_one("#dsays-head").render()).strip()
-        look = made.screen._claude_look()[0]  # type: ignore[attr-defined]
+        look = cast(cli_tui.DelegationScreen, made.screen)._claude_look()[0]
     assert said.count(NOT_ON) == 1, said  # R1-03: the plain sentence, once
     assert "the provider refused it" not in shown, shown
     assert "was not switched" not in shown, shown
@@ -460,7 +492,7 @@ async def test_a_failed_switch_draws_nothing_amber_on_the_page(
                     and segment.style
                     and segment.style.color is not None
                 ):
-                    drawn.add(segment.style.color.triplet.hex)  # type: ignore[union-attr]
+                    drawn.add(_hex_of(segment.style.color))
                 x += width
     assert amber not in drawn, (amber, drawn)
 
@@ -476,7 +508,7 @@ async def test_a_switch_the_read_did_not_see_shows_on_and_asks_for_a_restart(
         await pilot.press("space")
         await sup.settle(pilot, 30)
         said = _panel(made)
-        look = made.screen._claude_look()[0]  # type: ignore[attr-defined]
+        look = cast(cli_tui.DelegationScreen, made.screen)._claude_look()[0]
         steps = _steps(made)
     assert look is True, said
     assert "Delegation is on. Restart Claude Code to start using it." in said, said
@@ -558,7 +590,7 @@ def _upgraded_from_002(env: Any) -> Path:
 
 
 def test_an_upgrade_from_the_old_plugins_ends_with_the_onex_plugin_alone(
-    machine: Any,  # noqa: F811
+    machine: Any,
 ) -> None:
     """E2E-2: a current onex updates the older plugin itself."""
     registry = _upgraded_from_002(machine)
@@ -571,7 +603,7 @@ def test_an_upgrade_from_the_old_plugins_ends_with_the_onex_plugin_alone(
 
 
 def test_a_plugin_update_that_fails_names_it_and_keeps_the_working_setup(
-    machine: Any,  # noqa: F811
+    machine: Any,
 ) -> None:
     """E2E-2: the update cannot bring the hook. The sentence names the update;
     the old plugin stays until the onex plugin works (the rule of

@@ -11,9 +11,11 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from typing import cast
 
 import pytest
 from rich.text import Text
+from textual.pilot import Pilot
 from textual.widgets import Static
 from textual.widgets._toast import Toast
 
@@ -68,8 +70,8 @@ def _toasts(the_app: OnexTui) -> str:
     )
 
 
-async def _chip_after_a_while(the_app: OnexTui, pilot: object) -> list[str]:
-    await pilot.pause(0.8)  # type: ignore[attr-defined]
+async def _chip_after_a_while(the_app: OnexTui, pilot: Pilot[int]) -> list[str]:
+    await pilot.pause(0.8)
     return [sup.text_in(the_app, chip) for chip in the_app.screen.query("#job-chip")]
 
 
@@ -153,8 +155,8 @@ async def test_a_note_with_brackets_survives_the_spinner(words: str) -> None:
     async with the_app.run_test(size=(120, 34)) as pilot:
         await sup.start(pilot)
         await sup.command(pilot, "model")
-        screen = the_app.screen
-        note = screen.query_one(screen.NOTE, Static)  # type: ignore[attr-defined]
+        screen = cast(cli_tui.ModelPickScreen, the_app.screen)
+        note = screen.query_one(screen.NOTE, Static)
         note.display = True
         note.update(Text(words))
 

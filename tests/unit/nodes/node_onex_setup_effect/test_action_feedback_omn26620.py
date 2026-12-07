@@ -10,15 +10,20 @@ case.
 from __future__ import annotations
 
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
+from typing import cast
 
 import pytest
 from textual.pilot import Pilot
 from textual.widgets import Button
 from textual.widgets._toast import Toast
 
+from omnimarket.handlers.model_removal_undo import ModelRemovalSnapshot, _Reading
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
+from omnimarket.nodes.node_onex_setup_effect.cli_feedback import RemovalUndo
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
+    DashboardScreen,
+    ModelPickScreen,
     ModelTuiDelegationChoice,
     ModelTuiSetupChoice,
     OnexTui,
@@ -112,7 +117,7 @@ async def _delegation(app: OnexTui, pilot: Pilot[int]) -> None:
 
 async def _dashboard(app: OnexTui, pilot: Pilot[int]) -> None:
     await sup.command(pilot, "dashboard")
-    app.screen.action_start()  # type: ignore[attr-defined]
+    cast(DashboardScreen, app.screen).action_start()
 
 
 async def _docker(app: OnexTui, pilot: Pilot[int]) -> None:
@@ -276,7 +281,7 @@ async def test_a_slow_action_shows_a_spinner_and_a_job_chip(
         await sup.start(pilot)
         await sup.command(pilot, "model")
         assert not the_app.screen.query("#job-chip")
-        the_app._runner.delay = 1.5  # type: ignore[attr-defined]
+        cast(sup.Backend, the_app._runner).delay = 1.5
 
         await pilot.press("t")
         await pilot.pause(0.1)
@@ -290,7 +295,9 @@ async def test_a_slow_action_shows_a_spinner_and_a_job_chip(
         assert chip.region.y == hint.region.y, (chip.region, hint.region)
         assert chip.region.right >= hint.region.right - 1
         assert any(f in words for f in frames), words
-        note = sup.text_in(the_app, sup.one(the_app, the_app.screen.NOTE))  # type: ignore[attr-defined]
+        note = sup.text_in(
+            the_app, sup.one(the_app, cast(ModelPickScreen, the_app.screen).NOTE)
+        )
         assert any(f in note for f in frames), note
 
         await pilot.pause(4.0)
@@ -327,22 +334,28 @@ async def test_docker_shows_its_steps(monkeypatch: pytest.MonkeyPatch) -> None:
         assert _toast_words(the_app), "docker start gave no toast"
 
 
-class _Undo:
+class _Undo(RemovalUndo):
     """Stands in for the stores: what is read, sealed and put back."""
 
     def __init__(self, *, changed: bool = False) -> None:
         self.changed = changed
         self.seen: list[tuple[str, object]] = []
 
-    def take(self, names: tuple[str, ...], connections: tuple[str, ...]) -> object:
-        snapshot = (names, connections)
+    def take(
+        self, names: Sequence[str], connection_ids: Sequence[str]
+    ) -> ModelRemovalSnapshot:
+        snapshot = ModelRemovalSnapshot(
+            names=tuple(names),
+            connection_ids=tuple(connection_ids),
+            before=_Reading(providers=(), rows=(), files=()),
+        )
         self.seen.append(("take", snapshot))
         return snapshot
 
-    def seal(self, snapshot: object) -> None:
+    def seal(self, snapshot: ModelRemovalSnapshot) -> None:
         self.seen.append(("seal", snapshot))
 
-    def put_back(self, snapshot: object) -> bool:
+    def put_back(self, snapshot: ModelRemovalSnapshot) -> bool:
         self.seen.append(("put_back", snapshot))
         return not self.changed
 
@@ -352,7 +365,7 @@ class _Undo:
 async def test_u_undoes_the_removal(page: str, changed: bool) -> None:
     the_app = _app(fail=False)
     undo = _Undo(changed=changed)
-    the_app.removal_undo = undo  # type: ignore[assignment]
+    the_app.removal_undo = undo
     async with the_app.run_test(size=(120, 34), notifications=True) as pilot:
         await sup.start(pilot)
         await sup.command(pilot, page)
@@ -386,7 +399,7 @@ async def test_u_does_nothing_after_eight_seconds(
 ) -> None:
     the_app = _app(fail=False)
     undo = _Undo()
-    the_app.removal_undo = undo  # type: ignore[assignment]
+    the_app.removal_undo = undo
     now = [1000.0]
     async with the_app.run_test(size=(120, 34), notifications=True) as pilot:
         await sup.start(pilot)

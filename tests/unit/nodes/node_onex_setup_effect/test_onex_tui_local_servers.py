@@ -690,7 +690,9 @@ async def test_the_setup_is_read_at_start_so_the_first_tab_opens_at_once() -> No
         assert isinstance(app.screen, ModelPickScreen)
 
 
-async def test_a_tab_opened_during_the_start_read_shares_that_read() -> None:
+async def test_a_tab_opened_during_the_start_read_shares_that_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """K5."""
     # Held until the tab is open: typing can outlast any fixed delay, and a read
     # that has already landed is read again (AC73).
@@ -710,7 +712,7 @@ async def test_a_tab_opened_during_the_start_read_shares_that_read() -> None:
     app = _app(runner)
     # The sidebar makes a read of its own while the setup is unknown; this is
     # about the tab's.
-    app.read_sections = lambda: None  # type: ignore[method-assign]
+    monkeypatch.setattr(app, "read_sections", lambda: None)
     async with app.run_test(size=(170, 46)) as pilot:
         await _type(pilot, "/model")
         await pilot.press("enter")

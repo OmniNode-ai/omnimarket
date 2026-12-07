@@ -39,6 +39,7 @@ import pytest
 from rich.cells import cell_len
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
+from omnimarket.nodes.node_onex_setup_effect.cli_state_names import DelegationState
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import ModelTuiStatus, OnexTui
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from tests.unit.nodes.node_onex_setup_effect import dplus_support as sup
@@ -75,13 +76,13 @@ OUTCOMES = ("Lower cost", "Faster results", "Right model")
 
 
 def _home(
-    models: int = 2, model: str | None = QWEN, delegation: str = "hook"
+    models: int = 2, model: str | None = QWEN, delegation: DelegationState = "hook"
 ) -> OnexTui:
     async def status() -> ModelTuiStatus:
         return ModelTuiStatus(
             model=model,
             models=models,
-            delegation=delegation,  # type: ignore[arg-type]
+            delegation=delegation,
             hooks={"prompt_hook": "installed"} if delegation == "hook" else {},
             signed_in=True,
             account="sample.person@example.test",

@@ -37,6 +37,7 @@ from textual.color import Color
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_feedback import NotificationStore
+from omnimarket.nodes.node_onex_setup_effect.cli_state_names import DelegationState
 from omnimarket.nodes.node_onex_setup_effect.cli_theme import _TERMINAL_TOKENS
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
     KeysScreen,
@@ -86,12 +87,13 @@ def saved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def _status(state: str) -> ModelTuiStatus:
     signed = state != "signed_out"
+    delegation: DelegationState = "hook" if state == "ready" else "off"
     models = 0 if state in ("none", "provider", "signed_out") else 2
     return ModelTuiStatus(
         model=QWEN if models else None,
         models=models,
         providers=1 if state == "provider" else (2 if models else 0),
-        delegation="hook" if state == "ready" else "off",  # type: ignore[arg-type]
+        delegation=delegation,
         hooks={"prompt_hook": "installed"} if state == "ready" else {},
         signed_in=signed,
         account="sample.person@example.test" if signed else None,

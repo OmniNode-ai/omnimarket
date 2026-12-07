@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 
+from omnimarket.nodes.node_onex_setup_effect.cli_tui import OnexTui
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     Backend,
     app,
@@ -126,8 +127,8 @@ def _point_at(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
     monkeypatch.setattr(cli_history, "history_path", lambda: path)
 
 
-def _rows(the_app: object) -> list[str]:
-    shown = text_in(the_app, one(the_app, "#resume-list"))  # type: ignore[arg-type]
+def _rows(the_app: OnexTui) -> list[str]:
+    shown = text_in(the_app, one(the_app, "#resume-list"))
     return [line for line in shown.splitlines() if line.strip()]
 
 

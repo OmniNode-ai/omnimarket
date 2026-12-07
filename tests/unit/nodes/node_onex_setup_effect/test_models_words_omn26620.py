@@ -27,6 +27,9 @@ from omnimarket.nodes.node_onex_setup_effect.cli_tui import ModelTuiSelection
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
     tui_design,
 )
+from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import (
+    ModelTuiUsage,
+)
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     AION2,
     AION3,
@@ -174,7 +177,9 @@ async def test_a_long_name_is_never_cut(size: tuple[int, int]) -> None:
             entries=(model_entry(_LONG),), first=("openrouter", _LONG)
         )
 
-    reading = lambda: usage().model_copy(update={"order": (_LONG,)})  # noqa: E731
+    def reading() -> ModelTuiUsage:
+        return usage().model_copy(update={"order": (_LONG,)})
+
     the_app = app(chosen=chosen, reading=reading)
     async with the_app.run_test(size=size) as pilot:
         await _open(pilot)
@@ -204,9 +209,12 @@ async def test_the_cursor_stays_on_screen_in_a_long_list(
     size: tuple[int, int],
 ) -> None:
     """W5: every row on the way down and back up is drawn."""
-    reading = lambda: usage().model_copy(  # noqa: E731
-        update={"order": (QWEN, *(f"vendor/model-{n:02d}" for n in range(24)))}
-    )
+
+    def reading() -> ModelTuiUsage:
+        return usage().model_copy(
+            update={"order": (QWEN, *(f"vendor/model-{n:02d}" for n in range(24)))}
+        )
+
     the_app = app(chosen=_many, reading=reading)
     names = [QWEN, *(f"model-{n:02d}" for n in range(24)), "aion-2.0"]
     async with the_app.run_test(size=size) as pilot:

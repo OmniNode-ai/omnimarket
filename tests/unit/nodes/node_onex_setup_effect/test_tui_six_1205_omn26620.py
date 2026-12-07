@@ -26,7 +26,11 @@ Failure modes, each with a case below:
 
 from __future__ import annotations
 
+from typing import cast
+
 import pytest
+from rich.color import Color as RichColor
+from rich.color_triplet import ColorTriplet
 from textual.color import Color
 
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
@@ -443,6 +447,11 @@ async def test_a_heading_inside_a_panel_is_primary_and_bold(page, heading) -> No
     assert all(bold for _, bold in inked), (heading, inked)
 
 
+def _hex_of(colour: RichColor) -> str:
+    """The #rrggbb a drawn colour resolves to (a truecolor one always has it)."""
+    return cast(ColorTriplet, colour.triplet).hex
+
+
 # Welcome logo (operator 2026-12-05: "ONE should be in white color and X in blue")
 
 
@@ -466,7 +475,7 @@ def test_the_welcome_logo_is_one_in_white_and_x_in_blue() -> None:
         width = len(welcome.letters[char][0]) * len(welcome.pixel)
         cells = range(at, min(at + width, first_row_end))
         colours = {
-            Style.parse(str(styles[i])).color.triplet.hex.lower()  # type: ignore[union-attr]
+            _hex_of(cast(RichColor, Style.parse(str(styles[i])).color)).lower()
             for i in cells
             if text.plain[i].strip() and styles[i]
         }
@@ -537,7 +546,9 @@ async def test_a_long_address_folds_under_its_value_at_a_dot() -> None:
     assert "Status" in table, table
 
 
-async def test_not_signed_in_is_read_whole_on_a_short_window() -> None:
+async def test_not_signed_in_is_read_whole_on_a_short_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """P3: at 80x24 the sentence that says how to sign Claude Code in is shown
     whole, as a missing Claude Code's is; the task list gives up a row."""
     from omnimarket.nodes.node_onex_setup_effect.cli_tui import ModelTuiStatus
@@ -557,7 +568,7 @@ async def test_not_signed_in_is_read_whole_on_a_short_window() -> None:
             account="sample.person@example.test",
         )
 
-    the_app.claude_code = claude_code  # type: ignore[method-assign]
+    monkeypatch.setattr(the_app, "claude_code", claude_code)
     the_app._load_status = status
     async with the_app.run_test(size=SMALL) as pilot:
         await _open(pilot, "delegation")

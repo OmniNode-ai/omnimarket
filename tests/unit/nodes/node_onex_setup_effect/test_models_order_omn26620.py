@@ -26,6 +26,9 @@ import pytest
 from textual.widgets import Button, DataTable
 
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import ModelTuiSelection
+from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import (
+    ModelTuiUsage,
+)
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     AION2,
     AION3,
@@ -353,7 +356,9 @@ async def test_a_refused_removal_is_plain() -> None:
     """O6: the CLI's words, with their terminal command, stay off the screen."""
 
     class Refusing(Backend):
-        async def capture(self, argv, stdin=None):  # type: ignore[override]
+        async def capture(
+            self, argv: tuple[str, ...], stdin: str | None = None
+        ) -> tuple[int, str, str]:
             if argv[:2] == ("models", "remove"):
                 self.calls.append(argv)
                 return 1, "", "Error: delete the key with: onex models remove x"
@@ -404,7 +409,9 @@ async def test_models_fit_and_line_up(size: tuple[int, int]) -> None:
             first_url=LOCAL_URL,
         )
 
-    reading = lambda: usage().model_copy(update={"order": (QWEN, long)})  # noqa: E731
+    def reading() -> ModelTuiUsage:
+        return usage().model_copy(update={"order": (QWEN, long)})
+
     the_app = app(chosen=chosen, reading=reading)
     async with the_app.run_test(size=size) as pilot:
         await _open(pilot)

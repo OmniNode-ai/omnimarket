@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Awaitable, Callable
+from typing import cast
 
 import pytest
 from rich.text import Text
@@ -31,6 +32,7 @@ from textual.pilot import Pilot
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_shell import say as shell_say
+from omnimarket.nodes.node_onex_setup_effect.cli_state_names import DelegationState
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from tests.unit.nodes.node_onex_setup_effect import dplus_support as sup
 
@@ -48,7 +50,7 @@ def _ready() -> Callable[[], Awaitable[tuple[str, str]]]:
 async def _hold_a_switch(
     pilot: Pilot[int],
     the_app: cli_tui.OnexTui,
-    lands: str | None = None,
+    lands: DelegationState | None = None,
     said: str = "",
 ) -> asyncio.Event:
     """Press space on the Delegation tab with the onex command held until the
@@ -60,7 +62,7 @@ async def _hold_a_switch(
     async def apply(_choice: object) -> Text:
         await gate.wait()
         if lands is not None:
-            the_app.screen.show_state(lands, dict(_HAS))  # type: ignore[attr-defined]
+            cast(cli_tui.DelegationScreen, the_app.screen).show_state(lands, dict(_HAS))
         return Text(said)
 
     vars(the_app)["claude_code"] = _ready()
@@ -86,7 +88,7 @@ def _spins(words: str) -> bool:
 
 
 def _knob_at(the_app: cli_tui.OnexTui) -> int:
-    drawn = the_app.screen.query_one("#dturn").drawn.plain  # type: ignore[attr-defined]
+    drawn = the_app.screen.query_one("#dturn", cli_tui._BoxSwitch).drawn.plain
     return drawn.splitlines()[1].index(shell_say("switch_knob"))
 
 
@@ -133,7 +135,7 @@ async def test_the_knob_slides_while_the_switch_runs() -> None:
         for _ in range(6):
             seen.add(_knob_at(the_app))
             await pilot.pause(tui_design().spinner.frame_seconds * 2)
-        drawn = the_app.screen.query_one("#dturn").drawn.plain  # type: ignore[attr-defined]
+        drawn = the_app.screen.query_one("#dturn", cli_tui._BoxSwitch).drawn.plain
         gate.set()
         await sup.settle(pilot)
     assert len(seen) >= 3, seen

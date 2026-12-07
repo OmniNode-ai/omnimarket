@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pytest
 
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import (
@@ -100,12 +102,14 @@ def test_the_foreground_serve_never_offers_the_bare_address_to_open(
     import omnimarket.cli.cli_local as cli_local
 
     class _StubHandler:
-        def __init__(self, pages: object, **hooks: object) -> None:
+        def __init__(
+            self, pages: object, *, on_serving: Callable[[], None], **hooks: object
+        ) -> None:
             self.pages = pages
-            self.on_serving = hooks["on_serving"]
+            self.on_serving = on_serving
 
         async def handle(self, request: object) -> None:
-            self.on_serving()  # type: ignore[operator]  # now it answers
+            self.on_serving()  # now it answers
 
     monkeypatch.setattr(
         cli_local, "resolve_dashboard_bind", lambda _overlay: ("127.0.0.1", 18080)

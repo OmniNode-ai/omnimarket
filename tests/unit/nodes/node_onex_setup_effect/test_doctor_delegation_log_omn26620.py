@@ -46,8 +46,10 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
 )
 from tests.unit.nodes.node_onex_setup_effect.test_delegation_plugin_omn26620 import (
     CUSTOMER,
-    machine,  # noqa: F401 (the stand-in Claude Code the switch test uses)
+    machine,
 )
+
+__all__ = ["machine"]  # the stand-in Claude Code the switch test uses
 
 pytestmark = pytest.mark.unit
 
@@ -122,10 +124,16 @@ def test_d2_a_log_it_may_not_open_is_said_not_raised(
     _log(_fail("RuntimeError: x"))
     real_open = os.open
 
-    def refused(path: object, *args: object, **kwargs: object) -> int:
+    def refused(
+        path: str | bytes | os.PathLike[str] | os.PathLike[bytes],
+        flags: int,
+        mode: int = 0o777,
+        *,
+        dir_fd: int | None = None,
+    ) -> int:
         if str(path).endswith("delegation.log"):
             raise PermissionError(13, "Permission denied", str(path))
-        return real_open(path, *args, **kwargs)  # type: ignore[arg-type]
+        return real_open(path, flags, mode, dir_fd=dir_fd)
 
     monkeypatch.setattr(os, "open", refused)
     found = CheckDelegationLog().run()
@@ -248,7 +256,7 @@ def test_d9_the_failure_message_sends_the_person_to_see_why() -> None:
         assert "check your setup" not in said
 
 
-def test_d5_a_switch_that_worked_clears_the_doctor_row(machine) -> None:  # noqa: F811
+def test_d5_a_switch_that_worked_clears_the_doctor_row(machine) -> None:
     """Through `onex delegation on`: a failure on record, then a switch that
     works; the doctor row no longer needs attention."""
     machine.configure({CUSTOMER: False})

@@ -131,14 +131,14 @@ async def test_add_window_checks_before_saving(
         else:
             window._list_models = _lister(outcome)
         kept: list[object] = []
-        window.dismiss = lambda value=None: kept.append(value)  # type: ignore[method-assign]
+        monkeypatch.setattr(window, "dismiss", lambda value=None: kept.append(value))
         window.query_one("#ks-field").value = "sk-test-" + "x" * 40
         await pilot.press("enter")
         await settle(pilot, 20)
         assert kept == [], kept
 
 
-async def test_a_key_that_passes_is_kept() -> None:
+async def test_a_key_that_passes_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
     """G4: Enter before the check ends checks it, then passes the key on."""
     the_app = app()
     async with the_app.run_test(size=(140, 40)) as pilot:
@@ -147,7 +147,7 @@ async def test_a_key_that_passes_is_kept() -> None:
         window = the_app.screen
         window._list_models = _lister("listed")
         kept: list[object] = []
-        window.dismiss = lambda value=None: kept.append(value)  # type: ignore[method-assign]
+        monkeypatch.setattr(window, "dismiss", lambda value=None: kept.append(value))
         key = "sk-test-" + "y" * 40
         window.query_one("#ks-field").value = key
         await pilot.press("enter")

@@ -12,9 +12,10 @@ Failure modes, one test group each:
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 import pytest
+from textual.widget import Widget
 
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     app,
@@ -82,7 +83,7 @@ async def test_week_figures_sit_as_drawn(size: tuple[int, int]) -> None:
         assert (row - title_row, column - left) == (2, 0 if size[1] >= 30 else 3)
         # The chart still fills the panel beside them.
         chart = one(the_app, "#week-chart")
-        assert chart.region.height == chart.parent.region.height  # type: ignore[union-attr]
+        assert chart.region.height == cast(Widget, chart.parent).region.height
 
 
 @pytest.mark.parametrize("size", [(WIDE[0], 39), NARROW])  # see D2: under the tiles

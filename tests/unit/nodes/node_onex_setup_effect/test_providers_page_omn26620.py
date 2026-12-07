@@ -281,7 +281,9 @@ async def test_last_test_updates(tmp_path: Path) -> None:
     _record(record, GEMINI, noon)
 
     class Testing(Backend):
-        async def capture(self, argv, stdin=None):  # type: ignore[override]
+        async def capture(
+            self, argv: tuple[str, ...], stdin: str | None = None
+        ) -> tuple[int, str, str]:
             if argv[:2] == ("models", "test"):
                 _record(record, AION3, noon + timedelta(minutes=7))
             return await super().capture(argv, stdin)

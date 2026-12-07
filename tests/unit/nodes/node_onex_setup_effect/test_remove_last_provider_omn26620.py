@@ -64,7 +64,9 @@ def _only_openrouter_ready() -> ModelTuiSelection:
 class _RefusingBackend(Backend):
     """The CLI as it is: removing without --allow-last refuses as the last one."""
 
-    async def capture(self, argv, stdin=None):  # type: ignore[override]
+    async def capture(
+        self, argv: tuple[str, ...], stdin: str | None = None
+    ) -> tuple[int, str, str]:
         if argv[:2] == ("models", "remove") and "--allow-last" not in argv:
             self.calls.append(argv)
             self.stdins.append(stdin)
