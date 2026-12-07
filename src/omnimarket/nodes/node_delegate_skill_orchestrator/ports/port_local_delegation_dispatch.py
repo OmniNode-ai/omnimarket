@@ -567,6 +567,12 @@ _NON_RETRYABLE_TRANSPORT_FAILURE_CLASSES: frozenset[EnumDelegationFailureClass] 
             # capacity problem.
             EnumDelegationFailureClass.PROVIDER_CREDENTIAL_MISSING,
             EnumDelegationFailureClass.INVALID_JSON,
+            # OMN-26620 Amendment 23 (AC117): a 403 that names no bad key is now
+            # PROVIDER_ACCOUNT_REFUSED rather than PROVIDER_AUTH_FAILED. It keeps
+            # the stop a 403 always had: asking another rung cannot change what
+            # the provider said about this account, and climbing past it would
+            # run a customer's task on a credential that is not theirs.
+            EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED,
         }
     )
 )

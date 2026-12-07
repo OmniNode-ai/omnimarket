@@ -173,7 +173,10 @@ def test_a_rejected_own_key_is_refused_and_no_other_provider_is_called(
     assert CLAUDE_API not in outcome.walked
     assert ANSWER_MARKER not in outcome.final_answer
     assert outcome.walked == (OPENROUTER,)
-    assert outcome.attempts[0].failure_class == "provider_auth_failed"
+    # Amended 2026-12-07 (OMN-26620, Amendment 23 item 5, AC117): a 403 that names
+    # no bad key is an account refusal; it still stops on this rung.
+    expected = "provider_auth_failed" if status == 401 else "provider_account_refused"
+    assert outcome.attempts[0].failure_class == expected
 
 
 def test_loopback_openrouter_answers_when_the_local_port_is_dead(
@@ -223,5 +226,8 @@ def test_loopback_a_rejected_own_key_is_refused_with_no_climb(
         outcome = run_leg(leg, scope, work_dir=tmp_path, tenant_slug="chainproof")
     assert outcome.status == "failed"
     assert outcome.walked == (OPENROUTER,)
-    assert outcome.attempts[0].failure_class == "provider_auth_failed"
+    # Amended 2026-12-07 (OMN-26620, Amendment 23 item 5, AC117): a 403 that names
+    # no bad key is an account refusal; it still stops on this rung.
+    expected = "provider_auth_failed" if status == 401 else "provider_account_refused"
+    assert outcome.attempts[0].failure_class == expected
     assert ANSWER_MARKER not in outcome.final_answer
