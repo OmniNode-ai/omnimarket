@@ -9,7 +9,6 @@ import contextlib
 import fcntl
 import json
 import logging
-import re
 import shlex
 import signal
 import sys
@@ -48,6 +47,10 @@ from omnimarket.handlers.work_ledger_consume.consume_watch import (
 from omnimarket.handlers.work_ledger_consume.writer_overlay_watch import (
     follow_overlay_writers,
 )
+from omnimarket.handlers.work_ledger_consume.writer_principal_option import (
+    split_writer_principals as _writer_principals,
+)
+from omnimarket.handlers.work_ledger_db_flip import ServeModeFollower
 from omnimarket.lab_work.bus import _bytes, _subscribe
 from omnimarket.lab_work.cli import _with_bus_options
 from omnimarket.models.bus_binding import EnumBusBinding
@@ -82,14 +85,6 @@ from omnimarket.work_ledger_bus.bus import (
 def work_ledger_group(ctx: click.Context) -> None:
     """Append exact lab-host rows to the ledger host over the declared bus."""
     ctx.ensure_object(dict)
-
-
-def _writer_principals(
-    ctx: click.Context, param: click.Parameter, values: tuple[str, ...]
-) -> tuple[str, ...]:
-    return tuple(
-        name for value in values for name in re.split(r"[,\s]+", value) if name
-    )
 
 
 @work_ledger_group.command("serve")
@@ -159,7 +154,7 @@ def serve_command(
     )
     # One serve process per ledger file: a second one (or an old one still
     # finishing after a rebalance) would let two check-then-append steps overlap
-    # (model review, omnibase_internal tla/ledger_bus_append/REVIEW.md).
+    # (model review, the ledger bus append model's REVIEW.md).
     lock_path = ledger.with_name(ledger.name + ".work-ledger-serve.lock")
     try:
         lock_file = lock_path.open("a+")
@@ -202,6 +197,10 @@ def serve_command(
             # so a newly declared machine never needs this unit rendered again.
             writers = await follow_overlay_writers(host, handler, writer_principal)
             await host.start()
+            # OMN-19609 (RULING 2026-12-05T21:56:28Z): the settings store's work_ledger_serve_mode says
+            # whether accepted rows land on the file or the database alone; the serve follows it.
+            mode = ServeModeFollower(handler, ledger_name=ledger.name)
+            mode.start()
             # OMN-20275: retake the subscriptions when the broker drops the group; degraded and alarmed.
             watch = ConsumeWatch(
                 host,
@@ -229,6 +228,7 @@ def serve_command(
             try:
                 await stop.wait()
             finally:
+                await mode.stop()
                 await writers.stop()
                 await watch.stop()
                 if capture is not None:
