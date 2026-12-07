@@ -70,23 +70,23 @@ def _when(value: object) -> datetime | None:
         return None
 
 
-def optional_event_columns(db: sqlite3.Connection) -> tuple[str, str]:
+def optional_event_columns(conn: sqlite3.Connection) -> tuple[str, str]:
     """SQL projections for cost and caller, including ledgers that predate them."""
-    columns = {row[1] for row in db.execute("PRAGMA table_info(delegation_events)")}
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(delegation_events)")}
     cost = "cost_usd" if "cost_usd" in columns else "NULL"
     caller = "delegated_by" if "delegated_by" in columns else "NULL"
     return cost, caller
 
 
-def customer_rows(db: sqlite3.Connection) -> str:
+def customer_rows(conn: sqlite3.Connection) -> str:
     """SQL condition that leaves out model checks and probes (OMN-26620 AC56)."""
-    columns = {row[1] for row in db.execute("PRAGMA table_info(delegation_events)")}
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(delegation_events)")}
     return "data_source is not 'experiment'" if "data_source" in columns else "1"
 
 
-def caller_lane_column(db: sqlite3.Connection) -> str:
+def caller_lane_column(conn: sqlite3.Connection) -> str:
     """SQL projection of the run's lane, for ledgers that predate it."""
-    columns = {row[1] for row in db.execute("PRAGMA table_info(delegation_events)")}
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(delegation_events)")}
     return "caller_lane" if "caller_lane" in columns else "NULL"
 
 
@@ -113,15 +113,15 @@ def read_history(path: Path | None = None) -> tuple[PastTask, ...]:
     if not store.is_file():
         return ()
     try:
-        with closing(sqlite3.connect(f"{store.as_uri()}?mode=ro", uri=True)) as db:
-            cost, caller = optional_event_columns(db)
-            lane = caller_lane_column(db)
-            rows = db.execute(
+        with closing(sqlite3.connect(f"{store.as_uri()}?mode=ro", uri=True)) as conn:
+            cost, caller = optional_event_columns(conn)
+            lane = caller_lane_column(conn)
+            rows = conn.execute(
                 "select created_at, prompt_text, response_text, model_name,"
                 " terminal_failure_cause, modelled_savings_usd, savings_measurement"
                 f", {cost}, {caller}, {lane} from delegation_events"
                 " where coalesce(prompt_text, '') != ''"
-                f" and {customer_rows(db)} order by created_at desc limit ?",
+                f" and {customer_rows(conn)} order by created_at desc limit ?",
                 (LIMIT,),
             ).fetchall()
     except sqlite3.Error as error:
