@@ -131,7 +131,10 @@ class ModelRulingRegisterPolicy(BaseModel):
             return self
         for row in self.rows:
             command = row.read.argv[0]
-            if command not in self.allowed_commands:
+            if not any(
+                list(row.read.argv[: len(allowed.split())]) == allowed.split()
+                for allowed in self.allowed_commands
+            ):
                 raise ValueError(
                     f"row {row.row_id} runs {command}, which is not in allowed_commands"
                 )

@@ -2128,7 +2128,9 @@ units:
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
     environment_inputs:
       ONEX_HOST_NAME: ledger_host_name
+      ONEX_RETENTION_ARCHIVE_ROOT: retention_archive_root
     required_environment_inputs: [ONEX_HOST_NAME]
+    directory_environment_inputs: [ONEX_RETENTION_ARCHIVE_ROOT]
     evidence_file: .local/state/omni/host-retention-uv-cache/last-run.json
     state_directory: .onex_state/host-retention-uv-cache
   # The same tick on a Mac host (h101, h105), as a launchd agent. The retention overlay declares no cadence for either Mac
@@ -2164,7 +2166,9 @@ units:
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
     environment_inputs:
       ONEX_HOST_NAME: ledger_host_name
+      ONEX_RETENTION_ARCHIVE_ROOT: retention_archive_root
     required_environment_inputs: [ONEX_HOST_NAME]
+    directory_environment_inputs: [ONEX_RETENTION_ARCHIVE_ROOT]
     evidence_file: .local/state/omni/host-retention-uv-cache/last-run.json
     state_directory: .onex_state/host-retention-uv-cache
   # The Temporal health alarm on the lab host that runs the self-hosted Temporal server (OMN-24900): every 60 s it reads
