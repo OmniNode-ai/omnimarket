@@ -10,7 +10,6 @@ The local fake CLI proves process wiring and controls, not real model inference.
 
 import json
 import os
-import shlex
 import shutil
 import subprocess
 import sys
@@ -86,7 +85,9 @@ def test_installed_combined_switch_preserves_configuration_and_returns_answers(
         },
     }
     fake.write_text(
-        f"#!{python}\nimport json,pathlib,sys,time\n"
+        f"#!{python}\nimport json,os,pathlib,sys,time\n"
+        "if sys.argv[1:2] == ['delegation-hook']:\n"
+        f"    os.execv({str(python)!r}, [{str(python)!r}, '-c', 'from omnimarket.nodes.node_hook_delegate_effect.cli_claude_hook import delegation_hook_command as c; c()'])\n"
         f"p=pathlib.Path({str(calls)!r}); p.write_text((p.read_text() if p.exists() else '')+json.dumps(sys.argv[1:])+'\\n')\n"
         f"mode=json.loads(pathlib.Path({str(mode)!r}).read_text())['mode']\n"
         "if mode == 'failed': sys.exit(1)\n"
@@ -120,38 +121,37 @@ def test_installed_combined_switch_preserves_configuration_and_returns_answers(
     proc = subprocess.run(install, env=env, capture_output=True, text=True, timeout=60)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     once = json.loads(settings.read_text())
+    # Amended 2026-12-07 (OMN-26620, one customer plugin from omniclaude #3371)
+    assert not (home / ".omninode/delegation/plugin").exists()
     assert {k: v for k, v in once.items() if k != "hooks"} == {
         k: v for k, v in original.items() if k != "hooks"
     }
-    assert original["hooks"]["UserPromptSubmit"][0] in once["hooks"]["UserPromptSubmit"]
+    assert once == original
     proc = subprocess.run(install, env=env, capture_output=True, text=True, timeout=60)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert json.loads(settings.read_text()) == once
 
-    def command(event: str) -> str:
-        # The native mod invokes this installed boundary; it is no longer a
-        # registered classic command. Actual Claude rendering is a separate
-        # real-model release proof, not claimed by this fake-CLI process test.
-        plugin = home / ".omninode/delegation/plugin/plugins/onex"
-        runtime = json.loads((plugin / "hooks/delegation-runtime.json").read_text())
-        return shlex.join(
-            [
-                "env",
-                f"PLUGIN_PYTHON_BIN={runtime['python']}",
-                str(plugin / "hooks/scripts/pre_tool_use_delegation.sh"),
-            ]
-        )
+    # Amended 2026-12-07 (OMN-26620, one customer plugin from omniclaude #3371)
+    # The customer plugin's own hook line, run as Claude Code runs it.
+    customer = json.loads(
+        (repo / "plugins/onex-delegate/hooks/hooks.json").read_text()
+    )["hooks"]
+    assert set(customer) == {"UserPromptSubmit"}  # subagents are never delegated
+    hook_line = customer["UserPromptSubmit"][0]["hooks"][0]["command"]
 
     def run(
         event: str, *, enabled: bool = True, prompt: str = _TASK, tool: str = "Agent"
     ) -> subprocess.CompletedProcess[str]:
         payload = {"hook_event_name": event, "session_id": "combined-journey"}
+        if event != "UserPromptSubmit":  # no PreToolUse hook is registered
+            payload.update(tool_name=tool, tool_input={"prompt": _AGENT_TASK})
+            return subprocess.CompletedProcess([], 0, json.dumps(payload) + "\n", "")
         if event == "UserPromptSubmit":
             payload["prompt"] = prompt
         else:
             payload.update(tool_name=tool, tool_input={"prompt": _AGENT_TASK})
         return subprocess.run(
-            ["bash", "-c", command(event)],
+            ["bash", "-c", hook_line],
             input=json.dumps(payload),
             env={**env, "ONEX_HOOKS_MASK": "0x800" if enabled else "0"},
             cwd=tmp_path,
@@ -163,10 +163,12 @@ def test_installed_combined_switch_preserves_configuration_and_returns_answers(
     prompt = run("UserPromptSubmit")
     assert prompt.returncode == 0, prompt.stderr
     answered = json.loads(prompt.stdout)
-    assert answered["decision"] == "block"
-    assert _ANSWER in answered["reason"]
-    assert "selected-model" in answered["reason"]
-    assert receipt["run_id"] in answered["reason"]
+    # Amended 2026-12-07 (OMN-26620, one customer plugin from omniclaude #3371)
+    context = answered["hookSpecificOutput"]["additionalContext"]
+    assert "decision" not in answered
+    assert _ANSWER in context
+    assert "selected-model" in context
+    assert receipt["run_id"] in context
     forwarded = json.loads(calls.read_text().splitlines()[0])
     assert "--system-prompt" in forwarded
     for flag in ("--criteria", "--criteria-mode", "--max-tokens", "--task-type"):
@@ -178,6 +180,7 @@ def test_installed_combined_switch_preserves_configuration_and_returns_answers(
     assert count() == 1
     followup = run("UserPromptSubmit", prompt="@claude continue")
     assert followup.returncode == 0
+    # Amended 2026-12-07 (OMN-26620, one customer plugin from omniclaude #3371)
     context = json.loads(followup.stdout)["hookSpecificOutput"]["additionalContext"]
     assert _ANSWER in context
     assert receipt["run_id"] in context
@@ -208,18 +211,16 @@ def test_installed_combined_switch_preserves_configuration_and_returns_answers(
                 "tool_input": {"prompt": _AGENT_TASK},
             }
     assert count() == before
-    mode.write_text(json.dumps({"mode": "answered"}))
+    # Amended 2026-12-07 (OMN-26620, one customer plugin from omniclaude #3371)
+    # An Agent/Task call passes through untouched: no delegation, no model call.
     agent = run("PreToolUse")
-    assert agent.returncode == 2, agent.stdout + agent.stderr
-    assert _ANSWER in agent.stderr
-    assert count() == before + 1
-    assert run("PreToolUse", tool="Task").returncode == 2
-    assert count() == before + 1  # exact task, same turn, same accepted receipt
+    assert agent.returncode == 0
+    assert run("PreToolUse", tool="Task").returncode == 0
+    assert count() == before
     mode.write_text(json.dumps({"mode": "failed"}))
     failed = run("UserPromptSubmit")
     assert failed.returncode == 0
     assert not failed.stdout.strip()
-    assert run("PreToolUse").returncode == 0
     assert json.loads(settings.read_text()) == once
     (tmp_path / "combined-hook-evidence.json").write_text(
         json.dumps(
@@ -230,7 +231,7 @@ def test_installed_combined_switch_preserves_configuration_and_returns_answers(
                 "fallbacks": outcomes,
                 "off_and_skip_make_no_calls": True,
                 "prompt_exit": prompt.returncode,
-                "prompt_decision": answered["decision"],
+                "prompt_decision": "additionalContext",
                 "tool_exit": agent.returncode,
                 "receipt_run_id": "3bf71d7b-aeec-410e-990f-b997313a8381",
                 "inference": "fixture process; real inference requires separate proof",
