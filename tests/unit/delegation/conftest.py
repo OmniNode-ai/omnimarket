@@ -379,5 +379,6 @@ def _routing_is_never_consulted(monkeypatch: pytest.MonkeyPatch) -> None:
         "backend_id_for_tier",
         "sibling_backend_available_in_tier",
         "resolve_delegation_backend",
+        "resolve_task_class_max_escalations",
     ):
         monkeypatch.setattr(port_mod, name, forbidden)

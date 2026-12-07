@@ -12,6 +12,9 @@ from collections.abc import Mapping, Sequence
 from typing import Final
 from urllib.parse import urlsplit
 
+from omnimarket.handlers.routing.delegation_check_responder_chain import (
+    ModelChainResolution,
+)
 from omnimarket.models.overlay_documents.model_delegation_check_responders_overlay import (
     CHAIN_TIER_ORDER,
     ModelDelegationCheckResponder,
@@ -65,6 +68,36 @@ def _zero_provider(obs: ModelDelegateObservation) -> ModelCheckClause:
     )
 
 
+def grade_hop_chain_order(obs: ModelDelegateObservation) -> ModelCheckClause:
+    """The receipt's own hop record follows the chain order, and each hop names its tier, backend, model and outcome.
+
+    The order is read from what the run tried, never from a pinned model: a hop on a tier that precedes an earlier hop's
+    tier, a tier outside the chain, or a hop missing a field it must record reads red.
+    """
+    hops = obs.attempt_hops
+    if not hops:
+        return ModelCheckClause(
+            name="receipt_hops_chain_order",
+            ok=False,
+            detail="the receipt records no hop the chain tried",
+        )
+    unnamed = [
+        i for i, h in enumerate(hops) if not (h.backend and h.model and h.outcome)
+    ]
+    unknown = [h.tier for h in hops if h.tier not in CHAIN_TIER_ORDER]
+    rank = [CHAIN_TIER_ORDER.index(h.tier) for h in hops if h.tier in CHAIN_TIER_ORDER]
+    in_order = rank == sorted(rank)
+    ok = not unnamed and not unknown and in_order
+    walked = " then ".join(h.tier for h in hops)
+    return ModelCheckClause(
+        name="receipt_hops_chain_order",
+        ok=ok,
+        detail=f"the receipt records the hops {walked}, each with tier, backend, model and outcome, in chain order"
+        if ok
+        else f"hops {walked}: missing fields at {unnamed}, tiers outside the chain {unknown}, in chain order {in_order}",
+    )
+
+
 def grade_c13(
     obs: ModelDelegateObservation, *, responder_base: str, served_model: str
 ) -> tuple[ModelCheckClause, ...]:
@@ -105,6 +138,7 @@ def grade_c13(
             if local
             else f"receipt tier {obs.receipt_tier}, model {obs.receipt_model}, endpoint {obs.receipt_endpoint}, ladder {list(obs.attempt_tiers)} against responder {responder_base} serving {served_model}",
         ),
+        grade_hop_chain_order(obs),
         _zero_provider(obs),
     )
 
@@ -142,6 +176,7 @@ def grade_c14(
             if obs.no_checkout
             else "an OmniNode distribution did not come from the package index",
         ),
+        grade_hop_chain_order(obs),
         ModelCheckClause(
             name="row1_local_answer_ends_chain",
             ok=row1,
@@ -270,7 +305,12 @@ def grade_c17(obs: ModelSurfaceObservation) -> tuple[ModelCheckClause, ...]:
             ok=install_ok,
             detail="the guide's own install line ran clean on the interpreter it names and onex delegate --help answers"
             if install_ok
-            else f"install rc {obs.install_rc}, interpreter matches {obs.install_interpreter_matches}, help answers {obs.help_answers}",
+            else f"install rc {obs.install_rc}, interpreter matches {obs.install_interpreter_matches}, help answers {obs.help_answers}"
+            + (
+                ""
+                if obs.install_linked_onex
+                else "; the install linked no onex into the tool bin directory, so its package declares no onex launcher"
+            ),
         ),
         ModelCheckClause(
             name="parameter_audit",
@@ -316,4 +356,52 @@ def grade_broken_command(obs: ModelSurfaceObservation) -> ModelCheckClause:
         detail="a broken entry point returns an error naming it, and removing it restores onex"
         if ok
         else f"unnamed or vanished: {unnamed}; onex before rc {obs.broken_before_rc}, after rc {obs.broken_after_rc}",
+    )
+
+
+def grade_fall_through(
+    obs: ModelDelegateObservation, resolution: ModelChainResolution
+) -> tuple[ModelCheckClause, ...]:
+    """C13 and C14 fall-through leg: with the local rung unusable for the run, OpenRouter answered and the attempts show it."""
+    first_rung, fall_through_rung = CHAIN_TIER_ORDER[0], CHAIN_TIER_ORDER[1]
+    local = [a for a in resolution.attempts if a.tier == first_rung]
+    unusable = (
+        bool(local)
+        and all(a.outcome == "unusable-by-override" for a in local)
+        and resolution.tier == fall_through_rung
+    )
+    ranks = [
+        CHAIN_TIER_ORDER.index(t) if t in CHAIN_TIER_ORDER else -1
+        for t in obs.attempt_tiers
+    ]
+    recorded = (
+        bool(obs.attempt_tiers)
+        and -1 not in ranks
+        and ranks == sorted(ranks)
+        and obs.attempt_tiers[-1] == fall_through_rung
+        and obs.accepted_last
+    )
+    answered = obs.rc == 0 and obs.receipt_tier == fall_through_rung
+    return (
+        ModelCheckClause(
+            name="fall_through_local_rung_unusable",
+            ok=unusable,
+            detail="every local rung was made unusable for this run by the declared override and the chain advanced to openrouter"
+            if unusable
+            else f"a local rung stayed usable or the chain did not advance to openrouter (chain tier {resolution.tier})",
+        ),
+        ModelCheckClause(
+            name="fall_through_openrouter_answered",
+            ok=answered,
+            detail="openrouter answered the one task"
+            if answered
+            else f"the receipt reads rc={obs.rc} tier={obs.receipt_tier!r}, not an answer from openrouter",
+        ),
+        ModelCheckClause(
+            name="fall_through_attempts_recorded",
+            ok=recorded,
+            detail=f"the attempt list {list(obs.attempt_tiers)} runs in declared order and ends at the accepted openrouter rung"
+            if recorded
+            else f"the attempt list {list(obs.attempt_tiers)} is empty, out of declared order or does not end at the accepted openrouter rung",
+        ),
     )

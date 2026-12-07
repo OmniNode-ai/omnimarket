@@ -13,6 +13,14 @@ deploy agent throws a command signed with another key away without a job and wit
 the dev recovery's first command was lost that way), so a key that differs, or a check value the node did not serve, is a
 typed refusal and nothing is published; a mismatch names both check values in typed result fields (never a key). An
 overlay that does not set it publishes as before and says so in the result detail.
+
+Outside the lane's runtime, a handler built with a ``signing_key_reader`` (OMN-24611) resolves the signing key from
+the store the overlay's ``signing_key_store`` names when the variable ``hmac_secret_env`` names is unset; a store
+that does not return it is a typed refusal and nothing is published. When the variable is set anyway and the block's
+``verify_env_key`` is true, the store is asked for the dev key and the variable's value is used only when its
+one-way check value equals the store key's check value — a stale key left in the environment (a shared key the
+deploy agent no longer holds) is a typed refusal naming both check values, never a key; the store is read once. A block with ``verify_env_key`` false, a handler
+built with no reader or no block behaves exactly as before: the variable wins and the store is never asked.
 """
 
 from __future__ import annotations
@@ -30,6 +38,9 @@ from omnibase_spi.protocols.storage import ProtocolOverlayStore
 from pydantic import ValidationError
 
 from omnimarket.handlers.delegation_scenario_settings import ProtocolSettingStore
+from omnimarket.handlers.overlay_store.declared_source import (
+    resolve_declared_overlay_store,
+)
 from omnimarket.handlers.overlay_store.reader_store import (
     OverlayAbsentFromStoreError,
     StoreOverlayReader,
@@ -52,6 +63,9 @@ from omnimarket.nodes.node_branch_deploy_command_effect.overlay import (
 )
 from omnimarket.nodes.node_branch_deploy_command_effect.protocols.protocol_agent_key_check import (
     ProtocolAgentKeyCheck,
+)
+from omnimarket.nodes.node_branch_deploy_command_effect.protocols.protocol_signing_key import (
+    ProtocolSigningKey,
 )
 from omnimarket.nodes.node_deploy_agent_key_check_effect.handlers.handler_deploy_agent_key_check import (
     HandlerDeployAgentKeyCheck,
@@ -94,6 +108,7 @@ class HandlerBranchDeployCommand:
         overlay: ModelBranchDeployCommandOverlay | None = None,
         environ: Mapping[str, str] | None = None,
         key_check_reader: ProtocolAgentKeyCheck | None = None,
+        signing_key_reader: ProtocolSigningKey | None = None,
         settings_store: ProtocolSettingStore | None = None,
         overlay_store: ProtocolOverlayStore | None = None,
     ) -> None:
@@ -101,8 +116,12 @@ class HandlerBranchDeployCommand:
         # The central settings store (OMN-24052). When given, every command reads this node's overlay from it first; the
         # overlay file given above is what the node reads only while the store holds no record of the overlay.
         self._overlay_store = overlay_store
+        # The runtime builds this handler from its contract with the bus alone, so with no store given it resolves the
+        # one its declared settings source names on the first command (OMN-24052).
+        self._declared_store_resolved = False
         self._bus: Any = event_bus
         self._configured_key_check_reader = key_check_reader
+        self._configured_signing_key_reader = signing_key_reader
         self._configured_overlay = overlay
         self._environ: Mapping[str, str] = (
             environ if environ is not None else os.environ
@@ -137,6 +156,7 @@ class HandlerBranchDeployCommand:
         detail: str,
         signer_key_check: str = "",
         agent_key_check: str = "",
+        store_key_check: str = "",
     ) -> ModelBranchDeployCommandResult:
         return ModelBranchDeployCommandResult(
             correlation_id=request.correlation_id,
@@ -145,6 +165,7 @@ class HandlerBranchDeployCommand:
             detail=detail[: self._overlay.detail_max_chars],
             signer_key_check=signer_key_check,
             agent_key_check=agent_key_check,
+            store_key_check=store_key_check,
         )
 
     async def _key_check_refusal(
@@ -236,6 +257,13 @@ class HandlerBranchDeployCommand:
         )
         return stored.get_secret_value().strip() if stored is not None else ""
 
+    def _store(self) -> ProtocolOverlayStore | None:
+        """The injected store, else the one the declared settings source names, built once (the auto-wired path)."""
+        if self._overlay_store is None and not self._declared_store_resolved:
+            self._overlay_store = resolve_declared_overlay_store(self._environ)
+            self._declared_store_resolved = True
+        return self._overlay_store
+
     async def _refresh_overlay_from_store(
         self, request: ModelBranchDeployCommandRequest
     ) -> ModelBranchDeployCommandResult | None:
@@ -246,12 +274,19 @@ class HandlerBranchDeployCommand:
         A store that does not answer, or holds a document the overlay model refuses, ends the command with nothing
         published: it never falls back to the file behind a store that is there.
         """
-        if self._overlay_store is None:
+        try:
+            store = self._store()
+        except Exception as exc:  # a declared source that cannot be built is one fact: no store to read
+            return ModelBranchDeployCommandResult(
+                correlation_id=request.correlation_id,
+                mode=request.mode,
+                status="refused",
+                detail=f"the declared settings source could not be built ({type(exc).__name__}); nothing was published",
+            )
+        if store is None:
             return None
         try:
-            document = await StoreOverlayReader(self._overlay_store).read_document(
-                NODE_NAME
-            )
+            document = await StoreOverlayReader(store).read_document(NODE_NAME)
         except OverlayAbsentFromStoreError:
             return None
         except (
@@ -290,7 +325,41 @@ class HandlerBranchDeployCommand:
                 status="refused",
                 detail="the overlay names no signing key variable (hmac_secret_env is absent)",
             )
-        secret = await self._resolve_secret(overlay.hmac_secret_env)
+        secret = self._environ.get(overlay.hmac_secret_env, "").strip()
+        if (
+            secret
+            and self._configured_signing_key_reader is not None
+            and overlay.signing_key_store is not None
+            and overlay.signing_key_store.verify_env_key
+        ):
+            reading = await self._configured_signing_key_reader.read()
+            if reading.status == "refused":
+                return self._refuse(
+                    request,
+                    f"the signing key variable is set but the secret store did not return the dev key to check "
+                    f"it against ({reading.detail}); nothing was published",
+                )
+            mine = key_check_value(secret)
+            theirs = key_check_value(reading.key.get_secret_value().strip())
+            if mine != theirs:
+                return self._refuse(
+                    request,
+                    f"the signing key in the environment is not the dev signing key of the store (signer check "
+                    f"{mine}, store check {theirs}); nothing was published",
+                    signer_key_check=mine,
+                    store_key_check=theirs,
+                )
+        if not secret and self._configured_signing_key_reader is not None:
+            reading = await self._configured_signing_key_reader.read()
+            if reading.status == "refused":
+                return self._refuse(
+                    request,
+                    f"the signing key variable is not set and the secret store did not return it "
+                    f"({reading.detail}); nothing was published",
+                )
+            secret = reading.key.get_secret_value()
+        if not secret:
+            secret = await self._resolve_secret(overlay.hmac_secret_env)
         if not secret:
             return ModelBranchDeployCommandResult(
                 correlation_id=request.correlation_id,

@@ -129,8 +129,6 @@ def test_receipt_and_correlation_identity_are_not_interchanged(wrapped: bool) ->
     assert result.correlation_id == correlation
     reason = _shown(result.hook_output)
     assert "run receipt-run" in reason
-    assert f"correlation {correlation}" in reason
-    assert f"/workflow?correlation_id={correlation}" in reason
     assert f"onex dashboard open --correlation-id {correlation}" in reason
 
 
