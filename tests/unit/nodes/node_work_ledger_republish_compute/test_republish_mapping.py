@@ -25,7 +25,7 @@ try:
     )
 
     _MISSING: ImportError | None = None
-except ImportError as exc:  # pragma: no cover - only a tree without the node
+except ImportError as exc:  # only a tree without the node
     _MISSING = exc
 
 pytestmark = pytest.mark.unit
