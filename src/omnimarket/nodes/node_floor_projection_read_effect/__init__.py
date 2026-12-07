@@ -3,12 +3,12 @@
 """The floor's projection reader: the bus projections the floor takes its inputs from, each with its own time."""
 
 from omnimarket.nodes.node_floor_projection_read_effect.handlers import (
-    HandlerFloorProjectionRead,
+    FloorProjectionReadPass,
 )
 
 
-class NodeFloorProjectionReadEffect(HandlerFloorProjectionRead):
+class NodeFloorProjectionReadEffect(FloorProjectionReadPass):
     """ONEX entry point."""
 
 
-__all__ = ["HandlerFloorProjectionRead", "NodeFloorProjectionReadEffect"]
+__all__ = ["FloorProjectionReadPass", "NodeFloorProjectionReadEffect"]

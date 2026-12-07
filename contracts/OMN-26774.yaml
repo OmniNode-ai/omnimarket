@@ -97,3 +97,12 @@ dod_evidence:
       - check_type: "command"
         check_value: "uv run --frozen python scripts/ci/check_node_metadata_dependencies.py"
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26774-acl-rules-and-apply-after-dev-merge"
+    description: >-
+      AC4: after origin/dev is merged into the branch, the acl rule rendering tests and the acl apply tests pass together at the merged head.
+    source: "manual"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/settings_store/test_valkey_acl_rules.py tests/settings_store/test_settings_store_acl_apply.py -q -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
