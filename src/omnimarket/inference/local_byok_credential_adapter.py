@@ -755,19 +755,19 @@ def open_local_credentials(db_path: Path) -> sqlite3.Connection:
     sanctioned boundary for a direct ``sqlite3.connect`` (omnibase_core
     ``node_no_raw_sqlite3_check_compute``).
     """
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    # OMN-18695: make the file owner-only BEFORE a value can be written into
-    # it. ``touch(mode=0o600)`` then ``chmod``, rather than tightening after
-    # the write: letting sqlite create it at the umask default leaves a window
-    # in which a credential is on disk at 0644. This database is shared with
-    # the delegation evidence rows, which the projection path may have created
-    # already -- tightening an existing file is the point, not a side effect.
-    db_path.touch(mode=0o600, exist_ok=True)
-    db_path.chmod(0o600)
+    # OMN-26620 Amendment 23 (f10, items 5, 6 and f9) and OMN-18695: an owner-only
+    # folder and file, and a file with no bytes that once held keys is damage.
+    from omnimarket.handlers import local_settings_file as settings_file
+
+    settings_file.prepare_settings_file(db_path)
     conn = sqlite3.connect(str(db_path))  # no-contract-check: secret-store boundary
     # OMN-17427: close on setup failure so its traceback cannot retain a write lock.
     try:
         conn.row_factory = sqlite3.Row
+        # OMN-26620 AC119: a deleted or rolled-back key must not stay readable in
+        # a freed page of the file, so every connection that can write a
+        # credential clears freed pages.
+        conn.execute("PRAGMA secure_delete = ON")
         # OMN-21059: the model list cascades off its credential row, so a delete or
         # a replace of the row can never leave a stale list behind.
         conn.execute("PRAGMA foreign_keys = ON")
@@ -804,7 +804,7 @@ def open_local_credentials(db_path: Path) -> sqlite3.Connection:
             f"(SELECT secret_ref FROM {LOCAL_CREDENTIAL_MODEL_TABLE})"
         )
         conn.commit()
-    except BaseException:
-        conn.close()
-        raise
+    except BaseException as error:
+        # AC118: damage is raised as the plain settings error, anything else as itself.
+        settings_file.close_and_raise(conn, error, db_path)
     return conn
