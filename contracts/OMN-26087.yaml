@@ -13,6 +13,8 @@ requirements:
     statement: "AC1: src/omnimarket/nodes/node_lab_stack_reaper_effect exists with contract, metadata, handlers and models, and the tests under tests/nodes/node_lab_stack_reaper_effect pass -- falsifier: uv run pytest on that directory fails or collects zero tests"
   - id: AC2
     statement: "AC2: ruff check, ruff format --check and mypy --strict are clean on the node directory and its tests -- falsifier: any of the three exits non-zero"
+  - id: AC3
+    statement: "AC3: the lane ran one combined search per repository on h101 and none on the operator Mac -- falsifier: the lane's remote-lane receipt shows a host other than h101, or the Mac process table during the run shows a git grep or ripgrep process with omnimarket as its directory"
 evidence_requirements:
 - kind: tests
   description: The ported reaper tests, the golden chain over the packaged contract, and the snapshot script and writer lock tests.
@@ -83,6 +85,8 @@ dod_evidence:
   description: "AC3 of the ticket (one combined search per repository on h101 and none on the operator Mac) is not delivered by this pull request. The frozen-repo inventory run of this ticket will deliver it, and this local Done gate check fails until that run's report is committed, so the ticket cannot close on this change alone."
   source: manual
   execution_scope: local_done_gate
+  binds_ac:
+  - AC3
   checks:
   - check_type: command
     check_value: test -s .onex_state/reports/OMN-26087-inventory.md
