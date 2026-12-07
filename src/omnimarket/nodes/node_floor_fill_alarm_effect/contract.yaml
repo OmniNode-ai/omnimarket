@@ -62,6 +62,27 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.floor-fill-alarm-completed.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.floor-fill-alarm-requested.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.floor-fill-alarm-requested.v1, operation: DESCRIBE}
+overlay:
+  # No overlay document of its own: the fill's entry carries this section beside floor_fill and floor_fill_live from the fill's
+  # own document, and runs the check after each live tick.
+  node: node_floor_fill_orchestrator
+  example: "overlay.example.yaml"
+  section: "floor_fill_alarm"
+  keys:
+    - scope
+    - row_lane
+    - row_ticket
+    - row_principal
+    - ledger_path
+    - ledger_append_command
+    - run_log_path
+    - check_log_path
+    - pool_snapshot_path
+    - pool_record_suffix
+    - pool_snapshot_max_age_seconds
+    - pool_engine
+    - max_run_age_minutes
+
 metadata:
   ticket: OMN-24873
   transport_type: inmemory
