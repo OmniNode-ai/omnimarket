@@ -1114,7 +1114,7 @@ words:
   themes_group_terminal: "Terminal colours"
   themes_group_others: "Others (A–Z)"
   themes_sample_header: " #  Model                   Status"
-  themes_sample_model_ready: "Qwen3.8-27B"
+  themes_sample_model_ready: "llama-3.3-70b-instruct"
   themes_sample_model_failed: "aion-labs/aion-2.0"
   # A setup step that failed, and what fixes it.
   step_fix: "{step} — {fix}"
