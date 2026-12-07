@@ -108,7 +108,7 @@ config:
       slack_api: ["**/node_slack_alerter_effect/**", "**/node_slack_publish_effect/**", "**/node_channel_slack_adapter/**", "**/node_view_render_slack_effect/**"]
       linear_api: ["**/node_linear_effect/**", "**/node_linear_ticket_write_effect/**", "**/node_linear_updater_effect/**", "**/node_linear_snapshot_effect/**", "**/node_db_error_linear_effect/**"]
       host_ssh: ["**/node_host_installer_*/**", "**/node_host_install_*/**", "**/node_lab_work_unit_effect/**", "**/node_lab_run_spill_effect/**"]
-      docker_admin: ["**/node_host_installer_*/**", "**/node_host_install_*/**", "**/node_lab_work_unit_effect/**", "**/node_lab_run_spill_effect/**"]
+      docker_admin: ["**/node_host_installer_*/**", "**/node_host_install_*/**", "**/node_lab_work_unit_effect/**", "**/node_lab_run_spill_effect/**", "**/node_lab_stack_reaper_effect/**"]
       kafka_admin: ["**/node_broker_topic_delete_effect/**", "**/node_broker_topic_removal_effect/**", "**/node_broker_acl_reconcile_effect/**"]
     categories:
       gh_cli:
