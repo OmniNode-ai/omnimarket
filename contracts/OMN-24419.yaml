@@ -82,3 +82,10 @@ dod_evidence:
     check_value: >-
       bash -c 'gh api -H "Accept: application/vnd.github.raw" "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_lab_fill_effect/runtime_lab_fill_tick.py?ref=$(git rev-parse HEAD)" | grep -q _overlay_detail'
     cwd: .
+- id: dod-omn24419-refusal-alarm-install-pass
+  description: A refused pass names its source and reason in last-run.json, the third refused pass in a row opens the host alarm, and the unit's install proof is one exit-0 pass (--plan), so a host whose inputs do not exist refuses the install.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_fill_effect/test_runtime_lab_fill_tick_refusals.py tests/nodes/node_host_installer_registry_units/test_lab_fill_tick_unit.py -q --no-cov --tb=line -k "heartbeat or alarm or pass_refuses or pass_exits or install_proof"
+    cwd: .
