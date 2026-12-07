@@ -151,7 +151,10 @@ class TestGoogleResourceExhausted:
         )
         assert verdict is not None
         assert verdict.provider_code == "RESOURCE_EXHAUSTED"
-        assert verdict.disposition is EnumQuotaDisposition.DISABLE_UNTIL_RESET
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 2): a RESOURCE_EXHAUSTED
+        # 429 with no PerDay quotaId is not the daily quota, so it cools down for
+        # the stated delay instead of being disabled until a reset.
+        assert verdict.disposition is EnumQuotaDisposition.COOLDOWN
         # Gemini free-tier counters are per model ("model: gemini-2.5-flash").
         assert verdict.scope is EnumQuotaScope.MODEL
         assert verdict.disabled_until == _NOW + timedelta(seconds=27.5)

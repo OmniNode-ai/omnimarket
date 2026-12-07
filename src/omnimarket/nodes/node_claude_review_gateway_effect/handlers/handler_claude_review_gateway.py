@@ -154,6 +154,7 @@ _TOOL_NAME = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 _KEY_FAILURES = frozenset(
     {
         EnumDelegationFailureClass.PROVIDER_AUTH_FAILED,
+        EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED,
         EnumDelegationFailureClass.PROVIDER_BILLING,
         EnumDelegationFailureClass.PROVIDER_CREDENTIAL_MISSING,
     }
