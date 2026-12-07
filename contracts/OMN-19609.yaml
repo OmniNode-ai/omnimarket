@@ -28,6 +28,22 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: "dod-omn19609-flip-sequencing-merged"
+    description: "The serve's database writer and the projection persist through one path that also carries the provisional sequence for unsequenced live rows; the flip tests and the sequencing tests pass on the merged head."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/work_ledger_bus/test_database_only_flip.py tests/unit/nodes/node_projection_work_ledger/test_provisional_sequence_next_judged.py -q --no-cov --tb=line"
+        cwd: "."
+    binds_ac: ["AC1"]
+  - id: "dod-omn19609-flip-contract-guard-boundary"
+    description: "The database-only write path opens its connection at one inline-marked boundary, so the Imperative Contract Guard finds no direct connection in the flip module."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/work_ledger_bus/test_db_flip_contract_guard.py -q --no-cov --tb=line"
+        cwd: "."
+    binds_ac: ["AC1"]
   - id: "dod-omn19609-ac1-same-answer"
     description: "AC1 compares the handler's answer through a reader that narrows in the store against the whole-window reader for every kind and lane of the golden chain fixture, and asserts the narrowing method was the one called."
     source: "manual"
