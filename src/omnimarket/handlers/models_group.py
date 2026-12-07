@@ -13,6 +13,7 @@ from __future__ import annotations
 import click
 
 from omnimarket.handlers import model_provider_labels as provider_labels
+from omnimarket.handlers.local_settings_file import LocalSettingsUnreadableError
 
 MODELS_HELP = (
     "Set up the models delegation can use: Google Gemini, OpenRouter, OpenAI, "
@@ -38,6 +39,15 @@ class ModelsGroup(click.Group):
                     ctx=ctx,
                 )
         return super().resolve_command(ctx, args)
+
+    def invoke(self, ctx: click.Context) -> object:
+        """A damaged settings file is said in one sentence, without a traceback
+        (OMN-26620 AC118); the exit is non-zero."""
+        try:
+            return super().invoke(ctx)
+        except LocalSettingsUnreadableError as error:
+            click.echo(str(error), err=True)
+            ctx.exit(1)
 
 
 __all__ = ["MODELS_HELP", "ModelsGroup"]
