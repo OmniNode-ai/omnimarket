@@ -372,11 +372,17 @@ class HandlerWorkLedgerQuery:
         key = self._read_key(request)
         held = self._held_reads.get(key)
         records: tuple[ModelWorkLedgerRowRecord, ...] | None = None
+        mark_ts, mark_projected = newest_ts, newest_projected
+        if held is not None and until < held.until:
+            # an older until is cut from the hold: the watermark is read where the hold ends
+            mark_ts, mark_projected = self._reader.freshness(until=held.until)
         if held is not None and held.covers(
-            effective_since, until, newest_ts, newest_projected
+            effective_since, until, mark_ts, mark_projected
         ):
-            parsed, rows_read = held.cut(effective_since)
+            parsed, rows_read = held.cut(effective_since, until)
             oldest_held = held.oldest_ts
+            if oldest_held is not None and oldest_held > until:
+                oldest_held = until
             path = "held"
         else:
             extended = (
