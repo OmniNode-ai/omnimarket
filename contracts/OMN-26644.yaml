@@ -135,3 +135,10 @@ dod_evidence:
   - check_type: command
     check_value: uv run python -m omnimarket.nodes.node_broker_acl_reconcile_effect.runtime_broker_acl_coverage_gate --base-ref origin/dev
     cwd: .
+- id: dod-omn26644-merged-dev-lock-floor
+  description: With the current dev merged into the branch, the lock holds the websockets floor that clears the Dependency Security Scan advisory this branch's earlier head was red on; the test fails when the lock names a websockets below the floor. This binds no criterion by itself.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_uv_lock_security_floors_omn17427.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
