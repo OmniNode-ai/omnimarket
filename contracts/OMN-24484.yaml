@@ -7,6 +7,14 @@ interface_change: true
 interfaces_touched:
 - topics
 - public_api
+context:
+  ac_binding_provenance:
+    dod-omn24484-ac3:
+    - label: AC3
+      criterion_hash: 19e32f6c9c2ff89a78c18a706fdcf7411c0c17cf844d6d461571e0366d370dec
+      proposed_by: lane=dod-closeout-bind-2026-12-05T1145Z-c3
+      accepted_by: lane=dod-closeout-accept-2026-12-05T1145Z-c3
+      accepted_at: '2026-12-05T12:18:09Z'
 requirements:
 - id: req-omn24484-lease-reducer
   statement: One shared reducer holds the lease and receipt rules; the landing controller is its first user and behaves as before.
@@ -54,6 +62,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_lease_receipt_reducer/test_retained_state.py -q -p no:randomly --no-cov
+    cwd: .
+- id: dod-omn24484-ac3-binding-pins-live-criterion
+  description: 'AC3: the accepted AC3 binding on dod-omn24484-ac3 pins the live ticket criterion line by hash and was accepted by a lane other than its proposer.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_lease_receipt_reducer/test_ac3_binding_omn24484.py -q -p no:randomly --no-cov
     cwd: .
 - id: dod-omn24484-ac4
   description: 'hosted proxy for AC4: the golden and error chain event tests pass on the in-memory bus here; the read on the dev runtime and the real-broker run are posted as a pull request comment naming the head.'
