@@ -49,6 +49,8 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: Direct Python invocation by node_hostile_reviewer_orchestrator with the review's route keys and origin host.
+  callers:
+    - path: src/omnimarket/nodes/node_hostile_reviewer_orchestrator/handlers/handler_hostile_reviewer_orchestrator.py
 
 # The handler is constructed with the overlay the orchestrator loads (overlay: below).
 # The overlay is optional: absent settings have always left the gate unarmed, and the
