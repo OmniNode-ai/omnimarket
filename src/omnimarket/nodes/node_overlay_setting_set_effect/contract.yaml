@@ -104,6 +104,21 @@ settable_settings:
   # node reads it from the store on every command, so a value set here is the next command's value with no deploy and no merge; the
   # overlay file only bootstraps while the store holds no record. The overlay has required keys with no default, so the value is the
   # whole document. The document holds the NAME of the signing key and its folder, never the key.
+  # OMN-26043: the delegation check probe's own settings. `probe` writes the whole document (its first record, since no
+  # loader asserts it); `fall_through` then sets the chain fall-through leg of C13 and C14, its provider model included,
+  # in the store, never by a pull request.
+  - overlay_id: node_delegation_check_probe_effect
+    loader_asserted: false
+    key: probe
+    path: probe
+    document_model: "omnimarket.models.overlay_documents.model_delegation_check_probe_overlay:ModelDelegationCheckProbeOverlay"
+    first_document: {}
+    whole_document: true
+  - overlay_id: node_delegation_check_probe_effect
+    loader_asserted: false
+    key: fall_through
+    path: fall_through
+    document_model: "omnimarket.models.overlay_documents.model_delegation_check_probe_overlay:ModelDelegationCheckProbeOverlay"
   - overlay_id: node_branch_deploy_command_effect
     loader_asserted: false
     key: deploy_command
@@ -182,6 +197,26 @@ settable_settings:
     key: ticket_roots
     path: ticket_roots
     document_model: "omnimarket.models.overlay_documents.model_goal_scope_ticket_rule_overlay:ModelGoalScopeTicketRuleOverlay"
+  # OMN-26938: the bounds of the rule's Linear read. reads_per_tick is the reads one landing tick may spend and cache_seconds is how long
+  # a read answer is kept; both are whole numbers of at least 1, validated against the whole overlay document. Neither holds a secret.
+  - overlay_id: goal_scope_ticket_rule
+    loader_asserted: false
+    key: reads_per_tick
+    path: reads_per_tick
+    document_model: "omnimarket.models.overlay_documents.model_goal_scope_ticket_rule_overlay:ModelGoalScopeTicketRuleOverlay"
+  - overlay_id: goal_scope_ticket_rule
+    loader_asserted: false
+    key: cache_seconds
+    path: cache_seconds
+    document_model: "omnimarket.models.overlay_documents.model_goal_scope_ticket_rule_overlay:ModelGoalScopeTicketRuleOverlay"
+  # OMN-27019, RULING 2026-12-06T16:52:10Z: a routing change is a settings-store write, never a pull request. The local GPU
+  # backends of the delegation routing overlay (each row's endpoint, served model, output ceiling and placement), validated
+  # against the whole routing overlay document, so a row the model refuses is refused with nothing written. The loader
+  # keeps an operator-set value across its hourly loads. A row holds no secret: a local endpoint names no key.
+  - overlay_id: delegation_routing
+    key: local_endpoints
+    path: local_endpoints
+    document_model: "omnimarket.models.delegation.model_delegation_routing_overlay:ModelDelegationRoutingOverlay"
 config:
   # The live record the set builds on must have been loaded within this many seconds: the loader asserts every overlay
   # each cycle, so an older record means the read did not reach the newest one, and a set built on it would replace newer settings.

@@ -76,7 +76,7 @@ def credential_models(provider: str, *, db_path: Path | None = None) -> tuple[st
         row = conn.execute(
             f"SELECT secret_ref, model FROM {LOCAL_CREDENTIAL_TABLE} "
             f"WHERE provider = ? AND {legacy_scope(conn)} "
-            "ORDER BY registered_at DESC LIMIT 1",
+            f"ORDER BY {store.LOCAL_INSTALL_FIRST_ORDER} LIMIT 1",
             (normalized,),
         ).fetchone()
         if row is None:
