@@ -54,3 +54,10 @@ dod_evidence:
       - check_type: "command"
         check_value: "bash -c 'set -euo pipefail; now=$(date -u +%Y-%m-%dT%H:%M:%SZ); since=$(date -u -d \"36 hours ago\" +%Y-%m-%dT%H:%M:%SZ); printf \"{\\\"query\\\":\\\"rows\\\",\\\"since\\\":\\\"%s\\\",\\\"until\\\":\\\"%s\\\",\\\"kinds\\\":[\\\"STATUS\\\"],\\\"limit\\\":20000,\\\"lane\\\":\\\"work-ledger-parity\\\"}\" \"$since\" \"$now\" | timeout 60 uv run onex ledger query --stdin | python3 -c \"import json,sys; a = json.load(sys.stdin); assert a[\\\"matched\\\"] >= 1 and len(a[\\\"rows\\\"]) == a[\\\"matched\\\"], a[\\\"matched\\\"]\"'"
         cwd: "."
+  - id: "dod-omn19609-l12-republish-mapping"
+    description: "Plan task L12, the rollback half: an accepted-row event maps to the event of its own old row topic, in input order, with the live envelope and the row's own event id, and a row that does not parse is refused and not mapped. The first case fails at origin/dev, where the mapping node does not exist."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_work_ledger_republish_compute/test_republish_mapping.py -q --no-cov --tb=line"
+        cwd: "."
