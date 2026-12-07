@@ -19,5 +19,5 @@ security:
         websockets 15.0.1, affected <17.4. The patched release cannot be
         locked: realtime 2.31.0 (supabase, via omninode-memory) requires
         websockets<16, so no resolution admits 17.4 until that dependency
-        range moves. Temporary one-week exception (OMN-26475).
-      expires: '2026-12-06'
+        range moves. Temporary one-week exception, renewed once (OMN-26475).
+      expires: '2026-12-14'
