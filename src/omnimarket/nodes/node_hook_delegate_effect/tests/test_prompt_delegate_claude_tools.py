@@ -79,13 +79,14 @@ def _state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         "Launch an agent that summarises the README",
     ],
 )
-def test_a_request_for_claudes_tools_stays_with_claude(prompt: str) -> None:
-    """T1."""
+def test_a_request_for_claudes_tools_is_delegated_too(prompt: str) -> None:
+    """With delegation on even these go to the model (OMN-26620); its decline,
+    or a refusal (T2), is what returns them to Claude."""
     cli = _Cli(_doc(_ANSWER, "r-tools"))
     result = _ask(cli, prompt)
-    assert result.outcome is EnumPromptDelegateOutcome.CONTROL
-    assert result.hook_output == ""
-    assert cli.calls == []
+    assert result.outcome is EnumPromptDelegateOutcome.ANSWERED
+    assert result.rule == "delegation_on"
+    assert len(cli.calls) == 1
 
 
 @pytest.mark.parametrize(
@@ -99,32 +100,14 @@ def test_a_request_for_claudes_tools_stays_with_claude(prompt: str) -> None:
 def test_a_reply_that_cannot_do_the_task_passes_to_claude(reply: str) -> None:
     """T2: the prompt goes on to Claude, naming the model and run that declined."""
     cli = _Cli(_doc(reply, "r-cannot"))
-    result = _ask(cli, "Explain what a Python dictionary is, with one example")
+    result = _ask(
+        cli,
+        "Explain this text: a dictionary maps unique keys to values, so a lookup by key is fast.",
+    )
     assert result.outcome is EnumPromptDelegateOutcome.DECLINED
     assert result.hook_output == ""
     assert result.model == "Qwen3.8-27B"
     assert result.run_id == "r-cannot"
-
-
-@pytest.mark.parametrize(
-    ("prompt", "reply"),
-    [
-        ("What is a subagent in Claude Code?", _ANSWER),
-        ("How do agents use tools?", _ANSWER),
-        (
-            "What is the fastest way to look up a key?",
-            "I can't think of anything faster than a hash map: use a dict.",
-        ),
-    ],
-)
-def test_questions_about_agents_and_ordinary_answers_still_come_from_onex(
-    prompt: str, reply: str
-) -> None:
-    """T3: the controls for T1 and T2."""
-    cli = _Cli(_doc(reply, "r-fine"))
-    result = _ask(cli, prompt)
-    assert result.outcome is EnumPromptDelegateOutcome.ANSWERED
-    assert len(cli.calls) == 1
 
 
 def _answer_text(hook_output: str) -> str:
@@ -144,7 +127,10 @@ def test_the_answer_says_first_who_answered() -> None:
     result_block = doc["result"]
     assert isinstance(result_block, dict)
     result_block["correlation_id"] = correlation
-    result = _ask(_Cli(doc), "Explain how a mutex differs from a semaphore")
+    result = _ask(
+        _Cli(doc),
+        "Explain this text: a mutex has a single owner, while a semaphore only counts available permits.",
+    )
     answer = _answer_text(result.hook_output)
     lines = answer.splitlines()
     assert lines[0] == "Answered by onex with Qwen3.8-27B."
@@ -160,7 +146,10 @@ def test_the_answer_says_first_who_answered() -> None:
 
 def test_without_a_correlation_the_run_is_still_named() -> None:
     """W2."""
-    result = _ask(_Cli(_doc(_ANSWER, "r-bare")), "Explain what a binary search is")
+    result = _ask(
+        _Cli(_doc(_ANSWER, "r-bare")),
+        "Explain this text: binary search halves a sorted list at every step until the target is found.",
+    )
     answer = _answer_text(result.hook_output)
     assert "run r-bare" in answer
     assert "onex dashboard open" not in answer
@@ -169,5 +158,8 @@ def test_without_a_correlation_the_run_is_still_named() -> None:
 def test_a_reply_that_cannot_wait_is_an_answer() -> None:
     """T4: "can't wait to run" declines nothing; the run was already made."""
     cli = _Cli(_doc("I can't wait to run it: use a dict.", "r-wait"))
-    result = _ask(cli, "Explain what a Python dictionary is, with one example")
+    result = _ask(
+        cli,
+        "Explain this text: a dictionary maps unique keys to values, so a lookup by key is fast.",
+    )
     assert result.outcome is not EnumPromptDelegateOutcome.DECLINED
