@@ -214,32 +214,27 @@ settable_settings:
   # the whole overlay document by the model the overlay loader validates with, so a duplicate backend_id, a backend with no
   # endpoint_url or model_name, a key-bearing local endpoint or an explicit_pin_only one is refused with nothing written. A backend
   # is addressed by its backend_id (``[backend_id=<id>]`` in the path). The rows hold no secret: a backend behind a key names it
-  # through secret_ref, which these rows do not declare. ``loader_asserted: false``: the overlay home is not read here, so the age bound
-  # is not applied to this overlay; the store's revision check still refuses a write built on a replaced record.
+  # through secret_ref, which these rows do not declare. The loader lists this overlay (OMN-27019), so the live-record age bound applies and
+  # the store's revision check still refuses a write built on a replaced record.
   - overlay_id: delegation_routing
-    loader_asserted: false
     key: local_endpoints
     path: local_endpoints
     document_model: "omnimarket.models.delegation.model_delegation_routing_overlay:ModelDelegationRoutingOverlay"
     # The store may hold no record of this overlay yet: the first set creates it from this document, validated by the model above.
     first_document: {schema_version: delegation_routing_overlay.v1}
   - overlay_id: delegation_routing
-    loader_asserted: false
     key: local_endpoints.backends
     path: local_endpoints/backends
     document_model: "omnimarket.models.delegation.model_delegation_routing_overlay:ModelDelegationRoutingOverlay"
   - overlay_id: delegation_routing
-    loader_asserted: false
     key: local_endpoints.backends.{backend}.endpoint_url
     path: local_endpoints/backends/[backend_id={backend}]/endpoint_url
     document_model: "omnimarket.models.delegation.model_delegation_routing_overlay:ModelDelegationRoutingOverlay"
   - overlay_id: delegation_routing
-    loader_asserted: false
     key: local_endpoints.backends.{backend}.model_name
     path: local_endpoints/backends/[backend_id={backend}]/model_name
     document_model: "omnimarket.models.delegation.model_delegation_routing_overlay:ModelDelegationRoutingOverlay"
   - overlay_id: delegation_routing
-    loader_asserted: false
     key: local_endpoints.backends.{backend}.placement
     path: local_endpoints/backends/[backend_id={backend}]/placement
     document_model: "omnimarket.models.delegation.model_delegation_routing_overlay:ModelDelegationRoutingOverlay"
