@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_request import (
     ModelProvider,
@@ -33,6 +33,12 @@ class ModelModelTestResult(BaseModel):
     model: str | None = None
     endpoint: str | None = None
     reason: str | None = None
+    #: How long the model took to answer, as the run's receipt measured it
+    #: (OMN-26620 AC33); ``None`` when it was not measured.
+    duration_ms: int | None = Field(default=None, gt=0)
+    #: OMN-26620 AC111: for one of OpenRouter's routers, the model OpenRouter
+    #: picked to answer the test; ``None`` for every other model.
+    answered_by: str | None = None
 
 
 class ModelModelLocalModel(BaseModel):
@@ -67,6 +73,8 @@ class ModelModelStatus(BaseModel):
     first_model: str | None = None
     #: OMN-23413: the server ``first_model`` runs on, for a local model.
     first_url: str | None = None
+    #: OMN-26620: the last verdict of each of a key's models that has one.
+    model_tests: tuple[ModelModelTestResult, ...] = ()
     #: OMN-23413: each local model on each server, in the order they are
     #: tried. Two servers can run the same model; each is its own entry with
     #: its own backend and its own last test.
