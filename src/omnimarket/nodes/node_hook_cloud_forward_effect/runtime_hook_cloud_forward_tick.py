@@ -19,7 +19,7 @@ import logging
 import os
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -67,16 +67,29 @@ from omnimarket.nodes.node_hook_cloud_send_effect.models.model_hook_cloud_send i
 
 DEFAULT_BUDGET_SECONDS = 150.0
 SPOOL_DIRNAME = "hook_cloud_forward"
+SPOOL_DIR_ENV = "ONEX_HOOK_CLOUD_FORWARD_SPOOL_DIR"
 STATUS_FILENAME = ".status.json"
 
 
-def default_spool_dir(environ: dict[str, str] | os._Environ[str]) -> Path:
-    state_dir = environ.get("ONEX_STATE_DIR")
-    if not state_dir:
-        raise RuntimeError(
-            "ONEX_STATE_DIR names no state directory for the forward spool"
-        )
-    return Path(state_dir) / SPOOL_DIRNAME
+def default_spool_dir(environ: Mapping[str, str]) -> Path:
+    """``ONEX_HOOK_CLOUD_FORWARD_SPOOL_DIR``, else ``<ONEX_STATE_DIR>/hook_cloud_forward``; an absolute path only.
+
+    A host's machine identity file may spell ``ONEX_STATE_DIR`` with an unexpanded variable, which a systemd
+    environment file passes through literally (measured on the dev runtime host: the spool landed under a
+    directory named ``$OMNI_HOME`` inside the working directory), so a relative path is refused."""
+    value = environ.get(SPOOL_DIR_ENV) or ""
+    if value:
+        path = Path(value)
+    else:
+        state_dir = environ.get("ONEX_STATE_DIR")
+        if not state_dir:
+            raise RuntimeError(
+                f"neither {SPOOL_DIR_ENV} nor ONEX_STATE_DIR names the forward spool"
+            )
+        path = Path(state_dir) / SPOOL_DIRNAME
+    if not path.is_absolute() or "$" in str(path):
+        raise RuntimeError(f"the forward spool path {path} is not an absolute path")
+    return path
 
 
 def door_settings(

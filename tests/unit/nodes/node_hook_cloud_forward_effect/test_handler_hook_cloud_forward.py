@@ -34,6 +34,7 @@ from omnimarket.nodes.node_hook_cloud_forward_effect.models.model_hook_cloud_for
     ModelSourceRecord,
 )
 from omnimarket.nodes.node_hook_cloud_forward_effect.runtime_hook_cloud_forward_tick import (
+    default_spool_dir,
     run_tick,
 )
 from omnimarket.nodes.node_hook_cloud_send_effect.adapters.adapter_ingest_https import (
@@ -332,3 +333,12 @@ def test_a_file_token_reference_reads_an_owner_only_file(tmp_path: Path) -> None
             "file:.config/onex/door.env#DOOR_TOKEN"
         )
     ModelHookCloudCaptureOverlay(token_ref="file:.config/onex/door.env#DOOR_TOKEN")
+
+
+def test_the_spool_path_is_absolute_or_refused(tmp_path: Path) -> None:
+    own = {"ONEX_HOOK_CLOUD_FORWARD_SPOOL_DIR": str(tmp_path / "fwd")}
+    assert default_spool_dir(own) == tmp_path / "fwd"
+    state = {"ONEX_STATE_DIR": str(tmp_path)}
+    assert default_spool_dir(state) == tmp_path / "hook_cloud_forward"
+    with pytest.raises(RuntimeError, match="not an absolute path"):
+        default_spool_dir({"ONEX_STATE_DIR": "$OMNI_HOME/.onex_state"})

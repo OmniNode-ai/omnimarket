@@ -320,14 +320,16 @@ units:
       requires: clean git checkout that carries entry_file
     environment_path_overrides:
       - ONEX_SKILL_OVERLAY_ROOTS
-      - ONEX_STATE_DIR
+      - ONEX_HOOK_CLOUD_FORWARD_SPOOL_DIR
     environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
     environment_file: .omnibase/.env
     environment:
       ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
       OMNIBASE_PATH: "{registry_root}"
       ONEX_WORKSPACE_CONFIG_ROOT: "{workspace_config_root}"
-      ONEX_STATE_DIR: "{registry_root}/.onex_state"
+      # The machine identity file spells ONEX_STATE_DIR with an unexpanded variable and, as an environment file, wins over
+      # this block, so the spool is named by its own variable, which that file does not set.
+      ONEX_HOOK_CLOUD_FORWARD_SPOOL_DIR: "{registry_root}/.onex_state/hook_cloud_forward"
     evidence_file: .local/state/omni/hook-cloud-forward/last-run.json
     state_directory: .onex_state/hook-cloud-forward
   # OMN-23557: one tick refreshes the clone this host's lab_hosts row declares for the knowledge base, which the registry-root
