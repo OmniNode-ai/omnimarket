@@ -22,8 +22,10 @@ def _items() -> list[dict]:
 def test_each_live_criterion_is_pinned_at_its_live_hash() -> None:
     pins = {
         rec["label"]: rec["criterion_hash"]
-        for item in _items()
-        for rec in item.get("ac_bindings", [])
+        for recs in yaml.safe_load(CONTRACT.read_text())["context"][
+            "ac_binding_provenance"
+        ].values()
+        for rec in recs
     }
     assert pins == LIVE
 
