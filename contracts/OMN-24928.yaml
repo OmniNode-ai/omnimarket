@@ -16,7 +16,7 @@ requirements:
   - id: AC3
     statement: 'AC3: one real test alarm from a lab alarm reaches the declared alerts channel and its delivery record reads delivered -- falsifier: the delivery record for that alarm reads failed or suppressed, or the alerts channel holds no message for it'
   - id: AC4
-    statement: 'AC4: the next real alarm after the fix is read delivered on the delivery record, and the overlays integration line for node_lab_alarm reads running -- falsifier: the next integration pass after the fix reads node_lab_alarm NOT RUNNING or counts a new channel=failed delivery'
+    statement: 'AC4: the next real alarm after the fix is read delivered on the delivery record, and the lab integration line for node_lab_alarm reads running -- falsifier: the next integration pass after the fix reads node_lab_alarm NOT RUNNING or counts a new channel=failed delivery'
 evidence_requirements:
 - kind: tests
   description: The lab alarm delivery tests.
