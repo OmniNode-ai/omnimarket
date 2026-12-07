@@ -1,0 +1,63 @@
+schema_version: "1.0.0"
+ticket_id: "OMN-26999"
+title: "Every standup leads with whether the current milestone works, read from a declared setting, and groups only the milestone's own work"
+summary: "The standup draft checker (node_standup_draft_check_compute) gains the Milestone rules and a new read-only effect node (node_standup_milestone_effect) reads the declared milestone, the merged changes under its blocking roots, its recorded date and the live state of the changes a draft names. The Linear ancestry read lives in node_linear_snapshot_effect. No date or estimate is required (RULING 2026-12-06T21:01:36Z, amended 2026-12-06T22:15:48Z). The plugin's two scripts become thin callers in a separate change."
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn26999-milestone-lead"
+    statement: "A standup draft is checked against the milestone the facts read: its paragraph is first, names the milestone and says what the facts read, states no date but the recorded one and none that has passed, and names no sprint or missed goal."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: node_standup_draft_check_compute fails a draft with no Milestone paragraph, one that is not first, a state or name the facts contradict, a past or unrecorded date, a sprint name or a missed goal, and passes a draft with no date at all -- falsifier: uv run pytest tests/nodes/node_standup_draft_check_compute/test_standup_draft_check.py -q fails"
+  - id: "req-omn26999-groups-from-milestone"
+    statement: "Groups of work come only from the milestone: the facts count the merged changes whose ticket sits under the overlay's blocking roots, and the checker fails a group that counts more or a group when none is linked."
+    acceptance:
+      - id: "AC2"
+        statement: "AC2: node_standup_milestone_effect counts only merged changes under the blocking roots, reads the setting loudly (a missing one is unconfigured) and classifies the live state of the changes Still blocked names -- falsifier: uv run pytest tests/nodes/node_standup_milestone_effect -q fails"
+      - id: "AC3"
+        statement: "AC3: the ticket ancestry is read through node_linear_snapshot_effect (python -m ... --ancestry), the node that owns the Linear read -- falsifier: uv run pytest tests/nodes/node_linear_snapshot_effect/test_ticket_ancestry.py -q fails, or the effect-bypass check reports linear_api above its ceiling"
+evidence_requirements:
+  - kind: "tests"
+    description: "The checker rules, the milestone reader and the ancestry read. None of the new tests exists at the merge base."
+    command: "uv run pytest tests/nodes/node_standup_draft_check_compute tests/nodes/node_standup_milestone_effect tests/nodes/node_linear_snapshot_effect/test_ticket_ancestry.py -q --no-cov"
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn26999-ac1-checker-rules"
+    description: "AC1: the standup draft check tests pass, including every Milestone rule and the no-date-required cases."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_standup_draft_check_compute/test_standup_draft_check.py tests/nodes/node_standup_draft_check_compute/test_registration.py -q --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC1"]
+  - id: "dod-omn26999-ac2-milestone-node"
+    description: "AC2: the milestone effect node's tests pass: setting loaded or loudly missing, each check kind, the swap test, the linked-work count, the blockers and the command line."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_standup_milestone_effect -q --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC2"]
+  - id: "dod-omn26999-ac3-ancestry"
+    description: "AC3: the ancestry read's tests pass and the node is an onex.nodes entry point."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_linear_snapshot_effect/test_ticket_ancestry.py -q --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
+      - check_type: "command"
+        check_value: "uv run python -c \"from importlib.metadata import entry_points; names={e.name for e in entry_points(group='onex.nodes')}; assert 'node_standup_milestone_effect' in names\""
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC3"]
+  - id: "dod-omn26999-deploy-probe"
+    description: "Deploy probe. GitHub serves the milestone effect node's handler and the ancestry reader at the checked-out HEAD. It fails at the merge base, which has neither, and needs only GitHub access and Python on the hosted runner."
+    source: "manual"
+    checks:
+      - check_type: "command"
+        check_value: >-
+          gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_standup_milestone_effect/handlers/handler_standup_milestone.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | python3 -c 'import sys; source = sys.stdin.read(); assert all(name in source for name in ("class HandlerStandupMilestone", "def link_work(", "def classify_blockers(")); print("standup milestone deploy probe: PASS")'
