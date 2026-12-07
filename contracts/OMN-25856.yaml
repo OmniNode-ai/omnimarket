@@ -261,6 +261,15 @@ dod_evidence:
     reason: The ticket now carries six criteria, AC1 to AC6, and AC13 is not among them; the criterion is gone from the ticket and no criterion replaces it.
     retired_by: q-auto7157-0626
     retired_at: '2026-12-04T06:40:00Z'
+- id: dod-omn25856-closer-ac7-wrapper-proof
+  description: The evidence collector builds the canonical wrapper argv (with --omnibase-path for onex node) for a check whose command starts uv run onex, so the local Done gate no longer reads such an item as failed on the per-check venv's stale-pinned onex entry.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_dod_verify/test_omn_25856_onex_check_routed_through_wrapper.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn25856-gate-phase-trace
   description: The local Done gate the sprint closer runs writes a start and end line per phase with elapsed seconds, so a stuck gate is named; a hung item is cut at its bound with a typed gate_phase_bound_exceeded result naming the phase and elapsed time and later items are reported unstarted, so the closer never reads a bare rc=124 as final and leaves a merged ticket open. In-bound items all verify, and the hosted audience writes no phase lines. The hung-item test fails on the base, where nothing bounds an item. This is one part of AC4; the Done write itself is bound by dod-omn25856-ac4-ticket-node-done-and-closer.
   source: manual
