@@ -370,6 +370,11 @@ requirements:
     acceptance:
       - id: AC151
         statement: 'AC151: a lab host row with lane_env ONEX_LAB_BROKER_SSH_TARGET validates through the row and the table model, a row without it reads an empty mapping, and a name that is not an upper-case environment variable name is refused -- falsifier: uv run --frozen pytest tests/unit/lab_work/test_lab_host_row_lane_env.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-read-only-file-tools
+    statement: The delegated model can list and read files under the folder onex runs from, read-only, on the in-process delegate path.
+    acceptance:
+      - id: AC152
+        statement: 'AC152: a read_file call on a file inside the root returns its text and is recorded on the result; absolute, dot-dot and symlink paths out of the root, binary files, oversize files and calls past the limit are refused; with no root no tools are sent; a 400 on the tools field is retried without tools and answers in text -- falsifier: uv run --frozen pytest tests/test_omn19998_read_only_file_tools.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -1389,4 +1394,12 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/lab_work/test_lab_host_row_lane_env.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-read-only-file-tools
+    description: Drives the delegation call effect handler with a faked chat transport. A read_file call on README.md returns its text and is recorded on the result; absolute, dot-dot and symlink paths out of the root, binary and oversize files and calls past the limit are refused; with no root no tools are sent; a 400 on the tools field is retried without tools and answers in text. The no-tools-sent case is the known bad control. This scoped proof does not assert the controller timer criteria.
+    source: manual
+    binds_ac: [AC152]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_omn19998_read_only_file_tools.py -q --no-cov -n 0 -p no:randomly
         cwd: .
