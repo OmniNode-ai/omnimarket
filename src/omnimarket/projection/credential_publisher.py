@@ -41,6 +41,7 @@ Design notes (mirrors ``generation_publisher.py``, OMN-13004)
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -252,8 +253,8 @@ class ModelCredentialRegisteredEvent(BaseModel):
     metadata: dict[str, str] = Field(default_factory=dict)
     models: list[str] | None = None
     expected_version: int | None = Field(default=None, strict=True, gt=0)
-    # A locally set key carries both (the local secret store effect); the hosted
-    # path does not send them, so they stay optional and an older producer's
+    # Both the local secret store effect and the hosted path send them (OMN-27008);
+    # they stay optional and an older producer's
     # event still validates. The fingerprint is the first 8 hex characters of
     # sha256(value): enough to tell two keys apart, never enough to recover one.
     fingerprint: str | None = Field(default=None, pattern=r"^[0-9a-f]{8}$")
@@ -301,6 +302,11 @@ class ProtocolCredentialEventBus(Protocol):
         *,
         key: bytes | None = None,
     ) -> None: ...
+
+
+def credential_fingerprint(value: str) -> str:
+    """First 8 hex characters of sha256(value): the local secret store's rule (OMN-19985)."""
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()[:8]
 
 
 def mint_api_key_ref(tenant_id: str, provider: str) -> str:
@@ -677,6 +683,10 @@ async def register_inference_credential(
         models=request.models,
         expected_version=request.expected_version,
         metadata=registration_metadata(request, plan, model),
+        # OMN-27008: the hosted path sends both, as the local path does, so the
+        # writer stores them instead of NULL. The fingerprint cannot recover the key.
+        fingerprint=credential_fingerprint(request.key_value.get_secret_value()),
+        set_at=datetime.now(UTC),
         expires_at=request.expires_at,
         bound_host=request.bound_host,
         workspace_id=request.workspace_id,
