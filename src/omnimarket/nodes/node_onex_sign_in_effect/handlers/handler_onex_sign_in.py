@@ -220,7 +220,7 @@ class HandlerOnexSignIn:
 
     def _unreachable(self, exc: Exception) -> ModelOnexError:
         return _fail(
-            f"cannot reach the sign-in server for {self._environment.name} "
+            f"cannot reach the sign-in server for {self._environment.display_name} "
             f"({self._environment.issuer}): {type(exc).__name__}.",
             EnumCoreErrorCode.NETWORK_ERROR,
         )
@@ -234,7 +234,7 @@ class HandlerOnexSignIn:
                 raise self._unreachable(exc) from exc
             if response.status_code != 200:
                 raise _fail(
-                    f"the sign-in server for {self._environment.name} answered "
+                    f"the sign-in server for {self._environment.display_name} answered "
                     f"HTTP {response.status_code} at {url}.",
                     EnumCoreErrorCode.SERVICE_UNAVAILABLE,
                 )
@@ -249,7 +249,7 @@ class HandlerOnexSignIn:
         value = self._discovery.get(name)
         if not isinstance(value, str) or not value:
             raise _fail(
-                f"the sign-in server for {self._environment.name} does not "
+                f"the sign-in server for {self._environment.display_name} does not "
                 f"offer {name}.",
                 EnumCoreErrorCode.SERVICE_UNAVAILABLE,
             )
@@ -273,7 +273,7 @@ class HandlerOnexSignIn:
 
     def _not_the_server(self) -> ModelOnexError:
         return _fail(
-            f"the sign-in server for {self._environment.name} did not answer "
+            f"the sign-in server for {self._environment.display_name} did not answer "
             "as a sign-in server; check the network (a Wi-Fi sign-in page or a "
             "proxy can answer instead).",
             EnumCoreErrorCode.SERVICE_UNAVAILABLE,
@@ -398,7 +398,7 @@ class HandlerOnexSignIn:
         )
         if response.status_code != 200:
             raise _fail(
-                f"the sign-in server for {self._environment.name} refused a code "
+                f"the sign-in server for {self._environment.display_name} refused a code "
                 f"sign-in (HTTP {response.status_code}).",
                 EnumCoreErrorCode.AUTHENTICATION_ERROR,
             )
@@ -407,7 +407,7 @@ class HandlerOnexSignIn:
             return self._device_from(body, verifier)
         except (KeyError, OverflowError, TypeError, ValueError) as exc:
             raise _fail(
-                f"the sign-in server for {self._environment.name} sent no usable code.",
+                f"the sign-in server for {self._environment.display_name} sent no usable code.",
                 EnumCoreErrorCode.SERVICE_UNAVAILABLE,
             ) from exc
 
@@ -485,7 +485,7 @@ class HandlerOnexSignIn:
         if session.issuer != self._environment.issuer:
             raise _fail(
                 f"the stored sign-in was issued by {session.issuer}, not by "
-                f"{self._environment.name}'s {self._environment.issuer}. "
+                f"{self._environment.display_name}'s {self._environment.issuer}. "
                 f"{_SIGN_IN_AGAIN}",
                 EnumCoreErrorCode.AUTHENTICATION_ERROR,
             )
@@ -506,14 +506,14 @@ class HandlerOnexSignIn:
         if response.status_code != 200 and _error_of(response) != "invalid_grant":
             # Not the realm refusing this sign-in (a proxy, a portal): keep it.
             raise _fail(
-                f"the sign-in server for {self._environment.name} answered HTTP "
+                f"the sign-in server for {self._environment.display_name} answered HTTP "
                 f"{response.status_code}; your sign-in was kept. "
                 "Try again in a moment; if it lasts, run onex logout and sign in again.",
                 EnumCoreErrorCode.SERVICE_UNAVAILABLE,
             )
         if response.status_code != 200:
             raise _fail(
-                f"your sign-in to {self._environment.name} has expired or was "
+                f"your sign-in to {self._environment.display_name} has expired or was "
                 f"revoked. {_SIGN_IN_AGAIN}",
                 EnumCoreErrorCode.AUTHENTICATION_ERROR,
             )
@@ -553,7 +553,7 @@ class HandlerOnexSignIn:
         status = response.status_code
         if status >= 500 or status in (408, 429) or (any_error and status != 200):
             raise _fail(
-                f"the sign-in server for {self._environment.name} answered HTTP "
+                f"the sign-in server for {self._environment.display_name} answered HTTP "
                 f"{status}; try again in a moment.",
                 EnumCoreErrorCode.SERVICE_UNAVAILABLE,
             )
@@ -636,7 +636,7 @@ class HandlerOnexSignIn:
         if issuer != self._environment.issuer:
             raise _fail(
                 f"the {what} was issued by {issuer!r}, not by "
-                f"{self._environment.name}'s {self._environment.issuer}; refused, "
+                f"{self._environment.display_name}'s {self._environment.issuer}; refused, "
                 "nothing was stored.",
                 EnumCoreErrorCode.AUTHENTICATION_ERROR,
             )
@@ -675,7 +675,7 @@ class HandlerOnexSignIn:
             TypeError,
         ) as exc:
             raise _fail(
-                f"the ID token did not verify against {self._environment.name}'s "
+                f"the ID token did not verify against {self._environment.display_name}'s "
                 f"realm ({type(exc).__name__}); refused, nothing was stored.",
                 EnumCoreErrorCode.AUTHENTICATION_ERROR,
             ) from exc
