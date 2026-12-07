@@ -84,6 +84,8 @@ dod_evidence:
 - id: dod-omn24489-hostcap-settable
   description: "A lab host's lane cap is a declared setting of the lab_hosts overlay (hosts.{name}.cap): set on that host's row only, refused with nothing written outside 0 to the host's cores or for a host the table does not hold."
   source: manual
+  binds_ac:
+  - AC5
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_lab_hosts_cap.py -q --no-cov -n 0 -p no:randomly
