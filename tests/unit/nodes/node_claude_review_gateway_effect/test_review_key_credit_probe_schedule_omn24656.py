@@ -609,12 +609,12 @@ def test_the_overlay_example_loads_through_the_model() -> None:
     assert ModelReviewKeyProbeOverlay.model_validate(document).model
 
 
-def test_the_probe_command_does_not_resolve_without_the_tick_s_child_switch(
+def test_the_probe_command_resolves_without_the_tick_s_child_switch(
     tmp_path: Path,
 ) -> None:
-    """Positive control: the unit's own environment alone cannot reach ``onex models``; the tick's child environment can."""
-    done = _run_real_probe(
-        tmp_path, _rendered_environment(tmp_path), child_switch=False
-    )
-    assert "No such command 'models'" in done.stderr, done.stderr
+    """core#2354 made ``models`` a customer group: the probe resolves with no switch, and the tick still sets it for the groups core hides."""
+    environment = _rendered_environment(tmp_path)
+    done = _run_real_probe(tmp_path, environment, child_switch=False)
+    assert "No such command" not in done.stderr, done.stderr
+    assert "no key gave a reading" in done.stderr, done.stderr
     assert tick.child_environment({})[tick.CORE_SURFACE_SWITCH] == "1"

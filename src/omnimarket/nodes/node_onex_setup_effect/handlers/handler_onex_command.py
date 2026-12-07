@@ -16,7 +16,7 @@ import signal
 import subprocess
 from collections.abc import Callable
 
-from omnimarket.runtime.onex_launcher import onex_argv
+from omnimarket.handlers.onex_launcher import onex_argv
 
 #: The onex runs in flight. A hangup or terminate ends them with the TUI
 #: (OMN-26620 AC121): each run is its own session, so nothing else would.

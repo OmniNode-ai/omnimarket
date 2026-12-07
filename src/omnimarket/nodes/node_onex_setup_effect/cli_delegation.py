@@ -27,6 +27,7 @@ from omnibase_core.cli.cli_user_config import user_config_path
 
 from omnimarket.handlers.delegation_hook_history import move_old_prompt_history
 from omnimarket.handlers.delegation_hook_switch import delegation_switch_enabled
+from omnimarket.handlers.onex_launcher import onex_argv
 from omnimarket.nodes.node_hook_delegate_effect.handlers.handler_hook_delegate import (
     read_switches,
     write_switches,
@@ -45,7 +46,6 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_setup_plan import (
 from omnimarket.nodes.node_onex_setup_effect.protocols.protocol_setup_step import (
     SetupStepRefusedError,
 )
-from omnimarket.runtime.onex_launcher import onex_argv
 
 _LOG = logging.getLogger(__name__)
 

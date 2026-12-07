@@ -57,6 +57,7 @@ from omnimarket.handlers.node_overlay_reader import (
     load_node_overlay,
     resolve_setting,
 )
+from omnimarket.handlers.onex_launcher import onex_argv
 from omnimarket.handlers.routing.byok_catalog_providers import (
     load_byok_catalog_providers,
 )
@@ -100,7 +101,6 @@ from omnimarket.nodes.node_model_setup_effect.models.model_model_setup_result im
     ModelModelTestResult,
 )
 from omnimarket.projection.sqlite_database import default_evidence_db_path
-from omnimarket.runtime.onex_launcher import onex_argv
 
 PROVIDERS: tuple[ModelProvider, ...] = DECLARED_PROVIDERS
 

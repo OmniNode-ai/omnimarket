@@ -32,6 +32,7 @@ from omnimarket.enums.enum_dashboard_start_fault import (
     UPDATING_LOCAL_DATA,
     EnumDashboardStartFault,
 )
+from omnimarket.handlers.onex_launcher import onex_argv
 from omnimarket.inference.local_byok_credential_adapter import LocalByokCredentialStore
 from omnimarket.local_deployment.tenant_identity import (
     mint_local_tenant_identity,
@@ -52,7 +53,6 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_setup_observation impo
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_plan import (
     ModelSetupPlan,
 )
-from omnimarket.runtime.onex_launcher import onex_argv
 
 
 def _stamp(pid: int) -> str | None:

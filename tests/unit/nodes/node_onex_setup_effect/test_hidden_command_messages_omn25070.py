@@ -480,6 +480,10 @@ _REFERENCE_RECOVERY = {
         "Run onex models list to see why.",
     },
     "omnimarket/nodes/node_onex_setup_effect/handlers/handler_setup_claude.py": {
+        # The line the customer plugin's hooks.json runs, not a message: it runs
+        # with the operator switch on in the same command, so the hidden group
+        # (delegation-hook, hidden since the core pin) resolves.
+        "out=$(ONEX_CLI_SHOW_ALL_COMMANDS=1 onex delegation-hook ",
         "then run onex delegation on again.",
         "Enable POST_SKILL_DELEGATION_ENFORCER with onex hooks enable "
         "POST_SKILL_DELEGATION_ENFORCER and remove any conflicting ONEX_HOOKS_MASK override.",

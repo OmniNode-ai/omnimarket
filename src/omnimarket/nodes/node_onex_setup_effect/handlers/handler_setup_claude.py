@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Literal
 
 from omnimarket.handlers.delegation_hook_switch import delegation_switch_enabled
+from omnimarket.handlers.onex_launcher import onex_argv
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_command import (
     HandlerSetupCommand,
 )
@@ -49,7 +50,6 @@ from omnimarket.nodes.node_onex_setup_effect.setup_legacy_hooks import (
     record_installed_hooks,
     remove_legacy_hook_rows,
 )
-from omnimarket.runtime.onex_launcher import onex_argv
 
 #: The hook assets could not be read at all (no broken-file evidence); the delegation
 #: status keys its healthy-off decision on this exact text, so both import it.

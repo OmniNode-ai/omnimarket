@@ -39,6 +39,16 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/ci/test_sibling_core_pin_pair_omn17427.py tests/seam_goldens -q --no-cov"
         cwd: "."
+  - id: "dod-omn26961-pin-red-fixes"
+    description: >-
+      The onex launcher helper sits under handlers/ (Canonical File Shape), the damaged-file delegate test runs onex as a module instead of
+      skipping (Skip Count Ratchet), and the tests that spawned the old launcher path, the dashboard start, the hangup stand-in, the hidden
+      command message scan and the credit probe schedule run under the pinned core.
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/handlers/test_onex_launcher_omn26961.py tests/unit/cli/test_a23_f2_damage_everywhere_omn26620.py tests/unit/cli/test_dashboard_start_omn26620.py tests/unit/cli/test_a23_w12_dashboard_cause_omn26620.py tests/unit/nodes/node_onex_setup_effect/test_a23_lane3_hangup_stops_task_omn26620.py tests/unit/nodes/node_onex_setup_effect/test_hidden_command_messages_omn25070.py -q --no-cov"
+        cwd: "."
   - id: "dod-omn26961-integration-proof"
     description: >-
       The pushed head ran the pin pair and ticket contract schema tests on a lab host through the lab work runner and exited 0.
