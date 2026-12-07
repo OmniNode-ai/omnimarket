@@ -215,6 +215,7 @@ class _Session:
         self.chain_tier = chain_tier
         self.own_key_provider = own_key_provider
         self.payloads: list[Mapping[str, Any]] = []
+        self.served_by: str | None = None
         self.client = client
         self.settings = settings
         self.check_id = check_id
@@ -345,6 +346,11 @@ def _chain_clauses(
     as PRECONDITION-ABSENT before it reaches this module.
     """
     clauses = [grade_no_model_named(s.payloads)]
+    if receipt:
+        provider = _text(receipt.get("provider"))
+        model = _text(receipt.get("terminal_model_used"))
+        if provider:
+            s.served_by = f"{provider}:{model}" if model else provider
     if s.chain_tier is not None:
         clauses.append(
             grade_serving_tier(
@@ -867,7 +873,10 @@ def run_gateway_check(
                 )
             waited = True
     return ModelDelegationCheckReading(
-        **head, clauses=clauses, preconditions=tuple(session.preconditions)
+        **head,
+        clauses=clauses,
+        preconditions=tuple(session.preconditions),
+        served_by=session.served_by,
     )
 
 
