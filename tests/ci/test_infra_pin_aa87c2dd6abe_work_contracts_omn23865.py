@@ -35,7 +35,7 @@ MIN_CONTRACT_FILES = 70
 
 
 def test_the_lock_names_the_pinned_infra_build() -> None:
-    """The relocked uv.lock names the dev merge tag and commit of the pinned infra build (moved to a679b44e2cfe by OMN-25505, then to b6f27747506c by OMN-26115, then to e1c7b1f075d2 by OMN-26286, then to 0f7f2b730399 by OMN-25103, then to 0ecba67c8fee by OMN-26495, then to c2bc2ccf8f10 by OMN-26635, then to 277c1f2fe0b2 by OMN-26721, then to 5e0a666bc857 by OMN-26615, then to e216c16caf18 by OMN-26961)."""
+    """The relocked uv.lock names the dev merge tag and commit of the pinned infra build (moved to a679b44e2cfe by OMN-25505, then to b6f27747506c by OMN-26115, then to e1c7b1f075d2 by OMN-26286, then to 0f7f2b730399 by OMN-25103, then to 0ecba67c8fee by OMN-26495, then to c2bc2ccf8f10 by OMN-26635, then to 277c1f2fe0b2 by OMN-26706, then to 306a044050b5 by OMN-26781, then to e216c16caf18 by OMN-26961)."""
     lock_text = LOCK_PATH.read_text(encoding="utf-8")
     assert INFRA_LOCK_URL in lock_text
 
