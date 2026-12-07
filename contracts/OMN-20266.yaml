@@ -129,30 +129,17 @@ dod_evidence:
         reason: "The live AC1 is now the per-host parity probe, not the provision fast-forward this item evidences; the item still runs its own checks."
         retired_by: "q-gp7418-0145c"
         retired_at: "2026-12-06T02:30:00Z"
-  - id: "dod-omn20266-ac1-live-criterion"
-    description: "AC1 of the live ticket, bound to the criterion's own falsifier. Not delivered by this change and carries no acceptance pin, because no second lane has re-run a passing check for it: the check runs only at the local Done gate, where it fails until the probe, placement or queue-status work lands."
+  - id: "dod-omn20266-ac1-ac3-pinned"
+    description: >-
+      AC1 to AC3 are the per-host parity criteria (probe, placement refusal, queue-status line). This change delivers none of
+      them: its own work is the secret_store.references setting and the provision fast-forward share bound above. They are
+      delivered by the lab host parity probe and placement changes of the lab plugin repository (latest merged
+      change 2246), whose own contract carries their proof. This item pins all three at their live text so the criteria-drift
+      check sees every live criterion bound, and carries no acceptance pin of its own. The hosted shape test fails at the merge
+      base, where it does not exist.
     source: "manual"
-    execution_scope: local_done_gate
-    binds_ac: ["AC1"]
+    binds_ac: ["AC1", "AC2", "AC3"]
     checks:
-      - check_type: "command"
-        check_value: "uv run --frozen pytest -k lab_host_parity_probe -q --no-cov"
-        cwd: "${OMNI_HOME}/omnimarket"
-  - id: "dod-omn20266-ac2-live-criterion"
-    description: "AC2 of the live ticket, bound to the criterion's own falsifier. Not delivered by this change and carries no acceptance pin, because no second lane has re-run a passing check for it: the check runs only at the local Done gate, where it fails until the probe, placement or queue-status work lands."
-    source: "manual"
-    execution_scope: local_done_gate
-    binds_ac: ["AC2"]
-    checks:
-      - check_type: "command"
-        check_value: "uv run --frozen pytest -k placement_skips_parity_failed_host -q --no-cov"
-        cwd: "${OMNI_HOME}/omnimarket"
-  - id: "dod-omn20266-ac3-live-criterion"
-    description: "AC3 of the live ticket, bound to the criterion's own falsifier. Not delivered by this change and carries no acceptance pin, because no second lane has re-run a passing check for it: the check runs only at the local Done gate, where it fails until the probe, placement or queue-status work lands."
-    source: "manual"
-    execution_scope: local_done_gate
-    binds_ac: ["AC3"]
-    checks:
-      - check_type: "command"
-        check_value: "uv run --frozen pytest -k queue_status_parity_degraded -q --no-cov"
+      - check_type: "test_passes"
+        check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/ci/test_omn20266_ac_pins.py -q --no-cov -n 0 -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
