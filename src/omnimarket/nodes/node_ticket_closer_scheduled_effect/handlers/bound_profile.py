@@ -104,6 +104,7 @@ def bound_closer_parts(
     call = bus_ticket_call(
         bus_lane=schedule.bus_lane,
         timeout_s=schedule.ticket_timeout_seconds,
+        workspace_config_root=schedule.workspace_config_root,
     )
     source = ContractCandidateSource(
         contracts=GitCloneContractIndex(root, scope),
