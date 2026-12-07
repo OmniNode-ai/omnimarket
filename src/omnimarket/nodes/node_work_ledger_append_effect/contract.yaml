@@ -156,6 +156,10 @@ runtime_dispatch:
   terminal_events:
     success: "onex.evt.omnimarket.work-ledger-append-completed.v1"
     failure: "onex.evt.omnimarket.work-ledger-append-failed.v1"
+  # One process on the ledger host runs it (see the header); the bus never starts it.
+  on_demand:
+    command: onex work-ledger serve, which binds the append handler on the ledger host and answers each writer topic's commands
+    owner: OmniNode Platform Team
 published_events:
   - event_type: ModelWorkLedgerAppendReceipt
     topic: onex.evt.omnimarket.work-ledger-append-completed.v1
