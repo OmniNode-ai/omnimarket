@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -222,8 +223,10 @@ BUS_READ = "ONEX_LEDGER_BUS_READ_COMMAND"
 BUS_APPEND = "ONEX_LEDGER_BUS_APPEND_COMMAND"
 
 
-def _scheduler(overlay: ModelReadingOverlay, tmp_path: Path, calls: list[list[str]]):
-    def run(command):  # type: ignore[no-untyped-def]
+def _scheduler(
+    overlay: ModelReadingOverlay, tmp_path: Path, calls: list[list[str]]
+) -> ReadingScheduler:
+    def run(command: Sequence[str]) -> subprocess.CompletedProcess[str]:
         calls.append(list(command))
         return subprocess.CompletedProcess(list(command), 0, "", "")
 
