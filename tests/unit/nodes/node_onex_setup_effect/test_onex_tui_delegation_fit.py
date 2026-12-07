@@ -118,16 +118,15 @@ async def test_the_key_line_and_a_long_note_stay_above_the_buttons(
         await pilot.press("ctrl+s")  # no Save button (OMN-26688)
         for _ in range(8):
             await pilot.pause()
-        buttons = app.screen.query_one("#dbuttons")
-        keys = app.screen.query_one("#dkeys")
-        note = app.screen.query_one("#dnote")
-        keys_ok = keys.region.height > 0 and not keys.region.intersection(
-            buttons.region
-        )
-        note_ok = _above(note, buttons)
-        regions = (keys.region, note.region, buttons.region)
+        keys = app.screen.query_one("#hint")
+        # A note that only repeats the missing Claude Code is not drawn (AC95):
+        # the instruction beside the switch is what is read.
+        note = app.screen.query_one("#claude")
+        keys_ok = keys.region.height > 0
+        note_ok = _above(note, keys)
+        regions = (keys.region, note.region)
         key_text, note_text = _shown(keys), _shown(note)
-    hint = tui_design().words["tab_hint_delegation"]
+    hint = tui_design().words["hint_delegation_off"]
     assert keys_ok, regions
     assert note_ok, regions
     for word in hint.replace("·", " ").split():

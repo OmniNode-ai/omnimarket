@@ -18,7 +18,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from textual.command import CommandList
 from textual.widgets import Input, OptionList, Static
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
@@ -66,6 +65,7 @@ async def test_slash_lists_the_nine_commands_with_icons_and_hints(
         assert palette.display
         rows = _rows(palette)
         # The eleven on dev plus /settings, /login and /logout (OMN-25070).
+        # AC48: /metering is no longer listed; it opens the Dashboard's Usage panel.
         assert len(rows) == len(design.customer_commands) == 14
         for row, path in zip(rows, design.customer_commands, strict=True):
             name = path[0]
@@ -82,13 +82,15 @@ async def test_slash_lists_the_nine_commands_with_icons_and_hints(
 
 async def test_ctrl_p_lists_the_customer_commands_and_themes_only() -> None:
     """P3: Textual's own Screenshot, Maximize and Keys commands are not offered."""
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 34): ctrl+p opens the
+    # onex / menu itself, so its rows are the / menu's, /theme among them.
     design = tui_design()
     app = OnexTui(load_status=_ready)
     async with app.run_test(size=(80, 24)) as pilot:
         await _settle(pilot)
         await pilot.press("ctrl+p")
         await _settle(pilot)
-        listed = app.screen.query_one(CommandList)
+        listed = app.screen.query_one("#palette")
         titles = [
             str(listed.get_option_at_index(i).prompt)
             for i in range(listed.option_count)
@@ -96,7 +98,7 @@ async def test_ctrl_p_lists_the_customer_commands_and_themes_only() -> None:
         text = "\n".join(titles)
         for path in design.customer_commands:
             assert f"/{path[0]}" in text, path
-        assert design.palette.themes_title in text
+        assert "/theme" in text
         for own in ("Screenshot", "Maximize", "Keys", "Minimize"):
             assert own not in text, own
 
@@ -108,7 +110,9 @@ async def test_ctrl_p_runs_a_command_like_typing_it() -> None:
         await _settle(pilot)
         await pilot.press("ctrl+p")
         await _settle(pilot)
-        await pilot.press(*"/help")
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 34): ctrl+p opens
+        # the / menu with its "/" already typed.
+        await pilot.press(*"help")
         await _settle(pilot)
         await pilot.press("enter")
         await _settle(pilot)
@@ -122,9 +126,9 @@ async def test_themes_previews_each_theme_as_it_is_highlighted() -> None:
     async with app.run_test(size=(140, 40)) as pilot:
         await _settle(pilot)
         start = str(app.theme)
-        await pilot.press("ctrl+p")
-        await _settle(pilot)
-        await pilot.press(*tui_design().palette.themes_title.lower(), "enter")
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 34): ctrl+p is the
+        # / menu now; the Themes list is opened by its action.
+        app.action_change_theme()
         await _settle(pilot)
         seen = {start}
         for _ in range(4):
@@ -142,9 +146,8 @@ async def test_enter_on_a_theme_keeps_it_and_remembers_it() -> None:
     app = OnexTui(load_status=_ready)
     async with app.run_test(size=(140, 40)) as pilot:
         await _settle(pilot)
-        await pilot.press("ctrl+p")
-        await _settle(pilot)
-        await pilot.press(*tui_design().palette.themes_title.lower(), "enter")
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 34): as above.
+        app.action_change_theme()
         await _settle(pilot)
         await pilot.press("down", "enter")
         await _settle(pilot)
