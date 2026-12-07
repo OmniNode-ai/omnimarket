@@ -13,13 +13,15 @@ from __future__ import annotations
 
 import fcntl
 import json
+import logging
 import os
 import subprocess
 import sys
 from collections.abc import Iterator
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import NoReturn
 
 import click
 from omnibase_core.cli.cli_user_config import user_config_path
@@ -44,6 +46,8 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_setup_plan import (
 from omnimarket.nodes.node_onex_setup_effect.protocols.protocol_setup_step import (
     SetupStepRefusedError,
 )
+
+_LOG = logging.getLogger(__name__)
 
 #: The mask bit the delegation hooks read (OMN-22498).
 _SWITCH = "POST_SKILL_DELEGATION_ENFORCER"
@@ -82,6 +86,15 @@ _STATUS_FIX = "Turn delegation on to set up the onex plugin again."
 #: The diagnostics log's size limit, and how much of one cause it keeps.
 _LOG_CEILING = 1_000_000
 _CAUSE_CHARS = 400
+
+
+def _design_message(key: str, **values: str) -> str:
+    """A customer sentence from ``tui_design.yaml`` under ``messages``."""
+    from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
+        tui_design,
+    )
+
+    return str(getattr(tui_design().messages, key)).format(**values)
 
 
 def diagnostics_log() -> Path:
@@ -306,10 +319,12 @@ def _report(
     restart: bool = False,
     repair: bool = False,
     on: bool | None = None,
+    word: str | None = None,
 ) -> None:
     claude_code = _claude_code(plugin)
-    # An older setup is never said to be on (OMN-26620).
-    word = "off" if repair else _plugin_word(plugin)
+    # An older setup is never said to be on (OMN-26620). ``word`` is the state
+    # status worked out when it is not the plugin's own (D4).
+    word = "off" if repair else word or _plugin_word(plugin)
     fix = cause.fix if cause is not None else _USER_STEP.get(claude_code)
     if not fix and plugin.status != "success":
         fix = plugin.fix
@@ -366,7 +381,13 @@ def status_command(json_output: bool) -> None:
             else "off"
         )
     repair = HandlerSetupClaude(name="claude-plugin").outdated_delegation()
-    _report(plugin, "off" if repair else status, json_output, repair=repair)
+    _report(
+        plugin,
+        "off" if repair else status,
+        json_output,
+        repair=repair,
+        word=status,
+    )
 
 
 @delegation_group.command("log")
@@ -380,9 +401,8 @@ def log_command(json_output: bool) -> None:
     try:
         counts = routing_counts()
     except (OSError, sqlite3.Error) as exc:
-        raise click.ClickException(
-            f"Could not read the local routing log: {exc}"
-        ) from exc
+        _LOG.warning("The local routing log could not be read: %r", exc, exc_info=exc)
+        raise click.ClickException(_design_message("routing_log_unreadable")) from None
     # The CLI exposes only these aggregates, even if the reader gains diagnostics.
     groups = {
         "by_route": counts["by_route"],
@@ -459,17 +479,33 @@ def _change_lock() -> Iterator[None]:
 def _change(
     on: bool, json_output: bool, *, prompts: bool = True, replace: bool = False
 ) -> None:
-    try:
-        with _change_lock():
-            _change_locked(on, json_output, prompts, replace)
-    except BlockingIOError:
-        failed = ModelSetupObservation(
-            step="switch",
-            status="action_required",
-            fix="Another setup change is running. Try again when it finishes.",
-        )
-        _report(failed, "action_required", json_output, cause=failed, on=on)
-        raise SystemExit(1) from None
+    with ExitStack() as held:
+        try:
+            held.enter_context(_change_lock())
+        except BlockingIOError:
+            _refuse(
+                on,
+                json_output,
+                "Another setup change is running. Try again when it finishes.",
+            )
+        except OSError as exc:
+            # D1: the settings folder or its lock could not be opened. The cause
+            # (permission, symlink) goes to the log; the user reads the fix.
+            _log_cause(on, f"setup lock: {exc!r}")
+            _refuse(
+                on,
+                json_output,
+                _design_message(
+                    "delegation_folder_locked", state="on" if on else "off"
+                ),
+            )
+        _change_locked(on, json_output, prompts, replace)
+
+
+def _refuse(on: bool, json_output: bool, fix: str) -> NoReturn:
+    failed = ModelSetupObservation(step="switch", status="action_required", fix=fix)
+    _report(failed, "action_required", json_output, cause=failed, on=on)
+    raise SystemExit(1)
 
 
 def _change_locked(on: bool, json_output: bool, prompts: bool, replace: bool) -> None:

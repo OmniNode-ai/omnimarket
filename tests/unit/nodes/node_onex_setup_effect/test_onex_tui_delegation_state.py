@@ -411,8 +411,8 @@ async def test_save_checks_claude_code_again() -> None:
 
 _SIGN_IN = "Claude Code is not signed in. Run claude and sign in, then run onex delegation on again."
 _SETUP_FIX = (
-    "Sign in to Claude Code yourself, then repeat onex setup --action repair. "
-    "Existing login settings were preserved."
+    "Sign in to Claude Code yourself, then run onex delegation on again. "
+    "Your login settings were not changed."
 )
 _REFUSED = (
     "Delegation is disabled, but its hook removal was refused. Preserve any "

@@ -324,7 +324,7 @@ model_table:
   bar_ticked: "  ·  {count} ticked"
   auto_label: "Auto: ONEX picks per task (cost and availability)"
   help:
-    config: "tab next screen · space ticks · enter moves on · i details · / search · f filter · s sort · ctrl+s saves · ctrl+g guided setup · esc back"
+    config: "tab next screen · space ticks · enter moves on · i details · / search · f filter · ctrl+s saves · ctrl+g guided setup · esc back"
     model: "tab next screen · enter selects · a auto · r remove · i details · / search · f filter · s sort · esc back"
     delegation: "tab next screen · space switches · i details · ctrl+s saves · esc back"
     dashboard: "enter open in browser · s start or stop · r refresh · esc back · ? keys"
@@ -860,6 +860,7 @@ words:
   dash_reason_retry: "{reason}. Press r to refresh."
   dash_browser_closed: "The browser couldn't open here. Open the dashboard on the computer where it runs."
   dash_retry: "Could not {action} the dashboard. Press r to refresh."
+  dash_action_failed_reason: "onex could not finish that. Press r to refresh, then try again, or run /doctor."
   hint_dashboard_unknown: "r refresh · esc back · ? keys"
   dash_local: "Local dashboard"
   dash_on_this: "on this computer"
@@ -1084,6 +1085,7 @@ words:
   problem_model: "Could not change the model. Run /doctor."
   problem_delegation: "Could not change delegation. Try the switch again."
   problem_dashboard: "The dashboard couldn't finish that action. Press r to refresh."
+  problem_refresh: "The change was made, but showing it again failed. Close this tab and open it again."
   problem_metering: "Could not read your usage. Run /doctor."
   problem_themes: "Could not change the theme."
   metering_reading: "reading your usage…"
@@ -1141,6 +1143,8 @@ words:
   add_testing: "Testing…"
   add_testing_save: "Testing {models} with a real task before saving…"
   add_saving: "Saving…"
+  add_save_wait: "The models are not ready to save yet. Press enter to test, then tick the models you want."
+  add_save_changed: "The key or address changed after the list was read. Press enter to test again, then save."
   add_bad_key: "● {provider} refused this key. Copy the full key and try again. Nothing was saved."
   # OMN-26620 Amendment 23, item 5: one sentence per way a key test can end
   # without a list, so a customer is told what to do, never "try again later".
@@ -1153,6 +1157,7 @@ words:
   add_moderation: "● {provider} stopped the request on a content check. Check the account's content settings with {provider}, then press enter to test again. Nothing was saved."
   add_account_refused: "● {provider} accepted the key, but refused the account. Check the account with {provider}, then press enter to test again. Nothing was saved."
   add_server_unreachable: "● onex could not read models from this address. Check the address and that the server is running, then press enter to test again. Nothing was saved."
+  add_server_empty: "● The server answered, but it lists no models. Load a model on the server, then press enter to test again. Nothing was saved."
   add_not_tested: "Not tested"
   add_refused: "Key refused"
   add_key_hint: "enter test · esc back · ? keys"
@@ -2041,6 +2046,16 @@ metering_page:
 messages:
   could_not: "Could not {what}."
   next_step: "Run /doctor."
+  # D1 (PR 7450): the folder onex keeps its settings in cannot be written.
+  # D8 (PR 7450): each Claude Code setup problem names an onex command to run.
+  claude_not_installed: "Claude Code is not installed. Install it yourself (claude.com/claude-code), then run onex delegation on again."
+  claude_signed_out: "Sign in to Claude Code yourself, then run onex delegation on again. Your login settings were not changed."
+  claude_plugins_both: "Both onex plugins are set up in Claude Code. Remove the one you do not use with /plugin in Claude Code, then run onex delegation on again. Your other plugins are not changed."
+  claude_plugin_twice: "Claude Code lists the onex plugin more than once. Remove the extra copy with /plugin in Claude Code, then run onex delegation on again."
+  claude_plugin_stale: "The onex plugin in Claude Code is out of date. Run onex update, then run onex delegation on again."
+  claude_plugins_unreadable: "onex could not read Claude Code's plugins. Run onex doctor to see why, then run onex delegation on again."
+  routing_log_unreadable: "onex could not read its routing log. Run onex doctor to see why, then try again."
+  delegation_folder_locked: "onex could not switch delegation {state} because the folder it keeps its settings in cannot be written. Make that folder writable for your user, then run onex delegation {state} again."
 
 # Release notes, newest first (OMN-26768 Amendment B9). The docs Changelog page is
 # built from these through onex_docs.json, so write the entry for a new version

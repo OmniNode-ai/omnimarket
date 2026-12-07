@@ -116,16 +116,30 @@ _INSTALLER_REFUSALS = (
 )
 
 
+def _say(key: str) -> str:
+    """A customer sentence from ``tui_design.yaml`` under ``messages``."""
+    from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
+        tui_design,
+    )
+
+    return str(getattr(tui_design().messages, key))
+
+
 _LEGACY_PLUGIN = "onex-delegation@onex-delegation-local"
 #: Ways Claude Code is signed in without an account file.
 _SIGN_IN_VARIABLES = (
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "CLAUDE_CODE_OAUTH_TOKEN",
+)
+#: Switches that name a cloud sign-in only when they are true: 0 or false
+#: leaves Claude Code signed out.
+_SIGN_IN_SWITCHES = (
     "CLAUDE_CODE_USE_BEDROCK",
     "CLAUDE_CODE_USE_VERTEX",
     "CLAUDE_CODE_USE_FOUNDRY",
 )
+_TRUE_WORDS = frozenset({"1", "true", "yes", "on"})
 #: The exact line the customer plugin's hooks.json runs (OMN-26620 option A).
 #: A line that only mentions the command is not the hook.
 _CUSTOMER_HOOK = (
@@ -243,7 +257,7 @@ class HandlerSetupClaude:
             step=self.name,
             status="unavailable",
             evidence={"claude_code": "not_installed"},
-            fix="Claude Code is not installed. Install it yourself (claude.com/claude-code), then repeat this component setup.",
+            fix=_say("claude_not_installed"),
         )
 
     def _run(self, argv: tuple[str, ...], *, network: bool = False) -> str:
@@ -341,6 +355,11 @@ class HandlerSetupClaude:
     def _recorded_sign_in(self) -> bool:
         """Whether Claude Code has an account or key on record; no value is kept."""
         if any(os.environ.get(name) for name in _SIGN_IN_VARIABLES):
+            return True
+        if any(
+            os.environ.get(name, "").strip().lower() in _TRUE_WORDS
+            for name in _SIGN_IN_SWITCHES
+        ):
             return True
         inside = "CLAUDE_CONFIG_DIR" in os.environ or (
             "CLAUDE_CONFIG_DIR" in self._environment
@@ -570,29 +589,34 @@ class HandlerSetupClaude:
             raise ValueError("Claude Code did not apply the plugin change")
 
     def set_enabled(self, enabled: bool) -> None:
-        """Toggle the single registered ONEX user profile through Claude's owner."""
+        """Toggle the single registered ONEX user profile through Claude's owner.
+
+        The legacy delegation plugin is never a profile: it is never enabled and
+        never blocks the customer plugin (``remove_legacy_delegation`` retires
+        it). Switching off still pauses it, so off means off.
+        """
         installed = self._registrations()
+        legacy = bool(installed.pop(_LEGACY_PLUGIN, []))
         names = [name for name, rows in installed.items() if rows]
         if len(names) > 1 or any(len(rows) > 1 for rows in installed.values()):
             raise ValueError(
                 "Resolve conflicting Claude plugin registrations before changing their state"
             )
-        if not names:
-            if enabled:
-                raise ValueError(
-                    "Run onex setup to install the selected Claude plugin first"
-                )
-            return
-        self._run(
-            (
-                str(self._binary),
-                "plugin",
-                "enable" if enabled else "disable",
-                names[0],
-                "--scope",
-                "user",
+        if not names and enabled:
+            raise ValueError(
+                "Run onex setup to install the selected Claude plugin first"
             )
-        )
+        for name in (*names, *((_LEGACY_PLUGIN,) if legacy and not enabled else ())):
+            self._run(
+                (
+                    str(self._binary),
+                    "plugin",
+                    "enable" if enabled else "disable",
+                    name,
+                    "--scope",
+                    "user",
+                )
+            )
 
     def observe(
         self,
@@ -611,7 +635,14 @@ class HandlerSetupClaude:
                     return _settings_problem(self.name, error)
                 except DelegationNotInThisVersionError:
                     return _not_in_this_version(self.name)
-                except (OSError, ValueError, RuntimeError):
+                except (
+                    OSError,
+                    ValueError,
+                    RuntimeError,
+                    ImportError,
+                    AttributeError,
+                    TypeError,
+                ):
                     return ModelSetupObservation(
                         step=self.name,
                         status="action_required",
@@ -671,7 +702,7 @@ class HandlerSetupClaude:
                     step=self.name,
                     status="action_required",
                     evidence={"claude_code": "signed_out"},
-                    fix="Sign in to Claude Code yourself, then repeat onex setup --action repair. Existing login settings were preserved.",
+                    fix=_say("claude_signed_out"),
                 )
             installed = self._registrations()
             customer, developer = (
@@ -682,7 +713,7 @@ class HandlerSetupClaude:
                 return ModelSetupObservation(
                     step=self.name,
                     status="action_required",
-                    fix="The customer and developer profiles of the onex plugin are both registered. Remove the unwanted profile before retrying; unrelated plugins are preserved.",
+                    fix=_say("claude_plugins_both"),
                 )
             wanted = (
                 "onex@omninode-tools-dev" if plan.developer else "onex@omninode-tools"
@@ -692,7 +723,7 @@ class HandlerSetupClaude:
                 return ModelSetupObservation(
                     step=self.name,
                     status="action_required",
-                    fix="Resolve duplicate user registrations of the selected onex plugin.",
+                    fix=_say("claude_plugin_twice"),
                 )
             if not rows:
                 return ModelSetupObservation(
@@ -716,7 +747,7 @@ class HandlerSetupClaude:
                 return ModelSetupObservation(
                     step=self.name,
                     status="unavailable",
-                    fix="Repair the stale onex plugin manifest through its marketplace installer.",
+                    fix=_say("claude_plugin_stale"),
                 )
             evidence = {
                 "plugin": wanted,
@@ -733,7 +764,7 @@ class HandlerSetupClaude:
             return ModelSetupObservation(
                 step=self.name,
                 status="failure",
-                fix="The Claude installation or plugin registry could not be verified. Preserve its settings and repair the reported component.",
+                fix=_say("claude_plugins_unreadable"),
             )
 
     def _known_developer_marketplace(self) -> bool:
@@ -894,7 +925,14 @@ class HandlerSetupClaude:
                 return _settings_problem(self.name, error)
             except DelegationNotInThisVersionError:
                 return _not_in_this_version(self.name)
-            except (OSError, ValueError, RuntimeError):
+            except (
+                OSError,
+                ValueError,
+                RuntimeError,
+                ImportError,
+                AttributeError,
+                TypeError,
+            ):
                 return ModelSetupObservation(
                     step=self.name,
                     status="action_required",

@@ -7,6 +7,7 @@ Every word and glyph comes from tui_design.yaml through ``say``.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
@@ -58,7 +59,11 @@ def why(reason: str | None) -> str:
     """The word for why a test failed; the provider's own text is never shown."""
     said = (reason or "").lower()
     for word, signs in _WHY:
-        if any(sign in said for sign in signs):
+        # A status code is a whole number: 401 in a port or id is not one.
+        if any(
+            re.search(rf"\b{sign}\b", said) if sign.isdigit() else sign in said
+            for sign in signs
+        ):
             return word
     return "model_why_other"
 

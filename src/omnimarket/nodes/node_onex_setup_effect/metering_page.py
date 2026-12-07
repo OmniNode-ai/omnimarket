@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from omnimarket.nodes.node_onex_setup_effect.cli_dashboard_page import compact_tokens
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
     tui_design,
 )
@@ -61,11 +62,7 @@ def _compact_tokens(value: Any) -> str:
         n = int(value)
     except (TypeError, ValueError):
         return "0"
-    if n >= 1_000_000:
-        return f"{n / 1_000_000:.1f}M"
-    if n >= 1_000:
-        return f"{n / 1_000:.1f}k"
-    return str(n)
+    return compact_tokens(n)
 
 
 def _money(value: Any, unmeasured: str) -> str:

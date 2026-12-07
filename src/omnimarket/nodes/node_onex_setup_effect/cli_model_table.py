@@ -79,6 +79,8 @@ def price_text(entry: ModelCatalogEntry) -> str:
 def context_text(tokens: int | None) -> str:
     if tokens is None:
         return _table().unknown_mark
+    if tokens < 1_000_000 <= round(tokens / 1000) * 1000:
+        tokens = 1_000_000  # 999,600 reads 1M, never 1000K (D7)
     if tokens >= 1_000_000:
         whole, rest = divmod(tokens, 1_000_000)
         return f"{whole}M" if rest == 0 else f"{tokens / 1_000_000:.1f}M"
@@ -162,6 +164,8 @@ def context_words(tokens: int | None) -> str:
     words = _table().tab_table
     if tokens is None:
         return _table().unknown_mark
+    if tokens < 1_000_000 <= round(tokens / 1000) * 1000:
+        tokens = 1_000_000  # 999,600 reads 1M, never 1000K (D7)
     if tokens >= 1_000_000:
         whole, rest = divmod(tokens, 1_000_000)
         number = f"{whole}" if rest == 0 else f"{tokens / 1_000_000:.1f}"
@@ -970,6 +974,8 @@ class ModelTable(Widget):
         self._redraw()
 
     def action_sort(self) -> None:
+        if self._layout is not None:
+            return  # a tab keeps its order, so no sort is said (D10)
         sorts = _table().sorts
         self._sort = sorts[(sorts.index(self._sort) + 1) % len(sorts)]
         self._redraw()
@@ -1028,6 +1034,12 @@ class _PickerRows(_Rows):
     async def _on_click(self, event: events.Click) -> None:
         row = event.style.meta.get("row", -1)
         if event.style.meta.get("column") == 0 and isinstance(row, int) and row >= 0:
+            key = self.coordinate_to_cell_key(Coordinate(row, 0)).row_key.value
+            # A group heading or "+ Add another server" has no model to tick: the
+            # click goes on to the table's own handlers, as it does in the other
+            # columns (D9).
+            if str(key).startswith("group:") or key == "another-server":
+                return
             self.move_cursor(row=row)
             self.screen.query_one("#found", ModelTable).action_tick()
             event.stop()
@@ -1458,14 +1470,13 @@ def _detail_rows(
         rows.append((say["pricing"], sourced(say["tiered"], "pricing")))
     for label, state in entry.capabilities.items():
         rows.append((label, sourced(say.get(state, unknown), f"capability.{label}")))
-    if page:  # the Models page's words; a provider's own text is not shown
+    if page:  # the Models page's words
         rows.append((say["status"], row_status(entry)[1]))
-        if entry.status in ("failed", "unavailable"):
-            rows.append((say["why"], tui_design().words[why_word(entry)]))
     else:
         rows.append((say["status"], _table().status[entry.status].text))
-        if entry.status_reason:
-            rows.append((say["why"], entry.status_reason))
+    # A provider's own text is never shown, on any screen (D6).
+    if entry.status in ("failed", "unavailable") and (page or entry.status_reason):
+        rows.append((say["why"], tui_design().words[why_word(entry)]))
     if entry.metadata_fetched_at:
         stale = f"  {say['stale']}" if entry.metadata_stale else ""
         rows.append(

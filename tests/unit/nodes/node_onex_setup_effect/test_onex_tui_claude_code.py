@@ -79,7 +79,7 @@ async def test_a_missing_claude_code_is_named_and_save_runs_nothing() -> None:
     line, note, runner = await _tab(
         _verify(
             "unavailable",
-            "Claude Code is not installed. Install it yourself (claude.com/claude-code), then repeat this component setup.",
+            "Claude Code is not installed. Install it yourself (claude.com/claude-code), then run onex delegation on again.",
             "not_installed",
         ),
         save=True,
@@ -102,7 +102,7 @@ async def test_a_signed_out_claude_code_says_to_sign_in() -> None:
     line, _, _ = await _tab(
         _verify(
             "action_required",
-            "Sign in to Claude Code yourself, then repeat onex setup --action repair.",
+            "Sign in to Claude Code yourself, then run onex delegation on again.",
             "signed_out",
         ),
         save=False,

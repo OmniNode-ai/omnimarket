@@ -913,6 +913,16 @@ def _last_json_object(text: str) -> dict[str, object] | None:
     return None
 
 
+def _onex_message(out: str, err: str) -> str:
+    """What onex said in a refused ``--json`` run: its own ``message``, never the
+    JSON line (T3-F1). Text that is not JSON is read as it was."""
+    for text in (out, err):
+        document = _last_json_object(text)
+        if document is not None:
+            return str(document.get("message") or "")
+    return err or out
+
+
 def _failure_reason(document: dict[str, object]) -> str | None:
     result = document.get("result")
     if not isinstance(result, dict):
@@ -1280,6 +1290,19 @@ def _not_saved(
     return _say("model_not_saved", model=str(row.get("model")), reason=reason)
 
 
+def _test_reason(provider: str, reason: str) -> str:
+    """A failed model test's reason in onex's words; the provider's own text stays
+    in the log (T3-F2), as ``_not_saved`` does for a model that was not saved."""
+    raw = " ".join(reason.split())
+    if not raw:
+        return ""
+    _LOG.warning("model test: %s", raw)
+    said = plain_failure(raw, label=provider, local=provider == "local", app=True)
+    if said == raw:  # not delegation's own words: shorten it as any reason
+        said = plain_reason(raw, tui_design().reason_chars)
+    return said
+
+
 def _tested_line(provider: str, result: Mapping[str, object]) -> Text:
     """One model's test result as one line: ready, busy, or stored but failing."""
     glyphs = tui_design().glyphs
@@ -1290,8 +1313,7 @@ def _tested_line(provider: str, result: Mapping[str, object]) -> Text:
             f"{glyphs.done} " + _say("model_ready", model=model, provider=provider),
             style=_style("success"),
         )
-    short = plain_reason(str(result.get("reason") or ""), tui_design().reason_chars)
-    short = short or str(status)
+    short = _test_reason(provider, str(result.get("reason") or "")) or str(status)
     if status == "throttled":
         return Text(
             f"{glyphs.unchanged} " + _say("model_busy", model=model, reason=short),
@@ -2033,8 +2055,21 @@ class _TabbedScreen(ModalScreen[_ResultT]):
             slow = _slow_job(self, job, spot or self._note_widget, chip=spot is None)
             try:
                 outcome = await action(app)
-                self._selection = await app.load_selection()
-                self._show_selection()
+                try:
+                    self._selection = await app.load_selection()
+                    self._show_selection()
+                except Exception as error:
+                    # The action worked; only showing it again failed.
+                    slow.stop()
+                    _LOG.warning("tab problem: %r", error)
+                    refresh = _say("problem_refresh")
+                    self._note(
+                        Text(f"{outcome} {refresh}" if outcome else refresh)
+                        if not isinstance(outcome, Text)
+                        else Text.assemble(outcome, " ", refresh),
+                        "warning",
+                    )
+                    return
                 slow.stop()
                 if outcome is not None:
                     self._note(outcome)
@@ -2578,7 +2613,10 @@ class KeyScreen(ModalScreen[str | None]):
                 _, found = _discovered_models(out)
                 tested = tuple(found)
                 count, ok, rejected = len(found), not code and bool(found), False
-                failure = _say("add_server_unreachable")
+                # Exit 0 is a server that answered (T1-4): it lists nothing.
+                failure = _say(
+                    "add_server_empty" if not code else "add_server_unreachable"
+                )
         except Exception:
             if self.is_mounted and value == self._value():
                 self._save_when_passed = False
@@ -3355,6 +3393,9 @@ class ProvidersScreen(_TabbedScreen[None]):
         provider = self.current()
         if not provider or not self._is_yours(provider):
             return
+        if self._busy:
+            self._note(_say("still_working"), "warning")
+            return
         self._note(_say("testing_provider", provider=_label(provider)))
         self._run(
             lambda app: app.test_provider(provider, every=True), job="job_testing"
@@ -3810,6 +3851,8 @@ class SetupScreen(_TabbedScreen[None]):
                     asyncio.to_thread(self._load_index),
                 )
                 message, found = _discovered_models(out or err)
+                if not code and not found:  # it answered, and lists nothing (T1-4)
+                    problem = _say("add_server_empty")
             said = await asyncio.to_thread(
                 _safe_server, self._read_server, self._value("url"), tuple(found)
             )
@@ -4240,6 +4283,10 @@ class ProviderModelsScreen(SetupScreen):
         if (added or self._value("key")) and (
             not self._accepted or self._listed != self._source()
         ):
+            self._note(
+                _say("add_save_changed" if self._accepted else "add_save_wait"),
+                "warning",
+            )
             return
         if not added and not removed and not (chosen and self._value("key")):
             self._close()
@@ -5661,12 +5708,14 @@ class DelegationScreen(_TabbedScreen[None]):
         return [a for a in tui_design().delegation.agents if not a.soon]
 
     def action_flip(self) -> None:
-        """Space switches the agent whose switch has the keyboard."""
+        """Space switches the agent whose switch has the keyboard, and nothing
+        else: the Models link and the lists below do not flip delegation."""
         focused = self.focused
         if isinstance(focused, ToggleSwitch) and focused.id != "dturn":
             self._flip_agent(str(focused.name))
             return
-        self._flip_claude()
+        if isinstance(focused, ToggleSwitch):
+            self._flip_claude()
 
     def on_toggle_switch_pressed(self, event: ToggleSwitch.Pressed) -> None:
         if event.switch.id == "dturn":
@@ -9816,6 +9865,8 @@ class ResumeScreen(_TabbedScreen[None]):
     def on_key(self, event: events.Key) -> None:
         """The arrows move the list while the search line keeps the keyboard."""
         if event.key in ("up", "down") and self.focused is not None:
+            if self.query_one("#resume-card", VerticalScroll).display:
+                return  # an open task: the arrows scroll it
             rows = self.query_one("#resume-list", SelectList)
             event.stop()
             event.prevent_default()
@@ -12051,7 +12102,7 @@ class OnexTui(App[int]):
             outcome = Text("\n").join(_tested_line(label, r) for r in results)
             ok = all(r.get("status") == "passed" for r in results)
         else:
-            reason = plain_reason(err or out, tui_design().reason_chars)
+            reason = plain_reason(_onex_message(out, err), tui_design().reason_chars)
             outcome = Text(
                 f"{glyphs.failed} "
                 + _say(
@@ -12217,7 +12268,7 @@ class OnexTui(App[int]):
                 style=_style("success"),
             )
         else:
-            reason = plain_reason(err or out, tui_design().reason_chars)
+            reason = plain_reason(_onex_message(out, err), tui_design().reason_chars)
             outcome = Text(
                 f"{glyphs.failed} "
                 + _say(
@@ -12548,8 +12599,17 @@ class OnexTui(App[int]):
                 style=_style("success"),
             )
         else:
-            reason = document.get("fix") or _last_line(out, err)
-            reason = str(reason).removeprefix("Error: ")
+            raw = str(document.get("fix") or _last_line(out, err))
+            reason = raw.removeprefix("Error: ")
+            _LOG.warning("dashboard %s failed: %s", name, raw)
+            # onex's own sentences are shown as they are; any other line (a
+            # Python or docker one) stays in the log (T3-F3).
+            if not (
+                document.get("fix")
+                or is_dashboard_sentence(reason)
+                or reason.startswith("No browser could be opened here.")
+            ):
+                reason = _say("dash_action_failed_reason")
             line = Text(
                 f"{glyphs.failed} " + words.failed.format(action=name, reason=reason),
                 style=_style("error"),
