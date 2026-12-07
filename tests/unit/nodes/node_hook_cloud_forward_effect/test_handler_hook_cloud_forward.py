@@ -71,6 +71,16 @@ def _forward(**overrides: object) -> ModelHookCloudForwardOverlay:
     return ModelHookCloudForwardOverlay.model_validate(values)
 
 
+def _machine(route: str) -> dict[str, object]:
+    """The machine's whole hook_cloud_capture document, as the store holds it."""
+    return {
+        "route": route,
+        "endpoint": DOOR,
+        "token_ref": "env:GATEWAY_INGEST_TOKEN",
+        "topic": CLOUD_TOPIC,
+    }
+
+
 def _event(host: str, at: float, content: str = "echo hi") -> bytes:
     document = {
         "event_id": str(uuid.uuid4()),
@@ -159,7 +169,7 @@ def _tick(
             ModelHookCloudForwardOverlay,
             "hook_cloud_forward",
         ),
-        route_source=HookCloudSettingsSource(lambda: {"route": route}, lambda: None),
+        route_source=HookCloudSettingsSource(lambda: _machine(route), lambda: None),
         make_source=lambda _forward: source,
         transport=transport,
         token=_Token(),
