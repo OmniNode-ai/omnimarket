@@ -1,0 +1,8 @@
+## Acceptance criteria
+
+- [ ] AC1: ticket criterion text, labels only
+- [ ] AC2: ticket criterion text, labels only
+- [ ] AC3: ticket criterion text, labels only
+- [ ] AC4: ticket criterion text, labels only
+- [ ] AC5: ticket criterion text, labels only
+- [ ] AC6: ticket criterion text, labels only
