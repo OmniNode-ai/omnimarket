@@ -238,6 +238,22 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest -q --no-cov tests/unit/local_deployment/test_store_read_recovers_hot_journal_omn25070.py
         cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-onex-003-pins-latest-releases
+    description: omninode-onex 0.0.3 pins the latest omnibase-core (0.47.90), omnibase-infra (0.38.96),
+      omnibase-spi (0.23.16), omninode-memory (0.18.18) and omninode-claude (0.28.1) with ==, and the package
+      test names each pin and the 0.0.3 version. Fails at the merge base, where onex is 0.0.2 with the older pins.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: command
+        check_value: grep -qF '"omnibase-infra==0.38.96"' packages/omninode-onex/pyproject.toml
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: command
+        check_value: grep -qE '^version = "0\.0\.3"$' packages/omninode-onex/pyproject.toml
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omninode_onex_package_omn25070.py -k every_dependency_is_pinned_exactly
+        cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-onex-002-pins-omnimarket-0-4-335
     description: omninode-onex 0.0.2 pins omnimarket==0.4.335, the release that carries the store read after a
       killed writer and the dashboard start on a new install, and the package test still holds every pin with ==.
