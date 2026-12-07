@@ -19,6 +19,11 @@ HOOK_NAME = "pre-push"
 LEGACY_HOOK_RELATIVE_PATH = Path("scripts/hooks/prepush_smart_tests.sh")
 BOOTSTRAP_MARKER = "OMN-17461 worktree-aware immutable pre-push bootstrap"
 ADAPTER_NAME = "prepush_snapshot_adapter.py"
+# Every adapter this installer has shipped opens with this docstring line, so it
+# names an earlier install by its own marker and not by exact bytes (OMN-27006).
+ADAPTER_MARKER = (
+    "Mechanical helper installed beside the shared immutable pre-push hook."
+)
 ADAPTER_SHA256 = hashlib.sha256(
     Path(__file__).with_name(ADAPTER_NAME).read_bytes()
 ).hexdigest()
@@ -181,9 +186,14 @@ def _adapter_source() -> Path:
 
 
 def _replaceable_adapter(path: Path) -> bool:
-    return not path.exists() or (
-        not path.is_symlink() and path.read_bytes() == _adapter_source().read_bytes()
-    )
+    if not path.exists():
+        return True
+    if path.is_symlink():
+        return False
+    try:
+        return ADAPTER_MARKER in path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
 
 
 def install(*, cwd: Path) -> Path:
