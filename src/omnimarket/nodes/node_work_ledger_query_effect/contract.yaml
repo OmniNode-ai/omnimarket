@@ -109,7 +109,9 @@ work_ledger_query:
   # rows_window_cache_ttl_seconds and rows_window_cache_max_windows replace these declared values.
   rows_window_cache:
     ttl_seconds: 600
-    max_windows: 2
+    # 32: a cursor page whose window was evicted rebuilds the whole window (OMN-26152); dev measured
+    # 22 distinct paged windows over 30 minutes, which at 2 evicted each other on every request.
+    max_windows: 32
     # Held whole-window reads (OMN-26152), one per request shape (query, whether a start was asked,
     # lane, kinds, term, principal). Pollers ask for more distinct shapes than max_windows holds;
     # at 2 each new shape evicted the one asked next, so every read on dev logged path=rebuilt and
