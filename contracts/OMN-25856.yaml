@@ -6,35 +6,28 @@ is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
-- id: req-omn25856-check-process-group
-  statement: A DoD verify command check that exceeds its time budget leaves no process of its own running, so it cannot hold the runtime container's CPU quota against the event loop.
+- id: req-omn25856-goal-2026-11-19
+  statement: The ticket carries six labelled criteria; the contract declares exactly those six, and the items below bind only what they test.
   acceptance:
   - id: AC1
-    statement: 'AC1: after a command check times out, every process the check started is gone -- falsifier: a process started by the timed-out check is still running 3 s later'
-- id: req-omn25856-customer-key-defects
-  statement: A customer key can be registered, routed and revoked without leaving an unrevoked row whose secret is gone, a central key is never reported deleted, and a refusal says why it fired.
-  acceptance:
+    statement: 'AC1: onex scm job-log returns a log body for a failed CI job, a probe alarms to an owner after two failed reads, and omnimarket dev, overlays main and omnibase_internal main pass their own required checks with a red-main alarm within one hour -- falsifier: onex scm job-log run on a known failed job id returns an empty body, or a red main stays unalarmed for over one hour in the alarm log'
   - id: AC2
-    statement: 'AC2: local Inkling-2-Mini has a zero marginal api cost row in cost_pricing.yaml and an unlisted local model still raises MissingCostPricingError -- falsifier: pricing Inkling-2-Mini raises, or an unlisted local model prices without error'
-- id: req-omn25856-start-budget
-  statement: A hosted dod-verify-start command is bounded as a whole by an overlay-declared budget below the 600 s dispatch deadline, so a contract of many checks completes its dispatch with a typed unverifiable verdict instead of outrunning the deadline and leaving an orphaned dispatch.
-  acceptance:
+    statement: 'AC2: the Temporal prove-running workflow runs hourly on h051 from one declared revision and writes one result per NOT RUNNING change, with no Claude placement agents for proof and a fill tick under 1 million Claude tokens -- falsifier: the workflow history on h051 shows a missed hour or two revisions, or a fill tick token count read from its receipt is 1 million or more'
   - id: AC3
-    statement: 'AC3: a start command whose checks exceed the declared budget returns inside the budget with an UNRESOLVED verdict that names how many checks ran and how many did not, and counts none of the unrun checks as passed -- falsifier: the command runs past the budget, the verdict is VERIFIED, or an unrun check is counted verified'
-- id: req-omn25856-budget-ends-dispatch
-  statement: A hosted dod-verify-start command whose budget is spent ends its dispatch with its typed result before the 600 s deadline, because every subprocess the dispatch starts (live-PR gh reads, the must-fail control, the durable-gate git reads, the Linear read) is clamped to the budget and a check finished at the budget's edge starts no follow-up step.
-  acceptance:
-  - id: AC13
-    statement: 'AC13: a slow gh or git step started under a spent start budget is cut at the budget and a green whose follow-up steps did not run is SKIPPED, not VERIFIED -- falsifier: a gh call under a 1.5 s budget runs for its own 30 s ceiling, or a spent budget still starts the live-PR and must-fail follow-ups'
-- id: req-omn25856-terminal-provider-generation-id
-  statement: The completed delegation terminal carries the provider's own response id, so a receipt can name the generation that answered.
-  acceptance:
-  - id: AC13
-    statement: 'AC13: the completed delegation terminal carries the provider response id the inference effect reported, and the effect fallback uuid is not carried as one -- falsifier: a terminal built from llm_call_id gen-1764-abcdef has no provider_generation_id of that value, or a uuid llm_call_id appears as one'
+    statement: 'AC3: layer-0 NOT RUNNING is under 25 by 2026-11-19 18:00Z and under 10 by 2026-11-20 18:00Z -- falsifier: the throughput tick NOT RUNNING count read at each of the two times is at or above its bound'
+  - id: AC4
+    statement: 'AC4: one ticket moves to Done through the ticket node on dev, then the sprint closer clears merged tickets -- falsifier: onex ticket read on that ticket shows a state other than Done, or the sprint closer run leaves a merged ticket open'
+  - id: AC5
+    statement: 'AC5: omnimarket 6335 has a clean review and the h053 alarm check runs from merged code -- falsifier: the review of omnimarket 6335 holds an open finding, or the h053 alarm check run reads a revision that is not the merged one'
+  - id: AC6
+    statement: 'AC6: one customer event passes through the cloud gateway door end to end -- falsifier: the bus trace for one customer event id lacks the gateway door hop or the final delivery row'
 evidence_requirements:
 - kind: tests
   description: The focused regression, failing first with the surviving child process, then passing.
   command: uv run pytest tests/unit/nodes/node_dod_verify/test_omn_25856_timed_out_check_leaves_no_orphan.py -q --no-cov -n 0 -p no:randomly
+- kind: tests
+  description: The contract declares exactly the ticket's six live criteria and the criteria-drift check reads no drift.
+  command: uv run pytest tests/ci/test_omn25856_contract_matches_ticket_criteria.py -q --no-cov -n 0 -p no:randomly
 emergency_bypass:
   enabled: false
   justification: ''
@@ -199,8 +192,7 @@ dod_evidence:
 - id: dod-omn25856-terminal-provider-generation-id
   description: The delegation terminal carries the provider's own response id from the inference effect's llm_call_id, and the effect's fallback uuid is not carried as one. The first test fails on a terminal that drops the id (checked against a core that declares provider_generation_id).
   source: manual
-  binds_ac:
-  - AC13
+  binds_ac: []
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/delegation/test_omn25856_terminal_carries_provider_generation_id.py -q --no-cov -n 0 -p no:randomly
@@ -264,11 +256,5 @@ dod_evidence:
     label: AC12
     reason_kind: no_longer_applicable
     reason: The live ticket OMN-25856 carries AC1 to AC6 only, so AC12 is no longer on it and nothing on it replaces it; the item stays and still runs.
-    retired_by: q-auto6910-0941
-    retired_at: '2026-12-06T10:30:00Z'
-  - item: dod-omn25856-terminal-provider-generation-id
-    label: AC13
-    reason_kind: no_longer_applicable
-    reason: The live ticket OMN-25856 carries AC1 to AC6 only, so AC13 is no longer on it and nothing on it replaces it; the item stays and still runs.
     retired_by: q-auto6910-0941
     retired_at: '2026-12-06T10:30:00Z'
