@@ -98,3 +98,30 @@ dod_evidence:
       reason: "The live ticket OMN-23172 lists AC1 and AC2 only, so AC5 is no longer on it; the item still runs its own keyless chain tenant check."
       retired_by: "q-p0reaccept7307-1200c"
       retired_at: "2026-12-03T12:10:00Z"
+- id: dod-omn23172-r2-registry-unit-overlay-roots
+  description: 'The registry unit scenario-r2-systemd declares the overlay root the way scenario-r3-systemd does (binds the live AC6); the installed R2 service carries the ONEX_SKILL_OVERLAY_ROOTS line, and a unit without the declaration is refused the override.'
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_scenario_r3_r5_r8_units.py -q --no-cov -n 0 -p no:randomly -k r2_install
+    cwd: .
+- id: dod-omn23172-r2-subprocess-overlay-roots
+  description: 'The R2 scenario hands ONEX_SKILL_OVERLAY_ROOTS to the onex command lines it runs (binds the live AC6); the child inherits the roots the unit carries and a source with none adds no variable.'
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_scenario_r2_effect/test_subprocess_overlay_roots.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn23172-r2-child-path-drops-project-bin
+  description: 'The R2 scenario runs its onex commands with the project environment bin removed from PATH, so the child resolves the registry launcher that carries the models command (binds the live AC6); a source with no virtual environment keeps its PATH.'
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_delegation_scenario_r2_effect/test_subprocess_overlay_roots.py -q --no-cov -n 0 -p no:randomly -k project_environment_bin
+    cwd: .

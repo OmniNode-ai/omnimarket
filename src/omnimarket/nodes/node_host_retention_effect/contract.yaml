@@ -113,6 +113,11 @@ retention_bounds:
   # each checkout: `marker_suffix` pairs the marker with its checkout, so the scan does not list a marker whose checkout folder is
   # present and a removal unlinks the marker before the folder (a marker kept beside a half-removed checkout makes uv trust the
   # half). A marker with no checkout beside it is listed as a special entry and a cap keeps it. A cap naming any other folder is refused.
+  # The most a uv cache row's timeout_seconds may declare. `uv cache size` walks every file of the cache and a measured walk of a 100 GiB
+  # cache on a SATA disk took over half an hour, so the pass runs it, `uv cache prune` and each bucket scan only under the row's own
+  # timeout, and a row above this number (or one that is not a finite number) is refused before any of them runs. The number is the
+  # hour a hygiene tick may run (the unit's TimeoutStartSec).
+  uv_cache_max_timeout_seconds: 3600
   uv_evictable_buckets:
     archive-v0: {depth: 1, keep_linked: true}
     git-v0/checkouts: {depth: 2, keep_linked: false}

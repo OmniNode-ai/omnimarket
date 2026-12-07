@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# The contract-declared defaults of node_delegation_check_transition_effect (OMN-26619). The node runs on these when the settings
+# store serves no overlay document; a deployment's overlay (<root>/node_delegation_check_transition_effect/overlay.yaml) replaces the
+# whole document. Nothing here is a secret. Each check's workflow is the scheduled workflow file of the check on its repository's
+# default branch, and interval_seconds is that workflow's own schedule period. registry_root is host specific and is not defaulted:
+# a deployment's overlay names it. change_markers is empty: no ruling names the ledger terms of a host or
+# model setting change, so a deployment's overlay names them. Only the checks whose workflows sit in a public repository are
+# defaulted; a deployment's overlay adds the others (a served overlay replaces this whole document).
+alarm_lane: orchestrator-31d9-swarm
+owner: orchestrator-31d9-swarm
+max_alarm_latency_seconds: 900
+scan_interval_seconds: 300
+flap_window_seconds: 86400
+flap_alarm_count: 2
+flap_grace_seconds: 600
+max_transition_age_seconds: 86400
+runs_per_check: 40
+gateway_timeout_seconds: 60
+bus_lane: dev
+dev_runtime_lane: dev
+ledger_read:
+  route: command
+  command_env: ONEX_LEDGER_BUS_READ_COMMAND
+  timeout_seconds: 120
+  row_limit: 20000
+checks:
+  - {check_id: C11, repository: OmniNode-ai/omnibase_infra, workflow: chain-canary-c11-negative-paths.yml, interval_seconds: 3600}
+  - {check_id: C12, repository: OmniNode-ai/omnibase_infra, workflow: chain-canary-c12-provider-catalogue.yml, interval_seconds: 3600}
+  - {check_id: C15, repository: OmniNode-ai/omnibase_infra, workflow: chain-canary.yml, interval_seconds: 7200}
+  - {check_id: C16, repository: OmniNode-ai/omnibase_infra, workflow: chain-canary-c16-receipt-identity.yml, interval_seconds: 21600}
+  - {check_id: C28, repository: OmniNode-ai/omnibase_infra, workflow: chain-canary-c28-consumer-flow.yml, interval_seconds: 3600}
+change_markers: []
+merge_sources:
+  - {repository: OmniNode-ai/omnimarket, clone: omnimarket, branch: dev}
+  - {repository: OmniNode-ai/omnibase_infra, clone: omnibase_infra, branch: dev}
