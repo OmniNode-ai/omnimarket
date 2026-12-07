@@ -10,6 +10,7 @@ import os
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -30,6 +31,7 @@ from omnimarket.nodes.node_hook_cloud_forward_effect.handlers.handler_hook_cloud
     lab_event_key,
 )
 from omnimarket.nodes.node_hook_cloud_forward_effect.models.model_hook_cloud_forward import (
+    ModelHookCloudForwardOutcome,
     ModelSourceRead,
     ModelSourceRecord,
 )
@@ -129,7 +131,7 @@ class _Source:
 class _Transport:
     def __init__(self, status: int = 202) -> None:
         self.status = status
-        self.bodies: list[dict[str, object]] = []
+        self.bodies: list[dict[str, Any]] = []
 
     def post(
         self, url: str, token: str, body: bytes, timeout_s: float
@@ -159,7 +161,7 @@ def _tick(
     *,
     now: float = NOW,
     forward: ModelHookCloudForwardOverlay | None = None,
-) -> object:
+) -> ModelHookCloudForwardOutcome:
     settings = forward or _forward()
     return run_tick(
         tmp_path,
@@ -183,7 +185,7 @@ def _sent_values(transport: _Transport) -> list[bytes]:
     return [
         base64.b64decode(str(record["value"]))
         for body in transport.bodies
-        for record in body["records"]  # type: ignore[union-attr]
+        for record in body["records"]
     ]
 
 
@@ -218,23 +220,23 @@ def test_via_lab_sends_each_value_unchanged_keyed_by_the_hook_event_id(
         _Source([_read([*values, _event("other-machine.example", NOW)])]),
         transport,
     )
-    assert outcome.sent == 2  # type: ignore[attr-defined]
+    assert outcome.sent == 2
     assert _sent_values(transport) == values
     records = transport.bodies[0]["records"]
-    keys = [base64.b64decode(str(r["key"])).decode() for r in records]  # type: ignore[union-attr]
+    keys = [base64.b64decode(str(r["key"])).decode() for r in records]
     assert keys == [lab_event_key(v) for v in values]
-    assert [r["topic"] for r in records] == [CLOUD_TOPIC, CLOUD_TOPIC]  # type: ignore[union-attr]
+    assert [r["topic"] for r in records] == [CLOUD_TOPIC, CLOUD_TOPIC]
     assert ForwardSpool(tmp_path).outbox.depth() == 0
 
 
 def test_a_door_outage_keeps_every_released_record_on_disk(tmp_path: Path) -> None:
     down = _Transport(status=503)
     outcome = _tick(tmp_path, "via-lab", _Source([_read([_event(MAC, NOW)])]), down)
-    assert outcome.sent == 0  # type: ignore[attr-defined]
-    assert outcome.outbox == 1  # type: ignore[attr-defined]
+    assert outcome.sent == 0
+    assert outcome.outbox == 1
     up = _Transport()
     again = _tick(tmp_path, "via-lab", _Source([]), up, now=NOW + 60)
-    assert again.sent == 1  # type: ignore[attr-defined]
+    assert again.sent == 1
     assert ForwardSpool(tmp_path).outbox.depth() == 0
 
 
@@ -243,7 +245,7 @@ def test_route_direct_sends_nothing_and_prunes_past_the_grace(tmp_path: Path) ->
     old, recent = _event(MAC, NOW - 400), _event(MAC, NOW - 10)
     outcome = _tick(tmp_path, "direct", _Source([_read([old, recent])]), transport)
     assert transport.bodies == []
-    assert (outcome.pruned, outcome.held) == (1, 1)  # type: ignore[attr-defined]
+    assert (outcome.pruned, outcome.held) == (1, 1)
 
 
 def test_a_switch_to_via_lab_sends_the_grace_held_while_direct(
@@ -267,14 +269,14 @@ def test_a_switch_back_to_direct_still_sends_events_inside_the_grace(
         tmp_path, "direct", _Source([_read([after, late])]), transport, now=NOW + 120
     )
     assert _sent_values(transport) == [after]
-    assert outcome.held == 1  # type: ignore[attr-defined]
+    assert outcome.held == 1
 
 
 def test_route_off_sends_nothing(tmp_path: Path) -> None:
     transport = _Transport()
     outcome = _tick(tmp_path, "off", _Source([_read([_event(MAC, NOW)])]), transport)
     assert transport.bodies == []
-    assert outcome.state == "held"  # type: ignore[attr-defined]
+    assert outcome.state == "held"
 
 
 def test_an_unread_broker_still_drains_the_outbox_and_keeps_the_offsets(
@@ -286,8 +288,8 @@ def test_an_unread_broker_still_drains_the_outbox_and_keeps_the_offsets(
     outcome = _tick(
         tmp_path, "via-lab", _Source([HookSourceError("broker down")]), transport
     )
-    assert outcome.sent == 1  # type: ignore[attr-defined]
-    assert "broker down" in outcome.detail  # type: ignore[attr-defined]
+    assert outcome.sent == 1
+    assert "broker down" in outcome.detail
     assert (tmp_path / "offsets.json").read_text() == offsets
 
 
@@ -309,7 +311,7 @@ def test_an_unconfigured_forwarder_reads_nothing(tmp_path: Path) -> None:
         _Transport(),
         forward=ModelHookCloudForwardOverlay(),
     )
-    assert outcome.state == "unconfigured"  # type: ignore[attr-defined]
+    assert outcome.state == "unconfigured"
     assert source.calls == []
 
 

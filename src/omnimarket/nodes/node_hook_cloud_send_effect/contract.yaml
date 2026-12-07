@@ -20,6 +20,10 @@ description: >
   it; a network error, a 5xx or a refused token keeps every record and the sender backs off; a record the door refuses by
   name is parked with the door's reason, still on disk. Each record's value is the spooled hook event, unchanged, keyed
   by the hook event's own id.
+runtime_dispatch:
+  # Every 60 s on a developer machine, the host unit of node_host_installer_registry_units runs runtime_hook_cloud_send_tick (OMN-27010).
+  host_unit:
+    unit: hook-cloud-send
 descriptor:
   node_archetype: effect
   purity: impure

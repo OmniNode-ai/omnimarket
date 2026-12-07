@@ -21,6 +21,10 @@ description: >
   a grace either side of a switch keeps an event from falling between the machine and the lab), and drains the released
   events to the cloud dev batch ingest door with the lab sender's token, keyed by the hook event's own id. A record leaves
   the spool only on the door's confirmation; a network error, a 5xx or a refused token keeps every record.
+runtime_dispatch:
+  # Every 60 s on the dev runtime host, the host timer of node_host_installer_registry_units runs runtime_hook_cloud_forward_tick (OMN-27010).
+  host_unit:
+    unit: hook-cloud-forward-systemd
 descriptor:
   node_archetype: effect
   purity: impure
