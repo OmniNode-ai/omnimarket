@@ -826,6 +826,7 @@ node_gpu_power_caps_effect = "omnimarket.nodes.node_gpu_power_caps_effect"
 node_green_controller_read_compute = "omnimarket.nodes.node_green_controller_read_compute"
 node_green_draft_clock_compute = "omnimarket.nodes.node_green_draft_clock_compute"
 node_handler_correctness_gate = "omnimarket.nodes.node_handler_correctness_gate"
+node_handler_exercise_generator_compute = "omnimarket.nodes.node_handler_exercise_generator_compute"
 node_handoff_check_effect = "omnimarket.nodes.node_handoff_check_effect"
 node_handoff_effect = "omnimarket.nodes.node_handoff_effect"
 node_handshake_policy_gate_compute = "omnimarket.nodes.node_handshake_policy_gate_compute"
@@ -959,6 +960,7 @@ node_lab_fill_orchestrator = "omnimarket.nodes.node_lab_fill_orchestrator"
 node_lab_fill_plan_compute = "omnimarket.nodes.node_lab_fill_plan_compute"
 node_lab_fill_receipt_table_compute = "omnimarket.nodes.node_lab_fill_receipt_table_compute"
 node_lab_fill_selection_compute = "omnimarket.nodes.node_lab_fill_selection_compute"
+node_lab_fill_temporal_effect = "omnimarket.nodes.node_lab_fill_temporal_effect"
 node_lab_first_routing_check_compute = "omnimarket.nodes.node_lab_first_routing_check_compute"
 node_lab_history_archive_effect = "omnimarket.nodes.node_lab_history_archive_effect"
 node_lab_host_key_distribution_effect = "omnimarket.nodes.node_lab_host_key_distribution_effect"
@@ -2172,6 +2174,10 @@ override-dependencies = [
     # chains resolve a topic through the one fixture in omnibase_infra. 0.38.75
     # also carries migration 0003 (infra#5036), so the dev-tag git source is gone.
     "omnibase-infra>=0.38.75,<0.39.0",
+    # OMN-26984: websockets SFTY-20261030-22035 affects <17.4. realtime 2.31.0 (supabase, via omninode-memory) declares websockets<16, which
+    # made the patched release unlockable and the dated exception in config/safety-policy.yml expired on 2026-12-06. The override decides
+    # the resolve for that transitive consumer; the exception is not extended.
+    "websockets>=17.4",
 ]
 
 # OMN-16024: the security floors for the five TRANSITIVE packages flagged by
