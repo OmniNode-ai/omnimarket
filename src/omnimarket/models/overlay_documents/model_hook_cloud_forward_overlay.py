@@ -69,12 +69,6 @@ class ModelHookCloudForwardOverlay(BaseModel):
             and TOKEN_REF_PATTERN.fullmatch(self.token_ref) is None
         ):
             raise ValueError(TOKEN_REF_HELP)
-        if (self.source_sasl_username_env is None) != (
-            self.source_sasl_password_env is None
-        ):
-            raise ValueError(
-                "source_sasl_username_env and source_sasl_password_env are set together"
-            )
         return self
 
     def missing(self) -> tuple[str, ...]:
@@ -89,6 +83,15 @@ class ModelHookCloudForwardOverlay(BaseModel):
         names = [name for name in required if getattr(self, name) is None]
         if not self.source_hosts:
             names.append("source_hosts")
+        # The two login names come as a pair; the store sets one key at a time, so the pair is checked here.
+        if (self.source_sasl_username_env is None) != (
+            self.source_sasl_password_env is None
+        ):
+            names.append(
+                "source_sasl_password_env"
+                if self.source_sasl_password_env is None
+                else "source_sasl_username_env"
+            )
         return tuple(names)
 
 

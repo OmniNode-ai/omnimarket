@@ -305,8 +305,8 @@ def test_an_unconfigured_forwarder_reads_nothing(tmp_path: Path) -> None:
 def test_the_forward_settings_hold_references_never_secrets() -> None:
     with pytest.raises(ValueError, match="token_ref"):
         _forward(token_ref="the-token-itself")
-    with pytest.raises(ValueError, match="set together"):
-        _forward(source_sasl_username_env="DEV_KAFKA_SASL_USERNAME")
+    half_login = _forward(source_sasl_username_env="DEV_KAFKA_SASL_USERNAME")
+    assert half_login.missing() == ("source_sasl_password_env",)
 
 
 def test_a_file_token_reference_reads_an_owner_only_file(tmp_path: Path) -> None:
