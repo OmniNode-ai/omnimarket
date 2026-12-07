@@ -51,6 +51,13 @@ async def _focus_field(app: OnexTui, pilot: Pilot[Any], field: str) -> Input:
     )
     await pilot.pause()
     widget = screen.query_one(f"#{field}", Input)
+    for _ in range(
+        100
+    ):  # the provider change lands on its own message, later when loaded
+        if widget.display:
+            break
+        await pilot.pause(0.05)
+    assert widget.display
     widget.focus()
     await pilot.pause()
     assert app.focused is widget
@@ -77,6 +84,26 @@ async def _swap_closed_by_esc(
     for _ in range(4):
         await pilot.pause()
     patch.setattr(app, "tab_screen", real)
+
+
+@pytest.mark.parametrize("field", _FIELDS)
+async def test_focus_field_waits_for_a_late_provider_change(
+    field: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A loaded runner handles the provider change after one pause (CI flake):
+    the helper must still return the shown, focused field."""
+    real = SetupScreen._show_fields
+
+    def late(self: SetupScreen) -> None:
+        self.set_timer(0.3, lambda: real(self))
+
+    monkeypatch.setattr(SetupScreen, "_show_fields", late)
+    app = _app(_Runner([]))
+    async with app.run_test(size=(140, 44)) as pilot:
+        await _open_config(pilot, app)
+        widget = await _focus_field(app, pilot, field)
+        assert widget.display
+        assert app.focused is widget
 
 
 @pytest.mark.parametrize("field", _FIELDS)

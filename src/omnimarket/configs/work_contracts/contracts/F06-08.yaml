@@ -22,7 +22,7 @@ acceptance:
     - '{answer}'
     environment:
       path: uv.lock
-      sha256: 282923aa7f06ed47528a24fb22432ab0066cd405b67167204fadd56061190b47
+      sha256: c6be21b93fa1d80c6bfad847d74f12dd0cf3b3606c9d5c464237821d9dc8badb
     expected_exit: 0
     target: src/omnibase_core/models/security/model_signature_chain.py
     patch:
