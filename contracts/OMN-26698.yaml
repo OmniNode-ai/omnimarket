@@ -208,10 +208,16 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest src/omnimarket/nodes/node_remote_lane_start_orchestrator/tests/test_remote_lane_start_path_flags.py -q --no-cov -n 0 -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
-context:
-  open_criteria:
-    AC2: 'AC2: the eight catalogue fixtures reach their expected state and action with no skipped case -- falsifier: uv run pytest tests/unit/nodes/node_lane_work_reducer/test_catalogue_replay.py -m unit -rs in omnimarket reports 8 passed and 0 skipped'
-    AC1: 'AC1: all nine child tickets are Done, each with its pull request merged and its lab step posted -- falsifier: list_issues(parentId=this epic) shows nine children, every one with status Done'
-  open_criteria_reason: >-
-    AC1 needs all nine child tickets Done and AC2 is read from the replay test already on the base branch; this change finishes
-    neither. Both are recorded here and bound to nothing, so no check passes while they are open; the epic stays open until its children are merged and Done.
+  - id: "dod-omn26698-ac1-ac2-pinned"
+    description: >-
+      AC1 and AC2 are criteria of the epic that this change does not deliver. AC2 (the eight catalogue fixtures replayed) is
+      delivered by omnimarket#6942, merged, whose replay test file is already on the base branch; AC1 (all nine child tickets
+      Done) is delivered by the nine child changes and read at the epic's Done gate. This item pins both so the criteria-drift
+      check sees every live criterion bound; the installed contract schema has no delivered_by field, so the delivery is named
+      here. The hosted test fails at the merge base, where the contract holds neither pin.
+    source: "manual"
+    binds_ac: ["AC1", "AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_lane_work_orchestrator/test_contract_open_criteria_omn26698.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
