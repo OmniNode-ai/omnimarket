@@ -218,7 +218,8 @@ def test_off_disables_before_reporting_refused_owned_hook_removal(
 @pytest.mark.parametrize(
     ("hooks", "advice"),
     [
-        ("unavailable", "onex delegation on"),
+        # `onex delegation` is an operator command (OMN-26518, decision 1A).
+        ("unavailable", "under /delegation"),
         ("action_required", "action_required fix"),
     ],
 )

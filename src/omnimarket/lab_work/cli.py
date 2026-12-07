@@ -174,13 +174,11 @@ def serve_command(
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s"
     )
-    from omnimarket.nodes.node_lab_work_unit_effect.protocols import (
-        LocalShellLabWorkExecutor,
-    )
+    from omnimarket.nodes.node_lab_work_unit_effect import protocols
 
     work = HandlerLabWorkUnitEffect(
         host_name,
-        LocalShellLabWorkExecutor(work_root),
+        protocols.LocalShellLabWorkExecutor(work_root),
         allowed_owners=frozenset(allowed_owners),
         allowed_executables=frozenset(allowed_executables),
     )
@@ -204,6 +202,7 @@ def serve_command(
                 max_units=max_units,
                 rank_penalty=rank_penalty,
                 max_command_age_seconds=max_command_age,
+                lane_reader=protocols.load_lane_reader().read,
             )
             await host.start()
             try:

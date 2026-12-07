@@ -184,6 +184,12 @@ def interpreter_present(path: str) -> bool:
     return os.path.isfile(path) and os.access(path, os.X_OK)
 
 
+def read_command_executable(command: str) -> bool:
+    """Whether the first word of a ledger read command is an executable file on this host."""
+    words = command.split()
+    return bool(words) and os.path.isfile(words[0]) and os.access(words[0], os.X_OK)
+
+
 def host_platform() -> str:
     """The platform this host's scheduler belongs to: ``darwin`` for the Mac's launchd, ``linux`` for a lab host's systemd."""
     return "darwin" if sys.platform == "darwin" else "linux"
@@ -631,6 +637,15 @@ class HandlerRegistryUnits:
                 supplied = self.host_table_ledger_path(request)
             if supplied:
                 filled[str(name)] = supplied
+        read_command = request.ledger_read_command.strip()
+        if (
+            read_command
+            and request.mode in ("dry-run", "install")
+            and not read_command_executable(read_command)
+        ):
+            raise ValueError(
+                f"ledger_read_command {read_command!r}: its first word is not an executable file on this host"
+            )
         for name in unit.get("environment_refuse_worktree_paths") or []:
             offending = [
                 entry

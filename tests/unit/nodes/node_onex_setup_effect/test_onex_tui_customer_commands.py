@@ -46,7 +46,11 @@ _CUSTOMER = [
     "/docker",
     "/doctor",
     "/metering",
+    # OMN-25070: a person's sign-in, in the places its spec names.
+    "/settings",
     "/theme",
+    "/login",
+    "/logout",
     "/clear",
     "/help",
     "/quit",

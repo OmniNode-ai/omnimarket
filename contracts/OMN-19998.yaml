@@ -6,6 +6,11 @@ is_seam_ticket: false
 interface_change: true
 interfaces_touched: [events, public_api]
 requirements:
+  - id: req-omn19998-smoke-pinned-core
+    statement: The Latest Core Smoke installs the omnibase-core this change pins and still fails when that core breaks a node.
+    acceptance:
+      - id: AC147
+        statement: 'AC147: the smoke reads the pinned dev merge tag from the uv git source and installs that spec, empty only when the pin is a published version; a pinned core missing a module a node imports fails the smoke and the same core with the module passes -- falsifier: uv run --frozen pytest tests/ci/test_latest_core_smoke.py -q --no-cov -n 0 -p no:randomly'
   - id: req-omn19998-floor-current-gate
     statement: The floor uses the newest verdict across the gate's configured wave spellings and names a failed check's recorded cause.
     acceptance:
@@ -104,6 +109,11 @@ requirements:
     acceptance:
       - id: AC12
         statement: 'AC12: the shared-claim fixture starts one replacement with the original brief, overlay memory and any repository change, joins redeliveries, keeps evidenced salvage and escalates a second OOM once -- falsifier: uv run pytest tests/nodes/node_lane_failure_recovery_effect/test_golden_chain_lane_failure_class.py -k lane_failure_class -q'
+  - id: req-omn19998-uv-retention-failed-tick
+    statement: A uv cache retention tick that hit an OSError, or freed 0 bytes under the placement bar, reports failed and alarms on the declared failure topic.
+    acceptance:
+      - id: AC148
+        statement: 'AC148: each OSError of the uv cache class is recorded with its errno and path, an entry that fails or is unreadable never aborts the others, entries are removed as the walk reads them with each bucket on a share of the time budget, and a tick with an error or one that frees 0 bytes under min_free_gib reports failed and publishes on the contract failure topic -- falsifier: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_failed_tick.py tests/nodes/node_host_retention_effect/test_host_retention_uv_walk_evict.py -q --no-cov -n 0 -p no:randomly'
   - id: req-omn19998-retention-install-readback
     statement: Read-only scans distinguish receipts started after installation from older artifacts.
     acceptance:
@@ -256,6 +266,20 @@ requirements:
     acceptance:
       - id: AC14
         statement: 'AC14: two runs of one cluster make one ticket and one comment; a search that cannot find the cluster files it every run; the gate refuses a description without its Diagnosis and Gate lines -- falsifier: uv run --frozen pytest tests/nodes/node_baseline_cluster_ticket -q --no-cov -n 0 -p no:randomly'
+  - id: "req-omn19998-remove-compat"
+    statement: "Operator RULING 2026-11-15T17:59:49Z (ledger row, ticket OMN-19998): the retired sibling package is removed and nothing uses it. This
+      repository no longer installs, checks out, imports, pins or lists it, in any file this change edits."
+    acceptance:
+      - id: "AC135"
+        statement: "AC135: no file this change touches names the retired sibling package -- falsifier: git diff --name-only --diff-filter=d origin/dev...HEAD | xargs git grep -n -i -E 'omnibase[_-]compat' --
+          prints a line at the head"
+  - id: "req-omn19998-compat-replays-retargeted"
+    statement: "No CI job, benchmark scorer or vendoring helper installs the retired package for a replayed
+      historical tree; the wire-gate and delegation-ladder replays point their trees at the symbol's home."
+    acceptance:
+      - id: "AC136"
+        statement: "AC136: the running-reference guard finds no install, checkout or import of the retired package under .github/workflows, benchmarks, scripts, src or tests -- falsifier: the guard test
+          (tests/unit/test_no_retired_package_running_references.py) fails at the head, or still passes with a reference planted in a file outside the two it read before"
   - id: req-omn19998-duplicate-guard-added-lines
     statement: The pull request duplicate guard scores one share over all the changed lines of both diffs, less the removed lines a deployment declares shared catalog lines, so two pull requests that replace one declared catalog line with different content are not one fix.
     acceptance:
@@ -321,7 +345,35 @@ requirements:
     acceptance:
       - id: AC146
         statement: 'AC146: with the scheduled search already in flight, Enter in the URL field starts no second discovery, and Enter with no search in flight still searches once -- falsifier: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_late_reads.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-alarm-unit-runtime-imports
+    statement: The lab alarm schedule install refuses an interpreter that cannot import what the verb loads at run time, and the alarm digest scores a send that returns no Slack timestamp as failed with a reason.
+    acceptance:
+      - id: AC147
+        statement: 'AC147: the lab alarm schedule install refuses an interpreter whose omnibase_core lacks omnibase_core.enums.enum_event_bus_type, and a digest send that reports delivered with no Slack timestamp is scored failed with its reason and keeps the day -- falsifier: uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_schedule.py tests/nodes/node_lab_alarm/test_lab_alarm_severity_routing.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-externally-consumed-topic-apply
+    statement: The topic provision apply creates a contract's own publish topic that the contract lists as externally consumed.
+    acceptance:
+      - id: AC148
+        statement: 'AC148: the apply creates onex.evt.omnimarket.tenant-api-key-revoke-completed.v1 from the real node_tenant_api_key_effect contract, creates a published and externally consumed topic of a fixture contract once, and leaves an unpublished or internal topic to the runtime boot -- falsifier: uv run --frozen pytest tests/unit/nodes/node_topic_provision_dry_run_effect/test_externally_consumed_topic_apply.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-host-retention-example-overlay-host-independent
+    statement: The host retention example overlay tests read each declared path as written, so a CI shard on a host whose runner roots are symlinks no longer fails them on an unchanged tree.
+    acceptance:
+      - id: AC149
+        statement: 'AC149: the host retention example overlay declarations validate inside the contract bounds on a host whose /data/scratch runner roots are symlinks, and the same read without the fixture still refuses them -- falsifier: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_example_overlay_host_independent_omn19998.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-pool-ssh-transport-retry
+    statement: The Claude pool rotation tick retries a dropped or slow ssh connection to the marks source instead of ending exit 3.
+    acceptance:
+      - id: AC150
+        statement: 'AC150: an ssh exit 255 or runner timeout is retried up to three attempts and the later answer is returned, a failure of the remote command and a missing ssh binary are attempted once, and the marks mirror read survives one dropped connection -- falsifier: uv run --frozen pytest tests/nodes/node_claude_token_pool_effect/test_ssh_transport_retry.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-lab-host-row-lane-env
+    statement: A lab host row may declare lane_env, the variables set in the environment of a lane that runs on the host, so the overlay that declares them loads.
+    acceptance:
+      - id: AC151
+        statement: 'AC151: a lab host row with lane_env ONEX_LAB_BROKER_SSH_TARGET validates through the row and the table model, a row without it reads an empty mapping, and a name that is not an upper-case environment variable name is refused -- falsifier: uv run --frozen pytest tests/unit/lab_work/test_lab_host_row_lane_env.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
+  - kind: tests
+    description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
+    command: uv run --frozen pytest tests/unit/nodes/node_topic_provision_dry_run_effect/test_externally_consumed_topic_apply.py -q --no-cov -n 0 -p no:randomly
   - kind: tests
     description: Recorded gate subject spellings and named causes run through the production ledger parser and contract handler.
     command: uv run --frozen pytest tests/nodes/node_factory_floor_compute/test_gate_verdict_readback.py -q --no-cov -n 0 -p no:randomly
@@ -355,11 +407,22 @@ evidence_requirements:
   - kind: tests
     description: The host reconcile handler runs against a fixture workspace; an installed textual 0.89.1 under a declared floor surfaces as UNHEALTHY and 8.2.8 does not.
     command: uv run --frozen pytest tests/test_host_reconcile_venv_floor_effect.py -q --no-cov -n 0 -p no:randomly
+  - kind: tests
+    description: The lab host row model accepts lane_env, defaults it to empty and refuses a name that is not an environment variable name.
+    command: uv run --frozen pytest tests/unit/lab_work/test_lab_host_row_lane_env.py -q --no-cov -n 0 -p no:randomly
 emergency_bypass:
   enabled: false
   justification: ''
   follow_up_ticket_id: ''
 dod_evidence:
+  - id: dod-omn19998-smoke-pinned-core
+    description: The smoke job installs the spec read from the uv git source (tests/ci/latest_core_pin.py); a fake pinned core missing a module a node imports fails the smoke and passes once the module exists. This scoped proof does not assert the controller timer criteria.
+    source: manual
+    binds_ac: [AC147]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_latest_core_smoke.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn19998-floor-current-gate
     description: Replays the October 31 and November 2 subject mismatch through parse_ledger_text and HandlerFactoryFloor.handle. Positive pass and fail controls cover each spelling and configurable aliases. This scoped proof does not assert controller timer criteria or that the alignment gate passes.
     source: manual
@@ -1068,6 +1131,22 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest src/omnimarket/nodes/node_baseline_cluster_ticket_effect/tests tests/nodes/node_baseline_cluster_ticket -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: "dod-omn19998-remove-compat"
+    description: "The files this change edits no longer name the retired package: the workflow, the delegation-ladder scorer and the vendoring helper's directory print no line, and the deleted vendoring helper stays deleted. The check names its files, so the hosted runner runs it without the origin/dev ref."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/test_no_retired_package_running_references.py -q --no-cov -n 0 -p no:randomly -k test_nothing_in_the_running_trees"
+        cwd: "."
+    binds_ac: ["AC135"]
+  - id: "dod-omn19998-compat-install-guard"
+    description: "The install guard finds no CI job, scorer, script or helper installing the retired package."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/unit/test_no_retired_package_running_references.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
+    binds_ac: ["AC136"]
   - id: dod-omn19998-duplicate-guard-added-lines
     description: Recorded catalog diffs run through parse_diff and HandlerPrDuplicateGuard. Different added lines under one declared catalog line pass; identical added lines and two deletions of one line still refuse; the replaces suite keeps refusing an overlap from a commit outside the replaced change. This scoped proof binds the guard tests and does not assert the landing controller criteria of the ticket.
     source: manual
@@ -1236,6 +1315,14 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_late_reads.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn19998-alarm-unit-runtime-imports
+    description: The lab alarm schedule install probes the unit interpreter for the modules the verb imports at run time (including omnibase_core.enums.enum_event_bus_type) and refuses a host that lacks one; a digest send delivered without a Slack timestamp is scored failed with a reason and the day is kept. Both new tests fail on the base.
+    source: manual
+    binds_ac: [AC147]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_schedule.py tests/nodes/node_lab_alarm/test_lab_alarm_severity_routing.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn19998-code-ref-pin-form
     description: The node_branch_deploy_command_effect code_ref_pin form signs the deploy agent's code-ref pin command with the dev key. A set and a release envelope verify under the agent's HMAC rule and satisfy the pin model's rules; an unsigned, tampered, wrong-key or wrong-lane command is refused, and without the form the new tests fail. This scoped proof does not assert the live dev agent applying a pin.
     source: manual
@@ -1243,4 +1330,63 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_branch_deploy_command_effect/test_code_ref_pin_form_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-externally-consumed-topic-apply
+    description: The topic provision apply creates the revoke completed topic that the tenant key node publishes and the operator CLI waits on, and a second apply creates nothing. At the merge base the plan carries no externally consumed publish topic and the new tests fail; with the change they pass. This scoped proof does not assert the dev broker holding the topic.
+    source: manual
+    binds_ac: [AC148]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_topic_provision_dry_run_effect/test_externally_consumed_topic_apply.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-landing-venv-retention
+    description: The node_retention_cleanup cache_tree_retention block declares the landing-venvs class (path ~/.cache, pattern landing-*, keep_days 14, removed whole, never archived), and a failed removal records its errno in the entry error. At the base all four new tests fail; with the change they pass. This scoped proof does not assert the controller timer criteria or a live receipt, and no retention unit is installed.
+    source: manual
+    binds_ac: [AC143]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/test_omn19998_landing_venv_retention.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-uv-retention-failed-tick
+    description: Replays the recorded h105 uv cache tick shape (a scan or removal OSError, 0 bytes freed at 3 of a 50 GiB placement bar) through HandlerHostRetention and the command line. Errors carry errno and path; each entry is removed as the walk reads it, oldest first, each bucket on an equal share of the class budget, and a failing entry leaves the rest evicted; the tick reads failed and publishes on the declared failure topic; a clean tick, an over-the-bar tick and a dry run stay ok with no alarm. This scoped proof does not assert the controller timer criteria and was not run against the retention unit on any host.
+    source: manual
+    binds_ac: [AC148]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_failed_tick.py tests/nodes/node_host_retention_effect/test_host_retention_uv_walk_evict.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-dodverify-symlink-containment
+    description: The dod_verify containment check takes one helper, containment_roots, naming OMNI_HOME and OMNI_HOME/omni_worktrees each resolved, for both the cwd check and the file-exists check. With omni_worktrees a symlink to another volume a path inside it passes, and a dot-dot path or a path outside both roots is refused with the roots named. At the base the helper does not exist and a worktree behind the symlink resolves outside OMNI_HOME. This scoped proof does not assert a live dev reading.
+    source: manual
+    binds_ac: [AC148]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_dod_verify/test_omn19998_containment_roots_symlinked_worktrees.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+
+  - id: dod-omn19998-retention-overlay-host-independent
+    description: The two example-overlay tests of test_host_retention_seams.py read each declared path as written. On h053 at dev head 321b37cab3 both failed with "runner host root '/data/scratch/runners/mq-1/work' is a symlink or sits under one" and the 28 refusals behind it; the new test simulates a symlinked scratch root, shows the disk read refuses the overlay (control), and shows the overlay validates with the fixture. At the base the second test fails (the fixture does not exist). This scoped proof does not assert the controller timer criteria or a live receipt.
+    source: manual
+    binds_ac: [AC149]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_example_overlay_host_independent_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+
+  - id: dod-omn19998-pool-ssh-transport-retry
+    description: The rotation tick's ssh runner retries a transport failure (exit 255, timeout) up to three attempts, never a remote command failure; the live reading on h101 is on the pull request's Lab line.
+    source: manual
+    binds_ac: [AC150]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_claude_token_pool_effect/test_ssh_transport_retry.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+
+  - id: dod-omn19998-lab-host-row-lane-env
+    description: The lab host row model declares lane_env. Before the change a row carrying lane_env was refused as an extra field and the lab_hosts overlay with ONEX_LAB_BROKER_SSH_TARGET failed the overlay load; with it the row and the table validate and a name that is not an upper-case environment variable name is refused.
+    source: manual
+    binds_ac: [AC151]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/lab_work/test_lab_host_row_lane_env.py -q --no-cov -n 0 -p no:randomly
         cwd: .

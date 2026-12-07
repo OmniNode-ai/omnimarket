@@ -440,7 +440,7 @@ def test_handle_wraps_the_fold() -> None:
     )
     result = handler.handle(request)
     assert result.state.name == "awaiting_worker"
-    assert result.intents[0].name == "arm_worker_deadline"
+    assert result.intents[0].name == "start_worker"
     assert result.intents[0].deadline_at is not None
 
 

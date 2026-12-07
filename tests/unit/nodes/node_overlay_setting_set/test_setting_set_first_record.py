@@ -57,7 +57,7 @@ async def test_second_set_builds_on_the_first_record() -> None:
     handler, _, _ = build(live={})
     await handler.handle(req("delegation_check_responders", "responders", RESPONDERS))
     second = await handler.handle(
-        req("delegation_check_responders", "responders", [{"tier": "claude_api"}])
+        req("delegation_check_responders", "responders", [{"tier": "claude"}])
     )
     assert second.previous_present is True
     assert second.previous_value == RESPONDERS

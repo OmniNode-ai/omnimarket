@@ -85,13 +85,17 @@ shortcuts:
   - {path: [dashboard], action: dashboard, help: "Start, open or stop the local dashboard."}
   - {path: [docker], action: docker, help: "Start the full self-hosted stack with Docker."}
   - {path: [metering], action: metering, help: "See your usage, cost and modelled savings."}
+  - {path: [settings], action: settings, help: "See your account, environment, dashboard and theme."}
   - {path: [theme], action: themes, help: Pick a colour theme with a live preview.}
+  - {path: [login], action: login, help: "Sign in to OmniNode in your browser, or with a code."}
+  - {path: [logout], action: logout, help: Sign out of OmniNode on this machine.}
   - {path: [clear], action: clear, help: Clear the output.}
   - {path: [help], action: help, help: Show keys and how commands work.}
   - {path: [quit], action: quit, help: Leave the TUI.}
 
-# The only commands the / palette lists and the TUI runs, in this order: seven
-# shortcuts above and two CLI commands. There is no switch that lists the rest.
+# The only commands the / palette lists and the TUI runs, in this order: the
+# shortcuts above and one CLI command (/doctor). /settings, /login and /logout
+# (OMN-25070) run the sign-in node's own code, as onex login and logout do. There is no switch that lists the rest.
 customer_commands:
   - [config]
   - [model]
@@ -100,7 +104,10 @@ customer_commands:
   - [docker]
   - [doctor]
   - [metering]
+  - [settings]
   - [theme]
+  - [login]
+  - [logout]
   - [clear]
   - [help]
   - [quit]
@@ -115,6 +122,11 @@ replaced_commands:
   - [setup]
   # /dashboard is a tab: it starts, opens and stops the dashboard.
   - [dashboard]
+  # Only the plain shortcuts: the settings group also holds operator commands,
+  # and the app's own runs switch those on (OMN-25070).
+  - [settings]
+  - [login]
+  - [logout]
 
 # Marks used in the output pane.
 glyphs:
@@ -290,6 +302,8 @@ model_table:
       # titles: name, Context, In $/1M, Out $/1M (operator 2026-11-26).
       order:
         header: true
+        # OMN-26688: column names above a line, striped rows, as /config.
+        ruled: true
         columns:
           # The position leads the name, as the Model tab's marker does.
           - {key: model_numbered, title: "  Model"}
@@ -321,7 +335,7 @@ model_table:
 
 # /delegation: one switch, the prompt hook; subagents always run on Claude (OMN-23413).
 delegation:
-  title: Claude Code delegation
+  title: Agent delegation
   table_title: Your selected models (from /config), in the order delegation tries them
   enable:
     - [delegation, "on", --json]
@@ -344,6 +358,30 @@ delegation:
   state_reading: "checking…"
   state_unread: "status could not be read"
   hooks_title: "Delegation runs through one hook in Claude Code; switching it off removes the hook."
+  # OMN-26688 (operator 2026-11-26): the agents onex delegates from, in the
+  # order of the operator's picture. Claude Code is live; the others'
+  # integration is in progress, so their switches send nothing yet.
+  agents:
+    - {key: claude_code, name: Claude Code, live: true}
+    - {key: codex, name: Codex CLI, soon: true}
+    - {key: opencode, name: OpenCode, soon: true}
+    - {key: pi, name: Pi, soon: true}
+    - {key: cursor, name: Cursor CLI, soon: true}
+    - {key: droid, name: Droid CLI, soon: true}
+    - {key: hermes, name: Hermes Agent, soon: true}
+    - {key: copilot, name: GitHub Copilot CLI, soon: true}
+    - {key: antigravity, name: Google Antigravity CLI, soon: true}
+    - {key: kilo, name: Kilo Code, soon: true}
+    - {key: kiro, name: Kiro CLI, soon: true}
+    - {key: goose, name: Goose, soon: true}
+    - {key: cline, name: Cline CLI, soon: true}
+    - {key: command_code, name: Command Code, soon: true}
+    - {key: vibe, name: Mistral Vibe CLI, soon: true}
+    - {key: kimi, name: Kimi Code CLI, soon: true}
+    - {key: qwen, name: Qwen Code, soon: true}
+    - {key: amp, name: Amp, soon: true}
+    - {key: deepseek, name: DeepSeek Harness, soon: true}
+    - {key: omp, name: "Oh My Pi (OMP)", soon: true}
   hooks:
     - key: prompt_hook
       label: Delegate prompts
@@ -357,9 +395,9 @@ delegation:
   hook_unread: not read
   hook_paused: paused
   # Save sends nothing from a state that was not read (review 2026-11-15).
-  save_reading: "Delegation's state is still being read, so Save changed nothing; save again once it shows."
-  save_unread: "Delegation's state could not be read, so Save changed nothing. Switch it on here, or run /delegation off to switch it off."
-  save_just_read: "Delegation's state was just read and is shown above; Save changed nothing."
+  save_reading: "Delegation's state is still being read, so nothing was switched; switch again once it shows."
+  save_unread: "Delegation's state could not be read, so nothing was switched. Switch it on here, or run /delegation off to switch it off."
+  save_just_read: "Delegation's state was just read and is shown above; nothing was switched."
   # OMN-23413, operator 2026-11-13: Claude Code is the user's own install; the
   # tab detects it with setup's read-only check and says so, and never installs it.
   claude_check: [delegation, status, --json]
@@ -370,12 +408,14 @@ dashboard:
   title: Local dashboard
   status: [dashboard, status, --json]
   start: [dashboard, start, --json]
-  open: [dashboard, open, --json]
+  open: [dashboard, open, --local, --json]
+  cloud_title: Cloud dashboard
+  cloud_soon: Coming soon
   stop: [dashboard, stop, --json]
-  running: "Running (process {pid}). Press Enter, use the Open button, or run onex dashboard open to open it."
+  running: "Running (process {pid}). Press Enter, use the Open button, or run onex dashboard open --local to open it."
   not_running: "Not running. {fix}"
-  started: "Dashboard running. Press Enter, use the Open button, or run onex dashboard open to open it."
-  opened: "Opened in your browser. Press Enter, use the Open button, or run onex dashboard open to open it again."
+  started: "Dashboard running. Press Enter, use the Open button, or run onex dashboard open --local to open it."
+  opened: "Opened in your browser. Press Enter, use the Open button, or run onex dashboard open --local to open it again."
   stopped: "Dashboard stopped"
   failed: "Dashboard {action} did not work: {reason}"
   # The Dashboard tab (OMN-26620 mockup page 7): state beside the title, the
@@ -529,6 +569,29 @@ words:
   themes_not_kept: "{theme} is on for now, but could not be saved for the next start."
   # Config tab (mockup page 4).
   add_title: Add models
+  add_models_title: "Add {provider} models"
+  providers_title: Providers
+  providers_empty: "No provider is set up yet. Choose one and press Enter to add its key."
+  col_provider: Provider
+  col_status: Status
+  status_not_set_up: not set up
+  status_add_server: add another server
+  view_configured: "Configured {count}"
+  view_available: "Available {count}"
+  key_add_title: "Add {provider}"
+  key_change_title: "Change the {provider} key"
+  url_add_title: "Add {provider}"
+  button_continue: Continue
+  key_checking: "checking the key…"
+  key_unchecked: "could not check it just now; you can still continue"
+  models_available: "{count} models available"
+  key_not_yours: "{provider} is not set up yet: press Enter to add it"
+  key_saved_placeholder: "saved key in use · paste a new one to replace it"
+  saved_key_used: "reading {provider} models with your saved key"
+  ticked_count: "{count} ticked"
+  saved_key_title: "✓ saved key"
+  title_models: "{count} models"
+  saved_key_unread: "could not read the saved {provider} key: paste it to list its models"
   step_of: "step {step} of 3"
   provider_box: Provider
   # Provider list: search, then set-up first and A-Z (operator 2026-11-26).
@@ -540,7 +603,7 @@ words:
   mine_box: Your providers
   mine_title: Manage providers
   add_box: Add a provider
-  detail_ready: all tests passed
+  detail_ready: ready to use
   detail_failed: last test failed
   detail_untested: not tested yet
   detail_key: key stored
@@ -559,6 +622,17 @@ words:
   remove_question: "Remove {provider}? onex stops using its {models} and deletes its key or server from this machine. You can add it again any time."
   provider_removed: "{provider} removed"
   remove_provider_failed: "{provider} was not removed: {reason}"
+  # The card under the key box: the provider being added, from models.dev
+  # (operator 2026-11-26: "improve more").
+  card_count: "{count} models"
+  card_count_one: "1 model"
+  card_price_range: "{count} · {low} to {high} per 1M input tokens"
+  card_price_one: "{count} · {low} per 1M input tokens"
+  card_no_prices: "{count} · prices not listed on models.dev"
+  card_unknown: "Its models are read once your key is in."
+  card_newest: "Newest  {models}"
+  card_host: "Your key is sent only to {host}."
+  card_local: "Runs on a server you name by URL. Nothing is sent anywhere else."
   # Under the provider list (operator 2026-11-26: "show count too").
   provider_count: "{total} providers"
   provider_count_shown: "{shown} of {total}"
@@ -578,9 +652,23 @@ words:
   tried_first: "Tried first: {mark} {model}"
   tried_first_auto: "Tried first: {mark} Auto picks per task"
   # Delegation tab (mockup page 6).
-  delegation_about: "Prompts go to your models first. Claude Code is the fallback."
+  delegation_about: "Your agents. Your models. Your choice."
   turn_on: "Turn on"
   turn_off: "Turn off"
+  # OMN-26688: the Delegation tab's one toggle.
+  toggle_on: "ON"
+  toggle_off: "OFF"
+  toggle_switching: "switching…"
+  toggle_reading: "reading…"
+  toggle_unread: "not read"
+  toggle_hint_on: "space to turn off"
+  toggle_hint_off: "space to turn on"
+  agents_enabled: "{on}/{total} enabled"
+  agent_in_progress: "integration in progress"
+  # One mark on each agent in progress; its meaning is said once, at the bottom.
+  agent_in_progress_mark: "ⓘ"
+  agent_on_note: "{agent} is on · integration in progress: onex starts delegating from it when that lands."
+  agent_off_note: "{agent} is off."
   hook_label: Hook
   hook_state_installed: "✓ installed in Claude Code"
   hook_state_missing: "! not installed"
@@ -593,10 +681,12 @@ words:
   auto_button: "Use Auto (A)"
   dashboard_about: "A local web page with your tasks, cost and savings over time, in your browser."
   order_none: "No models yet. Run /config."
-  tab_hint_model: "↑↓ move · enter make first · d details · esc close"
-  tab_hint_delegation: "space switch · ctrl+s save · esc close"
+  tab_hint_config: "enter open · ←→ switch tab · k key · t test · x remove · esc close"
+  tab_hint_add_models: "space tick · ctrl+s save · esc back to providers"
+  tab_hint_model: "↑↓ move · enter first · + add · d info · esc close"
+  tab_hint_delegation: "↑↓ navigate · space toggle · esc close"
   tab_hint_dashboard_stopped: "s start · esc close"
-  tab_hint_dashboard_running: "enter open · s stop · esc close"
+  tab_hint_dashboard_running: "enter open local · s stop · esc close"
   tab_hint_docker: "s start · x stop · esc close"
   # The one line under the tabs: how many models, on how many servers, and the first.
   summary: "{dot} {models} · {servers} · {first}"
@@ -609,6 +699,46 @@ words:
   status_none: "no model set up · /config"
   status_auto: "Auto · {count}"
   header_auto: "Auto"
+  # OMN-25070: the sign-in, in the header, /settings and a signed-out /dashboard.
+  header_signed_out: Not signed in
+  # OMN-25070: the first screen while nobody is signed in.
+  gate_title: Welcome to OmniNode
+  gate_about: OmniNode sends your coding work to the model that fits it and shows what it cost.
+  gate_please: Please sign in with your OmniNode account to continue.
+  gate_sign_in: Login
+  gate_exit: Exit
+  gate_failed: The sign-in did not finish. Choose Login to try again.
+  gate_failed_again: The sign-in failed again. Quit onex, then run onex login in your terminal to see why.
+  login_failed: The sign-in did not finish. Try /login again.
+  login_failed_again: The sign-in failed again. Type /quit, then run onex login in your terminal to see why.
+  logout_failed: The sign-out did not finish. Try /logout again.
+  logout_unconfirmed: You are signed out on this machine, but the sign-in server did not confirm it. Check your connection before you sign in again.
+  logout_failed_again: The sign-out failed again. Type /quit, then run onex logout in your terminal to see why.
+  signing_in: Signing in
+  name_cut: "{shown}…"
+  signing_out: Signing out
+  signing_out_line: "{frame} {verb}…"
+  gate_cancelled: Sign-in cancelled. Choose Login to try again.
+  gate_close: Close
+  choice_on: "> {choice}"
+  choice_off: "  {choice}"
+  signed_in_title: Already signed in
+  signed_in_as: "Signed in as: {account}"
+  signed_in_again: Sign in again
+  signed_in_keys: "↑/↓ to navigate, Enter to select, Esc to close"
+  dashboard_signed_out: "Sign in first: run onex login, or /login here. The dashboard opens once you are signed in."
+  settings_title: Settings
+  settings_account: "Account      {account}"
+  settings_environment: "Environment  {environment}"
+  settings_switch: "Switch to"
+  settings_dashboard: "Dashboard    {dashboard}"
+  settings_theme: "Theme        {theme}"
+  settings_theme_button: Change theme
+  settings_reading: Reading your sign-in...
+  settings_read_failed: Your settings could not be read. Press Esc, then open /settings again.
+  settings_read_failed_again: Your settings still cannot be read. Press Esc, type /quit, then run onex settings in your terminal to see why.
+  settings_switch_failed: The environment could not be changed. Choose it again to retry.
+  settings_sign_out_unconfirmed: The sign-in server did not confirm the sign-out. Check your connection before you sign in again.
   status_first: "{model} first"
   # Claude Code delegation in the status bar, as it is (OMN-23413).
   delegation_off: "delegation off"
@@ -641,6 +771,7 @@ words:
   guided_setup_done: "Guided setup finished."
   button_save: Save
   button_cancel: Cancel
+  button_close: Close
   button_start: Start
   button_open: Open
   button_stop: Stop
@@ -662,10 +793,32 @@ words:
   setup_busy: "another setup is still running (it may be installing Claude Code); wait for it to finish, then save again"
   claude_checking: "Claude Code: checking…"
   claude_ready: "Claude Code: ready"
-  claude_installed: "Claude Code: installed · Save adds the ONEX plugin and switches the hooks on"
-  claude_signed_out: "Claude Code: installed, not signed in · run claude and sign in, then save"
-  claude_missing: "Claude Code is not installed. Install it yourself from claude.com/claude-code, then switch delegation on here."
-  claude_unknown: "could not check Claude Code; Save will try and report what it finds"
+  claude_ready_off: "Ready to connect. Press space to turn it on."
+  claude_connected: "Connected. Your prompts go to your models first."
+  claude_no_model: "Not ready. Add a model in the Config tab first."
+  claude_no_plugin: "Not ready. The ONEX plugin is missing from Claude Code; turn this off and on again."
+  claude_state_unread: "Not ready. Delegation's state could not be read. Run /doctor."
+  claude_installed: "Ready to connect. Turning it on adds the ONEX plugin and its hook."
+  claude_signed_out: "Not ready. Claude Code is not signed in: run claude to sign in, then turn this on."
+  claude_missing: "Not ready. Claude Code is not installed. Install it yourself from claude.com/claude-code, then turn this on."
+  claude_unknown: "Not ready. onex could not check Claude Code; turning this on tries again and says what it finds."
+  # The card under an answer (operator's design, 2026-12-01).
+  code_colours_dark: "monokai"
+  code_colours_light: "xcode"
+  card_done: "Delegation Complete"
+  card_run: "Run: {run}"
+  card_model: Model
+  card_tokens: Tokens
+  card_cost: Cost
+  card_saved: Saved
+  card_unmeasured: not measured
+  card_percent: "\u00a0{percent} ↓\u00a0"
+  card_time: "\u00a0◷ {seconds} s\u00a0"
+  # One-cell shapes: every terminal font draws them.
+  card_model_icon: "◇"
+  card_tokens_icon: "≡"
+  card_cost_icon: "○"
+  card_saved_icon: "↗"
   run_tokens: "{tokens} tokens"
   # Operator 2026-11-13: tokens in point down, tokens out point up.
   run_tokens_in_out: "↓{tokens_in} in · ↑{tokens_out} out"
@@ -779,6 +932,8 @@ themes:
     boost: "#00000008"
     border: "#b8b0a2"
     chip: "#e3ddd2"
+    toggle_on: "#c4e3b6"
+    toggle_off: "#cfc5b2"
     route_cheap: "#1b6f8a"
     route_fallback: "#8a6a00"
 
@@ -851,7 +1006,10 @@ palette:
     docker: start the self-hosted stack
     doctor: check your setup
     metering: usage and cost
+    settings: account, environment and theme
     theme: pick a colour theme
+    login: sign in to OmniNode
+    logout: sign out of OmniNode
     clear: clear the screen
     help: keys and how commands work
     quit: leave onex

@@ -6,6 +6,38 @@ is_seam_ticket: true
 interface_change: true
 interfaces_touched:
 - topics
+context:
+  ac_binding_provenance:
+    dod-omn23759-ac1:
+    - label: AC1
+      criterion_hash: b805315ae4a04fe69524bd49acc6a955e01a605e65eb33b312d0682ec7979d4e
+      proposed_by: lane=dod-closeout-bind-2026-12-01T0945Z-c3
+      accepted_by: lane=dod-closeout-accept-2026-12-01T0945Z-c3
+      accepted_at: '2026-12-01T10:19:13Z'
+    dod-omn23759-ac2:
+    - label: AC2
+      criterion_hash: 908db8a3ecfbe390b7336ffc7ffb35537c7daf92a8d130cb48df32beb5793f18
+      proposed_by: lane=dod-closeout-bind-2026-12-01T0945Z-c3
+      accepted_by: lane=dod-closeout-accept-2026-12-01T0945Z-c3
+      accepted_at: '2026-12-01T10:19:13Z'
+    dod-omn23759-ac3:
+    - label: AC3
+      criterion_hash: 43507b41e570916094b0fa2d2b08c2ff6f04c8ecba250929d98d016791ff10e1
+      proposed_by: lane=dod-closeout-bind-2026-12-01T0945Z-c3
+      accepted_by: lane=dod-closeout-accept-2026-12-01T0945Z-c3
+      accepted_at: '2026-12-01T10:19:13Z'
+    dod-omn23759-ac4:
+    - label: AC4
+      criterion_hash: acc83a392e89bfd5e2d5a96ffa95425c478ed88cc95a6ec7ff552457eee9ef7b
+      proposed_by: lane=dod-closeout-bind-2026-12-01T0945Z-c3
+      accepted_by: lane=dod-closeout-accept-2026-12-01T0945Z-c3
+      accepted_at: '2026-12-01T10:19:13Z'
+    dod-omn23759-ac5:
+    - label: AC5
+      criterion_hash: f7bed5eaa18db152f83d4c0f005f8633a97c4d20a1762b1144a4c70554e4b5df
+      proposed_by: lane=dod-closeout-bind-2026-12-01T0945Z-c3
+      accepted_by: lane=dod-closeout-accept-2026-12-01T0945Z-c3
+      accepted_at: '2026-12-01T10:19:13Z'
 requirements:
 - id: req-omn23759-render-parse
   statement: One renderer turns a standard contract into the ticket body and a parser reads it back, so the ticket and the contract file can be compared by fingerprint.
@@ -32,7 +64,7 @@ emergency_bypass:
   follow_up_ticket_id: ''
 dod_evidence:
 - id: dod-omn23759-ac1
-  description: 'AC1: every fixture, rendered, passes the core create gate''s checker (omnibase_core check_ticket_creation, the pinned release) with no finding; a body with its Gate line removed is refused by the same checker (the control).'
+  description: 'AC1: every fixture, rendered, passes the core create gate''s checker (omnibase_core check_ticket_creation, the pinned release) with no finding; a body with its Gate line removed is refused by the same checker (the control). Acceptance recorded by lane=dod-closeout-accept-2026-12-01T0945Z-c3 at 2026-12-01T10:19:13Z (context.ac_binding_provenance).'
   source: manual
   binds_ac:
   - AC1
@@ -41,7 +73,7 @@ dod_evidence:
     check_value: uv run pytest tests/nodes/node_ticket_contract_render_compute -q --no-cov -n 0 -p no:randomly -k render_passes_create_gate
     cwd: .
 - id: dod-omn23759-ac2
-  description: 'AC2: parse of render keeps the fingerprint for every 1.1.0 fixture, including one whose text holds a code fence.'
+  description: 'AC2: parse of render keeps the fingerprint for every 1.1.0 fixture, including one whose text holds a code fence. Acceptance recorded by lane=dod-closeout-accept-2026-12-01T0945Z-c3 at 2026-12-01T10:19:13Z (context.ac_binding_provenance).'
   source: manual
   binds_ac:
   - AC2
@@ -50,7 +82,7 @@ dod_evidence:
     check_value: uv run pytest tests/nodes/node_ticket_contract_render_compute -q --no-cov -n 0 -p no:randomly -k round_trip
     cwd: .
 - id: dod-omn23759-ac3
-  description: 'AC3: an edited criterion line above an unchanged block is reported as rendered_text_drift and nothing else.'
+  description: 'AC3: an edited criterion line above an unchanged block is reported as rendered_text_drift and nothing else. Acceptance recorded by lane=dod-closeout-accept-2026-12-01T0945Z-c3 at 2026-12-01T10:19:13Z (context.ac_binding_provenance).'
   source: manual
   binds_ac:
   - AC3
@@ -59,7 +91,7 @@ dod_evidence:
     check_value: uv run pytest tests/nodes/node_ticket_contract_render_compute -q --no-cov -n 0 -p no:randomly -k text_drift
     cwd: .
 - id: dod-omn23759-ac4
-  description: 'AC4: a block edited by hand is reported as contract_not_synced, naming the stated and the recomputed fingerprint.'
+  description: 'AC4: a block edited by hand is reported as contract_not_synced, naming the stated and the recomputed fingerprint. Acceptance recorded by lane=dod-closeout-accept-2026-12-01T0945Z-c3 at 2026-12-01T10:19:13Z (context.ac_binding_provenance).'
   source: manual
   binds_ac:
   - AC4
@@ -68,7 +100,7 @@ dod_evidence:
     check_value: uv run pytest tests/nodes/node_ticket_contract_render_compute -q --no-cov -n 0 -p no:randomly -k block_edited
     cwd: .
 - id: dod-omn23759-ac5
-  description: 'AC5: a body with other filing lines and the same contract yields no finding and the same fingerprint.'
+  description: 'AC5: a body with other filing lines and the same contract yields no finding and the same fingerprint. Acceptance recorded by lane=dod-closeout-accept-2026-12-01T0945Z-c3 at 2026-12-01T10:19:13Z (context.ac_binding_provenance).'
   source: manual
   binds_ac:
   - AC5

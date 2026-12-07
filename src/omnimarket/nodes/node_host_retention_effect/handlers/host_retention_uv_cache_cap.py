@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_pass import (
@@ -14,7 +15,6 @@ from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_ports i
 )
 from omnimarket.nodes.node_host_retention_effect.models.model_host_retention import (
     ModelRetentionItem,
-    ModelUvArchiveEntry,
     ModelUvBucketBound,
     ModelUvCache,
     ModelUvCacheCap,
@@ -30,6 +30,7 @@ CLASS_NAME = "uv_cache"
 
 _GIB = 2**30
 _DAY = 86400.0
+_MIN_BUDGET_S = 1.0  # a bucket is never given less than a second, so a spent class budget still records its error
 
 
 def _is_held(
@@ -64,65 +65,72 @@ def evict_oldest(
 
     ``buckets`` is the contract's evictable folders. An entry is kept (never removed) when, in a folder whose contract row says
     keep_linked, it is linked into a virtual environment, changed within keep_days, named by a live process, or a symlink or not a folder. A dry run lists the entries
-    it would evict and removes nothing. A references failure adds an error and evicts nothing; a bucket whose scan fails adds an error and is
-    skipped, the others still run.
+    it would evict and removes nothing. A references failure adds an error and evicts nothing. Each entry is removed as the walk reads it
+    (never after sizing the whole bucket), so a walk cut short by one unreadable tree or its time budget keeps what it freed; the error is
+    recorded with its errno and path and the other buckets still run, each on an equal share of the class budget. An entry whose
+    removal fails is recorded with its errno and path and the next entry is tried.
     """
     if bytes_needed <= 0:
         return
     if refs is None:
         out.errors.append("process references unreadable; the uv cache pass is skipped")
         return
-    candidates: list[tuple[str, bool, ModelUvArchiveEntry]] = []
-    for bucket in rule.buckets:
-        bucket_dir = str(Path(cache.path) / bucket)
-        try:
-            scanned = ports.uv_archive.scan(
-                bucket_dir, buckets[bucket].depth, cache.timeout_seconds
-            )
-        except OSError as exc:
-            out.errors.append(f"{bucket_dir}: {type(exc).__name__}")
-            continue
-        candidates.extend(
-            (bucket_dir, buckets[bucket].keep_linked, entry) for entry in scanned
-        )
     cutoff = now - rule.keep_days * _DAY
     seen: dict[str, set[str]] = {}
     freed = 0
-    for bucket_dir, keep_linked, entry in sorted(
-        candidates, key=lambda c: (c[2].newest_mtime, c[0], c[2].name)
-    ):
+    class_deadline = time.monotonic() + out.remaining(cache.timeout_seconds)
+    remaining_buckets = len(rule.buckets)
+    for bucket in rule.buckets:
         if freed >= bytes_needed:
             return
-        path = f"{bucket_dir}/{entry.name}"
-        reason: str | None = None
-        if entry.special:
-            reason = "special_file"
-        elif keep_linked and entry.linked:
-            reason = "linked_by_venv"
-        elif entry.newest_mtime >= cutoff:
-            reason = "too_new"
-        elif _is_held(bucket_dir, entry.name, refs, seen):
-            reason = "held_by_process"
-        if reason is not None:
-            out.keep(CLASS_NAME, path, reason)
-            continue
-        out.propose(
-            ModelRetentionItem(
-                class_name=CLASS_NAME,
-                path=path,
-                bytes=entry.bytes,
-                action="evict",
-                reason=dry_reason if dry_run else real_reason,
-            )
+        bucket_dir = str(Path(cache.path) / bucket)
+        keep_linked = buckets[bucket].keep_linked
+        marker_suffix = buckets[bucket].marker_suffix
+        # Each bucket gets an equal share of what is left of the class budget; one that ends early leaves its time to the next.
+        budget = max(
+            (class_deadline - time.monotonic()) / remaining_buckets, _MIN_BUDGET_S
         )
-        if not dry_run:
-            try:
-                ports.uv_archive.remove(bucket_dir, entry.name)
-            except OSError as exc:
-                out.errors.append(f"{path}: {type(exc).__name__}")
-                continue
-            out.done(CLASS_NAME, entry.bytes)
-        freed += entry.bytes
+        remaining_buckets -= 1
+        try:
+            # The walk hands over one entry at a time, the oldest first, and each is removed before the next is read.
+            for entry in ports.uv_archive.walk(
+                bucket_dir, buckets[bucket].depth, budget, marker_suffix
+            ):
+                if freed >= bytes_needed:
+                    return
+                path = f"{bucket_dir}/{entry.name}"
+                reason: str | None = None
+                if entry.special:
+                    reason = "special_file"
+                elif keep_linked and entry.linked:
+                    reason = "linked_by_venv"
+                elif entry.newest_mtime >= cutoff:
+                    reason = "too_new"
+                elif _is_held(bucket_dir, entry.name, refs, seen):
+                    reason = "held_by_process"
+                if reason is not None:
+                    out.keep(CLASS_NAME, path, reason)
+                    continue
+                out.propose(
+                    ModelRetentionItem(
+                        class_name=CLASS_NAME,
+                        path=path,
+                        bytes=entry.bytes,
+                        action="evict",
+                        reason=dry_reason if dry_run else real_reason,
+                    )
+                )
+                if not dry_run:
+                    try:
+                        ports.uv_archive.remove(bucket_dir, entry.name, marker_suffix)
+                    except OSError as exc:
+                        out.os_error(CLASS_NAME, path, exc)
+                        continue
+                    out.done(CLASS_NAME, entry.bytes, path)
+                freed += entry.bytes
+        except OSError as exc:
+            # An unreadable tree or this bucket's spent budget: record errno and path, keep what was freed, go on to the next bucket.
+            out.os_error(CLASS_NAME, bucket_dir, exc)
 
 
 def evict_over_cap(

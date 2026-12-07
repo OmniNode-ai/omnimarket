@@ -27,7 +27,8 @@ def scrub_database_environment(environment: Mapping[str, str]) -> dict[str, str]
         if not (
             key.upper().startswith(("POSTGRES_", "PG"))
             or "DSN" in key.upper()
-            or key.upper() in {"DATABASE_URL", "DB_URL"}
+            or key.upper()
+            in {"DATABASE_URL", "DB_URL", "ONEX_DATABASE_TOPOLOGY_PROFILE"}
             or key.upper().endswith(("_DATABASE_URL", "_DB_URL"))
         )
     }

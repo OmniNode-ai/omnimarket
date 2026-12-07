@@ -221,11 +221,15 @@ class HandlerTicketCloserScheduled:
         candidates = source.candidates(now, schedule.max_candidates_per_run)
         self._last_run = now
         self._refusals.recovered()
+        failed_reads = getattr(source, "ticket_read_failed", 0)
+        if failed_reads:
+            _LOG.warning("ticket-closer ticket_read_failed=%s", failed_reads)
         if candidates is None:
             unread_reason = (
                 "reading_source is unread: no candidate source is bound"
                 if schedule.reading_source is EnumCloserReadingSource.UNREAD
-                else "the candidate source could not read its contracts, merges or pull requests"
+                else str(getattr(source, "unread_cause", "") or "")
+                or "the candidate source could not read its contracts, merges or pull requests"
             )
             result = ModelTicketCloserResult(
                 tick_id=str(request.tick_id),

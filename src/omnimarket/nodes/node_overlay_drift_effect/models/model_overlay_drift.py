@@ -23,6 +23,19 @@ class ModelOverlayPin(BaseModel):
     model: str = Field(pattern=r"^[A-Za-z_][\w.]*:[A-Za-z_]\w*$")
 
 
+class ModelStoreDocument(BaseModel):
+    """One overlay's current document as the settings store holds it, with the model its setting declares.
+
+    ``text`` is the document as JSON (which is YAML), so the runtime validator judges it as it judges a file.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    overlay_id: str = Field(pattern=r"^[a-z0-9_]+$")
+    model: str = Field(pattern=r"^[A-Za-z_][\w.]*:[A-Za-z_]\w*$")
+    text: str
+
+
 class ModelRuntimeIdentity(BaseModel):
     """What the runtime interpreter has installed."""
 
@@ -69,6 +82,9 @@ class ModelOverlayDriftCounts(BaseModel):
     unpinned: int = 0
     #: Pins whose omnimarket revision is not on the merged branch (a squashed branch commit).
     pin_unmerged: int = 0
+    #: Store documents judged through their document_model, and those the model refused or could not read.
+    store_checked: int = 0
+    store_rejected: int = 0
 
     @property
     def failing(self) -> int:
@@ -79,7 +95,9 @@ class ModelOverlayDriftCounts(BaseModel):
     @property
     def drift(self) -> int:
         """A model the runtime lacks is the runtime lagging the models, not drift."""
-        return self.rejected + self.unreadable + self.overlay_missing
+        return (
+            self.rejected + self.unreadable + self.overlay_missing + self.store_rejected
+        )
 
 
 class ModelOverlayDriftResult(BaseModel):
@@ -96,6 +114,8 @@ class ModelOverlayDriftResult(BaseModel):
     reasons: tuple[str, ...] = ()
     counts: ModelOverlayDriftCounts = Field(default_factory=ModelOverlayDriftCounts)
     failing: tuple[ModelOverlayCheck, ...] = ()
+    #: Store documents the document_model refused or could not read (never a value, only fields).
+    store_failing: tuple[ModelOverlayCheck, ...] = ()
     unpinned: tuple[str, ...] = ()
     #: Overlays whose pin names a revision the merged branch does not hold.
     unmerged_pins: tuple[str, ...] = ()
@@ -124,4 +144,5 @@ __all__ = [
     "ModelOverlayPin",
     "ModelRuntimeIdentity",
     "ModelRuntimeValidation",
+    "ModelStoreDocument",
 ]
