@@ -1992,6 +1992,16 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
+      # OMN-20032: a new or changed dod_evidence item must bind a criterion the contract
+      # lists. Check-only against HEAD. SYNC with the ci.yml lint step
+      # "dod_evidence items bind a listed criterion (OMN-20032)".
+      - id: dod-evidence-binds-listed-criterion
+        name: dod_evidence items bind a listed criterion (OMN-20032)
+        language: system
+        entry: uv run python scripts/ci/check_dod_evidence_binds.py --base-ref HEAD
+        files: ^contracts/OMN-[0-9]+\.yaml$
+        stages: [pre-commit]
+
       # OMN-17427: the repo-evidence caller pins the receipt-gate reusable that
       # refuses a verifier below 0.4.303, so a partly bound contract is refused here
       # as in every repository (ruling 2026-10-10T11:04:11Z). Check-only. SYNC with

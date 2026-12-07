@@ -66,3 +66,11 @@ dod_evidence:
         check_value: "uv run pytest tests/ci/test_dod_verify_criterion_bound_wiring_omn20032.py tests/test_dod_verify_every_criterion_bound.py -q -p no:randomly --no-cov"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC1", "AC2"]
+  - id: "dod-omn20032-authoring-binds-check"
+    description: "A new or changed dod_evidence item that binds no criterion, or a label the contract requirements do not list, is refused at authoring time by a check-only pre-commit hook and the same lint step; the check runs against the real contracts OMN-24489, OMN-25931 and OMN-22525 with a refusing and an admitting case. Partial delivery of AC1's wiring of a criterion-binding check into the hook and the lint job."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_check_dod_evidence_binds_omn20032.py tests/ci/test_dod_evidence_binds_wiring_omn20032.py -q -n 0 -p no:randomly --no-cov"
+        cwd: "${OMNI_HOME}/omnimarket"
+    binds_ac: ["AC1"]

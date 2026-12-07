@@ -1111,6 +1111,17 @@ jobs:
         run: uv python install 3.12
       - name: Install dependencies
         run: uv sync --locked
+      # OMN-20032: a new or changed dod_evidence item must bind a criterion the contract lists
+      # (repo-evidence dod-verify refuses it otherwise, after the PR is open). Check-only; the
+      # self-tests run beside it so a clean pass is never vacuous. SYNC with pre-commit hook
+      # 'dod-evidence-binds-listed-criterion'.
+      - name: dod_evidence items bind a listed criterion (OMN-20032)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: uv run python scripts/ci/check_dod_evidence_binds.py --base-ref "$BASE_SHA"
+      - name: dod_evidence binds check self-tests (OMN-20032)
+        run: uv run pytest tests/ci/test_check_dod_evidence_binds_omn20032.py tests/ci/test_dod_evidence_binds_wiring_omn20032.py -q -n 0 -p no:randomly --no-cov
       - name: Node auto-wiring and dispatch-id limits gate (OMN-17427)
         run: uv run pytest tests/unit/contracts/test_every_node_auto_wires_in_process_omn17427.py -q -p no:randomly
       - name: Patch apply dispatch node (OMN-17427)
