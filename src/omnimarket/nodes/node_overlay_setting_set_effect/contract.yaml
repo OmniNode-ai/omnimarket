@@ -209,6 +209,42 @@ settable_settings:
     key: cache_seconds
     path: cache_seconds
     document_model: "omnimarket.models.overlay_documents.model_goal_scope_ticket_rule_overlay:ModelGoalScopeTicketRuleOverlay"
+  # OMN-27000: the hook cloud capture of a developer machine (node_hook_cloud_send_effect). `route` is the toggle: off, direct (the
+  # sender drains the machine's hook spool to the cloud dev batch ingest door) or via-lab (held in the spool until the lab relay
+  # exists). The door's address, the token REFERENCE (never the token), the topic and the batch size are store settings too; set
+  # them before route direct, which the document refuses without them. The sender re-reads the store every few minutes, so a
+  # set here is live with no restart, no deploy and no merge. Whichever key is set first creates the record from the
+  # first document, validated by the model.
+  - overlay_id: hook_cloud_capture
+    loader_asserted: false
+    key: route
+    path: route
+    document_model: "omnimarket.models.overlay_documents.model_hook_cloud_capture_overlay:ModelHookCloudCaptureOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: hook_cloud_capture
+    loader_asserted: false
+    key: endpoint
+    path: endpoint
+    document_model: "omnimarket.models.overlay_documents.model_hook_cloud_capture_overlay:ModelHookCloudCaptureOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: hook_cloud_capture
+    loader_asserted: false
+    key: token_ref
+    path: token_ref
+    document_model: "omnimarket.models.overlay_documents.model_hook_cloud_capture_overlay:ModelHookCloudCaptureOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: hook_cloud_capture
+    loader_asserted: false
+    key: topic
+    path: topic
+    document_model: "omnimarket.models.overlay_documents.model_hook_cloud_capture_overlay:ModelHookCloudCaptureOverlay"
+    first_document: {schema_version: 1}
+  - overlay_id: hook_cloud_capture
+    loader_asserted: false
+    key: batch_size
+    path: batch_size
+    document_model: "omnimarket.models.overlay_documents.model_hook_cloud_capture_overlay:ModelHookCloudCaptureOverlay"
+    first_document: {schema_version: 1}
 config:
   # The live record the set builds on must have been loaded within this many seconds: the loader asserts every overlay
   # each cycle, so an older record means the read did not reach the newest one, and a set built on it would replace newer settings.
