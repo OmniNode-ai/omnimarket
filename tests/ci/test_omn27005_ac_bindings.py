@@ -74,3 +74,21 @@ def test_every_pin_sits_on_the_item_that_runs_this_file() -> None:
             assert runs_this_file, (item["id"], b["label"])
         if not runs_this_file:
             assert not item.get("binds_ac"), item["id"]
+
+
+def test_the_registry_attributes_the_content_captured_route_to_this_ticket() -> None:
+    """The emit registry's content.captured entry is passthrough and names the
+    ticket that owns the ruling. At the merge base the entry still names the
+    superseded ticket, so this fails there and passes at the head: the bound item
+    has a product difference to control (RULING 2026-12-06T22:19:23Z)."""
+    registry = (
+        Path(__file__).resolve().parents[2]
+        / "src/omnimarket/nodes/node_emit_daemon/registries/topics.yaml"
+    )
+    entry = yaml.safe_load(registry.read_text(encoding="utf-8"))["events"][
+        "content.captured"
+    ]
+    [route] = entry["fan_out"]
+    assert route["transform"] == "passthrough"
+    assert "OMN-27005" in route["description"]
+    assert "OMN-24302" not in route["description"]
