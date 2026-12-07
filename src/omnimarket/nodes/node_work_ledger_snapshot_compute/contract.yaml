@@ -43,7 +43,12 @@ event_bus:
 terminal_event: onex.evt.omnimarket.work-ledger-snapshot-manifested.v1
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.work-ledger-snapshot-manifest.v1
+  terminal_events:
+    success: onex.evt.omnimarket.work-ledger-snapshot-manifested.v1
   external_trigger: A snapshot-manifest command with rows and a snapshot_seq, from the daily snapshot job or the restore drill.
+  on_demand:
+    command: uv run onex node node_work_ledger_snapshot_compute --input <request.json> --output result
+    owner: OmniNode Platform Team
 descriptor:
   node_archetype: compute
   purity: pure

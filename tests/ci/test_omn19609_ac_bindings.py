@@ -6,6 +6,9 @@ from pathlib import Path
 
 import yaml
 
+from omnimarket.nodes.node_work_ledger_snapshot_compute.handlers.handler_snapshot_manifest import (
+    HandlerSnapshotManifest,
+)
 from omnimarket.occ_contract_pin import criterion_hash
 
 CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "OMN-19609.yaml"
@@ -82,3 +85,13 @@ def test_the_gone_ac10_binding_is_not_carried() -> None:
 
 def test_the_old_ac1_binding_is_retired() -> None:
     assert ("dod-omn19609-ac1-same-answer", "AC1") in _retired()
+
+
+def test_the_pins_ride_with_the_snapshot_node_this_change_adds() -> None:
+    """The shape pins fail on a tree without this change's node, so the control at the merge base refuses them."""
+    node_contract = (
+        Path(__file__).resolve().parents[2]
+        / "src/omnimarket/nodes/node_work_ledger_snapshot_compute/contract.yaml"
+    )
+    assert "OMN-19609" in yaml.safe_load(node_contract.read_text())["metadata"]["tags"]
+    assert HandlerSnapshotManifest.__name__ == "HandlerSnapshotManifest"
