@@ -452,3 +452,80 @@ def test_the_candidate_source_asks_the_merge_reader_once_per_run() -> None:
     src.candidates(NOW, 10)
     assert merges.batches == [["OMN-1", "OMN-2", "OMN-3"]]
     assert merges.asked == []
+
+
+def _times_out_for(slow_repository: str) -> object:
+    real = GitCloneMergeReader._git
+
+    def reading(clone: Path, *args: str) -> subprocess.CompletedProcess[str]:
+        if clone.name == slow_repository:
+            raise subprocess.TimeoutExpired(cmd=["git", *args], timeout=60)
+        return real(clone, *args)
+
+    return staticmethod(reading)
+
+
+def test_a_timeout_on_one_repository_marks_it_unread_and_the_rest_are_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home, overlay = _fixture_registry(tmp_path)
+    monkeypatch.setattr(GitCloneMergeReader, "_git", _times_out_for("omnibase_core"))
+    reader = GitCloneMergeReader(home, overlay)
+    found = reader.merge_many(IDS)
+    assert reader.unread_repositories == ("omnibase_core",)
+    assert found["OMN-7"][0] == str(home / "omnimarket")
+    assert "OMN-9" not in found  # named only on the unread repository
+
+
+def test_the_unread_repositories_are_in_the_run_output_and_the_run_goes_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home, overlay = _fixture_registry(tmp_path)
+    monkeypatch.setattr(GitCloneMergeReader, "_git", _times_out_for("omnibase_core"))
+    src = ContractCandidateSource(
+        contracts=InMemoryContractIndex(frozenset({"OMN-7", "OMN-9"})),
+        merges=GitCloneMergeReader(home, overlay),
+        tickets=Tickets(dict.fromkeys(("OMN-7", "OMN-9"), ("In Review", BODY))),
+        open_prs=OpenPrs(frozenset()),
+        eligible_states=frozenset({"in review"}),
+        scan_limit=10,
+    )
+    found = src.candidates(NOW, 10)
+    assert found is not None
+    assert [c.ticket_id for c in found] == ["OMN-7"]
+    assert src.unread_repositories == ("omnibase_core",)
+
+
+def test_every_repository_unread_is_an_unread_run_not_no_candidates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home, overlay = _fixture_registry(tmp_path)
+
+    def always_slow(clone: Path, *args: str) -> subprocess.CompletedProcess[str]:
+        raise subprocess.TimeoutExpired(cmd=["git", *args], timeout=60)
+
+    monkeypatch.setattr(GitCloneMergeReader, "_git", staticmethod(always_slow))
+    src = ContractCandidateSource(
+        contracts=InMemoryContractIndex(frozenset({"OMN-7"})),
+        merges=GitCloneMergeReader(home, overlay),
+        tickets=Tickets({"OMN-7": ("In Review", BODY)}),
+        open_prs=OpenPrs(frozenset()),
+        eligible_states=frozenset({"in review"}),
+        scan_limit=10,
+    )
+    assert src.candidates(NOW, 10) is None
+    assert src.unread_cause.startswith("merge_read:")
+    assert "omnibase_core" in src.unread_cause
+    assert "omnimarket" in src.unread_cause
+
+
+def test_the_status_line_names_the_unread_repositories() -> None:
+    from omnimarket.models.ticket_closer.model_ticket_closer import closer_status_line
+
+    line = closer_status_line(
+        candidates_read=True,
+        outcomes=(),
+        unread_reason="",
+        unread_repositories=("omnibase_core",),
+    )
+    assert line.endswith("unread=none unread_repositories=omnibase_core")
