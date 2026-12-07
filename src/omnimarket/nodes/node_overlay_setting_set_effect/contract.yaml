@@ -209,6 +209,12 @@ settable_settings:
     key: cache_seconds
     path: cache_seconds
     document_model: "omnimarket.models.overlay_documents.model_goal_scope_ticket_rule_overlay:ModelGoalScopeTicketRuleOverlay"
+  # OMN-24489: a lab host's lane cap. The ``hosts`` list is addressed by each row's name, so the value lands on that host's row only.
+  # The host row refuses a cap below 0 or above the ``cores`` it declares, so a cap outside that is refused with nothing written.
+  - overlay_id: lab_hosts
+    key: hosts.{name}.cap
+    path: hosts/[name={name}]/cap
+    document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
 config:
   # The live record the set builds on must have been loaded within this many seconds: the loader asserts every overlay
   # each cycle, so an older record means the read did not reach the newest one, and a set built on it would replace newer settings.

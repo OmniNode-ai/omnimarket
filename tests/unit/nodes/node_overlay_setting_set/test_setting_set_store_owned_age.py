@@ -40,7 +40,11 @@ from tests.unit.nodes.node_overlay_setting_set.test_setting_set_goal_scope_ticke
 pytestmark = pytest.mark.unit
 
 # The settings the loader's tick lists (overlay_ids of node_overlay_store_load_effect) among the settable ones.
-LOADER_ASSERTED = {"runtime_contract_hotload", "node_floor_fill_orchestrator"}
+LOADER_ASSERTED = {
+    "runtime_contract_hotload",
+    "node_floor_fill_orchestrator",
+    "lab_hosts",
+}
 
 
 def test_only_the_overlays_the_loader_lists_keep_the_age_bound() -> None:
