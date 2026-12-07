@@ -159,7 +159,7 @@ def test_named_connection_commands_from_installed_cli(
         assert selected.returncode == 0, selected.stdout + selected.stderr
         delegated = subprocess.run(
             [
-                command[0],
+                *ONEX_ARGV,
                 "delegate",
                 "Explain how named endpoint connections isolate credentials",
                 "--task-type",
@@ -219,7 +219,7 @@ def test_named_connection_commands_from_installed_cli(
             before_pin = len(requests)
             pinned = subprocess.run(
                 [
-                    command[0],
+                    *ONEX_ARGV,
                     "delegate",
                     "Explain named connection credentials",
                     "--task-type",

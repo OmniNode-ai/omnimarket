@@ -285,11 +285,19 @@ def key_looks_like(value: str, for_provider: str | None = None) -> str | None:
     return key_provider_hint(value, for_provider)
 
 
-def _onex_executable() -> str:
+def _onex_command() -> list[str]:
+    """The argv prefix that runs onex: the launcher beside this interpreter, else on PATH, else the module.
+
+    omnibase-core stopped declaring the launcher (OMN-25070, omnibase_core#2354), so an environment
+    without omninode-onex has none; the module the launcher names runs under this interpreter.
+    """
     beside = Path(sys.executable).with_name("onex")
     if beside.is_file():
-        return str(beside)
-    return shutil.which("onex") or "onex"
+        return [str(beside)]
+    found = shutil.which("onex")
+    if found:
+        return [found]
+    return [sys.executable, "-m", "omnibase_core.cli.cli_commands"]
 
 
 def run_pinned_delegation(
@@ -305,7 +313,7 @@ def run_pinned_delegation(
     try:
         done = subprocess.run(
             [
-                _onex_executable(),
+                *_onex_command(),
                 "delegate",
                 "--json",
                 "--backend-id",
