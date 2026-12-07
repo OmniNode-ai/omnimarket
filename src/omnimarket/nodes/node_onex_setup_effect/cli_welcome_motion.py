@@ -45,7 +45,9 @@ if TYPE_CHECKING:
     from textual.timer import Timer
     from textual.widget import Widget
 
-    from omnimarket.nodes.node_onex_setup_effect.cli_tui import ModelTuiStatus
+    from omnimarket.nodes.node_onex_setup_effect.models.model_tui_status import (
+        ModelTuiStatus,
+    )
 
 #: The welcome's parts that move, by widget id, and the first card line in
 #: each: the roomy guide, and the small terminal's block under its rule line.

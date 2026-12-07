@@ -46,7 +46,7 @@ from urllib.parse import urlparse
 
 import click
 from omnibase_core.cli.cli_user_config import user_config_path
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, SecretStr
 from rich.cells import cell_len, set_cell_size
 from rich.console import Console, ConsoleOptions, Group, RenderableType
 from rich.console import RenderResult as ConsoleResult
@@ -252,6 +252,9 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
     ModelTuiFooterKey,
     ModelTuiTheme,
     tui_design,
+)
+from omnimarket.nodes.node_onex_setup_effect.models.model_tui_status import (
+    ModelTuiStatus,
 )
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_usage import (
     ModelTuiModelUse,
@@ -672,38 +675,7 @@ _STATE_GROUPS: tuple[tuple[str, ...], ...] = (("models",), ("delegation",), ("ho
 _SWITCH_GROUPS: tuple[tuple[str, ...], ...] = (("delegation",), ("hooks",))
 
 
-class ModelTuiStatus(BaseModel):
-    """What the status bar shows, read from the CLI (OMN-23413)."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    #: The model tried first; ``None`` when Auto picks per task.
-    model: str | None = None
-    #: The server the first model runs on, for a model added by URL.
-    first_url: str | None = None
-    #: How many models are set up; ``None`` until the setup is read.
-    models: int | None = None
-    #: Readiness is separate from the saved count. Untested models can run.
-    runnable_models: int | None = None
-    ready_models: int | None = None
-    #: Claude Code delegation as it is: off or on (the hooks), "unknown" when
-    #: the read failed, ``None`` until it is read. No folder: delegation is
-    #: system-wide (OMN-23413).
-    delegation: DelegationState | None = None
-    #: The delegation hook as `onex delegation status` read it: prompt_hook,
-    #: "installed", "missing" or "paused"; empty until it is read.
-    hooks: dict[str, str] = Field(default_factory=dict)
-    #: Why the delegation read failed; ``None`` when it was read.
-    problem: str | None = None
-    #: Whether a person is signed in (OMN-25070); ``None`` until it is read.
-    signed_in: bool | None = None
-    #: The signed-in email, when ``signed_in``.
-    account: str | None = None
-    #: How many providers are connected, with a key or a server address;
-    #: ``None`` until read. Names the next step when no model is set up yet.
-    providers: int | None = None
-
-
+# ModelTuiStatus lives in models/model_tui_status.py (CodeQL cyclic import).
 def _header_account(status: ModelTuiStatus) -> str | None:
     """Who is signed in, by name: the email before its @; the signed-out words, or nothing unread."""
     if status.signed_in is None:

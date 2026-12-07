@@ -208,7 +208,9 @@ async def test_settings_shows_account_environment_dashboard_and_theme(
         shown = app.screen.shown_text()
         assert _EMAIL in shown
         assert "dev" in shown
-        assert "https://dashboard.dev.test" in shown.split()
+        # Amended 2026-12-07 (OMN-26620, CodeQL py/incomplete-url-substring-sanitization):
+        # the same whole-word check, written as a set so it reads as one.
+        assert {"https://dashboard.dev.test"} <= set(shown.split())
         # Amended 2026-12-06 (OMN-26620, screen review R1-16)
         assert theme_label(app.theme) in shown
         assert view.asked == [None]

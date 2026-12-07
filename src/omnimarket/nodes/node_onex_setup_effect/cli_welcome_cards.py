@@ -26,7 +26,9 @@ from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
 )
 
 if TYPE_CHECKING:
-    from omnimarket.nodes.node_onex_setup_effect.cli_tui import ModelTuiStatus
+    from omnimarket.nodes.node_onex_setup_effect.models.model_tui_status import (
+        ModelTuiStatus,
+    )
 
 #: The rows each form of the guide takes, and each form of the flow.
 GUIDE_ROWS = {"row": 4, "grid": 8, "list": 4}
