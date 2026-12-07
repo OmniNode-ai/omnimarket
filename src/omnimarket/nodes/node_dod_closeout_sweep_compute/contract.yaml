@@ -157,6 +157,7 @@ outputs:
   previous_project_name: {type: str}
   refused: {type: bool}
   refusal_class: {type: str}
+  refused_branch: {type: str, description: "refuse_binding: the default branch of the check's repository, to carry on the criterion's acceptance state so the open comment names it."}
   same_actor: {type: bool}
   selected: {type: list}
   deferred: {type: list}
