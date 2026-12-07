@@ -18,7 +18,7 @@ requirements:
     acceptance:
       - id: "AC1"
         statement: >-
-          AC1: the installer replaces the recorded e1f1769136 adapter text and still refuses a foreign file -- falsifier: uv run pytest tests/scripts/test_install_prepush_hook.py -q -k "stale_adapter or unknown_adapter" fails at the merge base
+          AC1: the installer replaces an adapter it installed earlier, recognised by its own marker and not by exact bytes, using the stale adapter's recorded text as the fixture -- falsifier: uv run pytest tests/scripts/test_install_prepush_hook.py -q -k stale_adapter
       - id: "AC2"
         statement: >-
           AC2: the installer still refuses a file at the adapter path that carries no installer marker -- falsifier: uv run pytest tests/scripts/test_install_prepush_hook.py -q -k unknown_adapter
@@ -38,16 +38,16 @@ dod_evidence:
     binds_ac: ["AC1"]
     checks:
       - check_type: "test_passes"
-        check_value: 'uv run pytest tests/scripts/test_install_prepush_hook.py -q --no-cov -k "stale_adapter or unknown_adapter"'
+        check_value: 'uv run pytest tests/scripts/test_install_prepush_hook.py -q --no-cov -k stale_adapter'
         cwd: "."
   - id: "dod-omn27006-ac2-unknown-adapter-refused"
     description: >-
-      AC2: a file at the adapter path with no installer marker is still refused.
+      AC2: a file at the adapter path with no installer marker is still refused. The refusal test alone also passes at the merge base, so this item runs it together with the stale adapter test: the run fails at the merge base (the stale adapter is refused there) and passes on the fix only when the foreign file is still refused as well.
     source: "manual"
     binds_ac: ["AC2"]
     checks:
       - check_type: "test_passes"
-        check_value: 'uv run pytest tests/scripts/test_install_prepush_hook.py -q --no-cov -k unknown_adapter'
+        check_value: 'uv run pytest tests/scripts/test_install_prepush_hook.py -q --no-cov -k "stale_adapter or unknown_adapter"'
         cwd: "."
   - id: "dod-omn27006-ac3-incident-fixture-regression"
     description: >-
