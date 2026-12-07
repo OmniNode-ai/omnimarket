@@ -147,3 +147,13 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_third_party_notices.py::test_third_party_notices tests/unit/nodes/node_onex_setup_effect/test_third_party_notices.py::test_a_planted_marker_with_its_entry_passes tests/unit/nodes/node_onex_setup_effect/test_third_party_notices.py::test_a_planted_marker_without_its_entry_fails tests/unit/nodes/node_onex_setup_effect/test_third_party_notices.py::test_the_design_reference_names_the_spinner_that_ships -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
+
+- id: dod-omn26620-run-switches-reach-tests
+  description: 'The run''s own switches (ONEX_E2E_*, ONEX_TEST_* and ONEX_COMBINED_HOOK_SOURCE) reach the tests
+    under the suite conftest, so a release proof that sets ONEX_E2E_REQUIRE_COMPLETE=1 fails on a skip instead of
+    passing; host bindings (ONEX_, OMNIBASE_, DELEGATION_, BIFROST_) are still stripped.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/test_omn26620_run_switches_reach_tests.py::test_run_switches_are_kept_and_host_bindings_are_still_stripped tests/unit/test_omn26620_run_switches_reach_tests.py::test_a_test_under_the_suite_conftest_sees_the_run_switches -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
