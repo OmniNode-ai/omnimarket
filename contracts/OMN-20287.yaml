@@ -7,26 +7,11 @@ is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
-  - id: "req-delegation-run-rows-carry-lineage"
-    statement: "The delegation projection node declares one cross-run lineage schema: parent_correlation_id, lineage_kind and parent_failure_cause, added only by 0055_delegation_events_lineage.sql; no migration, contract column, SQLite column or terminal field names attempt_kind, and the cross-run lineage_kind values share none with the in-ladder EnumDelegationAttemptKind. The deployed readback on dev-202 or stability-test is not bound here: this repository's hosted check cannot reach it."
+  - id: "req-lab-fill-takes-engine-from-routing-order"
+    statement: "The lab fill dispatch plan takes each lane's engine from the routing order node's answer: the order and engine capacity are injected, the task class picks the rung, an engine with no capacity or one the runner cannot place falls to the next with its reason recorded, and each placed lane carries a routing decision. The delegation_events readback over 24 h is not bound here."
     acceptance:
       - id: "AC1"
-        statement: "AC1: the node declares only the OMN-20606 lineage columns and a terminal carrying attempt_kind stores no lineage -- falsifier: uv run pytest tests/unit/delegation/test_delegation_lineage_projection.py -q in omnimarket"
-  - id: "req-harness-backend-consumer"
-    statement: "The delegation backend model reads kind, harness, surface and tenant_scope, and admits a kind: harness backend only when it is internal surface, house tenant, with no endpoint and no secret_ref; the escalation-chain models and resolve_class_escalation_chain resolve a declared chain and give a harness rung a refusal for a pinned-only backend, a non-house tenant or a non-internal surface. No shipped config declares a harness backend, a harness tier or a chain in this change, so a released consumer decodes every shipped payload before any producer emits the new keys."
-    acceptance:
-      - id: "AC3"
-        statement: "AC3: forged harness declarations parse or are refused as stated, and forged chains resolve with the stated refusals -- falsifier: uv run pytest tests/unit/delegation/test_omn20287_harness_backend_model.py tests/unit/delegation/test_harness_escalation_chain_resolver_omn20287.py -q in omnimarket"
-  - id: "req-harness-routing-overlay"
-    statement: "House routing (harness backends, harness tiers, per-class escalation chains) is read only from the overlay named by DELEGATION_ROUTING_OVERLAY_PATH; the packaged bifrost_delegation.yaml, routing_tiers.yaml and task_class_contracts.v1.yaml declare no harness backend, no harness tier and no chain; an unbound selector resolves an empty overlay and no chain for any class, and a bound selector naming a missing or invalid file fails with ProtocolConfigurationError."
-    acceptance:
-      - id: "AC4"
-        statement: "AC4: the packaged configs ship no harness backend, tier or chain, an unbound selector resolves no chain, and a synthetic overlay resolves its chains with the stated refusals -- falsifier: uv run pytest tests/unit/delegation/test_harness_escalation_chain_omn20287.py tests/unit/delegation/test_omn20287_harness_backend_contract.py -q in omnimarket"
-  - id: "req-agentic-code-edit-through-delegation-node"
-    statement: "An agentic code edit runs through a contract-driven delegation node, with each model turn an onex delegate run."
-    acceptance:
-      - id: "AC2"
-        statement: "AC2: An agentic code edit (task text plus a worktree in, verified diff plus receipts and a tool_use rubric verdict out) runs through a contract-driven delegation node, with each model turn an onex delegate run -- falsifier: onex code-edit run on a lab worktree with a declared check makes a model call that has no onex delegate run id in its loop receipt"
+        statement: "AC1: Every task type lanes use completes through onex delegate on the dev lane without a no-model or budget timeout, routes across .201 and .202 by the routing contract, and stamps caller_lane on every internal run -- falsifier: delegation_events read over 24 h shows a no-model failure, a class whose .202 share is under half its contract weight share, or an internal run with a null caller_lane"
 evidence_requirements:
   - kind: "tests"
     description: "AC1 hosted probe. The reconciled-schema unit tests pass at the head and fail at the merge base, where the lineage columns do not exist."
@@ -100,7 +85,7 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_delegated_code_edit_orchestrator/test_unreceipted_model_turn.py -q"
         cwd: "${OMNI_HOME}/omnimarket"
-    binds_ac: ["AC2"]
+    binds_ac: ["AC8"]
   - id: "dod-omn20287-ac9-budget-per-task-class"
     description: "AC9 hosted probe. The per-task-class budget tests pass at the head and fail at the merge base, where one budget value refuses a 20,000 token code_generation turn."
     source: "manual"
@@ -156,12 +141,24 @@ dod_evidence:
         reason: "OMN-20287 now carries AC1 to AC4 on the ticket (the epic criteria); AC9 was deleted from the ticket, so this item proves a criterion the ticket no longer has."
         retired_by: "q-auto6901-0741"
         retired_at: "2026-12-04T08:30:00Z"
-      - item: "dod-omn20287-lab-fill-routing-order"
-        label: "AC10"
+      - item: "dod-omn20287-ac1-run-lineage-projection"
+        label: "AC1"
         reason_kind: no_longer_applicable
-        reason: "OMN-20287 now carries AC1 to AC4 on the ticket (the epic criteria); AC10 was deleted from the ticket, so this item proves a criterion the ticket no longer has."
-        retired_by: "q-auto6901-0741"
-        retired_at: "2026-12-04T08:30:00Z"
+        reason: "OMN-20287 now carries AC1 to AC4 on the ticket (the epic criteria) and this label names a different live criterion than the one this item proves, so this item proves a criterion the ticket no longer has under this label."
+        retired_by: "q-redomnima6901-0056c"
+        retired_at: "2026-12-06T01:40:00Z"
+      - item: "dod-omn20287-ac3-harness-backend-consumer"
+        label: "AC3"
+        reason_kind: no_longer_applicable
+        reason: "OMN-20287 now carries AC1 to AC4 on the ticket (the epic criteria) and this label names a different live criterion than the one this item proves, so this item proves a criterion the ticket no longer has under this label."
+        retired_by: "q-redomnima6901-0056c"
+        retired_at: "2026-12-06T01:40:00Z"
+      - item: "dod-omn20287-ac4-harness-rungs-escalation-chain"
+        label: "AC4"
+        reason_kind: no_longer_applicable
+        reason: "OMN-20287 now carries AC1 to AC4 on the ticket (the epic criteria) and this label names a different live criterion than the one this item proves, so this item proves a criterion the ticket no longer has under this label."
+        retired_by: "q-redomnima6901-0056c"
+        retired_at: "2026-12-06T01:40:00Z"
   - id: "dod-omn20287-fill-routing-integration-proof"
     description: "The pushed head, run on a lab host through the ONEX CLI, routes docs and test work to the local or GLM engine, self-contained code to codex, a PR fix to sonnet and band B4 or B5 to opus from the injected routing order, and falls to the next engine with its reason recorded. Hosted CI cannot reach the lab, so only the local Done gate runs this check, which binds no criterion."
     source: "manual"
