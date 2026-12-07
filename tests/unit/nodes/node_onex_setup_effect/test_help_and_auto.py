@@ -35,14 +35,20 @@ async def test_help_lists_each_command_on_its_own_row_and_the_keys() -> None:
             await pilot.pause()
         lines = [" ".join(line.split()) for line in _log_text(app).splitlines()]
     hints = tui_design().palette.hints
-    for name in ("config", "model", "delegation", "dashboard", "doctor", "metering"):
+    # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the menu and every hint name /config and /model, not /providers or /models.
+    for name in (
+        "config",
+        "model",
+        "delegation",
+        "dashboard",
+        "doctor",
+    ):  # AC48: /metering is no longer listed; it opens the Dashboard's Usage panel.
         row = [
             line for line in lines if f"/{name} " in f"{line} " and hints[name] in line
         ]
         assert len(row) == 1, (name, lines)
-    assert any("ctrl+p palette" in line and "esc close" in line for line in lines), (
-        lines
-    )
+    # Amended 2026-12-05 (key audit 2): esc says back everywhere.
+    assert any("ctrl+p palette" in line and "esc back" in line for line in lines), lines
     assert not any(len(line) > 118 for line in lines), lines
 
 
@@ -58,17 +64,23 @@ def _rows(first: bool) -> str:
 
 
 @pytest.mark.parametrize(("first", "shown"), [(False, False), (True, True)])
-async def test_the_auto_button_shows_only_when_a_model_is_first(
+async def test_the_list_claims_a_pick_only_when_one_is_made(
     first: bool, shown: bool
 ) -> None:
-    """A1, A2."""
+    """A1, A2. AC75 removed the Auto key and its line; the list's own line
+    says "your pick" only when a model is pinned."""
     app = _app(_Runner([], by_command={("models", "list"): _rows(first)}))
     async with app.run_test(size=(120, 36)) as pilot:
         await _type(pilot, "/model")
         await pilot.press("enter")
         for _ in range(8):
             await pilot.pause()
-        assert app.screen.query_one("#auto").display is shown
+        assert not app.screen.query("#auto")
+        said = "\n".join(
+            "".join(segment.text for segment in strip)
+            for strip in app.screen._compositor.render_strips()
+        )
+        assert ("is your pick." in said) is shown, said
 
 
 def test_help_keys_wrap_between_pairs_never_inside_one() -> None:

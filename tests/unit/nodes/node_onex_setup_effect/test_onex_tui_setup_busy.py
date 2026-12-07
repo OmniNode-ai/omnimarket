@@ -16,8 +16,8 @@ import pytest
 
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import (
     _app,
-    _Runner,
     _selected_rows,
+    _SetupFailureRunner,
     _type,
 )
 
@@ -32,7 +32,8 @@ _LOCKED = (
 
 
 async def _save_note(errors: str) -> str:
-    runner = _Runner(
+    # AC86 reads both stores successfully before setup can report its own error.
+    runner = _SetupFailureRunner(
         [], code=1, errors=errors, by_command=_selected_rows(connection=False)
     )
     app = _app(runner)
@@ -59,5 +60,8 @@ async def test_a_save_during_another_setup_says_to_wait() -> None:
 async def test_another_failure_keeps_its_own_reason() -> None:
     """B2."""
     note = await _save_note("Error: claude is not logged in\n")
-    assert "claude is not logged in" in note
+    # Amended 2026-12-06 (OMN-26620, operator report and screen review R1: one plain sentence, the switch agrees) (R1-03):
+    # the command's own output stays off the page; the plain sentence shows.
+    assert "claude is not logged in" not in note
+    assert "onex could not turn on the onex plugin in Claude Code." in note, note
     assert "another setup is still running" not in note
