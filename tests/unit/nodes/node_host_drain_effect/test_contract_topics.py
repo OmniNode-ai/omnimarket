@@ -63,3 +63,29 @@ def test_published_topics_are_declared_in_publish_topics(
     published = contract["event_bus"]["publish_topics"]
     assert contract["topics"]["host_drain_completed"] in published
     assert contract["topics"]["host_drain_failed"] in published
+
+
+@pytest.mark.unit
+def test_failed_topic_literal_is_published_and_granted(
+    contract: dict[str, Any],
+) -> None:
+    """A typed failure rides onex.evt.omnimarket.host-drain-failed.v1: published, and the runtime login may write it."""
+    failed = "onex.evt.omnimarket.host-drain-failed.v1"
+    assert failed in contract["event_bus"]["publish_topics"]
+    granted = {
+        (grant["name"], grant["operation"])
+        for entry in contract["broker_acl_grants"]
+        for grant in entry["grants"]
+    }
+    assert (failed, "WRITE") in granted
+
+
+@pytest.mark.unit
+def test_command_topic_names_its_producer(contract: dict[str, Any]) -> None:
+    """The contract topic graph refuses a consumed topic nothing is declared to publish: the drain command line is the producer."""
+    produced = {
+        entry["topic"]: entry["producer"]
+        for entry in contract["externally_produced_topics"]
+    }
+    assert "onex.cmd.omnimarket.host-drain-requested.v1" in produced
+    assert produced["onex.cmd.omnimarket.host-drain-requested.v1"].strip()

@@ -109,6 +109,10 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.host-drain-failed.v1, operation: WRITE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.host-drain-failed.v1, operation: DESCRIBE}
 
+externally_produced_topics:
+  - topic: onex.cmd.omnimarket.host-drain-requested.v1
+    producer: "the host drain command line (`python -m omnimarket.nodes.node_host_drain_effect`, bus backend), which publishes the drain command directly -- not a node contract"
+
 externally_consumed_topics:
   - onex.evt.omnimarket.host-drain-completed.v1
   - onex.evt.omnimarket.host-drain-failed.v1
