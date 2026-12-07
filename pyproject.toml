@@ -300,7 +300,8 @@ dependencies = [
     # S3 sink and KMS envelope encryption of topic archives; already resolved
     # through omnibase-infra, declared here because omnimarket now imports it.
     "boto3>=1.43.0,<2.0.0",
-    # OMN-24901: node_prove_running_workflow imports the Temporal SDK at module import.
+    # The Temporal SDK: node_merged_change_runner_read_workflow's worker and schedule,
+    # and node_prove_running_workflow imports it at module import.
     "temporalio>=1.35.0,<2.0.0",
     # OMN-19998: tests/nodes/scratch_identity_postgres.py starts a private cluster from initdb and pg_ctl; lab hosts
     # carry neither, and the pixeltable-pgserver wheel bundles both (no system install, no root).
@@ -310,6 +311,9 @@ dependencies = [
 [project.optional-dependencies]
 dep-health = [
     "graphifyy==0.8.2",
+]
+temporal = [
+    "temporalio>=1.35.0,<2.0.0",
 ]
 intelligence = [
     "adaptive-classifier>=0.1.2",
@@ -377,6 +381,7 @@ node_agent_review_cloud_rung_effect = "omnimarket.nodes.node_agent_review_cloud_
 node_agent_review_dispatch_orchestrator = "omnimarket.nodes.node_agent_review_dispatch_orchestrator"
 node_agent_review_gate_accept_effect = "omnimarket.nodes.node_agent_review_gate_accept_effect"
 node_agent_review_harness_rung_effect = "omnimarket.nodes.node_agent_review_harness_rung_effect"
+node_agent_sender_registry_effect = "omnimarket.nodes.node_agent_sender_registry_effect"
 node_aislop_sweep = "omnimarket.nodes.node_aislop_sweep"
 node_alarm_owner_responder_compute = "omnimarket.nodes.node_alarm_owner_responder_compute"
 node_alert_channel_liveness_effect = "omnimarket.nodes.node_alert_channel_liveness_effect"
@@ -441,6 +446,7 @@ node_bus_binding_reducer = "omnimarket.nodes.node_bus_binding_reducer"
 node_bus_login_exposure_effect = "omnimarket.nodes.node_bus_login_exposure_effect"
 node_bus_login_exposure_scheduled_effect = "omnimarket.nodes.node_bus_login_exposure_scheduled_effect"
 node_bus_model_seam_check_effect = "omnimarket.nodes.node_bus_model_seam_check_effect"
+node_c16_check_trigger_effect = "omnimarket.nodes.node_c16_check_trigger_effect"
 node_c30_claude_code_plugin_probe_effect = "omnimarket.nodes.node_c30_claude_code_plugin_probe_effect"
 node_c31_local_dashboard_parity_probe_effect = "omnimarket.nodes.node_c31_local_dashboard_parity_probe_effect"
 node_c32_auth_boundary_probe_effect = "omnimarket.nodes.node_c32_auth_boundary_probe_effect"
@@ -756,6 +762,7 @@ node_exemplar_admission_compute = "omnimarket.nodes.node_exemplar_admission_comp
 node_exemplar_registry_reconcile_compute = "omnimarket.nodes.node_exemplar_registry_reconcile_compute"
 node_external_deadman_check_compute = "omnimarket.nodes.node_external_deadman_check_compute"
 node_extraction_rung_harness_compute = "omnimarket.nodes.node_extraction_rung_harness_compute"
+node_fable_review_gate_compute = "omnimarket.nodes.node_fable_review_gate_compute"
 node_factory_floor_compute = "omnimarket.nodes.node_factory_floor_compute"
 node_factory_floor_effect = "omnimarket.nodes.node_factory_floor_effect"
 node_factory_floor_publish_effect = "omnimarket.nodes.node_factory_floor_publish_effect"
@@ -769,6 +776,8 @@ node_finding_aggregator_compute = "omnimarket.nodes.node_finding_aggregator_comp
 node_fixer_dispatcher = "omnimarket.nodes.node_fixer_dispatcher"
 node_fleet_partition_key_compute = "omnimarket.nodes.node_fleet_partition_key_compute"
 node_floor_compare_effect = "omnimarket.nodes.node_floor_compare_effect"
+node_floor_cost_throughput_compute = "omnimarket.nodes.node_floor_cost_throughput_compute"
+node_floor_cost_throughput_effect = "omnimarket.nodes.node_floor_cost_throughput_effect"
 node_floor_delegation_effect = "omnimarket.nodes.node_floor_delegation_effect"
 node_floor_delegation_history_compute = "omnimarket.nodes.node_floor_delegation_history_compute"
 node_floor_delegation_history_effect = "omnimarket.nodes.node_floor_delegation_history_effect"
@@ -781,6 +790,7 @@ node_floor_fill_orchestrator = "omnimarket.nodes.node_floor_fill_orchestrator"
 node_floor_fill_owner_count_compute = "omnimarket.nodes.node_floor_fill_owner_count_compute"
 node_floor_fill_reducer = "omnimarket.nodes.node_floor_fill_reducer"
 node_floor_fill_scheduled_effect = "omnimarket.nodes.node_floor_fill_scheduled_effect"
+node_floor_fill_temporal_workflow = "omnimarket.nodes.node_floor_fill_temporal_workflow"
 node_floor_owner_map_publish_effect = "omnimarket.nodes.node_floor_owner_map_publish_effect"
 node_floor_page_api_effect = "omnimarket.nodes.node_floor_page_api_effect"
 node_floor_panel_answer_effect = "omnimarket.nodes.node_floor_panel_answer_effect"
@@ -1118,6 +1128,7 @@ node_merge_sweep_same_head_compute = "omnimarket.nodes.node_merge_sweep_same_hea
 node_merge_sweep_state_reducer = "omnimarket.nodes.node_merge_sweep_state_reducer"
 node_merged_change_reading_compute = "omnimarket.nodes.node_merged_change_reading_compute"
 node_merged_change_reading_effect = "omnimarket.nodes.node_merged_change_reading_effect"
+node_merged_change_runner_read_workflow = "omnimarket.nodes.node_merged_change_runner_read_workflow"
 node_merged_running_count_compute = "omnimarket.nodes.node_merged_running_count_compute"
 node_merged_running_count_effect = "omnimarket.nodes.node_merged_running_count_effect"
 node_metering_summary_compute = "omnimarket.nodes.node_metering_summary_compute"
@@ -1356,6 +1367,7 @@ node_projection_worktree_reconcile = "omnimarket.nodes.node_projection_worktree_
 node_projection_write_effect = "omnimarket.nodes.node_projection_write_effect"
 node_prompt_cost_estimate_compute = "omnimarket.nodes.node_prompt_cost_estimate_compute"
 node_prompt_intent_classify_compute = "omnimarket.nodes.node_prompt_intent_classify_compute"
+node_prove_running_workflow = "omnimarket.nodes.node_prove_running_workflow"
 node_provider_model_catalogue_effect = "omnimarket.nodes.node_provider_model_catalogue_effect"
 node_provider_rung_canary_effect = "omnimarket.nodes.node_provider_rung_canary_effect"
 node_prrp_snapshot_publish_effect = "omnimarket.nodes.node_prrp_snapshot_publish_effect"
