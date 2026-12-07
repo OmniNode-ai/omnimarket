@@ -43,6 +43,71 @@ class ModelLaneWorkReducerSettings(BaseModel):
     )
 
 
+class ModelLaneWorkerStartSettings(BaseModel):
+    """How the start_worker step becomes a real lab worker.
+
+    The orchestrator sends one lab work unit (the lab-run command topic the pool hosts serve)
+    whose argv is ``argv`` with the placeholders ``{lane}``, ``{workflow_id}``, ``{repo}``,
+    ``{pr_number}``, ``{ticket}``, ``{change_ref}``, ``{worker_tier}``, ``{model}`` and ``{brief_file}`` (the path
+    the brief writer answered with) filled in.
+    ``max_live_workers`` is the lane cap: a start that would put more live workflows than that
+    on the bus is refused before any workflow begins.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    target_host: str = Field(
+        ..., min_length=1, description="Pool host that runs the launcher."
+    )
+    repo: str = Field(
+        ..., min_length=3, description="owner/name of the launcher's repository."
+    )
+    commit_sha: str | None = Field(
+        default=None,
+        pattern=r"^[0-9a-f]{40}$",
+        description="Launcher revision the pool host checks out; the settings store row holds it.",
+    )
+    start_overlay_path: str | None = Field(
+        default=None, min_length=1, description="{start_overlay_path} in argv."
+    )
+    ledger_path: str | None = Field(
+        default=None, min_length=1, description="{ledger_path} in argv."
+    )
+    pool_snapshot_path: str | None = Field(
+        default=None, min_length=1, description="{pool_snapshot_path} in argv."
+    )
+    brief_path: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Directory the brief writer writes the worker brief under; the launch argv reads the file as {brief_file}.",
+    )
+    argv: tuple[str, ...] = Field(..., min_length=1)
+    need_tools: tuple[str, ...] = ()
+    timeout_seconds: int = Field(default=600, ge=1, le=7200)
+    max_live_workers: int = Field(default=4, ge=1)
+
+    def host_values(self) -> dict[str, str]:
+        """The host facts the settings store holds, by the placeholder that names each."""
+        named = {
+            "start_overlay_path": self.start_overlay_path,
+            "ledger_path": self.ledger_path,
+            "pool_snapshot_path": self.pool_snapshot_path,
+            "brief_path": self.brief_path,
+        }
+        return {key: value for key, value in named.items() if value is not None}
+
+    def unset(self) -> tuple[str, ...]:
+        """Settings the launch needs and the store has not given: the sha, each host path argv names, and the brief directory."""
+        owed = [] if self.commit_sha is not None else ["commit_sha"]
+        have = self.host_values()
+        for key in ("start_overlay_path", "ledger_path", "pool_snapshot_path"):
+            if "{" + key + "}" in "".join(self.argv) and key not in have:
+                owed.append(key)
+        if "brief_path" not in have:
+            owed.append("brief_path")
+        return tuple(owed)
+
+
 class ModelLaneWorkOrchestratorOverlay(BaseModel):
     """Proof commands by repository, the requesting host and lane, the proof host, the
     reducer's bounds and the help chain."""
@@ -59,6 +124,13 @@ class ModelLaneWorkOrchestratorOverlay(BaseModel):
     decision_owner: str = Field(default="orchestrator session", min_length=1)
     proof_commands: dict[str, tuple[str, ...]] = Field(
         ..., description="Repository name (or default) to the proof argv."
+    )
+    worker_start: ModelLaneWorkerStartSettings | None = Field(
+        default=None,
+        description=(
+            "How the start_worker step launches a lab worker, and the lane cap. A document that holds none "
+            "(the one on the settings main branch) loads, and a start against it is refused with worker_start_unset."
+        ),
     )
     reducer: ModelLaneWorkReducerSettings = Field(
         default_factory=ModelLaneWorkReducerSettings
@@ -95,5 +167,6 @@ def load_orchestrator_overlay(
 __all__: list[str] = [
     "ModelLaneWorkOrchestratorOverlay",
     "ModelLaneWorkReducerSettings",
+    "ModelLaneWorkerStartSettings",
     "load_orchestrator_overlay",
 ]

@@ -56,6 +56,12 @@ from omnimarket.nodes.node_dod_verify.models.model_durable_evidence_gate import 
 from omnimarket.nodes.node_dod_verify.services.ac_binding_retirements import (
     resolve_retirements,
 )
+from omnimarket.nodes.node_dod_verify.services.ac_delivered_by import (
+    ChangeMergeReader,
+    DeliveredBy,
+    delivered_by_entries,
+    unmerged_changes,
+)
 from omnimarket.nodes.node_dod_verify.services.criteria_drift import criteria_revision
 from omnimarket.nodes.node_dod_verify.services.released_evidence import (
     EnumReleasedOutcome,
@@ -372,6 +378,7 @@ def evaluate_repo_evidence(
     *,
     read_repo_contract: RepoContractReader,
     read_repo_check_runs: RepoEvidenceCheckRunsReader,
+    read_change_merged: ChangeMergeReader | None = None,
 ) -> ModelRepoEvidenceVerdict:
     """Decide a ticket from the product repositories its PRs merged into.
 
@@ -392,6 +399,9 @@ def evaluate_repo_evidence(
     5. Every labelled acceptance criterion of the ticket description must be
        bound by some engaged contract, or REFUSED. A description with no
        criterion, or an unlabelled one, REFUSES: there is nothing to bind.
+       A ``delivered_by`` entry binds its criterion (OMN-26934) but proves
+       nothing, so the ticket is REFUSED while any change an engaged contract
+       names is not merged, unreadable, or ``read_change_merged`` is absent.
     """
     resolved = resolve_repo_contracts(
         ticket_id,
@@ -405,6 +415,7 @@ def evaluate_repo_evidence(
     bindings: dict[str, list[str]] = {}
     governing: list[dict[str, object]] = []
     sources: list[str] = []
+    delivered: list[tuple[str, DeliveredBy]] = []
     for engaged in resolved:
         pr, contract, kept = engaged.pr, engaged.contract, engaged.check_runs
         source = f"{pr.repo}#{pr.pr_number}"
@@ -439,6 +450,15 @@ def evaluate_repo_evidence(
             )
         sources.append(f"{safe_context} ({REPO_EVIDENCE_CHECK_NAME} run {run.id})")
         governing.append(contract)
+        raw_items = contract.get("dod_evidence")
+        for entry in delivered_by_entries(
+            raw_items if isinstance(raw_items, list) else []
+        ):
+            delivered.append((source, entry))
+            bindings.setdefault(canonical_ac_label(entry.label), []).append(
+                f"{_diagnostic_text(entry.item_id)} delivered_by "
+                f"{_diagnostic_text(entry.change)} ({_diagnostic_text(source)})"
+            )
         for label, item_ids in _contract_bindings(contract).items():
             bindings.setdefault(label, []).extend(
                 f"{_diagnostic_text(item_id)} ({_diagnostic_text(source)})"
@@ -479,6 +499,20 @@ def evaluate_repo_evidence(
                     for label in unbound
                 )
                 + "; add the missing binds_ac entries."
+            ),
+        )
+    waiting = unmerged_changes([e for _, e in delivered], read_change_merged)
+    if waiting:
+        return ModelRepoEvidenceVerdict(
+            outcome=EnumRepoEvidenceOutcome.REFUSED,
+            detail=(
+                " | ".join(
+                    f"{_diagnostic_text(entry.label)} is delivered_by "
+                    f"{_diagnostic_text(entry.change)} and {why}"
+                    for entry, why in waiting
+                )
+                + f"; {context}: the Done write waits until every delivered_by "
+                "change is merged."
             ),
         )
     return ModelRepoEvidenceVerdict(
@@ -864,6 +898,7 @@ class DurableEvidenceGate:
         index_release_files: IndexReleaseFilesProbe,
         read_repo_contract: RepoContractReader,
         read_repo_check_runs: RepoEvidenceCheckRunsReader,
+        read_change_merged: ChangeMergeReader | None = None,
     ) -> None:
         # OMN-18010: the two released-is-Done probes are REQUIRED constructor
         # arguments, not optional ones with a permissive default. An optional
@@ -877,6 +912,8 @@ class DurableEvidenceGate:
         # repository governs is refused, never decided on a fallback.
         self._read_repo_contract = read_repo_contract
         self._read_repo_check_runs = read_repo_check_runs
+        # OMN-26934: optional; a contract with a delivered_by entry refuses without it.
+        self._read_change_merged = read_change_merged
 
     def evaluate(
         self,
@@ -978,6 +1015,7 @@ class DurableEvidenceGate:
             merged_prs,
             read_repo_contract=self._read_repo_contract,
             read_repo_check_runs=self._read_repo_check_runs,
+            read_change_merged=self._read_change_merged,
         )
         if repo_verdict.outcome is EnumRepoEvidenceOutcome.NOT_ENGAGED:
             repo_verdict = ModelRepoEvidenceVerdict(
