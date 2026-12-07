@@ -396,6 +396,7 @@ node_architecture_discovery_orchestrator = "omnimarket.nodes.node_architecture_d
 node_architecture_graph_populate_effect = "omnimarket.nodes.node_architecture_graph_populate_effect"
 node_architecture_graph_query_effect = "omnimarket.nodes.node_architecture_graph_query_effect"
 node_ask_done_check_effect = "omnimarket.nodes.node_ask_done_check_effect"
+node_ask_done_check_schedule_compute = "omnimarket.nodes.node_ask_done_check_schedule_compute"
 node_ask_state_compute = "omnimarket.nodes.node_ask_state_compute"
 node_ask_state_effect = "omnimarket.nodes.node_ask_state_effect"
 node_ast_node_analyzer = "omnimarket.nodes.node_ast_node_analyzer"
