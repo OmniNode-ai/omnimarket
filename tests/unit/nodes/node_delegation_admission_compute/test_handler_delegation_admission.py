@@ -155,8 +155,9 @@ _SENSITIVE_TEXTS: dict[str, str] = {
     "Bearer token detected": "Authorization: " + "Bearer " + "abc123def456ghi789",
     "Secret key (sk-) detected": "key " + "sk-" + "A" * 24,
     "Public/private key (pk_) detected": "key " + "pk_" + "B" * 24,
-    "AWS access key (AKIA) detected": "id " + "AKIA" + "C" * 16,
-    "GitHub personal access token detected": "tok " + "ghp_" + "D" * 36,
+    # OMN-26620: the gate is now omniclaude's current one; two labels widened.
+    "AWS access key (AKIA) or Google API key detected": "id " + "AKIA" + "C" * 16,
+    "GitHub personal access token or app token detected": "tok " + "ghp_" + "D" * 36,
     "Slack API token detected": "tok " + "xox" + "b-" + "E" * 12,
     "Generic API key or token in key=value form": "api_key" + "=" + "F" * 20,
     "PEM private key block detected": "-----BEGIN " + "RSA PRIVATE KEY-----",
