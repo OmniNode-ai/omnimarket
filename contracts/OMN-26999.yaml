@@ -62,9 +62,12 @@ dod_evidence:
         check_value: >-
           gh api "repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_standup_milestone_effect/handlers/handler_standup_milestone.py?ref=$(git rev-parse HEAD)" --jq .content | base64 -d | python3 -c 'import sys; source = sys.stdin.read(); assert all(name in source for name in ("class HandlerStandupMilestone", "def link_work(", "def classify_blockers(")); print("standup milestone deploy probe: PASS")'
   - id: "dod-omn26999-integration-proof-live-read"
-    description: "Integration proof: the milestone node runs as a command on a live surface. It reads cloud dev's gateway health page through the node's command line and asserts the read answered (works or fails, never unread)."
+    description: "Integration proof: a read of the live surface the milestone node reads (cloud dev's gateway health page, asserted), and the node run as a command against it, asserting its read answered (works or fails, never unread)."
     source: "manual"
     checks:
+      - check_type: "command"
+        check_value: >-
+          curl -fsS https://dev.api.omninode.ai/health | python3 -c "import json, sys; assert json.load(sys.stdin)['ok'] is True; print('cloud dev gateway answers: PASS')"
       - check_type: "command"
         check_value: >-
           uv run python -c "import json, pathlib, subprocess, sys, tempfile; p = pathlib.Path(tempfile.mkdtemp()) / 'o.yaml'; p.write_text('name: Live\nmilestone_key: live\nblocking_work_kind: linear_issue_roots\nblocking_work_ref: OMN-1\ndate_source: ledger_ruling\nsteps:\n- {\"id\": \"up\", \"name\": \"Up\", \"checks\": [{\"id\": \"g\", \"kind\": \"http\", \"url\": \"https://dev.api.omninode.ai/health\", \"covers\": \"the gateway answers\"}]}\n'); r = subprocess.run([sys.executable, '-m', 'omnimarket.nodes.node_standup_milestone_effect'], input=json.dumps({'overlay': str(p)}), capture_output=True, text=True, check=True); c = json.loads(r.stdout)['current_milestone']; assert c['steps'][0]['checks'][0]['state'] in ('works', 'fails'), c; print('standup milestone live read: PASS')"
