@@ -139,17 +139,16 @@ def test_installed_combined_switch_preserves_configuration_and_returns_answers(
     assert set(customer) == {"UserPromptSubmit"}  # subagents are never delegated
     hook_line = customer["UserPromptSubmit"][0]["hooks"][0]["command"]
 
+    # Amended 2026-12-07 (OMN-26620, review of #7450): only the registered
+    # UserPromptSubmit hook is run; a PreToolUse result is never made up here.
     def run(
-        event: str, *, enabled: bool = True, prompt: str = _TASK, tool: str = "Agent"
+        *, enabled: bool = True, prompt: str = _TASK
     ) -> subprocess.CompletedProcess[str]:
-        payload = {"hook_event_name": event, "session_id": "combined-journey"}
-        if event != "UserPromptSubmit":  # no PreToolUse hook is registered
-            payload.update(tool_name=tool, tool_input={"prompt": _AGENT_TASK})
-            return subprocess.CompletedProcess([], 0, json.dumps(payload) + "\n", "")
-        if event == "UserPromptSubmit":
-            payload["prompt"] = prompt
-        else:
-            payload.update(tool_name=tool, tool_input={"prompt": _AGENT_TASK})
+        payload = {
+            "hook_event_name": "UserPromptSubmit",
+            "session_id": "combined-journey",
+            "prompt": prompt,
+        }
         return subprocess.run(
             ["bash", "-c", hook_line],
             input=json.dumps(payload),
@@ -160,7 +159,7 @@ def test_installed_combined_switch_preserves_configuration_and_returns_answers(
             timeout=30,
         )
 
-    prompt = run("UserPromptSubmit")
+    prompt = run()
     assert prompt.returncode == 0, prompt.stderr
     answered = json.loads(prompt.stdout)
     # Amended 2026-12-07 (OMN-26620, one customer plugin from omniclaude #3371)
@@ -178,47 +177,36 @@ def test_installed_combined_switch_preserves_configuration_and_returns_answers(
         return len(calls.read_text().splitlines())
 
     assert count() == 1
-    followup = run("UserPromptSubmit", prompt="@claude continue")
+    followup = run(prompt="@claude continue")
     assert followup.returncode == 0
     # Amended 2026-12-07 (OMN-26620, one customer plugin from omniclaude #3371)
     context = json.loads(followup.stdout)["hookSpecificOutput"]["additionalContext"]
     assert _ANSWER in context
     assert receipt["run_id"] in context
-    assert not run("UserPromptSubmit", prompt="@claude continue").stdout.strip()
-    assert not run("UserPromptSubmit", prompt="/help").stdout.strip()
+    assert not run(prompt="@claude continue").stdout.strip()
+    assert not run(prompt="/help").stdout.strip()
     assert count() == 1
 
     outcomes = {}
     for case in ("declined", "gate_failed", "failed", "timed_out"):
         mode.write_text(json.dumps({"mode": case}))
         before = count()
-        passed = run("UserPromptSubmit")
+        passed = run()
         assert passed.returncode == 0, passed.stderr
         assert not passed.stdout.strip(), (case, passed.stdout)
         assert count() == before + 1, case
         outcomes[case] = "pass_through"
     before = count()
-    for event in ("UserPromptSubmit", "PreToolUse"):
-        off = run(event, enabled=False)
-        assert off.returncode == 0
-        if event == "UserPromptSubmit":
-            assert not off.stdout.strip()
-        else:
-            assert json.loads(off.stdout) == {
-                "hook_event_name": event,
-                "session_id": "combined-journey",
-                "tool_name": "Agent",
-                "tool_input": {"prompt": _AGENT_TASK},
-            }
+    off = run(enabled=False)
+    assert off.returncode == 0
+    assert not off.stdout.strip()
     assert count() == before
     # Amended 2026-12-07 (OMN-26620, one customer plugin from omniclaude #3371)
-    # An Agent/Task call passes through untouched: no delegation, no model call.
-    agent = run("PreToolUse")
-    assert agent.returncode == 0
-    assert run("PreToolUse", tool="Task").returncode == 0
-    assert count() == before
+    # An Agent/Task call passes through untouched: the shipped bundle registers
+    # no PreToolUse hook, so Claude Code never hands a subagent call to onex.
+    assert "PreToolUse" not in customer, sorted(customer)
     mode.write_text(json.dumps({"mode": "failed"}))
-    failed = run("UserPromptSubmit")
+    failed = run()
     assert failed.returncode == 0
     assert not failed.stdout.strip()
     assert json.loads(settings.read_text()) == once
@@ -231,8 +219,8 @@ def test_installed_combined_switch_preserves_configuration_and_returns_answers(
                 "fallbacks": outcomes,
                 "off_and_skip_make_no_calls": True,
                 "prompt_exit": prompt.returncode,
-                "prompt_decision": "additionalContext",
-                "tool_exit": agent.returncode,
+                "prompt_decision": sorted(answered["hookSpecificOutput"]),
+                "registered_hook_events": sorted(customer),
                 "receipt_run_id": "3bf71d7b-aeec-410e-990f-b997313a8381",
                 "inference": "fixture process; real inference requires separate proof",
             },
