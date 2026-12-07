@@ -44,7 +44,8 @@ pytestmark = pytest.mark.unit
 TOKEN = "planted-token-for-the-outdated-server-test"
 OLD_PORT = 41001
 NEW_PORT = 41002
-PROTOCOL = 2
+# 3: the one-time open carries a run id an earlier server ignores (OMN-26620).
+PROTOCOL = 3
 PAGES = bundle.load_pin().version
 
 
