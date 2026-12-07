@@ -44,3 +44,22 @@ def test_contract_binds_both_handlers_by_a_handler_block(
         base + "handler_idle_runner_stop",
     }
     assert contract["handler_routing"]["handlers"] == []
+
+
+@pytest.mark.unit
+def test_consumed_topic_is_declared_in_subscribe_topics(
+    contract: dict[str, Any],
+) -> None:
+    """The topic the drain command is read from must be declared, or runtime topic provisioning never creates it."""
+    from omnimarket.models.model_host_drain_command import load_host_drain_topic
+
+    assert load_host_drain_topic() in contract["event_bus"]["subscribe_topics"]
+
+
+@pytest.mark.unit
+def test_published_topics_are_declared_in_publish_topics(
+    contract: dict[str, Any],
+) -> None:
+    published = contract["event_bus"]["publish_topics"]
+    assert contract["topics"]["host_drain_completed"] in published
+    assert contract["topics"]["host_drain_failed"] in published

@@ -73,6 +73,13 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/nodes/node_host_drain_effect tests/unit/nodes/node_remote_lane_compute -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn24489-topics-declared
+  description: "The host drain contract declares the topic its command is read from and the topics it publishes, so dev runtime topic provisioning creates them."
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_host_drain_effect/test_contract_topics.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn24489-integration-proof
   description: Run the drain, placement and fallback tests on a lab host at the pushed head. Hosted CI cannot reach the lab hosts, so only the local Done gate runs this unbound check.
   source: manual

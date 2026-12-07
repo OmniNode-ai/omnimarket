@@ -5,7 +5,7 @@ contract_version: {major: 1, minor: 0, patch: 0}
 node_version: {major: 1, minor: 0, patch: 0}
 node_type: effect
 lifecycle: experimental
-runtime_profiles: []
+runtime_profiles: [effects]
 
 description: >
   A host leaves placement by a command, not by a data pull request (rebuild plan 7.4, piece 2, OMN-22905).
@@ -61,7 +61,7 @@ handler_routing:
 
 descriptor:
   node_archetype: effect
-  runtime_profiles: []
+  runtime_profiles: [effects]
   purity: impure
   idempotent: true
   side_effects: [drain-state-write, runner-service-stop]
@@ -92,8 +92,22 @@ topics:
   runner_stop_requested: onex.cmd.omnimarket.runner-stop-requested.v1
 
 event_bus:
-  subscribe_topics: []
-  publish_topics: []
+  subscribe_topics:
+    - onex.cmd.omnimarket.host-drain-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.host-drain-completed.v1
+    - onex.evt.omnimarket.host-drain-failed.v1
+
+# The broker grants the three topics need (coverage gate): the runtime login reads the command and writes the terminal and failed events.
+broker_acl_grants:
+  - principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+    grants:
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.host-drain-requested.v1, operation: READ}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.host-drain-requested.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.host-drain-completed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.host-drain-completed.v1, operation: DESCRIBE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.host-drain-failed.v1, operation: WRITE}
+      - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.host-drain-failed.v1, operation: DESCRIBE}
 
 externally_consumed_topics:
   - onex.evt.omnimarket.host-drain-completed.v1
