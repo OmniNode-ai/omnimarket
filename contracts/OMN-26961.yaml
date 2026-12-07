@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-26961"
+title: "omnimarket pins an omnibase-core that carries the contract delivers list"
+summary: >-
+  The omnimarket part of the delivers work: the omnibase-core pin moves to dev-20261206105256-8641939dc9c2, the first
+  core tag that carries the optional delivers list of ModelTicketContract, so a ticket contract here can declare it.
+  The hand-off check and the closer live in other repositories.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn26961-core-pin-delivers"
+    statement: >-
+      A ticket contract in this repository that carries a top-level delivers list loads under the pinned omnibase-core.
+    acceptance: []
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn26961-core-pin-delivers-loads"
+    description: >-
+      A ticket contract with a top-level delivers list loads under the pinned core, and every ticket contract still loads.
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_ticket_contracts_schema_omn17427.py -q --no-cov"
+        cwd: "."
