@@ -39,6 +39,14 @@ dod_evidence:
         check_value: "uv run pytest tests/unit/work_ledger_bus/test_database_only_flip.py tests/unit/nodes/node_projection_work_ledger/test_provisional_sequence_next_judged.py -q --no-cov --tb=line"
         cwd: "."
     binds_ac: ["AC1"]
+  - id: "dod-omn19609-export-ci-reds-cleared"
+    description: "The export branch's own CI reds are cleared at their causes: the append node's metadata names asyncpg and click, the database writer reads the projection contract by the right path without importing the projection node's model, the running-path seam binds a judge on the bus mode, and the relation inventory is current; each focused test passes on the head."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_node_metadata_dependency_scope.py tests/unit/work_ledger_bus/test_projection_latest_row_types.py tests/test_no_cross_node_reach_in.py tests/nodes/node_work_ledger_append_effect/test_running_path_seam.py tests/unit/scripts/test_application_relation_inventory.py -q --no-cov --tb=line"
+        cwd: "."
+    binds_ac: ["AC1"]
   - id: "dod-omn19609-ac1-same-answer"
     description: "AC1 compares the handler's answer through a reader that narrows in the store against the whole-window reader for every kind and lane of the golden chain fixture, and asserts the narrowing method was the one called."
     source: "manual"

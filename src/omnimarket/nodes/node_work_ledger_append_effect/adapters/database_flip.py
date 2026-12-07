@@ -414,21 +414,17 @@ def projection_latest_row_types(contract_path: Path | None = None) -> frozenset[
     """The latest-state row types the projection contract declares, which the database writer keeps too."""
     import yaml
 
-    from omnimarket.nodes.node_projection_work_ledger.models.model_work_ledger_projection import (
-        ModelWorkLedgerProjectionConfig,
-    )
-
+    # The contract file is read as data: the projection node's model is not imported across nodes.
     path = contract_path or (
-        Path(__file__).resolve().parent.parent
-        / "nodes"
+        Path(__file__).resolve().parents[2]
         / "node_projection_work_ledger"
         / "contract.yaml"
     )
     with path.open(encoding="utf-8") as handle:
         contract = yaml.safe_load(handle)
-    return ModelWorkLedgerProjectionConfig.model_validate(
-        contract["work_ledger"]
-    ).latest_row_types
+    return frozenset(
+        str(row_type) for row_type in contract["work_ledger"]["latest_row_types"]
+    )
 
 
 class ServeModeFollower:
