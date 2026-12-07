@@ -49,21 +49,22 @@ async def test_the_start_screen_is_the_compact_header(size: tuple[int, int]) -> 
     shown, rows = await _start(size)
     design = tui_design()
     assert rows <= 4, (rows, shown)
-    for words in (
-        design.welcome.guide.title,
-        design.welcome.diagram.heading,
-        design.welcome.headline,
-    ):
-        assert words not in shown, (words, shown)
+    # Amended 2026-12-06 (OMN-26620, operator design 2026-12-06: welcome cards and tab icons): a small terminal draws the Setup guide cards and the one-line How it works under the compact header; the large headline stays away.
+    assert design.welcome.headline not in shown, shown
+    assert design.welcome.guide.title in shown, shown
+    assert "your task → onex →" in shown, shown
 
 
 @pytest.mark.parametrize("size", [(80, 24), (90, 28)])
 async def test_the_tips_show_on_the_first_launch_only(size: tuple[int, int]) -> None:
-    tips = tui_design().words["tips_first_launch"]
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 21): the first tip follows
+    # the setup state; models and delegation on read as ready (AC133).
+    # Amended 2026-12-06 (OMN-26620, screen review R1-10): the next-step line shows on every launch, not the first only.
+    tips = tui_design().words["next_ready"]
     first, _ = await _start(size)
     second, _ = await _start(size)
     assert tips in first, first
-    assert tips not in second, second
+    assert tips in second, second
 
 
 @pytest.mark.parametrize("size", [(120, 40), (140, 40)])

@@ -722,3 +722,55 @@ def test_failing_control_an_accepted_nonzero_exit_judges_false_not_unread() -> N
     assert judged_result.verdicts[0].verdict is EnumRulingVerdict.FALSE
     assert judged_result.verdicts[0].detail == "exit 1"
     assert judged_result.false_count == 1
+
+
+def test_a_multi_token_allowed_command_matches_the_argv_prefix() -> None:
+    from omnimarket.models.model_ruling_register import ModelRulingRegisterPolicy
+
+    row = {
+        "row_id": "r1",
+        "ruling": "2026-11-02T15:02:01Z",
+        "must_be_true": "x",
+        "owner": "none",
+        "fix": "y",
+        "read": {
+            "host": "local",
+            "argv": ["sh", "-c", "true"],
+            "ok_exit_codes": [0],
+            "expect": {"kind": "stdout_empty"},
+        },
+    }
+    policy = ModelRulingRegisterPolicy.model_validate(
+        {
+            "max_reading_age_seconds": 60,
+            "rows": [row],
+            "allowed_commands": ["sh -c"],
+        }
+    )
+    assert policy.allowed_commands == ("sh -c",)
+    # A row outside the list is refused alone (AC1), not the whole policy: the register keeps its reasoned refusal.
+    other = ModelRulingRegisterPolicy.model_validate(
+        {
+            "max_reading_age_seconds": 60,
+            "rows": [row, {**row, "row_id": "r2"}],
+            "allowed_commands": ["bash -c"],
+        }
+    )
+    assert other.rows == ()
+    assert [r.row_id for r in other.refused_rows] == ["r1", "r2"]
+    assert all("allowed_commands" in r.reason for r in other.refused_rows)
+
+
+def test_the_route_holds_a_total_timeout() -> None:
+    route = ModelRulingRoute.model_validate(
+        {
+            "kind": "command",
+            "timeout_seconds": 25,
+            "total_timeout_seconds": 25,
+            "remote_argv_prefix": ["ssh", "{target}"],
+            "local_hosts": ["local"],
+            "host_targets": {},
+            "journal_env": "X",
+        }
+    )
+    assert route.total_timeout_seconds == 25
