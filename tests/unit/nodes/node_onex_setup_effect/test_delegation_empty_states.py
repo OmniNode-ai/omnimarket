@@ -76,11 +76,15 @@ async def test_no_model_says_what_to_do() -> None:
     """D2."""
     _, note, tables = await _delegation({("models", "list"): ""})
     assert tables == 0
-    assert "Config tab" in note, note
+    # AC76 points the operator to Providers.
+    # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the menu and every hint name /config and /model, not /providers or /models.
+    assert "on Providers (/config)" in note, note
 
 
 async def test_a_set_up_model_needs_no_note() -> None:
     """D3."""
     _, note, tables = await _delegation(_selected_rows(connection=False))
     assert tables == 0
-    assert "Config tab" not in note, note
+    assert "on Providers (/config)" not in note, (
+        note
+    )  # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only).
