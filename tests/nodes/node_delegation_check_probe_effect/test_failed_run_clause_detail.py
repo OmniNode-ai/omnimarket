@@ -138,3 +138,57 @@ def test_the_tick_evidence_carries_the_detail_of_each_failed_clause(
     assert other in detail["completed_under_tenant_key"]
     # The record is JSON the unit writes to its state directory.
     (tmp_path / "e.json").write_text(json.dumps(evidence))
+
+
+def _submit_refused(status: int, body: Any, retry_after: str | None) -> Any:
+    def override(m: str, p: str, a: str, b: Any) -> ModelGatewayObservation | None:
+        if m == "POST" and p == "/v1/workflows":
+            return ModelGatewayObservation(
+                status=status, body=body, retry_after=retry_after
+            )
+        return None
+
+    return override
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("check", "clause"),
+    [
+        ("C29", "completed_under_tenant_key"),
+        ("C30", "completed_through_gateway"),
+    ],
+)
+def test_a_refused_submit_clause_names_the_body_and_retry_after(
+    check: CheckId, clause: str
+) -> None:
+    gateway = FakeGateway()
+    gateway.override = _submit_refused(
+        429,
+        {"code": "rate_limit.tenant", "message": "tenant dev-check-keyless over quota"},
+        "37",
+    )
+    clock = FakeClock()
+    reading = run_gateway_check(
+        check, gateway, SETTINGS, sleep=clock.sleep, monotonic=clock.monotonic
+    )
+    detail = {c.name: c for c in reading.clauses if not c.ok}[clause].detail
+    assert "submit answered 429" in detail
+    assert "rate_limit.tenant" in detail
+    assert "over quota" in detail
+    assert "Retry-After 37" in detail
+
+
+@pytest.mark.unit
+def test_a_refused_submit_body_is_bounded() -> None:
+    gateway = FakeGateway()
+    gateway.override = _submit_refused(429, {"message": "x" * 5000}, None)
+    clock = FakeClock()
+    reading = run_gateway_check(
+        "C30", gateway, SETTINGS, sleep=clock.sleep, monotonic=clock.monotonic
+    )
+    detail = {c.name: c for c in reading.clauses if not c.ok}[
+        "completed_through_gateway"
+    ].detail
+    assert len(detail) < 1000
+    assert "Retry-After" not in detail
