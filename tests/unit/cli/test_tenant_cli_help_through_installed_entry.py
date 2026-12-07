@@ -45,28 +45,30 @@ def test_installed_cli_tenant_key_help_lists_mint_and_revoke() -> None:
         assert word in out
 
 
-def _help_without_the_switch(group: str) -> subprocess.CompletedProcess[str]:
+def _root_listing(*, with_switch: bool) -> str:
     env = {k: v for k, v in os.environ.items() if k != "ONEX_CLI_SHOW_ALL_COMMANDS"}
-    return subprocess.run(
-        [sys.executable, "-m", _CLI_MODULE, group, "--help"],
+    if with_switch:
+        env["ONEX_CLI_SHOW_ALL_COMMANDS"] = "1"
+    done = subprocess.run(
+        [sys.executable, "-m", _CLI_MODULE, "--help"],
         capture_output=True,
         text=True,
         env=env,
         timeout=120,
         check=False,
     )
+    assert done.returncode == 0, done.stderr[-800:]
+    return done.stdout
 
 
 def test_installed_cli_without_the_operator_switch_still_lists_the_tenant_group() -> (
     None
 ):
     """omnibase_core declares tenant a CUSTOMER group (OMN-26782), so the switch no longer hides it."""
-    done = _help_without_the_switch("tenant")
-    assert done.returncode == 0, done.stderr[-800:]
-    for word in ("create", "show", "key"):
-        assert word in done.stdout
+    assert " tenant " in _root_listing(with_switch=False)
 
 
 def test_installed_cli_without_the_operator_switch_hides_an_internal_group() -> None:
-    """Negative control: the switch is what exposes an internal group, so a customer-visible listing is not vacuous."""
-    assert _help_without_the_switch("lab-work").returncode != 0
+    """Negative control: the switch is what lists an internal group, so a customer-visible listing is not vacuous."""
+    assert " lab-work " not in _root_listing(with_switch=False)
+    assert " lab-work " in _root_listing(with_switch=True)
