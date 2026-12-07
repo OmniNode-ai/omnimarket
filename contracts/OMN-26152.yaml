@@ -338,3 +338,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/routing/test_dod_overlay.py -k one_verdict_read_serves_every_task_type -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26152-ac5-held-read-older-until
+  description: A held window read serves an older until from the held rows and an older rebuild never replaces a wider held read; the test file is absent at the merge base so the check fails there (must-fail control).
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_held_read_older_until_omn26152.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
