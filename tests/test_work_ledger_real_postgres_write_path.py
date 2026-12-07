@@ -593,7 +593,7 @@ async def test_the_serve_database_writer_sequences_rows_and_their_state() -> Non
     import asyncio
     from uuid import UUID
 
-    from omnimarket.work_ledger_bus.db_flip import (
+    from omnimarket.handlers.work_ledger_db_flip import (
         PostgresLedgerStore,
         file_row_ids,
         projection_latest_row_types,

@@ -436,7 +436,9 @@ class ServeModeFollower:
         self._task: asyncio.Task[None] | None = None
 
     def _bind(self, window_hours: int) -> PostgresLedgerStore:
-        from omnimarket.work_ledger_bus.row_event_journal import JournalAcceptedSink
+        from omnimarket.handlers.work_ledger_row_event_journal import (
+            JournalAcceptedSink,
+        )
 
         if self._store is None:
             store = PostgresLedgerStore(

@@ -9,7 +9,6 @@ import contextlib
 import fcntl
 import json
 import logging
-import re
 import shlex
 import signal
 import sys
@@ -48,6 +47,10 @@ from omnimarket.handlers.work_ledger_consume.consume_watch import (
 from omnimarket.handlers.work_ledger_consume.writer_overlay_watch import (
     follow_overlay_writers,
 )
+from omnimarket.handlers.work_ledger_consume.writer_principal_option import (
+    split_writer_principals as _writer_principals,
+)
+from omnimarket.handlers.work_ledger_db_flip import ServeModeFollower
 from omnimarket.lab_work.bus import _bytes, _subscribe
 from omnimarket.lab_work.cli import _with_bus_options
 from omnimarket.models.bus_binding import EnumBusBinding
@@ -75,7 +78,6 @@ from omnimarket.work_ledger_bus.bus import (
     WorkLedgerAppendHost,
     load_work_ledger_append_topics,
 )
-from omnimarket.work_ledger_bus.db_flip import ServeModeFollower
 
 
 @click.group("work-ledger")
@@ -83,14 +85,6 @@ from omnimarket.work_ledger_bus.db_flip import ServeModeFollower
 def work_ledger_group(ctx: click.Context) -> None:
     """Append exact lab-host rows to the ledger host over the declared bus."""
     ctx.ensure_object(dict)
-
-
-def _writer_principals(
-    ctx: click.Context, param: click.Parameter, values: tuple[str, ...]
-) -> tuple[str, ...]:
-    return tuple(
-        name for value in values for name in re.split(r"[,\s]+", value) if name
-    )
 
 
 @work_ledger_group.command("serve")

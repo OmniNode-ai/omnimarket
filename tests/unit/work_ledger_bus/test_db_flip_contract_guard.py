@@ -19,7 +19,8 @@ import pytest
 pytestmark = pytest.mark.unit
 
 SOURCE = (
-    Path(__file__).resolve().parents[3] / "src/omnimarket/work_ledger_bus/db_flip.py"
+    Path(__file__).resolve().parents[3]
+    / "src/omnimarket/handlers/work_ledger_db_flip.py"
 )
 _MARK = re.compile(r"#\s*no-contract-check:\s*\S")
 
