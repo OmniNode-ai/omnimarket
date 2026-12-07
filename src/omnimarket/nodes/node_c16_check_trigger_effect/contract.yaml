@@ -44,9 +44,10 @@ event_bus:
   publish_topics:
     - onex.cmd.platform.c16-receipt-identity-check.v1
 externally_produced_topics: []
+# Consumed by omnibase_infra node_c16_receipt_identity_effect, which runs the probe and publishes
+# onex.evt.platform.c16-receipt-identity-checked.v1. The sweep reads plain topic strings.
 externally_consumed_topics:
-  - topic: onex.cmd.platform.c16-receipt-identity-check.v1
-    consumer: "omnibase_infra node_c16_receipt_identity_effect runs the probe and publishes onex.evt.platform.c16-receipt-identity-checked.v1"
+  - onex.cmd.platform.c16-receipt-identity-check.v1
 
 # The tick publishes the check command on the topic under the runtime's broker login.
 broker_acl_grants:

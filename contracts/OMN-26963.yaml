@@ -81,10 +81,10 @@ dod_evidence:
       - check_type: command
         check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26963 --kind test -- uv run --frozen pytest tests/unit/nodes/node_c16_check_trigger_effect tests/test_golden_chain_c16_check_trigger_effect.py -q --no-cov
         cwd: .
-  - id: dod-omn26566-contract-verifier-compat
-    description: "The ticket contract reads under the pinned repo-evidence verifier (OMN-26566): it declares no delivers key, which the verifier's older omnibase_core forbids, and every acceptance criterion is bound by an item. A contract carrying delivers, or leaving AC2 or AC3 unbound, fails this test."
+  - id: dod-omn26963-c16-topic-consumer
+    description: "The C16 command topic is declared as consumed elsewhere in the form the dependency-health sweep reads, so the sweep reports no orphan topic for the trigger node: the test parses the node's contract and fails at origin/dev (the node is absent) and with the mapping form of the declaration; a control contract with no declaration is still reported as an orphan. Supports AC1 (the C16 trigger)."
     source: manual
     checks:
       - check_type: test_passes
-        check_value: uv run pytest tests/unit/contracts/test_omn26963_contract_verifier_compat.py -q --no-cov -p no:cacheprovider
+        check_value: uv run pytest tests/unit/nodes/node_c16_check_trigger_effect/test_c16_topic_has_declared_consumer.py -q --no-cov -p no:cacheprovider
         cwd: .

@@ -1091,6 +1091,7 @@ node_log_projection = "omnimarket.nodes.node_log_projection"
 node_loop_state_reducer = "omnimarket.nodes.node_loop_state_reducer"
 node_machine_grant_role_compute = "omnimarket.nodes.node_machine_grant_role_compute"
 node_manifest_fetch_effect = "omnimarket.nodes.node_manifest_fetch_effect"
+node_mcp_server_effect = "omnimarket.nodes.node_mcp_server_effect"
 node_measured_model_selection_compute = "omnimarket.nodes.node_measured_model_selection_compute"
 node_media_capability_resolve_compute = "omnimarket.nodes.node_media_capability_resolve_compute"
 node_memory_lifecycle_orchestrator = "omnimarket.nodes.node_memory_lifecycle_orchestrator"
@@ -1942,7 +1943,8 @@ omnimarket = "omnimarket.handlers.bus_binding.node_contract_overlay_resolver:Nod
 # OMN-26495: infra moves to dev-20261124065450-0ecba67c8fee, which carries omnibase_infra#6201 (the vendored overlay store migration 0002_add_operator_paths.sql); the core pin is unchanged.
 # OMN-26635: infra moves to dev-20261125090037-c2bc2ccf8f10, which carries omnibase_infra#6274 (the runtime account's grants on the four overlay store write tables, so the local topology resolves the overlay_store_revision write binding); the core pin is unchanged.
 # OMN-26706: infra moves to dev-20261128050503-277c1f2fe0b2, the earliest infra dev tag that locks the core tag below (dev-20261127051535-94ed7507315d, which carries the lane work types, omnibase_core#2381); the two tags move together.
-omnibase-infra ={ git = "https://github.com/OmniNode-ai/omnibase_infra.git", tag = "dev-20261129072310-5e0a666bc857" }
+# OMN-26781: infra moves to dev-20261130193341-306a044050b5, the first infra dev tag that carries the MCP mount and tool adapter (omnibase_infra#6323) the MCP server node loads at runtime boot; it locks the core tag below, which is unchanged.
+omnibase-infra ={ git = "https://github.com/OmniNode-ai/omnibase_infra.git", tag = "dev-20261130193341-306a044050b5" }
 # OMN-21478, RULINGs 2026-10-16T07:34:18Z and 2026-10-16T09:35:49Z: core, spi and
 # memory are read from their dev merge tags too, as infra is, and the
 # Internal Sibling Pins check (internal-sibling-pins.yml) refuses any other form.
