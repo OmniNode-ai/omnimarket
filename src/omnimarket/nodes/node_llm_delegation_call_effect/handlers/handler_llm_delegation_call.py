@@ -90,7 +90,11 @@ from omnimarket.inference.provider_response_error import (
     IN_BODY_ERROR_MESSAGE_PREFIX,
     describe_provider_refusal,
     failure_class_for_status,
+    mark_do_not_retry,
     provider_error_from_body,
+    provider_said_do_not_retry,
+    scrub_secrets,
+    secrets_from_headers,
 )
 from omnimarket.inference.secret_store_resolver import (
     SecretResolutionError,
@@ -253,6 +257,32 @@ def _get_served_model_ids(endpoint_url: str) -> frozenset[str] | None:
     ``model`` field.
     """
     return transport.get_served_model_ids(endpoint_url)
+
+
+def _served_ids_for_call(
+    endpoint_url: str,
+    outbound_headers: dict[str, str],
+    *,
+    refresh: bool = False,
+) -> frozenset[str] | None:
+    """The served model ids for one call, without sending its key to a guess.
+
+    OMN-26620 Amendment 23, item 17. The check used to read
+    ``scheme://host/v1/models`` with the call's key for every call. That path is
+    derived from the host alone: a provider whose list lives elsewhere received
+    the customer's key at a URL its docs never named. A call that carries a key
+    is now not probed: ``None`` is "no evidence either way" and the call goes
+    ahead. A customer's model was chosen from the key's own list (read at the
+    catalogue row's declared ``models_url``) when it was added, so the probe adds
+    nothing there. A call with no key (a local server) is checked as before.
+    """
+    if secrets_from_headers(outbound_headers):
+        return None
+    if not outbound_headers and not refresh:
+        return _get_served_model_ids(endpoint_url)
+    return transport.get_served_model_ids(
+        endpoint_url, refresh=refresh, extra_headers=outbound_headers
+    )
 
 
 # Pricing is expressed as cost per 1M tokens in USD.
@@ -1053,6 +1083,12 @@ class HandlerLlmDelegationCall:
                 EnumDelegationFailureClass.PROVIDER_BILLING,
                 describe_discovery_refusal(discovery) or "PROVIDER_BILLING",
             )
+        if discovery.outcome == "refused":
+            return self._failure_result(
+                request,
+                EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED,
+                describe_discovery_refusal(discovery) or "PROVIDER_ACCOUNT_REFUSED",
+            )
         if refused is not None:
             return refused
         if discovery.outcome == "no_match":
@@ -1156,6 +1192,7 @@ class HandlerLlmDelegationCall:
         secret_source: EnumSecretSource | None = None
         model_entry: ModelCatalogEntry | None = None
         request_left_at: float | None = None
+        outbound_headers: dict[str, str] = {}
         try:
             # OMN-13861: resolve the backend's API key from ``secret_ref`` and merge
             # ``Authorization: Bearer <key>`` into the outbound headers BEFORE the
@@ -1198,21 +1235,13 @@ class HandlerLlmDelegationCall:
             # reconcile against; its reply names the model that served it instead,
             # read below.
             served_ids = (
-                None
-                if native
-                else transport.get_served_model_ids(
-                    endpoint_url, extra_headers=outbound_headers
-                )
-                if outbound_headers
-                else _get_served_model_ids(endpoint_url)
+                None if native else _served_ids_for_call(endpoint_url, outbound_headers)
             )
             if served_ids is not None and request.model_id not in served_ids:
                 # Reconcile a possible model replacement before refusing the call.
                 # An unreadable refresh retains the known mismatch evidence.
                 served_ids = (
-                    transport.get_served_model_ids(
-                        endpoint_url, refresh=True, extra_headers=outbound_headers
-                    )
+                    _served_ids_for_call(endpoint_url, outbound_headers, refresh=True)
                     or served_ids
                 )
             served_model_id: str | None = None
@@ -1313,7 +1342,12 @@ class HandlerLlmDelegationCall:
             # refusing. MODEL_UNAVAILABLE remains the fallback for every status
             # the shared classifier does not name, unchanged.
             raw_text = exc.response.text
-            status_text = raw_text if isinstance(raw_text, str) else ""
+            # OMN-26620 Amendment 23, item 10: the key this call was made with,
+            # scrubbed out of whatever the provider says back.
+            sent_keys = secrets_from_headers(outbound_headers)
+            status_text = (
+                scrub_secrets(raw_text, sent_keys) if isinstance(raw_text, str) else ""
+            )
             # OMN-20157: the body is read too, so a 402, a billing refusal on a
             # 400/403, Google's 400 "API key not valid" and a 404 model-not-found
             # each land in their own non-retryable class instead of the
@@ -1333,7 +1367,7 @@ class HandlerLlmDelegationCall:
             # of a bare status code. ``response.text`` on a real httpx/curl
             # response is always a str; the isinstance guard only protects
             # unit tests that pass a bare MagicMock() as the response.
-            response_text = exc.response.text
+            response_text = status_text
             detail = response_text.strip() if isinstance(response_text, str) else ""
             error_message = str(exc)
             if detail:
@@ -1361,6 +1395,9 @@ class HandlerLlmDelegationCall:
                 }
             except Exception:
                 error_headers = {}
+            # OMN-26620 Amendment 23, item 5: ``x-should-retry: false`` is the
+            # provider saying asking again cannot help (Anthropic, Reflection).
+            said_no_retry = provider_said_do_not_retry(error_headers)
             observation, verdict = self._observe_quota(
                 request,
                 endpoint_url,
@@ -1403,6 +1440,7 @@ class HandlerLlmDelegationCall:
                 )
             if failure_class in (
                 EnumDelegationFailureClass.PROVIDER_BILLING,
+                EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED,
                 EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND,
             ):
                 # OMN-20157: a typed refusal about the account or the model. The
@@ -1413,11 +1451,13 @@ class HandlerLlmDelegationCall:
                 return self._failure_result(
                     request,
                     failure_class,
-                    describe_provider_refusal(
-                        failure_class,
-                        status_code=exc.response.status_code,
-                        provider_text=status_text,
-                        model_id=request.model_id,
+                    (mark_do_not_retry if said_no_retry else str)(
+                        describe_provider_refusal(
+                            failure_class,
+                            status_code=exc.response.status_code,
+                            provider_text=status_text,
+                            model_id=request.model_id,
+                        )
                     ),
                     http_status=exc.response.status_code,
                     provider_code=verdict.provider_code
@@ -1429,7 +1469,7 @@ class HandlerLlmDelegationCall:
             return self._failure_result(
                 request,
                 failure_class,
-                error_message,
+                mark_do_not_retry(error_message) if said_no_retry else error_message,
                 http_status=exc.response.status_code,
                 provider_code=verdict.provider_code if verdict is not None else None,
                 quota_observation=observation,
