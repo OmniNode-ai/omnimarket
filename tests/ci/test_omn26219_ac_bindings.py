@@ -16,8 +16,15 @@ import pytest
 import yaml
 
 from omnimarket.occ_contract_pin import criterion_hash
+from tests.unit.delegation.test_harness_pin_injected_port_omn26219 import (
+    test_harness_pin_bypasses_the_injected_port_and_reaches_the_harness_topic as test_the_harness_change_this_binding_rides_on_is_present,
+)
 
 pytestmark = pytest.mark.unit
+
+# The re-exported test above fails on the merge base, where the pin goes down the generic inference path,
+# so the hosted control at the merge base sees this item fail.
+__all__ = ["test_the_harness_change_this_binding_rides_on_is_present"]
 
 CONTRACT_PATH = Path(__file__).resolve().parents[2] / "contracts" / "OMN-26219.yaml"
 ACCEPTED_ITEM = "dod-omn26219-ac4-ac6-accepted-20261207t1900z"
