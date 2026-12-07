@@ -51,6 +51,9 @@ from omnimarket.nodes.node_dod_verify.models.model_ac_falsifier_command import (
 from omnimarket.nodes.node_dod_verify.models.model_dod_acceptance_summary import (
     ModelDodAcceptanceSummary,
 )
+from omnimarket.nodes.node_dod_verify.services.ac_delivered_by import (
+    delivered_by_entries,
+)
 
 __all__ = [
     "DERIVED_ITEM_ID_PREFIX",
@@ -479,6 +482,11 @@ def derive_falsifier_items(
                 if isinstance(label, str)
                 and (item.get("id"), _canonical_label(label)) not in retired
             )
+    # OMN-26934: a criterion bound as delivered by another change is bound here;
+    # the Done write holds the ticket until that change merges.
+    bound_labels.update(
+        _canonical_label(entry.label) for entry in delivered_by_entries(dod_items)
+    )
     unbound_criteria = tuple(
         label
         for label in dict.fromkeys(_declared_criterion_ids(contract))

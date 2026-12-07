@@ -165,3 +165,15 @@ def test_worker_unit_declares_the_config_root_its_ledger_append_needs() -> None:
         "workspace_config_root"
     )
     assert "ONEX_WORKSPACE_CONFIG_ROOT" in unit["required_environment_inputs"]
+
+
+@pytest.mark.unit
+def test_worker_unit_declares_the_workspace_root_the_closer_bus_call_needs() -> None:
+    """The closer's ticket-node call opens the dev bus lane from the workspace config root; with none the call is refused."""
+    unit = yaml.safe_load(UNITS.read_text(encoding="utf-8"))["units"][
+        "temporal-worker-systemd"
+    ]
+    assert (
+        unit["environment_inputs"]["ONEX_WORKSPACE_CONFIG_ROOT"]
+        == "workspace_config_root"
+    )
