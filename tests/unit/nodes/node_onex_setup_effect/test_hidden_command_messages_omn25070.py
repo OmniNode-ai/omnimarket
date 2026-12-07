@@ -84,9 +84,13 @@ def _customer(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_the_instrument_sees_a_hidden_command() -> None:
     """Positive control: the check flags the old wording, and spares customer ones."""
-    assert _hidden("then run onex delegation on again.") == ["delegation"]
-    assert _hidden("Add one with: onex models add openrouter") == ["models"]
+    # core#2354 classified delegation and models as customer groups (OMN-26615), so the
+    # hidden ones the instrument must flag are operator groups it still hides.
+    assert _hidden("then run onex hooks on again.") == ["hooks"]
+    assert _hidden("Look it up with: onex ledger query") == ["ledger"]
     assert _hidden("Run onex local init, or onex dashboard start.") == []
+    assert _hidden("then run onex delegation on again.") == []
+    assert _hidden("Add one with: onex models add openrouter") == []
 
 
 # H1 -------------------------------------------------------------------------

@@ -21,6 +21,7 @@ import pytest
 from omnimarket.nodes.node_onex_setup_effect.models.model_setup_observation import (
     ModelSetupObservation,
 )
+from tests.onex_cli import ONEX_ARGV
 
 pytestmark = pytest.mark.e2e
 
@@ -44,7 +45,7 @@ def test_actual_preflight_is_readonly_and_never_prompts(
     (home / ".zshrc").write_text("# user profile sentinel\n")
     before = _snapshot(tmp_path)
     argv = [
-        str(Path(sys.executable).parent / "onex"),
+        *ONEX_ARGV,
         "setup",
         "--preflight-only",
         "--no-interactive",
