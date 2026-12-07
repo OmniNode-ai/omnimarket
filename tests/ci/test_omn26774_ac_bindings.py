@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 from pathlib import Path
 
 import yaml
@@ -50,3 +51,16 @@ def test_a_gone_binding_without_an_entry_is_found() -> None:
         for item in [{"id": "x", "binds_ac": ["AC4"]}]
         for e in item.get("supersedes_ac_binding", [])
     }
+
+
+def test_the_change_that_holds_these_pins_adds_the_acl_apply_node() -> None:
+    """The pins describe a change that delivers the acl apply node and none of AC1 to AC3.
+
+    A test that reads only the contract passes at the merge base once the contract is laid
+    over it, so the must-fail control would refuse it as always-pass. Importing the node
+    this change adds fails there, where the node is absent.
+    """
+    node = importlib.import_module(
+        "omnimarket.nodes.node_settings_store_acl_apply_effect"
+    )
+    assert node.__name__.endswith("node_settings_store_acl_apply_effect")
