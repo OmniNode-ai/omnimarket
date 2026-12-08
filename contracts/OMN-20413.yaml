@@ -41,6 +41,11 @@ requirements:
     acceptance:
       - id: AC8
         statement: 'AC8: the census counts 186 files against the ratchet row of 186 -- falsifier: uv run pytest tests/unit/validators/test_ledger_file_census.py -q --no-cov -k at_or_under_its_ratchet_row fails at the base head with ratchet-grew omnimarket=188>186'
+  - id: req-omn20413-canonical-inference-pin
+    statement: The Canonical Inference Gate workflow and the pre-commit hook pin omnibase_core at a commit reachable on its dev branch.
+    acceptance:
+      - id: AC9
+        statement: 'AC9: .github/workflows/canonical-inference-gate.yml and .pre-commit-config.yaml pin omnibase_core at 6b3bad5d94763853c17b93c155378ca310fe4f55 and no longer at the unreachable 940d2f2ab44d2f455a607926674b90ecbc9b74ba -- falsifier: the grep check fails at the merge base, where the workflow names 940d2f2ab44d2f455a607926674b90ecbc9b74ba'
 evidence_requirements:
   - kind: tests
     description: The deploy-gate run step hands the validator the title and the body, and the validator stays at its pin and mode.
@@ -141,3 +146,12 @@ dod_evidence:
         cwd: .
     binds_ac:
       - AC8
+  - id: dod-omn20413-ac9-canonical-inference-pin
+    description: The workflow and the pre-commit hook name the reachable omnibase_core commit and none names the unreachable one.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: grep -q 'omnibase_core.git@6b3bad5d94763853c17b93c155378ca310fe4f55' .github/workflows/canonical-inference-gate.yml && ! grep -rq '940d2f2ab44d2f455a607926674b90ecbc9b74ba' .github/workflows/canonical-inference-gate.yml .pre-commit-config.yaml
+        cwd: .
+    binds_ac:
+      - AC9
