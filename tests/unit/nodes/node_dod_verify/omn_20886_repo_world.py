@@ -115,9 +115,19 @@ class World:
         # raise for that file.
         self.repo_files: dict[tuple[str, str, str], str] = {}
         self._hour = 0
+        # OMN-26878: clones that sit beside the registry root, not under it.
+        self.siblings: set[str] = set()
+
+    def sibling(self, name: str) -> Path:
+        """A clone that is a sibling of the registry root, as a product clone
+        is on a host; later ``merge`` calls for ``name`` land in it."""
+        self.siblings.add(name)
+        return self.clone(name)
 
     def clone(self, name: str) -> Path:
-        clone = self.registry / name
+        clone = (
+            self.registry.parent if name in self.siblings else self.registry
+        ) / name
         if not clone.exists():
             clone.mkdir()
             _git(clone, "init", "-q", "-b", "dev")

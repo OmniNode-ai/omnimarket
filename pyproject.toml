@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "omnimarket"
-version = "0.4.340"
+version = "0.4.341"
 description = "OmniMarket - Portable ONEX workflow package registry"
 authors = [
     {name = "OmniNode.ai", email = "contact@omninode.ai"}
@@ -785,6 +785,8 @@ node_floor_delegation_history_effect = "omnimarket.nodes.node_floor_delegation_h
 node_floor_document_reducer = "omnimarket.nodes.node_floor_document_reducer"
 node_floor_emission_compute = "omnimarket.nodes.node_floor_emission_compute"
 node_floor_emissions_publish_effect = "omnimarket.nodes.node_floor_emissions_publish_effect"
+node_floor_fill_alarm_compute = "omnimarket.nodes.node_floor_fill_alarm_compute"
+node_floor_fill_alarm_effect = "omnimarket.nodes.node_floor_fill_alarm_effect"
 node_floor_fill_candidates_compute = "omnimarket.nodes.node_floor_fill_candidates_compute"
 node_floor_fill_lines_compute = "omnimarket.nodes.node_floor_fill_lines_compute"
 node_floor_fill_orchestrator = "omnimarket.nodes.node_floor_fill_orchestrator"
