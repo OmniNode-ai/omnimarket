@@ -24,8 +24,8 @@ LIVE = {
 def _pins(contract: dict) -> dict[str, dict]:
     return {
         b["label"]: b
-        for item in contract["dod_evidence"]
-        for b in item.get("ac_bindings", [])
+        for records in contract["context"]["ac_binding_provenance"].values()
+        for b in records
     }
 
 
@@ -44,9 +44,10 @@ def test_each_live_criterion_has_an_accepted_pin_at_its_hash() -> None:
 
 def test_each_pin_sits_on_an_item_that_binds_its_label() -> None:
     contract = yaml.safe_load(CONTRACT.read_text())
-    for item in contract["dod_evidence"]:
-        for b in item.get("ac_bindings", []):
-            assert b["label"] in item["binds_ac"], (item["id"], b["label"])
+    items = {item["id"]: item for item in contract["dod_evidence"]}
+    for item_id, records in contract["context"]["ac_binding_provenance"].items():
+        for b in records:
+            assert b["label"] in items[item_id]["binds_ac"], (item_id, b["label"])
 
 
 def test_a_stale_hash_is_found() -> None:
@@ -65,14 +66,14 @@ def test_every_pin_sits_on_the_item_that_runs_this_file() -> None:
     merge base. The criteria are bound to the item whose test fails there: this
     file, which needs the contract this change adds."""
     contract = yaml.safe_load(CONTRACT.read_text())
-    for item in contract["dod_evidence"]:
-        runs_this_file = any(
+    items = {item["id"]: item for item in contract["dod_evidence"]}
+    for item_id in contract["context"]["ac_binding_provenance"]:
+        assert any(
             "tests/ci/test_omn27005_ac_bindings.py" in c["check_value"]
-            for c in item["checks"]
-        )
-        for b in item.get("ac_bindings", []):
-            assert runs_this_file, (item["id"], b["label"])
-        if not runs_this_file:
+            for c in items[item_id]["checks"]
+        ), item_id
+    for item in contract["dod_evidence"]:
+        if item["id"] not in contract["context"]["ac_binding_provenance"]:
             assert not item.get("binds_ac"), item["id"]
 
 
