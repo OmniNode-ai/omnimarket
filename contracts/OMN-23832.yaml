@@ -34,22 +34,22 @@ dod_evidence:
     check_value: uv run --frozen pytest tests/nodes/node_job_log_filler_effect/test_red_facts_record.py -k "generic_exit_code_line or obey_the_overlay_caps" -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn23832-pin-ac2
-  description: 'Pin: the lane brief overlay example tells lanes to read a red with onex scm red-facts first and the raw job-log only when the record is absent; this grep fails at the merge base, where the overlay text names only job-log.'
+  description: 'Pin: the lane brief overlay example tells lanes to read a red with onex scm red-facts first and the raw job-log only when the record is absent; this test fails at the merge base, where the overlay text names only job-log.'
   source: manual
   binds_ac:
   - AC2
   checks:
-  - check_type: command
-    check_value: "grep -Fq 'onex scm red-facts OWNER/REPO#N' src/omnimarket/nodes/node_lane_work_worker_brief_compute/overlay.example.yaml"
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_job_log_filler_effect/test_red_facts_lane_prompts.py -k "overlay_example" -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn23832-pin-ac3
-  description: 'Pin: the dispatch worker monitor prompt sends a lane to onex scm red-facts before the raw job-log, so a lab lane reads the record; this grep fails at the merge base, where the prompt names only job-log. The running read on the filler host is quoted in the pull request.'
+  description: 'Pin: the dispatch worker monitor prompt sends a lane to onex scm red-facts before the raw job-log, so a lab lane reads the record; this test fails at the merge base, where the prompt names only job-log. The running read on the filler host is quoted in the pull request.'
   source: manual
   binds_ac:
   - AC3
   checks:
-  - check_type: command
-    check_value: "grep -Fq 'onex scm red-facts OmniNode-ai/{target_repo}#{target_pr} first' src/omnimarket/nodes/node_dispatch_worker/handlers/handler_dispatch_worker.py"
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_job_log_filler_effect/test_red_facts_lane_prompts.py -k "dispatch_worker_monitor" -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn23832-integration-proof
   description: Run this pull request's focused tests on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check; the running read on the filler host is quoted in the pull request.
