@@ -146,6 +146,10 @@
           "does": "copy the answer you moved to"
         },
         {
+          "key": "f2",
+          "does": "show or hide the debug drawer"
+        },
+        {
           "key": "esc",
           "does": "close the / menu, or stop a task"
         }
