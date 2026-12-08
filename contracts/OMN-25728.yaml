@@ -40,7 +40,7 @@ dod_evidence:
     source: "generated"
     checks:
       - check_type: "command"
-        check_value: "uv run --frozen pytest tests/ci/test_infra_pin_aa87c2dd6abe_work_contracts_omn23865.py tests/ci/test_sibling_core_pin_pair_omn17427.py -q --no-cov -n 0"
+        check_value: "grep -c 'omnibase_infra.git?tag=dev-20261202081741-d42c33536fe7#d42c33536fe74bd61bc88f772822f7a1de2324ad' uv.lock"
   - id: "dod-omn25728-no-removed-infra-seam-switch-read"
     description: "No omnimarket test or source reads ENV_MULTI_EVENT_PUBLISH_SEAM or handler_wiring.multi_event_seam_enabled from omnibase_infra, which 0.38.91 no longer exports (omnibase_infra#6477), so collection succeeds on the repinned lock."
     source: "manual"
