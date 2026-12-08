@@ -2207,16 +2207,25 @@ class SignInScreen(Screen[None]):
     #gate-about { width: 100%; }
     /* Under the box, indented to its text (A23 item 22). */
     #gate-said { width: 100%; height: auto; padding: 0 2; margin-top: 1; }
+    #gate-typed { width: 100%; height: auto; padding: 0 2; }
     #gate-choices { height: auto; max-height: 4; border: none; padding: 0 2; margin-top: 1; background: $background; }
     #gate-keys { width: 100%; height: auto; padding: 0 2; margin-top: 1; color: $text-muted; }
     #gate-choices > .option-list--option { padding: 0; }
     """
     # No ? here: the sign-in gate wins, no window opens behind it (A23 f12,
     # test_g1_no_key_gets_past). The other dialogs keep ? (A23 f4, item 1).
-    BINDINGS = [Binding("escape", "cancel", show=False)]
+    BINDINGS = [
+        Binding("escape", "cancel", show=False),
+        # Priority: Enter with something typed runs it; with nothing typed it
+        # chooses, as the list would (OMN-25070 0.0.4, B1).
+        Binding("enter", "enter", show=False, priority=True),
+        Binding("backspace", "erase", show=False, priority=True),
+    ]
 
     def __init__(self, *, again: bool = False) -> None:
         super().__init__()
+        #: What was typed here: only /update and quit run behind this screen.
+        self._typed = ""
         #: Opened from /login by a signed-in person: closing it keeps the sign-in.
         self.again = again
         self._heard: list[str] = []
@@ -2229,6 +2238,7 @@ class SignInScreen(Screen[None]):
             yield Static(_say("gate_title"), id="gate-title")
             yield Static(_say("gate_about"), id="gate-about")
         yield Static(id="gate-said")
+        yield Static(id="gate-typed")
         yield _Choices(
             {
                 "sign-in": "gate_sign_in",
@@ -2288,9 +2298,43 @@ class SignInScreen(Screen[None]):
             self.say(_say("task_running"))
             self._choices(True)
 
+    def _can_type(self) -> bool:
+        return not self.again and not self._signing
+
+    def _show_typed(self) -> None:
+        self.query_one("#gate-typed", Static).update(
+            Text(
+                f"\N{HEAVY RIGHT-POINTING ANGLE QUOTATION MARK ORNAMENT} {self._typed}"
+            )
+            if self._typed
+            else ""
+        )
+
+    def on_key(self, event: events.Key) -> None:
+        if self._can_type() and event.is_printable and event.character:
+            event.stop()
+            self._typed += event.character
+            self._show_typed()
+
+    def action_erase(self) -> None:
+        if self._typed and self._can_type():
+            self._typed = self._typed[:-1]
+            self._show_typed()
+
+    async def action_enter(self) -> None:
+        if not self._typed or not self._can_type():
+            self.query_one("#gate-choices", OptionList).action_select()
+            return
+        typed, self._typed = self._typed, ""
+        self._show_typed()
+        await cast(OnexTui, self.app).run_typed(typed)
+
     def action_cancel(self) -> None:
         app = cast(OnexTui, self.app)
-        if self.again and not self._signing:
+        if self._typed:
+            self._typed = ""
+            self._show_typed()
+        elif self.again and not self._signing:
             self.dismiss()
         else:
             app.cancel_task()
@@ -11875,6 +11919,10 @@ class OnexTui(ToastApp):
             return False
         shortcut = tui_design().shortcut_for(words)
         return shortcut is not None and shortcut.action in ("update", "quit")
+
+    async def run_typed(self, value: str) -> None:
+        """Run what was typed on the sign-in screen: only /update and quit run."""
+        await self._run_prompt(value)
 
     async def _run_prompt(self, value: str) -> None:
         """Run what was typed at the prompt: a task or a /command."""

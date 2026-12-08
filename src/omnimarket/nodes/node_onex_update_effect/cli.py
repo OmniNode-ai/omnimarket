@@ -27,10 +27,14 @@ from omnimarket.nodes.node_onex_update_effect.models.model_onex_update import (
 _BAR_WIDTH = 30
 
 
+def _term_is_dumb() -> bool:
+    return os.environ.get("TERM", "").lower() == "dumb"
+
+
 def _a_person_is_there() -> bool:
     """A terminal that can show a question: TERM=dumb cannot, so it counts as no
     terminal, the same as a stdin that is not one (OMN-25070 0.0.4, B2)."""
-    if os.environ.get("TERM", "").lower() == "dumb":
+    if _term_is_dumb():
         return False
     return sys.stdin.isatty() and sys.stdout.isatty()
 
@@ -40,7 +44,9 @@ class ProgressBar:
     anywhere else, and never moving backwards."""
 
     def __init__(self) -> None:
-        self._live = sys.stdout.isatty() and not os.environ.get("CI")
+        self._live = (
+            sys.stdout.isatty() and not os.environ.get("CI") and not _term_is_dumb()
+        )
         self._colour = self._live and not os.environ.get("NO_COLOR")
         encoding = (getattr(sys.stdout, "encoding", None) or "").lower()
         self._full, self._empty = (
