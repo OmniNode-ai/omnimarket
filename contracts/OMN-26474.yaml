@@ -129,5 +129,5 @@ dod_evidence:
   - AC5
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/nodes/node_tenant_api_keys_http tests/integration/onex_api_fold -q -n 0 --no-cov -p no:cacheprovider
+    check_value: uv run pytest tests/nodes/node_tenant_api_keys_http tests/integration/onex_api_fold -q -n 0 --no-cov -p no:cacheprovider --tb=short
     cwd: .
