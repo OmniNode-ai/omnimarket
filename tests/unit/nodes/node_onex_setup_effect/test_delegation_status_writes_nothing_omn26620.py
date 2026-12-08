@@ -12,15 +12,15 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
+from tests.onex_cli import ONEX_ARGV
+
 pytestmark = pytest.mark.unit
 
 _PLUGIN = "onex@omninode-tools"
-_ONEX = Path(sys.executable).parent / "onex"
 _CLAUDE = """#!/bin/sh
 mkdir -p "$HOME/.claude/backups"
 echo "$*" >> "$HOME/.claude.json"
@@ -94,7 +94,7 @@ def _status(tmp_path: Path, home: Path, *args: str) -> tuple[int, str]:
         "ONEX_CLI_SHOW_ALL_COMMANDS": "1",
     }
     done = subprocess.run(
-        [str(_ONEX), "delegation", "status", *args],
+        [*ONEX_ARGV, "delegation", "status", *args],
         env=env,
         cwd=tmp_path,
         capture_output=True,
