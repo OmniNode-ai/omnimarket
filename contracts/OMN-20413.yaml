@@ -141,3 +141,10 @@ dod_evidence:
         cwd: .
     binds_ac:
       - AC8
+  - id: dod-omn20413-ac5-pin-test-allows-known-pins
+    description: The OMN-25856 AC5 pin test names the two other items that pin AC5 and still fails on any further item binding AC5; it fails at the merge base, where it counts those two as strays.
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/nodes/node_tenant_plan_assign_effect/test_contract_pin_omn25856.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
