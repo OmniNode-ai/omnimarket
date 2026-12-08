@@ -223,3 +223,10 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/work_ledger_bus/test_ledger_export.py -q -n 0 --no-cov --tb=line"
         cwd: "."
+  - id: "dod-omn19609-l1-parity-unit-verb-command"
+    description: "Plan task L1: the rendered work-ledger-parity-receipt launchd unit carries ONEX_LEDGER_PARITY_VERB_COMMAND, so the daily parity receipt runs the six read verbs on both sources and no longer prints verb_diff=not-run. The test case asserts the rendered plist carries the verb command and fails at the merge base, where the unit sets none. This change delivers none of AC1 to AC5 of the ledger publisher; it is evidence of its own for the parity unit."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_host_installer_registry_units/test_registry_units.py -k parity_receipt -q -n 0 --no-cov --tb=line"
+        cwd: "."
