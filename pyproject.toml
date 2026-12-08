@@ -252,7 +252,8 @@ dependencies = [
     # declaration shape the contract topic graph reads), so omnimarket's golden
     # chains resolve a topic through the one fixture in omnibase_infra. 0.38.75
     # also carries migration 0003 (infra#5036), so the dev-tag git source is gone.
-    "omnibase-infra>=0.38.75,<0.39.0",
+    # The shared MCP HTTP mount needs mcp_tool_bus_route and create_mounted_app.
+    "omnibase-infra>=0.38.90,<0.39.0",
     "click>=8.1.0",
     "pydantic>=2.12.5,<3.0.0",
     "pydantic-settings>=2.0.0,<3.0.0",
@@ -268,6 +269,8 @@ dependencies = [
     "python-dateutil>=2.9.0",
     "psycopg2-binary>=2.9.10",
     "httpx>=0.27.0",
+    "mcp>=2.3.0,<3",
+    "psutil>=7.2.1",
     "anthropic>=0.25.0",
     "omninode-memory>=0.18.0,<0.19.0",
     "radon>=6.0.1",
@@ -380,6 +383,10 @@ node_agent_inbox_spool = "omnimarket.nodes.node_agent_inbox_spool"
 node_agent_learning_retrieval_effect = "omnimarket.nodes.node_agent_learning_retrieval_effect"
 node_agent_message_client_effect = "omnimarket.nodes.node_agent_message_client_effect"
 node_agent_message_effect = "omnimarket.nodes.node_agent_message_effect"
+node_agent_performance_review_finish_orchestrator = "omnimarket.nodes.node_agent_performance_review_finish_orchestrator"
+node_agent_performance_review_form_effect = "omnimarket.nodes.node_agent_performance_review_form_effect"
+node_agent_performance_review_start_orchestrator = "omnimarket.nodes.node_agent_performance_review_start_orchestrator"
+node_agent_performance_review_store_effect = "omnimarket.nodes.node_agent_performance_review_store_effect"
 node_agent_review_cloud_rung_effect = "omnimarket.nodes.node_agent_review_cloud_rung_effect"
 node_agent_review_dispatch_orchestrator = "omnimarket.nodes.node_agent_review_dispatch_orchestrator"
 node_agent_review_gate_accept_effect = "omnimarket.nodes.node_agent_review_gate_accept_effect"
@@ -1735,6 +1742,8 @@ onex-branch-prune = "omnimarket.nodes.node_branch_prune_effect.runtime_branch_pr
 onex-handoff-check = "omnimarket.nodes.node_handoff_check_effect.runtime_handoff_check_cli:main"
 
 [project.entry-points."onex.cli"]
+mcp-server = "omnimarket.nodes.node_mcp_server_effect.runtime_local_mcp:mcp_server_group"
+performance-review = "omnimarket.nodes.node_agent_performance_review_form_effect.cli:performance_review_group"
 market = "omnimarket.cli.market:market"
 # OMN-23413: the full-screen terminal UI over the onex CLI.
 tui = "omnimarket.nodes.node_onex_setup_effect.cli_tui:tui_command"
@@ -1857,6 +1866,8 @@ update = "omnimarket.nodes.node_onex_update_effect.cli:update_command"
 # onex --help reads each command's one-line help from this table instead of importing the
 # command (OMN-26615). Keep it equal to the command's own help; the drift test enforces it.
 [project.entry-points."onex.cli.help"]
+mcp-server = "Serve a trusted composed ONEX profile over stdio."
+performance-review = "Manage local performance-review settings and the review service."
 market = "Discover and install ONEX market packages."
 tui = "Open the full-screen onex terminal UI."
 metering = "Read this install's own delegation metering and savings."
@@ -2214,7 +2225,8 @@ override-dependencies = [
     # declaration shape the contract topic graph reads), so omnimarket's golden
     # chains resolve a topic through the one fixture in omnibase_infra. 0.38.75
     # also carries migration 0003 (infra#5036), so the dev-tag git source is gone.
-    "omnibase-infra>=0.38.75,<0.39.0",
+    # The shared MCP HTTP mount needs mcp_tool_bus_route and create_mounted_app.
+    "omnibase-infra>=0.38.90,<0.39.0",
     # OMN-26984: websockets SFTY-20261030-22035 affects <17.4. realtime 2.31.0 (supabase, via omninode-memory) declares websockets<16, which
     # made the patched release unlockable and the dated exception in config/safety-policy.yml expired on 2026-12-06. The override decides
     # the resolve for that transitive consumer; the exception is not extended.
