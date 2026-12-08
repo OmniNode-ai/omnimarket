@@ -5,6 +5,9 @@ summary: 'The overlay store refresh tick no longer arms the interpreter''s trace
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers:
+- AC1
+- AC3
 context:
   ac_binding_provenance:
     dod-overlay-tick-watchdog-ac1:
@@ -97,13 +100,13 @@ dod_evidence:
       src/omnimarket/nodes/node_overlay_store_load_effect/runtime_overlay_store_load_tick.py
     cwd: .
 - id: dod-overlay-tick-no-faulthandler-exit-ac2
-  description: The tick source arms no faulthandler.dump_traceback_later with a truthy exit, selected by the criterion's own -k no_faulthandler_exit selector; the detector tests in the same module are the positive control.
+  description: The tick source file names no faulthandler at all, so it cannot arm dump_traceback_later with exit=True. The check reads the file in the checked-out tree, so it fails at the fix's parent, where the tick armed it, and passes at the fix.
   source: manual
   binds_ac:
   - AC2
   checks:
-  - check_type: test_passes
-    check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_overlay_store_refresh_watchdog.py -q --no-cov -n 0 -p no:randomly -p no:cacheprovider -k no_faulthandler_exit
+  - check_type: command
+    check_value: test "$(grep -c faulthandler src/omnimarket/nodes/node_overlay_store_read_effect/runtime_overlay_store_tick.py)" = 0
     cwd: .
 - id: dod-overlay-tick-real-tree-ac4
   description: The hosted test compares every timer file in the source tree with the existing disarm coverage and rejects a planted timer file without coverage. The ledger inventory and producer are read separately.
