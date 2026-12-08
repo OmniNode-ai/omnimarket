@@ -16,3 +16,4 @@ CREATE POLICY tenant_isolation ON public.experiment_arm_results
   USING (tenant_id = current_setting('app.tenant_id', true)::uuid)
   WITH CHECK (tenant_id = current_setting('app.tenant_id', true)::uuid);
 ALTER TABLE public.experiment_arm_results ENABLE ROW LEVEL SECURITY;
+GRANT SELECT ON public.experiment_arm_results TO app_dashboard;
