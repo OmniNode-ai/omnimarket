@@ -7,6 +7,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import yaml
 
 from omnimarket.nodes.node_migration_rls_policy_check_compute.handlers.handler_migration_rls_policy_check import (
     violations_for,
@@ -102,3 +103,26 @@ def test_experiment_result_projection_0003_carries_its_own_policy() -> None:
 @pytest.mark.unit
 def test_every_checked_in_node_migration_passes_rule_a() -> None:
     assert main(["--root", str(_REPO_ROOT)]) == 0
+
+
+_COMPLETED_TOPIC = "onex.evt.omnimarket.migration-rls-policy-check-completed.v1"
+_FAILED_TOPIC = "onex.evt.omnimarket.migration-rls-policy-check-failed.v1"
+
+
+@pytest.mark.unit
+def test_contract_declares_both_terminal_events() -> None:
+    contract_path = (
+        _REPO_ROOT
+        / "src/omnimarket/nodes/node_migration_rls_policy_check_compute"
+        / "contract.yaml"
+    )
+    contract = yaml.safe_load(contract_path.read_text())
+    assert contract["event_bus"]["publish_topics"] == [
+        _COMPLETED_TOPIC,
+        _FAILED_TOPIC,
+    ]
+    assert contract["runtime_dispatch"]["terminal_events"] == {
+        "success": _COMPLETED_TOPIC,
+        "failure": _FAILED_TOPIC,
+    }
+    assert contract["terminal_event"] == _COMPLETED_TOPIC
