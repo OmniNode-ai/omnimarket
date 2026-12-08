@@ -44,7 +44,8 @@ def _core_clone() -> Path | None:
 def test_pin_scan_finds_the_canonical_inference_pin() -> None:
     pins = core_pins(_ROOT)
     assert pins, "no omnibase_core pin found; the scan pattern is stale"
-    assert any("canonical-inference-gate.yml" in files for files in pins.values()), pins
+    pinned_files = {path for files in pins.values() for path in files}
+    assert ".github/workflows/canonical-inference-gate.yml" in pinned_files, pins
 
 
 def test_every_core_pin_is_an_ancestor_of_core_origin_main() -> None:
