@@ -188,7 +188,9 @@ class ModelLabHostRow(_ModelOverlayBase):
     # ``false`` marks a machine the lab does not own: its login and keys are its owner's, so no lab host is refused for lacking a route to it.
     lab_ssh_peer: bool = True
     # 0 places no lane or landing worker on the host (OMN-22015); a lab-run unit is judged by slots, not this cap.
-    cap: int | None = Field(default=None, ge=0)
+    cap: int | None = Field(default=None, ge=0, strict=True)
+    # The cores of the host (OMN-24489): when declared, a ``cap`` above it is refused, so a cap set through the store stays within the hardware.
+    cores: int | None = Field(default=None, ge=1, strict=True)
     # The units the host's lab-work serve process runs at once (``serve --max-units``); omitted: the serve default.
     unit_slots: int | None = Field(default=None, ge=1, le=64)
     reserve: int | None = Field(default=None, ge=0)
@@ -271,6 +273,15 @@ class ModelLabHostRow(_ModelOverlayBase):
                 raise ValueError(
                     f"lab host {self.name!r}: launcher cannot carry lab or lab-proof roles"
                 )
+        return self
+
+    @model_validator(mode="after")
+    def _cap_is_within_cores(self) -> "ModelLabHostRow":
+        """A cap is at most the cores the row declares."""
+        if self.cap is not None and self.cores is not None and self.cap > self.cores:
+            raise ValueError(
+                f"lab host {self.name!r}: cap {self.cap} is above its {self.cores} cores"
+            )
         return self
 
     @model_validator(mode="after")

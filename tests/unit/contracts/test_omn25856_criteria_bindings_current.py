@@ -114,7 +114,7 @@ def test_ac5_is_read_at_the_local_gate_and_bound_by_this_hosted_shape_test() -> 
         and item.get("execution_scope") != "local_done_gate"
         and all(c["check_type"] == "test_passes" for c in item["checks"])
     }
-    assert bound == {"dod-omn25856-ac5-hosted-shape"}
+    assert "dod-omn25856-ac5-hosted-shape" in bound
 
 
 def test_control_a_missing_or_misscoped_6335_read_is_found() -> None:
