@@ -90,7 +90,6 @@ dod_evidence:
   - id: "dod-omn25630-ac4-integrated"
     description: "Not run in this change: the dev runtime on h201 has not been built from this branch, and the reader node reads the query node, not the accepted-row topic. The check is the integrated readback the ticket names, to be run after the runtime carries this change."
     source: "manual"
-    binds_ac: ["AC4"]
     execution_scope: "local_done_gate"
     checks:
       - check_type: "command"

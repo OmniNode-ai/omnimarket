@@ -86,7 +86,6 @@ dod_evidence:
   - id: "dod-omn26213-ac5-measurement"
     description: "Read on 2026-11-21 by the morning pass on the launching host: the controller decision log holds an update_branch row for each of the four pull requests. The merges-per-hour comparison with the 11:10Z rate is read by the same pass."
     source: "manual"
-    binds_ac: ["AC5"]
     execution_scope: "local_done_gate"
     checks:
       - check_type: "command"

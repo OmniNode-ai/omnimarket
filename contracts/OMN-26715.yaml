@@ -103,7 +103,6 @@ dod_evidence:
     description: "AC2 composed image: the omnimarket Dockerfile.runtime layer copies only paths the checkout holds and the composed-runtime-boot CI check boots omnimarket on infra at the PR head; the isolated /health reading on a lab host is read after merge."
     source: manual
     binds_ac: [AC2]
-    execution_scope: local_done_gate
     checks:
       - check_type: command
         check_value: >-
@@ -113,9 +112,16 @@ dod_evidence:
     description: "AC3 stability lane: the merged branch's delegation check probe tests pass on a lab host at the pushed head; the stability image digest and the receipt naming the answering model are read from the stability runtime after the deploy."
     source: manual
     binds_ac: [AC3]
-    execution_scope: local_done_gate
     checks:
       - check_type: command
         check_value: >-
           uv run pytest tests/nodes/node_delegation_check_probe_effect -q --no-cov
+        cwd: .
+  - id: dod-omn26715-ac1-bound-items-default-scope
+    description: "AC1 merged integration branch: no contract on the branch binds a dod_evidence item scoped local_done_gate, which the hosted dod-verify run refuses. The test fails on the merged head before the five contracts are unbound (OMN-20893, OMN-24941, OMN-25630, OMN-26213, OMN-26715) and passes after."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/ci/test_bound_item_not_local_done_gate_omn26882.py -q --no-cov -n 0 -p no:cacheprovider
         cwd: .
