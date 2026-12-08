@@ -153,6 +153,7 @@ _MOVE_PROVISIONAL = f"""
 """
 
 _ADVISORY_LOCK = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))"
+ADVISORY_LOCK = _ADVISORY_LOCK
 
 _OPEN_ENTITY = f"""
     INSERT INTO {STATE_TABLE}
@@ -299,6 +300,85 @@ def latest_args(entry: ModelWorkLedgerLatestEntry, now: datetime) -> tuple[Any, 
         entry.to,
         now,
     )
+
+
+async def persist_folded_row(
+    conn: asyncpg.Connection,
+    result: ModelWorkLedgerFoldResult,
+    *,
+    latest_row_types: frozenset[str],
+    now: datetime,
+    needs_seq: bool = False,
+    stats: dict[str, int] | None = None,
+) -> int:
+    """Write one folded row, its state ops and its latest entries; the caller holds the transaction
+    and the ledger's advisory lock. Returns rows written, 0 when the sequence is held by another row.
+
+    The projection writer and the serve's database writer (OMN-19609) persist through this one path.
+    ``needs_seq`` marks a live row with no ledger_seq: it takes a provisional number after the ledger's
+    tip (OMN-24634). ``stats`` collects ``moved`` and ``newly_assigned`` for the caller's counters."""
+    row = result.row
+    provisional = False
+    if needs_seq:
+        held = await conn.fetchval(_HELD_SEQ, row.row_id)
+        if held is None:
+            held = await conn.fetchval(_NEXT_SEQ, row.ledger_id)
+            if stats is not None:
+                stats["newly_assigned"] = 1
+        row = row.model_copy(update={"ledger_seq": int(held)})
+        provisional = True
+    if row.ledger_seq is not None:
+        holder = await conn.fetchval(
+            _SEQ_HOLDER, row.ledger_id, row.ledger_seq, row.row_id
+        )
+        if holder is not None:
+            if not provisional and await conn.fetchval(_HOLDER_IS_PROVISIONAL, holder):
+                # The judge's number outranks the projection's provisional one: the projection moves its
+                # own rows (this one and the provisional rows after it, in order) above the tip and the
+                # judge's row takes its number.
+                moved_rows = await conn.fetch(
+                    _MOVE_PROVISIONAL, row.ledger_id, row.ledger_seq
+                )
+                # The row being written may itself be among them: it is written with the judge's number.
+                if stats is not None:
+                    stats["moved"] += sum(
+                        1
+                        for moved_row in moved_rows
+                        if moved_row["row_id"] != row.row_id
+                    )
+            else:
+                await conn.execute(
+                    _INSERT_SEQ_CONFLICT,
+                    row.row_id,
+                    row.ledger_id,
+                    row.ledger_seq,
+                    holder,
+                    row.raw_row,
+                    row.source,
+                    SEQ_CONFLICT_REASON,
+                )
+                return 0
+    await conn.execute(
+        _INSERT_ROW,
+        row.row_id,
+        row.ledger_id,
+        row.row_ts,
+        row.row_type,
+        row.row_lane,
+        json.dumps(list(row.tickets)),
+        row.raw_row,
+        row.source,
+        now,
+        row.ledger_seq,
+        provisional,
+    )
+    for op in result.ops:
+        sql, args = _op_args(op, now)
+        await conn.execute(sql, *args)
+    # The latest-state table is derived from the row; the count stays the log row plus its state ops.
+    for entry in latest_entries_for_row(row, latest_row_types):
+        await conn.execute(_UPSERT_LATEST, *latest_args(entry, now))
+    return 1 + len(result.ops)
 
 
 class WorkLedgerProjectionWriter(BaseProjectionRunner):
@@ -483,79 +563,25 @@ class WorkLedgerProjectionWriter(BaseProjectionRunner):
                 "legacy event_id must match canonical UUID5 or exact historical source hash"
             )
         now = datetime.now(UTC)
-        row = result.row
-        provisional = False
-        newly_assigned = False
-        moved = 0
+        stats: dict[str, int] = {"moved": 0, "newly_assigned": 0}
         async with self._db.pool.acquire() as conn, conn.transaction():
             await conn.execute(_ADVISORY_LOCK, f"work-ledger:{request.ledger_id}")
-            if needs_seq:
-                held = await conn.fetchval(_HELD_SEQ, row.row_id)
-                if held is None:
-                    held = await conn.fetchval(_NEXT_SEQ, row.ledger_id)
-                    newly_assigned = True
-                row = row.model_copy(update={"ledger_seq": int(held)})
-                provisional = True
-            if row.ledger_seq is not None:
-                holder = await conn.fetchval(
-                    _SEQ_HOLDER, row.ledger_id, row.ledger_seq, row.row_id
-                )
-                if holder is not None:
-                    if not provisional and await conn.fetchval(
-                        _HOLDER_IS_PROVISIONAL, holder
-                    ):
-                        # The judge's number outranks the projection's provisional one: the projection
-                        # moves its own rows (this one and the provisional rows after it, in order) above
-                        # the tip and the judge's row takes its number.
-                        moved_rows = await conn.fetch(
-                            _MOVE_PROVISIONAL, row.ledger_id, row.ledger_seq
-                        )
-                        # The row being written may itself be among them (its own provisional copy sat at or
-                        # above the stated number): it is written with the judge's number, not moved.
-                        moved += sum(
-                            1
-                            for moved_row in moved_rows
-                            if moved_row["row_id"] != row.row_id
-                        )
-                    else:
-                        await conn.execute(
-                            _INSERT_SEQ_CONFLICT,
-                            row.row_id,
-                            row.ledger_id,
-                            row.ledger_seq,
-                            holder,
-                            row.raw_row,
-                            row.source,
-                            SEQ_CONFLICT_REASON,
-                        )
-                        return 0
-            await conn.execute(
-                _INSERT_ROW,
-                row.row_id,
-                row.ledger_id,
-                row.row_ts,
-                row.row_type,
-                row.row_lane,
-                json.dumps(list(row.tickets)),
-                row.raw_row,
-                row.source,
-                now,
-                row.ledger_seq,
-                provisional,
+            written = await persist_folded_row(
+                conn,
+                result,
+                latest_row_types=self._config.latest_row_types,
+                now=now,
+                needs_seq=needs_seq,
+                stats=stats,
             )
-            for op in result.ops:
-                sql, args = _op_args(op, now)
-                await conn.execute(sql, *args)
-            # The latest-state table is derived from the row; the count stays the log row plus its state ops.
-            for entry in latest_entries_for_row(row, self._config.latest_row_types):
-                await conn.execute(_UPSERT_LATEST, *latest_args(entry, now))
         # Counted after the transaction committed: a failed write leaves no count behind.
-        self.provisional_rows_moved += moved
-        if provisional and newly_assigned:
-            self.unsequenced_live_rows_sequenced += 1
-        elif provisional:
-            self.unsequenced_live_rows_redelivered += 1
-        return 1 + len(result.ops)
+        if written:
+            self.provisional_rows_moved += stats["moved"]
+            if needs_seq and stats["newly_assigned"]:
+                self.unsequenced_live_rows_sequenced += 1
+            elif needs_seq:
+                self.unsequenced_live_rows_redelivered += 1
+        return written
 
     def _validated_rows(
         self, rows: list[dict[str, Any]]
@@ -669,7 +695,9 @@ class WorkLedgerProjectionWriter(BaseProjectionRunner):
 
 
 __all__: list[str] = [
+    "ADVISORY_LOCK",
     "HandlerProjectionWorkLedger",
     "UnsequencedLiveRowError",
     "WorkLedgerProjectionWriter",
+    "persist_folded_row",
 ]
