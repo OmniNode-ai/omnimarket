@@ -129,9 +129,10 @@ def _run(args: argparse.Namespace) -> int:
         )
     )
     sys.stdout.write(result.model_dump_json() + "\n")
-    # A declared root that is absent or not a directory is a skip the result reports in
-    # ``refused``; nothing was read or removed there, so it is not a failed run. Only an
-    # entry that could not be removed (``errors``) fails the unit.
+    # A declared root that is not a directory (a file, or one the host never created) is reported
+    # on stderr and in the pass report; only an error of the pass fails the unit.
+    for refusal in result.refused:
+        sys.stderr.write(f"REFUSED: {refusal}\n")
     return 1 if result.errors else 0
 
 
