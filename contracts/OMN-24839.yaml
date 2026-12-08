@@ -48,7 +48,7 @@ emergency_bypass:
   follow_up_ticket_id: ''
 dod_evidence:
 - id: dod-overlay-tick-watchdog-ac1
-  description: A child process runs the real tick with its work blocked and its stderr a full pipe nobody reads; it exits 124 inside the deadline plus the grace. At base the same child never exits (control).
+  description: A child process runs the real tick with its work blocked and its stderr a full pipe nobody reads; it exits 124 inside the deadline plus the grace. At the fix's parent the same child never exits (control).
   source: manual
   binds_ac:
   - AC1
@@ -66,7 +66,7 @@ dod_evidence:
     check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_overlay_store_refresh_watchdog.py -q --no-cov -n 0 -p no:randomly -p no:cacheprovider -k "faulthandler or detector"
     cwd: .
 - id: dod-overlay-unit-run-timeout-ac3
-  description: The unit declares run_timeout_s above the tick deadline and under its interval, and the rendered job runs under the run-limit wrapper with that limit.
+  description: The unit declares run_timeout_s above the tick deadline and under its interval, and the rendered job runs under the run-limit wrapper with that limit. The test fails at the fix's parent, where the field is absent.
   source: manual
   binds_ac:
   - AC3
