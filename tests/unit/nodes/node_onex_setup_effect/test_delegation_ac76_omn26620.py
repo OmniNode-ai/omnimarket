@@ -201,10 +201,12 @@ async def test_compact_recent_tasks_scroll_after_switching(monkeypatch):
             assert usage().recent[0].title in frame, frame
         await pilot.press("pagedown", "pagedown", "pagedown")
         await settle(pilot)
+        await pilot.wait_for_scheduled_animations()
         assert "Models ▸" in screen_text(the_app), screen_text(the_app)
         assert the_app.screen.query_one("#dsays").scroll_y > 0
         await pilot.press("pageup", "down", "end")
         await settle(pilot)
+        await pilot.wait_for_scheduled_animations()
         assert usage().recent[-1].title in screen_text(the_app)
         assert the_app.screen.query_one("#recent").scroll_y > 0
 

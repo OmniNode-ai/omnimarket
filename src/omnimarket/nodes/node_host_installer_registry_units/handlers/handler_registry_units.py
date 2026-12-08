@@ -728,8 +728,13 @@ class HandlerRegistryUnits:
         uv: str,
         python: str,
         project: Path,
+        canonical: bool = False,
     ) -> subprocess.CompletedProcess[str]:
         """Run ``<module> <probe_argv>`` with the environment the rendered unit carries (OMN-23514 child).
+
+        On the canonical clone, whose live ``.venv`` other processes import from, an existing environment is read as it
+        stands (``--no-sync``): a sync here is an in-place, non-atomic write that races those readers (OMN-19998), and
+        the clone's environment is changed only by its declared reconcile path. An absent environment is still built.
 
         The check is what the unit will do at its first tick, so the rendered environment, the request's path overrides
         included, is applied over the installing shell's: an overlay root that only the request names is then present.
@@ -746,6 +751,7 @@ class HandlerRegistryUnits:
             failed = refresh_aside(self.run, uv, python, project)
             if failed is not None:
                 return failed
+        live = canonical and (project / ".venv" / "bin" / "python").exists()
         return self.run(
             [
                 "env",
@@ -753,7 +759,7 @@ class HandlerRegistryUnits:
                 uv,
                 "run",
                 "--frozen",
-                *(["--no-sync"] if managed else []),
+                *(["--no-sync"] if managed or live else []),
                 "--python",
                 python,
                 "--project",
@@ -1095,7 +1101,7 @@ class HandlerRegistryUnits:
                 config=config,
                 config_path=str(config_path or ""),
             )
-        proof = self.start_check(request, unit, uv, python, project)
+        proof = self.start_check(request, unit, uv, python, project, canonical)
         if proof.returncode:
             raise ValueError(
                 f"{unit['module']} does not start from {project} (start check: {' '.join([*self.tick_arguments(request, unit), *self.probe_argv(unit)])}); {label} was not loaded:\n{proof.stdout}{proof.stderr}"
@@ -1424,7 +1430,7 @@ class HandlerRegistryUnits:
                 config=config,
                 config_path=str(config_path or ""),
             )
-        proof = self.start_check(request, unit, uv, python, project)
+        proof = self.start_check(request, unit, uv, python, project, canonical)
         if proof.returncode:
             raise ValueError(
                 f"{unit['module']} does not start from {project} (start check: {' '.join([*self.tick_arguments(request, unit), *self.probe_argv(unit)])}); {label} was not loaded:\n{proof.stdout}{proof.stderr}"
