@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import subprocess
 
-from omnimarket.nodes.node_docker_engine_effect.models.model_docker_engine import (
+from omnimarket.models.docker_engine import (
     EnumDockerEngineOperation,
     ModelDockerEngineRequest,
     ModelDockerEngineResult,

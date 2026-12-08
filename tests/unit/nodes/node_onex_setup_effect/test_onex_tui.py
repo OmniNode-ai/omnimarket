@@ -233,7 +233,6 @@ async def stack_cli(argv: tuple[str, ...]) -> tuple[int, str, str]:
     the command the onex CLI runs. Whether Docker answers is not these tests'
     subject (test_stack_commands_omn26620_a24 owns it), so it answers here. A
     thread, because the command runs its own event loop."""
-    import asyncio
     from unittest import mock
 
     from click.testing import CliRunner

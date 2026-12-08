@@ -18,13 +18,13 @@ from pathlib import Path
 
 import pytest
 
+from omnimarket.models.docker_engine import (
+    EnumDockerEngineOperation,
+    ModelDockerEngineRequest,
+)
 from omnimarket.nodes.node_docker_engine_effect.handlers import handler_docker_engine
 from omnimarket.nodes.node_docker_engine_effect.handlers.handler_docker_engine import (
     HandlerDockerEngine,
-)
-from omnimarket.nodes.node_docker_engine_effect.models.model_docker_engine import (
-    EnumDockerEngineOperation,
-    ModelDockerEngineRequest,
 )
 from omnimarket.nodes.node_onex_setup_effect import cli_stack
 

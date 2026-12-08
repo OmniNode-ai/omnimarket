@@ -55,7 +55,7 @@ from tests.unit.nodes.node_onex_setup_effect.test_stack_commands_omn26620_a24 im
     engine_up,
 )
 
-__all__ = ["docker", "engine_up", "offline"]
+__all__ = ["docker", "engine_up", "offline", "pytestmark"]
 pytestmark = pytest.mark.unit
 
 WORDS = tui_design().words
@@ -288,8 +288,6 @@ async def test_f4_the_step_bar_shows_while_docker_starts_and_then_goes() -> None
                 await gate["open"].wait()
                 return 0, json.dumps({"ok": True, "note": "ok", "log": ""}), ""
             return await super().capture(argv, stdin)
-
-    import asyncio
 
     gate["open"] = asyncio.Event()
     backend = Gated(by_command={**replies(), ("stack", "status"): json.dumps(DOWN)})

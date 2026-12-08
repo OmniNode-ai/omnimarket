@@ -17,6 +17,7 @@ Failure modes, written before the change (amendment 24):
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import urlparse
 
 import pytest
 import yaml
@@ -216,7 +217,12 @@ def test_ac159_docker_not_installed_says_where_to_get_it(
     monkeypatch.setattr(docker_engine, "_run", lambda *_, **__: (127, "", ""))
     result = _invoke(["start"])
     assert result.exit_code != 0
-    assert "docker.com" in result.output
+    hosts = {
+        urlparse(word).hostname
+        for word in result.output.split()
+        if word.startswith("https://")
+    }
+    assert "www.docker.com" in hosts or "docs.docker.com" in hosts, result.output
     assert docker.compose_verbs() == []
 
 

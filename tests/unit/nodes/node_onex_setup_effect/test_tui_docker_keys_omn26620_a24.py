@@ -33,19 +33,13 @@ from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     start,
 )
 
-__all__ = ["offline"]
+__all__ = ["offline", "pytestmark"]
 pytestmark = [pytest.mark.unit, pytest.mark.timeout(120)]
 
 RUNNING = {
     "stack": [
         {"name": "postgres", "state": "running"},
         {"name": "redpanda", "state": "running"},
-    ]
-}
-STOPPED = {
-    "stack": [
-        {"name": "postgres", "state": "exited"},
-        {"name": "redpanda", "state": "exited"},
     ]
 }
 OK = json.dumps(
