@@ -62,7 +62,7 @@ event_bus:
   publish_topics:
     - onex.evt.omnimarket.lane-work-worker-brief-built.v1
 published_events:
-  - event_type: "WorkerBriefBuilt"
+  - event_type: "ModelWorkerBriefResult"
     topic: onex.evt.omnimarket.lane-work-worker-brief-built.v1
     description: "The worker brief for one red change."
 externally_consumed_topics:

@@ -61,7 +61,7 @@ event_bus:
   publish_topics:
     - onex.evt.omnimarket.lane-work-worker-brief-written.v1
 published_events:
-  - event_type: "WorkerBriefWritten"
+  - event_type: "ModelWorkerBriefWriteResult"
     topic: onex.evt.omnimarket.lane-work-worker-brief-written.v1
     description: "The brief file is on disk: its path and the digest read back."
 overlay:
