@@ -410,6 +410,9 @@ requirements:
     statement: "A dod_evidence check whose check_type is command and whose command runs uv run pytest over an existing repo test file binds that file, so evidence that has to prepare its own environment first is not read as unbound and does not red every open pull request of the repository."
   - id: "req-own-key-answer-not-vetoed-for-copying-the-request"
     statement: "A delegated answer that repeats the request's own operator-voice directive or acceptance rule is not vetoed for the copy: a quoted or reflowed copy of the directive is not read as a grant, a trailing echo of the acceptance requirements is cut from the answer, and a draft's own go-ahead is still vetoed."
+    acceptance:
+      - id: "AC1742795"
+        statement: "AC1742795: an own-key answer that quotes or reflows the request's operator-voice directive, or ends with an echo of its acceptance requirements, is kept (the echo is cut) while a draft's own go-ahead is still vetoed -- falsifier: tests/unit/delegation/test_operator_voice_gate.py and tests/unit/delegation/test_deliverable_extraction_directive_echo_omn17427.py fail at the merge base, where the copied directive is read as the answer's own grant"
 evidence_requirements:
   - kind: "tests"
     description: "AC71: token-pool unit and contract-handler golden-chain tests use temporary stores and fake tokens."
@@ -5378,6 +5381,7 @@ dod_evidence:
   - id: "dod-omn17427-own-key-not-vetoed-for-copy"
     description: "A delegated answer that copies the request's operator-voice directive or trailing acceptance requirements is no longer vetoed for the copy, while a draft's own go-ahead still is. The directive-echo cases fail at the merge base."
     source: manual
+    binds_ac: ["AC1742795"]
     checks:
       - check_type: test_passes
         check_value: "env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/delegation/test_operator_voice_gate.py tests/unit/delegation/test_deliverable_extraction_directive_echo_omn17427.py -q --no-cov -p no:randomly --refuse-skips"
