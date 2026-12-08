@@ -11,7 +11,7 @@ the environment variable the contract names.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -20,6 +20,9 @@ import yaml
 from omnibase_infra.errors import InfraConnectionError, InfraTimeoutError
 
 from omnimarket.delegated_test_loop.lane_bus import LabRunBusError
+from omnimarket.handlers.scm.handler_scm_consumer_diagnostics import (
+    diagnose_scm_timeout,
+)
 from omnimarket.handlers.scm.handler_scm_dispatch import ScmBusCaller
 from omnimarket.handlers.scm.scm_cli import _open_bus
 from omnimarket.models.model_delegation_scenario_settings import (
@@ -45,6 +48,51 @@ def load_node_topics(package: str) -> ModelScmTopics:
     return ModelScmTopics(
         command=dispatch["command_topic"], **dispatch["terminal_events"]
     )
+
+
+def build_responder_probe(
+    overlay: ModelScenarioTenantReadOverlay,
+    *,
+    nodes: Sequence[str],
+    workspace_env: str,
+    environment: Mapping[str, str],
+) -> Callable[[], bool]:
+    """A probe that is True when every node in ``nodes`` has a runtime consumer on its command topic.
+
+    The tenant reads and the delegate command are answered by the dev runtime's consumers, which leave their groups while
+    the runtime redeploys. Evidence that could not be read counts as present: the probe only holds a run back for a
+    consumer the broker reports missing, never for a diagnostic it could not make.
+    """
+    commands = tuple(
+        (package.rsplit(".", 1)[-1], load_node_topics(package).command)
+        for package in nodes
+    )
+
+    def present() -> bool:
+        omnibase_path = environment.get(workspace_env, "").strip()
+        bus_opts: dict[str, Any] = {
+            "bus": overlay.bus,
+            "bus_lane": overlay.bus_lane,
+            "kafka_bootstrap": None,
+            "omnibase_path": Path(omnibase_path) if omnibase_path else None,
+        }
+
+        async def read() -> bool:
+            async with _open_bus(bus_opts) as opened:
+                for node_name, command_topic in commands:
+                    evidence = await diagnose_scm_timeout(
+                        opened, node_name, command_topic
+                    )
+                    if evidence.reason == "no_consumer_for_topic":
+                        return False
+            return True
+
+        try:
+            return asyncio.run(read())
+        except (TimeoutError, LabRunBusError, InfraTimeoutError, InfraConnectionError):
+            return True
+
+    return present
 
 
 def failed_terminal_reason(payload: Mapping[str, Any]) -> str:

@@ -55,6 +55,14 @@ from omnibase_spi.protocols.services import ProtocolSecretStore
 from pydantic import SecretStr
 
 from omnimarket.config.service_endpoints import service_endpoint_url
+from omnimarket.handlers.node_overlay_reader import (
+    NodeOverlayError,
+    NodeOverlayNotFoundError,
+    load_structured_overlay,
+)
+from omnimarket.models.overlay_documents.model_secret_store_references_overlay import (
+    ModelSecretStoreReferencesOverlay,
+)
 from omnimarket.models.secret_store.model_secret_store_overlay import (
     ModelSecretStoreOverlay,
     load_secret_store_overlay,
@@ -111,6 +119,25 @@ class _Resolved:
     references: Mapping[str, str] | None = None
     refusal: EnumSecretStoreOutcome | None = None
     detail: str | None = None
+
+
+#: The overlay the settings store renders for this node (OMN-20266): ``secret_store.references`` set through the node command.
+_RENDERED_OVERLAY_ID = "node_secret_store_effect"
+
+
+def _rendered_references() -> Mapping[str, str]:
+    """The references the store-rendered overlay holds, or none when no root renders one.
+
+    Raises:
+        NodeOverlayError: the rendered overlay is present and invalid; the message names fields, never a value.
+    """
+    try:
+        document = load_structured_overlay(
+            _RENDERED_OVERLAY_ID, ModelSecretStoreReferencesOverlay
+        )
+    except NodeOverlayNotFoundError:
+        return {}
+    return document.secret_store.references
 
 
 class _InvalidRequestError(ValueError):
@@ -350,10 +377,12 @@ class HandlerSecretStore:
             root = _folder(overlay.root_folder)
         except _InvalidRequestError as exc:
             return _Resolved(refusal=misconfigured, detail=f"root_folder: {exc}")
+        try:
+            references = {**overlay.references, **_rendered_references()}
+        except NodeOverlayError as exc:
+            return _Resolved(refusal=misconfigured, detail=_safe_detail(exc))
         if self._store is not None:
-            return _Resolved(
-                store=self._store, root=root, references=overlay.references
-            )
+            return _Resolved(store=self._store, root=root, references=references)
         missing = missing_overlay_fields(overlay)
         if missing:
             return _Resolved(
@@ -404,7 +433,7 @@ class HandlerSecretStore:
                 detail=f"no adapter for provider '{overlay.provider}'",
             )
         self._store = store
-        return _Resolved(store=store, root=root, references=overlay.references)
+        return _Resolved(store=store, root=root, references=references)
 
     @staticmethod
     def _remapped(target: _Target, references: Mapping[str, str] | None) -> _Target:
