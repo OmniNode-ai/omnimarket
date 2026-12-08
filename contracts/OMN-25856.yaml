@@ -197,6 +197,44 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/delegation/test_verifiable_path_rule_enforcement_omn25856.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn25856-tenant-plan-assign
+  description: The plan-assign node assigns a plan and reads its entitlements back, refuses an unknown plan or tenant with no write, and a second assign ends the previous active row, against a scratch PostgreSQL 16; its contract declares the operator-plane ACL.
+  source: manual
+  binds_ac:
+  - AC17
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_tenant_plan_assign_effect/test_contract_shape.py tests/nodes/node_tenant_plan_assign_effect/test_handler_store_unavailable.py tests/nodes/node_tenant_plan_assign_effect/test_golden_chain_tenant_plan_assign_effect.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25856-tenant-plan-assign-shared-overlay
+  description: The plan-assign node probes ready with the tenant provision overlay. Its command answers with a typed failure when the overlay or store is unavailable. The contract test checks the operator ACL and the golden-chain test checks that assignment returns entitlements and an unknown plan is refused.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_tenant_plan_assign_effect/test_handler_store_unavailable.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_tenant_plan_assign_effect/test_contract_shape.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_tenant_plan_assign_effect/test_golden_chain_tenant_plan_assign_effect.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  supersedes_ac_binding:
+  - item: dod-omn25856-tenant-plan-assign
+    label: AC17
+    reason_kind: no_longer_applicable
+    reason: The live ticket carries six throughput criteria. None covers tenant plan assignment. This evidence item runs the plan assignment checks.
+    retired_by: q-auto7065-0256
+    retired_at: '2026-12-04T03:35:25Z'
+- id: dod-omn25856-tenant-plan-assign-ac5-pin
+  description: 'Pins AC5 of the live ticket, which this change does not deliver, so the change binds one evidence item of its own to a criterion the ticket carries. The check proves only that the contract holds this pin and the plan-assign retirement; the node itself is proved by the plan-assign items.'
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_tenant_plan_assign_effect/test_contract_pin_omn25856.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn25856-ac4-ticket-node-done-and-closer
   description: The sprint closer sends every Linear call as a ticket-node request over the bus (never in process, no direct Linear access), a failed terminal raises with the node's reason and codes, and a Done write the done-write gate refuses is a typed failure carrying its cause. A run-once pass in which a ticket's close attempt raised exits nonzero, so a merged ticket left open is never reported as a clean run. The closer tests fail on a closer that reads a failed terminal as success or exits 0 after a failed close.
   source: manual
