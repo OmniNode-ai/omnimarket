@@ -81,3 +81,12 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24489 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_host_drain_effect tests/unit/nodes/node_remote_lane_compute tests/unit/nodes/node_lab_fill_effect/test_fallback_host_draining.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn24489-hostcap-settable
+  description: "A lab host's lane cap is a declared setting of the lab_hosts overlay (hosts.{name}.cap): set on that host's row only, refused with nothing written outside 0 to the host's cores or for a host the table does not hold."
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_lab_hosts_cap.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
