@@ -28,6 +28,8 @@ requirements:
 - id: req-omn24871-hourly-reading
   statement: The hourly runner group reading runs on h053 from the merge revision and one run reads with no token-mint-failed reason.
   acceptance:
+  - id: AC1
+    statement: "AC1: a STATUS row on the rolling ledger reads kv pr=omnimarket#6099 installed=h053:<revision> observed=<what ran> read_at=<UTC>, written by the lane after it read the unit run on h053 itself (a log line, a dispatch, a health read or a job record) -- falsifier: `grep -F 'pr=omnimarket#6099' $ONEX_LEDGER_PATH | grep -F 'installed=h053:'` finds no row"
   - id: AC2
     statement: "AC2: the unit's own newest hourly run on h053 carries no token-mint-failed reason, or the STATUS row names the single cause that keeps it from running and who must act -- falsifier: `systemctl --user status onex-runner-group-exposure-hourly.service` on h053 and the unit's newest reading row show reason=token-mint-failed with no cause and no named actor"
   - id: AC3
@@ -76,6 +78,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/test_golden_chain_github_repo_write_effect.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn24871-ac1-pinned
+  description: AC1 is the ledger STATUS row that the post-merge install lane of omnimarket#6332 writes after it reads the unit run on h053. This change does not deliver it and the installed ticket-contract schema has no delivered_by field, so the delivering change is named here; this item pins AC1 at its live text so the criteria-drift check sees every live criterion bound. The hosted test fails at the merge base, where the result model still carries the old flag name.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omn24871_ac1_pin.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn24871-reading-check-tests
   description: The check behind the local Done gate item that reads the host install runs against ledgers the test writes, and it fails on a stale installed sha, a wrong row type, a reading before the install and a refused reading.
