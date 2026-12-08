@@ -221,3 +221,15 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_lane_work_orchestrator/test_contract_open_criteria_omn26698.py -q --no-cov -n 0 -p no:randomly"
         cwd: "${OMNI_HOME}/omnimarket"
+  - id: "dod-omn26698-literal-gate-brief-prerequisites"
+    description: >-
+      The no-hardcoded-literals gate over the test tree is green: the host-local report path case in the brief
+      prerequisites test carries the gate's own line exemption, because that case needs an absolute user home path to
+      prove the refusal. The gate test fails at the merge base, where that line is unannotated, and passes with this
+      change.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/structure/test_no_hardcoded_literals.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "${OMNI_HOME}/omnimarket"
