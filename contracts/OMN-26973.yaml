@@ -63,12 +63,13 @@ dod_evidence:
     description: >-
       AC2 reads the PR watcher record of omnimarket#7257 at its head, which hosted CI cannot read; the local Done gate runs
       that read in dod-omn26973-ac2-required-checks-green, and a local_done_gate item may not bind a criterion. This item
-      pins AC2 at its live text so the criteria-drift check sees every live criterion bound, and carries no acceptance
-      pin of its own beyond the shape test, which fails at the merge base, where the alarm digest evidence contract
-      does not exist.
+      pins AC2 at its live text so the criteria-drift check sees every live criterion bound, and also runs the Slack timestamp channel tests, which fail at the merge base, where ChannelFromSlackApi does not exist.
     source: "manual"
     binds_ac: ["AC2"]
     checks:
+      - check_type: "test_passes"
+        check_value: "uv run --frozen pytest tests/nodes/node_lab_alarm_deliver_effect/test_channel_slack_api.py -q --no-cov -n 0 -p no:randomly"
+        cwd: "."
       - check_type: "test_passes"
         check_value: "uv run --frozen pytest tests/ci/test_contract_omn19998_scope_stays_small.py -q --no-cov -n 0 -p no:randomly"
         cwd: "."
