@@ -22,22 +22,15 @@ from typing import Final, cast
 
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
-from omnimarket.models.github_landing.model_transport_error import (
-    GitHubNotFoundError,
-    GitHubTransportError,
-)
-from omnimarket.models.model_gateway_node_skew import (
-    GatewayNotFoundError,
-    GatewayReadError,
-    failure_error,
-)
+from omnimarket.models.github_landing.model_transport_error import GitHubTransportError
+from omnimarket.models.model_gateway_node_skew import GatewayReadError, failure_error
 from omnimarket.models.model_github_gateway_io import (
     GithubGatewayResult,
     ModelGithubGatewayRequest,
-    ModelNotFoundResult,
+    require_found,
 )
 from omnimarket.models.scm import EnumScmNode
-from omnimarket.nodes.node_github_repo_gateway_effect.dispatcher import dispatch
+from omnimarket.nodes.node_github_repo_gateway_effect.dispatcher import dispatch_typed
 from omnimarket.nodes.node_github_repo_gateway_effect.token_resolver import (
     resolve_github_token,
 )
@@ -74,13 +67,10 @@ def read_in_process(request: ModelGithubGatewayRequest) -> GithubGatewayResult:
     """Run the gateway's dispatch here, with the token the gateway resolves."""
     transport = RealGitHubReadTransport(_resolve_token_off_loop())
     try:
-        return dispatch(request, transport)
-    except GitHubNotFoundError as exc:
-        raise GatewayNotFoundError(
-            f"gateway {request.operation.value}: {exc}", http_status=exc.http_status
-        ) from exc
+        result = dispatch_typed(request, transport)
     except (GitHubTransportError, RuntimeError, ValueError) as exc:
         raise GatewayReadError(f"gateway {request.operation.value}: {exc}") from exc
+    return require_found(result)
 
 
 def read_over_bus(
@@ -156,12 +146,7 @@ def read_over_bus(
         raise GatewayReadError(
             f"gateway {request.operation.value}: untyped answer: {exc}"
         ) from exc
-    if isinstance(result, ModelNotFoundResult):
-        raise GatewayNotFoundError(
-            f"gateway {request.operation.value}: {result.detail}",
-            http_status=result.http_status,
-        )
-    return result
+    return require_found(result)
 
 
 def _token_resolves() -> bool:
@@ -175,10 +160,7 @@ def _token_resolves() -> bool:
 class HandlerGatewayReadClient:
     """Run one typed gateway read, in process or over the bus, and return it."""
 
-    def __init__(
-        self,
-        route: GatewayRoute | None = None,
-    ) -> None:
+    def __init__(self, route: GatewayRoute | None = None) -> None:
         self._route = route
 
     def read(self, request: ModelGithubGatewayRequest) -> GithubGatewayResult:

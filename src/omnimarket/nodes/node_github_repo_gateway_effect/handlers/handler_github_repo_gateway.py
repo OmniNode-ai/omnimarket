@@ -59,7 +59,10 @@ from omnimarket.models.model_job_log_cache_miss import (
     JOB_LOG_CACHE_MISS,
     JOB_LOG_FILL_TIMEOUT,
 )
-from omnimarket.nodes.node_github_repo_gateway_effect.dispatcher import dispatch
+from omnimarket.nodes.node_github_repo_gateway_effect.dispatcher import (
+    dispatch_typed,
+    not_found_result,
+)
 from omnimarket.nodes.node_github_repo_gateway_effect.handlers.miss_fill_budget import (
     MissFillBudget,
     MissFillBudgetSpentError,
@@ -122,27 +125,6 @@ def cache_policy() -> ModelJobLogCachePolicy:
         / "job-logs"
     )
     return policy.model_copy(update={"root": root})
-
-
-def not_found_result(
-    request: ModelGithubGatewayRequest, error: GitHubNotFoundError
-) -> ModelNotFoundResult:
-    """The typed answer for a read whose subject GitHub says does not exist."""
-    if request.workflow is not None:
-        name = request.workflow
-    elif request.job_id is not None:
-        name = f"job {request.job_id}"
-    elif request.run_id is not None:
-        name = f"run {request.run_id}"
-    else:
-        name = request.repo
-    return ModelNotFoundResult(
-        http_status=error.http_status,
-        requested_operation=request.operation.value,
-        repo=request.repo,
-        name=name,
-        detail=str(error),
-    )
 
 
 class _SpoolWindow(JobLogWindow):
@@ -531,10 +513,7 @@ class HandlerGithubRepoGatewayEffect:
             )
         else:
             assert transport is not None
-            try:
-                result = await asyncio.to_thread(dispatch, request, transport)
-            except GitHubNotFoundError as exc:
-                result = not_found_result(request, exc)
+            result = await asyncio.to_thread(dispatch_typed, request, transport)
 
         response = ModelGithubGatewayResponse(
             correlation_id=request.correlation_id,

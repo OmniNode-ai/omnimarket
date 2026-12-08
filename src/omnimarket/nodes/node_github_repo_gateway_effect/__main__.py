@@ -24,15 +24,11 @@ import argparse
 import json
 import sys
 
-from omnimarket.models.github_landing.model_transport_error import GitHubNotFoundError
 from omnimarket.models.model_github_gateway_io import (
     EnumGithubGatewayOperation,
     ModelGithubGatewayRequest,
 )
-from omnimarket.nodes.node_github_repo_gateway_effect.dispatcher import dispatch
-from omnimarket.nodes.node_github_repo_gateway_effect.handlers.handler_github_repo_gateway import (
-    not_found_result,
-)
+from omnimarket.nodes.node_github_repo_gateway_effect.dispatcher import dispatch_typed
 from omnimarket.nodes.node_github_repo_gateway_effect.token_resolver import (
     resolve_github_token,
 )
@@ -129,10 +125,7 @@ def main(argv: list[str] | None = None) -> int:
 
     token = resolve_github_token()
     transport = RealGitHubReadTransport(token)
-    try:
-        result = dispatch(request, transport)
-    except GitHubNotFoundError as exc:
-        result = not_found_result(request, exc)
+    result = dispatch_typed(request, transport)
 
     payload = result.model_dump(mode="json")
     if args.pretty:

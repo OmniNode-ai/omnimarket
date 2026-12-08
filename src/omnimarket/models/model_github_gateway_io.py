@@ -23,6 +23,8 @@ from pydantic import (
     model_validator,
 )
 
+from omnimarket.models.model_gateway_node_skew import GatewayNotFoundError
+
 
 class EnumGithubGatewayOperation(StrEnum):
     """The read operations this gateway supports.
@@ -1069,6 +1071,16 @@ class ModelGithubGatewayResponse(BaseModel):
     result: GithubGatewayResult
 
 
+def require_found(result: GithubGatewayResult) -> GithubGatewayResult:
+    """Return the result, or raise GatewayNotFoundError for a not_found answer (OMN-27042)."""
+    if isinstance(result, ModelNotFoundResult):
+        raise GatewayNotFoundError(
+            f"gateway {result.requested_operation}: {result.detail}",
+            http_status=result.http_status,
+        )
+    return result
+
+
 __all__: list[str] = [
     "DEFAULT_ARTIFACT_MAX_BYTES",
     "DEFAULT_LIST_LIMIT",
@@ -1122,4 +1134,5 @@ __all__: list[str] = [
     "ModelTicketRefResult",
     "ModelWorkflowRunSummary",
     "ModelWorkflowRunsResult",
+    "require_found",
 ]
