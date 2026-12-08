@@ -5,6 +5,12 @@ summary: The evidence collector runs each command check in its own process group
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn25856-ac4-ac5-pinned:
+      - label: AC5
+        criterion_hash: "5cbdefa5dc532ae736fadcc076c6384f9a3c2dafe45a9ccf9d09f57f00146199"
+        proposed_by: lane=q-g6910-2125c
 requirements:
 - id: req-omn25856-check-process-group
   statement: A DoD verify command check that exceeds its time budget leaves no process of its own running, so it cannot hold the runtime container's CPU quota against the event loop.
@@ -26,6 +32,11 @@ requirements:
   acceptance:
   - id: AC4
     statement: 'AC4: one ticket moves to Done through the ticket node on dev, then the sprint closer clears merged tickets -- falsifier: onex ticket read on that ticket shows a state other than Done, or the sprint closer run leaves a merged ticket open'
+- id: req-omn25856-ticket-ac5
+  statement: The ticket's AC5 is carried by its own changes in other pull requests; this contract declares it and binds no evidence to it.
+  acceptance:
+  - id: AC5
+    statement: 'AC5: omnimarket 6335 has a clean review and the h053 alarm check runs from merged code -- falsifier: the review of omnimarket 6335 holds an open finding, or the h053 alarm check run reads a revision that is not the merged one'
 evidence_requirements:
 - kind: tests
   description: The focused regression, failing first with the surviving child process, then passing.
@@ -93,7 +104,7 @@ dod_evidence:
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25856 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn_25856_timed_out_check_leaves_no_orphan.py -q --no-cov -n 0 -p no:randomly
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25856 --kind test -- uv run --frozen pytest tests/unit/nodes/node_dod_verify/test_omn_25856_timed_out_check_leaves_no_orphan.py -q --no-cov -n 0 -p no:randomly
 - id: dod-omn25856-ck1-revoke-order
   description: A refused publish leaves the stored secret in place; publish precedes delete.
   source: manual
@@ -145,7 +156,7 @@ dod_evidence:
   execution_scope: local_done_gate
   checks:
   - check_type: command
-    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25856-keys --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_credential_publisher.py tests/unit/cli/test_omn24562_revoke_tenant_key_command.py tests/unit/routing/test_omn24562_refusal_text_names_the_reason.py -q --no-cov
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25856-keys --kind test -- uv run --frozen pytest tests/test_credential_publisher.py tests/unit/cli/test_omn24562_revoke_tenant_key_command.py tests/unit/routing/test_omn24562_refusal_text_names_the_reason.py -q --no-cov
 - id: dod-omn25856-inkling-priced-local
   description: 'Inkling-2-Mini carries a zero marginal api cost row in the omnimarket cost pricing contract, and an unlisted local model stays unpriced (positive control). The test fails on a contract with no Inkling row.'
   source: manual
@@ -190,6 +201,44 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/delegation/test_verifiable_path_rule_enforcement_omn25856.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25856-tenant-plan-assign
+  description: The plan-assign node assigns a plan and reads its entitlements back, refuses an unknown plan or tenant with no write, and a second assign ends the previous active row, against a scratch PostgreSQL 16; its contract declares the operator-plane ACL.
+  source: manual
+  binds_ac:
+  - AC17
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_tenant_plan_assign_effect/test_contract_shape.py tests/nodes/node_tenant_plan_assign_effect/test_handler_store_unavailable.py tests/nodes/node_tenant_plan_assign_effect/test_golden_chain_tenant_plan_assign_effect.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25856-tenant-plan-assign-shared-overlay
+  description: The plan-assign node probes ready with the tenant provision overlay. Its command answers with a typed failure when the overlay or store is unavailable. The contract test checks the operator ACL and the golden-chain test checks that assignment returns entitlements and an unknown plan is refused.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_tenant_plan_assign_effect/test_handler_store_unavailable.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_tenant_plan_assign_effect/test_contract_shape.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_tenant_plan_assign_effect/test_golden_chain_tenant_plan_assign_effect.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  supersedes_ac_binding:
+  - item: dod-omn25856-tenant-plan-assign
+    label: AC17
+    reason_kind: no_longer_applicable
+    reason: The live ticket carries six throughput criteria. None covers tenant plan assignment. This evidence item runs the plan assignment checks.
+    retired_by: q-auto7065-0256
+    retired_at: '2026-12-04T03:35:25Z'
+- id: dod-omn25856-tenant-plan-assign-ac5-pin
+  description: 'Pins AC5 of the live ticket, which this change does not deliver, so the change binds one evidence item of its own to a criterion the ticket carries. The check proves only that the contract holds this pin and the plan-assign retirement; the node itself is proved by the plan-assign items.'
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_tenant_plan_assign_effect/test_contract_pin_omn25856.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn25856-ac4-ticket-node-done-and-closer
   description: The sprint closer sends every Linear call as a ticket-node request over the bus (never in process, no direct Linear access), a failed terminal raises with the node's reason and codes, and a Done write the done-write gate refuses is a typed failure carrying its cause. A run-once pass in which a ticket's close attempt raised exits nonzero, so a merged ticket left open is never reported as a clean run. The closer tests fail on a closer that reads a failed terminal as success or exits 0 after a failed close.
@@ -261,6 +310,33 @@ dod_evidence:
     reason: The ticket now carries six criteria, AC1 to AC6, and AC13 is not among them; the criterion is gone from the ticket and no criterion replaces it.
     retired_by: q-auto7157-0626
     retired_at: '2026-12-04T06:40:00Z'
+- id: dod-omn25856-closer-lab-work-checks-bus-lane
+  description: The closer's integration proofs name the dev bus lane in the onex options and pass a direct executable the lab worker supports. The test checks ten contracts and rejects a missing or misplaced lane, an env wrapper, and an unsupported executable.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omn25856_lab_work_checks_bus_lane.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25856-ac4-ac5-pinned
+  description: AC5 is not delivered by this change, which makes the delegation terminal carry the provider generation id (AC6); the h053 alarm check change that will deliver AC5 binds it. The item pins AC5 at its live hash so the criteria-drift check sees every live criterion bound, and proves no delivery; the h053 alarm check review (AC5) is carried by a sibling change under OMN-25856. The hosted shape test fails when a live criterion has no pin at its hash.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omn25856_ac_bindings.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25856-terminal-provider-generation-id
+  description: The delegation terminal carries the provider's own response id from the inference effect's llm_call_id, and the effect's fallback uuid is not carried as one. The first test fails on a terminal that drops the id (checked against a core that declares provider_generation_id).
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_omn25856_terminal_carries_provider_generation_id.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn25856-closer-ac7-wrapper-proof
   description: The evidence collector builds the canonical wrapper argv (with --omnibase-path for onex node) for a check whose command starts uv run onex, so the local Done gate no longer reads such an item as failed on the per-check venv's stale-pinned onex entry.
   source: manual
@@ -269,4 +345,47 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_dod_verify/test_omn_25856_onex_check_routed_through_wrapper.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25856-gate-phase-trace
+  description: The local Done gate the sprint closer runs writes a start and end line per phase with elapsed seconds, so a stuck gate is named; a hung item is cut at its bound with a typed gate_phase_bound_exceeded result naming the phase and elapsed time and later items are reported unstarted, so the closer never reads a bare rc=124 as final and leaves a merged ticket open. In-bound items all verify, and the hosted audience writes no phase lines. The hung-item test fails on the base, where nothing bounds an item. This is one part of AC4; the Done write itself is bound by dod-omn25856-ac4-ticket-node-done-and-closer.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_dod_verify/test_omn_25856_gate_phase_trace.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25856-ac5-not-delivered
+  description: 'AC5 is not delivered by this change: it adds the local Done gate phase trace only. The follow-up is omnimarket#6335 (the review of omnimarket 6335 and the h053 alarm check run from merged code), whose own contract carries the proof. This item pins AC5 so the criteria-drift check sees every live criterion bound, and proves no delivery; its test fails at the merge base (the phase trace module the later proof is read through does not exist there) and fails if the pin goes missing or the phase-trace item claims AC5. The AC5 review reading itself is a local Done gate item that binds no criterion and stays failing until it is committed.'
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omn25856_ac5_not_delivered.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25856-ac5-review-reading
+  description: 'AC5 is not delivered by this change. The review of omnimarket 6335 and the h053 alarm check run from merged code are not recorded yet; this local Done gate check fails until the reading is committed, so the ticket cannot close on the pin alone.'
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: test -s docs/evals/omn-25856-ac5-review-reading.md
+    cwd: .
+- id: dod-omn25856-ac5-6335-merged
+  description: 'First half of AC5, read at the local Done gate: omnimarket 6335 reads merged. The clean-review and h053 alarm-check halves are settled by that pull request and its own checks; this item reads red until 6335 merges.'
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: onex scm pr-view OmniNode-ai/omnimarket#6335 | grep -q '"state":"MERGED"'
+    cwd: .
+- id: dod-omn25856-ac5-hosted-shape
+  description: 'Hosted shape of AC5: the contract reads omnimarket 6335 as merged at the local Done gate and binds no local-gate item to a criterion. The clean-review and h053 alarm-check halves of AC5 stay settled by that pull request and its own checks. The tests also read ci.yml and the pre-commit configuration, which the verifier does not lay over the merge base, so the control fails there (no Closer criteria bindings step, no closer-criteria-bindings hook).'
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/contracts/test_omn25856_criteria_bindings_current.py -q --no-cov -n 0 -p no:randomly -k "local_done_gate or ac5 or 6335"
     cwd: .

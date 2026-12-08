@@ -127,3 +127,37 @@ def test_a_checkout_without_the_tick_entry_file_is_refused(tmp_path: Path) -> No
     )
     assert result.status == "failure"
     assert "runtime_host_retention_tick.py" in result.stderr
+
+
+def test_golden_the_job_and_its_logs_stand_under_the_home_not_the_registry_root(
+    tmp_path: Path,
+) -> None:
+    """h101's registry root links to an external volume: launchd opens the logs before the job runs and cannot stand there, so
+    the job ended with exit 78 (EX_CONFIG) and no log. The unit declares a log directory and a launchd root under the home, and the
+    tick still reads the real registry root."""
+    unit = load_units()[UNIT]
+    assert unit["log_directory"] == ".local/state/omni/host-retention-uv-cache"
+    assert unit["launchd_root"] == ".local/state/omni/host-retention-uv-cache"
+    assert unit["tick_omni_home"] == "registry_root"
+    branch = tmp_path / "branch"
+    revision = make_checkout(branch, entry=unit["entry_file"])
+    result = HandlerRegistryUnits(Recorder()).handle(
+        request(
+            tmp_path,
+            unit=UNIT,
+            mode="dry-run",
+            project_path=str(branch),
+            expected_revision=revision,
+            ledger_host_name="h101",
+            path_overrides={"ONEX_SKILL_OVERLAY_ROOTS": str(tmp_path / "roots")},
+        )
+    )
+    assert result.status == "success", result.stderr
+    plist = plist_of(result.rendered)
+    logs = tmp_path / "home/.local/state/omni/host-retention-uv-cache"
+    assert plist["StandardOutPath"] == str(logs / f"{UNIT}.out.log")
+    assert plist["StandardErrorPath"] == str(logs / f"{UNIT}.err.log")
+    assert plist["WorkingDirectory"] == str(logs)
+    assert plist["EnvironmentVariables"]["OMNI_HOME"] == str(logs)
+    args = plist["ProgramArguments"]
+    assert args[args.index("--omni-home") + 1] == str(tmp_path / "omni")

@@ -1,0 +1,96 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: NodeTenantApiKeysHttp
+#
+# POST, GET and DELETE /v1/api-keys, moved from the hosted onex-api (auth_api_keys.py) into the runtime. Every route is
+# behind the gateway's tenant credential (a bearer token or a tenant key); the mount refuses every request before any read
+# or write when none resolves. The routes read and write the same tenant_api_keys table the gateway resolver reads: create
+# stores the sha256 digest only and returns the key once, list never selects the digest, and revoke is scoped to the
+# caller's tenant.
+name: "node_tenant_api_keys_http"
+contract_name: "node_tenant_api_keys_http"
+node_name: "node_tenant_api_keys_http"
+node_type: "EFFECT_GENERIC"
+runtime_profiles:
+  - effects
+contract_version:
+  major: 1
+  minor: 0
+  patch: 0
+node_version: "1.0.0"
+# Experimental until the onex-api cutover: the routes are served by the runtime mount only and declare no bus topics.
+lifecycle: experimental
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles:
+    - effects
+  idempotent: false
+description: >
+  Serves the customer API key routes from the runtime's HTTP port. Resolves the caller with the gateway's credentials
+  (401 when none resolves, 503 when the resolver or the key database is unavailable) and only then acts. POST creates a
+  key for the caller's tenant (201; the key appears in this response only, the table holds its digest; 409 when an active
+  key holds the name). GET lists the caller's own keys, newest first, with no digest. DELETE revokes one of the caller's
+  own keys (200, idempotent; 404 for a key id the caller's tenant does not hold, never 403).
+input_model:
+  name: "ModelTenantApiKeysRequest"
+  module: "omnimarket.nodes.node_tenant_api_keys_http.models"
+  description: "The operation, the request headers the identity resolver reads, the create body and the revoke key id."
+config:
+  api_key:
+    header: "x-api-key"
+    prefix: "onxk_"
+  name:
+    min_length: 1
+    max_length: 255
+  pagination:
+    default_limit: 100
+    max_limit: 1000
+# The identity database. The value is the NAME of the environment variable the runtime fills; no DSN lives here.
+tenant_identity:
+  database:
+    dsn_env: TENANT_IDENTITY_DATABASE_DSN
+runtime_dispatch:
+  external_trigger: true
+  # A request to the runtime's HTTP mount starts this node; no topic, timer or host unit does.
+  on_demand:
+    command: an HTTP request to the runtime mount at /v1/api-keys (POST /v1/api-keys, GET /v1/api-keys, DELETE /v1/api-keys/{key_id})
+    owner: OmniNode Platform Team
+# Runtime-owned HTTP boundary. The mounted app sees the request path unchanged, so the routes below carry the prefix.
+http_mount:
+  factory: "omnimarket.nodes.node_tenant_api_keys_http.handlers.http_app:create_app"
+  path_prefix: "/v1/api-keys"
+http_routes:
+  - operation: create
+    method: POST
+    path: "/v1/api-keys"
+    authorization: tenant
+  - operation: list
+    method: GET
+    path: "/v1/api-keys"
+    authorization: tenant
+  - operation: revoke
+    method: DELETE
+    path: "/v1/api-keys/{key_id}"
+    authorization: tenant
+handler:
+  name: HandlerTenantApiKeys
+  module: omnimarket.nodes.node_tenant_api_keys_http.handlers.handler_tenant_api_keys
+  class: HandlerTenantApiKeys
+  input_model: omnimarket.nodes.node_tenant_api_keys_http.models.model_tenant_api_keys_http.ModelTenantApiKeysRequest
+capabilities:
+  - name: "tenant_api_keys_http"
+    description: "Serve the tenant-gated API key create, list and revoke routes on the runtime's port."
+metadata:
+  transport_type: database
+  description: "The tenant API key routes from the runtime."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-06"
+  ticket: "OMN-26474"
+  tags:
+    - "effect"
+    - "http"
+    - "api-keys"

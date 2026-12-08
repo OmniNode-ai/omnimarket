@@ -112,6 +112,19 @@ def watcher_state_path() -> Path | None:
     return Path(registry_root) / ".claude_scratch" / "pr-watcher" / "state.json"
 
 
+def _has_git(path: Path) -> bool:
+    """Whether ``path`` holds a ``.git``; a directory the process may not enter holds none.
+
+    The registry root's parent can be ``/`` (the runtime image), whose ``/root``
+    is closed to the runtime user: ``Path.exists`` raises PermissionError there
+    where ``False`` is the answer.
+    """
+    try:
+        return (path / ".git").exists()
+    except OSError:
+        return False
+
+
 def canonical_clone(repo: str) -> Path | None:
     """The canonical clone under ``$OMNI_HOME`` for ``owner/name``, when one exists."""
     registry_root = os.environ.get("OMNI_HOME")
@@ -119,11 +132,11 @@ def canonical_clone(repo: str) -> Path | None:
         return None
     name = repo.split("/", 1)[1]
     candidate = Path(registry_root) / name
-    if (candidate / ".git").exists():
+    if _has_git(candidate):
         return candidate
     # OMN-26878: a product clone may sit beside the registry root, not under it.
     sibling = Path(registry_root).parent / name
-    if (sibling / ".git").exists():
+    if _has_git(sibling):
         return sibling
     return None
 
@@ -685,7 +698,7 @@ class DodEvidenceLocalSource:
             if sibling.name not in held and sibling != Path(registry_root)
         )
         for clone in [*children, *beside]:
-            if clone.name == _GOVERNANCE_REPO_NAME or not (clone / ".git").exists():
+            if clone.name == _GOVERNANCE_REPO_NAME or not _has_git(clone):
                 continue
             repo = self.cwd_repo(clone)
             if repo is None or canonical_clone(repo) != clone:
@@ -711,7 +724,7 @@ class DodEvidenceLocalSource:
             return None
         found: list[str] = []
         for clone in sorted(Path(registry_root).iterdir()):
-            if clone.name == _GOVERNANCE_REPO_NAME or not (clone / ".git").exists():
+            if clone.name == _GOVERNANCE_REPO_NAME or not _has_git(clone):
                 continue
             repo = self.cwd_repo(clone)
             if repo is not None and canonical_clone(repo) == clone:
