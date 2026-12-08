@@ -77,7 +77,8 @@ def _owned_correlation_ids(db_path: Path, tenant_id: str) -> frozenset[str] | No
         conn = connect_existing_for_read(db_path)
     except sqlite3.Error as exc:
         raise MeteringRecordsUnavailableError(
-            f"cannot open the local delegation evidence database at {db_path}: {exc}"
+            "metering_store_unreadable",
+            detail=f"cannot open the local delegation evidence database at {db_path}: {exc}",
         ) from exc
     try:
         columns = {
@@ -93,7 +94,8 @@ def _owned_correlation_ids(db_path: Path, tenant_id: str) -> frozenset[str] | No
         ).fetchall()
     except sqlite3.Error as exc:
         raise MeteringRecordsUnavailableError(
-            f"cannot read the tenant's rows of {_EVENTS_TABLE} from {db_path}: {exc}"
+            "metering_store_unreadable",
+            detail=f"cannot read the tenant's rows of {_EVENTS_TABLE} from {db_path}: {exc}",
         ) from exc
     finally:
         conn.close()

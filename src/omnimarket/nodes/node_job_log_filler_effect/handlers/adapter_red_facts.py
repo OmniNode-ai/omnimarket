@@ -58,6 +58,9 @@ _MARKERS = (
     "Traceback",
 )
 _GROUP = "##[group]"
+_ENDGROUP = "##[endgroup]"
+_GENERIC_EXIT = re.compile(r"##\[error\]Process completed with exit code \d+")
+_CONTEXT_LINES = 8
 _ERROR = "##[error]"
 
 
@@ -118,11 +121,20 @@ def build_record(
         first_error = next(
             (i for i, line in enumerate(lines) if _ERROR in line), len(lines)
         )
-        for line in reversed(lines[:first_error]):
-            if _GROUP in line:
-                failing_step = line.split(_GROUP, 1)[1].strip() or None
+        group_start = 0
+        for index in range(first_error - 1, -1, -1):
+            if _GROUP in lines[index]:
+                failing_step = lines[index].split(_GROUP, 1)[1].strip() or None
+                group_start = index + 1
                 break
         kept = [line for line in lines if _is_failure_line(line)]
+        if kept and all(_GENERIC_EXIT.search(line) for line in kept):
+            context = [
+                line
+                for line in lines[group_start:first_error]
+                if line.strip() and _ENDGROUP not in line
+            ]
+            kept = [*context[-_CONTEXT_LINES:], *kept]
         if not kept:
             kept = [line for line in lines if line.strip()]
         kind = "log_lines"

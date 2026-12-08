@@ -296,15 +296,6 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/test_golden_chain_projection_goal_trace_writer.py -k "failure_notice or no_known_source" -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
-- id: dod-omn24562-alarm-one-sender
-  description: 'AC1 (replaces AC16, retired): two hosts with their own ledger copy and delivery state send one quiet-host post when a sender host is declared, a non-sender host still sends tick-liveness, and with no sender declared both hosts send (failing control: at the merge base the first test reads two posts).'
-  source: manual
-  binds_ac:
-  - AC1
-  checks:
-  - check_type: test_passes
-    check_value: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_lab_wide_alarm_one_sender_omn24562.py -q -n 0 --no-cov -p no:cacheprovider
-    cwd: .
 - id: dod-omn24562-guard-exit69-retry
   description: 'AC16: one read that exits 69 is retried and judged, two leave the guard unchecked with nothing sent (failing control: the two-refusal test fails if the guard clears unread, the one-refusal test fails if the retry is dropped).'
   source: manual
@@ -504,9 +495,52 @@ dod_evidence:
     reason: 'The live ticket OMN-24562 carries AC1 only, so AC16 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-guard-exit69-retry still runs its own tests.'
     retired_by: q-redomnima6993-2056c
     retired_at: '2026-12-05T22:10:00Z'
+- id: dod-omn24562-alarm-one-sender
+  description: 'AC16: two hosts with their own ledger copy and delivery state send one quiet-host post when a sender host is declared, a non-sender host still sends tick-liveness, and with no sender declared both hosts send (failing control: at the merge base the first test reads two posts).'
+  source: manual
+  binds_ac:
+  - AC16
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_lab_wide_alarm_one_sender_omn24562.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn24562-alert-channel-post-policy
+  description: 'AC1: the alert channel posts only through the declared post policy overlay (a lab-wide condition seen by four hosts posts once, a self-healing host-drift message and a detector read failure post nothing, an episode open over a day is ticketed instead of re-posted, a cleared condition posts one resolved message), on both the lab alarm delivery and the silent failure alarm send (failing control: at the merge base the policy modules do not exist and both test files fail at collection with ImportError).'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_alarm_deliver_effect/test_post_policy.py tests/nodes/node_silent_failure_alarm_effect/test_post_policy_gate.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+  supersedes_ac_binding:
+  - item: dod-omn24562-alarm-one-sender
+    label: AC16
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 now carries AC1 only (the ruling mechanism criterion), so AC16 is no longer on it: a criterion this contract declared on its own for a merged or separate change. dod-omn24562-alarm-one-sender still runs its own checks.'
+    retired_by: q-auto7054-0956
+    retired_at: '2026-12-04T10:50:00Z'
+- id: dod-omn24562-silent-failure-post-policy-gate
+  description: 'The silent failure alarm send goes through the declared alert post policy gate (failing control: at the merge base the policy modules do not exist and the test file fails at collection with ImportError). Carries the retirement of dod-omn24562-alert-channel-post-policy from AC13, which the live ticket no longer carries; it binds no criterion itself, so no retirement cycle forms.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_post_policy_gate.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+  supersedes_ac_binding:
+  - item: dod-omn24562-alert-channel-post-policy
+    label: AC13
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 now carries AC1 only (the ruling mechanism criterion), so AC13 is no longer on it: a criterion this contract declared on its own for a merged or separate change. dod-omn24562-alert-channel-post-policy still runs its own checks.'
+    retired_by: q-redomnima7054-0041c
+    retired_at: '2026-12-06T01:40:00Z'
 context:
   ac_binding_provenance:
     dod-omn24562-outbox-flush-runtime-trigger:
     - label: AC1
       criterion_hash: 776c6d20ff3cd3fcc63052e9c32d554fdd267fa950c69ac0b4e54f16a2cd6ac6
       proposed_by: q-redomnima6993-2056c
+    dod-omn24562-alert-channel-post-policy:
+    - label: AC1
+      criterion_hash: 776c6d20ff3cd3fcc63052e9c32d554fdd267fa950c69ac0b4e54f16a2cd6ac6
+      proposed_by: q-redomnima7054-1518c

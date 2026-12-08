@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.onex_cli import ONEX_ARGV
+
 pytestmark = pytest.mark.e2e
 
 
@@ -20,7 +22,7 @@ def test_unattended_setup_never_opens_a_hidden_terminal_prompt(tmp_path: Path) -
     master, slave = pty.openpty()
     process = subprocess.Popen(
         [
-            str(Path(sys.executable).parent / "onex"),
+            *ONEX_ARGV,
             "setup",
             "--action",
             "install",

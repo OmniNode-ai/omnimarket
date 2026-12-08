@@ -46,7 +46,20 @@ def _resolve(dotted: str) -> object:
 
 def _entries() -> list[ModelMcpToolEntry]:
     mcp = _contract()["mcp"]
-    return [ModelMcpToolEntry.model_validate(raw) for raw in mcp["tools"]]
+    # The registry entry mirrors the fields the server reads; the access class is the contract's own
+    # (core#2412, OMN-26811) and is asserted below.
+    return [
+        ModelMcpToolEntry.model_validate(
+            {key: value for key, value in raw.items() if key != "access_class"}
+        )
+        for raw in mcp["tools"]
+    ]
+
+
+def test_delegate_tool_declares_an_access_class() -> None:
+    """Every MCP tool entry carries a read, write or destructive access class; a delegation records a result."""
+    classes = [raw["access_class"] for raw in _contract()["mcp"]["tools"]]
+    assert classes == ["write"]
 
 
 def test_contract_exposes_exactly_the_delegate_tool() -> None:

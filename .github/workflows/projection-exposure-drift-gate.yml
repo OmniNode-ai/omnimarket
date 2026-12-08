@@ -57,6 +57,9 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  UV_VERSION: "0.8.3"
+
 jobs:
   projection-exposure-drift-gate:
     name: Projection Exposure Drift Gate
@@ -69,6 +72,8 @@ jobs:
 
       - name: Set up uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
+        with:
+          version: ${{ env.UV_VERSION }}
 
       - name: Run projection exposure⇄column drift gate (full src tree, fail-on-omission)
         run: |
