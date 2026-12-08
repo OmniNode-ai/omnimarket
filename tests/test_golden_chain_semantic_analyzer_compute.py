@@ -14,6 +14,11 @@ from uuid import UUID
 
 import pytest
 from omnibase_core.container import ModelONEXContainer
+
+pytest.importorskip(
+    "omnimemory", reason="omninode-memory ships in the memory extra (OMN-26961)"
+)
+
 from omnimemory.enums import EnumEntityExtractionMode
 from omnimemory.models.config import (
     ModelHandlerSemanticComputeConfig,

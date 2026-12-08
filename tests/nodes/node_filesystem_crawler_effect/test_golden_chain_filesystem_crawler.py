@@ -23,6 +23,11 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
+
+pytest.importorskip(
+    "omnimemory", reason="omninode-memory ships in the memory extra (OMN-26961)"
+)
+
 from omnimemory.enums.crawl.enum_crawler_type import EnumCrawlerType
 
 from omnimarket.nodes.node_filesystem_crawler_effect.handlers.handler_filesystem_crawler import (

@@ -26,6 +26,11 @@ from typing import Any
 
 import pytest
 from omnibase_core.enums.intelligence.enum_intent_class import EnumIntentClass
+
+pytest.importorskip(
+    "omnimemory", reason="omninode-memory ships in the memory extra (OMN-26961)"
+)
+
 from omnimemory.models.events import (
     ModelIntentClassifiedEvent as MemoryModelIntentClassifiedEvent,
 )

@@ -13,6 +13,12 @@ from __future__ import annotations
 
 from uuid import uuid4
 
+import pytest
+
+pytest.importorskip(
+    "omnimemory", reason="omninode-memory ships in the memory extra (OMN-26961)"
+)
+
 from omnimarket.nodes.node_filesystem_crawler_effect.models.model_content_discovered_event import (
     EnumContentSourceType,
     ModelContentDiscoveredEvent,

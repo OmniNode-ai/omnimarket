@@ -10,6 +10,10 @@ from pathlib import Path
 import pytest
 import yaml
 
+pytest.importorskip(
+    "omnimemory", reason="omninode-memory ships in the memory extra (OMN-26961)"
+)
+
 from omnimarket.nodes.node_similarity_compute.models import (
     ModelHandlerSimilarityComputeConfig,
     ModelSimilarityComputeRequest,

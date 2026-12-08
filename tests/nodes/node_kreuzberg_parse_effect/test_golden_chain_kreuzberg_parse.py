@@ -24,6 +24,10 @@ from uuid import uuid4
 
 import pytest
 
+pytest.importorskip(
+    "omnimemory", reason="omninode-memory ships in the memory extra (OMN-26961)"
+)
+
 from omnimarket.nodes.node_kreuzberg_parse_effect.clients.client_kreuzberg import (
     KreuzbergExtractionError,
     KreuzbergExtractResult,

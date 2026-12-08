@@ -20,6 +20,10 @@ from omnibase_core.models.events import (
     ModelIntentQueryResponseEvent,
 )
 
+pytest.importorskip(
+    "omnimemory", reason="omninode-memory ships in the memory extra (OMN-26961)"
+)
+
 from omnimarket.nodes.node_intent_query_effect.handlers import HandlerIntentQuery
 from omnimarket.nodes.node_intent_query_effect.models import (
     ModelHandlerIntentQueryConfig,

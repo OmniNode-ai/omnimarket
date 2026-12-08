@@ -17,6 +17,12 @@ from __future__ import annotations
 
 import inspect
 
+import pytest
+
+pytest.importorskip(
+    "omnimemory", reason="omninode-memory ships in the memory extra (OMN-26961)"
+)
+
 from omnimarket.nodes.node_kreuzberg_parse_effect.handlers.handler_kreuzberg_parse import (
     HandlerKreuzbergParse,
 )
