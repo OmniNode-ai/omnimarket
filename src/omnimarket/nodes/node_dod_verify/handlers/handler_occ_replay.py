@@ -692,6 +692,8 @@ class HandlerOccReplay:
             if key not in {"VIRTUAL_ENV", "ONEX_EVIDENCE_ROOT"}
         }
         env["OMNI_HOME"] = str(home)
+        # The hosted verifier refuses without DOD_VERIFY_START_BUDGET_S (no default);
+        # the environment copied above already carries the overlay's value to the child.
         env["DOD_VERIFY_ALLOW_STALE_PRODUCT_CLONE"] = "1"
         # OMN-20858: a merged head is not verified against its ticket's criteria
         # as they read today.

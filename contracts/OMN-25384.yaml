@@ -29,3 +29,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/ci/test_delegation_gate_reads_dev_omn25384.py tests/test_delegation_nightly_placement.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn25384-nightlies-fail-fast-no-runner
+  description: The three arch-amd64 delegation nightlies (regression, rung-eval, terminal-join) set cancel-in-progress true and start with a runner-available job that fails when no online runner carries omnibase-ci and arch-amd64, so a queued run no longer holds the concurrency group for 24 hours. The fixture test runs each job's own script against stub runner lists. A list with an online arch-amd64 runner passes, and offline-only, wrong-label-only and empty lists fail.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/ci/test_delegation_nightlies_runner_available_omn25384.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
