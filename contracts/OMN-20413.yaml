@@ -41,6 +41,11 @@ requirements:
     acceptance:
       - id: AC8
         statement: 'AC8: the census counts 186 files against the ratchet row of 186 -- falsifier: uv run pytest tests/unit/validators/test_ledger_file_census.py -q --no-cov -k at_or_under_its_ratchet_row fails at the base head with ratchet-grew omnimarket=188>186'
+  - id: req-omn20413-ruling-route-total-timeout
+    statement: The ruling-route whole-read bound test follows the model, whose total_timeout_seconds defaults to the ceiling when absent instead of accepting None.
+    acceptance:
+      - id: AC9
+        statement: 'AC9: an absent total_timeout_seconds reads as MAX_TOTAL_TIMEOUT_SECONDS -- falsifier: uv run pytest tests/unit/nodes/node_ruling_register_effect/test_total_timeout_and_command_prefix.py -q --no-cov fails at the merge base'
 evidence_requirements:
   - kind: tests
     description: The deploy-gate run step hands the validator the title and the body, and the validator stays at its pin and mode.
@@ -141,3 +146,12 @@ dod_evidence:
         cwd: .
     binds_ac:
       - AC8
+  - id: dod-omn20413-ac9-ruling-route-total-timeout
+    description: The ruling-route total timeout test builds the route without the key and expects the ceiling, as the model defaults it.
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/unit/nodes/node_ruling_register_effect/test_total_timeout_and_command_prefix.py -q -p no:randomly --no-cov
+        cwd: .
+    binds_ac:
+      - AC9
