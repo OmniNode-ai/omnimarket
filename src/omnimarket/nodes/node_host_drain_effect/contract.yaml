@@ -79,6 +79,7 @@ output_model:
 terminal_event: onex.evt.omnimarket.host-drain-completed.v1
 
 runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.host-drain-requested.v1
   external_trigger: "python -m omnimarket.nodes.node_host_drain_effect (runtime_host_drain.py), which reads the overlay, runs HandlerHostDrain.handle for the drain verb and prints the result"
   on_demand:
     command: uv run python -m omnimarket.nodes.node_host_drain_effect --help
@@ -138,4 +139,3 @@ requires_external_dependencies: true
 
 metadata:
   ticket: OMN-22905
-  transport_type: local
