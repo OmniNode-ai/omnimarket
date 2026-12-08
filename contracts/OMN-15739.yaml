@@ -53,5 +53,13 @@ dod_evidence:
     execution_scope: "local_done_gate"
     checks:
       - check_type: "command"
-        check_value: "onex run-node node_gateway_command_door_effect --help"
+        check_value: "curl -s \"${LAB_QWEN_BASE_URL}/models\" | grep -q Qwen4-35B-A3B"
+        cwd: "."
+  - id: "dod-omn15739-deploy-gate-reads-the-change"
+    description: "The merged head carries the poller the door's runtime side runs."
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "command"
+        check_value: "bash -c 'gh api \"repos/OmniNode-ai/omnimarket/contents/src/omnimarket/nodes/node_gateway_command_door_effect/runtime_poller.py?ref=$(git rev-parse HEAD)\" --jq .content | base64 -d | grep -c RuntimePoller'"
         cwd: "."
