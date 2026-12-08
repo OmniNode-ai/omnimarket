@@ -1,0 +1,135 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+"""A lane with no Slack channel still attaches the stall alert consumer (OMN-19998).
+
+The integration runtime on omni-201 was unhealthy every 30 s for four days with
+``projection_attachment: 1/9 declared projection(s) have no attached consumer``
+naming this node. Its container holds no ``SLACK_CHANNEL_ID``, the contract
+declared that secret ``required: true``, and the runtime's required-secret gate
+(``gate_manifest_on_required_secrets``) removes any contract whose required
+secret is absent before it joins a consumer group. The health monitor reads the
+full discovery manifest, so it counted the gated node as a projection with no
+consumer.
+
+The handler already owns a missing channel: the decision is recorded as
+undelivered on the terminal event and logged, never swallowed. The contract
+therefore must not gate attachment on that secret.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from omnimarket.models.enum_consumer_flow_state import EnumConsumerFlowState
+from omnimarket.nodes.node_consumer_flow_stall_alert_effect.handlers import (
+    HandlerConsumerFlowStallAlert,
+)
+from omnimarket.nodes.node_consumer_flow_stall_alert_effect.models import (
+    ModelConsumerFlowStallAlertTrigger,
+    ModelFlowWindowObservation,
+    load_stall_alert_policy,
+)
+
+NODE_ROOT = (
+    Path(__file__).resolve().parents[1]
+    / "src"
+    / "omnimarket"
+    / "nodes"
+    / "node_consumer_flow_stall_alert_effect"
+)
+CONTRACT_PATH = NODE_ROOT / "contract.yaml"
+HANDLER_MODULE = (
+    "omnimarket.nodes.node_consumer_flow_stall_alert_effect.handlers."
+    "handler_consumer_flow_stall_alert"
+)
+_EPOCH = datetime(2026, 12, 1, 1, 0, tzinfo=UTC)
+_WINDOW = timedelta(minutes=1)
+
+
+def _runtime_required_secrets(contract: dict[str, Any]) -> tuple[str, ...]:
+    """The runtime's own rule (discovery._extract_required_secrets): ``required is True``."""
+    secrets = contract.get("secrets")
+    if not isinstance(secrets, dict):
+        return ()
+    return tuple(
+        sorted(
+            name
+            for name, declaration in secrets.items()
+            if isinstance(declaration, dict) and declaration.get("required") is True
+        )
+    )
+
+
+class _Reader:
+    def __init__(self, history: tuple[ModelFlowWindowObservation, ...]) -> None:
+        self._history = history
+
+    def read_history(
+        self, *, consumer_group: str, topic: str, limit: int
+    ) -> tuple[ModelFlowWindowObservation, ...]:
+        return self._history[-limit:]
+
+
+@pytest.mark.unit
+def test_the_channel_secret_does_not_gate_attachment() -> None:
+    contract = yaml.safe_load(CONTRACT_PATH.read_text(encoding="utf-8"))
+    assert "SLACK_CHANNEL_ID" in contract["secrets"]
+    assert "SLACK_CHANNEL_ID" not in _runtime_required_secrets(contract)
+
+
+@pytest.mark.unit
+def test_no_channel_records_the_alert_undelivered_by_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        HANDLER_MODULE + ".resolve_api_key_loop_safe", lambda *_a, **_kw: None
+    )
+    policy = load_stall_alert_policy(CONTRACT_PATH)
+    history = tuple(
+        ModelFlowWindowObservation(
+            window_start=_EPOCH + i * _WINDOW,
+            window_end=_EPOCH + (i + 1) * _WINDOW,
+            flow_state=EnumConsumerFlowState.STALLED,
+            messages_in=397,
+            messages_out=0,
+            messages_dlq=16,
+            handler_errors=0,
+        )
+        for i in range(policy.confirm_windows)
+    )
+    published: list[tuple[str, bytes]] = []
+    handler = HandlerConsumerFlowStallAlert(
+        event_publisher=lambda topic, payload: published.append((topic, payload)),
+        window_reader=_Reader(history),
+    )
+    evaluation = handler.handle(
+        ModelConsumerFlowStallAlertTrigger.model_validate(
+            {
+                "rows_upserted": 1,
+                "flow_rows": [
+                    {
+                        "consumer_group": "group",
+                        "topic": "topic",
+                        "window_start": (_EPOCH + _WINDOW).isoformat(),
+                        "window_end": (_EPOCH + 2 * _WINDOW).isoformat(),
+                        "flow_state": "STALLED",
+                        "messages_in": 397,
+                        "messages_out": 0,
+                        "messages_dlq": 16,
+                        "handler_errors": 0,
+                    }
+                ],
+                "projected": True,
+            }
+        )
+    )
+    assert published == []
+    assert evaluation.alerts_undelivered == 1
+    error = evaluation.deliveries[0].error
+    assert error is not None
+    assert "SLACK_CHANNEL_ID" in error
