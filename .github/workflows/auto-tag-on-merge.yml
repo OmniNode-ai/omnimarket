@@ -41,6 +41,9 @@ concurrency:
 # left byte-unchanged for whatever still calls it. Precedent and shape:
 # omnibase_core#1703 and omnibase_spi#308, under OMN-18658.
 
+env:
+  UV_VERSION: "0.8.3"
+
 jobs:
   auto-tag:
     if: >-
@@ -200,6 +203,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
         with:
+          version: ${{ env.UV_VERSION }}
           python-version: '3.12'
 
       - name: Decide, apply and push the dev reopen
