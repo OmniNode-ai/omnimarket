@@ -124,6 +124,9 @@ from omnimarket.enums.enum_delegation_acceptance import (
 from omnimarket.enums.enum_delegation_context_strategy import (
     EnumDelegationContextStrategy,
 )
+from omnimarket.enums.enum_delegation_end_of_ladder_reason import (
+    EnumDelegationEndOfLadderReason,
+)
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
 from omnimarket.enums.enum_probe_rung_credential import EnumProbeRungCredential
 from omnimarket.enums.enum_usage_source import EnumUsageSource
@@ -182,15 +185,19 @@ from omnimarket.handlers.routing.delegation_backend_resolution import (
 )
 from omnimarket.handlers.routing.input_token_bound import clamp_max_tokens
 from omnimarket.handlers.routing.local_byok_route import (
+    LocalModelRecheck,
     is_registered_named_connection_route,
+    local_model_tests_recorded,
     model_budget_backend,
     model_output_budget,
     next_chosen_model_byok_route,
     next_registered_byok_route,
+    recheck_failed_local_models,
     registered_byok_routes,
     registered_byok_tier_name,
     registered_local_model_routes,
     resolve_pinned_byok_route,
+    skipped_local_model_routes,
     substitute_any_registered_byok_route,
     substitute_local_byok_route,
     with_byok_model,
@@ -561,6 +568,12 @@ _NON_RETRYABLE_TRANSPORT_FAILURE_CLASSES: frozenset[EnumDelegationFailureClass] 
             # capacity problem.
             EnumDelegationFailureClass.PROVIDER_CREDENTIAL_MISSING,
             EnumDelegationFailureClass.INVALID_JSON,
+            # OMN-26620 Amendment 23 (AC117): a 403 that names no bad key is now
+            # PROVIDER_ACCOUNT_REFUSED rather than PROVIDER_AUTH_FAILED. It keeps
+            # the stop a 403 always had: asking another rung cannot change what
+            # the provider said about this account, and climbing past it would
+            # run a customer's task on a credential that is not theirs.
+            EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED,
         }
     )
 )
@@ -944,7 +957,18 @@ def _record_run_step_calls(
                 else "provider_call_failed"
             )
         ),
-        reason=result.error_message or None,
+        reason=result.error_message or file_tool_calls_summary(result),
+    )
+
+
+def file_tool_calls_summary(result: ModelLlmDelegationCallResult) -> str | None:
+    """OMN-19998: the receipt line naming each read-only file tool call and its outcome."""
+    if not result.file_tool_calls:
+        return None
+    return "file tools: " + "; ".join(
+        f"{c['name']}({c['arguments'].get('path', '')}) "
+        + ("ok" if c["ok"] else f"refused: {c['error']}")
+        for c in result.file_tool_calls
     )
 
 
@@ -1129,6 +1153,7 @@ def _is_retryable_transport_failure(
 _TYPED_ACCOUNT_OR_MODEL_REFUSALS: frozenset[EnumDelegationFailureClass] = frozenset(
     {
         EnumDelegationFailureClass.PROVIDER_BILLING,
+        EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED,
         EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND,
     }
 )
@@ -1740,6 +1765,10 @@ def _injected_probe_fault_result(
 # OMN-21310: the rungs the dispatch running in this context skipped because
 # they were reached with less than their floor left. They are named on the
 # result as ``skipped_rungs``, never listed as attempts of their models.
+#: OMN-26620 AC97: what the run found about local models that failed a test.
+_LOCAL_NOTES: ContextVar[list[str] | None] = ContextVar(
+    "delegation_local_model_notes", default=None
+)
 _RUNG_SKIPS: ContextVar[list[dict[str, object]] | None] = ContextVar(
     "rung_skips", default=None
 )
@@ -1827,6 +1856,7 @@ class LocalDelegationDispatchPort:
         evidence_db: DatabaseAdapter | None = None,
         evidence_db_path: Path | None = None,
         effect_process_boundary: bool = True,
+        file_tools_root: Path | None = None,
         roi_db: DatabaseAdapter | None = None,
         roi_overlay_reader: Callable[[str], ModelRoutingRoiOverlay | None]
         | None = None,
@@ -1912,6 +1942,8 @@ class LocalDelegationDispatchPort:
         else:
             self._evidence_db = resolve_local_delegation_evidence_db()
         self._effect_process_boundary = effect_process_boundary
+        # OMN-19998: the folder the model may read, read-only; None offers no tools.
+        self._file_tools_root = file_tools_root
         # OMN-14001 — the first closed platform learning loop. The ROI overlay is
         # read from the ``context_roi_scores`` projection and threaded (as a pure
         # input) into the routing authority so a proven-failing tier is demoted
@@ -2167,14 +2199,19 @@ class LocalDelegationDispatchPort:
         prompt_token = _ACTIVE_PROMPT.set(prompt)
         try:
             token = _RUNG_SKIPS.set(skipped_rungs)
+            local_notes: list[str] = []
+            notes_token = _LOCAL_NOTES.set(local_notes)
             try:
                 result = await self._dispatch_rungs(**kwargs)
             finally:
                 _RUNG_SKIPS.reset(token)
+                _LOCAL_NOTES.reset(notes_token)
         finally:
             _ACTIVE_PROMPT.reset(prompt_token)
         if skipped_rungs and "skipped_rungs" not in result:
             result = {**result, "skipped_rungs": skipped_rungs}
+        if local_notes:
+            result = {**result, "local_model_notes": local_notes}
         return result
 
     async def _dispatch_rungs(
@@ -2340,6 +2377,21 @@ class LocalDelegationDispatchPort:
         probe_walk = _ACTIVE_PROBE_LADDER.get()
         chosen_first: ModelResolvedDelegationBackend | None = None
         ladder_fallback: ModelResolvedDelegationBackend | None = None
+        # OMN-26620 AC97 point 7: before any local model is read as failed, ask
+        # again about those that failed over five minutes ago. Off the event
+        # loop: a server that does not answer holds the question for 3 seconds.
+        rechecked: tuple[LocalModelRecheck, ...] = ()
+        # Amended 2026-12-07 (OMN-26620, Tests Split 7/20 on #7450): only when a
+        # test was recorded. The thread hop yields the event loop, which let a
+        # second run's preparation interleave with this one's and spend both
+        # runs' budgets before either reached its model.
+        if (
+            backend_id is None
+            and model is None
+            and probe_walk is None
+            and local_model_tests_recorded()
+        ):
+            rechecked = await asyncio.to_thread(recheck_failed_local_models)
         if backend_id is None and probe_walk is None:
             # OMN-19442: a customer's one declared local model answers a class
             # whose own local rung they did not declare, where the terminus
@@ -2453,6 +2505,12 @@ class LocalDelegationDispatchPort:
         if backend_id is None and model is None and probe_walk is None:
             selection = selected_model_routes(task_type)
         selected_ids = frozenset(route.backend_id for route in selection)
+        # OMN-26620 AC97: a local model that failed its last test answers no
+        # unpinned run, whichever way the run would have reached it.
+        local_skips: tuple[ModelResolvedDelegationBackend, ...] = ()
+        if backend_id is None and model is None and probe_walk is None:
+            local_skips = skipped_local_model_routes(task_type)
+        local_skip_ids = frozenset(route.backend_id for route in local_skips)
         # A selected key may answer on another rung's id (OMN-17373 credential
         # substitution); it is still the developer's own selected key.
         selected_refs = frozenset(
@@ -2460,6 +2518,8 @@ class LocalDelegationDispatchPort:
         )
 
         def is_selected(candidate: ModelResolvedDelegationBackend) -> bool:
+            if candidate.backend_id in local_skip_ids:
+                return False
             return not selected_ids or (
                 candidate.backend_id in selected_ids
                 or (
@@ -2468,7 +2528,7 @@ class LocalDelegationDispatchPort:
                 )
             )
 
-        if selected_ids:
+        if selection:
             if not is_selected(backend):
                 backend = selection[0]
             if not is_selected(ladder_entry):
@@ -2610,7 +2670,7 @@ class LocalDelegationDispatchPort:
         # ``_resolve_next_backend``'s docstring. Without this, two routing
         # tiers that declare the same concrete backend for a task type made
         # escalation a functional no-op (identical backend+model re-attempted).
-        excluded_backend_refs: set[str] = set()
+        excluded_backend_refs: set[str] = set(local_skip_ids)
         # OMN-21059: every (backend_id, model_id) of a customer key already
         # attempted in THIS dispatch, so the walk through a key's chosen models
         # ends with the list. ``excluded_backend_refs`` cannot say this: it names
@@ -2693,6 +2753,34 @@ class LocalDelegationDispatchPort:
             else None
         )
         route_skips: list[dict[str, object]] = []
+        # OMN-26620 AC97: the result names each local model left out, and why.
+        local_skip_rows: list[dict[str, object]] = [
+            {
+                "tier": _routing_tier_name(route),
+                "backend_id": route.backend_id,
+                "model_id": route.model_id,
+                "rule": "last_test_failed",
+                "reason": (
+                    f"local model {route.model_id} skipped: still not answering"
+                    if any(
+                        not check.back
+                        and check.model_id == route.model_id
+                        and route.endpoint_ref.startswith(check.base_url + "/")
+                        for check in rechecked
+                    )
+                    else f"local model {route.model_id} skipped: it failed its "
+                    "last test; it is used again when a test passes"
+                ),
+            }
+            for route in local_skips
+        ]
+        skipped_rungs.extend(local_skip_rows)
+        local_notes = _LOCAL_NOTES.get()
+        if local_notes is not None:
+            local_notes.extend(
+                f"{check.model_id} is back online" for check in rechecked if check.back
+            )
+            local_notes.extend(str(row["reason"]) for row in local_skip_rows)
         # OMN-23180: the contract's smallest size band that may reach a paid
         # rung. A pin and a probe ladder decide the rung themselves, as above.
         band_rule_applies = pinned_backend_id is None and probe_walk is None
@@ -2780,6 +2868,57 @@ class LocalDelegationDispatchPort:
         config_swap_counts: dict[tuple[str, str], int] = {}
         swapped_configuration: ModelAttemptConfiguration | None = None
         swapped_key: tuple[str, str] | None = None
+        # With every selected model skipped there is nothing left to ask: an
+        # unselected rung does not stand in (OMN-23413 AC22).
+        if local_skips and not selection:
+            message = "; ".join(str(row["reason"]) for row in local_skip_rows)
+            self._project_refusal(
+                correlation_id=correlation_id,
+                task_type=task_type,
+                endpoint_ref=local_skips[0].endpoint_ref,
+                model_id=local_skips[0].model_id,
+                prompt=prompt,
+                source_session_id=source_session_id,
+                tenant_id=resolved_tenant_id,
+                failure_message=message,
+                attribution=attribution,
+                trace_id=trace_id,
+                queue_wait_ms=queue_wait_ms,
+                started_monotonic=dispatch_started,
+                returned_reason=EnumDelegationEndOfLadderReason.NO_RUNG_REACHABLE,
+            )
+            run_steps.terminal(
+                succeeded=False,
+                backend_id=local_skips[0].backend_id,
+                model_id=local_skips[0].model_id,
+            )
+            return {
+                "status": "failed",
+                "content": "",
+                "delegated_to": local_skips[0].endpoint_ref,
+                "model_name": local_skips[0].model_id,
+                "quality_gate_passed": False,
+                "quality_score": 0.0,
+                "quality_gates_failed": [message],
+                "error_message": message,
+                "delegation_latency_ms": 0,
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "total_tokens": 0,
+                "correlation_id": str(correlation_id),
+                "escalation_count": 0,
+                "cost_usd": 0.0,
+                "attempts": attempts,
+                # OMN-23165: no model could be called, so the caller does the
+                # task; these two facts are how the handler knows it.
+                "attempts_count": 0,
+                "terminal_failure_reason": (
+                    EnumDelegationEndOfLadderReason.NO_RUNG_REACHABLE.value
+                ),
+                "skipped_rungs": list(skipped_rungs),
+                "provenance": None,
+            }
+
         while True:
             attempt_temperature, attempt_max_tokens = temperature, max_tokens
             if swapped_configuration is not None and swapped_key == (
@@ -3651,6 +3790,7 @@ class LocalDelegationDispatchPort:
                     prompt=prompt,
                     source_session_id=source_session_id,
                     attribution=attribution,
+                    provenance=provenance,
                     tenant_id=resolved_tenant_id,
                     quality_passed=False,
                     failure_message=transport_failure_message,
@@ -4172,6 +4312,7 @@ class LocalDelegationDispatchPort:
                     prompt=prompt,
                     source_session_id=source_session_id,
                     attribution=attribution,
+                    provenance=provenance,
                     tenant_id=resolved_tenant_id,
                     quality_passed=True,
                     failure_message="",
@@ -4524,6 +4665,7 @@ class LocalDelegationDispatchPort:
                     prompt=prompt,
                     source_session_id=source_session_id,
                     attribution=attribution,
+                    provenance=provenance,
                     tenant_id=resolved_tenant_id,
                     quality_passed=False,
                     failure_message=gate_failure_message,
@@ -5605,6 +5747,9 @@ class LocalDelegationDispatchPort:
             # OMN-18989 may have upgraded this to a provider-native json_schema
             # constraint over the declared contract; see above.
             response_format=effective_response_format,
+            file_tools_root=(
+                None if self._file_tools_root is None else str(self._file_tools_root)
+            ),
             # OMN-15482: the caller's sampling temperature, falling back to the
             # effect model's OWN declared default (read off the model, not
             # re-typed here, so the two can never drift apart). This
@@ -6251,6 +6396,7 @@ class LocalDelegationDispatchPort:
         trace_id: UUID | None = None,
         queue_wait_ms: int | None = None,
         started_monotonic: float | None = None,
+        provenance: ModelDelegationProvenance | None = None,
     ) -> None:
         """Materialize a delegation_events row via the canonical projection.
 
@@ -6382,6 +6528,10 @@ class LocalDelegationDispatchPort:
         for key, value in (attribution or {}).items():
             if key in _EVIDENCE_ATTRIBUTION_KEYS and value:
                 payload[key] = value
+        # OMN-26620 AC56: the projection types a synthetic run (a model check,
+        # a probe) as experiment from this; without it the run counts as real.
+        if provenance is not None:
+            payload["provenance"] = provenance.model_dump(mode="json")
         # OMN-19448: accepted runs mirror the runtime's completed/usable pair.
         # OMN-19448: failed runs need gate-branch evidence this payload lacks.
         if quality_passed:
@@ -6577,8 +6727,12 @@ class LocalDelegationDispatchPort:
         trace_id: UUID | None = None,
         queue_wait_ms: int | None = None,
         started_monotonic: float | None = None,
+        returned_reason: EnumDelegationEndOfLadderReason | None = None,
     ) -> None:
         """Record a run refused before any rung was dispatched (OMN-21305).
+
+        With ``returned_reason`` the run had no model it could call and went
+        back to its caller (OMN-23165); the row says so instead of a refusal.
 
         The terminal carries no attempts and declares ``refused_before_dispatch``,
         the one cause the OMN-19004 construction guard allows with a zero count,
@@ -6605,6 +6759,13 @@ class LocalDelegationDispatchPort:
             "attempts_count": 0,
             "terminal_failure_cause": (
                 EnumDelegationTerminalFailureCause.REFUSED_BEFORE_DISPATCH.value
+                if returned_reason is None
+                else EnumDelegationTerminalFailureCause.RETURNED_TO_CALLER.value
+            ),
+            **(
+                {}
+                if returned_reason is None
+                else {"terminal_failure_reason": returned_reason.value}
             ),
             "metrics": {
                 "input_tokens": 0,

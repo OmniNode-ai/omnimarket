@@ -682,6 +682,30 @@ class PostgresWorkLedgerQueryReader:
             has_more=len(entries) > query.limit,
         )
 
+    def read_rulings_since(self, *, lane: str, since: datetime | None) -> Any:
+        """The direct ruling lookup of a lane (OMN-18645): indexed reads, never a window parse."""
+        from omnimarket.nodes.node_work_ledger_query_effect.handlers import (
+            work_ledger_ruling_lookup as rulings,
+        )
+
+        names = rulings.required_names(
+            self._source.relation, self._source.latest_relation
+        )
+        return rulings.postgres_rulings_since(
+            self._query, names, lane=lane, since=since
+        )
+
+    def read_ruling_at(self, *, at: datetime, lane: str | None) -> Any:
+        """The RULING rows at one key (OMN-18645), by the rows table's row_ts index."""
+        from omnimarket.nodes.node_work_ledger_query_effect.handlers import (
+            work_ledger_ruling_lookup as rulings,
+        )
+
+        names = rulings.required_names(
+            self._source.relation, self._source.latest_relation
+        )
+        return rulings.postgres_ruling_at(self._query, names, at=at, lane=lane)
+
     @staticmethod
     def _entity(row: dict[str, Any]) -> ModelWorkLedgerStateEntity:
         if row["row_id"] is None:

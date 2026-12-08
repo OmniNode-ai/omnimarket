@@ -1007,3 +1007,18 @@ def test_changed_source_is_read_fresh_and_equals_a_fresh_reader_omn26152(
     assert len(after) == 2
     assert after == fresh
     assert _full_reads(verdict_conn) == 3  # first, after, fresh reader
+
+
+@pytest.mark.unit
+def test_one_verdict_read_serves_every_task_type_at_one_revision_omn26152(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The verdict table does not depend on the (task type, tenant) key, so a moved revision
+    reads it once for all keys, not once per key (py-spy on the dev runtime, 2026-11-29)."""
+    reader, verdict_conn, _delegation_conn = _held_fixture(monkeypatch)
+
+    first = reader.read_dod_outcomes(task_type=TASK_TYPE, tenant_id=TENANT_ID)
+    reader.read_dod_outcomes(task_type="other_task_type", tenant_id=TENANT_ID)
+
+    assert len(first) == 1
+    assert _full_reads(verdict_conn) == 1

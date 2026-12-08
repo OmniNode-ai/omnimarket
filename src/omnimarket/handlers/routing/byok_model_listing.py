@@ -34,6 +34,7 @@ from omnimarket.handlers.routing.provider_client_headers import client_headers
 from omnimarket.inference.provider_response_error import (
     failure_class_for_status,
     provider_message_from_text,
+    provider_refusal_kind,
 )
 
 _PER_MILLION = 1_000_000
@@ -65,6 +66,8 @@ class ModelByokModelListing(BaseModel):
 
     ``outcome``: ``listed`` (the list was read; it may still be empty),
     ``rejected`` (the key was refused), ``billing`` (refused on billing),
+    ``refused`` (the provider accepted the key and refused the account;
+    ``refusal`` says why: moderation, subscription, suspended or refused),
     ``unsupported`` (the provider has no list to read), ``inconclusive``
     (anything else: a timeout, a 5xx, an unreadable body).
     """
@@ -72,9 +75,13 @@ class ModelByokModelListing(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     provider: str
-    outcome: Literal["listed", "rejected", "billing", "unsupported", "inconclusive"]
+    outcome: Literal[
+        "listed", "rejected", "billing", "refused", "unsupported", "inconclusive"
+    ]
     models: tuple[ModelByokListedModel, ...] = ()
     message: str | None = None
+    #: OMN-26620 Amendment 23, item 5: which account refusal ``refused`` was.
+    refusal: str | None = None
 
 
 def _positive_int(value: Any) -> int | None:
@@ -273,7 +280,11 @@ def _opencode_usable(entry: dict[str, Any]) -> bool:
 def _chats(entry: dict[str, Any]) -> bool:
     """Google names what a model does in ``supportedGenerationMethods``; one
     that names some, none of them generateContent, cannot chat. OpenCode states
-    a type and a price (OMN-26688)."""
+    a type and a price (OMN-26688). Anthropic names a lifecycle (OMN-26620
+    Amendment 23, item 13): only an active model, or one that names none, is
+    offered (platform.claude.com/docs/en/api/models-list)."""
+    if entry.get("lifecycle", "active") != "active":
+        return False
     if _OPENCODE_MARK in entry:
         return _opencode_usable(entry)
     methods = entry.get("supportedGenerationMethods")
@@ -414,16 +425,23 @@ def list_byok_models(
         status = exc.response.status_code
         text = exc.response.text if isinstance(exc.response.text, str) else ""
         failure = failure_class_for_status(status, text)
-        outcome: Literal["rejected", "billing", "inconclusive"] = "inconclusive"
+        outcome: Literal["rejected", "billing", "refused", "inconclusive"] = (
+            "inconclusive"
+        )
         if failure is EnumDelegationFailureClass.PROVIDER_AUTH_FAILED:
             outcome = "rejected"
         elif failure is EnumDelegationFailureClass.PROVIDER_BILLING:
             outcome = "billing"
-        message = provider_message_from_text(text) or f"HTTP {status}"
+        elif failure is EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED:
+            outcome = "refused"
+        message = provider_message_from_text(text, (secret,)) or f"HTTP {status}"
         return ModelByokModelListing(
             provider=provider,
             outcome=outcome,
             message=message.replace(secret.strip(), "[key]"),
+            refusal=provider_refusal_kind(status, text)
+            if outcome == "refused"
+            else None,
         )
     except (httpx.HTTPError, RuntimeError, ValueError) as exc:
         # The class name only: an exception's text can echo the request.
