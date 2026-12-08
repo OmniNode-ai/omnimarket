@@ -14,6 +14,9 @@ from typing import Any
 
 import pytest
 
+from omnimarket.models.hook_cloud_send.model_hook_cloud_send import (
+    ModelIngestReply,
+)
 from omnimarket.models.overlay_documents.model_hook_cloud_capture_overlay import (
     ModelHookCloudCaptureOverlay,
 )
@@ -46,9 +49,6 @@ from omnimarket.nodes.node_hook_cloud_send_effect.adapters.adapter_ingest_https 
 from omnimarket.nodes.node_hook_cloud_send_effect.adapters.adapter_settings_source import (
     HookCloudSettingsSource,
     SettingsSource,
-)
-from omnimarket.nodes.node_hook_cloud_send_effect.models.model_hook_cloud_send import (
-    ModelIngestReply,
 )
 
 pytestmark = pytest.mark.unit

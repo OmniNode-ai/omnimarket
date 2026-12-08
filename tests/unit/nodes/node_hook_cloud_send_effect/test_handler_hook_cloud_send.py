@@ -12,6 +12,10 @@ from pathlib import Path
 
 import pytest
 
+from omnimarket.models.hook_cloud_send.model_hook_cloud_send import (
+    EnumHookCloudSendState,
+    ModelIngestReply,
+)
 from omnimarket.models.overlay_documents.model_hook_cloud_capture_overlay import (
     EnumHookCloudRoute,
     ModelHookCloudCaptureOverlay,
@@ -28,10 +32,6 @@ from omnimarket.nodes.node_hook_cloud_send_effect.adapters.adapter_settings_sour
 )
 from omnimarket.nodes.node_hook_cloud_send_effect.handlers.handler_hook_cloud_send import (
     HandlerHookCloudSend,
-)
-from omnimarket.nodes.node_hook_cloud_send_effect.models.model_hook_cloud_send import (
-    EnumHookCloudSendState,
-    ModelIngestReply,
 )
 
 pytestmark = pytest.mark.unit
@@ -324,3 +324,23 @@ def test_a_slow_settings_read_does_not_spend_the_drain_budget(
     summary = tick.run_tick(tmp_path, 200.0, source=source, handler=handler)
     assert summary["sent"] == len(ids)
     assert spool.depth() == 0
+
+
+def test_a_file_token_reference_cannot_leave_the_home(tmp_path: Path) -> None:
+    from omnimarket.nodes.node_hook_cloud_send_effect.adapters.adapter_ingest_https import (
+        IngestTokenUnavailableError,
+        RefIngestToken,
+    )
+
+    home = tmp_path / "home"
+    home.mkdir()
+    outside = tmp_path / "outside.env"
+    outside.write_text("DOOR_TOKEN=leaked\n", encoding="utf-8")
+    outside.chmod(0o600)
+    inside = home / "door.env"
+    inside.write_text("DOOR_TOKEN=held\n", encoding="utf-8")
+    inside.chmod(0o600)
+    token = RefIngestToken(environ={}, home=home)
+    assert token.token("file:door.env#DOOR_TOKEN") == "held"
+    with pytest.raises(IngestTokenUnavailableError, match="under the home"):
+        token.token(f"file:{outside}#DOOR_TOKEN")

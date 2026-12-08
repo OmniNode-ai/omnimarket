@@ -27,7 +27,7 @@ from pathlib import Path
 
 import httpx
 
-from omnimarket.nodes.node_hook_cloud_send_effect.models.model_hook_cloud_send import (
+from omnimarket.models.hook_cloud_send.model_hook_cloud_send import (
     ModelIngestReply,
 )
 
@@ -128,9 +128,11 @@ class RefIngestToken:
     def _from_file(self, locator: str) -> str:
         relative, _, variable = locator.partition("#")
         home = self._home or Path(self._environ.get("HOME") or Path.home())
-        path = home / relative
-        if ".." in Path(relative).parts:
+        home_root = os.path.realpath(home)
+        resolved = os.path.realpath(os.path.join(home_root, relative))
+        if os.path.commonpath([home_root, resolved]) != home_root:
             raise IngestTokenUnavailableError("a file reference stays under the home")
+        path = Path(resolved)
         try:
             mode = path.stat().st_mode
             text = path.read_text(encoding="utf-8")

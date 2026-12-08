@@ -9047,6 +9047,7 @@
         "node_floor_simple_effect",
         "node_goal_scope_admission_compute",
         "node_gpu_power_caps_effect",
+        "node_hook_cloud_send_effect",
         "node_host_down_reading_effect",
         "node_host_drain_effect",
         "node_host_introspection_announce_effect",

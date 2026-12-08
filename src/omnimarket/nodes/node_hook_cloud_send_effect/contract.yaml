@@ -37,7 +37,7 @@ input_model:
   description: "The hook_cloud_capture settings: route, endpoint, token reference, topic, batch bounds and backoff."
 output_model:
   name: ModelHookCloudSendOutcome
-  module: omnimarket.nodes.node_hook_cloud_send_effect.models.model_hook_cloud_send
+  module: omnimarket.models.hook_cloud_send.model_hook_cloud_send
   description: "One drain cycle: state, records sent, parked and kept, the door's status and the sent hook event ids."
 handler:
   module: omnimarket.nodes.node_hook_cloud_send_effect.handlers.handler_hook_cloud_send
