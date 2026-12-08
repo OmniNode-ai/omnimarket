@@ -21,9 +21,13 @@ from datetime import datetime
 import pytest
 from click.testing import CliRunner
 
+from omnimarket.nodes.node_docker_engine_effect.handlers import (
+    handler_docker_engine as docker_engine,
+)
 from omnimarket.nodes.node_onex_setup_effect import cli_stack
 from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     Backend,
+    StackCliBackend,
     app,
     command,
     offline,
@@ -34,6 +38,7 @@ from tests.unit.nodes.node_onex_setup_effect.dplus_support import (
     settle,
     start,
     text_in,
+    until,
 )
 from tests.unit.nodes.node_onex_setup_effect.selection_screen_support import (
     same_colour,
@@ -108,6 +113,10 @@ class _StackBackend(Backend):
     async def capture(self, argv, stdin=None):
         if argv[:2] == ("stack", "stop"):
             self._by_command[("stack", "status")] = '{"stack":[]}'
+            # What `onex stack stop --json` prints when the stack stopped.
+            self._by_command[("stack", "stop")] = json.dumps(
+                {"ok": True, "note": "The stack is stopped.", "log": ""}
+            )
         return await super().capture(argv, stdin)
 
 
@@ -138,14 +147,21 @@ async def test_docker_s_starts_and_stops(monkeypatch) -> None:
         await pilot.press("s")
         await settle(pilot)
         assert "● Running since 10:04" in screen_text(made)
+        # Amended 2026-12-08 (OMN-26620 amendment 24, the operator's choice): delete
+        # keeps its meaning, remove, and on Docker it asks to remove the stack's
+        # data; esc keeps it. Neither x nor delete stops the stack.
         await pilot.press("x", "delete")
         await settle(pilot)
-        assert ("stack", "stop") not in backend.calls
+        assert made.screen.query("#reset-word")
+        await pilot.press("escape")
+        await settle(pilot)
+        assert ("stack", "stop", "--json") not in backend.calls
+        assert not any(call[:2] == ("stack", "reset") for call in backend.calls)
         await pilot.press("s")
         await settle(pilot)
         await pilot.press("tab", "enter")  # AC40: stopping asks first
         await settle(pilot)
-        assert ("stack", "stop") in backend.calls
+        assert ("stack", "stop", "--json") in backend.calls
         assert "○ Stopped" in screen_text(made)
         assert "Database" in screen_text(made)
         assert "Event bus" in screen_text(made)
@@ -181,16 +197,22 @@ async def test_docker_missing_says_so(
     monkeypatch.setenv("TERM", "xterm-256color")
     monkeypatch.setenv("COLORTERM", "truecolor")
 
-    async def unexpected_start():
-        pytest.fail("An unavailable engine must not start a stack")
+    started: list[str] = []
 
-    monkeypatch.setattr(cli_stack, "start_stack", unexpected_start)
-    status, reason = unavailable_status
-    backend = Backend(by_command={**replies(), ("stack", "status"): status})
+    async def recording_start() -> tuple[int, str, str]:
+        started.append("start")
+        return 0, "", ""
+
+    monkeypatch.setattr(cli_stack, "start_stack", recording_start)
+    # Docker is not installed: the real `onex stack start` must stop before it starts a stack.
+    monkeypatch.setattr(docker_engine, "_run", lambda *_, **__: (127, "", ""))
+    _status, reason = unavailable_status
+    backend = StackCliBackend(by_command=replies())
     made = app(backend)
     async with made.run_test(size=(80, 24)) as pilot:
         await start(pilot)
         await command(pilot, "docker")
+        await until(pilot, lambda: "Docker isn't running." in screen_text(made))
         rows = screen_lines(made)
         y = next(
             (y for y, row in enumerate(rows) if "Docker isn't running." in row), None
@@ -204,8 +226,13 @@ async def test_docker_missing_says_so(
         assert "Open Docker Desktop, or get it at docker.com, then press s." in body
         assert reason not in screen_text(made)
         await pilot.press("s")
-        await settle(pilot)
+        await until(pilot, lambda: ("stack", "start", "--json") in backend.calls)
+        await settle(pilot, 16)
         assert "Docker isn't running." in screen_text(made)
+    # The key ran `onex stack start`, and nothing started a stack (a worker's
+    # pytest.fail would be swallowed, so the calls are recorded and read here).
+    assert ("stack", "start", "--json") in backend.calls
+    assert started == []
 
 
 async def test_stopped_stack_invokes_shipped_compose(tmp_path, monkeypatch):
@@ -279,7 +306,7 @@ async def test_paused_stack_is_impaired_and_stoppable(size):
         await settle(pilot)
         await pilot.press("tab", "enter")  # AC40: stopping asks first
         await settle(pilot)
-        assert ("stack", "stop") in backend.calls
+        assert ("stack", "stop", "--json") in backend.calls
 
 
 @pytest.fixture(
@@ -403,20 +430,20 @@ async def test_docker_s_toggles_and_stop_asks(monkeypatch) -> None:
         await command(pilot, "docker")
         await pilot.press("x")
         await settle(pilot)
-        assert ("stack", "stop") not in backend.calls
+        assert ("stack", "stop", "--json") not in backend.calls
         await pilot.press("s")
         await settle(pilot)
         assert "Stop the stack?" in screen_text(made)
-        assert ("stack", "stop") not in backend.calls
+        assert ("stack", "stop", "--json") not in backend.calls
         await pilot.press("escape")
         await settle(pilot)
-        assert ("stack", "stop") not in backend.calls
+        assert ("stack", "stop", "--json") not in backend.calls
         assert "● Running" in screen_text(made)
         await pilot.press("s")
         await settle(pilot)
         await pilot.press("tab", "enter")
         await settle(pilot)
-        assert ("stack", "stop") in backend.calls
+        assert ("stack", "stop", "--json") in backend.calls
 
 
 async def test_ctrl_c_asks_while_work_runs(monkeypatch) -> None:

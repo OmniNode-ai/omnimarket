@@ -306,11 +306,14 @@ async def test_a_slow_action_shows_a_spinner_and_a_job_chip(
 
 async def test_docker_shows_its_steps(monkeypatch: pytest.MonkeyPatch) -> None:
     import asyncio
+    import threading
 
-    gate = asyncio.Event()
+    # Amended 2026-12-08 (OMN-26620 amendment 24, AC161): the start runs as
+    # `onex stack start` in a worker thread, so the gate is a thread's event.
+    gate = threading.Event()
 
     async def start_stack() -> tuple[int, str, str]:
-        await gate.wait()
+        await asyncio.to_thread(gate.wait, 30)
         return 0, "", ""
 
     monkeypatch.setattr(

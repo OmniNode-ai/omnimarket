@@ -283,6 +283,18 @@
           "does": "start or stop the stack"
         },
         {
+          "key": "ctrl+r",
+          "does": "restart the services"
+        },
+        {
+          "key": "l",
+          "does": "show each service's log"
+        },
+        {
+          "key": "delete",
+          "does": "remove the stack's data"
+        },
+        {
           "key": "enter",
           "does": "show the last start log"
         },
