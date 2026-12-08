@@ -27,4 +27,20 @@ class ModelWorkLedgerRefusal(BaseModel):
     suggestion: str = Field(min_length=1)
 
 
-__all__ = ["ModelWorkLedgerRefusal"]
+class ModelWorkLedgerStateRefusal(BaseModel):
+    """The table or index a direct lookup reads is missing, so the node does not answer it (OMN-18645).
+
+    A direct lookup answers from an indexed column or a state table and never falls back to reading and
+    parsing a window of rows: when what it reads is not there, the answer is this refusal, never an empty
+    page. ``missing`` names each relation or index that was not found.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    code: Literal["missing_state"] = "missing_state"
+    retryable: Literal[False] = False
+    missing: tuple[str, ...] = Field(min_length=1)
+    suggestion: str = Field(min_length=1)
+
+
+__all__ = ["ModelWorkLedgerRefusal", "ModelWorkLedgerStateRefusal"]
