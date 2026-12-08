@@ -149,7 +149,7 @@ class CommandDoorApp:
         query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
 
         def one(name: str) -> str:
-            return query.get(name, [""])[0]
+            return str(query.get(name, [""])[0])
 
         if method == "GET" and route == "/pull":
             try:
