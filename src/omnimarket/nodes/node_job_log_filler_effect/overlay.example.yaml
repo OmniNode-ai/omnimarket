@@ -8,7 +8,14 @@ watcher_state_env: EXAMPLE_PR_WATCHER_STATE
 pr_classes: [red, pending]
 always_job_names: [CI Summary]
 max_reads_per_pass: 20
-reader_concurrency: 2
+# At least 6: the gateway answers over the bus one request at a time, so concurrency is what hides each round trip.
+reader_concurrency: 6
+# Runs one batched cache probe covers.
+probe_batch_size: 50
+# JSON list of owner/name#number pull requests holding a live CLAIM or a handoff; their red jobs are filled first.
+owned_prs_file_env: EXAMPLE_OWNED_PRS_FILE
+# Below this share of runs cached after a pass the tick appends a row to alarms.jsonl.
+coverage_floor: 0.9
 reply_tail_bytes: 4096
 reply_timeout_seconds: 60
 reprobe_seconds: 1800
