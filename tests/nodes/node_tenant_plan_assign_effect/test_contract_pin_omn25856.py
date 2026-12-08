@@ -34,11 +34,16 @@ def test_pin_item_binds_ac5_and_runs_this_file() -> None:
     assert any("test_contract_pin_omn25856.py" in command for command in commands)
 
 
-def test_no_other_item_binds_ac5() -> None:
+def test_no_other_item_runs_this_file_for_ac5() -> None:
+    """Sibling changes pin AC5 too; only this pin may run this test file."""
     others = [
         item_id
         for item_id, item in load_items().items()
-        if item_id != PIN_ID and "AC5" in (item.get("binds_ac") or [])
+        if item_id != PIN_ID
+        and any(
+            "test_contract_pin_omn25856.py" in str(check.get("check_value", ""))
+            for check in item.get("checks") or []
+        )
     ]
     assert others == []
 
