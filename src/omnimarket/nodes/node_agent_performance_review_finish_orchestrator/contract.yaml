@@ -99,6 +99,8 @@ mcp:
       command_topic: onex.cmd.omnimarket.agent-performance-review-finish-requested.v1
       completed_topic: onex.evt.omnimarket.agent-performance-review-finish-completed.v1
       failed_topic: onex.evt.omnimarket.agent-performance-review-finish-failed.v1
+      # core#2412 (OMN-26811): the tool records a review task, so it creates state and can be corrected: write.
+      access_class: write
 metadata:
   description: Record the outcome of one agent task and return its local human review link.
   author: OmniNode Team
