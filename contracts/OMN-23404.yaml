@@ -53,3 +53,13 @@ dod_evidence:
   - check_type: command
     check_value: sh -c 'systemctl --user show onex-lane-closeout-sweep.service -p Result -p ExecMainStatus | grep -x "Result=success"'
     cwd: .
+- id: dod-omn23404-sweep-symlinked-runs-root
+  description: >-
+    The closeout sweep treats a lane whose /proc cwd is the resolved target of a symlinked ~/lab-run as inside the runs root. The test
+    tests/nodes/node_lane_closeout_sweep_effect/test_process_cwds_without_proc.py fails at the merge base, where the sweep compares only
+    the unresolved spelling, and passes with the change to handler_lane_closeout_sweep.py.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_lane_closeout_sweep_effect/test_process_cwds_without_proc.py -q --no-cov -m "not kafka"
+    cwd: .
