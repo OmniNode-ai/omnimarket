@@ -40,6 +40,7 @@ from urllib.parse import urlparse
 import yaml
 from omnibase_infra.models.pricing.model_pricing_table import ModelPricingTable
 
+from omnimarket.handlers.cli_failure import log_detail, say, shown_path
 from omnimarket.handlers.delegation_first_choice import (
     clear_first_choice,
     read_first_choice,
@@ -233,6 +234,20 @@ ModelListWriter = Callable[[str, tuple[str, ...]], tuple[str, ...]]
 
 class ModelSetupRefusedError(Exception):
     """A model-list edit the setup effect refuses. Its text says what to run instead."""
+
+
+def nothing_changed(refusal: ModelSetupRefusedError) -> str:
+    """The refusal, then "Nothing was changed." once, with no doubled period."""
+    said = str(refusal).rstrip()
+    if "Nothing was changed" in said:
+        return said
+    return f"{said.rstrip('.')}. Nothing was changed."
+
+
+def _refused(name: str, detail: str, **values: object) -> ModelSetupRefusedError:
+    """A refusal that says the onex sentence ``name``; the raw ``detail`` goes to the log."""
+    log_detail("onex models", detail)
+    return ModelSetupRefusedError(say(name, **values))
 
 
 class LocalModelUrlRefusedError(ModelSetupRefusedError):
@@ -907,19 +922,29 @@ class HandlerModelSetup:
                 env_vars=(_DEFAULT_MODEL_ENV[provider],),
             )
         except NodeOverlayError as error:
-            refusal = ModelSetupRefusedError(
-                f"{error}. To choose a model yourself: onex models add {provider} "
-                "--model <model id>"
-            )
+            raw = str(error)
+
+            def refusal() -> ModelSetupRefusedError:
+                # Logged only when the refusal is raised: an absent overlay that the
+                # packaged default answers is not a failure (review W3-1).
+                return _refused(
+                    "model_setup_default_unavailable",
+                    raw,
+                    provider=provider,
+                    setting=setting,
+                    node=DEFAULT_MODEL_NODE,
+                    env=_DEFAULT_MODEL_ENV[provider],
+                )
+
             # Only an absent value falls back to the packaged default: an overlay
             # that is present but broken is refused, never read as absent.
             try:
                 load_node_overlay(DEFAULT_MODEL_NODE, fields=_DEFAULT_MODEL_FIELDS)
             except NodeOverlayError:
-                raise refusal from None
+                raise refusal() from None
             model = packaged_default(setting)
             if not model:
-                raise refusal from None
+                raise refusal() from None
         return ModelModelSetupResult(operation="default_model", models=(model,))
 
     # -- the ordered models of a stored key --------------------------------
@@ -1162,12 +1187,19 @@ class HandlerModelSetup:
     def _restore_overlay(self, text: str | None) -> None:
         """Put the overlay back as it was before a refused add; ``None``: there was none."""
         path = self.overrides_path()
-        if text is None:
-            path.unlink(missing_ok=True)
-            return
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(text, encoding="utf-8")
-        tmp.replace(path)
+        try:
+            if text is None:
+                path.unlink(missing_ok=True)
+                return
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(text, encoding="utf-8")
+            tmp.replace(path)
+        except OSError as error:
+            raise _refused(
+                "model_setup_overlay_unwritable",
+                f"{type(error).__name__}: {error}",
+                file=shown_path(path),
+            ) from None
 
     def _remove_local(
         self, models: tuple[str, ...] = (), url: str | None = None
@@ -1243,16 +1275,24 @@ class HandlerModelSetup:
         except FileNotFoundError:
             return "", {}
         except OSError as error:
-            raise ModelSetupRefusedError(f"cannot read {path}: {error}") from None
+            raise _refused(
+                "model_setup_overlay_unreadable",
+                f"cannot read {path}: {error}",
+                file=shown_path(path),
+            ) from None
         try:
             data = yaml.safe_load(text) or {}
         except yaml.YAMLError as error:
-            raise ModelSetupRefusedError(
-                f"{path} is not valid YAML ({error}); fix or move it first"
+            raise _refused(
+                "model_setup_overlay_invalid",
+                f"{path} is not valid YAML: {error}",
+                file=shown_path(path),
             ) from None
         if not isinstance(data, dict):
-            raise ModelSetupRefusedError(
-                f"{path} is not a mapping; fix or move it first"
+            raise _refused(
+                "model_setup_overlay_invalid",
+                f"{path} is not a mapping",
+                file=shown_path(path),
             )
         return text, data
 
@@ -1283,9 +1323,10 @@ class HandlerModelSetup:
             expected.pop("backends")
             written.pop("backends", None)
         if written != expected:
-            raise ModelSetupRefusedError(
-                f"cannot edit {self.overrides_path()} without changing its other "
-                "entries; add the local-url backend to it by hand"
+            raise _refused(
+                "model_setup_overlay_edit_by_hand",
+                f"the edit to {self.overrides_path()} would change its other entries",
+                file=shown_path(self.overrides_path()),
             )
         self._refuse_unread_overlay()
         path = self.overrides_path()
@@ -1293,7 +1334,14 @@ class HandlerModelSetup:
             private_write_text,
         )  # A23 f10 item 5
 
-        private_write_text(path, text)
+        try:
+            private_write_text(path, text)
+        except OSError as error:
+            raise _refused(
+                "model_setup_overlay_unwritable",
+                f"{type(error).__name__}: {error}",
+                file=shown_path(path),
+            ) from None
 
     def _local_url_entry(self) -> dict[str, Any] | None:
         """The first local model, the one tried first."""
@@ -1335,12 +1383,10 @@ class HandlerModelSetup:
         """
         binding = resolve_bifrost_path_binding()
         if binding.contract_path is not None and binding.overlay_path is None:
-            raise ModelSetupRefusedError(
-                "BIFROST_CONTRACT_PATH is bound without BIFROST_OVERLAY_PATH, so "
-                "delegation reads no overlay file; the local model would be "
-                f"written to {self.overrides_path()} and never called. Set "
-                "BIFROST_OVERLAY_PATH to the overlay file to write and re-run. "
-                "Nothing was changed"
+            raise _refused(
+                "model_setup_overlay_unbound",
+                f"contract bound without an overlay; would write {self.overrides_path()}",
+                file=shown_path(self.overrides_path()),
             )
 
     # -- set up? -----------------------------------------------------------
