@@ -22,6 +22,7 @@ import tempfile
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import IO
 
 from omnibase_core.errors.model_onex_error import ModelOnexError
 
@@ -353,15 +354,20 @@ class HandlerOnexUninstall:
             shutil.rmtree(settings)
 
 
+def _open_log(path: Path) -> IO[str]:
+    """The log file, or the null device when it cannot be written."""
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return path.open("w", encoding="utf-8")
+    except OSError:
+        return Path(os.devnull).open("w", encoding="utf-8")
+
+
 class _Log:
     """~/.onex/install.log for this run, or nowhere when it cannot be written."""
 
     def __init__(self, path: Path) -> None:
-        try:
-            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            self.stream = path.open("w", encoding="utf-8")
-        except OSError:
-            self.stream = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
+        self.stream = _open_log(path)
 
     def write(self, text: str) -> None:
         self.stream.write(text)

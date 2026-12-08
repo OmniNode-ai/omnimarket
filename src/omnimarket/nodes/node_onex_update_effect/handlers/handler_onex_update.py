@@ -24,6 +24,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from importlib.metadata import distributions
 from pathlib import Path
+from typing import IO
 
 import httpx
 from omnibase_core.errors.model_onex_error import ModelOnexError
@@ -70,6 +71,15 @@ for name in cli.list_commands(ctx):
     if found is None:
         sys.exit(f"onex {name} cannot load: it is listed but not found")
 """
+
+
+def _open_log(path: Path) -> IO[str]:
+    """The log file, or the null device when it cannot be written."""
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return path.open("w", encoding="utf-8")
+    except OSError:
+        return Path(os.devnull).open("w", encoding="utf-8")
 
 
 def tool_requirements(env: Path, refusal: str) -> list[dict[str, object]]:
@@ -269,12 +279,7 @@ class HandlerOnexUpdate:
         The steps slow as it goes (1 s, then 2, 3 and 4 s apart), so a long
         install still moves at least every 5 s, as the installer's bar does.
         """
-        try:
-            self.log_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            stream = self.log_path.open("w", encoding="utf-8")
-        except OSError:
-            stream = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
-        with stream:
+        with _open_log(self.log_path) as stream:
             stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
             stream.write(f"onex update, {stamp}: {plan.installed} -> {plan.target}\n")
             if plan.changes:

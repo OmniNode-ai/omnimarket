@@ -23,11 +23,13 @@ import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import cast
 
 import pytest
 from omnibase_core.cli.cli_commands import cli
 from omnibase_core.errors.model_onex_error import ModelOnexError
 from textual.pilot import Pilot
+from textual.worker import Worker
 
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import OnexTui
@@ -172,17 +174,16 @@ async def test_tui_update_command_restart_now_exits_to_reopen(
 
 
 def test_tui_update_command_restart_reopens_onex(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     calls: list[tuple[str, list[str]]] = []
+    onex = str(tmp_path / "bin" / "onex")
     monkeypatch.setattr(OnexTui, "run", lambda _self: cli_tui.RESTART)
     monkeypatch.setattr(os, "execv", lambda path, argv: calls.append((path, argv)))
-    monkeypatch.setattr(sys, "argv", ["/home/someone/.local/bin/onex", "tui"])
+    monkeypatch.setattr(sys, "argv", [onex, "tui"])
     assert cli_tui.tui_command.callback is not None
     cli_tui.tui_command.callback()
-    assert calls == [
-        ("/home/someone/.local/bin/onex", ["/home/someone/.local/bin/onex"])
-    ]
+    assert calls == [(onex, [onex])]
 
 
 async def test_tui_update_command_not_now_changes_nothing(updater: _Updater) -> None:
@@ -227,7 +228,7 @@ async def test_tui_update_command_waits_for_a_running_task(updater: _Updater) ->
     app = _app()
     async with app.run_test() as pilot:
         busy = asyncio.get_running_loop().create_future()
-        app._active_task = busy  # type: ignore[assignment]
+        app._active_task = cast("Worker[None]", busy)
         await _type(pilot, "/update")
         await pilot.press("enter")
         await pilot.pause()
