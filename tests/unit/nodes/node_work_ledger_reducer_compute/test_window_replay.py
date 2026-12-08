@@ -159,6 +159,34 @@ def test_guard_replay_14_days_accepts_every_accepted_row_with_an_empty_list() ->
     assert result.equivalent is True
 
 
+def test_guard_replay_14_days_a_terminal_naming_its_lanes_friction_row_is_not_a_difference() -> (
+    None
+):
+    # OMN-17427 (L11): the bounded state held a TERMINAL's CLAIMs but not its lane's FRICTION rows,
+    # so the friction guard refused 542 TERMINALs the file judge had accepted. The window replay of
+    # 2026-12-08 listed them as differences, none of them real.
+    claim = "2026-11-20T10:00:00Z | CLAIM | lane=lane-f | ticket=OMN-990002 | worktree=none | work"
+    friction = "2026-11-20T10:30:00Z | FRICTION | lane=lane-f | ticket=OMN-990002 | cost=~1 lane-hours | lab down"
+    terminal = (
+        "2026-11-20T11:00:00Z | TERMINAL | lane=lane-f | ticket=OMN-990002 | outcome=done | "
+        "worktree=none | friction=lab down; FRICTION row 2026-11-20T10:30:00Z lane=lane-f"
+    )
+    filler = "2026-12-05T09:00:00Z | STATUS | lane=alpha | ticket=OMN-1 | progress"
+    rows = (claim, friction, terminal, filler)
+    assert (
+        judge_row(terminal, "\n".join((claim, friction)), LEDGER).verdict
+        is EnumJudgeVerdict.ACCEPT
+    )
+    result = WorkLedgerWindowReplay().handle(
+        ModelWindowReplayRequest.model_validate(
+            {"ledger_name": LEDGER, "accepted_rows": rows, "window_days": 30}
+        )
+    )
+    assert result.rows_judged == 4
+    assert result.row_differences == ()
+    assert result.equivalent is True
+
+
 def test_guard_replay_14_days_judges_a_hold_accepted_before_the_window() -> None:
     # The window opens inside day 3's hold; the id reuse on that day's hold is judged on the row before the window.
     rows = _accepted_rows()
