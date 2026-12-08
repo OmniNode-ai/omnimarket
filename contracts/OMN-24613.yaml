@@ -11,10 +11,12 @@ requirements:
 - id: req-omn24613-h053-uv-cap
   statement: The host retention node can cap the uv cache of h053 over archive-v0 and git-v1/checkouts, and the pass is scheduled and read on h053.
   acceptance:
-  - id: AC4
-    statement: 'AC4: the host hygiene schedule starts a cleanup when used file slots reach a cleanup policy''s min_used_inode_fraction, with bytes pressure keeping precedence -- falsifier: pytest tests/unit/nodes/node_host_hygiene_decision_compute tests/nodes/node_lab_disk_watermark_effect -q fails when the inode reading is removed'
-  - id: AC5
-    statement: 'AC5: after a successful prepare the pre-push snapshot cache keeps its newest 10 entries and never removes the entry just written -- falsifier: pytest tests/nodes/node_prepush_snapshot_prune_effect -q fails when the prune is removed or keeps more than 10'
+  - id: AC1
+    statement: 'AC1: the host retention contract lists git-v1/checkouts as a folder a uv cache cap may evict from, at depth two -- falsifier: pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_cap.py -q -k git_v1 fails when that line is removed from the contract'
+  - id: AC2
+    statement: 'AC2: the capped host''s row of the host retention overlay caps its uv cache over archive-v0 and git-v1/checkouts and the host hygiene overlay schedules uv_cache_retention for that host -- falsifier: the overlay tests fail when the cap or the schedule entry is removed'
+  - id: AC3
+    statement: 'AC3: integrated: the lab work unit on the capped host, given the uv_cache_retention cleanup by the host hygiene orchestrator from the merged overlay, logs a uv_cache pass that evicts entries under git-v1/checkouts, and the used file slots of / read lower after it than before -- falsifier: the unit journal shows no uv_cache pass naming git-v1/checkouts, or df -i / reads no lower after the pass than before'
 evidence_requirements:
 - kind: tests
   description: The uv cap tests of the host retention node, including the failing control that refuses an unlisted git folder name.
@@ -27,6 +29,8 @@ dod_evidence:
 - id: dod-omn24613-ac1-contract-bucket
   description: The contract names git-v1/checkouts at depth two; the oldest-first run takes a git-v1 revision before older-than-it wheels; the real archive scan reads the git-v1 layout with its marker files; a cap naming git-v2/checkouts is refused.
   source: manual
+  binds_ac:
+  - AC1
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_cap.py -q --no-cov -n 0 -p no:randomly -k "git_checkouts_two_levels_deep or a_cap_bucket_not_named_by_contract_is_refused or real_uv_layout_names_its_buckets"
@@ -34,6 +38,8 @@ dod_evidence:
 - id: dod-omn24613-ac1-uv-cap-file-after-dev-merge
   description: After dev was merged into this branch, the whole uv cap test file of the host retention node passes, including the git-v1 contract line and the refusal of an unlisted git folder name.
   source: manual
+  binds_ac:
+  - AC1
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_cap.py -q --no-cov -n 0 -p no:randomly
@@ -41,6 +47,8 @@ dod_evidence:
 - id: dod-omn24613-ac2-overlay-pair
   description: The overlay pull request for h053 (cap and schedule) is the other half; its tests run in that repository and its pin follows this change's merge commit. Hosted CI here runs the contract test only.
   source: manual
+  binds_ac:
+  - AC2
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_cap.py -q --no-cov -n 0 -p no:randomly -k "real_uv_layout_names_its_buckets"
@@ -57,6 +65,8 @@ dod_evidence:
 - id: dod-omn24613-ac3-cap-pass-evicts-git-v1
   description: The hosted half of AC3. The cap pass takes a git-v1 checkout with its marker file; the running reading on h053 is the local Done gate item below.
   source: manual
+  binds_ac:
+  - AC3
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_cap.py -q --no-cov -n 0 -p no:randomly -k "golden_chain_the_cap_pass_removes_aged_unlinked_entries_from_both_buckets_on_disk"
@@ -77,21 +87,31 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24613 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_retention_effect -q --no-cov -n 0 -p no:randomly
     cwd: .
-- id: dod-omn24613-ac5-prepush-snapshot-cache-bound
+- id: dod-omn24613-prepush-snapshot-cache-bound
   description: The pre-push snapshot cache prune (node_prepush_snapshot_prune_effect) turns 15 entries into the newest 10 plus the entry just written, removes nothing below the bound, and the installer prepare path still passes its tests.
   source: manual
-  binds_ac:
-  - AC5
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_prepush_snapshot_prune_effect tests/scripts/test_install_prepush_hook.py -q --no-cov -n 0 -p no:randomly
     cwd: .
-- id: dod-omn24613-ac5-prune-node-declares-trigger
+- id: dod-omn24613-prune-node-declares-trigger
   description: The pre-push snapshot prune contract declares its on-demand command and owner, and the repository trigger declaration check reports no finding for it.
   source: manual
-  binds_ac:
-  - AC5
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/contracts/test_prepush_snapshot_prune_declares_on_demand_trigger_omn24613.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn24613-retire-stale-ac-bindings
+  description: The live ticket OMN-24613 carries AC1 to AC3 only; the AC4 binding is retired, no AC5 is claimed, and the contract has no criteria drift against those three criteria. This pull request's own prune evidence items run unbound because the ticket has no criterion for the pre-push snapshot cache.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/ci/test_omn24613_ac_bindings.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+  supersedes_ac_binding:
+  - item: dod-omn24613-fix-round-marker-refs-inodes
+    label: AC4
+    reason_kind: no_longer_applicable
+    reason: The live ticket OMN-24613 carries AC1 to AC3 only, so AC4 is no longer on it; omnimarket:dod-omn24613-fix-round-marker-refs-inodes still runs its own checks.
+    retired_by: retention7503-1700
+    retired_at: '2026-12-08T17:10:00Z'
