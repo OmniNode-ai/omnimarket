@@ -31,6 +31,7 @@ from omnibase_infra.gateway.models.model_gateway_api_key import (
 )
 from pydantic import SecretStr, ValidationError
 
+from omnimarket.cli import cli_failure
 from omnimarket.handlers.routing.byok_provider_backends import (
     ByokPlanNotPermittedError,
 )
@@ -78,8 +79,14 @@ def refusals_as_click_messages() -> Iterator[None]:
             error["msg"] for error in exc.errors(include_input=False, include_url=False)
         )
         raise click.ClickException(message) from exc
+    except CredentialStoreError as exc:
+        # The store's text names its settings and an exception type: kept for support only.
+        cli_failure.fail(
+            "cli_failed_try_doctor",
+            command="onex secret register-tenant-key",
+            detail=str(exc),
+        )
     except (
-        CredentialStoreError,
         CredentialPlanUndeterminedError,
         # OMN-20991: a key the provider refuses is a typed refusal, not a
         # traceback. Its message names the provider's own words, never the key.

@@ -36,6 +36,7 @@ import inspect
 import json
 import os
 import socket
+import sqlite3
 import sys
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
@@ -115,6 +116,9 @@ from omnimarket.nodes.node_captured_secret_store_effect.handlers.handler_capture
 )
 from omnimarket.nodes.node_captured_secret_store_effect.models.model_captured_secret_store_request import (
     ModelCapturedSecretStoreRequest,
+)
+from omnimarket.nodes.node_captured_secret_store_effect.models.model_captured_secret_store_result import (
+    EnumCapturedSecretStoreOutcome,
 )
 from omnimarket.nodes.node_model_setup_effect.credential_output import (
     registered_credential_view,
@@ -598,6 +602,18 @@ def revoke_tenant_key(
     click.echo(shown)
 
 
+def _store_read[T](read: Callable[[], T]) -> T:
+    """A read of the local store; a store that cannot be read fails in one plain sentence."""
+    try:
+        return read()
+    except (sqlite3.Error, OSError) as exc:
+        cli_failure.fail(
+            "cli_failed_try_doctor",
+            command="onex secret",
+            detail=f"{type(exc).__name__}: {exc}",
+        )
+
+
 def _fold_registered_tenant_key(response: Any, tenant: str) -> None:
     fold_registered_tenant_key(response, tenant, _tenant_key_store())
 
@@ -654,7 +670,10 @@ def set_secret(
     """
     store = LocalByokCredentialStore()
     _drain_pending_credential_events(store.db_path)
-    if not force and asyncio.run(store.get_secret(secret_ref)) is not None:
+    if (
+        not force
+        and _store_read(lambda: asyncio.run(store.get_secret(secret_ref))) is not None
+    ):
         raise click.ClickException(
             f"{secret_ref} already has a stored value. Pass --force to "
             "replace it. Refusing by default so a re-run of a setup script "
@@ -711,7 +730,7 @@ def list_secrets() -> None:
     """List the references this machine holds. Never prints a value."""
     store = LocalByokCredentialStore()
     _drain_pending_credential_events(store.db_path)
-    refs = asyncio.run(store.list_keys())
+    refs = _store_read(lambda: asyncio.run(store.list_keys()))
     if not refs:
         click.echo(
             "This machine holds no provider credentials. Register one with: "
@@ -768,12 +787,25 @@ def store_captured(session: str) -> None:
             value=SecretStr(value), session_id=session, captured_at=datetime.now(UTC)
         )
     )
-    click.echo(
-        f"{result.outcome.value}: {result.reference or '-'}"
-        + (f" ({result.detail})" if result.detail else "")
-    )
     if result.reference is None:
-        raise SystemExit(1)
+        cli_failure.fail(
+            _CAPTURED_STORE_WORDS.get(result.outcome, "secret_captured_write_failed"),
+            command="onex secret store-captured",
+            detail=f"{result.outcome.value}: {result.detail or ''}",
+        )
+    cli_failure.log_detail("onex secret store-captured", result.detail or "")
+    click.echo(f"{result.outcome.value}: {result.reference}")
+
+
+#: The plain sentence for each way a captured-secret write is refused.
+_CAPTURED_STORE_WORDS = {
+    EnumCapturedSecretStoreOutcome.NOT_CONFIGURED: "secret_captured_not_configured",
+    EnumCapturedSecretStoreOutcome.MISCONFIGURED: "secret_captured_misconfigured",
+    EnumCapturedSecretStoreOutcome.STORE_UNREACHABLE: "secret_captured_unreachable",
+    EnumCapturedSecretStoreOutcome.LOGIN_REFUSED: "secret_captured_login_refused",
+    EnumCapturedSecretStoreOutcome.WRITE_REFUSED: "secret_captured_write_failed",
+    EnumCapturedSecretStoreOutcome.WRITE_FAILED: "secret_captured_write_failed",
+}
 
 
 @secret_group.command("check-captured")
@@ -816,10 +848,8 @@ def check_captured(reference: str, accessor: str) -> None:
             detail=exc.message,
         )
     result = HandlerCapturedSecretResolve(store=reader).handle(request)
-    click.echo(
-        f"{result.outcome.value}: {result.store_key or '-'}"
-        + (f" ({result.detail})" if result.detail else "")
-    )
+    cli_failure.log_detail("onex secret check-captured", result.detail or "")
+    click.echo(f"{result.outcome.value}: {result.store_key or '-'}")
     if result.outcome is not EnumCapturedSecretResolveOutcome.RESOLVED:
         raise SystemExit(1)
 

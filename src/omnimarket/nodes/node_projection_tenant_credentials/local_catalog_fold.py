@@ -13,8 +13,7 @@ import sqlite3
 from datetime import UTC
 from typing import TYPE_CHECKING, Any
 
-import click
-
+from omnimarket.cli import cli_failure
 from omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_tenant_credentials_store import (
     apply_credential_registered,
 )
@@ -63,8 +62,9 @@ def fold_registered_tenant_key(
     try:
         apply_credential_registered(payload, SqliteDatabaseAdapter(store.db_path))
     except sqlite3.Error as error:
-        raise click.ClickException(
-            f"the key was stored as {response.api_key_ref}, but this machine's "
-            f"catalog could not record it ({type(error).__name__}); the review "
-            "gateway on this host will not see it until it is registered again."
-        ) from None
+        cli_failure.fail(
+            "secret_catalog_not_recorded",
+            command="onex secret register-tenant-key",
+            detail=f"{type(error).__name__}: {error}",
+            ref=response.api_key_ref,
+        )

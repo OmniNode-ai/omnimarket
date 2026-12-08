@@ -165,7 +165,7 @@ def test_an_unopenable_lane_is_refused_by_name(
     monkeypatch.setattr(lane_bus, "open_lab_run_bus", broken)
     result = _register("--host", "h202")
     assert result.exit_code != 0
-    assert "onex could not open the bus lane dev" in result.output
+    assert "The onex CLI could not open the bus lane dev" in result.output
     assert _VALUE not in result.output
 
 

@@ -435,16 +435,21 @@ def _read_pending(path: Path) -> list[dict[str, Any]]:
     try:
         # A decode error is a ValueError, so a file that is not UTF-8 is refused too.
         text = path.read_text(encoding="utf-8")
-    except (OSError, ValueError):
+    except (OSError, ValueError) as error:
+        cli_failure.log_detail("onex secret", f"{type(error).__name__}: {error}")
         raise refused from None
     for raw in text.splitlines():
         if not raw.strip():
             continue
         try:
             record = json.loads(raw)
-        except ValueError:
+        except ValueError as error:
+            cli_failure.log_detail("onex secret", f"{type(error).__name__}: {error}")
             raise refused from None
         if not _whole_event(record):
+            cli_failure.log_detail(
+                "onex secret", "a pending record is not a whole event"
+            )
             raise refused
         lines.append(record)
     return lines
@@ -535,7 +540,8 @@ def fold_credential_events(result: ModelLocalSecretResult, db_path: Path) -> Non
             with _pending_lock(db_path):
                 earlier = _read_pending(path) if path.exists() else []
                 _write_pending(path, earlier + lines)
-        except (OSError, ModelKeyRefusedError):
+        except (OSError, ModelKeyRefusedError) as second:
+            cli_failure.log_detail("onex secret", f"{type(second).__name__}: {second}")
             raise ModelKeyRefusedError(
                 cli_failure.say(
                     "model_key_page_not_updated_lost",
