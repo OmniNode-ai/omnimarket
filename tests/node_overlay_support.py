@@ -31,6 +31,28 @@ def install_node_overlay(
     return path
 
 
+def isolate_from_host_overlay_store(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Hide the host's overlay store from a test (OMN-25103).
+
+    The routing overlay resolves store-first: the overlay roots come from
+    ``ONEX_SKILL_OVERLAY_ROOTS`` plus the registry root (``OMNIBASE_PATH`` or
+    ``OMNI_HOME``) plus ``$HOME/.local/state/onex/overlay-store``, and a
+    ``delegation_routing`` document found there beats the file a test binds
+    through ``DELEGATION_ROUTING_OVERLAY_PATH``. On a lab host that document's
+    ``local_endpoints`` rows then reach a test whose fixture contract does not
+    declare them, and the loader refuses them as incomplete added backends.
+    Pointing ``HOME`` at an empty directory and clearing the other three
+    sources leaves the test only the overlay it wrote itself.
+    """
+    home = tmp_path / "isolated-home"
+    home.mkdir(exist_ok=True)
+    monkeypatch.setenv("HOME", str(home))
+    for name in ("ONEX_SKILL_OVERLAY_ROOTS", "OMNIBASE_PATH", "OMNI_HOME"):
+        monkeypatch.delenv(name, raising=False)
+
+
 #: The integration sweep's deployment overlay as the suite supplies it.
 INTEGRATION_SWEEP_OVERLAY: dict[str, str] = {
     "runtime_host": "192.0.2.10",

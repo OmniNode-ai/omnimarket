@@ -489,6 +489,12 @@ _SUITE_BOUND_ENV_NAMES: frozenset[str] = frozenset(
         "ONEX_STATE_DIR",
     }
 )
+# Amended 2026-12-07 (OMN-26620): the run's own switches are not host bindings.
+# The installer workflow and the local Done gate set ONEX_E2E_REQUIRE_COMPLETE=1
+# and ONEX_TEST_ONEX_WHEEL so a skip fails the release proof; stripped, those
+# runs skipped and passed.
+_RUN_SWITCH_PREFIXES: tuple[str, ...] = ("ONEX_E2E_", "ONEX_TEST_")
+_RUN_SWITCH_NAMES: frozenset[str] = frozenset({"ONEX_COMBINED_HOOK_SOURCE"})
 
 
 def _ambient_binding_names(environ: Mapping[str, str]) -> list[str]:
@@ -498,6 +504,8 @@ def _ambient_binding_names(environ: Mapping[str, str]) -> list[str]:
         for name in environ
         if name.startswith(_AMBIENT_BINDING_PREFIXES)
         and name not in _SUITE_BOUND_ENV_NAMES
+        and not name.startswith(_RUN_SWITCH_PREFIXES)
+        and name not in _RUN_SWITCH_NAMES
     ]
 
 

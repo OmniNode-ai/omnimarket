@@ -6,6 +6,11 @@ is_seam_ticket: false
 interface_change: true
 interfaces_touched: [events, public_api]
 requirements:
+  - id: req-omn19998-host-reconcile-abbreviated-hash
+    statement: A surface whose observed version differs from its target only in how far git abbreviated the +g hash is at target; a different hash, a hash shorter than 7 characters or a different release part is still not at target.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: the prefix-hash movement cases pass and the different-hash, short-hash and different-release cases still read DID_NOT_MOVE -- falsifier: uv run --frozen pytest tests/test_host_reconcile_compute.py -q --no-cov -n 0 -p no:randomly -k versions_match_abbreviated_hash'
   - id: req-omn19998-smoke-pinned-core
     statement: The Latest Core Smoke installs the omnibase-core this change pins and still fails when that core breaks a node.
   - id: req-omn19998-floor-current-gate
@@ -162,6 +167,8 @@ requirements:
     statement: The Claude pool rotation tick retries a dropped or slow ssh connection to the marks source instead of ending exit 3.
   - id: req-omn19998-lab-host-row-lane-env
     statement: A lab host row may declare lane_env, the variables set in the environment of a lane that runs on the host, so the overlay that declares them loads.
+  - id: req-omn19998-install-start-check-never-syncs-canonical-venv
+    statement: The registry unit installer's start check reads the canonical clone's live venv as it stands instead of syncing it, so an install no longer rewrites omnibase_core under the landing controller's goal-rule loader.
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -1182,6 +1189,22 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/unit/lab_work/test_lab_host_row_lane_env.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn19998-host-reconcile-abbreviated-hash
+    description: The host reconcile compute handler decides ALREADY_AT_TARGET for two versions of one release whose +g hashes are prefixes of each other (shorter at least 7 characters, either order) and DID_NOT_MOVE for a different hash, a hash under 7 characters or a different release. At the base the handler compares with plain inequality and the new test fails. This scoped proof asserts AC1 only and does not assert the landing controller criteria.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_host_reconcile_compute.py -q --no-cov -n 0 -p no:randomly -k versions_match_abbreviated_hash
+        cwd: .
+  - id: dod-omn19998-stall-alert-attaches-without-channel
+    description: The stall alert consumer contract no longer requires the Slack channel secret, so a lane with no channel still attaches it; with no channel the decision is recorded undelivered naming the secret. At the base the secret is required and the attachment test fails.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_omn19998_stall_alert_attaches_without_channel.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn-19998-criteria-drift-retirement
     description: Retires the claims of the 34 labels (AC4 to AC17 and AC132 to AC151) that the live OMN-19998 ticket no longer carries; each retired item still runs its own tests as a regression guard, and this item carries one check of its own.
     source: manual
@@ -1844,3 +1867,12 @@ dod_evidence:
         reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC151 was deleted from it; this contract still bound it. dod-omn19998-lab-host-row-lane-env still runs its own tests.
         retired_by: q-5wdriftbatch-1330c
         retired_at: "2026-12-06T14:00:00Z"
+
+  - id: dod-omn19998-install-start-check-no-canonical-sync
+    description: The registry unit install start check adds --no-sync for a canonical project whose .venv exists. With the change disabled the first test fails; the no-venv and project-override controls pass either way. The lab line on the pull request carries the host and sha. This scoped proof does not assert the controller timer criteria or the identity of the live writer.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_start_check_never_syncs_canonical_venv.py -q --no-cov -n 0 -p no:randomly
+        cwd: .

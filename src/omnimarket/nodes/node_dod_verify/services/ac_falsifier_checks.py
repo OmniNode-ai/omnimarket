@@ -52,6 +52,7 @@ from omnimarket.nodes.node_dod_verify.models.model_dod_acceptance_summary import
     ModelDodAcceptanceSummary,
 )
 from omnimarket.nodes.node_dod_verify.services.ac_delivered_by import (
+    contract_delivers,
     delivered_by_entries,
 )
 
@@ -487,10 +488,14 @@ def derive_falsifier_items(
     bound_labels.update(
         _canonical_label(entry.label) for entry in delivered_by_entries(dod_items)
     )
+    # OMN-26963: a contract whose ``delivers`` names criteria is held to those
+    # only; the ticket closer still needs every criterion bound before Done.
+    delivered = {_canonical_label(label) for label in contract_delivers(contract)}
     unbound_criteria = tuple(
         label
         for label in dict.fromkeys(_declared_criterion_ids(contract))
         if _canonical_label(label) not in bound_labels
+        and (not delivered or _canonical_label(label) in delivered)
     )
     summary = ModelDodAcceptanceSummary(
         declared_falsifier_count=declared,
