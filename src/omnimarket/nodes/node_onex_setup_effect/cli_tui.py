@@ -1040,13 +1040,6 @@ def _hook_presence(doc: object) -> dict[str, str]:
 #: The longest a held key waits: a command that has not answered by then
 #: lets the keys typed after it through.
 _HOLD_SECONDS = 1.0
-#: The longest a held key waits while the Enter that holds it is still being
-#: handled: a loaded machine takes longer than _HOLD_SECONDS to run the command and
-#: put its screen up, and a key let through before then lands on the screen
-#: underneath (K2: Esc, then the next command lost).
-_HOLD_OPENING_SECONDS = 20.0
-#: The longest a held key waits for the tab that just opened to take focus and finish its read.
-_HOLD_FOCUS_SECONDS = 5.0
 
 
 def metering_never_used(text: str) -> bool:
@@ -10206,10 +10199,6 @@ class OnexTui(ToastApp):
         self._held_keys: list[events.Key] | None = None
         self._replays: list[events.Key] = []
         self._hold_timer: Timer | None = None
-        self._submitting_since: float | None = None
-        #: A held key waiting for the open tab to take focus: since when, and the retry.
-        self._focus_wait_since: float | None = None
-        self._focus_timer: Timer | None = None
         self._spinner: Timer | None = None
         self._history: list[str] = []
         self._recall = 0
@@ -10750,7 +10739,6 @@ class OnexTui(ToastApp):
             # keys after it wait until what it ran is on screen.
             if self._held_keys is None:
                 self._held_keys = []
-            self._submitting_since = time.monotonic()
             self._arm_hold()
             await super().on_event(event)
             return
@@ -10770,38 +10758,12 @@ class OnexTui(ToastApp):
         """Held keys always go through: at the latest after _HOLD_SECONDS."""
         if self._hold_timer is not None:
             self._hold_timer.stop()
-        self._hold_timer = self.set_timer(_HOLD_SECONDS, self._hold_expired)
-
-    def _hold_expired(self) -> None:
-        """The hold's time is up: let the keys through, unless the Enter's own
-        handling is still running and has not yet had its longer allowance."""
-        since = self._submitting_since
-        if since is not None and time.monotonic() - since < _HOLD_OPENING_SECONDS:
-            self._arm_hold()
-            return
-        self._release_next()
-
-    def _retry_release(self) -> None:
-        self._focus_timer = None
-        self._release_next()
+        self._hold_timer = self.set_timer(_HOLD_SECONDS, self._release_next)
 
     def _release_next(self) -> None:
         """Replay the next held key to whatever is on screen now."""
         if self._held_keys is None:
             return
-        if len(self.screen_stack) > 1 and (
-            self.focused is None or getattr(self.screen, "_busy", False)
-        ):
-            # A tab is on screen but has no focus yet, or is still running its
-            # first read: an Esc now finds nothing to close it, or is refused as
-            # "still working", and is lost. Wait, for a short while only.
-            if self._focus_wait_since is None:
-                self._focus_wait_since = time.monotonic()
-            if time.monotonic() - self._focus_wait_since < _HOLD_FOCUS_SECONDS:
-                if self._focus_timer is None:
-                    self._focus_timer = self.set_timer(0.02, self._retry_release)
-                return
-        self._focus_wait_since = None
         if not self._held_keys:
             self._held_keys = None
             if self._hold_timer is not None:
@@ -11543,7 +11505,6 @@ class OnexTui(ToastApp):
         try:
             await self._run_prompt(event.value)
         finally:  # what it ran is on screen: the held keys go to it
-            self._submitting_since = None
             self._release_next()
 
     async def _run_prompt(self, value: str) -> None:
