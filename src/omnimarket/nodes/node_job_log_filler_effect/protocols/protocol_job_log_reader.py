@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Protocol, runtime_checkable
 
 from omnimarket.models.model_github_gateway_io import ModelJobLogTailResult
@@ -38,4 +39,22 @@ class ProtocolJobLogReader(Protocol):
     ) -> ModelJobLogTailResult: ...
 
 
-__all__ = ["JobLogCacheMissError", "JobLogNotFoundError", "ProtocolJobLogReader"]
+@runtime_checkable
+class ProtocolBatchProbe(Protocol):
+    """A reader that probes the cache for many logs in one round trip.
+
+    ``probe_many`` takes ``(repo, job_id, tail_bytes)`` triples and returns, per job id, the cached
+    log or ``None`` for a miss. It makes no GitHub call.
+    """
+
+    def probe_many(
+        self, runs: Sequence[tuple[str, int, int | None]]
+    ) -> dict[int, ModelJobLogTailResult | None]: ...
+
+
+__all__ = [
+    "JobLogCacheMissError",
+    "JobLogNotFoundError",
+    "ProtocolBatchProbe",
+    "ProtocolJobLogReader",
+]

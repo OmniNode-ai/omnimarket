@@ -118,6 +118,7 @@ shortcuts:
   - {path: [theme], action: themes, help: Pick a colour theme with a live preview.}
   - {path: [login], action: login, help: "Sign in to OmniNode in your browser, or with a code."}
   - {path: [logout], action: logout, help: Sign out of OmniNode on this computer.}
+  - {path: [debug], action: debug, help: "Show or hide the debug drawer: the running task's log lines and steps (also F2)."}
   - {path: [clear], action: clear, help: Clear the output.}
   - {path: [help], action: help, help: Show keys and how commands work.}
   - {path: [quit], action: quit, help: Leave the TUI.}
@@ -1529,6 +1530,14 @@ words:
   button_stop: Stop
   # A task typed on the main screen.
   delegating: "delegating…"
+  # The debug drawer (OMN-19998): the delegate command's own log lines and,
+  # once it ends, the receipt's attempts.
+  debug_title: "Debug · F2 or /debug hides"
+  debug_empty: "Nothing yet: the command has not written a line."
+  debug_log_line: "+{seconds}s  {line}"
+  debug_step_status: "{step} · {seconds}s"
+  debug_attempt: "attempt {n}: {backend} ({model}) {kind} → {decision}: {reason}"
+  delegation_failed: "delegation failed: {reason}"
   no_answer: "no answer"
   task_running: "a task is still running: esc or ctrl+c cancels it"
   task_cancelled: "cancelled after {seconds}s"
@@ -1700,6 +1709,7 @@ keys:
       - ["tab", "complete a command"]
       - ["alt+↑↓", "move between answers"]
       - ["c", "copy the answer you moved to"]
+      - ["f2", "show or hide the debug drawer"]
       - ["esc", "close the / menu, or stop a task"]
   - title: Providers
     page: config

@@ -13,7 +13,6 @@ import asyncio
 from collections.abc import Mapping
 from time import monotonic
 
-from omnimarket.models.scm import EnumScmNode
 from omnimarket.models.scm.model_scm_consumer_evidence import ModelScmConsumerEvidence
 
 DIAGNOSTIC_TIMEOUT_S = 5.0
@@ -104,7 +103,7 @@ def read_consumer_evidence(
 
 
 async def diagnose_scm_timeout(
-    bus: object, node: EnumScmNode, command_topic: str
+    bus: object, node: str, command_topic: str
 ) -> ModelScmConsumerEvidence:
     """Use the actual producer's resolved config, including its lane authentication."""
     from omnibase_infra.event_bus.kafka_auth import build_confluent_auth_config
@@ -119,7 +118,7 @@ async def diagnose_scm_timeout(
         ):
             raise TypeError("transport provides no broker evidence")
         physical_topic = binding_resolver(command_topic).physical_topic
-        identity = (config.environment, "omnimarket", node.value, "consume")
+        identity = (config.environment, "omnimarket", str(node), "consume")
         prefix = ".".join(normalize_kafka_identifier(v) for v in identity) + "."
         client_config = {
             "bootstrap.servers": config.bootstrap_servers,

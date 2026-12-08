@@ -43,6 +43,9 @@ _NAMED |= {"shift+tab"}
 # Amended 2026-12-08 (OMN-26620 Amendment 24, the operator's choice): delete is a real
 # binding (remove, on the model lists and on Docker) with one spelling.
 _NAMED |= {"delete"}
+# Amended 2026-12-08 (OMN-19998): f2 is the one spelling of the debug drawer's
+# toggle (cli_tui.py), so it is a standard name.
+_NAMED |= {"f2"}
 _KEY = re.compile(r"^(?:ctrl\+[a-z]|[a-z])$")
 #: How a hint's key is pressed.
 _PRESS = {
