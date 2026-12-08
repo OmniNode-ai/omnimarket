@@ -24,6 +24,9 @@ on:
 permissions:
   contents: read
 
+env:
+  UV_VERSION: "0.8.3"
+
 jobs:
   canary:
     strategy:
@@ -48,6 +51,7 @@ jobs:
       - name: Install uv and Python
         uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
         with:
+          version: ${{ env.UV_VERSION }}
           python-version: '3.12'
           enable-cache: false
       - name: Intel macOS from-source prerequisites (documented recipe)
@@ -106,6 +110,7 @@ jobs:
       - name: Install uv and Python
         uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
         with:
+          version: ${{ env.UV_VERSION }}
           python-version: '3.12'
           enable-cache: false
       - name: Verify bad pin is detected at install

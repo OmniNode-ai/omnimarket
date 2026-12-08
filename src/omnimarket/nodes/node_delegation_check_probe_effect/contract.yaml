@@ -22,7 +22,8 @@ description: >
   the dev gateway C11 negative paths, C12 provider catalogue, C15 chain, C16 receipt identity, C28 consumer flow, C29 customer
   key, C30 plugin delegation) and publish the run (run id, trigger, verdict PASS, FAIL, NOT_MEASURED, PRECONDITION-ABSENT or ERROR, conclusion success only
   for PASS, every graded clause, the responder chain tried and the responder chosen) on the result topic. A task that never
-  reached a local responder reads NOT_MEASURED with cause lab-model; a FAIL carries cause product.
+  reached a local responder reads NOT_MEASURED with cause lab-model; a timeout of the gateway workflow status poll reads NOT_MEASURED with cause
+  gateway-status-timeout; a FAIL carries cause product.
 input_model:
   name: ModelDelegationCheckRequest
   module: omnimarket.nodes.node_delegation_check_probe_effect.models.model_delegation_check_probe

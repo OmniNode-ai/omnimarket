@@ -113,7 +113,7 @@ def _onex(
     home: Path, *args: str, key: str | None = None
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [ONEX, *args],
+        [*ONEX, *args],
         input=(key + "\n") if key else None,
         capture_output=True,
         text=True,
@@ -175,7 +175,7 @@ def test_p1_a_re_add_stopped_part_way_keeps_the_saved_key(tmp_path: Path) -> Non
         assert first.returncode == 0, first.stdout + first.stderr
         before = _saved_row(tmp_path)
         proc = subprocess.Popen(
-            [ONEX, *_add_args(slow.server_port)],
+            [*ONEX, *_add_args(slow.server_port)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,

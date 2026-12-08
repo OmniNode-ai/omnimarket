@@ -12,6 +12,7 @@ from omnimarket.nodes.node_ruling_register_effect.models.model_ruling_register_e
 
 
 def _route(total: int | None) -> ModelRulingRoute:
+    # An absent total is the ceiling, not None: the whole read stays bounded.
     bound = {} if total is None else {"total_timeout_seconds": total}
     return ModelRulingRoute(
         kind=EnumRouteKind.INMEMORY,
