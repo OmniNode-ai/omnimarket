@@ -3532,6 +3532,8 @@ class SetupScreen(_TabbedScreen[None]):
         self._basket: dict[tuple[str, str | None], ModelTuiSetupChoice] = {}
         self._find_timer: Timer | None = None
         self._loading = False
+        # The provider and key or URL a list read is in flight for.
+        self._reading: tuple[str, str] | None = None
         self._start = provider
         self._start_url = url
         self._start_key = key
@@ -3777,6 +3779,8 @@ class SetupScreen(_TabbedScreen[None]):
             and len(value) < tui_design().min_key_length
         ):
             return
+        if (provider, value) in (self._listed, self._reading):
+            return  # a late debounce: this list is shown or being read already
         self.run_worker(self._find(), exclusive=True, group="find")
 
     async def _find(self) -> None:
@@ -3785,6 +3789,7 @@ class SetupScreen(_TabbedScreen[None]):
         wanted = self._source()
         note.update(_say("loading", provider=_label(provider)))
         self._loading = True
+        self._reading = wanted
         try:
             await self._fetch(note, provider, wanted)
         except NoMatches:  # the user left this tab while the list was loading
@@ -3794,6 +3799,7 @@ class SetupScreen(_TabbedScreen[None]):
             self._mark_key(None)
         finally:
             self._loading = False
+            self._reading = None
 
     async def _key_for(self, provider: str) -> str:
         """The typed key, or the saved one read now; never shown or logged."""
