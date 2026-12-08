@@ -742,26 +742,36 @@ class HandlerRegistryUnits:
         rendered = [
             f"{name}={value}" for name, value in self.environment(request, unit).items()
         ]
+
         live = canonical and (project / ".venv" / "bin" / "python").exists()
-        return self.run(
-            [
-                "env",
-                *rendered,
-                uv,
-                "run",
-                "--frozen",
-                *(["--no-sync"] if live else []),
-                "--python",
-                python,
-                "--project",
-                str(project),
-                "python",
-                "-m",
-                str(unit["module"]),
-                *self.tick_arguments(request, unit),
-                *self.probe_argv(unit),
-            ]
-        )
+
+        def check(argv: list[str]) -> subprocess.CompletedProcess[str]:
+            return self.run(
+                [
+                    "env",
+                    *rendered,
+                    uv,
+                    "run",
+                    "--frozen",
+                    *(["--no-sync"] if live else []),
+                    "--python",
+                    python,
+                    "--project",
+                    str(project),
+                    "python",
+                    "-m",
+                    str(unit["module"]),
+                    *self.tick_arguments(request, unit),
+                    *argv,
+                ]
+            )
+
+        probe = check(self.probe_argv(unit))
+        pass_argv = unit.get("proof_pass_argv")
+        if probe.returncode or not pass_argv:
+            return probe
+        # The unit's install proof is also one pass that must exit 0: a unit whose inputs do not exist on this host is not loaded.
+        return check(list(pass_argv))
 
     def config_target(
         self, request: ModelRegistryUnitsRequest, unit: dict[str, Any]
