@@ -8,9 +8,12 @@ import re
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
+from omnimarket.handlers.overlay_store.setting_paths import named_item
 from omnimarket.models.overlay_store.model_overlay_store import OverlayId
 
 _PLACEHOLDER = re.compile(r"^\{([a-z_]+)\}$")
+# A path segment that addresses the item of a list by its ``name``, with the name left to the key: ``[name={name}]``.
+_NAMED_ITEM_PLACEHOLDER = re.compile(r"^\[name=\{([a-z_]+)\}\]$")
 
 
 def _escape(name: str) -> str:
@@ -20,7 +23,7 @@ def _escape(name: str) -> str:
 class ModelSettableSetting(BaseModel):
     """``key`` is what an operator names (dotted, a whole segment may be a ``{name}`` placeholder that stands for any one
     name, such as a lane), ``path`` is where it sits in the document (the refresh's setting path, ``/``-joined, with the
-    same placeholders), and ``document_model`` is the model the whole overlay must still satisfy once the value is set."""
+    same placeholders; a segment ``[name={name}]`` addresses the row of a list by its ``name``), and ``document_model`` is the model the whole overlay must still satisfy once the value is set."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -45,7 +48,9 @@ class ModelSettableSetting(BaseModel):
             m.group(1) for s in self.key.split(".") if (m := _PLACEHOLDER.match(s))
         ]
         path_names = [
-            m.group(1) for s in self.path.split("/") if (m := _PLACEHOLDER.match(s))
+            m.group(1)
+            for s in self.path.split("/")
+            if (m := _PLACEHOLDER.match(s) or _NAMED_ITEM_PLACEHOLDER.match(s))
         ]
         if key_names != path_names:
             raise ValueError(
@@ -69,9 +74,13 @@ class ModelSettableSetting(BaseModel):
         segments: list[str] = []
         for segment in self.path.split("/"):
             placeholder = _PLACEHOLDER.match(segment)
-            segments.append(
-                _escape(names[placeholder.group(1)]) if placeholder else segment
-            )
+            named = _NAMED_ITEM_PLACEHOLDER.match(segment)
+            if placeholder:
+                segments.append(_escape(names[placeholder.group(1)]))
+            elif named:
+                segments.append(named_item(names[named.group(1)]))
+            else:
+                segments.append(segment)
         return "/".join(segments)
 
 
