@@ -13,6 +13,8 @@ requirements:
   acceptance:
   - id: AC4
     statement: 'AC4: the host hygiene schedule starts a cleanup when used file slots reach a cleanup policy''s min_used_inode_fraction, with bytes pressure keeping precedence -- falsifier: pytest tests/unit/nodes/node_host_hygiene_decision_compute tests/nodes/node_lab_disk_watermark_effect -q fails when the inode reading is removed'
+  - id: AC5
+    statement: 'AC5: after a successful prepare the pre-push snapshot cache keeps its newest 10 entries and never removes the entry just written -- falsifier: pytest tests/nodes/node_prepush_snapshot_prune_effect -q fails when the prune is removed or keeps more than 10'
 evidence_requirements:
 - kind: tests
   description: The uv cap tests of the host retention node, including the failing control that refuses an unlisted git folder name.
@@ -74,4 +76,13 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24613 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_retention_effect -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn24613-ac5-prepush-snapshot-cache-bound
+  description: The pre-push snapshot cache prune (node_prepush_snapshot_prune_effect) turns 15 entries into the newest 10 plus the entry just written, removes nothing below the bound, and the installer prepare path still passes its tests.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_prepush_snapshot_prune_effect tests/scripts/test_install_prepush_hook.py -q --no-cov -n 0 -p no:randomly
     cwd: .
