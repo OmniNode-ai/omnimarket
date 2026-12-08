@@ -1915,3 +1915,10 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/test_scheduled_templates_never_sync_canonical_venv.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn19998-canonical-inference-gate-pin-resolves
+    description: The Canonical Inference Gate workflow pins omnibase_core at the commit the lockfile resolves (6b3bad5d9476, tag dev-20261129034636) instead of 940d2f2ab44d, which no longer resolves. The check fails while the stale pin is present and passes once it is replaced. This scoped proof does not assert the gate's verdict.
+    source: manual
+    checks:
+      - check_type: command
+        check_value: sh -c '! grep -q 940d2f2ab44d2f455a607926674b90ecbc9b74ba .github/workflows/canonical-inference-gate.yml && grep -q 6b3bad5d94763853c17b93c155378ca310fe4f55 .github/workflows/canonical-inference-gate.yml'
+        cwd: .
