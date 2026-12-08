@@ -351,7 +351,7 @@ def test_an_onex_the_installer_did_not_install_is_left_alone(
     result = machine.run()
     assert result.exit_code == 1, result.output
     assert "was not installed by the onex installer" in result.output
-    assert "curl -fsSL https://omninode.ai/install.sh | bash" in result.output
+    assert "curl -fsSL https://dev.omninode.ai/install.sh | bash" in result.output
     assert machine.log("uv.log") == []
 
 
@@ -531,7 +531,7 @@ def test_an_old_uv_and_no_other_names_the_installer(machine: Machine) -> None:
     result = machine.run()
     assert result.exit_code == 1, result.output
     assert "older than 0.8.0" in result.output
-    assert "https://omninode.ai/install.sh" in result.output
+    assert "https://dev.omninode.ai/install.sh" in result.output
     assert machine.installed() == OLD
 
 

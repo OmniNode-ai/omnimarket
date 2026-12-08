@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # ONEX Node Contract - onex Installer Render Compute (OMN-25070)
 #
-# Renders the customer installer behind `curl -fsSL https://omninode.ai/install.sh | bash` from one release's pinned
+# Renders the customer installer behind the curl install line (omnimarket.models.install_address) from one release's pinned
 # values. The handler is pure; the release workflow feeds packages/omninode-onex/installer.json on stdin through the
 # runtime module and attaches the output to the GitHub Release.
 name: node_onex_installer_render_compute

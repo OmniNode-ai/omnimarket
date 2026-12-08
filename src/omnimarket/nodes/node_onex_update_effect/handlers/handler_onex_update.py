@@ -32,6 +32,7 @@ from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
 from omnimarket.config.service_endpoints import service_endpoint_url
+from omnimarket.models.install_address import INSTALL_LINE
 from omnimarket.nodes.node_onex_update_effect.models.model_onex_update import (
     EnumOnexDashboardAfterUpdate,
     EnumOnexUpdateStatus,
@@ -46,7 +47,6 @@ PACKAGE = "omninode-onex"
 PYTHON = "3.12"
 UV_MIN_VERSION = "0.8.0"
 
-INSTALL_LINE = "curl -fsSL https://omninode.ai/install.sh | bash"
 #: Where onex update sends people to read what changed; equal to the
 #: installer's docs_url in packages/omninode-onex/installer.json (a test).
 DOCS_URL = "https://dev.omninode.ai/docs"

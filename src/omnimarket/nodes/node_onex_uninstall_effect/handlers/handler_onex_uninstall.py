@@ -25,6 +25,7 @@ from pathlib import Path
 
 from omnibase_core.errors.model_onex_error import ModelOnexError
 
+from omnimarket.models.install_address import INSTALL_LINE
 from omnimarket.nodes.node_onex_uninstall_effect.models.model_onex_uninstall import (
     EnumOnexUninstallStep,
     ModelOnexUninstallItem,
@@ -44,7 +45,6 @@ from omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update impor
 
 #: The installer's address, printed after an uninstall; equal to install_url in
 #: packages/omninode-onex/installer.json (a test holds them together).
-INSTALL_LINE = "curl -fsSL https://dev.omninode.ai/install.sh | bash"
 #: The lines around the PATH line the installer writes (its template).
 PATH_START = "# >>> onex installer >>>"
 PATH_END = "# <<< onex installer <<<"

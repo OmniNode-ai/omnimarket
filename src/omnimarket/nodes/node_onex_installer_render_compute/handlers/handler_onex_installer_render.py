@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Render the customer installer for omninode-onex (OMN-25070).
 
-The installer behind ``curl -fsSL https://dev.omninode.ai/install.sh | bash`` is
+The installer behind the curl install line (omnimarket.models.install_address) is
 generated here from pinned values instead of living in the repository as a
 shell script. It pins no onex version: it installs the package index's latest,
 or the one ``--version`` names (OMN-25070 amendment 6, 2026-12-08), so an onex
@@ -31,7 +31,7 @@ _TEMPLATE = r"""
 #
 # Install the OmniNode onex command line on Apple Silicon macOS or Linux (x86_64, arm64):
 #
-#     curl -fsSL https://dev.omninode.ai/install.sh | bash
+#     @INSTALL_LINE@
 #
 # Options (after `bash -s --`): --version <version>, --no-modify-path,
 # --uninstall, --verbose, --help. -y and --yes are accepted and do nothing.
@@ -1133,6 +1133,7 @@ class HandlerOnexInstallerRender:
             "@INDEX_URL@": request.index_url,
             "@DOCS_URL@": request.docs_url,
             "@INSTALL_URL@": request.install_url,
+            "@INSTALL_LINE@": f"curl -fsSL {request.install_url} | bash",
             "@SUPPORT_URL@": request.support_url,
             "@UV_SHA256_CASES@": cases,
         }
