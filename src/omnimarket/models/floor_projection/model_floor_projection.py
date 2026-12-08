@@ -108,12 +108,36 @@ class ModelFloorProjectionPublishOverlay(_Frozen):
     bus_lane: str | None = None
     # A broker named directly, when this deployment's bus is not on a declared lane; it wins over bus_lane.
     kafka_bootstrap: str | None = None
+    # OMN-25103: the broker a producer's event copy goes to, when it is not the snapshot's broker. A producer
+    # that names neither publishes its event where it publishes its snapshot.
+    event_bus_lane: str | None = None
+    event_kafka_bootstrap: str | None = None
     projection_id: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
 
     @model_validator(mode="after")
     def _kafka_names_its_broker(self) -> ModelFloorProjectionPublishOverlay:
         if self.bus == "kafka" and not (self.bus_lane or self.kafka_bootstrap):
             raise ValueError("the kafka bus needs a bus_lane or a kafka_bootstrap")
+        if self.bus != "kafka" and (self.event_bus_lane or self.event_kafka_bootstrap):
+            raise ValueError("an event broker needs the kafka bus")
+        return self
+
+    def for_event(self) -> ModelFloorProjectionPublishOverlay:
+        """The overlay the event copy publishes with.
+
+        The event's broker is the one the overlay names for it; else the lane's broker when the overlay names a lane
+        (the runtime's projection writer subscribes on the lane, while a bootstrap serves the snapshot's reader);
+        else the overlay's own broker.
+        """
+        if self.event_bus_lane or self.event_kafka_bootstrap:
+            return self.model_copy(
+                update={
+                    "bus_lane": self.event_bus_lane,
+                    "kafka_bootstrap": self.event_kafka_bootstrap,
+                }
+            )
+        if self.bus == "kafka" and self.bus_lane and self.kafka_bootstrap:
+            return self.model_copy(update={"kafka_bootstrap": None})
         return self
 
 

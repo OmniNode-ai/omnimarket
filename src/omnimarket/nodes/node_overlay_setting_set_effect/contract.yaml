@@ -234,6 +234,12 @@ settable_settings:
     document_model: "omnimarket.models.overlay_documents.model_secret_store_references_overlay:ModelSecretStoreReferencesOverlay"
     first_document: {secret_store: {}}
 
+  # OMN-24489: a lab host's lane cap. The ``hosts`` list is addressed by each row's name, so the value lands on that host's row only.
+  # The host row refuses a cap below 0 or above the ``cores`` it declares, so a cap outside that is refused with nothing written.
+  - overlay_id: lab_hosts
+    key: hosts.{name}.cap
+    path: hosts/[name={name}]/cap
+    document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
   # OMN-27019, RULING 2026-12-06T16:52:10Z: a routing change is a settings-store write, never a pull request. The local GPU
   # backends of the delegation routing overlay (each row's endpoint, served model, output ceiling and placement), validated
   # against the whole routing overlay document, so a row the model refuses is refused with nothing written. The loader
