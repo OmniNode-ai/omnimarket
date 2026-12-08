@@ -358,3 +358,12 @@ dod_evidence:
   - check_type: command
     check_value: test -s docs/evals/omn-25856-ac5-review-reading.md
     cwd: .
+- id: dod-omn25856-ac5-pin-test-allows-sibling-pins
+  description: The tenant plan-assign AC5 pin test names the two sibling items that also pin AC5 without delivering it, so it fails only when an item outside the three pins binds AC5. The test failed on dev with the two sibling pins present.
+  source: manual
+  binds_ac:
+  - AC4
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_tenant_plan_assign_effect/test_contract_pin_omn25856.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
