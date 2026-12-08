@@ -5,4 +5,7 @@
 bus: inmemory
 bus_lane: null
 kafka_bootstrap: null
+# The pass event (node_projection_floor_integration reads it) goes to bus_lane when one is named, else kafka_bootstrap, unless these name its broker.
+event_bus_lane: null
+event_kafka_bootstrap: null
 projection_id: integration
