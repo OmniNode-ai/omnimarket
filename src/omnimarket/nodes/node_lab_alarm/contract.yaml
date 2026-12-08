@@ -400,9 +400,9 @@ alarm_sources:
   - {condition: host_drift_unit_failed, severity: fix-cause, review_name: host-drift unit failed, basis: named, posts_via: direct,
      raised_at: omnibase_infra/scripts/monitor_logs.py:2051,
      cause: "review-gateway, throughput-tick, hourly-tick, lab-fill exit 70, canonical-clone-sync exit 3, mostly on one host"}
-  - {condition: hook_capture_not_delivering, severity: fix-cause, review_name: "hook capture not delivering: 9,699 queued", basis: named, posts_via: direct,
+  - {condition: hook_capture_not_delivering, severity: fix-cause, review_name: "hook capture not delivering", basis: named, posts_via: direct,
      raised_at: omniclaude/plugins/onex/hooks/scripts/session_start_bus_mirror.sh:237,
-     cause: "hook capture not delivering: 9,699 queued"}
+     cause: "hook capture not delivering: {queued}"}
   - {condition: consumer_health, severity: fix-cause, review_name: consumer health HANDLER ERRORS STALLED STARVED, basis: named, posts_via: direct,
      raised_at: omnimarket/src/omnimarket/nodes/node_consumer_flow_stall_alert_effect/handlers/build_slack_command.py:46,
      cause: "node_dlq_replay_effect, github_repo_gateway_effect, pr_landing_orchestrator, node_floor_simple_scheduled_effect, claude_hook_event_effect"}

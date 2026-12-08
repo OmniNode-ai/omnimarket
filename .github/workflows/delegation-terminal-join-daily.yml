@@ -52,11 +52,36 @@ permissions:
 
 concurrency:
   group: delegation-terminal-join
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
+  # OMN-25384: a queued job holds its concurrency group until a runner takes it.
+  # With no online arch-amd64 runner the run sat queued for 24 hours and every
+  # later night waited behind it. This first job fails the run at once when no
+  # online self-hosted runner carries the arch-amd64 label, and
+  # cancel-in-progress lets the next night replace a stale queued run.
+  runner-available:
+    name: An online arch-amd64 runner exists
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail when no arch-amd64 runner is online
+        env:
+          GH_TOKEN: ${{ secrets.RUNNER_READ_TOKEN || github.token }}
+          RUNNER_ORG: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          runners="$(gh api --paginate "/orgs/${RUNNER_ORG}/actions/runners?per_page=100" --jq '.runners[]' | jq -s '.')"
+          online="$(printf '%s' "${runners}" | jq '[.[] | select(.status == "online") | select(any(.labels[]; .name == "arch-amd64")) | select(any(.labels[]; .name == "omnibase-ci"))] | length')"
+          echo "online arch-amd64 omnibase-ci runners: ${online}"
+          if [ "${online}" -lt 1 ]; then
+            echo "::error::No online self-hosted runner carries omnibase-ci and arch-amd64; a job needing them would queue and hold the concurrency group."
+            exit 1
+          fi
+
   terminal-join:
     name: Delegation terminal join (read-only)
+    needs: runner-available
     runs-on: [self-hosted, omnibase-ci, arch-amd64]
     timeout-minutes: 15
     env:

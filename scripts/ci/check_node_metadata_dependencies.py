@@ -18,7 +18,6 @@ LOCAL_IMPORT_ROOTS = {"omnimarket"}
 MODULE_TO_DISTRIBUTION = {
     "aiohttp": "aiohttp",
     "aiokafka": "aiokafka",
-    "asyncpg": "asyncpg",
     "confluent_kafka": "confluent-kafka",
     "httpx": "httpx",
     "jwt": "pyjwt",
@@ -26,6 +25,7 @@ MODULE_TO_DISTRIBUTION = {
     "omnibase_infra": "omnibase-infra",
     "omnibase_spi": "omnibase-spi",
     "omnimemory": "omninode-memory",
+    "nacl": "pynacl",
     "psycopg2": "psycopg2-binary",
     "pydantic": "pydantic",
     "qdrant_client": "qdrant-client",

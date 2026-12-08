@@ -908,8 +908,10 @@ def test_retained_live_census_gap_fails_closed() -> None:
     # +1 for OMN-25103's floor_integration_pass, declared with its CREATE in the same change = 155.
     # +4 for OMN-26635's overlay_store_revision, _write, _provenance and _audit = 159.
     # +1 for OMN-26708's lane_work_workflow, declared with its CREATE in the same change = 160.
-    # +3 for OMN-23776's hand-edit alarm tables, declared with their CREATE = 163.
-    assert census["source_declared_tables"] == 163
+    # +1 for OMN-24528's work_state_panel_state (ownership declared before the
+    # omnibase_infra migration 118 that creates it) and +3 for OMN-23776's
+    # hand-edit alarm tables = 164.
+    assert census["source_declared_tables"] == 164
     # 27 as of OMN-15631. This figure is arithmetic, not an observation:
     # the generator computes max(0, 86 - source_created_tables), so each
     # newly source-created table (tenant_inference_credentials, then

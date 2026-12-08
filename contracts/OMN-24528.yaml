@@ -1,0 +1,51 @@
+schema_version: 1.0.0
+ticket_id: OMN-24528
+title: Declare ownership of the work state panel state table in omnimarket's relation manifest
+summary: scripts/application-relation-ownership.yaml gains an ownership entry for public.work_state_panel_state and a function entry for public.refresh_work_state_panel_state_updated_at, both created by omnibase_infra migration 118, so the application database domain gate on the omnibase_infra migration pull request resolves an owner for each. The generated relation inventory moves with it and one test pins both entries.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn24528-ownership
+  statement: The manifest declares one owner for the work state panel state table and for its trigger helper function.
+  acceptance:
+  - id: AC1
+    statement: "AC1: scripts/application-relation-ownership.yaml declares work_state_panel_state under db_io and refresh_work_state_panel_state_updated_at under database_objects, owned by service:omnimarket_projection_migration_runner -- falsifier: uv run pytest tests/test_omn24528_work_state_panel_state_ownership_declared.py -q fails when either entry is removed."
+  - id: AC2
+    statement: "AC2: the generated relation inventory matches the manifest -- falsifier: uv run pytest tests/unit/scripts/test_application_relation_inventory.py -q fails with a stale generated inventory."
+evidence_requirements:
+- kind: tests
+  description: The ownership declaration test and the inventory test pass at the pushed head.
+  command: uv run pytest tests/test_omn24528_work_state_panel_state_ownership_declared.py tests/unit/scripts/test_application_relation_inventory.py -q -n 0 --no-cov -p no:cacheprovider
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn24528-ac1
+  description: 'AC1: both entries are present in the manifest; the test file is added by this change, so the command fails at the merge base.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_omn24528_work_state_panel_state_ownership_declared.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn24528-ac2
+  description: 'AC2: the generated inventory is current against the manifest.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/scripts/test_application_relation_inventory.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn24528-ac3-pinned
+  description: 'AC3 (the table exists on the running lab database with the migration''s columns) was added to the ticket after this contract was written. It is delivered by omnibase_infra change OmniNode-ai/omnibase_infra#5998, which carries the migration and its own contract and proof; this ownership change does not deliver it. This item binds the label so every live criterion is bound, and the test fails when AC3 has no binding naming that change or a live-ticket comparison still reads AC3 as added.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_omn24528_work_state_panel_state_ownership_declared.py -k pinned_by_name -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
