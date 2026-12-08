@@ -10,9 +10,7 @@ inference endpoint or key; those are this runtime's own configuration.
 
 from __future__ import annotations
 
-import argparse
 import json
-import sys
 import time
 import urllib.error
 import urllib.parse
@@ -60,35 +58,6 @@ class HttpDoorTransport:
         except urllib.error.HTTPError as exc:
             raw = exc.read()
             return exc.code, (json.loads(raw) if raw else None)
-
-
-class OpenAiCompatInference:
-    """The local inference node as an OpenAI-compatible chat endpoint (the lab Qwen)."""
-
-    def __init__(self, base_url: str, model: str, timeout_s: float = 120.0) -> None:
-        self._url = base_url.rstrip("/") + "/chat/completions"
-        self._model = model
-        self._timeout = timeout_s
-
-    def complete(
-        self, messages: list[dict[str, Any]], max_tokens: int
-    ) -> dict[str, Any]:
-        payload = json.dumps(
-            {"model": self._model, "messages": messages, "max_tokens": max_tokens}
-        ).encode()
-        req = urllib.request.Request(self._url, data=payload, method="POST")
-        req.add_header("Content-Type", "application/json")
-        with urllib.request.urlopen(req, timeout=self._timeout) as resp:
-            doc = json.loads(resp.read())
-        choice = doc["choices"][0]
-        usage = doc.get("usage", {})
-        return {
-            "answer": choice["message"].get("content") or "",
-            "model": doc.get("model", self._model),
-            "finish_reason": choice.get("finish_reason"),
-            "prompt_tokens": usage.get("prompt_tokens"),
-            "completion_tokens": usage.get("completion_tokens"),
-        }
 
 
 @dataclass(frozen=True)
@@ -203,41 +172,3 @@ class RuntimePoller:
             }
         )
         return PollOutcome("answered", command_id)
-
-
-def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Runtime-side gateway command poller")
-    ap.add_argument("--door-url", required=True)
-    ap.add_argument("--token-file", required=True)
-    ap.add_argument("--runtime-id", required=True)
-    ap.add_argument("--tenant-id", required=True)
-    ap.add_argument("--inference-url", required=True)
-    ap.add_argument("--model", required=True)
-    ap.add_argument("--wait", type=float, default=20.0)
-    ap.add_argument("--max-polls", type=int, default=0, help="0 runs until stopped")
-    args = ap.parse_args(argv)
-    with open(args.token_file, encoding="utf-8") as fh:
-        token = fh.read().strip()
-    poller = RuntimePoller(
-        transport=HttpDoorTransport(args.door_url, token),
-        inference=OpenAiCompatInference(args.inference_url, args.model),
-        runtime_id=args.runtime_id,
-        tenant_id=args.tenant_id,
-        wait_s=args.wait,
-    )
-    polls = 0
-    while args.max_polls == 0 or polls < args.max_polls:
-        polls += 1
-        try:
-            outcome = poller.poll_once()
-        except (urllib.error.URLError, OSError, RuntimeError) as exc:
-            sys.stderr.write(f"poll-error {type(exc).__name__}: {exc}\n")
-            time.sleep(2.0)
-            continue
-        if outcome.state != "idle":
-            sys.stdout.write(json.dumps(outcome.__dict__) + "\n")
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
