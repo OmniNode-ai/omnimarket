@@ -32,7 +32,7 @@ from typing import Any, Literal
 
 from pydantic import SecretStr
 
-from omnimarket.handlers import cli_failure, model_key_add
+from omnimarket.handlers import cli_failure
 from omnimarket.handlers import model_key_pending_event as pending_event
 from omnimarket.handlers import openai_compatible_endpoint as endpoints
 from omnimarket.handlers.model_check_progress import while_checking
@@ -711,6 +711,9 @@ def add_key(
     drain_pending_credential_events(LocalByokCredentialStore().db_path)
     if len(set(models)) != len(models):
         raise ModelKeyRefusedError("a model is named twice. Nothing was stored.")
+    # model_key_add imports this module, so it is imported here, not at the top.
+    from omnimarket.handlers import model_key_add
+
     return model_key_add.store_and_test_key(provider, key, models, url, ask_model, echo)
 
 

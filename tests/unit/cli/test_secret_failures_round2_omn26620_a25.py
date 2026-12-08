@@ -82,11 +82,15 @@ def _word(name: str, **values: object) -> str:
     return str(tui_design().words[name]).format(**values)
 
 
+def _store_misconfigured() -> None:
+    raise CredentialStoreConfigurationError(
+        "bootstrap INFISICAL_PROJECT_ID is malformed. Underlying error type: ValueError."
+    )
+
+
 def test_w2_1_a_credential_store_error_shows_one_sentence(home: Path) -> None:
     with pytest.raises(click.ClickException) as raised, refusals_as_click_messages():
-        raise CredentialStoreConfigurationError(
-            "bootstrap INFISICAL_PROJECT_ID is malformed. Underlying error type: ValueError."
-        )
+        _store_misconfigured()
     assert raised.value.message == _word("cli_failed_try_doctor")
     _plain(raised.value.message, home)
     assert "Underlying error type: ValueError" in _log(home)

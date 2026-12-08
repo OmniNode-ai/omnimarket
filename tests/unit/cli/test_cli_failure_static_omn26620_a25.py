@@ -115,8 +115,6 @@ _MAPPERS = {
     "shown_path",
     "fail_identity",
 }
-#: Calls that stop with an onex sentence and keep the raw text in the log.
-_FAILERS = {"fail", "log_detail", "_log_cause"}
 _SENTENCE = re.compile(r"[A-Za-z]{2,}[^A-Za-z]+[A-Za-z]{2,}")
 
 

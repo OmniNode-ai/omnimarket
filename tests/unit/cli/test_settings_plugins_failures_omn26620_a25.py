@@ -399,7 +399,7 @@ def test_a_plugin_change_that_fails_shows_the_onex_sentence(
     home: Path, monkeypatch: pytest.MonkeyPatch, error: Exception, action: str
 ) -> None:
     monkeypatch.setattr(cli_plugins, "HandlerSetupPluginLifecycle", _Lifecycle(error))
-    monkeypatch.setattr(cli_plugins, "_registry", lambda: _Known())
+    monkeypatch.setattr(cli_plugins, "_registry", _Known)
     result = _plugins([action, "dashboard"])
     state = "on" if action == "enable" else "off"
     _assert_plain(
@@ -426,7 +426,7 @@ def test_a_plugin_change_keeps_its_json_fields(
             )
 
     monkeypatch.setattr(cli_plugins, "HandlerSetupPluginLifecycle", _Ok())
-    monkeypatch.setattr(cli_plugins, "_registry", lambda: _Known())
+    monkeypatch.setattr(cli_plugins, "_registry", _Known)
     result = _plugins(["enable", "dashboard", "--json"])
     assert result.exit_code == 0, result.output
     assert set(json.loads(result.output)) == {"plugin", "enabled", "changed"}
