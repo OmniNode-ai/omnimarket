@@ -29,8 +29,6 @@ dod_evidence:
 - id: dod-omn24613-ac1-contract-bucket
   description: The contract names git-v1/checkouts at depth two; the oldest-first run takes a git-v1 revision before older-than-it wheels; the real archive scan reads the git-v1 layout with its marker files; a cap naming git-v2/checkouts is refused.
   source: manual
-  binds_ac:
-  - AC1
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_cap.py -q --no-cov -n 0 -p no:randomly -k "git_checkouts_two_levels_deep or a_cap_bucket_not_named_by_contract_is_refused or real_uv_layout_names_its_buckets"
@@ -38,8 +36,6 @@ dod_evidence:
 - id: dod-omn24613-ac1-uv-cap-file-after-dev-merge
   description: After dev was merged into this branch, the whole uv cap test file of the host retention node passes, including the git-v1 contract line and the refusal of an unlisted git folder name.
   source: manual
-  binds_ac:
-  - AC1
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_cap.py -q --no-cov -n 0 -p no:randomly
@@ -47,8 +43,6 @@ dod_evidence:
 - id: dod-omn24613-ac2-overlay-pair
   description: The overlay pull request for h053 (cap and schedule) is the other half; its tests run in that repository and its pin follows this change's merge commit. Hosted CI here runs the contract test only.
   source: manual
-  binds_ac:
-  - AC2
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_cap.py -q --no-cov -n 0 -p no:randomly -k "real_uv_layout_names_its_buckets"
@@ -65,8 +59,6 @@ dod_evidence:
 - id: dod-omn24613-ac3-cap-pass-evicts-git-v1
   description: The hosted half of AC3. The cap pass takes a git-v1 checkout with its marker file; the running reading on h053 is the local Done gate item below.
   source: manual
-  binds_ac:
-  - AC3
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_host_retention_effect/test_host_retention_uv_cap.py -q --no-cov -n 0 -p no:randomly -k "golden_chain_the_cap_pass_removes_aged_unlinked_entries_from_both_buckets_on_disk"
@@ -88,8 +80,12 @@ dod_evidence:
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24613 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_retention_effect -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn24613-prepush-snapshot-cache-bound
-  description: The pre-push snapshot cache prune (node_prepush_snapshot_prune_effect) turns 15 entries into the newest 10 plus the entry just written, removes nothing below the bound, and the installer prepare path still passes its tests.
+  description: The pre-push snapshot cache prune (node_prepush_snapshot_prune_effect) turns 15 entries into the newest 10 plus the entry just written, removes nothing below the bound, and the installer prepare path still passes its tests. The ticket has no criterion for this cache, so binds_ac only pins the live labels AC1 to AC3, which the merged retention change already meets; this change delivers none of them and the ticket is not finished by it. The check fails at the merge base because the prune node does not exist there, so the must-fail control has a bound check of this change's own.
   source: manual
+  binds_ac:
+  - AC1
+  - AC2
+  - AC3
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_prepush_snapshot_prune_effect tests/scripts/test_install_prepush_hook.py -q --no-cov -n 0 -p no:randomly
