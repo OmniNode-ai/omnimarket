@@ -34,13 +34,31 @@ def test_pin_item_binds_ac5_and_runs_this_file() -> None:
     assert any("test_contract_pin_omn25856.py" in command for command in commands)
 
 
-def test_no_other_item_binds_ac5() -> None:
-    others = [
+# Later changes under OMN-25856 pin AC5 as not delivered so the criteria-drift check sees
+# every live criterion bound. These two items, and no other, may bind AC5 beside the pin.
+NOT_DELIVERED_AC5_PINS = frozenset(
+    {"dod-omn25856-ac4-ac5-pinned", "dod-omn25856-ac5-not-delivered"}
+)
+
+
+def unexpected_ac5_binders(items: dict[str, dict[str, Any]]) -> list[str]:
+    return [
         item_id
-        for item_id, item in load_items().items()
-        if item_id != PIN_ID and "AC5" in (item.get("binds_ac") or [])
+        for item_id, item in items.items()
+        if item_id != PIN_ID
+        and item_id not in NOT_DELIVERED_AC5_PINS
+        and "AC5" in (item.get("binds_ac") or [])
     ]
-    assert others == []
+
+
+def test_no_other_item_binds_ac5() -> None:
+    assert unexpected_ac5_binders(load_items()) == []
+
+
+def test_an_unlisted_item_binding_ac5_is_refused() -> None:
+    items = load_items()
+    items["dod-omn25856-some-delivering-item"] = {"binds_ac": ["AC5"], "checks": []}
+    assert unexpected_ac5_binders(items) == ["dod-omn25856-some-delivering-item"]
 
 
 def test_plan_assign_items_keep_their_checks_and_the_ac17_retirement() -> None:

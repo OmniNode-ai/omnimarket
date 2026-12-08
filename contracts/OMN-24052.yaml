@@ -199,6 +199,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/handlers/test_node_overlay_reader_store_omn24052.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
+- id: dod-omn24052-ac5-pin-ownership-test
+  description: 'AC5 is not delivered by this item: the integrated reading is named in a pull request comment and read after the merge. This item carries the corrected OMN-25856 pin ownership test, which allowed no other AC5 binder although dev holds two AC5 not-delivered pins; the corrected test still refuses any other item that binds AC5, and a known-bad control proves it.'
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_tenant_plan_assign_effect/test_contract_pin_omn25856.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
 - id: dod-omn24052-ac5-reader-store-first
   description: 'hosted proxy for AC5, reader side: load_structured_overlay reads the injected settings store before the overlay files, so a lab host reading the lab_hosts overlay sees the stored record and not a stale file copy; a store with no record leaves the files as the bootstrap fallback, a store that does not answer refuses without reading a file, and a caller passing no store reads the files as before. With the reader as it stood on dev the store tests fail. The h053 stamps and the h106 reading stay a post-merge reading and are not delivered by this check.'
   source: manual
