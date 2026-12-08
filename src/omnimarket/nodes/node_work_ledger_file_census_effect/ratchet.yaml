@@ -6,7 +6,6 @@
 files:
   knowledge_base: {}
   omnibase_core:
-    contracts/OMN-21147.yaml: 1
     tests/conftest.py: 1
     tests/fixtures/andon_replay/snapshots/job_fin_claude3019_0035.json: 1
     tests/unit/models/events/work/test_model_work_kinds_v2.py: 1
@@ -17,9 +16,6 @@ files:
   omnibase_infra:
     config/deploy_lane_routing.yaml: 1
     config/skip_count_baseline.yaml: 1
-    contracts/OMN-20275.yaml: 1
-    contracts/OMN-21099.yaml: 3
-    contracts/OMN-23039.yaml: 1
     deploy/disk-gc/install-worktree-prune.sh: 1
     deploy/disk-gc/onex-disk-gc.service: 1
     deploy/disk-gc/onex-worktree-prune.service: 2
@@ -88,17 +84,6 @@ files:
   omnimarket:
     benchmarks/delegation_ladder/bundles/R2-04.json: 2
     benchmarks/delegation_ladder/results/responses/cloud/R2-03.json: 1
-    contracts/OMN-20546.yaml: 2
-    contracts/OMN-21099.yaml: 1
-    contracts/OMN-21111.yaml: 1
-    contracts/OMN-21389.yaml: 3
-    contracts/OMN-21393.yaml: 1
-    contracts/OMN-21686.yaml: 2
-    contracts/OMN-21989.yaml: 1
-    contracts/OMN-22098.yaml: 1
-    contracts/OMN-22100.yaml: 1
-    contracts/OMN-22777.yaml: 1
-    contracts/OMN-25723.yaml: 1
     src/omnimarket/handlers/ledger_row_grammar.py: 1
     src/omnimarket/nodes/node_compaction_cost_compute/data/recovery_call_patterns.yaml: 2
     src/omnimarket/nodes/node_friction_rollup_compute/tests/fixtures/recorded_day_unit_output.json: 3
@@ -183,15 +168,14 @@ files:
     tests/unit/nodes/node_work_ledger_reader_effect/test_reader_chain_events.py: 2
     tests/unit/validators/test_ledger_file_census.py: 27
     tests/unit/work_ledger_bus/test_work_ledger_append_cli.py: 1
-  omnimemory:
-    contracts/OMN-25400.yaml: 1
+  omnimemory: {}
 ratchet:
   knowledge_base: 0
-  omnibase_core: 8
-  omnibase_infra: 21
+  omnibase_core: 7
+  omnibase_infra: 18
   omnibase_spi: 0
   omniclaude: 45
   omnidash: 0
   omniintelligence: 0
-  omnimarket: 97
-  omnimemory: 1
+  omnimarket: 86
+  omnimemory: 0

@@ -256,12 +256,26 @@ class HandlerTicketCloserScheduled:
             _LOG.info("%s", result.status_line)
             return result
         outcomes: list[ModelCloserTicketOutcome] = []
+        batch = candidates[: schedule.max_candidates_per_run]
+        deferred = 0
         # A candidate costs up to two bus calls (verify, then the done write), each bounded by the ticket timeout. The
-        # runtime abandons a tick dispatch at its deadline, so no candidate starts whose worst case would end past the
-        # runtime dispatch budget; the rest read as not run this run and stay candidates for the next (OMN-26316).
+        # runtime abandons a tick dispatch at its deadline, so two budgets end a run between candidates (OMN-26316):
+        # the overlay's optional run_budget_seconds defers the rest once spent (the next run reads them again), and the
+        # runtime dispatch budget starts no candidate whose worst case would end past it (read as not run this run).
         worst_case = 2 * (schedule.ticket_timeout_seconds or 0)
-        for candidate in candidates[: schedule.max_candidates_per_run]:
+        for index, candidate in enumerate(batch):
             elapsed = self._monotonic() - started_at
+            if (
+                schedule.run_budget_seconds is not None
+                and elapsed >= schedule.run_budget_seconds
+            ):
+                deferred = len(batch) - index
+                _LOG.warning(
+                    "ticket-closer run budget %ss spent, deferred=%s",
+                    schedule.run_budget_seconds,
+                    deferred,
+                )
+                break
             if elapsed + worst_case > self._run_budget:
                 outcomes.append(
                     ModelCloserTicketOutcome(
@@ -372,11 +386,13 @@ class HandlerTicketCloserScheduled:
                 if outcome.action is EnumCloserAction.FLIPPED_DONE
             ),
             outcomes=tuple(outcomes),
+            deferred=deferred,
             unread_repositories=unread_repositories,
             status_line=closer_status_line(
                 candidates_read=True,
                 outcomes=outcomes,
                 unread_reason="",
+                deferred=deferred,
                 unread_repositories=unread_repositories,
             ),
         )
