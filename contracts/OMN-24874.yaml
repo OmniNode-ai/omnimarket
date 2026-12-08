@@ -181,3 +181,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_delegation_scenario_r8_effect/test_bus_request_empty_exception_reason.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn24874-scenarios-wait-for-responders
+  description: The scheduled R8 and R9 runs wait, after the dev runtime answers /ready, until every node they send to (the tenant savings read, the tenant delegations read and, for R9, the delegate skill command) has a runtime consumer on its command topic, and run anyway when the budget ends so a responder that never returns still records a failure. The probe reads the broker's consumer groups through the opened bus and counts evidence it could not read as present. Fails at the merge base, where the wait never consults a responder and the savings read with an empty consumer group (h053 R9, 2026-12-08T09:28Z, no tenant read terminal) starts the run. It binds AC1 because the R8 reading is taken from a run that has to start with its responders present.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_scenario_r8_effect/test_dev_readiness.py tests/nodes/node_delegation_scenario_r8_effect/test_responder_presence.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
