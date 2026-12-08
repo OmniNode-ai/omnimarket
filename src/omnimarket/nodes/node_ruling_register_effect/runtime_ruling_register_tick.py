@@ -37,8 +37,8 @@ from omnimarket.models.model_ruling_register import (
 from omnimarket.nodes.node_ruling_register_compute.overlay import (
     load_ruling_register_policy,
 )
-from omnimarket.nodes.node_ruling_register_effect.models import ModelRulingRoute
-from omnimarket.nodes.node_ruling_register_effect.overlay import load_route
+from omnimarket.nodes.node_ruling_register_effect.models import ModelRulingTickRoute
+from omnimarket.nodes.node_ruling_register_effect.overlay import load_tick_route
 from omnimarket.nodes.node_ruling_register_effect.runtime_ruling_register import (
     read_register,
 )
@@ -73,7 +73,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     try:
         policy = load_ruling_register_policy(os.environ)
-        route = load_route(os.environ)
+        route = load_tick_route(os.environ)
     except LOADER_ERRORS as exc:
         return _indeterminate(exc)
     if args.probe:
@@ -88,7 +88,7 @@ def _indeterminate(exc: BaseException) -> int:
 
 
 def _run(
-    state_dir: str, policy: ModelRulingRegisterPolicy, route: ModelRulingRoute
+    state_dir: str, policy: ModelRulingRegisterPolicy, route: ModelRulingTickRoute
 ) -> int:
     """One pass: read the register under the policy and the route ``main`` loaded (never a second load outside its
     loader guard), print the MISSING lines and the summary, record the reading under ``state_dir``."""

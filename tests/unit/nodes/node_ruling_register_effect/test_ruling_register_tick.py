@@ -160,7 +160,7 @@ LOADER_ERROR_IDS = ["node-overlay-error", "value-error", "os-error", "validation
 
 
 @pytest.mark.parametrize("error", LOADER_ERRORS, ids=LOADER_ERROR_IDS)
-@pytest.mark.parametrize("loader", ["load_ruling_register_policy", "load_route"])
+@pytest.mark.parametrize("loader", ["load_ruling_register_policy", "load_tick_route"])
 def test_the_probe_and_the_run_exit_3_when_a_loader_raises_and_never_traceback(
     error: Exception,
     loader: str,
@@ -189,14 +189,18 @@ def test_an_overlay_changed_after_the_tick_loaded_it_is_not_reloaded_and_never_t
     neither tracebacks nor reads another policy than the one it loaded."""
     cli_env(tmp_path, monkeypatch, [cli_row("row-true", "pass", {"kind": "exit_zero"})])
     (overlay,) = tmp_path.glob("node_ruling_register_compute/**/*.yaml")
-    real_load_route: Callable[..., object] = tick.load_route
+    real_load_tick_route: Callable[..., object] = tick.load_tick_route
 
-    def load_route_then_break_the_register(*args: object, **kwargs: object) -> object:
-        route = real_load_route(*args, **kwargs)
+    def load_tick_route_then_break_the_register(
+        *args: object, **kwargs: object
+    ) -> object:
+        route = real_load_tick_route(*args, **kwargs)
         overlay.write_text("rows: [not, a, register]\n", encoding="utf-8")
         return route
 
-    monkeypatch.setattr(tick, "load_route", load_route_then_break_the_register)
+    monkeypatch.setattr(
+        tick, "load_tick_route", load_tick_route_then_break_the_register
+    )
     state_dir = tmp_path / "state"
     assert main(["--state-dir", str(state_dir)]) == 0
     captured = capsys.readouterr()

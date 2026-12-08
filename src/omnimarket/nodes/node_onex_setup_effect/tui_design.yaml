@@ -2,33 +2,42 @@
 # and timings. The TUI reads this file when it starts; none of these values is
 # written in code. Loaded and checked by models/model_tui_design.py.
 
-# Colour tokens. Every widget and every line of output uses these by name.
-# Yellow-led warm (operator choice, 2026-11-13): warm yellow for borders, tabs,
-# the row cursor and buttons; teal for the summary and keys; violet highlights;
-# green for success; cyan for information; on warm charcoal.
+# Colour roles (OMN-26620 AC23). Every widget and every line of output uses these
+# by name. The website blue is the accent, used sparingly; cyan is the secondary, for charts
+# and links only. Every text role reads at 4.5:1 or better on background and surface.
+spacing: {panel_vertical: 1, panel_horizontal: 2, row_gap: 1, column_gap: 1}
 theme:
   name: onex-dark
   dark: true
   # terminal: the screen shows the terminal's own background (nothing painted);
   # black: the screen is painted with the background, surface and panel below.
-  ground: terminal
-  primary: "#F0B90B"
-  secondary: "#E5C07B"
-  accent: "#FFD866"
-  success: "#7fd88f"
-  info: "#79b8ff"
-  warning: "#f5a742"
-  error: "#e06c75"
-  foreground: "#eeeeee"
-  muted: "#9a9a9a"
+  ground: black
+  primary: "#60A5FA"
+  secondary: "#22D3EE"
+  accent: "#60A5FA"
+  success: "#4ADE80"
+  info: "#22D3EE"
+  # Orange: yellow and gold belong to the welcome's Faster results card alone
+  # (operator 2026-12-06; screen review R1-01).
+  warning: "#FB923C"
+  faster: "#FBBF24"
+  error: "#F87171"
+  foreground: "#E8EAF0"
+  muted: "#9AA1B1"
+  # True black (AC10, operator 2026-12-05): the ground and the panels.
   background: "#000000"
-  surface: "#000000"
-  panel: "#0a0a0a"
+  surface: "#0A0A0A"
+  panel: "#0A0A0A"
   boost: "#FFFFFF08"
-  border: "#6c6c6c"
-  chip: "#2c313c"
-  route_cheap: "#79b8ff"
-  route_fallback: "#ffea7f"
+  border: "#6B7488"
+  tab_open_fill: "#253346"
+  chip: "#252A35"
+  toggle_on: "#2B6B44"
+  toggle_off: "#5C6475"
+  route_cheap: "#22D3EE"
+  route_fallback: "#F472B6"
+  # The welcome's violet cards (operator design 2026-12-06).
+  violet: "#A78BFA"
 
 # The two-row ONEX wordmark on the start screen (OMN-26620 AC2).
 wordmark:
@@ -48,29 +57,45 @@ welcome:
   pixel: "██"
   letter_gap: 2
   order: "ONEX"
-  letter_styles: [foreground, foreground, primary, primary]
-  # The routing diagram: your task goes through ONEX and comes out as three outcomes.
+  # ONE in white, the X in blue (operator 2026-12-05).
+  letter_styles: [foreground, foreground, foreground, primary]
+  # How it works (operator design 2026-12-06): your task, into onex, out along a
+  # branch to three outcome cards; one line where the drawing does not fit.
   diagram:
     heading: "How it works"
-    task: "Your Task"
-    hub_title: "ONEX"
-    hub_subtitle: "Smart Routing"
+    task: "Your task"
+    # Icon names under icons.glyphs.
+    task_icon: flow_task
+    hub_title: "onex"
+    hub_subtitle: "Smart routing"
     hub_tagline: "cost · speed · fit"
-    outcome_icons: ["$", "ϟ", "◎"]
-    outcomes: ["Lower Cost", "Faster Results", "Right Model"]
-    # The dots on the connectors travel slowly; false keeps them still.
+    outcome_icons: [flow_cost, flow_speed, flow_model]
+    # Each outcome card's colour; faster (yellow) is for Faster results only
+    # (operator exception to the no-gold rule, 2026-12-06).
+    outcome_roles: [success, faster, violet]
+    outcomes: ["Lower cost", "Faster results", "Right model"]
+    compact_task: "your task"
+    compact_outcomes: ["lower cost", "faster", "right model"]
+    # One loop of the dot (14 frames) takes about two seconds (operator
+    # request 2026-12-06, E5); false keeps it still on the junction.
     pulse: true
-    pulse_seconds: 0.2
-  # The Setup Guide: a static welcome guide to the four tabs. Each box says what its
-  # feature does; the tabs themselves show the live state.
+    pulse_seconds: 0.15
+  # The Setup guide (A23 item 21, AC133; operator design 2026-12-06): four
+  # numbered cards joined by arrows, each with its icon, its command and a tick
+  # once it is done; two rows of two, then one line a step, where they do not fit.
   guide:
-    title: "Setup Guide"
-    min_height: 40
+    title: "Setup guide"
+    min_height: 34
+    # Below the welcome size the guide is drawn small, under the header.
+    compact_min_height: 16
+    numbers: ["①", "②", "③", "④"]
+    # role: the card's colour, for its border, number, icon and title (operator
+    # review 2026-12-06, E6); icon_off: the icon while the step is not done.
     steps:
-      - {id: config, key: "1", title: Config, text: "Add providers, keys and models."}
-      - {id: model, key: "2", title: Model, text: "Pick the model tried first."}
-      - {id: delegation, key: "3", title: Delegation, text: "Turn Claude Code delegation on or off."}
-      - {id: dashboard, key: "4", title: Dashboard, text: "See usage, cost and savings."}
+      - {id: config, title: "Add provider", text: "/config", icon: step_config, role: primary}
+      - {id: model, title: "Choose models", text: "/model", icon: step_model, role: secondary}
+      - {id: delegation, title: "Turn on delegation", text: "/delegation", icon: step_delegation, icon_off: step_delegation_off, role: success}
+      - {id: claude, title: "Use Claude Code", text: "code as usual", icon: step_claude, role: violet}
   letters:
     O: [".###.", "#...#", "#...#", "#...#", ".###."]
     N: ["#...#", "##..#", "#.#.#", "#..##", "#...#"]
@@ -79,16 +104,21 @@ welcome:
 
 # Shortcuts are the TUI's own commands; customer_commands below picks what / lists.
 shortcuts:
+  # /config opens the Providers page and /model the Models page; there is no
+  # providers or models command (operator ruling 2026-12-06, overrides A23 item 23, AC135).
   - {path: [config], action: config, help: "Manage providers, keys and models or run guided setup."}
   - {path: [model], action: model, help: Pick the model every task tries first.}
   - {path: [delegation], action: delegation, help: Turn delegation on or off for Claude Code.}
   - {path: [dashboard], action: dashboard, help: "Start, open or stop the local dashboard."}
   - {path: [docker], action: docker, help: "Start the full self-hosted stack with Docker."}
-  - {path: [metering], action: metering, help: "See your usage, cost and modelled savings."}
-  - {path: [settings], action: settings, help: "See your account, environment, dashboard and theme."}
+  # Typed only, not listed: opens the Dashboard at its Usage panel (AC48).
+  - {path: [metering], action: metering, help: "See your usage on the Dashboard."}
+  - {path: [resume], action: resume, help: "Go back to a past task and read its answer."}
+  - {path: [settings], action: settings, help: "Your account, look and notifications."}
   - {path: [theme], action: themes, help: Pick a colour theme with a live preview.}
   - {path: [login], action: login, help: "Sign in to OmniNode in your browser, or with a code."}
-  - {path: [logout], action: logout, help: Sign out of OmniNode on this machine.}
+  - {path: [logout], action: logout, help: Sign out of OmniNode on this computer.}
+  - {path: [debug], action: debug, help: "Show or hide the debug drawer: the running task's log lines and steps (also F2)."}
   - {path: [clear], action: clear, help: Clear the output.}
   - {path: [help], action: help, help: Show keys and how commands work.}
   - {path: [quit], action: quit, help: Leave the TUI.}
@@ -103,7 +133,7 @@ customer_commands:
   - [dashboard]
   - [docker]
   - [doctor]
-  - [metering]
+  - [resume]
   - [settings]
   - [theme]
   - [login]
@@ -139,6 +169,10 @@ glyphs:
   dot_off: "○"
   prompt: "❯"
   cancelled: "⊘"
+  # Toast glyphs; a success uses ``done``.
+  info: "i"
+  warning: "!"
+  error: "✕"
 
 # Lines, boxes and bars the screens draw with (OMN-26620 AC8).
 drawing:
@@ -147,14 +181,16 @@ drawing:
   box_round: "╭╮╰╯─│"
   box_heavy: "┏┓┗┛━┃"
   line: "─"
-  arrow: "▶"
+  arrow: "›"
   # The routing diagram's branch to the three outcomes.
   branch: "│"
-  branch_top: "┌"
-  branch_bottom: "└"
+  branch_top: "╭"
+  branch_bottom: "╰"
   junction: "┼"
   # Between two steps of the Setup Guide.
-  guide_arrow: "─────▶"
+  guide_arrow: "─────›"
+  # Between two Setup guide cards and along the How it works flow.
+  flow_arrow: "→"
   # A usage bar: whole cells, then an eighth-cell step (a space for none).
   bar_full: "█"
   bar_eighths: " ▏▎▍▌▋▊▉"
@@ -170,7 +206,7 @@ drawing:
 prompt_placeholder: Ask onex to delegate a task, or type / for commands
 # /help: this sentence, then each command as the / menu shows it, then
 # words.help_keys (each pair is a key and its word).
-help: Type a task and press Enter to delegate it, or run one of these commands.
+help: Type a task and press enter to delegate it, or run one of these commands.
 
 # /config loads a provider's models this long after the key or URL stops
 # changing; a key shorter than min_key_length is never sent.
@@ -183,13 +219,25 @@ activity:
   frame_seconds: 0.15
   verbs: ["Delegating", "Working", "Thinking", "Reasoning", "Composing"]
   verb_seconds: 3
-  line: "{frame} {verb}… {seconds}s · esc to cancel"
+  line: "{frame} {verb}… {seconds}s · esc cancel"
   # The task's path, with a dot travelling it while the task runs.
   flow: ["Your task", "ONEX", "{model}"]
   flow_auto: "best model"
   flow_gap: 6
-# A Done or Failed pop-up after an action stays this long.
+# Still read by the Dashboard page's pop-up; its kind sets the real time.
 toast_seconds: 6
+# How an action says what it came to (AC27, AC28). An error toast stays
+# until Esc; the others stay these many seconds.
+feedback:
+  success_seconds: 3
+  info_seconds: 5
+  warning_seconds: 8
+  undo_seconds: 8
+  max_toasts: 3
+  # A job running longer than this shows a spinner and a job chip.
+  slow_seconds: 0.4
+  # A task or job longer than this notifies a window not looked at.
+  notify_after_seconds: 10
 # A test's failure reason is cut to this many characters on screen.
 reason_chars: 160
 # A setup read this recent, and not shown yet, opens a tab without reading it
@@ -273,14 +321,15 @@ model_table:
   sort_labels: {name: Name, context: Context, input: Input price, output: Output price}
   search_placeholder: Search models, providers or capabilities
   bar: "{shown} of {total} models  ·  {filter}  ·  sorted by {sort}"
+  bar_one: "{shown} of {total} model  ·  {filter}  ·  sorted by {sort}"
   bar_ticked: "  ·  {count} ticked"
   auto_label: "Auto: ONEX picks per task (cost and availability)"
   help:
-    config: "Tab next screen · Space ticks · Enter moves on · I details · / search · F filter · S sort · Ctrl+S saves · Ctrl+G guided setup · Esc back"
-    model: "Tab next screen · Enter selects · A auto · R remove · I details · / search · F filter · S sort · Esc back"
-    delegation: "Tab next screen · Space switches · I details · Ctrl+S saves · Esc back"
-    dashboard: "Tab next screen · S start · Enter opens · X stop · Esc back"
-    docker: "Tab next screen · S start · X stop · Esc back"
+    config: "tab next screen · space ticks · enter moves on · i details · / search · f filter · ctrl+s saves · ctrl+g guided setup · esc back"
+    model: "tab next screen · enter selects · a auto · r remove · i details · / search · f filter · s sort · esc back"
+    delegation: "tab next screen · space switches · i details · ctrl+s saves · esc back"
+    dashboard: "enter open in browser · s start or stop · r refresh · esc back · ? keys"
+    docker: "s start or stop · enter show log · esc back · ? keys"
   # The tables on the Config tab (found models, tick boxes) and the Model tab
   # (the set-up models, the one tried first marked), mockups pages 4 and 5.
   tab_table:
@@ -306,7 +355,7 @@ model_table:
         ruled: true
         columns:
           # The position leads the name, as the Model tab's marker does.
-          - {key: model_numbered, title: "  Model"}
+          - {key: model_numbered, title: "    Model"}
           - {key: context, title: Context}
           - {key: price_in, title: "In $/1M"}
           - {key: price_out, title: "Out $/1M"}
@@ -323,29 +372,33 @@ model_table:
           - {key: price_in, title: "In $/1M"}
           - {key: price_out, title: "Out $/1M"}
           - {key: capabilities, title: Capabilities}
-      pick:
+      # The Models page (OMN-26620 AC73): delegation's order, status last.
+      page:
         header: true
         columns:
-          # The marker leads the model name; the title is indented past it.
-          - {key: model_marked, title: "  Model"}
-          - {key: context, title: Context}
-          - {key: price_in, title: "In $/1M"}
-          - {key: price_out, title: "Out $/1M"}
-          - {key: status, title: Status}
+          - {key: rank, title: "#"}
+          - {key: model_first, title: Model}
+          - {key: provider_name, title: Provider}
+          - {key: price_pair, title: "Price / 1M"}
+          - {key: state, title: Status}
 
 # /delegation: one switch, the prompt hook; subagents always run on Claude (OMN-23413).
 delegation:
+  # How long a switch that landed says so with a tick (2026-12-05).
+  done_seconds: 2.0
+  # A step of a switch not reached yet.
+  step_waiting: "·"
   title: Agent delegation
   table_title: Your selected models (from /config), in the order delegation tries them
   enable:
     - [delegation, "on", --json]
   disable:
     - [delegation, "off", --json]
-  switched_on: "Claude Code delegation is on: every prompt goes to your model first."
+  switched_on: "Claude Code delegation is on: small, clear tasks go to your models."
   switched_off: "Claude Code delegation is off."
   not_switched: "Claude Code delegation was not switched {state}: {reason}"
-  nothing_ticked: "Tick at least one model first: click it, or press Space on it."
-  no_models: "Add a model in the Config tab first: delegation needs at least one."
+  nothing_ticked: "Tick at least one model first: click it, or press space on it."
+  no_models: "No model can run tasks yet. Add a provider on Providers (/config)."
   # OMN-23413, operator 2026-11-14: the switch's state is written out, and the
   # hook it installs is shown with whether Claude Code has it (one hook, 2026-11-17).
   glyph_on: "●"
@@ -355,9 +408,9 @@ delegation:
   state_pending: "press Save to apply"
   # Review 2026-11-15: a state nobody has read is never drawn as OFF.
   glyph_unknown: "◌"
-  state_reading: "checking…"
+  state_reading: "Reading status"
   state_unread: "status could not be read"
-  hooks_title: "Delegation runs through one hook in Claude Code; switching it off removes the hook."
+  hooks_title: "Delegation runs through the onex plugin in Claude Code."
   # OMN-26688 (operator 2026-11-26): the agents onex delegates from, in the
   # order of the operator's picture. Claude Code is live; the others'
   # integration is in progress, so their switches send nothing yet.
@@ -385,7 +438,7 @@ delegation:
   hooks:
     - key: prompt_hook
       label: Delegate prompts
-      name: Prompt hook
+      name: onex plugin
       what: every prompt goes to delegation first
       switch: prompts
       pause_flag: --no-prompts
@@ -396,7 +449,7 @@ delegation:
   hook_paused: paused
   # Save sends nothing from a state that was not read (review 2026-11-15).
   save_reading: "Delegation's state is still being read, so nothing was switched; switch again once it shows."
-  save_unread: "Delegation's state could not be read, so nothing was switched. Switch it on here, or run /delegation off to switch it off."
+  save_unread: "Delegation's state could not be read. Reopen this tab to try again."
   save_just_read: "Delegation's state was just read and is shown above; nothing was switched."
   # OMN-23413, operator 2026-11-13: Claude Code is the user's own install; the
   # tab detects it with setup's read-only check and says so, and never installs it.
@@ -410,21 +463,45 @@ dashboard:
   start: [dashboard, start, --json]
   open: [dashboard, open, --local, --json]
   cloud_title: Cloud dashboard
-  cloud_soon: Coming soon
+  cloud_soon: "○ Coming soon"
+  # The week shows tiles from this many rows of window; a shorter one keeps
+  # the figures as words beside the chart, which then fits (2026-12-05).
+  tiles_min_height: 40
+  # The week's tiles draw a figure this large when the tile has room
+  # (2026-12-05). Every character is three rows; its rows are one width.
+  digits:
+    "0": ["█▀█", "█ █", "▀▀▀"]
+    "1": ["▀█ ", " █ ", "▀▀▀"]
+    "2": ["▀▀█", "█▀▀", "▀▀▀"]
+    "3": ["▀▀█", " ▀█", "▀▀▀"]
+    "4": ["█ █", "▀▀█", "  ▀"]
+    "5": ["█▀▀", "▀▀█", "▀▀▀"]
+    "6": ["█▀▀", "█▀█", "▀▀▀"]
+    "7": ["▀▀█", "  █", "  ▀"]
+    "8": ["█▀█", "█▀█", "▀▀▀"]
+    "9": ["█▀█", "▀▀█", "▀▀▀"]
+    # A large S with the stem through the top and the bottom (operator
+    # choice 2026-12-06); the earlier half-block form read as a barred C.
+    "$": ["▄█▄", "▀▄▄", "▀█▀"]
+    ".": [" ", " ", "▀"]
+    ",": [" ", " ", "▘"]
+    "k": ["█  ", "█▄▀", "▀ ▀"]
+    "M": ["█▄ ▄█", "█ ▀ █", "▀   ▀"]
+    " ": ["  ", "  ", "  "]
   stop: [dashboard, stop, --json]
-  running: "Running (process {pid}). Press Enter, use the Open button, or run onex dashboard open --local to open it."
+  running: "Running (process {pid}). Press enter, use the Open button, or run onex dashboard open --local to open it."
   not_running: "Not running. {fix}"
-  started: "Dashboard running. Press Enter, use the Open button, or run onex dashboard open --local to open it."
-  opened: "Opened in your browser. Press Enter, use the Open button, or run onex dashboard open --local to open it again."
+  started: "Dashboard running. Press enter, use the Open button, or run onex dashboard open --local to open it."
+  opened: "Opened in your browser. Press enter, use the Open button, or run onex dashboard open --local to open it again."
   stopped: "Dashboard stopped"
   failed: "Dashboard {action} did not work: {reason}"
   # The Dashboard tab (OMN-26620 mockup page 7): state beside the title, the
   # address under it, one footer line; a failure is one plain sentence.
-  state_running: "{dot} Running · pid {pid}"
+  state_running: "{dot} Running"
   state_running_nopid: "{dot} Running"
   state_stopped: "{dot_off} Stopped"
-  state_reading: "{dot_reading} checking…"
-  state_unread: "{dot_reading} status unknown"
+  state_reading: "{dot_reading} Reading status"
+  state_unread: "{dot_reading} Not working: dashboard status unavailable"
   dot_on: "●"
   dot_off: "○"
   dot_reading: "◌"
@@ -436,31 +513,25 @@ dashboard:
   could_not: "Could not {action} the dashboard. Run /doctor."
   could_not_read: "Could not read the dashboard. Run /doctor."
 
-# /docker (OMN-26689): the full self-hosted stack, for users who want more
-# features. Start runs the onex setup command below; a failure is read against
-# `causes` and one plain sentence is shown, never the raw output.
+# AC78 and AC79. The page and log use the same panel padding.
 docker:
-  title: Full self-hosted stack
-  # {compose_file} and {topology_file} are the files shipped in this package.
-  start: [setup, --path, docker, --no-interactive, --compose-file, "{compose_file}", --topology-file, "{topology_file}"]
+  title: Self-hosted stack
+  panel_padding: [1, 2]
   status: [stack, status, --json]
   stop: [stack, stop]
-  service: "{name}  {state}"
-  none_listed: "No services are running."
-  stopped: "The full stack is stopped."
-  idle: "Docker is optional. Press S to start the full stack on this machine."
-  started: "The full stack is starting."
-  failed: "The stack did not start. Run onex setup --path docker in a terminal to see why."
-  causes:
-    - match: ["command not found", "no such file or directory", "docker was not found", "not installed"]
-      say: "Docker is not installed; install Docker Desktop or Docker Engine, then press S again."
-    - match: ["cannot connect to the docker daemon", "daemon running", "docker daemon", "is the docker", "daemon is not running"]
-      say: "Docker is not running; start Docker Desktop or the docker service, then press S again."
+  # AC78
+  names: {postgres: Database, redpanda: Event bus}
+  started: "The stack is starting."
+  stopped: "The stack is stopped."
+  failed: |-
+    The stack did not start.
+    Open Docker Desktop.
+    Press s to retry.
 
 # /config, /model and /delegation are three tabs of one place: Tab and
 # Shift+Tab move between them, and a click on a tab opens it.
 tabs:
-  - {id: config, label: Config}
+  - {id: config, label: Providers}
   - {id: model, label: Model}
   - {id: delegation, label: Delegation}
   - {id: dashboard, label: Dashboard}
@@ -469,26 +540,507 @@ tabs:
 # Every word the /config, /model and /delegation screens show; {name} parts
 # are filled in. The screens hold no sentence of their own (OMN-23413 AC27).
 words:
+  # OMN-26620 amendment 25 (AC167, AC170): the onex CLI's plain failure sentences, said by
+  # omnimarket.handlers.cli_failure. Each says what is wrong, then the fix; the raw text goes to
+  # ~/.onex/logs/onex.log. One block per command group, each under its own marker line.
+  cli_failed_try_doctor: "That did not work. Run onex doctor to see why, then try again."
+  cli_failed_read_file: "onex could not read {file}. Check that it is there and readable, then try again."
+  # a25 words: settings and plugins
+  settings_value_not_json: 'The value you gave onex CLI is not JSON. Write it as JSON, for example ["a"] or true, then run the command again.'
+  settings_unknown_key: "onex CLI cannot set {key} for the overlay {overlay}. Run onex settings list to see the settings it can set."
+  settings_value_not_mapping: "The setting {key} takes a mapping of settings. Give it as a JSON object, then run the command again."
+  settings_no_value: "The store holds no value of {key} for the overlay {overlay}. Run onex settings list to see what is set."
+  settings_setter_failed: "The setting was not changed. Run onex doctor to check the bus and the store, then try again."
+  settings_overlay_file_shape: "The setting was saved, but the local overlay file for {overlay} does not hold settings by name. Fix that file, then run the command again."
+  settings_overlay_file_unusable: "The setting was saved, but onex CLI could not read or rewrite its local overlay file. Check that the file is valid and writable, then run the command again."
+  settings_store_unreachable: "onex CLI could not read the settings store. Run onex doctor to check the bus and the store, then try again."
+  settings_bootstrap_unnamed: "onex CLI does not know the host's bootstrap file. Name it with --bootstrap-file or ONEX_BOOTSTRAP_FILE, or set bootstrap_file in the node_settings_store_provision_effect overlay."
+  settings_bootstrap_unreadable: "onex CLI could not use the host's bootstrap file. Check that it is there, readable, and holds only binding names, then try again."
+  settings_seed_failed: "onex CLI could not seed the settings store. Run onex doctor to check the bus and the store, then run the seed again."
+  settings_intake_missing: "The intake file has no value for {binding}. Add a {binding}= line to the intake file, then run the command again."
+  settings_intake_unreadable: "onex CLI could not read the intake file you named. Check that it is there and readable, then try again."
+  settings_file_not_written: "onex CLI could not write the file you named. Check that its folder is there and writable, then try again."
+  plugins_registry_invalid: "onex CLI could not read the plugin manifests or the setup_plugins section of ~/.onex/config.yaml. Run onex doctor to see why, fix what it names, then try again."
+  plugins_unknown: "onex CLI has no plugin called {plugin}. Run onex plugins list to see the plugins you have."
+  plugins_change_refused: "onex CLI could not turn {plugin} {state}. Run onex plugins list to see its state and what it needs, then try again."
+  plugins_selection_invalid: "That plugin choice is not valid. Run onex plugins list and name one of the plugins it shows."
+  plugins_command_invalid: "The plugin {plugin} has a command onex CLI cannot load. Update or reinstall the plugin, or turn it off with onex plugins disable {plugin}."
+  plugins_package_name: "onex CLI installs a Python capability package or wheel. Name one, and use that host's own installer for source checkouts and other plugin formats."
+  plugins_no_capability: "The installed package declares no onex.setup capability, so no plugin was turned on. Remove the package with onex plugins uninstall, or install one that has a capability."
+  plugins_builtin_uninstall: "Built-in capabilities cannot be uninstalled separately. Turn {plugin} off with onex plugins disable {plugin}."
+  plugins_package_shared: "That package also owns the plugins {siblings}. Turn them off with onex plugins disable, then remove the package with onex plugins uninstall."
+  plugins_removal_failed: "onex CLI turned the plugin off but could not remove its package. Remove it with onex plugins uninstall, or run onex doctor to see why."
+  # a25 words: secret and model keys
+  secret_bus_lane_failed: "The onex CLI could not open the bus lane {lane}. Set KAFKA_BOOTSTRAP_SERVERS or fix the host's ledger_bus_lane, then try again."
+  secret_bus_opener_changed: "The onex CLI could not open its bus lane because this onex CLI is out of date. Update onex, then try again."
+  secret_reader_not_configured: "The onex CLI has no reader set up for captured secrets on this computer. Add a captured_secret_store block to ~/.onex/config.yaml, then try again."
+  secret_captured_request_invalid: "The onex CLI could not use that reference or accessor. Give a reference and an accessor name, then try again."
+  secret_credentials_file_refused: "The onex CLI could not use ~/.onex/credentials.json. Check that it is valid and run chmod 600 ~/.onex/credentials.json, then try again."
+  secret_review_gateway_options: "The onex CLI could not use those review-gateway options. Check --model, --bind and the other options, then try again."
+  secret_catalog_not_recorded: "The onex CLI stored the key as {ref}, but could not record it in this computer's catalog. Run the same onex secret register-tenant-key command again so the review gateway on this host can see it."
+  secret_captured_not_configured: "The onex CLI has no writer set up for captured secrets on this computer. Add a captured_secret_store block to ~/.onex/config.yaml, then try again."
+  secret_captured_misconfigured: "The onex CLI could not use the captured_secret_store settings. Check ~/.onex/config.yaml, run chmod 600 ~/.onex/credentials.json, then try again."
+  secret_captured_unreachable: "The onex CLI could not reach the secret store. Check your network connection, then try again."
+  secret_captured_login_refused: "The onex CLI could not sign in to the secret store. Check the writer settings in ~/.onex/config.yaml, then try again."
+  secret_captured_write_failed: "The onex CLI could not save the value to the secret store. Run onex doctor to see why, then try again."
+  model_key_plan_barred: "Nothing was stored. {reason}"
+  model_key_pending_unreadable: "The onex CLI could not read the Credentials-page updates saved in {file}. Nothing was applied or dropped. Inspect the file, and remove it only if the page already shows what it should."
+  model_key_pending_not_applied: "The onex CLI could not apply the Credentials-page updates waiting in {file}. They are kept. Run onex secret list again once the store is readable."
+  model_key_page_not_updated_saved: "{ref} is {done}, but the onex CLI could not update the Credentials page. The update is saved in {file}; run onex secret list to apply it."
+  model_key_page_not_updated_lost: "{ref} is {done}, but the onex CLI could not update the Credentials page, and could not save the update to {file} either. Set or delete the key again so the page shows it correctly."
+  # a25 words: model setup
+  model_setup_overlay_unreadable: "onex could not read {file}. Check that it is there and readable, then run the command again."
+  model_setup_overlay_invalid: "onex cannot understand {file}. Fix it or move it aside, then run the command again."
+  model_setup_overlay_edit_by_hand: "onex cannot change {file} without altering its other entries. Add the local-url backend to it by hand, then run the command again."
+  model_setup_overlay_unbound: "BIFROST_CONTRACT_PATH is set without BIFROST_OVERLAY_PATH, so delegation reads no overlay file and a local model written to {file} would never be called. Set BIFROST_OVERLAY_PATH to the overlay file to write, then run the command again. Nothing was changed."
+  model_setup_default_unavailable: "onex CLI has no usable default model for {provider}: {setting} is missing or broken in <root>/{node}/overlay.yaml under ONEX_SKILL_OVERLAY_ROOTS, and {env} is not set. Fix that overlay, or choose a model yourself: onex models add {provider} --model <model id>."
+  model_setup_overlay_unwritable: "onex CLI could not write {file}. Check that you can write to it, then run the command again."
+  # a25 words: metering, local and dashboard
+  metering_store_missing: "onex has no delegation records yet, so there is nothing to report. Run onex delegate once to create them, then try again."
+  metering_store_unreadable: "onex could not read its delegation records, so no metering can be reported. Run onex doctor to see why, then try again."
+  local_identity_absent: "This install has no tenant identity yet. Run onex local init once to create it."
+  local_identity_malformed: "This install's recorded tenant identity is not valid. Run onex local init --tenant-id with the identity your existing records carry."
+  local_identity_conflict: "This install already has a tenant identity, and it cannot be changed. Run onex local init without --tenant-id to keep it."
+  local_tenant_id_not_uuid: "The --tenant-id you gave is not a UUID. Run onex local init --tenant-id again with a UUID, or leave --tenant-id out."
+  lane_file_differs: "A different runtime lane file is already in place at {file}, and onex local init does not overwrite it. Move that file aside, then run onex local init again."
+  lane_file_readable_by_others: "The runtime lane file {file} can be read by other users, and onex only reads a private file. Run chmod 600 {file}, then run onex local init again."
+  lane_config_unreadable: "onex could not read {file}. Check that it is valid, or move it aside, then run onex local init again."
+  lane_config_source_taken: "{file} already selects another source for the overlay, and onex local init will not change it. Remove its config_source line, then run onex local init again."
+  dashboard_bind_format: "The dashboard bind setting must look like host:port, for example 127.0.0.1:8080. Fix dashboard.bind in your overlay file, then start the dashboard again."
+  dashboard_bind_port: "The dashboard bind port must be a number from 0 to 65535. Fix dashboard.bind in your overlay file, then start the dashboard again."
+  dashboard_bind_reserved: "The dashboard cannot use port {port}, because another onex service owns it. Choose a different port in dashboard.bind, then start the dashboard again."
+  dashboard_bind_host: "The dashboard can only listen on this computer. Set dashboard.bind to a local address such as 127.0.0.1:8080, then start the dashboard again."
+  local_store_unreadable: "onex could not read or write its tenant identity records. Run onex doctor to see why, then run onex local init again."
+  dashboard_overlay_unreadable: "The dashboard settings file could not be read. Check that it is valid YAML text, then start the dashboard again."
+  # a25 words: setup and update
+  setup_runtime_failed: "onex setup could not finish its steps. Run onex doctor to see why, then run onex setup again."
+  update_installed_elsewhere: "uv finished, but this onex is still {now}, because the new version went to a different place. Run the installer again: {line}"
+  update_new_install_broken: "onex {target} was installed, but one of its commands cannot start. Run the installer again to repair it: {line}"
+  update_not_a_release: "The version you named is not a release version. Run onex update --to with a version such as 0.0.4, or leave --to out for the latest."
+  update_latest_unread: "Could not read the latest onex version from the package index. Check your connection, then run onex update again. Nothing was changed."
+  update_target_unread: "Could not read onex {target} from the package index. Check the version and your connection, then run onex update again. Nothing was changed."
+  update_install_failed_kept: "uv could not install onex {target}, and onex {now} is still installed. Check your connection, then run onex update again."
+  update_install_failed_gone: "uv could not install onex {target}, and no onex is installed now. Run the installer again: {line}"
+  update_added_package_unsupported: "The package {package} was added to onex from a local or git source, which an update would lose. Remove it first, then add it again after the update."
+  update_socks_proxy: "onex update cannot use your SOCKS proxy, and nothing was changed. Unset the variable that sets it (ALL_PROXY, all_proxy, HTTPS_PROXY or https_proxy), or update with the installer: {line}"
+  update_uv_too_old: "The uv on your PATH is older than {minimum}. Run the installer to update onex: {line}"
+  update_uv_missing: "uv was not found. Run the installer to update onex: {line}"
+  update_not_ours: "This onex was not installed by the onex installer, so onex update leaves it as it is. Update it the way you installed it, or remove it and run: {line}"
+  # a25 words: stack stop
+  stack_stop_failed: "The stack did not stop. Check that Docker is running, then run onex stack stop again."
+  # a25 words: end
+  answered_in: "answered in {seconds} s"
+  # /resume (OMN-26620 AC32).
+  page_resume: Resume
+  resume_title: Past tasks
+  resume_search: Type to search
+  resume_cut: "…"
+  resume_when: "%b %d %H:%M"
+  resume_empty: "No past tasks yet. Run a task here, or use Claude Code with delegation on; each one shows here."
+  resume_ok: done
+  resume_failed: did not finish
+  resume_saved: "saved ${usd}"
+  resume_not_measured: saving not measured
+  resume_no_answer: No answer was recorded.
+  problem_resume: "Could not read your past tasks. Run /doctor."
+  # The D+ shell (OMN-26620 AC22): the sidebar and the page title line.
+  nav_dot_off: "○"
+  nav_config: Providers
+  nav_model: Models
+  nav_delegation: Delegation
+  nav_dashboard: Dashboard
+  nav_docker: Docker
+  nav_settings: Settings
+  nav_providers: "{count} providers"
+  nav_providers_one: "{count} provider"
+  nav_models: "{count} models"
+  nav_models_one: "{count} model"
+  nav_not_working: "{count} models not working"
+  nav_not_working_one: "{count} model not working"
+  nav_not_tested: "{count} models not tested"
+  nav_not_tested_one: "{count} model not tested"
+  nav_on: "on"
+  nav_off: "off"
+  nav_running: running
+  nav_stopped: stopped
+  page_themes: Theme
+  page_doctor: Doctor
+  page_head_account: "● {who}"
+  page_head_signed_in: "signed in"
+  page_head_signed_out: "○ not signed in"
+  # AC67: "Providers" leaves no room for the sentence above at 80 columns.
+  page_head_signed_out_short: "○ signed out"
+  # What each page is for, said once beside its title.
+  about_config: "keys, and the models they give"
+  about_model: the order tasks try
+  about_delegation: let Claude Code hand tasks to your models
+  about_dashboard: "what delegation saved you"
+  about_docker: "optional: run the whole stack on this computer"
+  # AC78 — unconfirmed, amendment 16
+  docker_about_title: "What it is"
+  docker_about: |-
+    You don't need this to delegate.
+
+    Start it to keep task history and events on this computer instead of OmniNode's cloud.
+
+    Needs Docker running.
+  # AC78
+  docker_problem: "✗ {reason}"
+  docker_unavailable: "Docker isn't running. Open Docker Desktop, or get it at docker.com, then press s."
+  docker_permission: |-
+    Docker refused access.
+    Ask for access to Docker.
+    Press s to retry.
+  docker_impaired: "✗ Not working: service not ready"
+  docker_starting: "○ Starting"
+  docker_unreadable: "Couldn't read the stack. Open Docker Desktop, then press s to retry."
+  docker_stop_failed: "The stack did not stop. Open Docker Desktop, then press s to retry."
+  docker_running: "● Running"
+  docker_running_since: "● Running since {time}"
+  docker_stopped: "○ Stopped"
+  docker_ready: "● Ready"
+  docker_not_tested: "○ Not tested"
+  docker_unhealthy: "✗ Not working: service unhealthy"
+  docker_paused: "✗ Not working: service paused"
+  docker_start_key: "s start"
+  docker_stop_key: "s stop"
+  docker_stop_title: "Stop the stack?"
+  quit_busy_title: "Stop it and quit?"
+  quit_busy_question: "Work is still running on this page. Quitting stops it."
+  quit_busy_keep: Keep working
+  quit_busy_yes: Stop and quit
+  docker_stop_question: "Its services stop until you press s again."
+  docker_log_title: "Last start log"
+  # What each service keeps, from docker_about (2026-12-05).
+  docker_use_postgres: "task history"
+  docker_use_redpanda: "events"
+  docker_engine_ok: "● Docker is running"
+  docker_engine_off: "○ Docker isn't running"
+  docker_engine_denied: "✗ Docker refused access"
+  docker_last_start: "Last start"
+  docker_last_none: "None yet in this session."
+  # One plain word for the state docker prints after a container; any other is shown lower case.
+  docker_state_error: "did not start"
+  docker_state_exited: "stopped"
+  docker_state_dead: "did not start"
+  # Why a start failed, said by onex with its fix; docker's own text is never shown (f35).
+  docker_cause_port: "Port {port} is already in use. Stop the program using it, then start again."
+  docker_cause_port_any: "A port the stack needs is already in use. Stop the program using it, then start again."
+  docker_cause_disk: "Your disk is full. Free some space, then start again."
+  docker_cause_network: "Docker could not download the stack. Check your internet connection, then start again."
+  docker_cause_limit: "Docker Hub is limiting downloads. Wait a few minutes, then start again."
+  docker_cause_image: "Part of the stack could not be downloaded. Run onex update, then start again."
+  docker_cause_conflict: "An old copy of the stack is in the way. Stop the stack, then start again."
+  docker_log_empty: "No start output yet."
+  # The log screen: onex's summary, then docker's own lines (2026-12-07).
+  docker_log_summary: "What happened"
+  docker_log_raw: "Docker's output"
+  docker_log_cut: "Showing the last {shown} of {total} lines."
+  docker_log_hint: "esc back · ? keys"
+  about_settings: "account, look and notifications"
+  about_themes: "move to preview, enter to keep"
+  about_resume: go back to a past task
+  # Each page's one hint line (AC29), each part's first word its key; every one
+  # ends "esc back · ? keys" and "? keys" opens every key (AC63).
+  hint_config: "enter models · t test · ctrl+k change key · x remove · esc back · ? keys"
+  hint_config_local: "enter models · t test · x remove · esc back · ? keys"
+  hint_config_available: "enter add · esc back · ? keys"
+  hint_config_none: "esc back · ? keys"
+  config_details: "Details"
+  config_available: "AVAILABLE TO ADD"
+  config_add_key: "enter to add a key"
+  config_add_address: "enter to add an address"
+  config_none_added: "No providers yet. Pick one below and press enter."
+  config_none_found: "No provider matches."
+  config_one_model: "1 model"
+  config_models: "{count} models"
+  config_models_one: "{count} model"
+  config_this_computer: "on this computer"
+  config_this_computer_host: "on {host}"
+  config_this_computer_hosts: "on {count} computers"
+  config_not_working: "Not working"
+  config_not_tested: "Not tested"
+  config_hollow: "○"
+  config_ready: "Ready"
+  config_key_refused: "Key refused"
+  config_add_it: "enter adds it"
+  config_not_measured: "Not measured"
+  config_today: "today {time}"
+  config_key: "Key"
+  config_hidden: "•••••••• hidden"
+  # Where a key is kept and where it goes (OMN-26620 AC62).
+  config_stored: "Stored"
+  config_stored_here: "this computer only"
+  config_stored_team: "in your team's secret store"
+  config_sent_to: "Sent to"
+  config_address: "Address"
+  # Providers (OMN-26620 AC68): one status from the models, each failing model
+  # with a plain reason and one fix.
+  config_yours: "Your providers"
+  config_status: "● {status}"
+  config_models_title: "Models"
+  config_n_not_tested: "{count} of {total} not tested"
+  config_n_not_working: "{count} of {total} not working"
+  config_fault: "{model}: {reason}"
+  config_test_again: "t test again"
+  # OpenRouter's routers (OMN-26620 AC111): what one is, and who answered last.
+  config_router_free: "picks a free model each time"
+  config_router: "picks a model each time"
+  config_router_answered: "last answered by {model}"
+  config_why_key: "the key was refused."
+  key_none_needed: "{provider} needs no key. Press enter to open its models."
+  config_why_credit: "it has no credit left."
+  config_why_busy: "the provider was busy."
+  config_why_slow: "it did not answer in time."
+  config_why_unreached: "the server did not answer."
+  config_why_missing: "no such model there."
+  config_why_refused: "the provider refused it."
+  config_why_server_refused: "the server refused it."
+  config_why_unknown: "its last test failed."
+  config_sent_hosted: "{provider}, only for tests and tasks"
+  config_to_server: "your server on this computer"
+  config_to_server_host: "your server on {host}"
+  config_to_server_hosts: "your servers on {count} computers"
+  model_models: "Models"
+  model_models_note: "{state} · {count}"
+  model_first: "first"
+  model_dot: "●"
+  model_price_local: "$0"
+  model_price_local_long: "$0, runs on this computer"
+  model_price_local_long_host: "$0, runs on {host}"
+  model_price_local_long_hosts: "$0, runs on {count} computers"
+  model_price_pair: "{input} / {output}"
+  model_price_long: "{input} in, {output} out per 1M tokens"
+  model_status_ready: "Ready."
+  model_status_answered: "Ready — it {answered}."
+  model_not_working: "Not working."
+  model_not_tested: "Not tested."
+  model_status_unavailable: "Needs a key."
+  model_status_listed: "Available."
+  model_last_test: "Last test"
+  # A23 item 28 (AC140): a test with no record; "Not measured" is for money.
+  model_test_unrecorded: "not recorded"
+  model_context: "Context"
+  model_tokens: "{context} tokens"
+  model_price: "Price"
+  model_your_task: "Your task"
+  model_if_fails: "if it fails"
+  model_fallback_order: "Fallback order"
+  model_auto_order: "Auto: delegation picks the model for each task."
+  model_arrow: "→"
+  model_down: "▼"
+  model_pipe: "│"
+  model_box: "╭╮╰╯─│"
+  model_box_first: "┏┓┗┛━┃"
+  model_seven_days: "Last 7 days"
+  model_seven_days_short: "7 days"
+  model_saved: "{amount} saved"
+  spark_levels: "▁▂▃▄▅▆▇█"
+  model_key_local: "{provider} has no key to change."
+  # The Models page (OMN-26620 AC73): delegation's real order.
+  models_order: "Order"
+  model_row_ready: "Ready"
+  model_row_untested: "Not tested"
+  model_row_failed: "Not working"
+  model_row_refused: "Key refused"
+  model_skipped: "SKIPPED: NOT WORKING"
+  # A23 item 27 (AC139): what is tried when 1 fails. Verified in code: the pick,
+  # then selected_model_routes' order (a model not working skipped), then
+  # Claude Code.
+  model_line_pick: "1 is your pick. If it fails, Claude Code does the task."
+  model_line_pick_two: "1 is your pick. If it fails, 2 is tried, then Claude Code."
+  model_line_pick_three: "1 is your pick. If it fails, 2 is tried, then 3, then Claude Code."
+  model_line_pick_more: "1 is your pick. If it fails, 2 to {last} are tried in turn, then Claude Code."
+  model_line_auto: "No pick yet: this is delegation's own order."
+  model_line_pick_skipped: "Your pick is not working: this is delegation's own order."
+  # Only a Ready model can be 1st (AC74).
+  model_test_first: "Test {model} first: press t. Only a Ready model can be 1st."
+  model_failing_first: "{model} is not working, so it cannot be 1st. Press t to test it again."
+  # Test, remove, the Details and the empty page (AC75).
+  model_testing: "Testing {provider}: this tests every model of {provider}, which can take a minute…"
+  model_tested_every: "Tested every model of {provider}."
+  model_tested_some: "{count} did not pass: press t to try again."
+  model_first_refused: "{model} was not made 1st. Run /doctor to find why."
+  model_not_tested_now: "{provider} could not be tested. Press t to try again."
+  model_remove_title: "Remove model"
+  model_remove_question: "Remove {model} ({provider})? onex stops using it. The provider stays."
+  model_remove_whole: "{model} is the only model of {provider}, so removing it also removes {provider} and its key."
+  model_remove_last: "It is the only provider tasks can use, so onex can't run tasks until you add another."
+  # A server that came back, found when Models opens (AC97).
+  model_back_online: "{model} is back online."
+  model_tested_key: "Key refused: change the key on Providers (/config)."
+  model_remove_refused: "{model} was not removed. Remove its provider on Providers (/config)."
+  model_none: "No models yet. Add a provider on Providers (/config), and its models show here."
+  model_your_pick: "your pick"
+  # Amendment 23, item 36: the Details are below, on a short window.
+  model_details_more: "pgdn details"
+  model_list_more: "pgup list"
+  model_d_details: "d details"
+  model_not_working_why: "Not working: {reason}"
+  model_why_key: "key refused"
+  model_why_no_key: "no key"
+  model_why_credit: "no credit left"
+  model_why_busy: "provider busy"
+  model_why_missing: "model not found"
+  model_why_silent: "no answer"
+  model_why_other: "last test failed"
+  model_press_test: "Press t to test it again."
+  model_provider: "Provider"
+  model_address: "Address"
+  model_never_tested: "Not tested"
+  model_price_here: "$0, this computer"
+  model_price_here_host: "$0, on {host}"
+  model_price_here_hosts: "$0, on {count} computers"
+  model_price_each: "{input} / {output}\n           per 1M tokens"
+  model_then_one: "If 1 fails, Claude Code does it."
+  model_then_two: "If 1 fails, 2 is tried.\nIf none can, Claude Code does it."
+  model_then_three: "If 1 fails, 2 is tried, then 3.\nIf none can, Claude Code does it."
+  model_then_none: "Claude Code does the task."
+  switch_knob: "████"
+  deleg_claude_code: "Claude Code"
+  deleg_onex: "ONEX"
+  deleg_today: "Today"
+  deleg_where: "Where a task goes"
+  deleg_is_on: "Delegation is on"
+  deleg_is_off: "Delegation is off"
+  deleg_is_unread: "Delegation's state is not read yet"
+  # Screen review R1-06 (2026-12-06): one sentence, wrapped in the panel.
+  deleg_state_unread: "onex could not read the delegation state. Reopen this tab to try again."
+  # While the switch runs (operator 2026-12-05: one busy sign, not four).
+  deleg_turning_on: "Turning delegation on…"
+  deleg_turning_off: "Turning delegation off…"
+  # The real steps of a switch, shown while it runs (operator 2026-12-05).
+  deleg_step_check: "Checking Claude Code"
+  # Operator 2026-12-06: the onex plugin only, never its parts.
+  deleg_step_run_on: "Turning on the onex plugin"
+  deleg_step_run_off: "Turning off the onex plugin"
+  deleg_step_read: "Checking it worked"
+  deleg_space_off: "space turns it off"
+  deleg_space_on: "space turns it on"
+  deleg_handled: "handled by your models"
+  deleg_kept: "kept by Claude Code"
+  deleg_saved_unknown: "Saved: Not measured"
+  deleg_bar_filled: "━"
+  deleg_bar_empty: "─"
+  deleg_your_models: "your models"
+  deleg_claude: "Claude Code"
+  deleg_recent: "RECENT TASKS"
+  deleg_recent_short: "RECENT"
+  deleg_no_recent: "No past tasks yet."
+  deleg_cut: "…"
+  deleg_ok: "✓"
+  deleg_failed: "✗"
+  deleg_no_saving: "-"
+  deleg_last_resort: "If no model can do it, Claude Code does the task itself."
+  deleg_tasks_handled: "{count} tasks handled"
+  deleg_tasks_handled_one: "{count} task handled"
+  hint_delegation_tasks_on: "space turn off · enter open task · esc back · ? keys"
+  hint_delegation_tasks_off: "space turn on · enter open task · esc back · ? keys"
+  # AC77: measured dashboard figures and recovery actions.
+  dash_models: "By model"
+  dash_best_summary: "Best day {day} {amount}"
+  # OMN-26620 Dashboard review: say why a cost is unmeasured; a refresh measures nothing.
+  dash_incomplete: "Some costs are not measured."
+  dash_incomplete_why: "Some costs are not measured: {reasons}."
+  dash_why_unknown_spend: "{count} tasks ran on a model with no known price"
+  dash_why_unknown_spend_one: "1 task ran on a model with no known price"
+  dash_why_unknown_tokens: "{count} tasks reported no token count"
+  dash_why_unknown_tokens_one: "1 task reported no token count"
+  dash_why_untotalled: "{count} tasks are not totalled yet"
+  dash_why_untotalled_one: "1 task is not totalled yet"
+  dash_usage_stopped: "● Your usage couldn't be read: the local dashboard is stopped. Press s to start it."
+  dash_usage_missing: "● Your usage couldn't be read: no daily figures are available. Press r to refresh."
+  dash_status_missing: "Press r to refresh."
+  dash_reason_retry: "{reason}. Press r to refresh."
+  dash_browser_closed: "The browser couldn't open here. Open the dashboard on the computer where it runs."
+  dash_retry: "Could not {action} the dashboard. Press r to refresh."
+  dash_action_failed_reason: "onex could not finish that. Press r to refresh, then try again, or run /doctor."
+  hint_dashboard_unknown: "r refresh · esc back · ? keys"
+  dash_local: "Local dashboard"
+  dash_on_this: "on this computer"
+  dash_cloud: "Cloud"
+  # Amendment 23, item 37: Cloud on the local dashboard's line below 30 rows.
+  dash_cloud_line: "Cloud: coming soon"
+  dash_cloud_about: "The same figures for all your computers, from any browser."
+  dash_week: "Last 7 days"
+  # AC48: the Usage panel, the figures of `onex metering`.
+  usage_totals: "All time: {tasks} tasks · {tokens} tokens · spent {cost} · saved {saved}"
+  usage_all_time: "All time"
+  # The setup in a few words at the right of every page's title row (2026-12-05).
+  strip_dot: "●"
+  strip_delegation_on: "delegation on"
+  strip_delegation_off: "delegation off"
+  strip_tasks_today: "{count} tasks today"
+  strip_tasks_today_one: "{count} task today"
+  strip_tasks_failed: "{count} failed"
+  # The Dashboard week's tiles (2026-12-05).
+  tile_tasks: Tasks
+  tile_tokens: Tokens
+  tile_saved: Saved
+  tile_spent: "{amount} spent"
+  dash_since_today: "since {time}"
+  dash_since: "since {when}"
+  dash_address: "Address"
+  dash_keys_running: "enter open in browser · s stop"
+  dash_keys_stopped: "s start"
+  dash_saved: "{amount} saved"
+  dash_this_week: "this week"
+  dash_tasks: "{count} tasks delegated"
+  dash_tasks_one: "{count} task delegated"
+  dash_tasks_short: "{count} tasks"
+  dash_tasks_short_one: "{count} task"
+  dash_spent: "{amount} spent"
+  dash_best: "Best day"
+  dash_best_day: "{day}  ·  {amount}"
+  dash_modelled: "Saved = what Claude Code would have cost, minus what your models cost."
+  dash_per_day: "Saved per day ($)"
+  chart_block: "█"
+  keys_title: Keys
+  # Amendment 23, item 35: the window's title names the page it opened on.
+  keys_title_page: "Keys · {page}"
+  keys_page_main: Start
+  keys_this_page: This page
+  keys_folded: "▸"
+  keys_unfolded: "▾"
+  keys_foot: "esc back · ? keys"
+  hint_add_models: "space tick · ctrl+s save · esc back · ? keys"
+  hint_model: "enter make 1st · t test · x remove · d details · esc back · ? keys"
+  # Screen review R1-13 (2026-12-06): no row keys while there are no rows.
+  hint_model_none: "esc back · ? keys"
+  hint_delegation_on: "space turn off · esc back · ? keys"
+  hint_delegation_off: "space turn on · esc back · ? keys"
+  # Screen review R1-05: no model, so space has nothing to turn on.
+  hint_delegation_no_models: "esc back · ? keys"
+  hint_delegation_tasks_no_models: "enter open task · esc back · ? keys"
+  hint_dashboard_running: "enter open in browser · s stop · r refresh · esc back · ? keys"
+  hint_dashboard_stopped: "s start · r refresh · esc back · ? keys"
+  hint_docker_stopped: "s start · r refresh · enter show log · esc back · ? keys"
+  hint_docker_running: "s stop · r refresh · enter show log · esc back · ? keys"
+  hint_settings: "esc back · ? keys"
+  hint_themes: "enter keep · ↑↓ preview · esc back · ? keys"
+  hint_resume: "enter open · esc back · ? keys"
+  hint_resume_empty: "esc back · ? keys"
+  hint_resume_open: "esc back · ? keys"
   config_title: "Models for delegation: provider, key or URL, then models"
   key_placeholder: "API key"
-  url_placeholder: "Server URL, such as http://<host>:<port>"
+  url_placeholder: "Address, such as http://<host>:<port>"
   basket_empty: "Selected: none yet (at least one is needed)"
   basket: "Selected: {choices}"
   loading: "loading {provider} models…"
   key_first: "enter your {provider} API key first"
-  found: "{count} found: tick any number (Space), then Add or Ctrl+S"
+  found: "{count} found: tick any number (space), then Add or ctrl+s"
   none_found: "no models found"
   needs_key: "{provider} needs an API key"
   still_loading: "still loading models… tick them once they appear"
   added: "added; pick another provider, or Save"
-  tick_first: "tick a model first (Space)"
+  tick_first: "tick a model first (space)"
   model_title: "Choose the model every task tries first"
   model_now: "Now: {current}"
   cannot_be_first: "{model} cannot be tried first: {reason}"
-  nothing_set_up: "No model is set up yet. Open the Config tab (Shift+Tab) to connect one."
-  tab_too_small: "This window is {width}×{height}. The tabs need at least {min_width}×{min_height}: make the window bigger, or press Esc to go back."
-  help_keys: "/ commands · ↑↓ history · tab complete · ctrl+p palette · esc close · ctrl+c quit"
-  task_no_model: "No model is set up yet, so there is nothing to delegate to. Run /config to add a provider key or a local server."
+  nothing_set_up: "No model is set up yet. Add one on Providers (/config)."
+  tab_too_small: "This window is {width}×{height}. The tabs need at least {min_width}×{min_height}: make the window bigger, or press esc to go back."
+  help_keys: "/ commands · ↑↓ history · tab complete · ctrl+p palette · esc back · ctrl+c quit"
+  task_no_model: "No model is set up yet, so there is nothing to delegate to. Add a provider key or a local server on Providers (/config)."
   now_first: "{model} is now tried first ({provider})"
   # The model tried first, and the server it runs on when it was added by URL.
   first_model: "{model} ({provider})"
@@ -516,8 +1068,98 @@ words:
   model_ready: "{model} ready ({provider})"
   model_test_failed: "{model} was added, but its test failed: {reason}"
   model_busy: "{model} was added; the provider was busy, so test it later: {reason}"
+  # AC52: an add whose test fails saves nothing.
+  model_not_saved: "Nothing was saved: {model} did not pass its test: {reason}"
   # A tab stays open while its action runs, then shows how it went.
-  working: "working…"
+  working_note: "working…"
+  # Toasts, the job chip and its steps (AC27).
+  job_working: "working"
+  job_testing: "testing"
+  job_saving: "saving"
+  job_removing: "removing"
+  job_docker_start: "starting"
+  job_docker_stop: "stopping"
+  docker_step_check: "Check Docker"
+  docker_step_start: "Start the services"
+  docker_step_stop: "Stop the services"
+  docker_step_read: "Read their state"
+  undo_hint: "Press u within {seconds} s to undo."
+  undo_done: "{what} put back"
+  undo_nothing: "Nothing to undo."
+  undo_changed: "Not undone: the setup changed since. Add it again on Providers (/config)."
+  undo_failed: "Not undone. Add it again on Providers (/config)."
+  task_done: "Task done"
+  # A failed task (OMN-26620 Amendment 23 item 1, AC113): one sentence, the cause
+  # and the fix, in the onex CLI's causes; never the provider's text or a code.
+  task_failed: "The task did not run: {why} {fix}"
+  task_no_answer: "{model} gave no answer. Press t on Models (/model) to test it, or try again."
+  task_the_model: "The model"
+  task_why_credit: "the account has no credit left."
+  task_why_slow: "no model answered in time."
+  task_why_unreached: "no model could be reached."
+  task_why_missing: "the server does not offer that model."
+  task_why_no_model: "no model is set up."
+  task_why_quality: "no answer passed its quality check."
+  task_why_every: "every model failed."
+  task_why_other: "no model finished it."
+  task_why_provider_error: "the provider had an error."
+  task_why_onex: "onex hit a problem running the task."
+  task_fix_later: "Try again later."
+  task_fix_doctor: "Run /doctor, then try again."
+  task_fix_key: "Change it on Providers (/config), then run the task again."
+  task_fix_credit: "Add credit with the provider, then run the task again."
+  task_fix_busy: "Wait a minute, then run the task again."
+  task_fix_slow: "Run it again, or make a faster model 1st on Models (/model)."
+  task_fix_models: "Check its name on Models (/model), then run the task again."
+  task_fix_no_model: "Add a provider on Providers (/config), then run the task again."
+  task_fix_test: "Press t on Models (/model) to see which one to fix, then run the task again."
+  signed_in_toast: "Signed in"
+  signed_out_toast: "Signed out"
+  key_saved: "Saved: {models}"
+  fix_test: "Check the key on Providers (/config), then test again."
+  fix_doctor: "Run /doctor to see what is wrong, then try again."
+  # A23 item 26 (AC138) as amended by screen review R1-04 (2026-12-06): the
+  # command made the switch and the read after it has not caught up; the
+  # switch shows what the command made and asks for a restart.
+  delegation_restart_on: "Delegation is on. Restart Claude Code to start using it."
+  delegation_restart_off: "Delegation is off. Restart Claude Code to stop using it."
+  # Operator report 2026-12-06: a failed switch says why once, in the card;
+  # these are the plain sentences when the command gave no plain fix.
+  delegation_not_on: "onex could not turn on the onex plugin in Claude Code. Run onex doctor to see why, then try again."
+  delegation_not_off: "onex could not turn off the onex plugin in Claude Code. Run onex doctor to see why, then try again."
+  # The onex doctor row for the last delegation change: the cause stays in
+  # ~/.onex/logs/delegation.log; the row says it plainly, with its fix.
+  doctor_deleg_failed: "Turning delegation {state} did not work on {day}."
+  doctor_deleg_worked: "The last change worked."
+  doctor_deleg_none: "No change has failed."
+  doctor_deleg_unreadable: "Could not read the delegation log."
+  doctor_deleg_fix_shell_on: "Remove the setting that keeps delegation off from your shell profile, then turn delegation on again."
+  doctor_deleg_fix_shell_off: "Remove the setting that keeps delegation on from your shell profile, then turn delegation off again."
+  doctor_deleg_fix_write: "Make sure onex can write to its settings folder, then turn delegation {state} again."
+  doctor_deleg_fix_claude: "Install Claude Code, then turn delegation {state} again."
+  doctor_deleg_fix_slow: "Wait until Claude Code is not busy, then turn delegation {state} again."
+  doctor_deleg_fix_again: "Turn delegation {state} again. If it still does not work, run onex update."
+  # Screen review R1-05: space with no model to send tasks to.
+  delegation_add_model_first: "Add a model first with /config"
+  dash_not_stopped: "The dashboard did not stop. Press s to try again, or run /doctor."
+  # Desktop notifications (AC28).
+  notify_title: "onex"
+  notify_done: "Done: {what}"
+  notify_failed: "Failed: {what}"
+  notify_docker_start: "Docker start"
+  notify_docker_stop: "Docker stop"
+  notify_dashboard_start: "Dashboard start"
+  notify_dashboard_stop: "Dashboard stop"
+  settings_notifications: "Notifications  {state}"
+  settings_notifications_on: "On"
+  settings_notifications_off: "Off"
+  settings_notifications_turn_on: "Turn notifications on"
+  settings_notifications_turn_off: "Turn notifications off"
+  settings_notifications_unsaved: "The switch could not be saved. Choose it again to retry."
+  # The welcome's animation (operator request 2026-12-06, E5).
+  settings_motion: "Motion         {state}"
+  settings_motion_turn_on: "Turn motion on"
+  settings_motion_turn_off: "Turn motion off"
   # Pop-up titles after an action.
   toast_done: Done
   toast_failed: Failed
@@ -528,36 +1170,42 @@ words:
   # first word of each part is its key, drawn bold (mockups pages 4 to 7).
   tab_rule: "━"
   hint_separator: " · "
+  button_close: Close
   # A problem is said in plain words with the next step; the raw cause goes to
   # the log only (OMN-26620 AC9). A line holding an errno, a path, an exception
   # name or an environment name is replaced by its tab's sentence.
   raw_text_pattern: '\[Errno|Traceback|\w+(Error|Exception)\b|(?:^|[\s(\x27"])(?:/[\w.\-]+){2,}|~/[\w.\-]+|\b[A-Za-z]:\\|\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b'
   problem_config: "Could not add the models. Run /doctor."
   problem_model: "Could not change the model. Run /doctor."
-  problem_delegation: "Could not change delegation. Run /doctor."
-  problem_dashboard: "Could not start the dashboard. Run /doctor."
+  problem_delegation: "Could not change delegation. Try the switch again."
+  problem_dashboard: "The dashboard couldn't finish that action. Press r to refresh."
+  problem_refresh: "The change was made, but showing it again failed. Close this tab and open it again."
   problem_metering: "Could not read your usage. Run /doctor."
   problem_themes: "Could not change the theme."
-  metering_title: "Usage and cost"
   metering_reading: "reading your usage…"
   metering_empty: "No usage yet. Your first delegated task shows here."
-  metering_card_tasks: "Tasks"
-  metering_card_tokens: "Tokens"
-  metering_card_cost: "Cost"
-  metering_card_saved: "Saved ≈ (modelled)"
-  metering_models_title: "By model"
+  # A23 item 33 (AC145): no tasks yet is calm, not an error.
+  usage_no_tasks: "No tasks yet. Your first delegated task shows here."
   metering_col_model: "Model"
   metering_col_tasks: "Tasks"
   metering_col_tokens: "Tokens"
-  metering_col_cost: "Cost"
+  metering_col_cost: "Spent"
+  # OMN-26620 AC48 AC77: the one by-model table.
+  metering_col_saved: "Saved"
+  metering_partial: "* counts only the tasks whose cost was measured."
   metering_note: "Savings are modelled, not billed."
-  tab_hint_metering: "r refresh · esc close"
-  tab_hint_themes: "↑↓ preview · enter keep · esc close"
   themes_title: "Themes"
   themes_list_title: "Pick a theme"
   themes_preview_title: "Preview"
   themes_sample_heading: "Build more. Spend less."
   themes_sample_text: "The right intelligence, at the right cost."
+  # Amendment 23, item 44: the Theme page's groups and its sample rows.
+  themes_group_onex: "onex"
+  themes_group_terminal: "Terminal colours"
+  themes_group_others: "Others (A–Z)"
+  themes_sample_header: " #  Model                   Status"
+  themes_sample_model_ready: "llama-3.3-70b-instruct"
+  themes_sample_model_failed: "aion-labs/aion-2.0"
   # A setup step that failed, and what fixes it.
   step_fix: "{step} — {fix}"
   # After the delegation switch when it was moved but not saved.
@@ -571,31 +1219,111 @@ words:
   add_title: Add models
   add_models_title: "Add {provider} models"
   providers_title: Providers
-  providers_empty: "No provider is set up yet. Choose one and press Enter to add its key."
+  providers_empty: "No provider is set up yet. Choose one and press enter to add its key."
   col_provider: Provider
   col_status: Status
   status_not_set_up: not set up
   status_add_server: add another server
   view_configured: "Configured {count}"
   view_available: "Available {count}"
+  # AC70 and AC71 — provider add window
+  add_rail: "1 Key  ›  2 Test  ›  3 Models"
+  add_rail_done: "1 Key ✓  ›  2 Test ✓  ›  3 Models"
+  add_address_rail: "1 Address  ›  2 Test  ›  3 Models"
+  add_address_rail_done: "1 Address ✓  ›  2 Test ✓  ›  3 Models"
+  add_address: "Address"
+  add_test_button: "Test"
+  add_choose_models: "Choose models"
+  add_testing: "Testing…"
+  add_testing_save: "Testing {models} with a real task before saving…"
+  add_saving: "Saving…"
+  add_save_wait: "The models are not ready to save yet. Press enter to test, then tick the models you want."
+  add_save_changed: "The key or address changed after the list was read. Press enter to test again, then save."
+  add_bad_key: "● {provider} refused this key. Copy the full key and try again. Nothing was saved."
+  # OMN-26620 Amendment 23, item 5: one sentence per way a key test can end
+  # without a list, so a customer is told what to do, never "try again later".
+  # The provider's own text is never shown.
+  add_no_credit: "● {provider} accepted the key, but the account has no credit. Add credit with {provider}, then press enter to test again. Nothing was saved."
+  add_unreachable: "● {provider} did not answer. Check your internet connection, then press enter to test again. Nothing was saved."
+  add_unsupported: "● {provider} has no model list to test with. Nothing was saved."
+  add_subscription: "● {provider} accepted the key, but the account has no subscription for this. Subscribe with {provider}, then press enter to test again. Nothing was saved."
+  add_suspended: "● {provider} accepted the key, but the account is suspended. Contact {provider}, then press enter to test again. Nothing was saved."
+  add_moderation: "● {provider} stopped the request on a content check. Check the account's content settings with {provider}, then press enter to test again. Nothing was saved."
+  add_account_refused: "● {provider} accepted the key, but refused the account. Check the account with {provider}, then press enter to test again. Nothing was saved."
+  add_server_unreachable: "● onex could not read models from this address. Check the address and that the server is running, then press enter to test again. Nothing was saved."
+  add_server_empty: "● The server answered, but it lists no models. Load a model on the server, then press enter to test again. Nothing was saved."
+  add_not_tested: "Not tested"
+  add_refused: "Key refused"
+  add_key_hint: "enter test · esc back · ? keys"
+  add_tick_hint: "space tick · / search · ctrl+s save · esc back · ? keys"
+  add_saved_key: "Key {key} ● works · ctrl+k change key"
+  add_key_works: "● Key works. {count} models available."
+  add_key_works_one: "● Key works. 1 model available."
+  add_server_works_one: "● Address works. 1 model available."
+  add_server_works: "● Address works. {count} models available."
+  add_ticks: "{count} ticked · each is tested after you save"
+  add_another_server: "+ Add another server"
+  add_last_ready: "This removes the last Ready model. Remove it anyway?"
+  add_save_retry: "Could not save these changes. Reopen the provider and try again."
+  add_failed_test: "Not working: {model}. Test it again on Providers (/config)."
+  # Amendment 17 — the provider model picker
+  picker_keys_foot: "esc back · ? keys"
+  picker_status_refused: "● Key refused"
+  picker_hint: "type to search · space tick · enter details · ctrl+s save · esc back · ? keys"
+  picker_search: "/  Search"
+  picker_sort: "Sort"
+  picker_show: "Show"
+  picker_filter_all: "All"
+  picker_filter_free: "Free"
+  picker_filter_tools: "With tools"
+  picker_filter_vision: "With vision"
+  picker_filter_reason: "Reasoning"
+  picker_count: "{shown} of {total}"
+  picker_no_match: "No model matches '{text}'. Press esc to clear the search."
+  picker_no_filter_match: "No models match this filter."
+  picker_your_models: "YOUR MODELS"
+  picker_all_models: "ALL MODELS"
+  picker_status_ready: "● Ready"
+  picker_status_untested: "● Not tested"
+  picker_status_failed: "● Not working: test failed"
+  picker_status_unavailable: "● Not working: unavailable"
+  # The list says it in one line; the model's details say why (2026-12-05).
+  picker_status_failed_short: "● Not working"
+  picker_status_unavailable_short: "● Not working"
+  picker_status: "Status"
+  picker_name: "Name"
+  picker_sorted: "{column} ▾"
+  picker_description: "Description"
+  picker_description_cloud: "{name} is a hosted model available through {provider}."
+  picker_description_local: "{name} runs on this local server."
+  picker_total_one: "1 model · {yours} yours"
+  picker_total: "{count} models · {yours} yours"
+  picker_header: "{key} · {total}"
+  picker_key_works: "● Key works"
+  picker_address_works: "● Address works"
+  picker_changes: "{yours} yours · {count} newly ticked: {names}"
+  picker_nothing: "Nothing ticked yet"
+  picker_yours: "{count} yours"
+  add_test_prompt: "Reply with exactly one word: hello"
   key_add_title: "Add {provider}"
   key_change_title: "Change the {provider} key"
   url_add_title: "Add {provider}"
   button_continue: Continue
-  key_checking: "checking the key…"
-  key_unchecked: "could not check it just now; you can still continue"
+  key_checking: "testing the key…"
+  key_unchecked: "could not test it just now; try again"
   models_available: "{count} models available"
-  key_not_yours: "{provider} is not set up yet: press Enter to add it"
+  models_available_one: "{count} model available"
+  key_not_yours: "{provider} is not set up yet: press enter to add it"
   key_saved_placeholder: "saved key in use · paste a new one to replace it"
   saved_key_used: "reading {provider} models with your saved key"
   ticked_count: "{count} ticked"
   saved_key_title: "✓ saved key"
   title_models: "{count} models"
+  title_models_one: "{count} model"
   saved_key_unread: "could not read the saved {provider} key: paste it to list its models"
   step_of: "step {step} of 3"
   provider_box: Provider
   # Provider list: search, then set-up first and A-Z (operator 2026-11-26).
-  provider_search: "Type to search"
   provider_set_up: "{label} ✓"
   provider_not_set_up: "{label}"
   # Two lists (operator 2026-11-26: "Added provider should be in different
@@ -614,14 +1342,24 @@ words:
   button_add_models: Add models
   button_test: Test
   button_remove: Remove
-  new_key_placeholder: "New API key, then Enter"
-  new_key_hint: "Paste the new {provider} key and press Enter. Your models stay, and each is tested with it."
+  new_key_placeholder: "New API key, then enter"
+  new_key_hint: "Paste the new {provider} key and press enter. Your models stay, and each is tested with it."
   testing_provider: "testing {provider}: one real delegation per model, which can take a minute…"
   test_failed: "{provider} could not be tested: {reason}"
   remove_title: Remove provider
-  remove_question: "Remove {provider}? onex stops using its {models} and deletes its key or server from this machine. You can add it again any time."
+  remove_question: "Remove {provider}? onex stops using its {models} and deletes its key or server from this computer. You can add it again any time."
   provider_removed: "{provider} removed"
   remove_provider_failed: "{provider} was not removed: {reason}"
+  # The last provider tasks can use (OMN-26620 amendment 15): asked, in amber.
+  remove_last_question: "{provider} is the only provider tasks can use. If you remove it, onex can't run tasks until you add another."
+  # OMN-26620 AC87 — consent to turn delegation off after removing its last runnable model.
+  remove_last_and_stop: "{provider} is the only provider tasks can use. If you remove it, onex can't run tasks until you add another, and delegation turns off."
+  remove_model_title: "Remove model"
+  remove_last_model_and_stop: "{model} is the only model tasks can use. If you remove it, onex can't run tasks until you add another, and delegation turns off."
+  remove_tested_provider: "Removing {provider} needs confirmation. Other saved models remain. Remove it anyway?"
+  remove_last_retry: "{provider} needs confirmation before removal. Press x again to remove it anyway."
+  button_keep_it: Keep it
+  button_remove_anyway: Remove anyway
   # The card under the key box: the provider being added, from models.dev
   # (operator 2026-11-26: "improve more").
   card_count: "{count} models"
@@ -636,15 +1374,17 @@ words:
   # Under the provider list (operator 2026-11-26: "show count too").
   provider_count: "{total} providers"
   provider_count_shown: "{shown} of {total}"
+  # Screen review R1-14 (2026-12-06): a list taller than its panel.
+  list_more_below: "{count} more below"
   key_box: Key
-  url_box: Server URL
+  url_box: Address
   key_valid: "✓ valid"
   key_rejected: "! not accepted"
   url_valid: "✓ reachable"
   radio_on: "●"
   radio_off: "○"
-  models_found: "{count} models found · Space to tick"
-  models_found_one: "1 model found · Space to tick"
+  models_found: "{count} models found · space to tick"
+  models_found_one: "1 model found · space to tick"
   model_glyph: "◈"
   selected: "Selected  {models}"
   selected_none: "Selected  none yet"
@@ -652,7 +1392,45 @@ words:
   tried_first: "Tried first: {mark} {model}"
   tried_first_auto: "Tried first: {mark} Auto picks per task"
   # Delegation tab (mockup page 6).
-  delegation_about: "Your agents. Your models. Your choice."
+  # OMN-26620 AC76 — the Delegation tab.
+  delegation_about: "Claude Code sends tasks to your models through the onex plugin."
+  # AC100: the customer plugin carries both the skill and the prompt hook.
+  delegation_plugin_on: "onex plugin enabled"
+  delegation_plugin_off: "onex plugin disabled"
+  # Operator report 2026-12-06 ("just write plugin"): the same words for a
+  # developer's setup and a customer's; a toast is two short lines.
+  delegation_toast_on: "Delegation is on"
+  delegation_toast_off: "Delegation is off"
+  delegation_toast_not_on: "Delegation was not turned on"
+  delegation_toast_not_off: "Delegation was not turned off"
+  delegation_repair: "Turn delegation on to repair it."
+  delegation_restart: "Restart Claude Code, or run /reload-plugins, to apply this."
+  delegation_off_tip: "Claude Code does the work itself. Turn it on to send tasks to your models."
+  delegation_first: "Tasks try {model} first."
+  delegation_order_unknown: "First model not available."
+  hint_delegation_models: "enter open Models · esc back · ? keys"
+  hint_more: "pgdn more"
+  dash_back_up: "pgup back"
+  delegation_models_unread: "Could not read saved models. Reopen Providers (/config) and try again."
+  delegation_returned_task: "← Claude Code"
+  delegation_back_to_claude: "back to Claude\u00a0Code"
+  deleg_answer_title: "Answer"
+  deleg_answer_hint: "enter opens it full size"
+  delegation_models_link: "Models ▸"
+  delegation_recent_tasks: "Recent tasks"
+  delegation_done: "✓ Done"
+  delegation_failed_task: "✗ Failed"
+  delegation_cost: "Cost"
+  # Amendment 23, D39c: the Recent tasks headings, over their columns.
+  delegation_head_task: "Task"
+  delegation_head_model: "Model"
+  delegation_head_status: "Status"
+  # Amendment 23, item 39: a task whose cost was not recorded.
+  delegation_cost_unknown: "-"
+  delegation_by_models: "{count} by your models"
+  delegation_by_claude: "{count} {outcome}"
+  delegation_spent: "{amount} spent"
+  delegation_spent_unknown: "Spent: Not measured"
   turn_on: "Turn on"
   turn_off: "Turn off"
   # OMN-26688: the Delegation tab's one toggle.
@@ -669,7 +1447,7 @@ words:
   agent_in_progress_mark: "ⓘ"
   agent_on_note: "{agent} is on · integration in progress: onex starts delegating from it when that lands."
   agent_off_note: "{agent} is off."
-  hook_label: Hook
+  hook_label: onex plugin
   hook_state_installed: "✓ installed in Claude Code"
   hook_state_missing: "! not installed"
   hook_state_paused: "! paused"
@@ -678,16 +1456,7 @@ words:
   order_title: "Tried in this order"
   models_box_title: "Your models"
   # Short, so it shares the bottom row with the key hints at any width.
-  auto_button: "Use Auto (A)"
-  dashboard_about: "A local web page with your tasks, cost and savings over time, in your browser."
-  order_none: "No models yet. Run /config."
-  tab_hint_config: "enter open · ←→ switch tab · k key · t test · x remove · esc close"
-  tab_hint_add_models: "space tick · ctrl+s save · esc back to providers"
-  tab_hint_model: "↑↓ move · enter first · + add · d info · esc close"
-  tab_hint_delegation: "↑↓ navigate · space toggle · esc close"
-  tab_hint_dashboard_stopped: "s start · esc close"
-  tab_hint_dashboard_running: "enter open local · s stop · esc close"
-  tab_hint_docker: "s start · x stop · esc close"
+  order_none: "No models yet. Add a provider on Providers (/config)."
   # The one line under the tabs: how many models, on how many servers, and the first.
   summary: "{dot} {models} · {servers} · {first}"
   summary_no_servers: "{dot} {models} · {first}"
@@ -702,111 +1471,148 @@ words:
   # OMN-25070: the sign-in, in the header, /settings and a signed-out /dashboard.
   header_signed_out: Not signed in
   # OMN-25070: the first screen while nobody is signed in.
-  gate_title: Welcome to OmniNode
-  gate_about: OmniNode sends your coding work to the model that fits it and shows what it cost.
-  gate_please: Please sign in with your OmniNode account to continue.
-  gate_sign_in: Login
-  gate_exit: Exit
-  gate_failed: The sign-in did not finish. Choose Login to try again.
+  gate_title: Welcome to onex
+  gate_about: onex sends your coding work to the model that fits it and shows what it cost.
+  # A23 item 22 (AC134): a browser opens, and a person with no account makes one there.
+  gate_please: "Sign in with your OmniNode account. Your browser opens to finish.\nNo account yet? Create one on the same page."
+  gate_keys: "↑↓ move · enter choose · ctrl+c quit"
+  # Why a sign-in failed, each its own sentence (A23 item 22).
+  gate_failed_offline: Could not reach OmniNode. Check your connection, then choose Sign in.
+  gate_failed_cancelled: The sign-in was cancelled. Choose Sign in to try again.
+  gate_failed_expired: The code expired before it was approved. Choose Sign in to get a new one.
+  gate_failed_server: OmniNode could not sign you in just now. Wait a minute, then choose Sign in.
+  gate_failed_timeout: The sign-in took too long. Choose Sign in to try again.
+  gate_sign_in: Sign in
+  gate_exit: Quit
+  gate_failed: The sign-in did not finish. Choose Sign in to try again.
   gate_failed_again: The sign-in failed again. Quit onex, then run onex login in your terminal to see why.
   login_failed: The sign-in did not finish. Try /login again.
   login_failed_again: The sign-in failed again. Type /quit, then run onex login in your terminal to see why.
+  login_failed_offline: Could not reach OmniNode. Check your connection, then try /login again.
+  login_failed_cancelled: The sign-in was cancelled. Try /login again.
+  login_failed_expired: The code expired before it was approved. Try /login again.
+  login_failed_server: OmniNode could not sign you in just now. Wait a minute, then try /login again.
+  login_failed_timeout: The sign-in took too long. Try /login again.
   logout_failed: The sign-out did not finish. Try /logout again.
-  logout_unconfirmed: You are signed out on this machine, but the sign-in server did not confirm it. Check your connection before you sign in again.
+  logout_unconfirmed: You are signed out on this computer, but the sign-in server did not confirm it. Check your connection before you sign in again.
   logout_failed_again: The sign-out failed again. Type /quit, then run onex logout in your terminal to see why.
   signing_in: Signing in
   name_cut: "{shown}…"
   signing_out: Signing out
   signing_out_line: "{frame} {verb}…"
-  gate_cancelled: Sign-in cancelled. Choose Login to try again.
+  gate_cancelled: Sign-in cancelled. Choose Sign in to try again.
+  gate_wait_cancel: esc cancel
+  gate_wait_any_device: You can open the link on any device, such as your phone.
   gate_close: Close
-  choice_on: "> {choice}"
-  choice_off: "  {choice}"
   signed_in_title: Already signed in
   signed_in_as: "Signed in as: {account}"
   signed_in_again: Sign in again
-  signed_in_keys: "↑/↓ to navigate, Enter to select, Esc to close"
+  signed_in_keys: "↑↓ move · enter choose · esc back"
   dashboard_signed_out: "Sign in first: run onex login, or /login here. The dashboard opens once you are signed in."
   settings_title: Settings
+  # Amendment 23, item 38: two panels, real buttons, and a sign-out.
+  settings_account_title: Account
+  settings_look_title: Look
+  settings_sign_out: Sign out
+  settings_email: "{account}"
   settings_account: "Account      {account}"
-  settings_environment: "Environment  {environment}"
+  settings_environment: "Environment    {environment}"
   settings_switch: "Switch to"
-  settings_dashboard: "Dashboard    {dashboard}"
-  settings_theme: "Theme        {theme}"
+  settings_dashboard: "Dashboard      {dashboard}"
+  settings_theme: "Theme          {theme}"
+  # A theme by its plain name; the others by their own, in words (screen review R1-16).
+  theme_name_onex_dark: "Dark"
+  theme_name_onex_light: "Light"
+  theme_name_terminal: "Terminal"
   settings_theme_button: Change theme
   settings_reading: Reading your sign-in...
-  settings_read_failed: Your settings could not be read. Press Esc, then open /settings again.
-  settings_read_failed_again: Your settings still cannot be read. Press Esc, type /quit, then run onex settings in your terminal to see why.
+  settings_read_failed: Your settings could not be read. Press esc, then open /settings again.
+  settings_read_failed_again: Your settings still cannot be read. Press esc, type /quit, then run onex settings in your terminal to see why.
   settings_switch_failed: The environment could not be changed. Choose it again to retry.
   settings_sign_out_unconfirmed: The sign-in server did not confirm the sign-out. Check your connection before you sign in again.
+  # AC7/AC97: saved models, routing eligibility and completed Claude Code reads on Home.
+  home_models_saved: "{count} models saved"
+  home_models_saved_one: "{count} model saved"
+  home_no_runnable: "No models can run · /config"
+  home_claude_missing: "Claude Code is not installed"
   status_first: "{model} first"
   # Claude Code delegation in the status bar, as it is (OMN-23413).
-  delegation_off: "delegation off"
-  delegation_hook: "delegation on"
-  delegation_hook_paused: "delegation on · paused"
-  delegation_reading: "delegation: checking…"
+  delegation_off: "Claude Code delegation off"
+  delegation_hook: "Claude Code delegation on"
+  delegation_hook_paused: "Claude Code delegation on · paused"
+  delegation_reading: "Reading delegation status"
   delegation_unknown: "delegation status unknown"
   # The start screen's status block and first-launch tip (OMN-26620 AC2).
-  tips_first_launch: "Type a task and press Enter, or try /config or /doctor"
+  # The first launch's tip follows the setup state (A23 item 21, AC133).
+  # The welcome's next-step line, one for each setup state, every launch (screen review R1-10, R1-11).
+  next_none: "Start here: type /config to add a provider and its key."
+  next_provider: "Next: type /model to choose which models onex tries first."
+  next_models: "Next: type /delegation and turn it on, so Claude Code can use your models."
+  next_ready: "You're set. Use Claude Code as usual."
+  next_signed_out: "Sign in with /login to start."
   summary_on: "Delegation on"
   summary_on_note: "Claude Code sends tasks to your models"
   summary_off: "Delegation off"
   summary_off_note: "Claude Code uses its own model"
   summary_unknown: "Delegation status unknown"
   summary_unknown_note: "Run /doctor to check it"
+  summary_setup_unread: "Your setup could not be read. Run /doctor."
+  task_marked_key: "The key was refused."
+  task_marked_unreached: "onex could not connect to the server."
   summary_models: "{count} models ready"
+  summary_models_one: "{count} model ready"
   start_first: "{model} is tried first"
   summary_none: "No models set up"
-  summary_none_note: "Run /config to add one"
+  summary_none_note: "Add one on Providers (/config)"
   status_no_line: "no status line"
-  status_working: "working {seconds}s · esc cancels"
+  status_working: "working {seconds}s · esc cancel"
   status_hint: "/ commands · ctrl+c quit"
   status_unreadable: "Could not read the delegation status. Run /doctor."
   # Buttons on /config and /delegation.
   button_add: Add
-  button_guided_setup: Guided setup
-  guided_setup_pending: "Save or clear your pending model selections before starting guided setup."
-  # Said plainly: the exit code tells the user nothing (verify pass 2026-11-26).
-  guided_setup_exit: "Guided setup did not finish. Try it again."
-  guided_setup_done: "Guided setup finished."
   button_save: Save
   button_cancel: Cancel
-  button_close: Close
   button_start: Start
   button_open: Open
   button_stop: Stop
   # A task typed on the main screen.
   delegating: "delegating…"
+  # The debug drawer (OMN-19998): the delegate command's own log lines and,
+  # once it ends, the receipt's attempts.
+  debug_title: "Debug · F2 or /debug hides"
+  debug_empty: "Nothing yet: the command has not written a line."
+  debug_log_line: "+{seconds}s  {line}"
+  debug_step_status: "{step} · {seconds}s"
+  debug_attempt: "attempt {n}: {backend} ({model}) {kind} → {decision}: {reason}"
   delegation_failed: "delegation failed: {reason}"
   no_answer: "no answer"
-  task_running: "a task is still running: Esc or Ctrl+C cancels it"
+  task_running: "a task is still running: esc or ctrl+c cancels it"
   task_cancelled: "cancelled after {seconds}s"
   unreadable_command: "could not read that command: {error}"
   exit_code: "exit {code}"
-  not_a_tui_command: "Not a TUI command: run onex {command} in a terminal"
-  no_match: "no onex command matches '/{command}'; type / to list them"
+  not_a_tui_command: "That is an onex CLI command: run onex {command} in a terminal."
+  no_match: "No command called /{command}. Type / to see the list."
   setup_ready: "Ready: {provider} · {models}. Type a task to try it, or /model to choose which goes first."
   # One delegated task's facts, and the status bar's note of the last one.
   run_unknown_model: "unknown model"
   # A Save while another onex setup holds the setup lock (OMN-23413): the first
   # Save may still be installing Claude Code, a download of about 200 MB.
   setup_busy: "another setup is still running (it may be installing Claude Code); wait for it to finish, then save again"
-  claude_checking: "Claude Code: checking…"
+  claude_checking: "Reading Claude Code status"
   claude_ready: "Claude Code: ready"
-  claude_ready_off: "Ready to connect. Press space to turn it on."
-  claude_connected: "Connected. Your prompts go to your models first."
-  claude_no_model: "Not ready. Add a model in the Config tab first."
-  claude_no_plugin: "Not ready. The ONEX plugin is missing from Claude Code; turn this off and on again."
-  claude_state_unread: "Not ready. Delegation's state could not be read. Run /doctor."
-  claude_installed: "Ready to connect. Turning it on adds the ONEX plugin and its hook."
-  claude_signed_out: "Not ready. Claude Code is not signed in: run claude to sign in, then turn this on."
+  claude_no_model: "Not ready. Add a model on Providers (/config) first."
+  claude_no_plugin: "Not ready. The onex plugin is missing from Claude Code; turn this off and on again."
+  claude_state_unread: "Not ready. Delegation's state could not be read. Reopen this tab to try again."
+  claude_installed: "Ready to connect. Turning it on adds the onex plugin."
+  claude_signed_out: "Claude Code is not signed in. Open Claude Code and sign in, then turn this on."
   claude_missing: "Not ready. Claude Code is not installed. Install it yourself from claude.com/claude-code, then turn this on."
-  claude_unknown: "Not ready. onex could not check Claude Code; turning this on tries again and says what it finds."
+  claude_unknown: "Not ready. Claude Code could not be reached. Open Claude Code and try again."
   # The card under an answer (operator's design, 2026-12-01).
   code_colours_dark: "monokai"
   code_colours_light: "xcode"
-  card_done: "Delegation Complete"
-  card_run: "Run: {run}"
+  # A23 item 29 (AC141): one name each; the glyph ✓ is drawn before it.
+  card_done: "Done"
+  card_run: "run {run}"
   card_model: Model
   card_tokens: Tokens
   card_cost: Cost
@@ -818,7 +1624,7 @@ words:
   card_model_icon: "◇"
   card_tokens_icon: "≡"
   card_cost_icon: "○"
-  card_saved_icon: "↗"
+  card_saved_icon: "↑"
   run_tokens: "{tokens} tokens"
   # Operator 2026-11-13: tokens in point down, tokens out point up.
   run_tokens_in_out: "↓{tokens_in} in · ↑{tokens_out} out"
@@ -830,6 +1636,7 @@ words:
   run_saved_unmeasured: "savings not measured"
   run_id: "run {run}"
   last_run: "last run {model} ${cost}"
+  last_run_cost: "last run ${cost}"
   last_run_unmeasured: "last run {model} · cost not measured"
 
 # Compact header on the start screen (OMN-26620 AC2): two rows, one per
@@ -841,7 +1648,9 @@ header:
   # The model's part of the second line, left out while no model is known.
   model_slot: "{model} · "
   version: "v{version}"
-  packages: [omninode-onex, omnimarket]
+  # Only the customer package: an internal package's number (omnimarket
+  # 0.4.x) was shown when it was missing (2026-12-06).
+  packages: [omninode-onex]
   home: "~"
   ellipsis: "…"
   compact: true
@@ -856,7 +1665,7 @@ task_card:
   seconds_template: "{seconds} s"
   cost_template: "${cost}"
   not_recorded: "not recorded"
-  failure_template: "Could not reach {model}. Check its key with /config."
+  failure_template: "Could not reach {model}. Check its key on Providers (/config)."
   glyphs:
     running: "⠋"
     done: "✓"
@@ -894,7 +1703,7 @@ footer:
         - {label: "/", words: commands}
         - {label: "↑↓", words: history}
         - {label: ctrl+p, words: palette}
-        - {label: "?", words: help}
+        - {label: "?", words: keys}
         - {label: ctrl+c, words: quit}
       drop_order: [ctrl+p, "?", "↑↓", "/"]
     # The /config tab draws this line; config_mine is its list of your providers.
@@ -912,36 +1721,180 @@ footer:
         - {label: esc, words: close}
       drop_order: ["↑↓", enter]
 
+# What ? lists (AC29): every key that works, by the place it works in.
+# AC63 — help inside the provider model picker
+picker_keys:
+  title: Model picker
+  rows:
+    - ["/", "search models, or just type"]
+    - ["↑↓", "move between models"]
+    - ["space", "tick models or untick them"]
+    - ["enter", "open model details"]
+    - ["tab", "move between controls"]
+    - ["ctrl+k", "change the key"]
+    - ["ctrl+s", "save ticked choices"]
+    - ["esc", "clear search, or back"]
+keys:
+  # Amendment 23, item 35: one window everywhere. A group with a page is that
+  # page's own and is shown first there as "This page"; the others fold.
+  - title: Everywhere
+    rows:
+      - ["/", "commands"]
+      - ["ctrl+p", "the / menu"]
+      - ["?", "this window"]
+      - ["esc", "back"]
+      - ["tab", "next page"]
+      - ["shift+tab", "previous page"]
+      - ["↑↓", "move in a list"]
+      - ["enter", "open or use the row"]
+      - ["ctrl+c", "stop a task, then quit"]
+  - title: Prompt
+    page: main
+    rows:
+      - ["enter", "delegate the task you typed"]
+      - ["↑↓", "earlier tasks, or the / menu"]
+      - ["tab", "complete a command"]
+      - ["alt+↑↓", "move between answers"]
+      - ["c", "copy the answer you moved to"]
+      - ["f2", "show or hide the debug drawer"]
+      - ["esc", "close the / menu, or stop a task"]
+  - title: Providers
+    page: config
+    rows:
+      - ["ctrl+k", "change the key (k too)"]
+      - ["t", "test its models"]
+      - ["x", "remove the provider"]
+      - ["u", "undo a removal, for 8 s"]
+      - ["r", "refresh"]
+      - ["enter", "open its models, or add it"]
+      # OMN-26620 AC67: the Details scroll while the keyboard stays on the list.
+      - ["pgup", "scroll the details up"]
+      - ["pgdn", "scroll the details down"]
+  - title: Models
+    page: model
+    rows:
+      - ["enter", "make this model 1st"]
+      - ["t", "test the model's provider"]
+      - ["x", "remove the model"]
+      - ["u", "undo a removal, for 8 s"]
+      - ["d", "model details"]
+      - ["pgdn", "details below"]
+      - ["pgup", "list above"]
+  - title: Delegation
+    page: delegation
+    rows:
+      - ["space", "turn delegation on or off"]
+      - ["enter", "open the task"]
+      - ["pgdn", "read the rest of a long note"]
+      - ["ctrl+s", "apply the switch again"]
+  - title: Dashboard
+    page: dashboard
+    rows:
+      - ["enter", "open the dashboard in a browser"]
+      - ["s", "start or stop the dashboard"]
+      - ["r", "refresh the figures"]
+      - ["pgdn", "scroll down"]
+      - ["pgup", "scroll up"]
+      - ["home", "top of the page"]
+      - ["end", "bottom of the page"]
+  - title: Docker
+    page: docker
+    rows:
+      - ["s", "start or stop the stack"]
+      - ["enter", "show the last start log"]
+      - ["r", "refresh the stack status"]
+  - title: Settings
+    page: settings
+    rows:
+      - ["tab", "move between buttons"]
+      - ["enter", "press the button"]
+  - title: Resume
+    page: resume
+    rows:
+      - ["↑↓", "move between past tasks"]
+      - ["enter", "open the task and its answer"]
+  - title: Theme
+    page: themes
+    rows:
+      - ["↑↓", "try a theme on the page"]
+      - ["enter", "keep the theme"]
+
 # /theme registry (OMN-26620 AC5).
 themes:
   onex-light:
     name: onex-light
     dark: false
-    primary: "#7a5c00"
-    secondary: "#1b7a70"
-    accent: "#6b4c8a"
-    success: "#3a7d12"
-    info: "#1b6f8a"
-    warning: "#8a5a1b"
-    error: "#8a3a2a"
-    foreground: "#1c1915"
-    muted: "#5a5246"
-    background: "#f4efe6"
-    surface: "#ece6dc"
-    panel: "#e3ddd2"
+    # Its own white page and light panels, so it reads in a dark terminal
+    # too (operator 2026-12-06: current vs proposed approved).
+    ground: own
+    primary: "#235FE1"
+    secondary: "#0D6F8A"
+    accent: "#235FE1"
+    success: "#166534"
+    info: "#0D6F8A"
+    warning: "#B93A0A"
+    faster: "#92400E"
+    error: "#B91C1C"
+    foreground: "#171A21"
+    muted: "#4F5666"
+    background: "#FFFFFF"
+    surface: "#F4F5F8"
+    # The selected row: fainter than the design's tint, so the blue and
+    # teal words still read on it (4.5:1; 2026-12-05 theme check).
+    select_tint: "#E7ECF7"
+    panel: "#F4F5F8"
     boost: "#00000008"
-    border: "#b8b0a2"
-    chip: "#e3ddd2"
-    toggle_on: "#c4e3b6"
-    toggle_off: "#cfc5b2"
-    route_cheap: "#1b6f8a"
-    route_fallback: "#8a6a00"
+    border: "#7C8293"
+    tab_open_fill: "#EEF3FD"
+    chip: "#F4F5F8"
+    toggle_on: "#2D7A47"
+    toggle_off: "#7C8293"
+    route_cheap: "#0E7490"
+    route_fallback: "#BE185D"
+    violet: "#6D28D9"
 
 # Icons (OMN-26620 AC6): Unicode symbols by default, Nerd Font glyphs only when
 # mode is nerd, plain ASCII when mode is ascii. Each icon carries all three.
 icons:
   mode: plain
   glyphs:
+    # The welcome's Setup guide cards and How it works flow (operator design 2026-12-06).
+    step_config:
+      nerd: "\uf0c9"
+      fallback: "≡"
+      ascii: "="
+    step_model:
+      nerd: "\uf1b2"
+      fallback: "⬡"
+      ascii: "#"
+    step_delegation:
+      nerd: "\uf205"
+      fallback: "━●"
+      ascii: "-o"
+    step_delegation_off:
+      nerd: "\uf204"
+      fallback: "●━"
+      ascii: "o-"
+    step_claude:
+      nerd: "\uf069"
+      fallback: "✳"
+      ascii: "*"
+    flow_task:
+      nerd: "\uf120"
+      fallback: "▸_"
+      ascii: ">_"
+    flow_cost:
+      nerd: "\uf155"
+      fallback: "$"
+      ascii: "$"
+    flow_speed:
+      nerd: "\uf0e7"
+      fallback: "↯"
+      ascii: "!"
+    flow_model:
+      nerd: "\uf1b2"
+      fallback: "⬡"
+      ascii: "#"
     ask:
       nerd: "\uf120"
       fallback: "❯"
@@ -958,46 +1911,136 @@ icons:
       nerd: "\uf054"
       fallback: "›"
       ascii: ">"
-    cmd_config:
-      nerd: "\uf013"
-      fallback: "⚙"
-      ascii: "*"
-    cmd_model:
-      nerd: "\uf2db"
-      fallback: "◈"
-      ascii: "+"
-    cmd_delegation:
-      nerd: "\uf0ec"
-      fallback: "⇄"
-      ascii: "<>"
-    cmd_dashboard:
-      nerd: "\uf0e4"
-      fallback: "▦"
+    nav_config:
+      nerd: "\uf0c9"
+      fallback: "≡"
+      ascii: "="
+    nav_model:
+      nerd: "\uf1b2"
+      fallback: "⬡"
       ascii: "#"
+    nav_delegation:
+      nerd: "\uf205"
+      fallback: "━●"
+      ascii: "-o"
+    nav_dashboard:
+      nerd: "\uf00a"
+      fallback: "▦"
+      ascii: "b"
+    nav_docker:
+      nerd: "\uf308"
+      fallback: "◫"
+      ascii: "k"
+    nav_settings:
+      nerd: "\uf007"
+      fallback: "≣"
+      ascii: "s"
+    cmd_config:
+      nerd: "\uf0c9"
+      fallback: "≡"
+      ascii: "="
+    cmd_model:
+      nerd: "\uf1b2"
+      fallback: "⬡"
+      ascii: "#"
+    cmd_delegation:
+      nerd: "\uf205"
+      fallback: "━●"
+      ascii: "-o"
+    cmd_dashboard:
+      nerd: "\uf00a"
+      fallback: "▦"
+      ascii: "b"
     cmd_docker:
-      nerd: "\uf395"
-      fallback: "🐳"
-      ascii: "D"
+      nerd: "\uf308"
+      fallback: "◫"
+      ascii: "k"
     cmd_doctor:
       nerd: "\uf0f1"
       fallback: "✚"
       ascii: "+"
+    cmd_resume:
+      nerd: "\uf1da"
+      fallback: "↺"
+      ascii: "r"
+    cmd_settings:
+      nerd: "\uf007"
+      fallback: "≣"
+      ascii: "s"
     cmd_theme:
       nerd: "\uf1fc"
       fallback: "◐"
-      ascii: "~"
-    cmd_metering:
-      nerd: "\uf080"
-      fallback: "≋"
-      ascii: "="
+      ascii: "t"
+    cmd_login:
+      nerd: "\uf090"
+      fallback: "→"
+      ascii: ">"
+    cmd_logout:
+      nerd: "\uf08b"
+      fallback: "←"
+      ascii: "<"
+    cmd_clear:
+      nerd: "\uf12d"
+      fallback: "⌫"
+      ascii: "-"
+    cmd_help:
+      nerd: "\uf059"
+      fallback: "?"
+      ascii: "?"
+    cmd_quit:
+      nerd: "\uf011"
+      fallback: "✕"
+      ascii: "x"
 
-# The / palette and ctrl+p (OMN-26620): a short hint per customer command, the
-# commands that carry an icon, the width of the name column, and Themes.
+# The one selection style of every list (OMN-26620 AC20): the marker in front of
+# the selected row, and the theme colour of the marker and the selected name. The
+# row has no fill, and a status in it keeps its own colour.
+# The contrast every theme is held to (operator 2026-12-05: "check all theme and
+# make it better"): words 4.5:1 on whatever they sit on, borders, switch tracks
+# and route marks 3:1 on the page (WCAG 1.4.3, 1.4.11). A colour short of it
+# moves toward light (a dark theme) or dark (a light one), a step at a time. A
+# theme that does not set onex's own colours gets them from its own palette,
+# these shares of the second colour over the first.
+contrast:
+  text: 4.5
+  marks: 3.0
+  light: "#FFFFFF"
+  dark: "#000000"
+  step: 0.04
+  # Aimed this far above the floor: Textual shifts a colour slightly as it
+  # paints it, and the floor must hold for what is painted.
+  margin: 0.1
+  # The selected row's tint may be made this faint, no fainter, for a theme
+  # whose words would not read on the design's tint; its bar still marks it.
+  least_tint: 0.06
+  derive:
+    muted: 0.6
+    chip: 0.1
+    open_tab: 0.18
+    toggle_on: 0.45
+    toggle_off: 0.3
+  knob: 0.3
+
+selection:
+  # The selected row of every list (OMN-26620 AC25): the accent blended this far
+  # over the surface across the whole row, bold, no solid fill; and, since the
+  # operator's 2026-12-05 pick, a bar in the accent at the row's left edge.
+  tint: 0.25
+  bar: "▌"
+
+# The / menu and ctrl+p (OMN-26620 AC18, AC19): a short hint and an icon per
+# customer command, the width of the name column, and Themes. The menu is a rounded
+# panel at the prompt (D+ page 08) and takes max_rows rows at most, the last one
+# saying how many commands are below. Only the selected command's hint
+# wraps, to selected_lines lines.
 palette:
   name_width: 14
+  max_rows: 10
+  selected_lines: 2
+  more: "↓ {count} more"
   themes_title: Themes
   themes_help: Pick a colour theme
-  icon_commands: [config, model, delegation, dashboard, docker, doctor, metering, theme]
+  icon_commands: [config, model, delegation, dashboard, docker, doctor, resume, settings, theme, login, logout, clear, help, quit]
   hints:
     config: providers, keys and models
     model: pick the model to try first
@@ -1005,8 +2048,8 @@ palette:
     dashboard: open the local dashboard
     docker: start the self-hosted stack
     doctor: check your setup
-    metering: usage and cost
-    settings: account, environment and theme
+    resume: go back to a past task
+    settings: account, look and notifications
     theme: pick a colour theme
     login: sign in to OmniNode
     logout: sign out of OmniNode
@@ -1017,22 +2060,31 @@ palette:
 # /doctor page (OMN-26620 pages worker).
 doctor_page:
   title: "Setup check"
-  summary_all_good: "✓ all good · {passed} of {total}"
-  summary_attention: "{problems} need attention · {passed} of {total}"
+  # Counted over the checks delegation needs only (A23 item 25, AC137).
+  summary_all_good: "✓ all good · {passed} passed{skipped_note}"
+  summary_attention: "{problems} need attention · {passed} passed{skipped_note}"
+  summary_attention_one: "{problems} needs attention · {passed} passed{skipped_note}"
+  # Said only when something was skipped.
+  summary_skipped: " · {skipped} skipped"
   status_ok: "✓ ok"
   status_attention: "! needs attention"
-  status_skipped: "– optional/skipped"
-  fix_prefix: "fix:"
+  status_skipped: "– skipped"
+  fix_prefix: "Fix:"
   # Where a check's message turns from the reason to its own fix wording.
   fix_marker: "Fix:"
+  # A23 f3 item 5: a skipped check's reason, without the word the mark says.
+  skipped_marker: "Skipped:"
   # A passing check with no words of its own, and an optional one not set up.
   said_ok: "ok"
   said_not_set_up: "not set up"
   # The checks /config can fix, by the name onex doctor gives them; no
   # other row offers a fix it cannot make (end-to-end pass 2026-11-26).
+  # A23 item 25: "Delegation API key" is the OmniNode gateway's key, which
+  # /config does not store, so it offers no fix there.
   fixes:
-    "Delegation API key": /config
-    "Delegation local model": /config
+    "Delegation local model": run /config
+    # A23 f3 item 3: the identity is made when a key is stored or a task runs.
+    "Delegation identity": add a model on /config, then run a task
   # A check's fault code, said plainly (its own text holds a URL or path).
   # Every code omnibase_infra's EnumDelegationDoctorFault names.
   codes:
@@ -1046,30 +2098,98 @@ doctor_page:
     local_model_id_mismatch: "A model server you added serves a different model."
   # A check's own text by how it starts, said plainly (verify pass 2026-11-26).
   starts:
+    # A23 f3 item 3: the onex CLI's own words, said plainly.
+    "No delegation tenant identity": "onex has no delegation identity on this computer yet."
+    # The one location the page shows: where the dashboard's errors are written.
+    "Dashboard log:": "Log: ~/.onex/logs/dashboard.log"
+    "Not running.": "Not running (starts when you open /dashboard)"
+    "Delegation gateway was not judged": "Not checked: onex has no delegation identity yet."
+    "Delegation API key was not judged": "Not checked: onex has no delegation identity yet."
+    "Delegation quota was not judged": "Not checked: onex has no delegation identity yet."
+    "Could not tell whether it runs.": "Could not tell whether it runs. Log: ~/.onex/logs/dashboard.log"
     "Node.js not found": "Node.js is not installed."
     "Node.js not working": "Node.js is installed but does not run."
   # "Missing: A, B" names settings; each by a plain name, never its own.
   missing: "Not set: {names}."
   settings:
     LINEAR_API_KEY: "Linear key (only Linear features use it)"
-  # A row that needs attention never shows no reason at all.
-  fallback: "Run onex doctor in a terminal for the details."
+  # A row that needs attention never shows no reason at all, nor no fix.
+  fallback: "This check did not pass."
+  fix_unknown: "run onex update, then /doctor again"
+  # Check names that are not plain words as onex doctor gives them.
+  names:
+    sign-in: "Sign-in"
+  # Each provider's row, from its models' last tests.
+  provider_fix_key: run /config
+  provider_fix_test: run /model
+  # Not needed to delegate: listed apart and not counted (A23 item 25).
+  heading_optional: "Not needed to delegate:"
+  optional:
+    - Kafka/Redpanda
+    - PostgreSQL
+    - Node.js version
+    - Docker
+    - Linear API
+    - Repos synced to main
+    - Stale worktrees
+    - env_vars
+    - Dashboard
+    - Delegation gateway
+    - Delegation API key
+    - Delegation quota
+  # Said only once a model is set up: before that it can only need attention.
+  wait_for_model:
+    - Delegation identity
 
-# /metering page (OMN-26620 pages worker).
+# The figures of the Usage panel (OMN-26620 AC48).
 metering_page:
-  title: "Usage and cost"
-  tasks: "Tasks"
-  tokens: "Tokens"
-  cost: "Cost"
-  model: "Model"
-  # Ends a model name cut to fit its column.
-  ellipsis: "…"
-  saved: "Saved ≈ {amount} (modelled)"
-  unmeasured: "not measured"
-  savings_line: "Savings are modelled, not billed."
-  period: "{period}"
+  unmeasured: "Not measured"
 
 # Plain messages for customer-visible errors (OMN-26620 AC9).
 messages:
   could_not: "Could not {what}."
   next_step: "Run /doctor."
+  # D1 (PR 7450): the folder onex keeps its settings in cannot be written.
+  # D8 (PR 7450): each Claude Code setup problem names an onex command to run.
+  claude_not_installed: "Claude Code is not installed. Install it yourself (claude.com/claude-code), then run onex delegation on again."
+  claude_signed_out: "Sign in to Claude Code yourself, then run onex delegation on again. Your login settings were not changed."
+  claude_plugins_both: "Both onex plugins are set up in Claude Code. Remove the one you do not use with /plugin in Claude Code, then run onex delegation on again. Your other plugins are not changed."
+  claude_plugin_twice: "Claude Code lists the onex plugin more than once. Remove the extra copy with /plugin in Claude Code, then run onex delegation on again."
+  claude_plugin_stale: "The onex plugin in Claude Code is out of date. Run onex update, then run onex delegation on again."
+  claude_plugins_unreadable: "onex could not read Claude Code's plugins. Run onex doctor to see why, then run onex delegation on again."
+  routing_log_unreadable: "onex could not read its routing log. Run onex doctor to see why, then try again."
+  delegation_folder_locked: "onex could not switch delegation {state} because the folder it keeps its settings in cannot be written. Make that folder writable for your user, then run onex delegation {state} again."
+
+# Release notes, newest first (OMN-26768 Amendment B9). The docs Changelog page is
+# built from these through onex_docs.json, so write the entry for a new version
+# before releasing it: test_onex_changelog_omn26768 fails without one. Name keys
+# and commands as [[key:ctrl+k]] and [[cmd:/resume]]; the page shows them as keys
+# and code, and the test checks onex has them. Older entries name commands onex no
+# longer has in plain words, never as markers.
+changelog:
+  - version: "0.0.3"
+    summary: A new layout for the onex TUI, and every page reworked.
+    changes:
+      - "Five tabs across the top: Providers, Models, Delegation, Dashboard and Docker. [[key:tab]] and [[key:shift+tab]] move between them."
+      - "Providers: change a key with [[key:ctrl+k]], test a provider's models with [[key:t]], and remove one with [[key:x]], which [[key:u]] undoes for 8 seconds."
+      - "Models: the order delegation tries, with the model's status, and a searchable model picker."
+      - "OpenRouter models show OpenRouter's own names over their full ids, and its routers, such as the Free Models Router, now work."
+      - "[[cmd:/resume]] goes back to a past task and shows its answer."
+      - "Dashboard: your token and spend figures as tiles. [[key:s]] starts and stops the dashboard, and [[key:r]] refreshes it."
+      - "Every theme is checked for readable contrast. onex-dark is true black, and onex-light paints its own light page in any terminal."
+      - "Keys are written in lowercase everywhere, and [[key:?]] lists every key on every page."
+      - "Press [[key:ctrl+p]] for the / menu. [[cmd:/config]] and [[cmd:/model]] open the Providers and Models pages."
+      - "When a provider refuses a key, runs out of credit or limits requests, onex says so in one plain sentence with what to do. It never shows the provider's own error text."
+      - "Your keys stay safe: a removed key is wiped from the settings file, settings and run files are private to you, and no key appears in onex's output or logs."
+      - "If the settings file is damaged, onex says so in one sentence with how to recover, instead of crashing."
+  - version: "0.0.2"
+    summary: Sign-in inside onex.
+    changes:
+      - "onex asks you to sign in the first time you open it, on a Welcome to OmniNode screen."
+      - "Three new commands in the / menu: [[cmd:/login]], [[cmd:/logout]] and [[cmd:/settings]]."
+  - version: "0.0.1"
+    summary: "The first release: the onex command line, installed with uv."
+    changes:
+      - "Hand a task to a model, see your usage and savings, and sign in, all from the terminal."
+      - "0.0.1.post1, 23 November 2026: the first onex TUI, with four tabs, and the one-line installer."
+      - "0.0.1.post2, 2 December 2026: the / menu (config, model, delegation, dashboard, docker, doctor, metering, theme, clear, help and quit), a Docker tab, and colour themes."

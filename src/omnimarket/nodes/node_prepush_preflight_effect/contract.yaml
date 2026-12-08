@@ -42,6 +42,9 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: the remote-lane hook-preflight asks this node through onex node in the lane's worktree
+  on_demand:
+    command: uv run onex node node_prepush_preflight_effect --input <request.json>
+    owner: OmniNode Platform Team
 metadata:
   ticket: OMN-22452
   transport_type: local

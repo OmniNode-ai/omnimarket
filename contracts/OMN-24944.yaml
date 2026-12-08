@@ -19,6 +19,8 @@ requirements:
     statement: 'AC4: integrated: the unit is installed on h201 from the branch checkout through onex-host-install-units, the installer records the revision, and the unit''s run writes last-run.json and a journal line on h201 -- falsifier: onex-host-install-units ruling-register-systemd --status on h201 names no revision, or last-run.json on h201 is older than two intervals'
   - id: AC5
     statement: 'AC5: the register reads its rows concurrently under a cap of 8 and returns the readings and events in row order, except that the rows that run the ledger reader read one after another (eight at once were measured unanswered at 115 s, one alone 69 s), so a tick whose rows each wait the full route timeout ends in at most the longer of the ledger-reader chain (its row count x the route timeout) and ceil(rows / 8) timeouts, and that worst case (720 s for the 16 rows at the 90 s route timeout) stays under the unit''s run limit of 900 s -- falsifier: pytest tests/unit/nodes/node_ruling_register_effect/test_ruling_register_effect.py -k "concurrent or at_once or one_at_a_time or run_limit or each_input" -q fails when six reads that wait for each other do not all run at once, when ledger-reader rows overlap, or when the worst case reaches the unit''s limit'
+  - id: AC6
+    statement: 'AC6: the unit''s tick loads its route without the dispatch ceilings (a ledger-reader row reads for 90 s, an absent total is no whole-read budget) while the dispatched register route keeps both ceilings under the facts effect''s 30000 ms -- falsifier: pytest tests/unit/nodes/node_ruling_register_effect/test_tick_route_ceilings.py -q fails when the tick route refuses a 90 s read or the dispatch route accepts one'
 evidence_requirements:
 - kind: tests
   description: The tick, the local host name and the unit tests pass at the pushed head.
@@ -140,4 +142,13 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/nodes/node_ruling_register_effect -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn24944-ac6-dev-budget-and-tick-route
+  description: With the whole-read budget of dev merged beside the concurrent ledger-locked read, the tick route takes a 90 s read with no total, the dispatch route refuses it, and the register's effect, tick and unit tests pass as one run.
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_ruling_register_effect/test_tick_route_ceilings.py -q --no-cov -n 0 -p no:randomly
     cwd: .

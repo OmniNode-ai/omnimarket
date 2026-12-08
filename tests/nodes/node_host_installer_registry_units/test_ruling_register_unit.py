@@ -540,7 +540,11 @@ def _h201_register(
         monkeypatch,
         lab_roots,
         "node_ruling_register_compute",
-        {"max_reading_age_seconds": 600, "rows": rows},
+        {
+            "max_reading_age_seconds": 600,
+            "allowed_commands": ["sh -c"],
+            "rows": rows,
+        },
     )
     install_node_overlay(
         monkeypatch,

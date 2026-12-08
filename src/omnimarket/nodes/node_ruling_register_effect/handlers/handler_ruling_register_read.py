@@ -10,14 +10,17 @@ returning readings and emitting events in row order: ``answered`` (golden) for a
 The port never raises and a refused read is never an answer; judging the readings into
 verdicts belongs to ``node_ruling_register_compute``. A journal write that fails costs
 its row's event only: the remaining rows still read, and the failed rows come back in
-``sink_errors``. The topics are a constructor parameter of two strings -- the CLI passes
-them from the contract -- so no topic string is in this file.
+``sink_errors``. The whole read is bounded by the constructor's ``total_timeout_seconds``:
+a row the budget did not reach reads UNREAD and still emits its refused event. The topics
+are a constructor parameter of two strings -- the CLI passes them from the contract -- so
+no topic string is in this file.
 """
 
 from __future__ import annotations
 
 import fcntl
 import tempfile
+import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -113,29 +116,54 @@ class HandlerRulingRegisterRead:
         port: ProtocolRulingReadPort,
         sink: ProtocolRulingEventSink,
         topics: Mapping[str, str],
+        *,
+        total_timeout_seconds: int | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         ledger_lock: Path | None = None,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self._port = port
         self._sink = sink
         self._topics = dict(topics)
+        self._total_timeout_seconds = total_timeout_seconds
         self._clock = clock
         self._ledger_lock = ledger_lock
+        self._monotonic = monotonic
 
     def handle(self, request: ModelRulingReadRequest) -> ModelRulingReadResult:
         readings = []
         sink_errors = []
         rows = request.policy.rows
+        start = self._monotonic()
         # One task per row, except that the ledger-reader rows form one task that reads them in row order.
         chain = [i for i, row in enumerate(rows) if is_ledger_reader_row(row)]
         tasks = ([chain] if chain else []) + [
             [i] for i, row in enumerate(rows) if not is_ledger_reader_row(row)
         ]
 
+        def read_one(i: int) -> ModelRulingReading:
+            row = rows[i]
+            if self._total_timeout_seconds is None:
+                return self._port.read(row)
+            remaining = self._total_timeout_seconds - (self._monotonic() - start)
+            if remaining < 1:
+                # The budget is spent: the row is neither read nor dropped. It reads
+                # UNREAD and still emits its refused event like any unread row.
+                return ModelRulingReading(
+                    row_id=row.row_id,
+                    status=EnumReadStatus.UNREAD,
+                    read_at=self._clock(),
+                    detail=(
+                        f"not read: the register's {self._total_timeout_seconds} "
+                        "second read budget was spent"
+                    ),
+                )
+            return self._port.read(row, budget_seconds=int(remaining))
+
         def read_task(indexes: list[int]) -> list[tuple[int, ModelRulingReading]]:
             if self._ledger_lock is None or not is_ledger_reader_row(rows[indexes[0]]):
-                return [(i, self._port.read(rows[i])) for i in indexes]
-            return self._read_chain(rows, indexes)
+                return [(i, read_one(i)) for i in indexes]
+            return self._read_chain(indexes, read_one, rows)
 
         by_index: dict[int, ModelRulingReading] = {}
         with ThreadPoolExecutor(
@@ -159,7 +187,10 @@ class HandlerRulingRegisterRead:
         )
 
     def _read_chain(
-        self, rows: Sequence[ModelRulingRow], indexes: list[int]
+        self,
+        indexes: list[int],
+        read_one: Callable[[int], ModelRulingReading],
+        rows: Sequence[ModelRulingRow],
     ) -> list[tuple[int, ModelRulingReading]]:
         """The ledger-reader rows in row order while this process holds the cross-process lock."""
         assert self._ledger_lock is not None
@@ -178,7 +209,7 @@ class HandlerRulingRegisterRead:
                     rows, indexes, "ledger lock held by another process"
                 )
             try:
-                return [(i, self._port.read(rows[i])) for i in indexes]
+                return [(i, read_one(i)) for i in indexes]
             finally:
                 fcntl.flock(handle, fcntl.LOCK_UN)
 
