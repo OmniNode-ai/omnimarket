@@ -2206,6 +2206,12 @@ units:
     directory_environment_inputs: [ONEX_RETENTION_ARCHIVE_ROOT]
     evidence_file: .local/state/omni/host-retention-uv-cache/last-run.json
     state_directory: .onex_state/host-retention-uv-cache
+    # h101's registry root links to an external volume: launchd opens the logs before the job runs and cannot stand in a working
+    # directory there, so the unit ended with exit 78 (EX_CONFIG) and no log on every start. Logs and the job's directory sit under
+    # the home; the tick still takes the real registry root as its --omni-home.
+    log_directory: .local/state/omni/host-retention-uv-cache
+    launchd_root: .local/state/omni/host-retention-uv-cache
+    tick_omni_home: registry_root
   # The Temporal health alarm on the lab host that runs the self-hosted Temporal server (OMN-24900): every 60 s it reads
   # the server's cluster health and the worker's task queue pollers and appends one alarm row per episode.
   temporal-health-alarm-systemd:

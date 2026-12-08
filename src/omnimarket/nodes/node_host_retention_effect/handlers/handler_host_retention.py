@@ -310,6 +310,12 @@ def validate_declarations(
                     f"uv cache {cache.path}: {label} keep_days {rule.keep_days} is below the "
                     f"contract minimum {bounds.min_keep_days}"
                 )
+            urgent = getattr(rule, "urgent_keep_days", None)
+            if urgent is not None and urgent < bounds.min_keep_days:
+                refusals.append(
+                    f"uv cache {cache.path}: {label} urgent_keep_days {urgent} is below the "
+                    f"contract minimum {bounds.min_keep_days}"
+                )
     return refusals
 
 
