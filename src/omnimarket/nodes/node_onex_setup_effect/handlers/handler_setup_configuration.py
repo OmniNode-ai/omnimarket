@@ -85,7 +85,11 @@ class HandlerSetupConfiguration:
             fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
             try:
                 _check_file(destination)
-                before = destination.read_text() if destination.exists() else None
+                before = (
+                    destination.read_text(encoding="utf-8")
+                    if destination.exists()
+                    else None
+                )
                 content = profile.model_dump_json(indent=2) + "\n"
                 changed = before != content
                 if before is not None and changed and not request.replace:
