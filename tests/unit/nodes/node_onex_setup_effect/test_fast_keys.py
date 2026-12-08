@@ -40,7 +40,7 @@ def _burst(app: OnexTui, keys: str) -> None:
         app.post_message(events.Key(_NAMED.get(char, char), char))
 
 
-async def _run(keys: str) -> object:
+async def _run(keys: str, expected: type) -> object:
     app = OnexTui(
         root=_root,
         runner=_Runner([], by_command=_selected_rows(connection=False)),
@@ -50,25 +50,29 @@ async def _run(keys: str) -> object:
         for _ in range(6):
             await pilot.pause()
         _burst(app, keys)
-        # A loaded runner opens screens later than a fixed count of pauses
-        # allows: wait until the screen has held still for 12 pauses in a row.
+        # A loaded runner opens screens later than any count of pauses allows, and a
+        # screen that has held still may simply not have been replaced yet. Wait until
+        # the expected screen is up and has held still for 12 pauses in a row, or the
+        # deadline passes; a command swallowed by the wrong screen never reaches it.
         held, seen = 0, app.screen
-        for _ in range(400):
+        for _ in range(1500):
             await pilot.pause(0.01)
-            if app.screen is seen:
+            if app.screen is not seen:
+                held, seen = 0, app.screen
+            elif isinstance(seen, expected):
                 held += 1
                 if held >= 12:
                     break
-            else:
-                held, seen = 0, app.screen
         return app.screen
 
 
 async def test_tabs_typed_right_after_enter_move_between_tabs() -> None:
     """K1."""
-    assert isinstance(await _run("/model\r\t\t"), DashboardScreen)
+    assert isinstance(await _run("/model\r\t\t", DashboardScreen), DashboardScreen)
 
 
 async def test_esc_and_a_command_typed_right_after_enter() -> None:
     """K2."""
-    assert isinstance(await _run("/dashboard\r\x1b/delegation\r"), DelegationScreen)
+    assert isinstance(
+        await _run("/dashboard\r\x1b/delegation\r", DelegationScreen), DelegationScreen
+    )
