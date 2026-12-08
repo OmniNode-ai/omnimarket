@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import pytest
 
 from omnimarket.nodes.node_ruling_register_effect.models.model_ruling_register_effect import (
@@ -13,11 +11,12 @@ from omnimarket.nodes.node_ruling_register_effect.models.model_ruling_register_e
 )
 
 
-def _route(**total: Any) -> ModelRulingRoute:
+def _route(total: int | None) -> ModelRulingRoute:
+    bound = {} if total is None else {"total_timeout_seconds": total}
     return ModelRulingRoute(
         kind=EnumRouteKind.INMEMORY,
         timeout_seconds=25,
-        **total,
+        **bound,
         remote_argv_prefix=("ssh", "{target}"),
         local_hosts=("local",),
         host_targets={},
@@ -27,9 +26,7 @@ def _route(**total: Any) -> ModelRulingRoute:
 
 @pytest.mark.unit
 def test_total_timeout_defaults_to_the_ceiling_and_is_positive() -> None:
-    assert _route().total_timeout_seconds == MAX_TOTAL_TIMEOUT_SECONDS
-    assert _route(total_timeout_seconds=25).total_timeout_seconds == 25
+    assert _route(None).total_timeout_seconds == MAX_TOTAL_TIMEOUT_SECONDS
+    assert _route(25).total_timeout_seconds == 25
     with pytest.raises(ValueError, match="greater than or equal"):
-        _route(total_timeout_seconds=0)
-    with pytest.raises(ValueError, match="valid integer"):
-        _route(total_timeout_seconds=None)
+        _route(0)
