@@ -32,8 +32,20 @@ def train_workflow_violations(doc: dict) -> list[str]:
     triggers = doc.get(True) or doc.get("on") or {}
     if "schedule" in triggers:
         violations.append("still runs on a schedule")
-    if set(triggers) != {"workflow_dispatch"}:
+    # RULING 2026-12-02T12:26:10Z (OMN-25728) amends the 2026-11-09 ruling: a
+    # producer's dev-merge-tag run may send repository_dispatch producer-dev-tag.
+    if (
+        not {"workflow_dispatch"}
+        <= set(triggers)
+        <= {
+            "workflow_dispatch",
+            "repository_dispatch",
+        }
+    ):
         violations.append("has a trigger other than workflow_dispatch")
+    rd = triggers.get("repository_dispatch")
+    if rd is not None and (rd or {}).get("types") != ["producer-dev-tag"]:
+        violations.append("repository_dispatch is not limited to producer-dev-tag")
     if not (triggers.get("workflow_dispatch") or {}).get("inputs", {}).get("dry_run"):
         violations.append("has no workflow_dispatch dry_run input")
     return violations
@@ -59,3 +71,17 @@ def test_train_workflow_cites_the_ruling_above_the_trigger_block() -> None:
     text = WORKFLOW.read_text()
     head, _, _ = text.partition("\non:\n")
     assert "RULING 2026-11-09T21:54:25Z lane=orchestrator-31d9 (OMN-18594)" in head
+
+
+def test_train_workflow_allows_only_the_producer_dev_tag_dispatch() -> None:
+    doc = copy.deepcopy(_load(WORKFLOW))
+    doc[True]["repository_dispatch"] = {"types": ["producer-dev-tag"]}
+    assert train_workflow_violations(doc) == []
+    doc[True]["repository_dispatch"] = {"types": ["anything"]}
+    assert "repository_dispatch is not limited to producer-dev-tag" in (
+        train_workflow_violations(doc)
+    )
+    doc[True]["pull_request"] = {}
+    assert "has a trigger other than workflow_dispatch" in train_workflow_violations(
+        doc
+    )
