@@ -178,7 +178,7 @@ def _install(
         ]
         if not owned:
             raise click.ClickException(
-                "The installed package declares no onex.setup capability. It was installed, but no onex plugin was enabled; inspect or remove it with onex uninstall."
+                "The installed package declares no onex.setup capability. It was installed, but no onex plugin was enabled; inspect it with onex plugins list."
             )
         click.echo(
             "Plugin registry validated. Review onex plugins list and enable the desired capability."
@@ -232,7 +232,7 @@ def uninstall_plugin(ctx: click.Context, name: str, yes: bool) -> None:
         raise click.ClickException(
             "The package also owns plugins: "
             + ", ".join(siblings)
-            + ". Remove the package deliberately with onex uninstall after disabling its capabilities."
+            + ". Remove the package deliberately with onex plugins uninstall after disabling its capabilities."
         )
     if not yes and not click.confirm(
         f"Disable {name} and uninstall {package}?", default=False
