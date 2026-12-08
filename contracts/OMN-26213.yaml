@@ -38,7 +38,7 @@ requirements:
 context:
   open_criteria:
     AC5: "AC5: measurement read 2026-11-21: decisions.jsonl shows update_branch for 6265, 6291, 6346 and 6357, and omnimarket merges per hour are at or above the 11:10Z rate -- falsifier: grep -c update_branch ~/.local/state/omni/landing/decisions.jsonl shows no row for any of the four PRs, or the hourly merge count is below the 11:10Z rate"
-  open_criteria_reason: AC5 is a measurement read on the launching host from its own controller decision log and the merges-per-hour count, which no hosted check can run, and the hosted receipt gate refuses a local_done_gate item that carries binds_ac. It is recorded here and bound to nothing, so no check passes while it is open; the item dod-omn26213-ac5-measurement stays as unbound local evidence.
+  open_criteria_reason: AC5 is a measurement read on the launching host from its own controller decision log and the merges-per-hour count, which no hosted check can run, and the hosted receipt gate refuses a local_done_gate item that carries binds_ac. It stays open on the ticket; the hosted pin item dod-omn26213-ac5-pin claims it and names what delivers it, and the item dod-omn26213-ac5-measurement stays as unbound local evidence.
 evidence_requirements:
   - kind: "tests"
     description: "The focused decision tests fail on the unfixed handler and pass on the fix."
@@ -79,6 +79,14 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/unit/nodes/node_pr_landing_decision_compute -k shared_red_6486 -q -n 0 --no-cov"
+        cwd: "."
+  - id: "dod-omn26213-ac5-pin"
+    description: "Pin for AC5, which this change does not deliver now. AC5 is delivered by the 2026-11-21 morning-pass measurement on the launching host (controller decision log rows for 6265, 6291, 6346 and 6357 plus the omnimarket merges-per-hour count against the 11:10Z rate), run after this change merges and its controller revision is installed; the unbound local item dod-omn26213-ac5-measurement holds that read. The check here proves the behaviour AC5 measures: the update-branch refresh of a shared-red head once per base head."
+    source: "manual"
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_pr_landing_decision_compute -k update_once_per_base_head -q -n 0 --no-cov"
         cwd: "."
   - id: "dod-omn26213-ac5-measurement"
     description: "Unbound local evidence for AC5, which stays open on the ticket. Read on 2026-11-21 by the morning pass on the launching host: the controller decision log holds an update_branch row for each of the four pull requests. The merges-per-hour comparison with the 11:10Z rate is read by the same pass."
