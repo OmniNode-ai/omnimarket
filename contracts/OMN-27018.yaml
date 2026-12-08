@@ -61,7 +61,7 @@ dod_evidence:
   - id: "dod-omn27018-test-builds-host-path-without-literal"
     description: >-
       The brief prerequisites test builds its absolute host-local report path at run time, so the hardcoded-literals
-      structure test passes on the head and fails at the merge base (it names the offending line there).
+      structure test passes on the head, and it failed at ddcfb92070 naming the offending line.
     source: "manual"
     checks:
       - check_type: "test_passes"
