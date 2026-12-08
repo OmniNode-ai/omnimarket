@@ -36,8 +36,8 @@ dod_evidence:
     source: "generated"
     binds_ac: ["AC2"]
     checks:
-      - check_type: "command"
-        check_value: "grep -c 'producer-dev-tag' .github/workflows/sibling-pin-train.yml"
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_sibling_pin_train_producer_trigger_omn25728.py -q"
   - id: "dod-omn25728-integration-proof"
     description: "On a lab host, with the branch checked out at its pushed sha, the supersede rule tests run (known bad: #7277 stays open under infra 0.38.80; known good: it closes under 0.38.91). Hosted CI holds no lab host, so only the local Done gate runs this check."
     source: "manual"
