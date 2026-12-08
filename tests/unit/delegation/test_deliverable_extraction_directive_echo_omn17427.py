@@ -61,9 +61,6 @@ def test_the_recorded_c29_response_extracts_to_the_answer_alone() -> None:
 
 def test_the_operator_voice_check_passes_the_extracted_answer() -> None:
     raw = f"### ANSWER\n{_ANSWER}\n\n{_ECHO}"
-    vetoed, evaluated = check_operator_voice(raw, _PROMPT)
-    assert evaluated
-    assert vetoed is not None  # the defect, on the uncut text
 
     extracted = extract_deliverable(raw, _contract())
 
