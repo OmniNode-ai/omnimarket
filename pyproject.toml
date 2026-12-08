@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "omnimarket"
-version = "0.4.339"
+version = "0.4.341"
 description = "OmniMarket - Portable ONEX workflow package registry"
 authors = [
     {name = "OmniNode.ai", email = "contact@omninode.ai"}
@@ -294,13 +294,17 @@ dependencies = [
     # not a new addition to the resolved dependency set.
     "jsonschema>=4.18.0",
     "cryptography>=50.0.1,<51.0.0",
+    # libsodium sealed box (crypto_box_seal) for the org Actions secret PUT of
+    # node_github_repo_write_effect; `cryptography` has no XSalsa20 box.
+    "pynacl>=1.5.0,<2.0.0",
     # age (X25519) client-side encryption of topic archives before they leave
     # the host; the archiver holds only the public recipient.
     "pyrage>=1.4.0,<2.0.0",
     # S3 sink and KMS envelope encryption of topic archives; already resolved
     # through omnibase-infra, declared here because omnimarket now imports it.
     "boto3>=1.43.0,<2.0.0",
-    # OMN-24901: node_prove_running_workflow imports the Temporal SDK at module import.
+    # The Temporal SDK: node_merged_change_runner_read_workflow's worker and schedule,
+    # and node_prove_running_workflow imports it at module import.
     "temporalio>=1.35.0,<2.0.0",
     # OMN-19998: tests/nodes/scratch_identity_postgres.py starts a private cluster from initdb and pg_ctl; lab hosts
     # carry neither, and the pixeltable-pgserver wheel bundles both (no system install, no root).
@@ -310,6 +314,9 @@ dependencies = [
 [project.optional-dependencies]
 dep-health = [
     "graphifyy==0.8.2",
+]
+temporal = [
+    "temporalio>=1.35.0,<2.0.0",
 ]
 intelligence = [
     "adaptive-classifier>=0.1.2",
@@ -351,6 +358,10 @@ store_in_memory = "omnimarket.handlers.overlay_store.backend_in_memory:BackendIn
 store_postgres = "omnimarket.handlers.overlay_store.backend_postgres:BackendPostgres"
 store_valkey = "omnimarket.handlers.overlay_store.backend_valkey:BackendValkey"
 
+[project.entry-points."onex.doctor"]
+dashboard = "omnimarket.nodes.node_onex_setup_effect.doctor_check_dashboard:CheckDashboard"
+delegation = "omnimarket.nodes.node_onex_setup_effect.doctor_check_delegation:CheckDelegationLog"
+
 [project.entry-points."onex.nodes"]
 node_ab_compare_orchestrator = "omnimarket.nodes.node_ab_compare_orchestrator"
 node_ab_compare_reducer = "omnimarket.nodes.node_ab_compare_reducer"
@@ -373,6 +384,7 @@ node_agent_review_cloud_rung_effect = "omnimarket.nodes.node_agent_review_cloud_
 node_agent_review_dispatch_orchestrator = "omnimarket.nodes.node_agent_review_dispatch_orchestrator"
 node_agent_review_gate_accept_effect = "omnimarket.nodes.node_agent_review_gate_accept_effect"
 node_agent_review_harness_rung_effect = "omnimarket.nodes.node_agent_review_harness_rung_effect"
+node_agent_sender_registry_effect = "omnimarket.nodes.node_agent_sender_registry_effect"
 node_aislop_sweep = "omnimarket.nodes.node_aislop_sweep"
 node_alarm_owner_responder_compute = "omnimarket.nodes.node_alarm_owner_responder_compute"
 node_alert_channel_liveness_effect = "omnimarket.nodes.node_alert_channel_liveness_effect"
@@ -437,6 +449,7 @@ node_bus_binding_reducer = "omnimarket.nodes.node_bus_binding_reducer"
 node_bus_login_exposure_effect = "omnimarket.nodes.node_bus_login_exposure_effect"
 node_bus_login_exposure_scheduled_effect = "omnimarket.nodes.node_bus_login_exposure_scheduled_effect"
 node_bus_model_seam_check_effect = "omnimarket.nodes.node_bus_model_seam_check_effect"
+node_c16_check_trigger_effect = "omnimarket.nodes.node_c16_check_trigger_effect"
 node_c30_claude_code_plugin_probe_effect = "omnimarket.nodes.node_c30_claude_code_plugin_probe_effect"
 node_c31_local_dashboard_parity_probe_effect = "omnimarket.nodes.node_c31_local_dashboard_parity_probe_effect"
 node_c32_auth_boundary_probe_effect = "omnimarket.nodes.node_c32_auth_boundary_probe_effect"
@@ -752,6 +765,7 @@ node_exemplar_admission_compute = "omnimarket.nodes.node_exemplar_admission_comp
 node_exemplar_registry_reconcile_compute = "omnimarket.nodes.node_exemplar_registry_reconcile_compute"
 node_external_deadman_check_compute = "omnimarket.nodes.node_external_deadman_check_compute"
 node_extraction_rung_harness_compute = "omnimarket.nodes.node_extraction_rung_harness_compute"
+node_fable_review_gate_compute = "omnimarket.nodes.node_fable_review_gate_compute"
 node_factory_floor_compute = "omnimarket.nodes.node_factory_floor_compute"
 node_factory_floor_effect = "omnimarket.nodes.node_factory_floor_effect"
 node_factory_floor_publish_effect = "omnimarket.nodes.node_factory_floor_publish_effect"
@@ -765,18 +779,23 @@ node_finding_aggregator_compute = "omnimarket.nodes.node_finding_aggregator_comp
 node_fixer_dispatcher = "omnimarket.nodes.node_fixer_dispatcher"
 node_fleet_partition_key_compute = "omnimarket.nodes.node_fleet_partition_key_compute"
 node_floor_compare_effect = "omnimarket.nodes.node_floor_compare_effect"
+node_floor_cost_throughput_compute = "omnimarket.nodes.node_floor_cost_throughput_compute"
+node_floor_cost_throughput_effect = "omnimarket.nodes.node_floor_cost_throughput_effect"
 node_floor_delegation_effect = "omnimarket.nodes.node_floor_delegation_effect"
 node_floor_delegation_history_compute = "omnimarket.nodes.node_floor_delegation_history_compute"
 node_floor_delegation_history_effect = "omnimarket.nodes.node_floor_delegation_history_effect"
 node_floor_document_reducer = "omnimarket.nodes.node_floor_document_reducer"
 node_floor_emission_compute = "omnimarket.nodes.node_floor_emission_compute"
 node_floor_emissions_publish_effect = "omnimarket.nodes.node_floor_emissions_publish_effect"
+node_floor_fill_alarm_compute = "omnimarket.nodes.node_floor_fill_alarm_compute"
+node_floor_fill_alarm_effect = "omnimarket.nodes.node_floor_fill_alarm_effect"
 node_floor_fill_candidates_compute = "omnimarket.nodes.node_floor_fill_candidates_compute"
 node_floor_fill_lines_compute = "omnimarket.nodes.node_floor_fill_lines_compute"
 node_floor_fill_orchestrator = "omnimarket.nodes.node_floor_fill_orchestrator"
 node_floor_fill_owner_count_compute = "omnimarket.nodes.node_floor_fill_owner_count_compute"
 node_floor_fill_reducer = "omnimarket.nodes.node_floor_fill_reducer"
 node_floor_fill_scheduled_effect = "omnimarket.nodes.node_floor_fill_scheduled_effect"
+node_floor_fill_temporal_workflow = "omnimarket.nodes.node_floor_fill_temporal_workflow"
 node_floor_owner_map_publish_effect = "omnimarket.nodes.node_floor_owner_map_publish_effect"
 node_floor_page_api_effect = "omnimarket.nodes.node_floor_page_api_effect"
 node_floor_panel_answer_effect = "omnimarket.nodes.node_floor_panel_answer_effect"
@@ -826,6 +845,7 @@ node_gpu_power_caps_effect = "omnimarket.nodes.node_gpu_power_caps_effect"
 node_green_controller_read_compute = "omnimarket.nodes.node_green_controller_read_compute"
 node_green_draft_clock_compute = "omnimarket.nodes.node_green_draft_clock_compute"
 node_handler_correctness_gate = "omnimarket.nodes.node_handler_correctness_gate"
+node_handler_exercise_generator_compute = "omnimarket.nodes.node_handler_exercise_generator_compute"
 node_handoff_check_effect = "omnimarket.nodes.node_handoff_check_effect"
 node_handoff_effect = "omnimarket.nodes.node_handoff_effect"
 node_handshake_policy_gate_compute = "omnimarket.nodes.node_handshake_policy_gate_compute"
@@ -871,6 +891,7 @@ node_host_install_file_effect = "omnimarket.nodes.node_host_install_file_effect"
 node_host_install_orchestrator = "omnimarket.nodes.node_host_install_orchestrator"
 node_host_install_readback_compute = "omnimarket.nodes.node_host_install_readback_compute"
 node_host_install_state_reducer = "omnimarket.nodes.node_host_install_state_reducer"
+node_host_installer_clone_sync_units = "omnimarket.nodes.node_host_installer_clone_sync_units"
 node_host_installer_container_units = "omnimarket.nodes.node_host_installer_container_units"
 node_host_installer_net_units = "omnimarket.nodes.node_host_installer_net_units"
 node_host_installer_overlay_env_probe = "omnimarket.nodes.node_host_installer_overlay_env_probe"
@@ -959,6 +980,7 @@ node_lab_fill_orchestrator = "omnimarket.nodes.node_lab_fill_orchestrator"
 node_lab_fill_plan_compute = "omnimarket.nodes.node_lab_fill_plan_compute"
 node_lab_fill_receipt_table_compute = "omnimarket.nodes.node_lab_fill_receipt_table_compute"
 node_lab_fill_selection_compute = "omnimarket.nodes.node_lab_fill_selection_compute"
+node_lab_fill_temporal_effect = "omnimarket.nodes.node_lab_fill_temporal_effect"
 node_lab_first_routing_check_compute = "omnimarket.nodes.node_lab_first_routing_check_compute"
 node_lab_history_archive_effect = "omnimarket.nodes.node_lab_history_archive_effect"
 node_lab_host_key_distribution_effect = "omnimarket.nodes.node_lab_host_key_distribution_effect"
@@ -979,6 +1001,7 @@ node_lab_sli_collect_effect = "omnimarket.nodes.node_lab_sli_collect_effect"
 node_lab_sli_compute = "omnimarket.nodes.node_lab_sli_compute"
 node_lab_sli_schedule_compute = "omnimarket.nodes.node_lab_sli_schedule_compute"
 node_lab_ssh_probe_compute = "omnimarket.nodes.node_lab_ssh_probe_compute"
+node_lab_stack_reaper_effect = "omnimarket.nodes.node_lab_stack_reaper_effect"
 node_lab_state_alarm_effect = "omnimarket.nodes.node_lab_state_alarm_effect"
 node_lab_state_alarm_scheduled_effect = "omnimarket.nodes.node_lab_state_alarm_scheduled_effect"
 node_lab_story_log_effect = "omnimarket.nodes.node_lab_story_log_effect"
@@ -1052,6 +1075,7 @@ node_ledger_hash_compute = "omnimarket.nodes.node_ledger_hash_compute"
 node_ledger_hold_verdict_effect = "omnimarket.nodes.node_ledger_hold_verdict_effect"
 node_ledger_orchestrator = "omnimarket.nodes.node_ledger_orchestrator"
 node_ledger_outbox_drain_effect = "omnimarket.nodes.node_ledger_outbox_drain_effect"
+node_ledger_outbox_settle_effect = "omnimarket.nodes.node_ledger_outbox_settle_effect"
 node_ledger_reconcile_command_compute = "omnimarket.nodes.node_ledger_reconcile_command_compute"
 node_ledger_reconcile_compute = "omnimarket.nodes.node_ledger_reconcile_compute"
 node_ledger_reconcile_effect = "omnimarket.nodes.node_ledger_reconcile_effect"
@@ -1088,6 +1112,7 @@ node_log_projection = "omnimarket.nodes.node_log_projection"
 node_loop_state_reducer = "omnimarket.nodes.node_loop_state_reducer"
 node_machine_grant_role_compute = "omnimarket.nodes.node_machine_grant_role_compute"
 node_manifest_fetch_effect = "omnimarket.nodes.node_manifest_fetch_effect"
+node_mcp_server_effect = "omnimarket.nodes.node_mcp_server_effect"
 node_measured_model_selection_compute = "omnimarket.nodes.node_measured_model_selection_compute"
 node_media_capability_resolve_compute = "omnimarket.nodes.node_media_capability_resolve_compute"
 node_memory_lifecycle_orchestrator = "omnimarket.nodes.node_memory_lifecycle_orchestrator"
@@ -1108,6 +1133,7 @@ node_merge_sweep_same_head_compute = "omnimarket.nodes.node_merge_sweep_same_hea
 node_merge_sweep_state_reducer = "omnimarket.nodes.node_merge_sweep_state_reducer"
 node_merged_change_reading_compute = "omnimarket.nodes.node_merged_change_reading_compute"
 node_merged_change_reading_effect = "omnimarket.nodes.node_merged_change_reading_effect"
+node_merged_change_runner_read_workflow = "omnimarket.nodes.node_merged_change_runner_read_workflow"
 node_merged_running_count_compute = "omnimarket.nodes.node_merged_running_count_compute"
 node_merged_running_count_effect = "omnimarket.nodes.node_merged_running_count_effect"
 node_metering_summary_compute = "omnimarket.nodes.node_metering_summary_compute"
@@ -1247,6 +1273,7 @@ node_pr_title_check_compute = "omnimarket.nodes.node_pr_title_check_compute"
 node_pr_watch_orchestrator = "omnimarket.nodes.node_pr_watch_orchestrator"
 node_pr_watcher_closure_reconcile_effect = "omnimarket.nodes.node_pr_watcher_closure_reconcile_effect"
 node_prepush_preflight_effect = "omnimarket.nodes.node_prepush_preflight_effect"
+node_principal_grant_audit_effect = "omnimarket.nodes.node_principal_grant_audit_effect"
 node_private_hosted_minutes_watch_effect = "omnimarket.nodes.node_private_hosted_minutes_watch_effect"
 node_process_health_compute = "omnimarket.nodes.node_process_health_compute"
 node_process_health_effect = "omnimarket.nodes.node_process_health_effect"
@@ -1345,6 +1372,7 @@ node_projection_worktree_reconcile = "omnimarket.nodes.node_projection_worktree_
 node_projection_write_effect = "omnimarket.nodes.node_projection_write_effect"
 node_prompt_cost_estimate_compute = "omnimarket.nodes.node_prompt_cost_estimate_compute"
 node_prompt_intent_classify_compute = "omnimarket.nodes.node_prompt_intent_classify_compute"
+node_prove_running_workflow = "omnimarket.nodes.node_prove_running_workflow"
 node_provider_model_catalogue_effect = "omnimarket.nodes.node_provider_model_catalogue_effect"
 node_provider_rung_canary_effect = "omnimarket.nodes.node_provider_rung_canary_effect"
 node_prrp_snapshot_publish_effect = "omnimarket.nodes.node_prrp_snapshot_publish_effect"
@@ -1545,11 +1573,15 @@ node_tech_debt_sweep_orchestrator = "omnimarket.nodes.node_tech_debt_sweep_orche
 node_temp_retention_effect = "omnimarket.nodes.node_temp_retention_effect"
 node_temporal_health_alarm_effect = "omnimarket.nodes.node_temporal_health_alarm_effect"
 node_tenant_api_key_effect = "omnimarket.nodes.node_tenant_api_key_effect"
+node_tenant_api_keys_http = "omnimarket.nodes.node_tenant_api_keys_http"
 node_tenant_cli_effect = "omnimarket.nodes.node_tenant_cli_effect"
 node_tenant_delegations_read_effect = "omnimarket.nodes.node_tenant_delegations_read_effect"
 node_tenant_outbox_flush_effect = "omnimarket.nodes.node_tenant_outbox_flush_effect"
+node_tenant_outbox_flush_scheduled_effect = "omnimarket.nodes.node_tenant_outbox_flush_scheduled_effect"
+node_tenant_plan_assign_effect = "omnimarket.nodes.node_tenant_plan_assign_effect"
 node_tenant_provision_effect = "omnimarket.nodes.node_tenant_provision_effect"
 node_tenant_savings_read_effect = "omnimarket.nodes.node_tenant_savings_read_effect"
+node_tenant_topic_provision_effect = "omnimarket.nodes.node_tenant_topic_provision_effect"
 node_test_duration_record_check_effect = "omnimarket.nodes.node_test_duration_record_check_effect"
 node_test_generator = "omnimarket.nodes.node_test_generator"
 node_test_generator_compute = "omnimarket.nodes.node_test_generator_compute"
@@ -1645,6 +1677,7 @@ node_work_ledger_reader_effect = "omnimarket.nodes.node_work_ledger_reader_effec
 node_work_ledger_reducer_compute = "omnimarket.nodes.node_work_ledger_reducer_compute"
 node_work_ledger_reducer_scheduled_effect = "omnimarket.nodes.node_work_ledger_reducer_scheduled_effect"
 node_work_ledger_render_effect = "omnimarket.nodes.node_work_ledger_render_effect"
+node_work_ledger_republish_compute = "omnimarket.nodes.node_work_ledger_republish_compute"
 node_work_ledger_runtime_inventory_effect = "omnimarket.nodes.node_work_ledger_runtime_inventory_effect"
 node_work_ledger_seam_counter_compute = "omnimarket.nodes.node_work_ledger_seam_counter_compute"
 node_work_ledger_seq_gap_effect = "omnimarket.nodes.node_work_ledger_seq_gap_effect"
@@ -1802,6 +1835,8 @@ lab-story-log = "omnimarket.nodes.node_lab_story_log_effect.cli:lab_story_log_co
 setup = "omnimarket.nodes.node_onex_setup_effect.cli:setup_command"
 # OMN-23413: Claude Code delegation on/off/status, global (no workspace).
 delegation = "omnimarket.nodes.node_onex_setup_effect.cli_delegation:delegation_group"
+# OMN-26620: the customer plugin's prompt hook; hidden, so it has no help line.
+delegation-hook = "omnimarket.nodes.node_hook_delegate_effect.cli_claude_hook:delegation_hook_command"
 plugins = "omnimarket.nodes.node_onex_setup_effect.cli_plugins:plugins_group"
 # OMN-19998: `onex lab claude-token` -- store, deploy, probe and rotate a lab
 # host's Claude token by reference (node_lab_claude_token_effect). Discovered
@@ -1821,11 +1856,11 @@ market = "Discover and install ONEX market packages."
 tui = "Open the full-screen onex terminal UI."
 metering = "Read this install's own delegation metering and savings."
 cloud = "Delegate to the OmniNode platform with a dashboard API key."
-local = "Manage this local ONEX deployment."
+local = "Manage this local onex deployment."
 test-loop = "Run the delegated test loop; serve its focused runs on a lab host."
 pr-state = "Read pull request state from the projection, never from GitHub."
 agent-message = "Send and read messages between agents on any platform, over the event bus."
-dashboard = "Serve this install's projection exposures to the local dashboard (OMN-19976)."
+dashboard = "Start, stop or open your onex dashboard."
 stack = "The self-hosted stack that /docker starts."
 code-edit = "Run the delegated code edit loop over a git worktree."
 lab-work = "Place heavy work on the pool host with the most free capacity, over the bus."
@@ -1834,7 +1869,7 @@ repo-state-refresh = "Refresh this host's PR watcher state; print the result; ex
 work-ledger = "Append exact lab-host rows to the ledger host over the declared bus."
 job-log-fill = "Fill the job-log cache from the merge-relevant runs of open pull requests."
 bus-binding = "The bus binding a command used, and the outbox it holds while degraded."
-secret = "Manage the provider credentials this machine resolves references to."
+secret = "Manage the provider credentials this computer resolves references to."
 models = "Set up the models delegation can use: Google Gemini, OpenRouter, OpenAI, Reflection AI, Anthropic, Z.AI, or a Local Model: any model server you run, by its endpoint URL."
 seed = "Seed labelled fixture delegations through the real projection."
 tenant = "Create a tenant and mint and revoke its gateway keys, over the event bus."
@@ -1844,13 +1879,13 @@ ticket = "Create, read, comment on or transition Linear tickets over the event b
 ci = "CI operations over the event bus."
 lab-archive = "Archive lab history older than seven days to Drive, then free the local copy."
 lab-story-log = "Write one ISO week of the work ledger as a sanitized lab story log."
-setup = "Set up this machine for ONEX: the first command for a new developer."
+setup = "Set up this computer for onex: the first command for a new developer."
 delegation = "Claude Code delegation, for every folder you run claude in."
-plugins = "Manage ONEX capability plugins; Claude bundles keep their host's format."
+plugins = "Manage onex capability plugins; Claude bundles keep their host's format."
 lab = "Lab host operations."
 trajectory-eval = "Publish trajectory evaluation commands by hand."
 login = "Sign in to OmniNode in your browser, or with a code over ssh."
-logout = "Sign out of OmniNode on this machine and at the sign-in server."
+logout = "Sign out of OmniNode on this computer and at the sign-in server."
 update = "Update onex in place; your settings and login stay."
 
 [project.entry-points."onex.config"]
@@ -1939,7 +1974,8 @@ omnimarket = "omnimarket.handlers.bus_binding.node_contract_overlay_resolver:Nod
 # OMN-26495: infra moves to dev-20261124065450-0ecba67c8fee, which carries omnibase_infra#6201 (the vendored overlay store migration 0002_add_operator_paths.sql); the core pin is unchanged.
 # OMN-26635: infra moves to dev-20261125090037-c2bc2ccf8f10, which carries omnibase_infra#6274 (the runtime account's grants on the four overlay store write tables, so the local topology resolves the overlay_store_revision write binding); the core pin is unchanged.
 # OMN-26706: infra moves to dev-20261128050503-277c1f2fe0b2, the earliest infra dev tag that locks the core tag below (dev-20261127051535-94ed7507315d, which carries the lane work types, omnibase_core#2381); the two tags move together.
-omnibase-infra ={ git = "https://github.com/OmniNode-ai/omnibase_infra.git", tag = "dev-20261129072310-5e0a666bc857" }
+# OMN-26781: infra moves to dev-20261130193341-306a044050b5, the first infra dev tag that carries the MCP mount and tool adapter (omnibase_infra#6323) the MCP server node loads at runtime boot; it locks the core tag below, which is unchanged.
+omnibase-infra ={ git = "https://github.com/OmniNode-ai/omnibase_infra.git", tag = "dev-20261130193341-306a044050b5" }
 # OMN-21478, RULINGs 2026-10-16T07:34:18Z and 2026-10-16T09:35:49Z: core, spi and
 # memory are read from their dev merge tags too, as infra is, and the
 # Internal Sibling Pins check (internal-sibling-pins.yml) refuses any other form.
@@ -2171,6 +2207,10 @@ override-dependencies = [
     # chains resolve a topic through the one fixture in omnibase_infra. 0.38.75
     # also carries migration 0003 (infra#5036), so the dev-tag git source is gone.
     "omnibase-infra>=0.38.75,<0.39.0",
+    # OMN-26984: websockets SFTY-20261030-22035 affects <17.4. realtime 2.31.0 (supabase, via omninode-memory) declares websockets<16, which
+    # made the patched release unlockable and the dated exception in config/safety-policy.yml expired on 2026-12-06. The override decides
+    # the resolve for that transitive consumer; the exception is not extended.
+    "websockets>=17.4",
 ]
 
 # OMN-16024: the security floors for the five TRANSITIVE packages flagged by
@@ -2341,6 +2381,8 @@ ignore = [
 "src/omnimarket/nodes/node_legacy_worktree_audit_effect/handlers/handler_legacy_worktree_audit.py" = ["T201"]
 "src/omnimarket/nodes/node_claude_pool_refill_effect/runtime_claude_pool_refill.py" = ["T201"]
 "src/omnimarket/nodes/node_lab_host_key_distribution_effect/runtime_lab_host_key_distribution.py" = ["T201"]
+# The reaper pass prints its decision lines to stdout for the timer journal.
+"src/omnimarket/nodes/node_lab_stack_reaper_effect/runtime_lab_stack_reaper.py" = ["T201"]
 "src/omnimarket/nodes/node_read_only_principal_effect/runtime_read_only_principal.py" = ["T201"]
 "src/omnimarket/nodes/node_friction_synthesis_effect/runtime_friction_synthesis_cli.py" = ["T201"]
 "src/omnimarket/nodes/node_host_drain_effect/runtime_host_drain.py" = ["T201"]

@@ -114,6 +114,13 @@
       "kind": "table",
       "name": "schema_migrations",
       "reason": "retained live evidence identifies the omnidash filename ledger, but no authoritative repository DDL or owner declaration was found"
+    },
+    {
+      "authoritative_sources": [],
+      "current_database": "omnidash_analytics",
+      "kind": "table",
+      "name": "work_state_panel_state",
+      "reason": "no authoritative CREATE TABLE migration found"
     }
   ],
   "completion_status": "blocked_pending_live_catalog_and_activity_evidence",
@@ -125,7 +132,7 @@
     "extension": 1,
     "function": 15,
     "sequence": 44,
-    "table": 160,
+    "table": 161,
     "view": 11
   },
   "relations": [
@@ -2972,7 +2979,6 @@
       "readers": [
         "node_data_flow_sweep",
         "node_database_sweep",
-        "node_delegation_admission_compute",
         "node_projection_routing_decision",
         "node_retention_cleanup",
         "node_session_orchestrator"
@@ -5188,12 +5194,14 @@
         "node_delegation_events_defect_scan_effect",
         "node_delegation_events_defect_scan_scheduled_effect",
         "node_factory_floor_publish_effect",
+        "node_hook_delegate_effect",
         "node_lab_secret_store_override_effect",
         "node_llm_delegation_call_effect",
         "node_local_dashboard_serve_effect",
         "node_measured_model_selection_compute",
         "node_metering_summary_compute",
         "node_metering_tenant_records_effect",
+        "node_onex_setup_effect",
         "node_plugin_walk_evidence_effect",
         "node_projection_baselines",
         "node_projection_cost_by_repo",
@@ -9060,6 +9068,7 @@
         "node_overlay_store_read_effect",
         "node_pr_landing_snapshot_effect",
         "node_pr_landing_tick_orchestrator",
+        "node_prove_running_workflow",
         "node_remote_lane_start_orchestrator",
         "node_settings_store_provision_effect",
         "node_stability_lane_refresh_effect",
@@ -9760,6 +9769,7 @@
         "node_dod_verify",
         "node_factory_floor_compute",
         "node_factory_floor_publish_effect",
+        "node_floor_fill_alarm_effect",
         "node_github_webhook_ingress_effect",
         "node_lab_job_check_effect",
         "node_legacy_worktree_audit_effect",
@@ -12111,6 +12121,50 @@
     },
     {
       "accessor_nodes": [
+        "service:omnimarket_projection_migration_runner"
+      ],
+      "authoritative_sources": [],
+      "blocked_reasons": [
+        "no authoritative CREATE TABLE migration found"
+      ],
+      "classification_evidence": "contract.yaml -> db_io.db_tables schema",
+      "classification_status": "blocked",
+      "constraints": [],
+      "contract_sources": [
+        "scripts/application-relation-ownership.yaml"
+      ],
+      "current_schema": [
+        "public"
+      ],
+      "dependencies": [],
+      "dependent_objects": [],
+      "domain": "TENANT",
+      "dsn_consumers": [
+        "OMNIDASH_ANALYTICS_DB_URL"
+      ],
+      "foreign_keys": [],
+      "grants": [],
+      "indexes": [],
+      "internal_tenant_column_transform": null,
+      "keys": [],
+      "kind": "table",
+      "migration_root": "src/omnimarket/nodes",
+      "migration_stream": null,
+      "name": "work_state_panel_state",
+      "owner_declaration": null,
+      "partitioning": [],
+      "producer": null,
+      "readers": [
+        "node_work_state_panel_reducer",
+        "service:omnimarket_projection_migration_runner"
+      ],
+      "target_schema": "public",
+      "writers": [
+        "service:omnimarket_projection_migration_runner"
+      ]
+    },
+    {
+      "accessor_nodes": [
         "node_projection_worktree_reconcile",
         "service:omnimarket_projection_migration_runner"
       ],
@@ -12668,7 +12722,7 @@
     "physical_database": "omnidash_analytics",
     "reason": "the retained census contains counts but not a complete object-name export; repository migrations therefore cannot prove name-for-name live parity without a fresh authorized catalog read",
     "source_created_tables": 147,
-    "source_declared_tables": 160
+    "source_declared_tables": 161
   },
   "runtime_evidence": {
     "dsn_key_provenance": {
