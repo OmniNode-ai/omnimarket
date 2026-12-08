@@ -329,6 +329,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/ci/test_omn26152_evidence_readings.py -k ac4 -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26152-ac2-shared-verdict-read
+  description: 'AC2: two task types read at one verdict revision issue one full verdict-table read; the test fails at the merge base where each (task type, tenant) key re-reads the whole table (must-fail control).'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/routing/test_dod_overlay.py -k one_verdict_read_serves_every_task_type -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn26152-ac5-held-read-older-until
   description: A held window read serves an older until from the held rows and an older rebuild never replaces a wider held read; the test file is absent at the merge base so the check fails there (must-fail control).
   source: manual

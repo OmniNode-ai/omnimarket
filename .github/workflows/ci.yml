@@ -34,6 +34,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
+  UV_VERSION: "0.8.3"
   # GitHub-hosted runners hit PyPI download timeouts at uv's 30s default
   # (files.pythonhosted.org; torch/CUDA wheels from the intelligence extra
   # and small wheels alike). 2026-10-01 07:18-08:32Z every omnimarket PR and
@@ -442,7 +443,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies
@@ -549,7 +550,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies
@@ -787,7 +788,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies
@@ -884,7 +885,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies
@@ -1004,7 +1005,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies
@@ -1106,7 +1107,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies
@@ -1434,7 +1435,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies
@@ -1632,7 +1633,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies
@@ -2139,7 +2140,7 @@ jobs:
         if: steps.decide.outputs.ratchet == 'true'
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
 
       - name: Set up Python 3.12
         if: steps.decide.outputs.ratchet == 'true'
@@ -2279,7 +2280,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies
@@ -2425,7 +2426,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies
@@ -2476,7 +2477,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies
@@ -2508,7 +2509,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies
@@ -2538,7 +2539,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies
@@ -2594,7 +2595,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
-          version: "0.8.3"
+          version: ${{ env.UV_VERSION }}
 
       - name: Refuse shape-gate detector jobs that depend on the preflight (OMN-20298)
         run: |
@@ -2629,7 +2630,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
         with:
-          version: "0.8.3"
+          version: ${{ env.UV_VERSION }}
       - name: Positive control
         # OMN-24562: each planted case is judged on a scratch git repository that holds only the
         # planted file (the gate reads `git ls-files` under --repo-root), the smallest input that
@@ -2712,7 +2713,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
         with:
-          version: "0.8.3"
+          version: ${{ env.UV_VERSION }}
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies
@@ -2772,7 +2773,7 @@ jobs:
         # `uv sync --all-extras`.
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
       - name: No code merged onto a published version without a bump (OMN-16344)
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref || 'dev' }}
@@ -2833,7 +2834,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies
@@ -2923,7 +2924,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies
@@ -2956,7 +2957,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies
@@ -2993,7 +2994,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies
@@ -3021,7 +3022,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Create clean core-only venv (NO omnibase-infra)
@@ -3071,7 +3072,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
       - name: Build a throwaway venv with this head (no lockfile)
         run: |
           uv venv --python 3.12 "$RUNNER_TEMP/smoke-venv"
@@ -3114,7 +3115,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Build this head's wheel
@@ -3165,7 +3166,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
       - name: Set up Python 3.12
         shell: bash
         run: |
@@ -3538,7 +3539,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies
@@ -3621,7 +3622,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies
@@ -3655,7 +3656,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies
@@ -3685,7 +3686,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies
@@ -3729,7 +3730,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies
@@ -3826,7 +3827,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
       - name: Install dependencies
         run: uv sync --locked --extra dep-health
       - name: Dep-health sweep (blocking — delta-block new CRITICAL)
@@ -3875,6 +3876,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
         with:
+          version: ${{ env.UV_VERSION }}
           enable-cache: true
           cache-dependency-glob: 'uv.lock'
 
@@ -3953,7 +3955,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
       - name: Install dependencies
         run: uv sync --locked
       - name: Run contract sweep scope-invariant gate
@@ -3989,7 +3991,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
         with:
-          version: "latest"
+          version: ${{ env.UV_VERSION }}
       - name: Set up Python 3.12
         run: uv python install 3.12
       - name: Install dependencies (omnibase_core ships the canonical aislop scanner)
@@ -4149,7 +4151,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
         with:
-          version: "0.8.3"
+          version: ${{ env.UV_VERSION }}
       - name: Ratchet non-canonical lifecycle-word classes against frozen allowlist (OMN-14350)
         run: |
           uv run --no-project \
@@ -4200,7 +4202,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
         with:
-          version: "0.8.3"
+          version: ${{ env.UV_VERSION }}
       - name: Run event chain gate
         run: |
           echo "================================================================"
@@ -4321,7 +4323,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
         with:
-          version: "0.8.3"
+          version: ${{ env.UV_VERSION }}
       - name: Pre-pull the harness broker image
         # Digest-pinned, and identical to REDPANDA_IMAGE in
         # tests/integration/customer_path/redpanda_sasl_harness.py. A floating
@@ -4459,7 +4461,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
         with:
-          version: "0.8.3"
+          version: ${{ env.UV_VERSION }}
       - name: Run the hermetic real-install legs with the toolchain REQUIRED
         env:
           OMN18012_REQUIRE_JS_TOOLCHAIN: "1"
@@ -4523,6 +4525,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
         with:
+          version: ${{ env.UV_VERSION }}
           enable-cache: true
 
       - name: Set up Python
@@ -4672,7 +4675,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      CANONICAL_FILE_SHAPE_CORE: "omnibase-core @ git+https://github.com/OmniNode-ai/omnibase_core@dev-20261029151319-6e0a5eee541a"
+      CANONICAL_FILE_SHAPE_CORE: "omnibase-core @ git+https://github.com/OmniNode-ai/omnibase_core@dev-20261102220633-94e1a6ca2a62"
     steps:
       - name: Checkout code
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
@@ -4685,7 +4688,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
         with:
-          version: "0.8.3"
+          version: ${{ env.UV_VERSION }}
       - name: Positive control (planted bad sample refused, clean sample accepted)
         run: |
           set -u
@@ -4803,7 +4806,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
         with:
-          version: "0.8.3"
+          version: ${{ env.UV_VERSION }}
       - name: Sync the environment
         run: uv sync --locked
       - name: The planted breaks turn the check red (a required key missing from a document is refused)
@@ -4889,7 +4892,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
         with:
-          version: "0.8.3"
+          version: ${{ env.UV_VERSION }}
       - name: Sync the environment
         run: uv sync --locked
       - name: The planted undeclared reads turn the check red
@@ -4949,7 +4952,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
         with:
-          version: "0.8.3"
+          version: ${{ env.UV_VERSION }}
       - name: Positive control (planted self-hosted job refused)
         run: |
           set -u
@@ -5027,6 +5030,8 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
       - name: Install uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
+        with:
+          version: ${{ env.UV_VERSION }}
       - name: Check internal release refusals and tested pin acceptance
         run: >-
           uv run pytest
@@ -5048,6 +5053,8 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
       - name: Install uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
+        with:
+          version: ${{ env.UV_VERSION }}
       - name: Run the customer-chooses-model tests
         run: >-
           uv run pytest
@@ -5077,6 +5084,8 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
       - name: Install uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
+        with:
+          version: ${{ env.UV_VERSION }}
       - name: Failing controls and the golden chain of the seam check
         run: >-
           uv run pytest
@@ -5326,6 +5335,8 @@ jobs:
         run: cp .ci-summary-head/scripts/ci/ci_summary_gate.py .ci-summary-head/scripts/ci/ci_summary_external_producers.json .ci-summary-head/scripts/ci/ci_summary_sweep_non_pr_events.json .ci-summary-head/scripts/ci/ci_summary_sweep_exclusions.json .ci-summary-head/scripts/ci/ci_summary_rules.json .ci-summary-head/scripts/ci/ci_summary_external_check_modes.contract.json .ci-summary-head/scripts/ci/ci_summary_external_check_modes.json scripts/ci/
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a  # v4
+        with:
+          version: ${{ env.UV_VERSION }}
       # OMN-23505: the sweep-exclusion and check-mode registries are resolved by
       # node_ci_summary_registry_compute; the gate reads its answer and holds no loader.
       # A missing or unparsable registry file stops this step, and the gate then finds
