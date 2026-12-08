@@ -1649,19 +1649,6 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
-      # OMN-24286: a node migration that turns ROW LEVEL SECURITY on must create
-      # its own policy in the same file. omnibase_infra's Rule A judges each
-      # vendored file's own bytes, so a file that relies on an earlier file's
-      # policy is refused there after merge. SYNC with ci.yml step "Node
-      # migration RLS policy gate".
-      - id: node-migration-rls-policy
-        name: Node migration RLS policy gate
-        language: system
-        entry: uv run python scripts/ci/check_node_migration_rls_policy.py
-        files: ^(src/omnimarket/nodes/.*/migrations/.*\.sql|scripts/ci/check_node_migration_rls_policy\.py)$
-        pass_filenames: false
-        stages: [pre-commit]
-
       # OMN-13290: backend secret-ref / credential-ref discipline gate. Fails if a
       # literal credential value (PEM key, service-account JSON, bearer/api-key)
       # lands in routing-authority config, or if an authenticated cloud backend
