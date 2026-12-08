@@ -1,5 +1,7 @@
 schema_version: 1.0.0
 ticket_id: OMN-25633
+delivers:
+- AC1
 title: Codex lane model and effort routing
 summary: The Codex model node takes the lane's security scope and round count as typed request fields and resolves the model from the asked id and the overlay's policy.
 is_seam_ticket: false
