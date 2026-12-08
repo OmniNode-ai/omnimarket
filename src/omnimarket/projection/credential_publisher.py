@@ -95,7 +95,7 @@ from omnimarket.nodes.node_model_setup_effect.credential_output import (
     credential_expiry_warning as credential_expiry_warning,
 )
 from omnimarket.nodes.node_model_setup_effect.credential_output import (
-    registration_metadata,
+    registration_event_fields,
 )
 
 _SOURCE_TOOL = "omnimarket-tenant-credential-intake"
@@ -252,8 +252,8 @@ class ModelCredentialRegisteredEvent(BaseModel):
     metadata: dict[str, str] = Field(default_factory=dict)
     models: list[str] | None = None
     expected_version: int | None = Field(default=None, strict=True, gt=0)
-    # A locally set key carries both (the local secret store effect); the hosted
-    # path does not send them, so they stay optional and an older producer's
+    # Both the local secret store effect and the hosted path send them (OMN-27008);
+    # they stay optional and an older producer's
     # event still validates. The fingerprint is the first 8 hex characters of
     # sha256(value): enough to tell two keys apart, never enough to recover one.
     fingerprint: str | None = Field(default=None, pattern=r"^[0-9a-f]{8}$")
@@ -676,7 +676,8 @@ async def register_inference_credential(
         api_key_ref=api_key_ref,
         models=request.models,
         expected_version=request.expected_version,
-        metadata=registration_metadata(request, plan, model),
+        # OMN-27008: metadata, fingerprint and set_at, so the writer stores them.
+        **registration_event_fields(request, plan, model),
         expires_at=request.expires_at,
         bound_host=request.bound_host,
         workspace_id=request.workspace_id,
