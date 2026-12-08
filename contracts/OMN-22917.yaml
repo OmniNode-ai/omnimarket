@@ -57,6 +57,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_work_ledger_reader_effect/test_no_file_readings.py -q --no-cov --tb=line
     cwd: .
+- id: dod-omn22917-ticket-contract-quotes
+  description: AC1 a ticket contract that quotes the ledger path in its criteria is counted as none, so the census prints no hit for a contracts/OMN-*.yaml file and the ratchet table holds no row for one, while the same line in any other yaml file still counts. At the merge base the census counted 16 such contract rows, so this fails.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_work_ledger_file_census_effect/test_ticket_contract_quotes.py -q --no-cov --tb=line
+    cwd: .
 - id: dod-omn22917-integration-proof
   description: The pushed head runs the census CLI against the repository's own ratchet and the seven-reading and chain tests on a lab host over the bus and exits 0. This proves the nodes' chains and the ratchet on the lab; the seven readings' real probes are wired by the lab overlay and read by the install from this branch.
   source: manual
