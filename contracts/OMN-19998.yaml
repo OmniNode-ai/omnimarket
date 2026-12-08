@@ -5,6 +5,7 @@ summary: Ledger append requests omit optional fields whose value is None, so an 
 is_seam_ticket: false
 interface_change: true
 interfaces_touched: [events, public_api]
+delivers: [AC1]
 requirements:
   - id: req-omn19998-host-reconcile-abbreviated-hash
     statement: A surface whose observed version differs from its target only in how far git abbreviated the +g hash is at target; a different hash, a hash shorter than 7 characters or a different release part is still not at target.
@@ -179,6 +180,8 @@ requirements:
         statement: 'AC1: the start check builds the venv in a sibling directory and swaps it in with one exchange, a failed sync leaves the live venv untouched and an unchanged lock is not rebuilt -- falsifier: uv run --frozen pytest tests/handlers/test_venv_build_aside_omn19998.py tests/nodes/node_host_installer_registry_units/test_start_check_builds_environment_aside_omn19998.py -q --no-cov -n 0 -p no:randomly'
   - id: req-omn19998-install-start-check-never-syncs-canonical-venv
     statement: The registry unit installer's start check reads the canonical clone's live venv as it stands instead of syncing it, so an install no longer rewrites omnibase_core under the landing controller's goal-rule loader.
+  - id: req-omn19998-read-only-file-tools
+    statement: The delegated model on the in-process delegate path and the setup screen is offered read-only list_dir and read_file tools rooted at the folder onex runs from, so a request to read a file in that folder is answered from the file.
   - id: req-omn19998-scheduled-templates-never-sync-canonical-venv
     statement: The retention launchd and systemd templates run uv with --no-sync against the canonical clone, so a daily retention tick no longer rewrites omnibase_core under the landing controller's goal-rule loader.
 evidence_requirements:
@@ -221,6 +224,9 @@ evidence_requirements:
   - kind: tests
     description: The lab host row model accepts lane_env, defaults it to empty and refuses a name that is not an environment variable name.
     command: uv run --frozen pytest tests/unit/lab_work/test_lab_host_row_lane_env.py -q --no-cov -n 0 -p no:randomly
+  - kind: tests
+    description: The delegation call effect handler runs with a faked chat transport; a read_file call returns the file text and is recorded on the result, paths out of the root, binary and oversize files and calls past the limit are refused, no root sends no tools, and a refused tools field is retried in text.
+    command: uv run --frozen pytest tests/test_omn19998_read_only_file_tools.py -q --no-cov -n 0 -p no:randomly
   - kind: tests
     description: The aside build and swap run against a reader loop and a failing sync, and the installer start check calls uv sync only into a sibling directory.
     command: uv run --frozen pytest tests/handlers/test_venv_build_aside_omn19998.py tests/nodes/node_host_installer_registry_units/test_start_check_builds_environment_aside_omn19998.py -q --no-cov -n 0 -p no:randomly
@@ -1228,6 +1234,14 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/test_omn19998_stall_alert_attaches_without_channel.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn19998-read-only-file-tools
+    description: Drives the delegation call effect handler with a faked chat transport. A read_file call on README.md returns its text and is recorded on the result; absolute, dot-dot and symlink paths out of the root, binary and oversize files and calls past the limit are refused; with no root no tools are sent; a 400 on the tools field is retried without tools and answers in text. The no-tools-sent case is the known bad control. This scoped proof does not assert the controller criteria AC1 to AC3, which this PR does not deliver.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_omn19998_read_only_file_tools.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn-19998-criteria-drift-retirement
     description: Retires the claims of the 34 labels (AC4 to AC17 and AC132 to AC151) that the live OMN-19998 ticket no longer carries; each retired item still runs its own tests as a regression guard, and this item carries one check of its own.
     source: manual
@@ -1914,4 +1928,20 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/test_scheduled_templates_never_sync_canonical_venv.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-stack-reaper-orphaned-run
+    description: Drives the lab stack reaper with a stack whose every compose file lies in one removed lab-run run directory; it is downed by project name. A stack of a live run directory, a stack not wholly in one run directory, a stack under an unreadable root and a protected stack stay unleased and are never removed, so the check fails when the ownership proof is wrong. This scoped proof does not assert the controller criteria.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_lab_stack_reaper_effect/test_lab_stack_reaper_effect.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-stack-reaper-integration-proof
+    description: Run the lab stack reaper tests on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-19998-reaper --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_lab_stack_reaper_effect/test_lab_stack_reaper_effect.py -q --no-cov
         cwd: .
