@@ -214,7 +214,7 @@ dod_evidence:
       delivered by omnimarket#6942, merged, whose replay test file is already on the base branch; AC1 (all nine child tickets
       Done) is delivered by the nine child changes and read at the epic's Done gate. This item pins both so the criteria-drift
       check sees every live criterion bound; the installed contract schema has no delivered_by field, so the delivery is named
-      here. The hosted test fails at the merge base, where the contract holds neither pin.
+      here. The hosted test file fails at the merge base on the overlay example's pool_snapshot_path default, which this change adds and which is not overlaid onto the base.
     source: "manual"
     binds_ac: ["AC1", "AC2"]
     checks:

@@ -69,3 +69,22 @@ def test_every_criterion_is_bound_by_a_hosted_item() -> None:
 def test_positive_control_a_bound_local_item_is_refused() -> None:
     item: dict[str, Any] = {"execution_scope": "local_done_gate", "binds_ac": ["AC1"]}
     assert scoped_item_binding_violation(item) is not None
+
+
+def test_the_pins_ride_with_the_start_worker_host_defaults_they_ship_beside() -> None:
+    """The pins live in the contract of the change that declares the pool snapshot default.
+
+    The overlay example is source this change edits, so it is not overlaid onto the
+    merge base: there it declares no pool_snapshot_path and this fails.
+    """
+    overlay = (
+        CONTRACT.parents[1]
+        / "src"
+        / "omnimarket"
+        / "nodes"
+        / "node_lane_work_orchestrator"
+        / "overlay.example.yaml"
+    )
+    loaded = yaml.safe_load(overlay.read_text())
+    assert isinstance(loaded, dict)
+    assert loaded["worker_start"]["pool_snapshot_path"].startswith("$OMNIBASE_PATH/")
