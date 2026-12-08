@@ -79,6 +79,7 @@ from omnimarket.nodes.node_lab_fill_effect.models.model_lab_fill_work_sources im
     ModelLabFillWorkSources,
 )
 from omnimarket.nodes.node_lab_fill_effect.protocols.local_lab_fill_live_work import (
+    LiveWorkBusReads,
     LiveWorkRead,
     LiveWorkRows,
     LiveWorkSourceError,
@@ -203,11 +204,16 @@ def _resolved(sources: ModelLabFillWorkSources) -> ModelLabFillWorkSources:
         integration_ledger=file_source(sources.integration_ledger),
         pr_watcher=watcher,
         goal_tickets=file_source(sources.goal_tickets),
+        integration_projection=sources.integration_projection,
+        pr_state_projection=sources.pr_state_projection,
     )
 
 
 def _read_work(
-    overlay: ModelLabFillTickOverlay, now: datetime
+    overlay: ModelLabFillTickOverlay,
+    now: datetime,
+    environ: Mapping[str, str],
+    bus_reads: LiveWorkBusReads | None,
 ) -> tuple[LiveWorkRead, ...]:
     """The declared sources read in goal order; one that is declared and unreadable refuses the pass, naming it."""
     if overlay.work_sources is None:
@@ -221,6 +227,8 @@ def _read_work(
             _resolved(overlay.work_sources),
             (*overlay.mvp_repos, *overlay.process_repos),
             now=now.timestamp(),
+            environ=environ,
+            bus_reads=bus_reads,
         )
     except LiveWorkSourceError as exc:
         raise _RefusedError(
@@ -321,6 +329,7 @@ def run_once(
     stdout: TextIO,
     stderr: TextIO,
     refusals: list[_RefusedError] | None = None,
+    bus_reads: LiveWorkBusReads | None = None,
 ) -> int:
     """One pass: the exit code. The tick runs only when every input was read.
 
@@ -330,7 +339,7 @@ def run_once(
     now = clock()
     try:
         hosts = _hosts_from_snapshot(overlay, clock)
-        reads = _read_work(overlay, now)
+        reads = _read_work(overlay, now, environ, bus_reads)
         rows = [row for read in reads for row in read.rows]
         holds = _select_holds(
             overlay, _candidates(rows), environ, now, selector, stderr
@@ -479,6 +488,7 @@ def main(
     ticker: HandlerLabFillTick | None = None,
     stdout: TextIO | None = None,
     stderr: TextIO | None = None,
+    bus_reads: LiveWorkBusReads | None = None,
 ) -> int:
     """--probe exits 0 after one status line, before loading the overlay or running the pass."""
     args = _parser().parse_args(argv)
@@ -510,6 +520,7 @@ def main(
             stdout=out,
             stderr=err,
             refusals=refused,
+            bus_reads=bus_reads,
         )
     _write_heartbeat(
         args.state_dir, code, clock(), refused[0] if refused else None, err

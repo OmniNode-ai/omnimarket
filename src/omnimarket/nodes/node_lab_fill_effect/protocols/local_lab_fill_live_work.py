@@ -17,13 +17,49 @@ a line or record names no ticket, it is counted in ``skipped`` and not placed (t
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 
+from omnimarket.handlers.floor_projection.integration_batch_reader import (
+    IntegrationBatchRefusedError,
+    read_integration_batch,
+)
+from omnimarket.handlers.floor_projection.snapshot_source import (
+    BusSnapshotSource,
+    ProtocolSnapshotSource,
+)
+from omnimarket.handlers.node_overlay_reader import (
+    NodeOverlayError,
+    load_structured_overlay,
+    resolve_setting,
+)
+from omnimarket.handlers.overlay_store.bus_opener import open_lane_bus, workspace_root
+from omnimarket.models.floor_projection import ModelFloorProjectionReadOverlay
+from omnimarket.models.integration_reading import EnumIntegrationState
+from omnimarket.models.pr_state.model_pr_state_page_fetch import (
+    ModelPrStatePageRequest,
+    ModelPrStatePageResult,
+)
+from omnimarket.models.pr_state.model_pr_state_projection_page import (
+    ModelPrStateProjectionRefusal,
+)
+from omnimarket.models.pr_state.model_pr_state_row import ModelPrStateRow
+from omnimarket.nodes.node_pr_state_read_effect.handlers.handler_pr_state_page_source import (
+    HandlerPrStatePageSource,
+    open_projection_client,
+)
+from omnimarket.nodes.node_pr_state_read_effect.policy import (
+    load_pr_state_read_policy,
+)
+
 from ..models.model_lab_fill_work_sources import (
+    ModelLabFillIntegrationProjection,
+    ModelLabFillPrStateProjection,
     ModelLabFillWatcherSource,
     ModelLabFillWorkSource,
     ModelLabFillWorkSources,
@@ -40,6 +76,10 @@ _LEDGER_LINE = re.compile(r"^- (?P<repo>\S+) (?P<number>[0-9]+|\(no number\))$")
 _OPEN_STATUS_TYPES = ("started", "unstarted")
 _TEXT_CAP = 300
 _SNAPSHOT_STATE = "linear-snapshot-state.json"
+SOURCE_PR_STATE = "pr-state-projection"
+SOURCE_INTEGRATION_PROJECTION = "integration-projection"
+_PR_STATE_NODE = "node_pr_state_read_effect"
+_PR_STATE_API_SETTING = "projection_api_url"
 
 
 class LiveWorkSourceError(LabFillPortError):
@@ -73,6 +113,20 @@ class LiveWorkRead:
     source: str
     rows: tuple[dict[str, object], ...]
     skipped: dict[str, int] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class LiveWorkBusReads:
+    """What the bus-served sources read through: the integration snapshot source and the PR state page reader.
+
+    A field left ``None`` is built from the environment (the floor projection overlay's broker, the PR state projection
+    API address); a test supplies its own.
+    """
+
+    snapshots: ProtocolSnapshotSource | None = None
+    pr_state_page: (
+        Callable[[ModelPrStatePageRequest], ModelPrStatePageResult] | None
+    ) = None
 
 
 def _line(text: str) -> str:
@@ -201,6 +255,186 @@ def read_red_prs(
     return LiveWorkRead(SOURCE_WATCHER, tuple(rows), skipped)
 
 
+def _bus_snapshots(
+    overlay: ModelFloorProjectionReadOverlay,
+    environ: Mapping[str, str],
+    group_prefix: str,
+) -> ProtocolSnapshotSource:
+    bootstrap = overlay.kafka_bootstrap
+    return BusSnapshotSource(
+        open_bus=lambda: open_lane_bus(
+            bus="kafka",
+            lane=None if bootstrap else overlay.bus_lane,
+            kafka_bootstrap=bootstrap,
+            root=workspace_root(environ),
+        ),
+        group_prefix=group_prefix,
+        window_s=overlay.read_window_s,
+    )
+
+
+def read_integration_projection(
+    source: ModelLabFillIntegrationProjection,
+    *,
+    environ: Mapping[str, str],
+    bus_reads: LiveWorkBusReads | None,
+    now: float,
+) -> LiveWorkRead:
+    """The not-running changes no lane owns, from the integration pass's published readings (the bus), oldest merge first.
+
+    The newest publication must be inside the bound the projection's overlay declares; one that is absent, older or not a
+    projection refuses naming ``integration-projection``. A reading with no owner cell naming NONE is owned and not placed.
+    """
+    try:
+        overlay = load_structured_overlay(
+            source.overlay_id,
+            ModelFloorProjectionReadOverlay,
+            environ,
+            file_env=source.file_env,
+        )
+    except NodeOverlayError as exc:
+        raise LiveWorkSourceError(
+            SOURCE_INTEGRATION_PROJECTION,
+            f"the projection overlay is unreadable: {type(exc).__name__}",
+        ) from exc
+    spec = overlay.projections.get(source.projection_id)
+    if spec is None:
+        raise LiveWorkSourceError(
+            SOURCE_INTEGRATION_PROJECTION,
+            f"the overlay declares no {source.projection_id} projection",
+        )
+    snapshots = (
+        bus_reads.snapshots
+        if bus_reads is not None and bus_reads.snapshots is not None
+        else _bus_snapshots(overlay, environ, source.group_prefix)
+    )
+    try:
+        batch = asyncio.run(
+            read_integration_batch(
+                snapshots,
+                topic=spec.topic,
+                projection_id=source.projection_id,
+                max_age_s=spec.max_age_s,
+                now=datetime.fromtimestamp(now, UTC),
+            )
+        )
+    except IntegrationBatchRefusedError as exc:
+        raise LiveWorkSourceError(
+            SOURCE_INTEGRATION_PROJECTION, str(exc), bound_s=spec.max_age_s
+        ) from exc
+    rows: list[dict[str, object]] = []
+    skipped: dict[str, int] = {}
+    for reading in sorted(batch.readings, key=lambda r: r.merged_at):
+        if reading.state is not EnumIntegrationState.NOT_RUNNING:
+            continue
+        if not reading.owner.strip().startswith("NONE"):
+            skipped["owned"] = skipped.get("owned", 0) + 1
+            continue
+        tickets = _TICKET.findall(reading.title)
+        if not tickets:
+            skipped["no-ticket"] = skipped.get("no-ticket", 0) + 1
+            continue
+        repo, number = reading.repository, reading.number
+        rows.append(
+            {
+                "id": f"nr-{repo}-{number}",
+                "kind": "wiring",
+                "ticket": tickets[0],
+                "repo": repo,
+                "goal": _line(
+                    f"Make the merged change {repo} {number} run where it runs: {reading.gap}"
+                ),
+                "acceptance_check": _line(
+                    f"One run of {repo} {number} is read, and its integration reading no longer reads NOT RUNNING"
+                ),
+            }
+        )
+    return LiveWorkRead(SOURCE_INTEGRATION_PROJECTION, tuple(rows), skipped)
+
+
+def _pr_state_page_reader(
+    environ: Mapping[str, str],
+) -> Callable[[ModelPrStatePageRequest], ModelPrStatePageResult]:
+    try:
+        url = resolve_setting(
+            _PR_STATE_NODE,
+            _PR_STATE_API_SETTING,
+            fields=frozenset({_PR_STATE_API_SETTING}),
+            env_vars=("OMNIDASH_API_URL",),
+            environ=environ,
+        )
+    except NodeOverlayError as exc:
+        raise LiveWorkSourceError(
+            SOURCE_PR_STATE, f"no projection address: {type(exc).__name__}"
+        ) from exc
+    return HandlerPrStatePageSource(open_projection_client(url)).handle
+
+
+def read_red_prs_from_projection(
+    source: ModelLabFillPrStateProjection,
+    repos: Sequence[str],
+    *,
+    environ: Mapping[str, str],
+    bus_reads: LiveWorkBusReads | None,
+    now: float,
+) -> LiveWorkRead:
+    """Each open, undrafted, unqueued pull request of the goal repositories whose required checks read RED, from the PR state projection.
+
+    A row observed past ``max_row_age_seconds`` is counted as ``stale`` and never placed. A projection that cannot be reached or
+    refuses the read refuses the pass; a truncated page is counted (``page-truncated``), since rows the page left out were not read.
+    """
+    policy = load_pr_state_read_policy()
+    page_reader = (
+        bus_reads.pr_state_page
+        if bus_reads is not None and bus_reads.pr_state_page is not None
+        else _pr_state_page_reader(environ)
+    )
+    answer = page_reader(ModelPrStatePageRequest(topic=policy.projection_topic)).result
+    if isinstance(answer, ModelPrStateProjectionRefusal):
+        raise LiveWorkSourceError(
+            SOURCE_PR_STATE,
+            f"the projection refused the read: status={answer.status_code} error={answer.error}",
+            bound_s=source.max_row_age_seconds,
+        )
+    rows: list[dict[str, object]] = []
+    skipped: dict[str, int] = {"page-truncated": 1} if answer.truncated else {}
+    owned_repos = {repo.rpartition("/")[2] for repo in repos}
+    open_rows: list[ModelPrStateRow] = [
+        row
+        for row in answer.rows
+        if row.state.value.upper() == "OPEN"
+        and not row.draft
+        and not row.queued
+        and row.repo.rpartition("/")[2] in owned_repos
+        and row.required_verdict == "RED"
+    ]
+    for row in open_rows:
+        if now - row.observed_at.timestamp() > source.max_row_age_seconds:
+            skipped["stale"] = skipped.get("stale", 0) + 1
+            continue
+        tickets = _TICKET.findall(row.title)
+        if not tickets:
+            skipped["no-ticket"] = skipped.get("no-ticket", 0) + 1
+            continue
+        repo = row.repo.rpartition("/")[2]
+        rows.append(
+            {
+                "id": f"pr-{repo}-{row.pr_number}",
+                "kind": "pr-red",
+                "ticket": tickets[0],
+                "repo": repo,
+                "pr": f"{repo}#{row.pr_number}",
+                "goal": _line(
+                    f"Make the red CI of {repo}#{row.pr_number} green: {row.title}"
+                ),
+                "acceptance_check": _line(
+                    f"The required checks of {repo}#{row.pr_number} read green on its new head"
+                ),
+            }
+        )
+    return LiveWorkRead(SOURCE_PR_STATE, tuple(rows), skipped)
+
+
 def _newest_snapshot(path: Path, bound_s: int) -> Path:
     """A declared directory holds dated snapshots (``linear-snapshot-<date>.json``): the newest by modification time."""
     if not path.is_dir():
@@ -265,7 +499,12 @@ def read_goal_tickets(source: ModelLabFillWorkSource, *, now: float) -> LiveWork
 
 
 def read_live_work(
-    sources: ModelLabFillWorkSources, repos: Sequence[str], *, now: float
+    sources: ModelLabFillWorkSources,
+    repos: Sequence[str],
+    *,
+    now: float,
+    environ: Mapping[str, str] | None = None,
+    bus_reads: LiveWorkBusReads | None = None,
 ) -> tuple[LiveWorkRead, ...]:
     """Every declared source in goal order; a ticket named twice is placed by the first source that names it.
 
@@ -274,8 +513,27 @@ def read_live_work(
     reads: list[LiveWorkRead] = []
     if sources.integration_ledger is not None:
         reads.append(read_integration_ledger(sources.integration_ledger, now=now))
+    if sources.integration_projection is not None:
+        reads.append(
+            read_integration_projection(
+                sources.integration_projection,
+                environ={} if environ is None else environ,
+                bus_reads=bus_reads,
+                now=now,
+            )
+        )
     if sources.pr_watcher is not None:
         reads.append(read_red_prs(sources.pr_watcher, repos, now=now))
+    if sources.pr_state_projection is not None:
+        reads.append(
+            read_red_prs_from_projection(
+                sources.pr_state_projection,
+                repos,
+                environ={} if environ is None else environ,
+                bus_reads=bus_reads,
+                now=now,
+            )
+        )
     if sources.goal_tickets is not None:
         reads.append(read_goal_tickets(sources.goal_tickets, now=now))
     seen: set[str] = set()
@@ -314,14 +572,19 @@ class LiveWorkRows:
 
 
 __all__ = [
+    "SOURCE_INTEGRATION_PROJECTION",
     "SOURCE_LEDGER",
+    "SOURCE_PR_STATE",
     "SOURCE_TICKETS",
     "SOURCE_WATCHER",
+    "LiveWorkBusReads",
     "LiveWorkRead",
     "LiveWorkRows",
     "LiveWorkSourceError",
     "read_goal_tickets",
     "read_integration_ledger",
+    "read_integration_projection",
     "read_live_work",
     "read_red_prs",
+    "read_red_prs_from_projection",
 ]

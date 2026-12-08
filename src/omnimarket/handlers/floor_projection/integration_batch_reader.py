@@ -16,7 +16,7 @@ from datetime import datetime
 
 from pydantic import ValidationError
 
-from omnimarket.handlers.floor_projection import ProtocolSnapshotSource
+from omnimarket.handlers.floor_projection.snapshot_source import ProtocolSnapshotSource
 from omnimarket.models.floor_projection import ModelFloorProjectionEnvelope
 from omnimarket.models.integration_reading import (
     ModelIntegrationProjection,

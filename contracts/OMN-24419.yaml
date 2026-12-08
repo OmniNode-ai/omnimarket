@@ -89,3 +89,10 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_lab_fill_effect/test_runtime_lab_fill_tick_refusals.py tests/nodes/node_host_installer_registry_units/test_lab_fill_tick_unit.py -q --no-cov --tb=line -k "heartbeat or alarm or pass_refuses or pass_exits or install_proof"
     cwd: .
+- id: dod-omn24419-lab-work-from-the-bus
+  description: The lab-fill unit reads the integration pass's readings and the red pull requests from the bus (integration_projection and pr_state_projection work sources), so a lab host that holds no file of the operator's Mac plans a pass; a publication past its bound, a topic with no publication, a refused projection read and a stale row each refuse or skip naming the source.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_fill_effect/test_runtime_lab_fill_tick_bus_sources.py -q --no-cov --tb=line
+    cwd: .

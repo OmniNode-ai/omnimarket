@@ -43,6 +43,10 @@ from omnimarket.handlers.floor_projection import (
     InMemorySnapshotSource,
     ProtocolSnapshotSource,
 )
+from omnimarket.handlers.floor_projection.integration_batch_reader import (
+    IntegrationBatchRefusedError,
+    read_integration_batch,
+)
 from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     load_structured_overlay,
@@ -61,10 +65,6 @@ from omnimarket.nodes.node_prove_running_workflow.handlers import (
 )
 from omnimarket.nodes.node_prove_running_workflow.handlers.handler_prove_running_line_rows import (
     write_line_rows,
-)
-from omnimarket.nodes.node_prove_running_workflow.handlers.integration_projection_reader import (
-    IntegrationBatchRefusedError,
-    read_integration_batch,
 )
 from omnimarket.nodes.node_prove_running_workflow.handlers.prove_running_hosts import (
     group_by_host,
