@@ -22,9 +22,11 @@ CONTRACT = Path(__file__).resolve().parents[3] / "contracts" / "OMN-25856.yaml"
 PIN_ID = "dod-omn25856-tenant-plan-assign-ac5-pin"
 # Sibling changes under the same ticket also pin AC5 as not delivered; each says so
 # and runs a check that proves no delivery, so they are the only other AC5 binders.
+# The hosted-shape item reads the contract's own shape and delivers nothing of AC5.
 SIBLING_NOT_DELIVERED_PINS = {
     "dod-omn25856-ac4-ac5-pinned",
     "dod-omn25856-ac5-not-delivered",
+    "dod-omn25856-ac5-hosted-shape",
 }
 
 
