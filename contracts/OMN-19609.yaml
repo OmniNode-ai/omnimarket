@@ -172,3 +172,10 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/test_market_node_runtime_dogfood.py::test_market_node_runtime_dogfood_inventory_classifies_all_entry_points -q --no-cov --tb=line"
         cwd: "."
+  - id: "dod-omn19609-omn25856-ac5-pin-test-names-siblings"
+    description: "The OMN-25856 plan-assign pin test no longer claims that no other item binds AC5: two later pin items of that ticket bind AC5 and deliver nothing for it, so the test failed at the dev tip. It names those two siblings and fails when one is renamed or removed, or when any other item binds AC5. The first case failed at origin/dev before this change."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_tenant_plan_assign_effect/test_contract_pin_omn25856.py -q -n 0 --no-cov --tb=line"
+        cwd: "."
