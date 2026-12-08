@@ -173,4 +173,8 @@ class HandlerMigrationRlsPolicyCheck:
         found: list[str] = []
         for migration in sorted(request.files, key=lambda f: f.path):
             found.extend(violations_for(Path(migration.path), migration.sql))
-        return ModelMigrationRlsPolicyResult(clean=not found, violations=tuple(found))
+        return ModelMigrationRlsPolicyResult(
+            clean=not found,
+            violations=tuple(found),
+            terminal_failure_cause="rls-without-policy" if found else None,
+        )

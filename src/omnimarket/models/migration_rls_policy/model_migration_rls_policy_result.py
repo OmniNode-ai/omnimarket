@@ -12,3 +12,4 @@ class ModelMigrationRlsPolicyResult(BaseModel):
 
     clean: bool
     violations: tuple[str, ...] = ()
+    terminal_failure_cause: str | None = None

@@ -9,7 +9,12 @@ from pathlib import Path
 import pytest
 import yaml
 
+from omnimarket.models.migration_rls_policy.model_migration_rls_policy_request import (
+    ModelMigrationFile,
+    ModelMigrationRlsPolicyRequest,
+)
 from omnimarket.nodes.node_migration_rls_policy_check_compute.handlers.handler_migration_rls_policy_check import (
+    HandlerMigrationRlsPolicyCheck,
     violations_for,
 )
 from omnimarket.nodes.node_migration_rls_policy_check_compute.runtime_migration_rls_policy_check import (
@@ -126,3 +131,22 @@ def test_contract_declares_both_terminal_events() -> None:
         "failure": _FAILED_TOPIC,
     }
     assert contract["terminal_event"] == _COMPLETED_TOPIC
+
+
+@pytest.mark.unit
+def test_handler_sets_failure_cause_only_when_violations_found() -> None:
+    handler = HandlerMigrationRlsPolicyCheck()
+    bad = handler.handle(
+        ModelMigrationRlsPolicyRequest(
+            files=(ModelMigrationFile(path="a/0001_x.sql", sql=_ENABLE),)
+        )
+    )
+    assert not bad.clean
+    assert bad.terminal_failure_cause == "rls-without-policy"
+    good = handler.handle(
+        ModelMigrationRlsPolicyRequest(
+            files=(ModelMigrationFile(path="a/0001_x.sql", sql=_ENABLE + _POLICY),)
+        )
+    )
+    assert good.clean
+    assert good.terminal_failure_cause is None
