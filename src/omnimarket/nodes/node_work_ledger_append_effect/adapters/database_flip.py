@@ -30,7 +30,7 @@ import logging
 import os
 import re
 import time
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
@@ -162,8 +162,10 @@ class PostgresLedgerStore:
         ledger_id: str = LEDGER_ID,
         source: str = SOURCE,
         schema: str = SCHEMA,
+        connect: Callable[[str], Awaitable[Any]] | None = None,
     ) -> None:
         self._dsn = dsn
+        self._connect = connect or _connect
         self._rows = f"{schema}.work_ledger_rows"
         self._latest_row_types = latest_row_types
         self._window_hours = window_hours
@@ -171,7 +173,7 @@ class PostgresLedgerStore:
         self._source = source
 
     async def _fetch(self, sql: str, *args: object) -> list[Any]:
-        conn = await _connect(self._dsn)
+        conn = await self._connect(self._dsn)
         try:
             return list(await conn.fetch(sql, *args))
         finally:
@@ -206,7 +208,7 @@ class PostgresLedgerStore:
         return _run(self._append(request_id, blocks))
 
     async def _append(self, request_id: UUID, blocks: list[str]) -> ModelBusAppend:
-        conn = await _connect(self._dsn)
+        conn = await self._connect(self._dsn)
         try:
             async with conn.transaction():
                 await conn.execute(ADVISORY_LOCK, f"work-ledger:{self._ledger_id}")
@@ -323,6 +325,15 @@ class PostgresLedgerStore:
 
     # --- the handover ----------------------------------------------------------------------------
 
+    def head(self) -> int:
+        records = _run(
+            self._fetch(
+                f"SELECT coalesce(max(ledger_seq), 0) AS head FROM {self._rows} WHERE ledger_id = $1",
+                self._ledger_id,
+            )
+        )
+        return int(records[0]["head"])
+
     def missing_row_ids(self, row_ids: list[str]) -> list[str]:
         if not row_ids:
             return []
@@ -372,8 +383,12 @@ def handover_check(
     *,
     wait_seconds: float,
     sleep: Callable[[float], None] = time.sleep,
+    ledger: Path | None = None,
 ) -> Callable[[str | None], str | None]:
-    """The flip's check: every row of the drained file is in the database before it takes over."""
+    """The flip's check: every row of the drained file is in the database before it takes over.
+
+    With ``ledger`` it also records the export watermark (the database's head, which is the file's last
+    row once every row is in) while the fence still holds, so the exporter starts exactly after it."""
 
     def check(text: str | None) -> str | None:
         if text is None:
@@ -389,6 +404,14 @@ def handover_check(
                 f"{len(missing)} of {len(ids)} rows of the file are not in the database "
                 f"after {wait_seconds:g}s (first row_id {missing[0]}); backfill them, then flip again"
             )
+        if ledger is not None:
+            from omnimarket.nodes.node_work_ledger_append_effect.adapters.ledger_export import (
+                read_export_watermark,
+                write_export_watermark,
+            )
+
+            if read_export_watermark(ledger) is None:
+                write_export_watermark(ledger, store.head())
         return None
 
     return check
@@ -398,21 +421,17 @@ def projection_latest_row_types(contract_path: Path | None = None) -> frozenset[
     """The latest-state row types the projection contract declares, which the database writer keeps too."""
     import yaml
 
-    from omnimarket.nodes.node_projection_work_ledger.models.model_work_ledger_projection import (
-        ModelWorkLedgerProjectionConfig,
-    )
-
+    # The contract file is read as data: the projection node's model is not imported across nodes.
     path = contract_path or (
-        Path(__file__).resolve().parent.parent
-        / "nodes"
+        Path(__file__).resolve().parents[2]
         / "node_projection_work_ledger"
         / "contract.yaml"
     )
     with path.open(encoding="utf-8") as handle:
         contract = yaml.safe_load(handle)
-    return ModelWorkLedgerProjectionConfig.model_validate(
-        contract["work_ledger"]
-    ).latest_row_types
+    return frozenset(
+        str(row_type) for row_type in contract["work_ledger"]["latest_row_types"]
+    )
 
 
 class ServeModeFollower:
@@ -423,6 +442,7 @@ class ServeModeFollower:
         handler: Any,
         *,
         ledger_name: str,
+        ledger: Path | None = None,
         poll_seconds: float = 15.0,
         drain_timeout_s: float = 30.0,
         handover_wait_s: float = 60.0,
@@ -430,6 +450,7 @@ class ServeModeFollower:
     ) -> None:
         self._handler = handler
         self._ledger_name = ledger_name
+        self._ledger = ledger
         self._poll_seconds = poll_seconds
         self._drain_timeout_s = drain_timeout_s
         self._handover_wait_s = handover_wait_s
@@ -438,7 +459,7 @@ class ServeModeFollower:
         self._task: asyncio.Task[None] | None = None
 
     def _bind(self, window_hours: int) -> PostgresLedgerStore:
-        from omnimarket.handlers.work_ledger_row_event_journal import (
+        from omnimarket.nodes.node_work_ledger_append_effect.adapters.row_event_journal import (
             JournalAcceptedSink,
         )
 

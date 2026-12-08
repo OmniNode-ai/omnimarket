@@ -18,6 +18,7 @@ from omnimarket.models.github_landing.model_transport_error import GitHubTranspo
 from omnimarket.models.model_github_gateway_io import (
     EnumGithubGatewayOperation,
     ModelGithubGatewayRequest,
+    ModelNotFoundResult,
 )
 from omnimarket.nodes.node_github_repo_gateway_effect.handlers import (
     handler_github_repo_gateway as gateway,
@@ -57,7 +58,7 @@ def _transport(identifier: int, jobs_response) -> RecordedGatewayTransport:
     )
 
 
-def _read(tmp_path, monkeypatch, transport, identifier: int) -> GitHubTransportError:
+def _request(tmp_path, monkeypatch, transport, identifier: int):
     overlay = tmp_path / "github_job_logs"
     overlay.mkdir()
     (overlay / "overlay.yaml").write_text(f"root: {tmp_path / 'bytes'}\n")
@@ -68,9 +69,13 @@ def _read(tmp_path, monkeypatch, transport, identifier: int) -> GitHubTransportE
 
     monkeypatch.setattr(gateway, "resolve_github_token_async", token)
     monkeypatch.setattr(gateway, "RealGitHubReadTransport", lambda _token: transport)
-    request = ModelGithubGatewayRequest(
+    return ModelGithubGatewayRequest(
         operation=EnumGithubGatewayOperation.JOB_LOG_FILL, repo=REPO, job_id=identifier
     )
+
+
+def _read(tmp_path, monkeypatch, transport, identifier: int) -> GitHubTransportError:
+    request = _request(tmp_path, monkeypatch, transport, identifier)
     with pytest.raises(GitHubTransportError) as refusal:
         asyncio.run(gateway.HandlerGithubRepoGatewayEffect().handle(request))
     transport.assert_drained()
@@ -88,13 +93,15 @@ def test_run_id_404_answers_the_runs_job_ids(tmp_path, monkeypatch) -> None:
     assert str(error) == f"this is a run id; its jobs are: {JOBS[0]}, {JOBS[1]}"
 
 
-def test_404_on_an_id_that_is_no_run_keeps_the_not_cached_message(
+def test_404_on_an_id_that_is_no_run_stays_a_typed_not_found(
     tmp_path, monkeypatch
 ) -> None:
-    error = _read(
-        tmp_path,
-        monkeypatch,
-        _transport(UNKNOWN_ID, json_response({"message": "Not Found"}, status=404)),
-        UNKNOWN_ID,
+    transport = _transport(
+        UNKNOWN_ID, json_response({"message": "Not Found"}, status=404)
     )
-    assert str(error) == "job log not cached: HTTP 404, read_ceiling_hit=False"
+    request = _request(tmp_path, monkeypatch, transport, UNKNOWN_ID)
+    output = asyncio.run(gateway.HandlerGithubRepoGatewayEffect().handle(request))
+    result = output.events[0].result
+    assert isinstance(result, ModelNotFoundResult)
+    assert result.http_status == 404
+    transport.assert_drained()
