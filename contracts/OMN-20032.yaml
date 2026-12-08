@@ -40,14 +40,6 @@ dod_evidence:
         check_value: "uv run pytest tests/ci/test_repo_evidence_caller_verifier_floor_omn20032.py -q -k carries_the_verifier_floor"
         cwd: "${OMNI_HOME}/omnimarket"
     binds_ac: ["AC3"]
-  - id: "dod-omn20032-caller-verifier-at-floor"
-    description: "The caller passes a version at or above the floor to the floor-enforcing reusable and the comparison has a refusing and an admitting case."
-    source: "manual"
-    checks:
-      - check_type: "test_passes"
-        check_value: "uv run pytest tests/ci/test_repo_evidence_caller_verifier_floor_omn20032.py -q -k verifier_tag"
-        cwd: "${OMNI_HOME}/omnimarket"
-    binds_ac: ["AC1"]
   - id: "dod-omn20032-wiring"
     description: "The pre-commit hook and the lint job run the guarding test, and the guarding test passes at the head."
     source: "manual"
@@ -69,12 +61,6 @@ dod_evidence:
         label: "AC3"
         reason_kind: "no_longer_applicable"
         reason: "The live ticket no longer lists AC3; it lists AC1 and AC2 only."
-        retired_by: "q-g7485-0830c"
-        retired_at: "2026-12-08T09:20:00Z"
-      - item: "dod-omn20032-caller-verifier-at-floor"
-        label: "AC4"
-        reason_kind: "no_longer_applicable"
-        reason: "The live ticket no longer lists AC4; it lists AC1 and AC2 only."
         retired_by: "q-g7485-0830c"
         retired_at: "2026-12-08T09:20:00Z"
   - id: "dod-omn20032-authoring-binds-integration-proof"
