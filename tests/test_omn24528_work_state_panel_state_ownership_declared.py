@@ -82,6 +82,10 @@ def test_the_live_ticket_criterion_this_change_does_not_deliver_is_pinned_by_nam
     items = [i for i in contract["dod_evidence"] if "AC3" in i.get("binds_ac", [])]
     assert len(items) == 1, items
     assert MIGRATION_CHANGE in items[0]["description"]
+    # The pinned change creates the table through CREATE_MIGRATION, so the manifest of
+    # this repository must name that migration as the table's creator.
+    created = [r for r in _manifest()["db_io"]["db_tables"] if r["name"] == TABLE]
+    assert [r["migration"] for r in created] == [CREATE_MIGRATION]
     pins = extract_criteria_pins(contract, contract["dod_evidence"])
     assert pins is not None
     drift, _ = compare_criteria(pins, "OMN-24528", criteria_body(LIVE_CRITERIA))
