@@ -72,18 +72,22 @@ def _cache(
     target_free_gib: float = 60.0,
     buckets: tuple[str, ...] = ("archive-v0",),
     keep_days: float = 7.0,
+    urgent_keep_days: float | None = None,
     **extra: object,
 ) -> dict[str, object]:
+    free_disk: dict[str, object] = {
+        "min_free_gib": min_free_gib,
+        "target_free_gib": target_free_gib,
+        "buckets": list(buckets),
+        "keep_days": keep_days,
+    }
+    if urgent_keep_days is not None:
+        free_disk["urgent_keep_days"] = urgent_keep_days
     return {
         "path": str(path),
         "uv_binary": "uv",
         "timeout_seconds": 1800,
-        "free_disk": {
-            "min_free_gib": min_free_gib,
-            "target_free_gib": target_free_gib,
-            "buckets": list(buckets),
-            "keep_days": keep_days,
-        },
+        "free_disk": free_disk,
         **extra,
     }
 
@@ -314,8 +318,13 @@ def test_urgent_keep_days_frees_the_disk_when_the_normal_age_window_holds_too_li
             _entry("fresh", 10, 1),  # inside urgent_keep_days: never taken
         ]
     )
-    cache = _cache(path, min_free_gib=30.0, target_free_gib=50.0, keep_days=14.0)
-    cache["free_disk"]["urgent_keep_days"] = 3.0  # type: ignore[index]
+    cache = _cache(
+        path,
+        min_free_gib=30.0,
+        target_free_gib=50.0,
+        keep_days=14.0,
+        urgent_keep_days=3.0,
+    )
 
     result = _run(tmp_path, cache, free_gib=10.0, archive=archive)
 
