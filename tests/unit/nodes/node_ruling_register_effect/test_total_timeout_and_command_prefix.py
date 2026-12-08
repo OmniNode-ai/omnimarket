@@ -11,10 +11,11 @@ from omnimarket.nodes.node_ruling_register_effect.models.model_ruling_register_e
 
 
 def _route(total: int | None) -> ModelRulingRoute:
+    extra = {} if total is None else {"total_timeout_seconds": total}
     return ModelRulingRoute(
         kind=EnumRouteKind.INMEMORY,
         timeout_seconds=25,
-        total_timeout_seconds=total,
+        **extra,
         remote_argv_prefix=("ssh", "{target}"),
         local_hosts=("local",),
         host_targets={},
@@ -24,7 +25,7 @@ def _route(total: int | None) -> ModelRulingRoute:
 
 @pytest.mark.unit
 def test_total_timeout_is_optional_and_positive() -> None:
-    assert _route(None).total_timeout_seconds is None
+    assert _route(None).total_timeout_seconds == 25
     assert _route(25).total_timeout_seconds == 25
     with pytest.raises(ValueError, match="greater than or equal"):
         _route(0)
