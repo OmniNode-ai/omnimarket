@@ -18,12 +18,6 @@ from __future__ import annotations
 
 import inspect
 
-import pytest
-
-pytest.importorskip(
-    "omnimemory", reason="omninode-memory ships in the memory extra (OMN-26961)"
-)
-
 from omnimarket.nodes.node_intent_event_consumer_effect.handler_intent_event_consumer import (
     HandlerIntentEventConsumer,
 )

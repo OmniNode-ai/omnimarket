@@ -18,10 +18,6 @@ import pytest
 import yaml
 from omnibase_core.container import ModelONEXContainer
 
-pytest.importorskip(
-    "omnimemory", reason="omninode-memory ships in the memory extra (OMN-26961)"
-)
-
 import omnimarket.nodes.node_navigation_history_reducer as navigation_node
 from omnimarket.nodes.node_navigation_history_reducer import (
     HandlerNavigationHistoryReducer,

@@ -19,10 +19,6 @@ import yaml
 from omnibase_core.enums.intelligence.enum_intent_category import EnumIntentCategory
 from omnibase_core.models.intelligence import ModelIntentClassificationOutput
 
-pytest.importorskip(
-    "omnimemory", reason="omninode-memory ships in the memory extra (OMN-26961)"
-)
-
 from omnimarket.nodes.node_intent_storage_effect import (
     HandlerIntentStorageAdapter,
     ModelIntentStorageRequest,

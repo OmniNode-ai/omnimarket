@@ -12,10 +12,6 @@ from __future__ import annotations
 
 import pytest
 
-pytest.importorskip(
-    "omnimemory", reason="omninode-memory ships in the memory extra (OMN-26961)"
-)
-
 from omnimarket.nodes.node_agent_coordinator_orchestrator import (
     EnumAgentCoordinatorAction,
     ModelAgentCoordinatorRequest,

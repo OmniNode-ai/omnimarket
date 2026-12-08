@@ -24,10 +24,6 @@ import pytest
 import yaml
 from omnibase_core.container import ModelONEXContainer
 
-pytest.importorskip(
-    "omnimemory", reason="omninode-memory ships in the memory extra (OMN-26961)"
-)
-
 from omnimarket.nodes.node_similarity_compute.handlers.handler_similarity_compute import (
     HandlerSimilarityCompute,
 )

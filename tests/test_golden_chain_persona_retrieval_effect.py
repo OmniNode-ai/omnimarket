@@ -14,10 +14,6 @@ from __future__ import annotations
 import pytest
 import yaml
 
-pytest.importorskip(
-    "omnimemory", reason="omninode-memory ships in the memory extra (OMN-26961)"
-)
-
 from omnimarket.nodes.node_persona_retrieval_effect import (
     ModelPersonaRetrievalRequest,
     ModelPersonaRetrievalResponse,

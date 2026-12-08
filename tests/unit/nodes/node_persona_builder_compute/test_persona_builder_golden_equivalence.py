@@ -34,10 +34,6 @@ from typing import Any
 import pytest
 import yaml
 
-pytest.importorskip(
-    "omnimemory", reason="omninode-memory ships in the memory extra (OMN-26961)"
-)
-
 from omnimarket.nodes.node_persona_builder_compute.handlers.handler_persona_classify import (
     HandlerPersonaClassify,
 )

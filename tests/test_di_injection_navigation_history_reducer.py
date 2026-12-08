@@ -13,10 +13,6 @@ from uuid import uuid4
 
 import pytest
 
-pytest.importorskip(
-    "omnimemory", reason="omninode-memory ships in the memory extra (OMN-26961)"
-)
-
 from omnimarket.nodes.node_navigation_history_reducer import (
     HandlerNavigationHistoryReducer,
     HandlerNavigationHistoryWriter,

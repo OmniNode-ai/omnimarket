@@ -15,10 +15,6 @@ from uuid import uuid4
 import pytest
 
 # omnimemory models referenced as external dep
-pytest.importorskip(
-    "omnimemory", reason="omninode-memory ships in the memory extra (OMN-26961)"
-)
-
 from omnimemory.models.persona import ModelPersonaSignal
 
 from omnimarket.nodes.node_persona_builder_compute.handlers.handler_persona_classify import (
