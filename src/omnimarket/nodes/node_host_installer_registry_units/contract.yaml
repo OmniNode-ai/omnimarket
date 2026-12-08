@@ -2300,6 +2300,47 @@ units:
     directory_environment_inputs: [ONEX_RETENTION_ARCHIVE_ROOT]
     evidence_file: .local/state/omni/host-retention-uv-cache/last-run.json
     state_directory: .onex_state/host-retention-uv-cache
+    # h101's registry root links to an external volume: launchd opens the logs before the job runs and cannot stand in a working
+    # directory there, so the unit ended with exit 78 (EX_CONFIG) and no log on every start. Logs and the job's directory sit under
+    # the home; the tick still takes the real registry root as its --omni-home.
+    log_directory: .local/state/omni/host-retention-uv-cache
+    launchd_root: .local/state/omni/host-retention-uv-cache
+    tick_omni_home: registry_root
+  # The cold store of the operator Mac (OMN-22516): the cold_store class of node_host_retention_effect, once a day, as its own agent
+  # so a long uv cache walk never starves it. It is installed in dry run: the host's retention row leaves
+  # `cold_store.archive_target` unset until the operator names the drive, and an unset target prints per source the count and bytes
+  # it would move and changes nothing. Setting the target in the overlay is the only step that turns a real move on.
+  host-retention-cold-store-launchd:
+    platform: launchd
+    kind: registry_module_tick
+    label: ai.omninode.host-retention-cold-store
+    template: templates/ai.omninode.registry-module-tick.plist.tmpl
+    schedule:
+      start_interval: 86400
+      run_at_load: false
+      description: every 24 hours
+    registry_project: omnimarket
+    run_timeout_s: 3600
+    tick_no_sync: true
+    interpreter_candidates:
+      - /opt/homebrew/bin/python3.13
+      - /usr/local/bin/python3.13
+    module: omnimarket.nodes.node_host_retention_effect.runtime_host_retention_cold_store_tick
+    entry_file: src/omnimarket/nodes/node_host_retention_effect/runtime_host_retention_cold_store_tick.py
+    probe_argv: ["--probe"]
+    project_path_override:
+      request_field: project_path
+      requires: clean git checkout that carries entry_file
+    environment_path_overrides:
+      - ONEX_SKILL_OVERLAY_ROOTS
+    environment_refuse_worktree_paths: [ONEX_SKILL_OVERLAY_ROOTS]
+    environment:
+      ONEX_SKILL_OVERLAY_ROOTS: "{overlays_root}"
+    environment_inputs:
+      ONEX_HOST_NAME: ledger_host_name
+    required_environment_inputs: [ONEX_HOST_NAME]
+    evidence_file: .local/state/omni/host-retention-cold-store/last-run.json
+    state_directory: .onex_state/host-retention-cold-store
   # The Temporal health alarm on the lab host that runs the self-hosted Temporal server (OMN-24900): every 60 s it reads
   # the server's cluster health and the worker's task queue pollers and appends one alarm row per episode.
   temporal-health-alarm-systemd:

@@ -57,6 +57,7 @@ from omnimarket.handlers.node_overlay_reader import (
     load_node_overlay,
     resolve_setting,
 )
+from omnimarket.handlers.onex_launcher import onex_argv
 from omnimarket.handlers.routing.byok_catalog_providers import (
     load_byok_catalog_providers,
 )
@@ -371,6 +372,14 @@ def _onex_executable() -> str:
     return shutil.which("onex") or "onex"
 
 
+def _onex_command() -> list[str]:
+    """The onex executable when one exists, else the module the launcher names (OMN-25070)."""
+    executable = _onex_executable()
+    if executable != "onex":
+        return [executable]
+    return onex_argv()
+
+
 def run_pinned_delegation(
     backend_id: str, model: str | None = None
 ) -> tuple[int, str, str]:
@@ -385,7 +394,7 @@ def run_pinned_delegation(
     try:
         done = subprocess.run(
             [
-                _onex_executable(),
+                *_onex_command(),
                 "delegate",
                 "--json",
                 "--backend-id",
