@@ -24,6 +24,14 @@ is_seam_ticket: false
 interface_change: true
 interfaces_touched:
 - events
+context:
+  ac_binding_provenance:
+    dod-omn24871-ac1-pinned:
+      - label: AC1
+        criterion_hash: 91be408e7ebe297add4a8e028a3c603c735b21f574002ae56a7527a0bca996c0
+        proposed_by: lane=q-g6332-0155c
+        accepted_by: lane=q-g6332-0155c
+        accepted_at: "2026-12-08T02:10:00Z"
 requirements:
 - id: req-omn24871-hourly-reading
   statement: The hourly runner group reading runs on h053 from the merge revision and one run reads with no token-mint-failed reason.
@@ -76,6 +84,15 @@ dod_evidence:
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/test_golden_chain_github_repo_write_effect.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn24871-ac1-pinned
+  description: AC1 is the installed-revision STATUS row on the rolling ledger, written by the lane that installs the unit on h053 after this change merges, and it is delivered by that install and not by this code change. This item pins the live criterion text by hash so the criteria-drift check sees every live criterion bound; the hosted shape test fails when the pin is missing or its hash is not the live one.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omn24871_ac_bindings.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn24871-reading-check-tests
   description: The check behind the local Done gate item that reads the host install runs against ledgers the test writes, and it fails on a stale installed sha, a wrong row type, a reading before the install and a refused reading.
