@@ -17,14 +17,30 @@ emergency_bypass:
   enabled: false
   justification: ""
   follow_up_ticket_id: ""
+context:
+  ac_binding_provenance:
+    dod-omn26785-ac1-ac2-pinned:
+      - label: AC1
+        criterion_hash: "81a5286dccba12387e3bf5df62cc17f7685a18070b14449c0ac2245f8057c632"
+        proposed_by: lane=q-g7186-0000c
+      - label: AC2
+        criterion_hash: "3bfba702f962136efb666b6428cc39f34f8356bd26617722fb3d0ad82a705a3f"
+        proposed_by: lane=q-g7186-0000c
 dod_evidence:
   - id: dod-omn26785-launchd-no-sync-render
-    description: "Each launchd registry unit's rendered plist carries --no-sync before --project; dev already declares tick_no_sync on the three units, and the test holds it."
+    description: "Each launchd registry unit's rendered plist carries --no-sync before --project; dev already declares tick_no_sync on the three units, and the test holds it. It binds no criterion: the live ticket carries AC1 and AC2 only, both about the pre-PR slot build."
     source: manual
-    binds_ac: [AC3]
     checks:
       - check_type: test_passes
         check_value: uv run pytest tests/nodes/node_host_installer_registry_units/test_launchd_units_never_sync_canonical_venv.py -q --no-cov
+        cwd: .
+  - id: dod-omn26785-ac1-ac2-pinned
+    description: "AC1 and AC2 are not delivered by this change: it adds the launchd render test only, and the pre-PR slot build is carried by omnibase_infra#6413. This item pins both criteria at their live hash so the criteria-drift check sees every live criterion bound, and proves no delivery. The hosted shape test fails at the merge base (the pins are absent there) and when a live criterion has no pin at its hash."
+    source: manual
+    binds_ac: [AC1, AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/ci/test_omn26785_ac_bindings.py -q -n 0 --no-cov -p no:cacheprovider
         cwd: .
   - id: dod-omn26785-integration-proof
     description: "Run the launchd render test on a lab host at the pushed head; the local Done gate runs this unbound check."
