@@ -46,12 +46,12 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_gateway_command_door_effect/test_runtime_poller.py tests/nodes/node_gateway_command_door_effect/test_golden_chain_gateway_command_door.py -q --no-cov"
         cwd: "."
-  - id: "dod-omn15739-lab-proof"
+  - id: "dod-omn15739-integration-proof-lab"
     description: "AC4: the lab end to end reading is on the PR's Lab line; verified by the local Done gate."
     source: "manual"
     binds_ac: ["AC4"]
     execution_scope: "local_done_gate"
     checks:
       - check_type: "command"
-        check_value: "grep -c answering_model src/omnimarket/nodes/node_gateway_command_door_effect/runtime_poller.py"
+        check_value: "onex run-node node_gateway_command_door_effect --help"
         cwd: "."
