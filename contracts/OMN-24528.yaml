@@ -40,3 +40,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/scripts/test_application_relation_inventory.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
+- id: dod-omn24528-ac3-pinned
+  description: 'AC3 (the table exists on the running lab database with the migration''s columns) was added to the ticket after this contract was written. It is delivered by omnibase_infra change OmniNode-ai/omnibase_infra#5998, which carries the migration and its own contract and proof; this ownership change does not deliver it. This item binds the label so every live criterion is bound, and the test fails when AC3 has no binding naming that change or a live-ticket comparison still reads AC3 as added.'
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_omn24528_work_state_panel_state_ownership_declared.py -k pinned_by_name -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .

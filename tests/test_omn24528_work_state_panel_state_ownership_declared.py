@@ -18,6 +18,12 @@ from typing import Any
 import pytest
 import yaml
 
+from omnimarket.nodes.node_dod_verify.services.criteria_drift import (
+    compare_criteria,
+    extract_criteria_pins,
+)
+from tests.unit.nodes.node_dod_verify.omn_20858_ticket_reader import criteria_body
+
 pytestmark = pytest.mark.unit
 
 MANIFEST = (
@@ -53,3 +59,30 @@ def test_the_trigger_helper_is_declared_exactly_once_as_a_function() -> None:
     assert row["schema"] == "public"
     assert row["function_signature"] == "()"
     assert row["owner_declaration"] == AUTHORITY
+
+
+CONTRACT = Path(__file__).resolve().parents[1] / "contracts/OMN-24528.yaml"
+MIGRATION_CHANGE = "OmniNode-ai/omnibase_infra#5998"
+LIVE_CRITERIA = {
+    "AC1": "AC1: forward migration 117 creates work_state_panel_state keyed on projector -- falsifier: pytest tests/unit/db/test_migration_117_work_state_panel_state_omn19998.py -q",
+    "AC2": "AC2: the runtime role is granted work_state_panel_state in every shipped profile -- falsifier: python scripts/generate_application_database_table_grants.py --check",
+    "AC3": "AC3: integrated: the table exists on the running lab database with the migration's columns -- falsifier: select the column names of work_state_panel_state on the lab database",
+}
+
+
+def _contract() -> dict[str, Any]:
+    return dict(yaml.safe_load(CONTRACT.read_text(encoding="utf-8")))
+
+
+def test_the_live_ticket_criterion_this_change_does_not_deliver_is_pinned_by_name() -> (
+    None
+):
+    """AC3 was added to the ticket; the migration change delivers it, so a pin item names that change."""
+    contract = _contract()
+    items = [i for i in contract["dod_evidence"] if "AC3" in i.get("binds_ac", [])]
+    assert len(items) == 1, items
+    assert MIGRATION_CHANGE in items[0]["description"]
+    pins = extract_criteria_pins(contract, contract["dod_evidence"])
+    assert pins is not None
+    drift, _ = compare_criteria(pins, "OMN-24528", criteria_body(LIVE_CRITERIA))
+    assert not [d.summary() for d in drift if d.label == "AC3"]
