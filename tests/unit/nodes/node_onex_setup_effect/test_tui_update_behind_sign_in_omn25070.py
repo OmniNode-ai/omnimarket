@@ -26,11 +26,9 @@ import pytest
 from textual.pilot import Pilot
 from textual.worker import Worker
 
+from omnimarket.events.onex_update import EnumOnexUpdateStatus
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import SignInScreen
-from omnimarket.nodes.node_onex_update_effect.models.model_onex_update import (
-    EnumOnexUpdateStatus,
-)
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import _log_text
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui_sign_in_gate_omn25070 import (
     EMAIL,

@@ -15,14 +15,13 @@ import sys
 import click
 from omnibase_core.errors.model_onex_error import ModelOnexError
 
+from omnimarket.events.onex_update import EnumOnexUpdateStatus, ModelOnexUpdateRequest
 from omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update import (
     DOCS_URL,
     HandlerOnexUpdate,
 )
 from omnimarket.nodes.node_onex_update_effect.models.model_onex_update import (
     EnumOnexDashboardAfterUpdate,
-    EnumOnexUpdateStatus,
-    ModelOnexUpdateRequest,
 )
 
 _BAR_WIDTH = 30

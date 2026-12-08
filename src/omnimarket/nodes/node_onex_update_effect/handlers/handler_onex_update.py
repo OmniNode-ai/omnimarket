@@ -33,13 +33,12 @@ from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
 from omnimarket.config.service_endpoints import service_endpoint_url
+from omnimarket.events.onex_update import EnumOnexUpdateStatus, ModelOnexUpdateRequest
 from omnimarket.models.install_address import INSTALL_LINE
 from omnimarket.nodes.node_onex_update_effect.models.model_onex_update import (
     EnumOnexDashboardAfterUpdate,
-    EnumOnexUpdateStatus,
     ModelOnexPinChange,
     ModelOnexUpdatePlan,
-    ModelOnexUpdateRequest,
     ModelOnexUpdateResult,
 )
 

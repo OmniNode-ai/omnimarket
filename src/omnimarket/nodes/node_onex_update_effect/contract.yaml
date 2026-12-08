@@ -23,7 +23,7 @@ description: >
 handler:
   module: omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update
   class: HandlerOnexUpdate
-  input_model: omnimarket.nodes.node_onex_update_effect.models.model_onex_update.ModelOnexUpdateRequest
+  input_model: omnimarket.events.onex_update.ModelOnexUpdateRequest
   output_model: omnimarket.nodes.node_onex_update_effect.models.model_onex_update.ModelOnexUpdateResult
 
 handler_routing:
@@ -33,7 +33,7 @@ handler_routing:
       handler:
         name: HandlerOnexUpdate
         module: omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update
-      input_model: omnimarket.nodes.node_onex_update_effect.models.model_onex_update.ModelOnexUpdateRequest
+      input_model: omnimarket.events.onex_update.ModelOnexUpdateRequest
       output_model: omnimarket.nodes.node_onex_update_effect.models.model_onex_update.ModelOnexUpdateResult
 
 # Run on the customer's machine from `onex update`, never over the bus.
@@ -55,7 +55,7 @@ descriptor:
 
 input_model:
   name: ModelOnexUpdateRequest
-  module: omnimarket.nodes.node_onex_update_effect.models.model_onex_update
+  module: omnimarket.events.onex_update
   description: The index to read, an optional target version and wheel directory, and whether to install.
 output_model:
   name: ModelOnexUpdateResult
