@@ -61,6 +61,8 @@ def test_overlay_limits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
             "src/*.py",
             "--check",
             "tests=uv run pytest tests/test_a.py -q",
+            "--onex",
+            "/bin/onex",  # the loop is scripted; core no longer puts an onex on PATH (OMN-25070)
             "--state-root",
             str(state_root),
         ],
@@ -108,6 +110,8 @@ def test_max_turns_flag_beats_overlay(
             "tests=uv run pytest tests/test_a.py -q",
             "--max-turns",
             "7",
+            "--onex",
+            "/bin/onex",  # the loop is scripted; core no longer puts an onex on PATH (OMN-25070)
             "--state-root",
             str(state_root),
         ],

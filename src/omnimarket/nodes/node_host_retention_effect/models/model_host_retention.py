@@ -255,6 +255,20 @@ class ModelUvFreeDiskRule(_UvEvictionBuckets):
 
     min_free_gib: float = Field(gt=0)
     target_free_gib: float = Field(gt=0)
+    #: When the ``keep_days`` pass leaves the disk under ``target_free_gib`` (every entry is younger than ``keep_days``, as lane git
+    #: checkouts are), a second pass takes entries untouched for this many days, oldest first, with the same keep guards.
+    urgent_keep_days: float | None = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def urgent_inside_keep_days(self) -> Self:
+        if (
+            self.urgent_keep_days is not None
+            and self.urgent_keep_days >= self.keep_days
+        ):
+            raise ValueError(
+                f"urgent_keep_days {self.urgent_keep_days} must be below keep_days {self.keep_days}"
+            )
+        return self
 
     @model_validator(mode="after")
     def target_not_below_min(self) -> Self:
