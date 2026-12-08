@@ -21,7 +21,7 @@ from typing import Final
 
 import click
 
-__all__ = ["ALLOWED_SIGNED_OUT", "SIGN_IN_FIRST", "command_path", "hand_over", "main"]
+__all__ = ["ALLOWED_SIGNED_OUT", "SIGN_IN_FIRST", "hand_over", "main", "resolve"]
 
 SIGN_IN_FIRST: Final = "Sign in first: run onex login."
 
@@ -44,8 +44,6 @@ ALLOWED_SIGNED_OUT: Final[frozenset[tuple[str, ...]]] = frozenset(
     }
 )
 
-_HELP: Final = ("--help", "-h")
-
 
 def _core_cli() -> click.Group:
     from omnibase_core.cli.cli_commands import cli
@@ -53,37 +51,49 @@ def _core_cli() -> click.Group:
     return cli
 
 
-def command_path(args: Sequence[str], group: click.Group) -> tuple[str, ...]:
-    """The command ``args`` name: names walked down the group tree, options skipped.
+def _answers_alone(command: click.Command, ctx: click.Context) -> frozenset[str | None]:
+    """The names of the flags that make click answer and stop: its help flag and ``--version``."""
+    help_option = command.get_help_option(ctx)
+    return frozenset({"version", help_option.name if help_option else None})
 
-    The walk stops at the first command that is not a group, so the arguments of a
-    command (``delegate "task"``) are never taken for subcommands.
+
+def resolve(args: Sequence[str], group: click.Group) -> tuple[tuple[str, ...], bool]:
+    """The command ``args`` name, and whether click itself would answer them with help or the version.
+
+    Click parses each level with that command's own parser, so an option's value is its
+    value (``--model -h`` asks for no help, ``settings --environment dev`` names no
+    command ``dev``) and only a real ``--help`` or ``--version`` flag counts. The walk
+    stops at the first command that is not a group, so the arguments of a command are never
+    taken for subcommands. A word no command answers to stays in the path, so it is
+    refused unless the path is listed.
     """
     path: list[str] = []
-    ctx = click.Context(group)
-    current: click.Command = group
-    for word in args:
-        if word == "--":
-            break
-        if word.startswith("-"):
-            continue
-        if not isinstance(current, click.Group):
-            break
-        path.append(word)
-        child = current.get_command(ctx, word)
+    rest = list(args)
+    command: click.Command = group
+    ctx = click.Context(group, info_name="onex")
+    while True:
+        try:
+            _, words, seen = command.make_parser(ctx).parse_args(list(rest))
+        except click.ClickException:
+            # Click cannot read this level's options: it will refuse the line itself and run
+            # nothing. Bare onex is not named by a line it cannot read, so that is refused here.
+            return (tuple(path) or ("?",)), False
+        if any(option.name in _answers_alone(command, ctx) for option in seen):
+            return tuple(path), True
+        if not isinstance(command, click.Group) or not words:
+            return tuple(path), False
+        name = words[0]
+        path.append(name)
+        child = command.get_command(ctx, name)
         if child is None:
-            break  # a word no command answers to stays in the path: refused unless listed
-        current = child
-    return tuple(path)
+            return tuple(path), False
+        command, rest = child, words[1:]
+        ctx = click.Context(command, parent=ctx, info_name=name)
 
 
 def _runs_signed_out(args: Sequence[str], group: click.Group) -> bool:
-    if args[:1] == ["--version"]:
-        return True
-    before_arguments = args[: args.index("--")] if "--" in args else args
-    if any(word in _HELP for word in before_arguments):
-        return True
-    return command_path(args, group) in ALLOWED_SIGNED_OUT
+    path, asks_for_help = resolve(args, group)
+    return asks_for_help or path in ALLOWED_SIGNED_OUT
 
 
 def _signed_in() -> bool:

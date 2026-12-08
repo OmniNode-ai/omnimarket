@@ -848,7 +848,7 @@ async def test_b4_a_sign_out_without_the_beta_asks_nothing(
 async def test_b3_signed_out_without_the_beta_the_dashboard_tab_opens(
     disk: _Disk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _installed(monkeypatch, None)
+    _installed(monkeypatch, "0.0.1.post1")
     app = _app(_Onex(disk))
     async with app.run_test(size=(140, 44)) as pilot:
         await app.workers.wait_for_complete()

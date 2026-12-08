@@ -317,6 +317,112 @@ def test_ac37_a_group_name_does_not_let_the_whole_group_through(
     assert handed.calls == []
 
 
+# -- AC36/AC37, review of amendment 8: click decides what is help and what a command is --
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["delegate", "task", "--model", "-h"],
+        ["delegate", "task", "--model", "--help"],
+        ["delegate", "--model", "-h", "task"],
+        ["delegate", "-h"],
+        ["models", "-h"],
+    ],
+    ids=" ".join,
+)
+def test_ac36_a_help_word_that_is_an_option_value_or_no_help_flag_is_refused(
+    args: list[str],
+    home: Path,
+    handed: HandOver,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """-h is no help flag in this cli, and a value click gives an option is no request."""
+    code, shown = _run(args, capsys)
+    assert code != 0
+    assert shown.strip() == LINE
+    assert handed.calls == []
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["delegate", "--help"],
+        ["delegate", "task", "--help"],
+        ["models", "--help"],
+        ["--help"],
+        ["secret", "register-tenant-key", "--help"],
+    ],
+    ids=" ".join,
+)
+def test_ac37_a_real_help_request_still_runs_signed_out(
+    args: list[str],
+    home: Path,
+    handed: HandOver,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    code, shown = _run(args, capsys)
+    assert code == 0
+    assert LINE not in shown
+    assert handed.calls == [args]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["settings", "--environment", "dev"],
+        ["settings", "--json"],
+        ["update", "--to", "0.0.3"],
+        ["doctor", "--json"],
+    ],
+    ids=" ".join,
+)
+def test_ac37_option_values_are_not_read_as_commands_on_the_allow_list(
+    args: list[str],
+    home: Path,
+    handed: HandOver,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    code, shown = _run(args, capsys)
+    assert code == 0
+    assert LINE not in shown
+    assert handed.calls == [args]
+
+
+def test_ac36_an_option_value_before_a_subcommand_does_not_hide_the_command(
+    home: Path,
+    handed: HandOver,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A group option's value is a value: the command after it is found and refused."""
+    group = _core_cli()
+
+    @click.group("zz-group")
+    @click.option("--profile")
+    def zz_group(profile: str | None) -> None:
+        return None
+
+    @zz_group.command("doctor")
+    def zz_doctor() -> None:
+        return None
+
+    monkeypatch.setitem(group.commands, "zz-group", zz_group)
+    code, shown = _run(["zz-group", "--profile", "uninstall", "doctor"], capsys)
+    assert code != 0
+    assert shown.strip() == LINE
+    assert handed.calls == []
+
+
+def test_ac36_an_option_the_group_does_not_know_is_refused(
+    home: Path, handed: HandOver, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, shown = _run(["--no-such-option", "delegate", "task"], capsys)
+    assert code != 0
+    assert shown.strip() == LINE
+    assert handed.calls == []
+
+
 # -- AC38: signed in, the refused commands run past the check -------------------
 
 

@@ -328,17 +328,15 @@ dod_evidence:
         check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_delegation_check_probe_effect/test_c17_surface_collector.py -k puts_no_onex
         cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-a8-sign-in-every-command
-    description: Amendment 8 (2026-12-08), every onex command needs a sign-in. The first check runs the launcher
-      tests (AC36 to AC40) and reads no drift between the pins and the live criteria; the second needs the transcript of
-      the installed-wheel run (AC41). 37 of the 41 launcher cases fail on dev, where the launcher does not exist.
+    description: Amendment 8 (2026-12-08), every onex command needs a sign-in. The check runs the launcher tests
+      (AC36 to AC40, and the real-process case that stops a signed-out onex delegate, the behaviour AC41 shows with
+      the installed wheels) and reads no drift between the pins and the live criteria. The launcher cases fail on dev,
+      where the launcher does not exist. The installed-wheel transcript of AC41 is evidence in the run's report.
     source: manual
     binds_ac: [AC36, AC37, AC38, AC39, AC40, AC41]
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_onex_sign_in_effect/test_launcher_sign_in_a8_omn25070.py tests/ci/test_omn25070_contract_matches_ticket_criteria.py
-        cwd: ${OMNI_HOME}/omnimarket
-      - check_type: command
-        check_value: test -s ~/scratch/w6-a8/ac41.txt
         cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-live-criteria-pinned
     description: The contract pins the live criteria AC1, AC6 and AC7 by hash and retires its claims of AC8, AC9, AC12
