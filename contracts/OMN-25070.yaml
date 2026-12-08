@@ -82,6 +82,31 @@ emergency_bypass:
   follow_up_ticket_id: ''
 context:
   ac_binding_provenance:
+    dod-omn25070-installer-opencode:
+      - label: AC25
+        criterion_hash: 87eb584c16f9d3ece1b14ad3b2268768ad73eee3bcfc361a5e8cc7c0fd91407c
+        proposed_by: claude-c986ee6c
+      - label: AC27
+        criterion_hash: 60b59d8ce7c13df5e834038feeb0f44bf20ba2e3f2a05b765e4273e0289d2a1d
+        proposed_by: claude-c986ee6c
+      - label: AC28
+        criterion_hash: a2cf64efea94d13e1c08c4074e370e75bb1323805f0fc6868646749bfc7eeb5b
+        proposed_by: claude-c986ee6c
+      - label: AC29
+        criterion_hash: e26f26f7e5e68af1ec227b9e8f4896d1f1878e8753c9ae33b6fdab4f22cb8396
+        proposed_by: claude-c986ee6c
+      - label: AC30
+        criterion_hash: 7704ad6e4ef33bc3a960999729ca85df40c9d4e066f7155db70de3b584a3202b
+        proposed_by: claude-c986ee6c
+      - label: AC31
+        criterion_hash: 0070f442343f24ed31ebd66e33b42da801ea5ae1ccc6a0ebe8d95d16f380a887
+        proposed_by: claude-c986ee6c
+      - label: AC32
+        criterion_hash: 0f40877e3d741af20c7b80dd1711e9af7c247a2f17476c04d351c1d7419742a8
+        proposed_by: claude-c986ee6c
+      - label: AC33
+        criterion_hash: e062668996b297e95da3c1e361d217e9893c88a79e52902ef9cbdb931dc54421
+        proposed_by: claude-c986ee6c
     dod-omn25070-live-criteria-pinned:
       - label: AC1
         criterion_hash: ebc61c6d64c8a8685fee131645945206b67d20faeddf751ccabe22e21053feb9
@@ -267,6 +292,28 @@ dod_evidence:
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest -q --no-cov tests/nodes/node_delegation_check_probe_effect/test_c17_surface_collector.py -k puts_no_onex
+        cwd: ${OMNI_HOME}/omnimarket
+  - id: dod-omn25070-installer-opencode
+    description: The opencode-style installer, onex update and the onex TUI /update of amendment 6 (2026-12-08).
+      The first check runs the installer screen, bar, latest-version, PATH-line, case-screen and log tests
+      (AC25, AC27 to AC31), the second the onex update screen (AC32), the third the TUI /update (AC33), and the
+      fourth reads no drift between these pins and the live criteria. At the merge base
+      ddcfb920709e1dca6f37bb4cf08a73807550e6e9 the first two select no test and the third file does not exist,
+      so each fails there. AC26, AC34 and AC35 are bound by the change that finishes each.
+    source: manual
+    binds_ac: [AC25, AC27, AC28, AC29, AC30, AC31, AC32, AC33]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/e2e/test_setup_packaged_journey.py -q --no-cov -k "installer_screen_matches_mockup or installer_bar_keeps_moving or installer_follows_index_latest or installer_path_line or installer_case_screens or installer_log_and_verbose"
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_onex_update_effect/test_onex_update_command_omn25070.py -q --no-cov -k onex_update_screen_and_behaviour
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_tui_update_command_omn25070.py -q --no-cov
+        cwd: ${OMNI_HOME}/omnimarket
+      - check_type: test_passes
+        check_value: uv run --frozen pytest -q --no-cov tests/ci/test_omn25070_contract_matches_ticket_criteria.py
         cwd: ${OMNI_HOME}/omnimarket
   - id: dod-omn25070-live-criteria-pinned
     description: The contract pins the live criteria AC1, AC6 and AC7 by hash and retires its claims of AC8, AC9, AC12
