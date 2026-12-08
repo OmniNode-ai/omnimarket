@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from functools import cache
 from pathlib import Path
@@ -30,6 +30,9 @@ import click
 import yaml
 
 from omnimarket.handlers import metering_task_words as words
+from omnimarket.handlers.cli_failure import fail
+from omnimarket.handlers.cli_identity_failure import fail_identity
+from omnimarket.handlers.metering_window import window_bounds
 from omnimarket.local_deployment.tenant_identity import (
     LocalTenantIdentityError,
     require_local_tenant_identity,
@@ -198,8 +201,11 @@ def read_served_row(
             if result.error == _TABLE_MISSING:
                 return None
             raise MeteringRecordsUnavailableError(
-                f"metering-summary.v1 read refused ({result.http_status} "
-                f"{result.error}): {result.detail}"
+                "metering_store_unreadable",
+                detail=(
+                    f"metering-summary.v1 read refused ({result.http_status} "
+                    f"{result.error}): {result.detail}"
+                ),
             )
         for row in result.rows:
             if (row["window_kind"], row["window_start"], row["baseline_model"]) == (
@@ -226,15 +232,6 @@ def row_payload(row: dict[str, Any]) -> dict[str, Any]:
     return payload
 
 
-def _window_bounds(
-    window_kind: Literal["day", "all"], window_start: str
-) -> tuple[datetime | None, datetime | None]:
-    if window_kind == "all":
-        return None, None
-    start = datetime.combine(date.fromisoformat(window_start), time.min, tzinfo=UTC)
-    return start, start + timedelta(days=1)
-
-
 def check_row_current(
     db_path: Path,
     row: dict[str, Any] | None,
@@ -257,7 +254,7 @@ def check_row_current(
         "baseline_model": baseline_model,
         "repair": METERING_ROW_REPAIR,
     }
-    start, end = _window_bounds(window_kind, window_start)
+    start, end = window_bounds(window_kind, window_start)
     runs = read_tenant_records(tenant_id, db_path, start, end)
     if row is None:
         if window_kind == "day" and not runs:
@@ -397,7 +394,8 @@ def metering_command(
     try:
         if not resolved_db.exists():
             raise MeteringRecordsUnavailableError(
-                f"no local delegation evidence database at {resolved_db}"
+                "metering_store_missing",
+                detail=f"no local delegation evidence database at {resolved_db}",
             )
         # OMN-17427: the summary row is keyed on this install's own minted
         # tenant identity (`onex local init`), never a literal.
@@ -417,12 +415,9 @@ def metering_command(
             baseline_model=baseline_model,
         )
     except MeteringRecordsUnavailableError as exc:
-        raise click.ClickException(
-            f"{exc}\nNo metering can be reported from an unreadable evidence store. "
-            "Run `onex delegate` once to create it."
-        ) from exc
+        fail(exc.word, command="onex metering", detail=exc.detail)
     except LocalTenantIdentityError as exc:
-        raise click.ClickException(str(exc)) from exc
+        fail_identity(exc, command="onex metering")
     if refusal is not None:
         _refusal(refusal, as_json=as_json)
     assert row is not None  # check_row_current refuses an absent row
