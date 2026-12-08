@@ -114,6 +114,7 @@ def test_contract_loading(tmp_path: Path) -> None:
                 "command_topic": command,
                 "completed_topic": completed,
                 "failed_topic": failed,
+                "access_class": "write",
             }
         ],
     }

@@ -84,8 +84,11 @@ def _customer(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_the_instrument_sees_a_hidden_command() -> None:
     """Positive control: the check flags the old wording, and spares customer ones."""
-    assert _hidden("then run onex delegation on again.") == ["delegation"]
-    assert _hidden("Add one with: onex models add openrouter") == ["models"]
+    # omnibase_core 0.47.85 on declares delegation and models customer groups
+    # (OMN-26615), so the old wording is flagged through groups still internal.
+    assert _hidden("then run onex test-loop again.") == ["test-loop"]
+    assert _hidden("Read it with: onex pr-state show") == ["pr-state"]
+    assert _hidden("then run onex delegation on again.") == []
     assert _hidden("Run onex local init, or onex dashboard start.") == []
 
 

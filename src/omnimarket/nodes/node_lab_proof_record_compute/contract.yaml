@@ -20,6 +20,7 @@ handler:
   module: omnimarket.nodes.node_lab_proof_record_compute.handlers.handler_lab_proof_record
   class: HandlerLabProofRecord
   input_model: omnimarket.nodes.node_lab_proof_record_compute.models.model_lab_proof_request.ModelLabProofRequest
+  output_model: omnimarket.nodes.node_lab_proof_record_compute.models.model_lab_proof_request.ModelLabProofResult
 handler_routing:
   routing_strategy: operation_match
   handlers:
@@ -29,6 +30,10 @@ handler_routing:
         module: omnimarket.nodes.node_lab_proof_record_compute.handlers.handler_lab_proof_record
       input_model: omnimarket.nodes.node_lab_proof_record_compute.models.model_lab_proof_request.ModelLabProofRequest
       output_model: omnimarket.nodes.node_lab_proof_record_compute.models.model_lab_proof_request.ModelLabProofResult
+# Run from the node's own module on a host, not by a bus command.
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
 runtime_dispatch:
   external_trigger: a lane or the landing controller runs the node module on a host to write, post or check a Lab proof record
   on_demand:
@@ -36,11 +41,12 @@ runtime_dispatch:
     owner: OmniNode Platform Team
 descriptor:
   node_archetype: compute
+  runtime_profiles: []
   purity: pure
   idempotent: true
   timeout_ms: 1000
 metadata:
-  transport_type: inmemory
+  transport_type: local
   description: Lab proof record writer and parser
   author: OmniNode Team
   created: "2026-11-29"

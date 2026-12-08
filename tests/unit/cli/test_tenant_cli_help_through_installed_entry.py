@@ -45,15 +45,28 @@ def test_installed_cli_tenant_key_help_lists_mint_and_revoke() -> None:
         assert word in out
 
 
-def test_installed_cli_without_the_operator_switch_hides_the_group() -> None:
-    """Negative control: the switch is what exposes the group, so the listing assertions above are not vacuous."""
+def test_installed_cli_without_the_operator_switch_hides_an_internal_group() -> None:
+    """Negative control: the switch is what exposes an internal group, so the listing assertions above are not vacuous.
+
+    ``tenant`` is a customer group from omnibase_core 0.47.85 on (OMN-26782), so the control uses
+    ``pr-state``, an internal group this package registers through the same ``onex.cli`` entry point.
+    """
     env = {k: v for k, v in os.environ.items() if k != "ONEX_CLI_SHOW_ALL_COMMANDS"}
-    done = subprocess.run(
-        [sys.executable, "-m", _CLI_MODULE, "tenant", "--help"],
+    hidden = subprocess.run(
+        [sys.executable, "-m", _CLI_MODULE, "pr-state", "--help"],
         capture_output=True,
         text=True,
         env=env,
         timeout=120,
         check=False,
     )
-    assert done.returncode != 0
+    assert hidden.returncode != 0
+    shown = subprocess.run(
+        [sys.executable, "-m", _CLI_MODULE, "pr-state", "--help"],
+        capture_output=True,
+        text=True,
+        env={**env, "ONEX_CLI_SHOW_ALL_COMMANDS": "1"},
+        timeout=120,
+        check=False,
+    )
+    assert shown.returncode == 0, shown.stderr[-800:]

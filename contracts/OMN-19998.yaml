@@ -1914,3 +1914,11 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/ci/test_tests_job_installs_onex_launcher_omn19998.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn19998-core-0-47-85-test-compat
+    description: The tests the omnibase_core 0.47.85 pin and the installed onex launcher turned red now hold. The MCP tool fixtures carry the access_class core requires; the hidden-command checks use groups core still hides (test-loop, pr-state) since delegation, models and tenant are customer groups; the Models page test runs as a signed-in person because an install with the omninode-onex launcher asks for a sign-in; and node_lab_proof_record_compute declares its local invocation (empty bus topics, transport local, its output model) so the runtime dogfood inventory counts no failure.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/agent_performance_review/test_preflight.py tests/nodes/node_mcp_server_effect/test_handler_mcp_registry_projection_rows.py tests/unit/cli/test_local_recheck_omn26620.py tests/unit/cli/test_tenant_cli_help_through_installed_entry.py tests/unit/nodes/node_onex_setup_effect/test_hidden_command_messages_omn25070.py tests/test_market_node_runtime_dogfood.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
