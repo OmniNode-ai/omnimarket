@@ -157,7 +157,7 @@ dependencies = [
     # OMN-26115: floor raised 0.47.60 -> 0.47.74, the first release without
     # omnibase_core.cli.cli_run_node.run_node_in_process (core#2335 removed it) and with
     # ModelRunNodeHosted.run, which the onex setup CLI calls. Raised in BOTH places.
-    "omnibase-core>=0.47.75,<0.48.0",
+    "omnibase-core>=0.47.91,<0.48.0",
     # OMN-23518: floor raised 0.23.3 -> 0.23.15, the release whose notes list the lane process
     # wire models (omnibase_spi CHANGELOG v0.23.15, "Included Since v0.23.14": ProtocolLaneProcessRunner
     # and lane process wire models) the floor fill orchestrator imports from
@@ -1996,7 +1996,7 @@ omnibase-infra ={ git = "https://github.com/OmniNode-ai/omnibase_infra.git", tag
 # OMN-26706: core moves to dev-20261127051535-94ed7507315d, which carries the lane work types (omnibase_core#2381) and is the core tag infra dev-20261128050503-277c1f2fe0b2 locks.
 # OMN-26615: core moves to dev-20261129034636-6b3bad5d9476 (core 0.47.82.dev6), the tag omnibase_infra dev locks, and infra to dev-20261129072310-5e0a666bc857 (infra 0.38.88, which locks that same core tag), so the two tags move together. The core span carries omnibase_core#2369, the entry-point metadata reader the onex.cli.help entries omnimarket#6828 declared need, and omnibase_core#2386's overlay_pr_needed lane work event kind.
 # OMN-26961: core moves to dev-20261206152635-2c741fd4bdc5 (0.47.90), a core tag that carries the optional delivers list of ModelTicketContract (omnibase_core#2428).
-omnibase-core = { git = "https://github.com/OmniNode-ai/omnibase_core.git", tag = "dev-20261206152635-2c741fd4bdc5" }
+omnibase-core = { git = "https://github.com/OmniNode-ai/omnibase_core.git", tag = "dev-20261208172827-e5ce777be567" }
 omnibase-spi = { git = "https://github.com/OmniNode-ai/omnibase_spi.git", tag = "dev-20261108170744-52946639a23a" }
 # OMN-26286: omnimemory moves to dev-20261120144838-db14a337f1ab, which locks the core tag above (omnibase-core dev-20261120075721-2a9efbda3548).
 # OMN-26615: omnimemory moves to dev-20261202100933-83d95419c354, which locks the core tag above (omnibase-core dev-20261129034636-6b3bad5d9476, omnimemory#757); the tag it replaces locked dev-20261120075721-2a9efbda3548 and uv refused the two as conflicting URLs for omnibase-core.
@@ -2148,7 +2148,7 @@ override-dependencies = [
     # OMN-26115: floor raised 0.47.60 -> 0.47.74, the first release without
     # omnibase_core.cli.cli_run_node.run_node_in_process (core#2335 removed it) and with
     # ModelRunNodeHosted.run, which the onex setup CLI calls. Raised in BOTH places.
-    "omnibase-core>=0.47.75,<0.48.0",
+    "omnibase-core>=0.47.91,<0.48.0",
     # OMN-23518: floor raised 0.23.3 -> 0.23.15, the release whose notes list the lane process
     # wire models (omnibase_spi CHANGELOG v0.23.15, "Included Since v0.23.14": ProtocolLaneProcessRunner
     # and lane process wire models) the floor fill orchestrator imports from
