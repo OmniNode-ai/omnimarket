@@ -22,3 +22,16 @@ def test_no_source_or_test_reads_the_removed_seam_switch() -> None:
         if name in path.read_text(encoding="utf-8", errors="ignore")
     ]
     assert not offenders
+
+
+def test_lock_resolves_infra_without_the_seam_switch() -> None:
+    import tomllib
+
+    lock = tomllib.loads((_ROOT / "uv.lock").read_text(encoding="utf-8"))
+    versions = [
+        tuple(int(part) for part in pkg["version"].split("."))
+        for pkg in lock["package"]
+        if pkg["name"] == "omnibase-infra"
+    ]
+    assert versions == [(0, 38, 91)] or all(v >= (0, 38, 91) for v in versions)
+    assert versions
