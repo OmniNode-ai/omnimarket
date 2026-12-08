@@ -606,12 +606,13 @@ def test_the_overlay_example_loads_through_the_model() -> None:
     assert ModelReviewKeyProbeOverlay.model_validate(document).model
 
 
-def test_the_probe_command_does_not_resolve_without_the_tick_s_child_switch(
+def test_the_probe_command_resolves_without_the_tick_s_child_switch(
     tmp_path: Path,
 ) -> None:
-    """Positive control: the unit's own environment alone cannot reach ``onex models``; the tick's child environment can."""
+    """From omnibase_core 0.47.85 ``models`` is a customer group (OMN-26615), so the unit's own environment reaches ``onex models`` without the switch; the tick still sets it for a core that hides the group."""
     done = _run_real_probe(
         tmp_path, _rendered_environment(tmp_path), child_switch=False
     )
-    assert "No such command 'models'" in done.stderr, done.stderr
+    assert "No such command" not in done.stderr, done.stderr
+    assert "no key gave a reading" in done.stderr, done.stderr
     assert tick.child_environment({})[tick.CORE_SURFACE_SWITCH] == "1"

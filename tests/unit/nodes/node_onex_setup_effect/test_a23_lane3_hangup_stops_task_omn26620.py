@@ -63,6 +63,11 @@ DRIVER = textwrap.dedent(
 
     import click
 
+    # With the omninode-onex launcher installed (CI, OMN-19998) the install asks for a
+    # sign-in; this child never reads the machine's own, so a person is signed in.
+    from omnimarket.nodes.node_onex_setup_effect import cli_tui
+    cli_tui.signed_in_account = lambda: "a@b.test"
+
     @click.group()
     def _root(): pass
 
