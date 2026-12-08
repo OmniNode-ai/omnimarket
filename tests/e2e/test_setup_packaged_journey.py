@@ -751,6 +751,10 @@ case "$1 $2" in
         if [ "$3" = "--bin" ]; then echo "$FAKE_BIN"; else echo "$FAKE_TOOLS"; fi
         ;;
     "tool list") cat "$FAKE_STATE/list" 2>/dev/null ;;
+    "tool uninstall")
+        echo "$*" >> "$FAKE_STATE/uninstalls"
+        rm -f "$FAKE_STATE/list" "$FAKE_BIN/onex"
+        ;;
     "tool install")
         echo "$*" >> "$FAKE_STATE/installs"
         for last; do :; done
@@ -1300,3 +1304,75 @@ def test_installer_log_and_verbose(tmp_path: Path) -> None:
     assert result.returncode == 0, output
     for item in (_a6_native_target(), "0.13.8", loud.digest, *_A6_PACKAGES):
         assert item in output, (item, output)
+
+
+_A6_BROKEN_ONEX = """#!/bin/sh
+echo "Traceback: onex cannot start" >&2
+exit 1
+"""
+
+
+def _a6_installed_for_uninstall(root: Path, *, delegation_on: bool) -> _A6Machine:
+    """An installer install of onex 9.9.2 whose onex no longer starts."""
+    machine = _A6Machine(root)
+    machine.preinstall("9.9.2")
+    machine.stub("onex", _A6_BROKEN_ONEX, machine.bin)
+    onex_home = machine.home / ".onex"
+    onex_home.mkdir()
+    (onex_home / "config.yaml").write_text("theme: dark\n")
+    (onex_home / "install-receipt.json").write_text(
+        json.dumps(
+            {
+                "schema": 1,
+                "bin_dir": str(machine.bin),
+                "uv": None,
+                "path_file": str(machine.home / ".zshrc"),
+            },
+            indent=2,
+        )
+        + "\n"
+    )
+    (machine.home / ".zshrc").write_text(
+        "# mine\n\n# >>> onex installer >>>\n"
+        f'export PATH="{machine.bin}:$PATH"\n# <<< onex installer <<<\n'
+    )
+    claude = machine.home / ".claude"
+    claude.mkdir()
+    (claude / "settings.json").write_text(
+        json.dumps({"enabledPlugins": {"onex@omninode-tools": delegation_on}})
+    )
+    return machine
+
+
+def test_onex_uninstall_from_the_install_line(tmp_path: Path) -> None:
+    """AC34: `curl ... | bash -s -- --uninstall` removes onex and the installer's
+    PATH line even when onex itself no longer starts, and keeps ~/.onex."""
+    machine = _a6_installed_for_uninstall(tmp_path, delegation_on=False)
+    result = machine.run("--uninstall")
+    screen = _a6_screen(result.stdout + result.stderr)
+    assert result.returncode == 0, screen
+    assert screen[0] == "Installed version: onex 9.9.2.", screen
+    assert screen[1] == "Uninstalling onex", screen
+    assert re.fullmatch(r"\S+ 100%", screen[2]), screen
+    assert screen[3:] == ["onex is uninstalled. Your settings in ~/.onex are kept."]
+    assert not (machine.bin / "onex").exists()
+    assert (machine.home / ".zshrc").read_text() == "# mine\n"
+    assert (machine.home / ".onex" / "config.yaml").read_text() == "theme: dark\n"
+    assert machine.installs() == []
+
+
+def test_onex_uninstall_from_the_install_line_keeps_delegation_safe(
+    tmp_path: Path,
+) -> None:
+    """AC34 and failure mode 9: with Claude Code delegation on and an onex that
+    cannot switch it off, nothing is removed and the person is told what to do."""
+    machine = _a6_installed_for_uninstall(tmp_path, delegation_on=True)
+    before = (machine.home / ".zshrc").read_text()
+    result = machine.run("--uninstall")
+    screen = _a6_screen(result.stdout + result.stderr)
+    assert result.returncode != 0, screen
+    errors = [line for line in screen if line.startswith("Error:")]
+    assert len(errors) == 1, screen
+    assert "Claude Code" in " ".join(screen), screen
+    assert (machine.bin / "onex").exists()
+    assert (machine.home / ".zshrc").read_text() == before

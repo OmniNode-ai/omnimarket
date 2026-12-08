@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -53,6 +54,7 @@ with (state / "uv.dirs").open("a") as dirs:
     dirs.write(os.environ.get("UV_TOOL_BIN_DIR", "-") + "\\n")
 with (state / "uv.log").open("a") as log:
     log.write("\\t".join(sys.argv[1:]) + "\\n")
+print("Resolved 3 packages in 9ms", file=sys.stderr)
 if (state / "uv.fails").exists():
     sys.exit(2)
 if not (state / "uv.noop").exists():
@@ -576,3 +578,79 @@ def test_a_socks_proxy_message_names_every_variable_that_sets_it(
     text = " ".join(result.output.split())
     for name in ("ALL_PROXY", "all_proxy", "HTTPS_PROXY", "https_proxy"):
         assert name in text, name
+
+
+# OMN-25070 AC32 (spec amendment 6, 2026-12-08): onex update keeps what it does
+# and takes the installer's look, as the approved mock-up shows. Failure modes:
+# the old "What changes" table or "onex is now" line still printed; uv's own
+# lines on screen instead of in ~/.onex/install.log; --check or an up-to-date
+# onex shown another way than the installer shows it; the look changed but the
+# install, settings or way back lost.
+
+_DOCS_LINE = "For what changed visit https://dev.omninode.ai/docs"
+
+
+def _screen(output: str) -> list[str]:
+    return [" ".join(line.split()) for line in output.splitlines() if line.strip()]
+
+
+def test_onex_update_screen_and_behaviour(machine: Machine) -> None:
+    result = machine.run()
+    assert result.exit_code == 0, result.output
+    assert _screen(result.output) == [
+        f"Installed version: onex {OLD}.",
+        f"Updating onex to version: {NEW}",
+        _screen(result.output)[2],
+        f"Updated to onex {NEW}. Your settings and login stay.",
+        _DOCS_LINE,
+    ], result.output
+    assert re.fullmatch(r"\S+ 100%", _screen(result.output)[2]), result.output
+    assert machine.log("uv.log") == [
+        "\t".join(
+            [
+                "tool",
+                "install",
+                "--python",
+                "3.12",
+                "--no-build",
+                f"omninode-onex=={NEW}",
+            ]
+        )
+    ]
+    assert machine.installed() == NEW
+    assert machine.settings() == SETTINGS
+    log = (machine.home / ".onex" / "install.log").read_text()
+    assert "Resolved 3 packages" in log, log
+    assert f"omninode-onex=={NEW}" in log, log
+
+
+def test_onex_update_screen_and_behaviour_check(machine: Machine) -> None:
+    result = machine.run("--check")
+    assert result.exit_code == 0, result.output
+    assert _screen(result.output) == [
+        f"Installed version: onex {OLD}.",
+        f"Latest version: onex {NEW}.",
+        "Run onex update to update.",
+    ], result.output
+    assert machine.log("uv.log") == []
+    assert machine.installed() == OLD
+
+
+def test_onex_update_screen_and_behaviour_already_current(machine: Machine) -> None:
+    machine.publish(OLD)
+    for args in ((), ("--check",)):
+        result = machine.run(*args)
+        assert result.exit_code == 0, result.output
+        assert _screen(result.output) == [f"Version {OLD} already installed"], args
+    assert machine.log("uv.log") == []
+
+
+def test_onex_update_screen_and_behaviour_failure_keeps_the_reason(
+    machine: Machine,
+) -> None:
+    (machine.state / "uv.fails").touch()
+    result = machine.run()
+    assert result.exit_code == 1, result.output
+    assert f"onex {OLD} is still installed" in result.output
+    assert "Details: ~/.onex/install.log" in result.output
+    assert "Resolved 3 packages" in (machine.home / ".onex" / "install.log").read_text()
