@@ -42,11 +42,13 @@ def test_pin_item_binds_ac5_and_runs_this_file() -> None:
     assert any("test_contract_pin_omn25856.py" in command for command in commands)
 
 
-def test_no_other_item_binds_ac5() -> None:
+def test_no_other_plan_assign_item_binds_ac5() -> None:
+    """Sibling changes under this ticket pin AC5 too; only the plan-assign items are held to the one pin."""
     others = [
         item_id
         for item_id, item in load_items().items()
-        if item_id != PIN_ID
+        if item_id.startswith("dod-omn25856-tenant-plan-assign")
+        and item_id != PIN_ID
         and item_id not in SIBLING_NOT_DELIVERED_PINS
         and "AC5" in (item.get("binds_ac") or [])
     ]

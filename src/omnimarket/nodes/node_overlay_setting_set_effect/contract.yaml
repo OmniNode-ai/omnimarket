@@ -224,6 +224,15 @@ settable_settings:
     key: cache_seconds
     path: cache_seconds
     document_model: "omnimarket.models.overlay_documents.model_goal_scope_ticket_rule_overlay:ModelGoalScopeTicketRuleOverlay"
+  # OMN-20266: where this deployment's store keeps the secret a declared reference (llm.<provider>.<name>) names: a map of alias to an
+  # /shared/env path, read by node_secret_store_effect from the store-rendered overlay. The value is a path, never a secret; anything
+  # that is not an /shared/env path is refused. The set replaces the whole map.
+  - overlay_id: node_secret_store_effect
+    loader_asserted: false
+    key: secret_store.references
+    path: secret_store/references
+    document_model: "omnimarket.models.overlay_documents.model_secret_store_references_overlay:ModelSecretStoreReferencesOverlay"
+    first_document: {secret_store: {}}
   # OMN-27000: the hook cloud capture of a developer machine (node_hook_cloud_send_effect). `route` is the toggle: off, direct (the
   # sender drains the machine's hook spool to the cloud dev batch ingest door) or via-lab (the lab forwarder,
   # node_hook_cloud_forward_effect, posts the machine's events from the lab broker under the lab sender's tenant). The door's address, the token REFERENCE (never the token), the topic and the batch size are store settings too; set
