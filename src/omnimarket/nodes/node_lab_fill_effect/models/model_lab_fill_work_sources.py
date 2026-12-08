@@ -66,12 +66,14 @@ class ModelLabFillPrStateProjection(BaseModel):
     """The PR state projection the watcher feeds, read over the projection API instead of the watcher's state file.
 
     The address is the node_pr_state_read_effect setting ``projection_api_url``; the topic is that node's contract.
-    A row observed longer ago than ``max_row_age_seconds`` is not read as current.
+    A row is written when a pull request changes, so a red row can be hours old and still current; the projection's freshness is
+    its newest row: when even that was observed more than ``max_age_seconds`` ago, the watcher feeding it has stopped and the
+    read is refused.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    max_row_age_seconds: int = Field(ge=1)
+    max_age_seconds: int = Field(ge=1)
 
 
 class ModelLabFillWorkSources(BaseModel):

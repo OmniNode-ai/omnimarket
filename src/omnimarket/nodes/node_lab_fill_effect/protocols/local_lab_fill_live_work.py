@@ -380,8 +380,10 @@ def read_red_prs_from_projection(
 ) -> LiveWorkRead:
     """Each open, undrafted, unqueued pull request of the goal repositories whose required checks read RED, from the PR state projection.
 
-    A row observed past ``max_row_age_seconds`` is counted as ``stale`` and never placed. A projection that cannot be reached or
-    refuses the read refuses the pass; a truncated page is counted (``page-truncated``), since rows the page left out were not read.
+    A projection whose newest row was observed more than ``max_age_seconds`` ago, or that holds no row, refuses the pass (the
+    watcher feeding it has stopped); a red row itself may be old, since a row is written only when its pull request changes. A
+    projection that cannot be reached or refuses the read refuses the pass; a truncated page is counted (``page-truncated``),
+    since rows the page left out were not read.
     """
     policy = load_pr_state_read_policy()
     page_reader = (
@@ -394,7 +396,22 @@ def read_red_prs_from_projection(
         raise LiveWorkSourceError(
             SOURCE_PR_STATE,
             f"the projection refused the read: status={answer.status_code} error={answer.error}",
-            bound_s=source.max_row_age_seconds,
+            bound_s=source.max_age_seconds,
+        )
+    if not answer.rows:
+        raise LiveWorkSourceError(
+            SOURCE_PR_STATE,
+            "the projection holds no row",
+            bound_s=source.max_age_seconds,
+            absent=True,
+        )
+    newest_age = int(now - max(row.observed_at for row in answer.rows).timestamp())
+    if newest_age > source.max_age_seconds:
+        raise LiveWorkSourceError(
+            SOURCE_PR_STATE,
+            f"the newest row was observed {newest_age}s ago, older than its {source.max_age_seconds}s bound",
+            age_s=newest_age,
+            bound_s=source.max_age_seconds,
         )
     rows: list[dict[str, object]] = []
     skipped: dict[str, int] = {"page-truncated": 1} if answer.truncated else {}
@@ -409,9 +426,6 @@ def read_red_prs_from_projection(
         and row.required_verdict == "RED"
     ]
     for row in open_rows:
-        if now - row.observed_at.timestamp() > source.max_row_age_seconds:
-            skipped["stale"] = skipped.get("stale", 0) + 1
-            continue
         tickets = _TICKET.findall(row.title)
         if not tickets:
             skipped["no-ticket"] = skipped.get("no-ticket", 0) + 1

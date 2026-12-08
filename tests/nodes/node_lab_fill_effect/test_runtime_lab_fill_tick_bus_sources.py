@@ -54,7 +54,7 @@ pytestmark = pytest.mark.unit
 
 TOPIC = "onex.snapshot.projection.floor-integration.v1"
 BOUND_S = 7800
-ROW_BOUND_S = 900
+PAGE_BOUND_S = 900
 
 BUS_SOURCES: dict[str, Any] = {
     "integration_ledger": None,
@@ -66,7 +66,7 @@ BUS_SOURCES: dict[str, Any] = {
         "projection_id": "integration",
         "group_prefix": "lab-fill-test",
     },
-    "pr_state_projection": {"max_row_age_seconds": ROW_BOUND_S},
+    "pr_state_projection": {"max_age_seconds": PAGE_BOUND_S},
 }
 
 
@@ -250,16 +250,40 @@ def test_a_projection_that_refuses_the_read_refuses_the_pass(tmp_path: Path) -> 
     assert "projection_unreachable" in err
 
 
-def test_a_row_past_its_bound_is_not_placed(tmp_path: Path) -> None:
+def test_an_old_red_row_is_still_placed_while_the_projection_is_fresh(
+    tmp_path: Path,
+) -> None:
+    """A row is written when its pull request changes: a red row hours old is current while a newer row shows the watcher alive."""
     env = unit(tmp_path)
-    old = T0 - timedelta(seconds=ROW_BOUND_S + 60)
+    old = T0 - timedelta(hours=5)
     reads = LiveWorkBusReads(
         snapshots=held(publication(T0 - timedelta(minutes=5))),
-        pr_state_page=pr_page([_pr_row(7, seen=old), _pr_row(8)]),
+        pr_state_page=pr_page(
+            [_pr_row(7, seen=old), _pr_row(8, verdict="GREEN", seen=old)]
+        ),
     )
     code, _, err = run_plan(env, tmp_path, reads)
+    assert code == 69, err
+    assert "MISSING pr-state-projection age=18000" in err
+    live = LiveWorkBusReads(
+        snapshots=reads.snapshots,
+        pr_state_page=pr_page([_pr_row(7, seen=old), _pr_row(8)]),
+    )
+    code, _, err = run_plan(env, tmp_path, live)
     assert code == 0, err
-    assert "pr-state-projection=1(skipped:stale:1)" in err
+    assert "pr-state-projection=2" in err
+
+
+def test_a_projection_with_no_row_refuses(tmp_path: Path) -> None:
+    env = unit(tmp_path)
+    reads = LiveWorkBusReads(
+        snapshots=held(publication(T0 - timedelta(minutes=5))),
+        pr_state_page=pr_page([]),
+    )
+    code, out, err = run_plan(env, tmp_path, reads)
+    assert code == 69
+    assert out == ""
+    assert "REFUSED reason=work-source:pr-state-projection" in err
 
 
 def test_a_truncated_page_is_counted_not_read_as_whole(tmp_path: Path) -> None:
