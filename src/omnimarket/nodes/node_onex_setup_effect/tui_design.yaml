@@ -539,6 +539,16 @@ tabs:
 # Every word the /config, /model and /delegation screens show; {name} parts
 # are filled in. The screens hold no sentence of their own (OMN-23413 AC27).
 words:
+  # OMN-26620 amendment 25 (AC167, AC170): the onex CLI's plain failure sentences, said by
+  # omnimarket.cli.cli_failure. Each says what is wrong, then the fix; the raw text goes to
+  # ~/.onex/logs/onex.log. One block per command group, each under its own marker line.
+  cli_failed_try_doctor: "That did not work. Run onex doctor to see why, then try again."
+  cli_failed_read_file: "onex could not read {file}. Check that it is there and readable, then try again."
+  # a25 words: settings and plugins
+  # a25 words: secret and model keys
+  # a25 words: model setup
+  # a25 words: metering, local and dashboard
+  # a25 words: end
   answered_in: "answered in {seconds} s"
   # /resume (OMN-26620 AC32).
   page_resume: Resume
