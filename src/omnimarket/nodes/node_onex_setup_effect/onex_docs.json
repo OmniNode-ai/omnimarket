@@ -48,6 +48,11 @@
       "text": "Pick a colour theme with a live preview."
     },
     {
+      "name": "/update",
+      "hint": "update onex",
+      "text": "Update onex; settings and login stay."
+    },
+    {
       "name": "/login",
       "hint": "sign in to OmniNode",
       "text": "Sign in to OmniNode in your browser, or with a code."

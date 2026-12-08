@@ -70,9 +70,16 @@ class _Updater:
         return ModelOnexUpdatePlan(status=self.status, installed=installed, target=NEW)
 
     def apply(
-        self, request: ModelOnexUpdateRequest, plan: ModelOnexUpdatePlan
+        self,
+        request: ModelOnexUpdateRequest,
+        plan: ModelOnexUpdatePlan,
+        progress: Callable[[int], None] | None = None,
     ) -> ModelOnexUpdateResult:
+        # The real handler's signature: the bar is told how far it has got.
         self.applied += 1
+        if progress is not None:
+            for percent in (0, 40, 100):
+                progress(percent)
         return ModelOnexUpdateResult(plan=plan, applied=True)
 
     def repair_delegation(self) -> dict[str, object] | None:
@@ -137,7 +144,10 @@ async def test_tui_update_command_asks_updates_and_offers_restart(
         await _settle(pilot, lambda: isinstance(app.screen, cli_tui.RestartScreen))
         assert updater.applied == 1
         text = _log_text(app)
+        # The approved mock-up's lines: the answer stays on screen, one bar.
+        assert f"Update to onex {NEW}? [Y/n] y" in text
         assert f"Updating onex to version: {NEW}" in text
+        assert "100%" in text
         assert f"Updated to onex {NEW}. Your settings and login stay." in text
         assert isinstance(app.screen, cli_tui.RestartScreen)
         await pilot.click("#restart-later")
