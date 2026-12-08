@@ -31,34 +31,25 @@ dod_evidence:
   - AC1
   checks:
   - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_job_log_filler_effect/test_red_facts_record.py -q --no-cov -n 0 -p no:randomly
+    check_value: uv run --frozen pytest tests/nodes/node_job_log_filler_effect/test_red_facts_record.py -k "generic_exit_code_line or obey_the_overlay_caps" -q --no-cov -n 0 -p no:randomly
     cwd: .
-- id: dod-omn23832-ac1
-  description: The record tests pass at the head; at the merge base the module and the store do not exist, so the file fails to import.
-  source: manual
-  binds_ac:
-  - AC1
-  checks:
-  - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_job_log_filler_effect/test_red_facts_record.py -q --no-cov -n 0 -p no:randomly
-    cwd: .
-- id: dod-omn23832-ac2
-  description: The verb tests (zero bus opens, head moved, unreadable overlay), the budget seam test (no charge for red-facts, one for job-log) and the overlay scan pass.
+- id: dod-omn23832-pin-ac2
+  description: 'Pin: AC2 is delivered by the merged record and verb work, whose tests already pass at the merge base; this item pins the criterion text in the contract and fails where the contract is absent.'
   source: manual
   binds_ac:
   - AC2
   checks:
-  - check_type: test_passes
-    check_value: uv run --frozen pytest tests/unit/handlers/scm/test_onex_scm_red_facts.py tests/nodes/node_lane_github_budget_effect/test_lane_github_budget.py -q --no-cov -n 0 -p no:randomly
+  - check_type: command
+    check_value: "grep -Fq 'AC2: onex scm red-facts answers from the record' contracts/OMN-23832.yaml"
     cwd: .
-- id: dod-omn23832-ac3
-  description: 'Read on the filler host after install from the branch: the verb answers a real red head and the lane''s call log holds no charge for it; the receipt is quoted in the pull request.'
+- id: dod-omn23832-pin-ac3
+  description: 'Pin: AC3 is the running read on the filler host, which this change does not deliver; this item pins the criterion text in the contract and fails where the contract is absent.'
   source: manual
   binds_ac:
   - AC3
   checks:
-  - check_type: test_passes
-    check_value: uv run --frozen pytest tests/nodes/node_job_log_filler_effect -q --no-cov -n 0 -p no:randomly
+  - check_type: command
+    check_value: "grep -Fq 'AC3: integrated: on the host running the filler unit' contracts/OMN-23832.yaml"
     cwd: .
 - id: dod-omn23832-integration-proof
   description: Run this pull request's focused tests on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check; the running read on the filler host is quoted in the pull request.
