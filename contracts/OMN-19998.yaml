@@ -1850,6 +1850,7 @@ dod_evidence:
   - id: dod-omn19998-install-start-check-no-canonical-sync
     description: The registry unit install start check adds --no-sync for a canonical project whose .venv exists. With the change disabled the first test fails; the no-venv and project-override controls pass either way. The lab line on the pull request carries the host and sha. This scoped proof does not assert the controller timer criteria or the identity of the live writer.
     source: manual
+    binds_ac: [AC2]
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_start_check_never_syncs_canonical_venv.py -q --no-cov -n 0 -p no:randomly
