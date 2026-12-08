@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_work_ledger_republish_compute
+version: "0.1.0"
+description: Pure mapping of accepted-row events to the old per-type row topics (rollback path of the accepted-row topic)
+omnibase_core_compat: ">=0.47.31,<0.48.0"
+entry_points:
+  onex.nodes:
+    node_work_ledger_republish_compute: omnimarket.nodes.node_work_ledger_republish_compute
+capabilities:
+  standalone: false
+  full_runtime: false
+  requires_network: false
+  requires_repo: false
+  requires_secrets: false
+  side_effect_class: pure
+dependencies: ["pydantic>=2.12.5"]
+authors: [OmniNode Team]
+license: MIT
+tags: [compute, work-ledger, republish]
+node_role: compute
+pack: pipeline
+display_name: Work Ledger Republish

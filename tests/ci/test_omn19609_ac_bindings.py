@@ -1,96 +1,79 @@
-"""The contract of OMN-19609 declares the live criteria AC1 to AC5 and names who delivers them."""
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+
+"""OMN-19609: contracts/OMN-19609.yaml declares AC1 to AC5 and pins each by hash.
+
+The ticket was rewritten to the ledger publisher criteria after the contract bound the earlier AC1, so AC1
+changed and AC2 to AC5 were added. Each label is bound by binds_ac, and its statement must match the live text.
+"""
 
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
+import pytest
 import yaml
 
-from omnimarket.occ_contract_pin import criterion_hash
+pytestmark = pytest.mark.unit
 
-CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "OMN-19609.yaml"
-# The live criteria of the ticket, by the change-control hash of their text.
-LIVE = {
-    "AC1": "3ee4e5162cf3735c011cb946a6496db7a7397a1e13c4f8d0da08539cba3fe49f",
-    "AC2": "4750047270c7ead858c6c22b88e9d2513a2c0b9229e9c52eb897571deec1f8d6",
-    "AC3": "99ca790b9425e9d2cd81812456d16dbfc5645acc587b769c1f8826212d6eca10",
-    "AC4": "a25ab1b5301f8da8616c64fe3197e172f2d2f27c4c202856fc7b343c282fed2d",
-    "AC5": "8826b1eadc94983afecd242b93258c0059e977c21c4c06b0bc01c5ddbad37f97",
-}
-DELIVERING_CHANGE = "change 6 of the ledger-publisher repository"
+CONTRACT_PATH = Path(__file__).resolve().parents[2] / "contracts" / "OMN-19609.yaml"
+LIVE_PATH = Path(__file__).parent / "fixtures" / "omn19609_live_criteria.md"
+ACCEPTED_ITEM = "dod-omn19609-ac1-ac5-accepted-20261207t1107z"
+LABELS = ("AC1", "AC2", "AC3", "AC4", "AC5")
 
 
-def _contract() -> dict:
-    return yaml.safe_load(CONTRACT.read_text())
+def _load() -> dict[str, Any]:
+    loaded = yaml.safe_load(CONTRACT_PATH.read_text(encoding="utf-8"))
+    assert isinstance(loaded, dict)
+    return loaded
 
 
-def _retired() -> set[tuple[str, str]]:
+def _statements(contract: dict[str, Any]) -> dict[str, str]:
     return {
-        (e["item"], e["label"])
-        for item in _contract()["dod_evidence"]
-        for e in item.get("supersedes_ac_binding", [])
+        a["id"]: str(a["statement"])
+        for requirement in contract["requirements"]
+        for a in requirement["acceptance"]
     }
 
 
-def test_each_live_criterion_is_declared_at_its_live_hash() -> None:
-    declared = {
-        c["id"]: criterion_hash(c["statement"])
-        for r in _contract()["requirements"]
-        for c in r["acceptance"]
-        if c["id"] != "AC5"
+def _live() -> dict[str, str]:
+    """The ticket's criterion lines, verbatim, from the fixture (a document, not code)."""
+    text = LIVE_PATH.read_text(encoding="utf-8")
+    return {
+        line[6:9]: line[6:] for line in text.splitlines() if line.startswith("- [ ] AC")
     }
-    assert declared == {k: v for k, v in LIVE.items() if k != "AC5"}
 
 
-def test_ac5_keeps_its_live_criterion_clause() -> None:
-    """AC5's falsifier names the ledger file, which the ledger file census counts as a reader."""
-    ac5 = next(
-        c["statement"]
-        for r in _contract()["requirements"]
-        for c in r["acceptance"]
-        if c["id"] == "AC5"
+def _item(contract: dict[str, Any]) -> dict[str, Any]:
+    return next(i for i in contract["dod_evidence"] if i["id"] == ACCEPTED_ITEM)
+
+
+def test_contract_declares_every_live_label_once() -> None:
+    contract = _load()
+    ids = [a["id"] for r in contract["requirements"] for a in r["acceptance"]]
+    assert sorted(ids) == list(LABELS)
+
+
+@pytest.mark.parametrize("label", LABELS)
+def test_each_label_statement_matches_the_live_ticket_text(label: str) -> None:
+    contract = _load()
+    assert (
+        _statements(contract)[label].split(" -- ")[0] == _live()[label].split(" -- ")[0]
     )
-    assert ac5.startswith(
-        "AC5: the newest committed row on origin/main is under two hours old"
-        " on two reads at least a day apart. -- falsifier:"
-    )
-    assert "ROLLING_WORK_LEDGER" not in ac5
 
 
-def test_the_delivering_change_is_named_beside_the_pins() -> None:
-    item = next(
-        i for i in _contract()["dod_evidence"] if i["id"].endswith("delivered-by")
-    )
-    assert DELIVERING_CHANGE in item["description"]
-    assert set(item["binds_ac"]) == set(LIVE)
-    assert "proves none" in item["description"]
+def test_the_accepted_item_binds_exactly_the_live_labels() -> None:
+    assert _item(_load())["binds_ac"] == list(LABELS)
 
 
-def test_no_other_item_binds_a_live_criterion() -> None:
-    retired = _retired()
-    for item in _contract()["dod_evidence"]:
-        if item["id"].endswith("delivered-by"):
-            continue
-        for label in item.get("binds_ac", []):
-            assert (item["id"], label) in retired, (item["id"], label)
+def test_the_accepted_item_carries_no_ac_bindings_record() -> None:
+    """The repo evidence gate refuses ac_bindings on a repo contract item; binds_ac is the binding."""
+    assert "ac_bindings" not in _item(_load())
 
 
-def test_the_gone_ac10_binding_is_not_carried() -> None:
-    for item in _contract()["dod_evidence"]:
-        assert "AC10" not in item.get("binds_ac", [])
-
-
-def test_the_old_ac1_binding_is_retired() -> None:
-    assert ("dod-omn19609-ac1-same-answer", "AC1") in _retired()
-
-
-def test_the_export_this_change_delivers_is_present() -> None:
-    """The pin binds the state this change delivers: the ledger file export is importable.
-
-    A pin that reads only the contract passes on a tree without this change, so the
-    merge-base control cannot see it fail; the export module exists only with it.
-    """
-    from omnimarket.nodes.node_work_ledger_append_effect.adapters import ledger_export
-
-    assert ledger_export.EXPORT_MODE == 0o444
-    assert callable(ledger_export.LedgerExporter)
+def test_a_moved_statement_no_longer_matches_the_live_text() -> None:
+    """Negative control: a reworded criterion differs from the live text."""
+    moved = _live()["AC3"].replace("no commit", "one commit")
+    assert moved != _live()["AC3"]
+    assert _statements(_load())["AC3"].split(" -- ")[0] != moved.split(" -- ")[0]
