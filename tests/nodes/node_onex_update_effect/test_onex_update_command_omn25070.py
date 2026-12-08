@@ -294,6 +294,37 @@ def test_a_person_is_asked_before_the_update(
     assert len(machine.log("uv.log")) == installs
 
 
+class _Terminal:
+    """A stream that says it is a terminal."""
+
+    def isatty(self) -> bool:
+        return True
+
+
+@pytest.mark.parametrize(
+    ("term", "asks"),
+    [("xterm-256color", True), ("dumb", False), ("DUMB", False)],
+)
+def test_a_dumb_terminal_is_no_terminal(
+    monkeypatch: pytest.MonkeyPatch, term: str, asks: bool
+) -> None:
+    """TERM=dumb cannot show a question, so it is treated as no terminal at all,
+    the same as when stdin is not a terminal (OMN-25070 0.0.4, item B2)."""
+    monkeypatch.setattr(sys, "stdin", _Terminal())
+    monkeypatch.setattr(sys, "stdout", _Terminal())
+    monkeypatch.setenv("TERM", term)
+    assert update_cli._a_person_is_there() is asks
+
+
+def test_a_missing_term_still_asks_in_a_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "stdin", _Terminal())
+    monkeypatch.setattr(sys, "stdout", _Terminal())
+    monkeypatch.delenv("TERM", raising=False)
+    assert update_cli._a_person_is_there() is True
+
+
 @pytest.mark.parametrize("answer", [None, "<html>", '{"info": {}}'])
 def test_an_index_with_no_usable_answer_changes_nothing(
     machine: Machine, answer: str | None

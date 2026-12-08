@@ -62,6 +62,12 @@ output_model:
   module: omnimarket.nodes.node_onex_update_effect.models.model_onex_update
   description: The plan, whether it was installed and what happened to a running dashboard.
 
+env_dependencies:
+  TERM:
+    required: false
+    default: ""
+    description: "The terminal's kind. TERM=dumb cannot show a question, so onex update asks nothing there. Unset: a terminal is assumed when stdin and stdout are one."
+
 metadata:
   transport_type: http
   author: OmniNode Team

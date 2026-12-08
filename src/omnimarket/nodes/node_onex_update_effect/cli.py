@@ -29,6 +29,10 @@ _BAR_WIDTH = 30
 
 
 def _a_person_is_there() -> bool:
+    """A terminal that can show a question: TERM=dumb cannot, so it counts as no
+    terminal, the same as a stdin that is not one (OMN-25070 0.0.4, B2)."""
+    if os.environ.get("TERM", "").lower() == "dumb":
+        return False
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
