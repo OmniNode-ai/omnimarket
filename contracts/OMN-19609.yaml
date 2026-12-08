@@ -122,12 +122,12 @@ dod_evidence:
         check_value: "uv run pytest tests/test_node_metadata_dependency_scope.py tests/unit/work_ledger_bus/test_projection_latest_row_types.py tests/test_no_cross_node_reach_in.py tests/nodes/node_work_ledger_append_effect/test_running_path_seam.py tests/unit/scripts/test_application_relation_inventory.py -q --no-cov --tb=line"
         cwd: "."
   - id: "dod-omn19609-publisher-delivered-by"
-    description: "AC1 to AC5 are the criteria of the ledger publisher and its launchd agent, which change 6 of the ledger-publisher repository delivers (the publisher module, tests/test_ledger_publish.py with the three falsifier tests of AC1 to AC3, and the ledger-publish launchd files). This pull request, the read-only ledger file export, delivers none of them, so this item only pins them at the live text and proves none; the core package's ticket-contract model has no delivered_by field yet, so the delivery is named here and not by entry. AC4 and AC5 are readings of a running host and of origin/main on two days; this change makes neither reading, so the ticket is not finished by this change. The check pins the contract's shape: every live label is declared at its live hash and the delivering change is named beside the pins."
+    description: "AC1 to AC5 are the criteria of the ledger publisher and its launchd agent, which change 6 of the ledger-publisher repository delivers (the publisher module, tests/test_ledger_publish.py with the three falsifier tests of AC1 to AC3, and the ledger-publish launchd files). This pull request, the read-only ledger file export, delivers none of them, so this item only pins them at the live text and proves none; the core package's ticket-contract model has no delivered_by field yet, so the delivery is named here and not by entry. AC4 and AC5 are readings of a running host and of origin/main on two days; this change makes neither reading, so the ticket is not finished by this change. The check pins the contract's shape: every live label is declared at its live hash and the delivering change is named beside the pins. It also runs the ledger export test, which fails at the merge base where the export adapter does not exist, so the must-fail control has a bound check of this change's own that fails there."
     source: "manual"
     binds_ac: ["AC1", "AC2", "AC3", "AC4", "AC5"]
     checks:
       - check_type: "test_passes"
-        check_value: "uv run pytest tests/ci/test_omn19609_ac_bindings.py -q -n 0 --no-cov -p no:cacheprovider"
+        check_value: "uv run pytest tests/ci/test_omn19609_ac_bindings.py tests/unit/work_ledger_bus/test_ledger_export.py -q -n 0 --no-cov -p no:cacheprovider"
         cwd: "."
     supersedes_ac_binding:
       - item: "dod-omn19609-ac1-same-answer"
