@@ -1906,3 +1906,11 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/test_scheduled_templates_never_sync_canonical_venv.py -q --no-cov -n 0 -p no:randomly
         cwd: .
+  - id: dod-omn19998-tests-job-onex-launcher
+    description: The Tests (Split) and Integration Silent-Skip Guard jobs install the customer package omninode-onex with --no-deps after uv sync --locked, so .venv/bin/onex exists once the core pin moves past 0.47.85. The test fails against the workflow without the step and passes with it; a control shows a step list without the install is detected. This scoped proof does not assert the controller timer criteria.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/ci/test_tests_job_installs_onex_launcher_omn19998.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
