@@ -8,6 +8,7 @@ own items; AC3 is pinned by one item whose description names what delivers it.
 from __future__ import annotations
 
 import copy
+import importlib
 from pathlib import Path
 
 import yaml
@@ -77,3 +78,9 @@ def test_the_criterion_lines_are_the_live_text() -> None:
     assert set(statements) <= set(live)
     for label, text in statements.items():
         assert text == live[label]
+
+
+def test_the_pins_sit_beside_the_delivered_node() -> None:
+    """The pins are bound only on a tree that carries the node this change ships."""
+    node = importlib.import_module("omnimarket.nodes.node_lab_stack_reaper_effect")
+    assert (Path(node.__file__).parent / "contract.yaml").is_file()
