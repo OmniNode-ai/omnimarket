@@ -53,14 +53,17 @@ def test_consumed_topic_is_declared_in_subscribe_topics(
     """The topic the drain command is read from must be declared, or runtime topic provisioning never creates it."""
     from omnimarket.models.model_host_drain_command import load_host_drain_topic
 
-    assert load_host_drain_topic() in contract["event_bus"]["subscribe_topics"]
+    consumed = {entry["topic"] for entry in contract["consumed_events"]}
+    assert load_host_drain_topic() in consumed
+    # The runtime wires nothing for this node: its handlers take constructor ports the command line supplies.
+    assert contract["event_bus"]["subscribe_topics"] == []
 
 
 @pytest.mark.unit
 def test_published_topics_are_declared_in_publish_topics(
     contract: dict[str, Any],
 ) -> None:
-    published = contract["event_bus"]["publish_topics"]
+    published = {entry["topic"] for entry in contract["published_events"]}
     assert contract["topics"]["host_drain_completed"] in published
     assert contract["topics"]["host_drain_failed"] in published
 
@@ -71,7 +74,7 @@ def test_failed_topic_literal_is_published_and_granted(
 ) -> None:
     """A typed failure rides onex.evt.omnimarket.host-drain-failed.v1: published, and the runtime login may write it."""
     failed = "onex.evt.omnimarket.host-drain-failed.v1"
-    assert failed in contract["event_bus"]["publish_topics"]
+    assert failed in {entry["topic"] for entry in contract["published_events"]}
     granted = {
         (grant["name"], grant["operation"])
         for entry in contract["broker_acl_grants"]

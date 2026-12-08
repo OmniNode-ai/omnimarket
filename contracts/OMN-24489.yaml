@@ -76,6 +76,8 @@ dod_evidence:
 - id: dod-omn24489-topics-declared
   description: "The host drain contract declares the topic its command is read from and the topics it publishes, so dev runtime topic provisioning creates them, names the producer of the command, and grants the runtime login write on its terminal events. Each named test is new in this change, so the check fails on the merge base."
   source: manual
+  binds_ac:
+  - AC5
   checks:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/nodes/node_host_drain_effect/test_contract_topics.py::test_consumed_topic_is_declared_in_subscribe_topics tests/unit/nodes/node_host_drain_effect/test_contract_topics.py::test_published_topics_are_declared_in_publish_topics tests/unit/nodes/node_host_drain_effect/test_contract_topics.py::test_failed_topic_literal_is_published_and_granted tests/unit/nodes/node_host_drain_effect/test_contract_topics.py::test_command_topic_names_its_producer -q --no-cov -n 0 -p no:randomly

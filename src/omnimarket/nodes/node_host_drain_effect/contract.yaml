@@ -91,12 +91,24 @@ topics:
   host_drain_failed: onex.evt.omnimarket.host-drain-failed.v1
   runner_stop_requested: onex.cmd.omnimarket.runner-stop-requested.v1
 
+# The runtime does not wire this node's handlers: both take their ports as constructor parameters that the command line supplies,
+# so the topics are declared as consumed and published events, which topic provisioning reads, and event_bus stays empty.
 event_bus:
-  subscribe_topics:
-    - onex.cmd.omnimarket.host-drain-requested.v1
-  publish_topics:
-    - onex.evt.omnimarket.host-drain-completed.v1
-    - onex.evt.omnimarket.host-drain-failed.v1
+  subscribe_topics: []
+  publish_topics: []
+
+consumed_events:
+  - event_type: ModelHostDrainRequest
+    topic: onex.cmd.omnimarket.host-drain-requested.v1
+    description: "A drain, undrain, status or start check for one host, published by the drain command line."
+
+published_events:
+  - event_type: ModelHostDrainResult
+    topic: onex.evt.omnimarket.host-drain-completed.v1
+    description: "The outcome of one drain command."
+  - event_type: ModelHostDrainResult
+    topic: onex.evt.omnimarket.host-drain-failed.v1
+    description: "The typed failure of one drain command."
 
 # The broker grants the three topics need (coverage gate): the runtime login reads the command and writes the terminal and failed events.
 broker_acl_grants:
