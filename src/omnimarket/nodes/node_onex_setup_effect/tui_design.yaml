@@ -588,6 +588,27 @@ words:
   model_setup_overlay_unbound: "BIFROST_CONTRACT_PATH is set without BIFROST_OVERLAY_PATH, so delegation reads no overlay file and a local model written to {file} would never be called. Set BIFROST_OVERLAY_PATH to the overlay file to write, then run the command again. Nothing was changed"
   model_setup_default_unavailable: "onex has no usable default model for {provider}: {setting} is missing or broken in <root>/{node}/overlay.yaml under ONEX_SKILL_OVERLAY_ROOTS, and {env} is not set. Fix that overlay, or choose a model yourself: onex models add {provider} --model <model id>"
   # a25 words: metering, local and dashboard
+  metering_store_missing: "onex has no delegation records yet, so there is nothing to report. Run onex delegate once to create them, then try again."
+  metering_store_unreadable: "onex could not read its delegation records, so no metering can be reported. Run onex doctor to see why, then try again."
+  local_identity_absent: "This install has no tenant identity yet. Run onex local init once to create it."
+  local_identity_malformed: "This install's recorded tenant identity is not valid. Run onex local init --tenant-id with the identity your existing records carry."
+  local_identity_conflict: "This install already has a tenant identity, and it cannot be changed. Run onex local init without --tenant-id to keep it."
+  local_tenant_id_not_uuid: "The --tenant-id you gave is not a UUID. Run onex local init --tenant-id again with a UUID, or leave --tenant-id out."
+  lane_file_differs: "A different runtime lane file is already in place at {file}, and onex local init does not overwrite it. Move that file aside, then run onex local init again."
+  lane_file_readable_by_others: "The runtime lane file {file} can be read by other users, and onex only reads a private file. Run chmod 600 {file}, then run onex local init again."
+  lane_config_unreadable: "onex could not read {file}. Check that it is valid, or move it aside, then run onex local init again."
+  lane_config_source_taken: "{file} already selects another source for the overlay, and onex local init will not change it. Remove its config_source line, then run onex local init again."
+  dashboard_bind_format: "The dashboard bind setting must look like host:port, for example 127.0.0.1:8080. Fix dashboard.bind in your overlay file, then start the dashboard again."
+  dashboard_bind_port: "The dashboard bind port must be a number from 0 to 65535. Fix dashboard.bind in your overlay file, then start the dashboard again."
+  dashboard_bind_reserved: "The dashboard cannot use port {port}, because another onex service owns it. Choose a different port in dashboard.bind, then start the dashboard again."
+  dashboard_bind_host: "The dashboard can only listen on this computer. Set dashboard.bind to a local address such as 127.0.0.1:8080, then start the dashboard again."
+  # a25 words: setup and update
+  setup_runtime_failed: "onex setup could not finish its steps. Run onex doctor to see why, then run onex setup again."
+  update_installed_elsewhere: "uv finished, but this onex is still {now}, because the new version went to a different place. Run the installer again: {line}"
+  update_new_install_broken: "onex {target} was installed, but one of its commands cannot start. Run the installer again to repair it: {line}"
+  update_not_a_release: "The version you named is not a release version. Run onex update --to with a version such as 0.0.4, or leave --to out for the latest."
+  update_latest_unread: "Could not read the latest onex version from the package index. Check your connection, then run onex update again. Nothing was changed."
+  update_target_unread: "Could not read onex {target} from the package index. Check the version and your connection, then run onex update again. Nothing was changed."
   # a25 words: end
   answered_in: "answered in {seconds} s"
   # /resume (OMN-26620 AC32).

@@ -27,6 +27,7 @@ from omnibase_core.errors.model_onex_error import ModelOnexError
 from omnibase_core.models.event_bus.model_run_node_hosted import ModelRunNodeHosted
 from pydantic import SecretStr
 
+from omnimarket.cli.cli_failure import fail
 from omnimarket.handlers.handler_endpoint_catalog import HandlerEndpointCatalog
 from omnimarket.handlers.handler_endpoint_probe import HandlerModelProbe
 from omnimarket.handlers.routing import byok_provider_backends
@@ -124,7 +125,8 @@ def _run_through_runtime(request: ModelOnexSetupRequest) -> ModelOnexSetupResult
     try:
         produced = ModelRunNodeHosted.run(NODE_NAME, contract_path, payload, timeout_s)
     except ModelOnexError as error:
-        raise click.ClickException(error.message) from error
+        # The runtime's own text names paths and exception types: kept for support only.
+        fail("setup_runtime_failed", command="onex setup", detail=error.message)
     finally:
         discard_key(token)
     return ModelOnexSetupResult.model_validate(produced)

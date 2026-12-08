@@ -1046,7 +1046,8 @@ def metering_never_used(text: str) -> bool:
     """Whether `onex metering` refused because nothing was ever delegated
     here: no evidence store exists yet. That is no usage, not a fault; any
     other refusal still says the read failed."""
-    return "no local delegation evidence database" in text
+    # OMN-26620 amendment 25: the command says its plain sentence, not the database path.
+    return _say("metering_store_missing") in text
 
 
 #: No run costs, takes or counts more; past it the arithmetic overflows.

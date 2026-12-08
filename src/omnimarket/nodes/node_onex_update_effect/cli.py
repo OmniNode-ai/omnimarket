@@ -9,8 +9,10 @@ import sys
 import click
 from omnibase_core.errors.model_onex_error import ModelOnexError
 
+from omnimarket.cli.cli_failure import fail, log_detail
 from omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update import (
     HandlerOnexUpdate,
+    OnexUpdateRefusedError,
 )
 from omnimarket.nodes.node_onex_update_effect.models.model_onex_update import (
     EnumOnexDashboardAfterUpdate,
@@ -76,8 +78,11 @@ def update_command(
             click.echo("Nothing was changed.")
             return
         result = handler.apply(request, plan)
-    except ModelOnexError as error:
+    except OnexUpdateRefusedError as error:
+        log_detail("onex update", error.detail)
         raise click.ClickException(error.message) from error
+    except ModelOnexError as error:
+        fail("cli_failed_try_doctor", command="onex update", detail=error.message)
     click.echo(f"onex is now {plan.target}.")
     if result.dashboard is EnumOnexDashboardAfterUpdate.RESTARTED:
         click.echo("Your dashboard was restarted on the new version.")

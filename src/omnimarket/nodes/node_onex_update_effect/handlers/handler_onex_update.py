@@ -26,6 +26,7 @@ from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
+from omnimarket.cli.cli_failure import say
 from omnimarket.config.service_endpoints import service_endpoint_url
 from omnimarket.nodes.node_onex_update_effect.models.model_onex_update import (
     EnumOnexDashboardAfterUpdate,
@@ -62,6 +63,21 @@ for name in cli.list_commands(ctx):
 """
 
 
+class OnexUpdateRefusedError(ModelOnexError):
+    """An update that stopped, with one plain onex sentence in ``message``.
+
+    Every refusal the update raises itself is plain (OMN-26620 amendment 25, AC168), so the
+    command shows ``message`` as it is. What was observed (a path, another program's stderr, a
+    URL) is in ``detail``, for ~/.onex/logs/onex.log and never for the screen. A
+    ``ModelOnexError`` that is not this one is not known to be plain: the command shows its
+    generic sentence and logs the text.
+    """
+
+    def __init__(self, message: str, *, detail: str = "") -> None:
+        super().__init__(message)
+        self.detail = detail
+
+
 class HandlerOnexUpdate:
     """Handler for ``node_onex_update_effect``."""
 
@@ -83,14 +99,16 @@ class HandlerOnexUpdate:
         versions = self._installed_versions()
         installed = versions.get(PACKAGE)
         if installed is None:
-            raise ModelOnexError(self._not_ours())
+            raise OnexUpdateRefusedError(self._not_ours())
         index_url = request.index_url or f"{service_endpoint_url('pypi.base_url')}/pypi"
         base = f"{index_url.rstrip('/')}/{PACKAGE}"
         target = request.target or self._latest(base)
         try:
             old, new = Version(installed), Version(target)
         except InvalidVersion as error:
-            raise ModelOnexError(f"{target!r} is not a release version.") from error
+            raise OnexUpdateRefusedError(
+                say("update_not_a_release"), detail=f"{target!r}: {error}"
+            ) from error
         target = str(new)  # v1.0.1 and 1.0.1 are one release, installed as one
         if new == old:
             status = EnumOnexUpdateStatus.CURRENT
@@ -136,18 +154,23 @@ class HandlerOnexUpdate:
                 if now
                 else f"Run the installer again: {INSTALL_LINE}"
             )
-            raise ModelOnexError(f"uv could not install onex {plan.target}. {state}")
+            raise OnexUpdateRefusedError(
+                f"uv could not install onex {plan.target}. {state}"
+            )
         if now != plan.target:
-            raise ModelOnexError(
-                f"uv finished, but this onex is still {now}: it installed somewhere"
-                f" else than {self._env}. Run the installer again: {INSTALL_LINE}"
+            raise OnexUpdateRefusedError(
+                say("update_installed_elsewhere", now=now, line=INSTALL_LINE),
+                detail=f"this onex is {now}; the install went somewhere else than {self._env}",
             )
         onex = str(self._env / "bin" / "onex")
         broken = self._broken_command()
         if broken:
-            raise ModelOnexError(
-                f"onex {plan.target} was installed but {broken}. Go back with:"
-                f" {self._way_back(command, plan)}"
+            raise OnexUpdateRefusedError(
+                say("update_new_install_broken", target=plan.target, line=INSTALL_LINE),
+                detail=(
+                    f"onex {plan.target} was installed but {broken}. Go back with:"
+                    f" {self._way_back(command, plan)}"
+                ),
             )
         dashboard = EnumOnexDashboardAfterUpdate.NOT_RUNNING
         if dashboard_was_running:
@@ -221,9 +244,9 @@ class HandlerOnexUpdate:
             requirements = list(receipt["tool"]["requirements"])
             names = {canonicalize_name(item["name"]) for item in requirements}
         except (OSError, tomllib.TOMLDecodeError, KeyError, TypeError) as error:
-            raise ModelOnexError(self._not_ours()) from error
+            raise OnexUpdateRefusedError(self._not_ours()) from error
         if PACKAGE not in names:
-            raise ModelOnexError(self._not_ours())
+            raise OnexUpdateRefusedError(self._not_ours())
         return requirements
 
     def _added_requirements(self) -> list[str]:
@@ -234,7 +257,7 @@ class HandlerOnexUpdate:
             if canonicalize_name(name) == PACKAGE:
                 continue
             if set(item) - _CARRIED_KEYS:
-                raise ModelOnexError(
+                raise OnexUpdateRefusedError(
                     f"The package {name} was added to onex from a local or git"
                     " source, which an update would lose. Remove it first, then add"
                     " it again after the update."
@@ -270,7 +293,7 @@ class HandlerOnexUpdate:
         try:
             response = httpx.get(url, timeout=20, follow_redirects=True)
         except ImportError as error:  # httpx lacks what this proxy needs
-            raise ModelOnexError(
+            raise OnexUpdateRefusedError(
                 "onex update cannot use your SOCKS proxy. Unset the variable that sets"
                 " it (ALL_PROXY, all_proxy, HTTPS_PROXY or https_proxy), or update"
                 f" with the installer: {INSTALL_LINE}. Nothing was changed."
@@ -285,9 +308,8 @@ class HandlerOnexUpdate:
         try:
             return str(self._get(f"{base}/json")["version"])
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
-            raise ModelOnexError(
-                f"Could not read the latest onex version from {base}/json. Check your"
-                " connection and run onex update again. Nothing was changed."
+            raise OnexUpdateRefusedError(
+                say("update_latest_unread"), detail=f"{base}/json: {error!r}"
             ) from error
 
     def _pins(self, base: str, target: str) -> dict[str, str]:
@@ -299,8 +321,8 @@ class HandlerOnexUpdate:
                 raise ValueError("requires_dist is not a list")
             requirements = [Requirement(str(item)) for item in declared]
         except (httpx.HTTPError, ValueError, KeyError, InvalidRequirement) as error:
-            raise ModelOnexError(
-                f"Could not read onex {target} from {url}. Nothing was changed."
+            raise OnexUpdateRefusedError(
+                say("update_target_unread", target=target), detail=f"{url}: {error!r}"
             ) from error
         return {
             canonicalize_name(requirement.name): specifier.version
@@ -323,7 +345,7 @@ class HandlerOnexUpdate:
             if found
             else "uv was not found."
         )
-        raise ModelOnexError(
+        raise OnexUpdateRefusedError(
             f"{problem} Run the installer to update onex: {INSTALL_LINE}"
         )
 

@@ -31,7 +31,20 @@ _LOOPBACK_NAMES = frozenset({network_host("loopback.name")})
 
 
 class DashboardBindError(ValueError):
-    """``dashboard.bind`` names a value the local dashboard must not bind."""
+    """``dashboard.bind`` names a value the local dashboard must not bind.
+
+    ``str(error)`` is one plain onex sentence (OMN-26620 amendment 25, AC168); ``word`` names it
+    in tui_design.yaml and ``values`` fills it in. The value the person typed, and the parser's
+    own words, are in ``detail``, for ~/.onex/logs/onex.log and never for the screen.
+    """
+
+    def __init__(self, word: str, *, detail: str = "", **values: object) -> None:
+        from omnimarket.cli.cli_failure import say
+
+        super().__init__(say(word, **values))
+        self.word = word
+        self.detail = detail
+        self.values = values
 
 
 DASHBOARD_TOKEN_FILE_ENV = "ONEX_DASHBOARD_TOKEN_FILE"
@@ -126,32 +139,45 @@ def resolve_dashboard_bind(overlay: Mapping[str, object] | None) -> tuple[str, i
     if bind is None:
         return _DEFAULT_HOST, 0
     if not isinstance(bind, str) or ":" not in bind:
-        raise DashboardBindError(f"dashboard.bind must be host:port, got {bind!r}")
+        raise DashboardBindError(
+            "dashboard_bind_format",
+            detail=f"dashboard.bind must be host:port, got {bind!r}",
+        )
     host, _, port_text = bind.rpartition(":")
     host = host.strip("[]")
     try:
         port = int(port_text)
     except ValueError as exc:
         raise DashboardBindError(
-            f"dashboard.bind port is not a number: {bind!r}"
+            "dashboard_bind_port",
+            detail=f"dashboard.bind port is not a number: {bind!r}",
         ) from exc
     if not 0 <= port <= 65535:
-        raise DashboardBindError(f"dashboard.bind port is out of range: {bind!r}")
+        raise DashboardBindError(
+            "dashboard_bind_port",
+            detail=f"dashboard.bind port is out of range: {bind!r}",
+        )
     if port == _STANDALONE_API_PORT:
         raise DashboardBindError(
-            f"dashboard.bind may not use port {_STANDALONE_API_PORT}: the standalone "
-            "projection API and the OmniDash bridge own it"
+            "dashboard_bind_reserved",
+            detail=(
+                f"dashboard.bind may not use port {_STANDALONE_API_PORT}: the standalone "
+                "projection API and the OmniDash bridge own it"
+            ),
+            port=_STANDALONE_API_PORT,
         )
     if host not in _LOOPBACK_NAMES:
         try:
             ipaddress.ip_address(host)
         except ValueError as exc:
             raise DashboardBindError(
-                f"dashboard.bind host is not an address: {bind!r}"
+                "dashboard_bind_host",
+                detail=f"dashboard.bind host is not an address: {bind!r}",
             ) from exc
         if not is_loopback_host(host):
             raise DashboardBindError(
-                f"dashboard.bind must name a loopback interface, got {host!r}"
+                "dashboard_bind_host",
+                detail=f"dashboard.bind must name a loopback interface, got {host!r}",
             )
     return host, port
 

@@ -82,7 +82,18 @@ class MeteringRecordsUnavailableError(RuntimeError):
     run here" and "the evidence store is unreadable" are different answers and
     a metering readout that conflates them reports a confident zero for a
     broken install.
+
+    ``str(error)`` is one plain onex sentence (OMN-26620 amendment 25, AC168). What SQLite
+    said, and the database path, are in ``detail``, for ~/.onex/logs/onex.log and never for
+    the screen. ``word`` names the sentence in tui_design.yaml.
     """
+
+    def __init__(self, word: str, *, detail: str = "") -> None:
+        from omnimarket.cli.cli_failure import say
+
+        super().__init__(say(word))
+        self.word = word
+        self.detail = detail
 
 
 def default_metering_db_path() -> Path:
@@ -102,14 +113,16 @@ def _to_record(row: sqlite3.Row) -> ModelMeteringRecord | None:
 def _iter_rows(db_path: Path) -> Iterator[sqlite3.Row]:
     if not db_path.exists():
         raise MeteringRecordsUnavailableError(
-            f"no local delegation evidence database at {db_path}"
+            "metering_store_missing",
+            detail=f"no local delegation evidence database at {db_path}",
         )
     # Query-only: a readout must not be able to damage the evidence (OMN-25070).
     try:
         conn = connect_existing_for_read(db_path)
     except sqlite3.Error as exc:
         raise MeteringRecordsUnavailableError(
-            f"cannot open the local delegation evidence database at {db_path}: {exc}"
+            "metering_store_unreadable",
+            detail=f"cannot open the local delegation evidence database at {db_path}: {exc}",
         ) from exc
     try:
         conn.row_factory = sqlite3.Row
@@ -129,7 +142,8 @@ def _iter_rows(db_path: Path) -> Iterator[sqlite3.Row]:
             cursor = conn.execute(select)
         except sqlite3.Error as exc:
             raise MeteringRecordsUnavailableError(
-                f"cannot read delegation_events from {db_path}: {exc}"
+                "metering_store_unreadable",
+                detail=f"cannot read delegation_events from {db_path}: {exc}",
             ) from exc
         yield from cursor
     finally:

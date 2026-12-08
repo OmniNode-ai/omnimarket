@@ -36,6 +36,8 @@ from uuid import UUID
 import click
 import yaml
 
+from omnimarket.cli.cli_failure import fail
+from omnimarket.cli.cli_identity_failure import fail_identity
 from omnimarket.handlers.dashboard_start_faults import (
     help_all_option,
     serve_foreground,
@@ -118,19 +120,21 @@ def init_command(
             # Refused rather than slugified: an identity that is not a UUID
             # cannot be confirmed against the registry mirror, so accepting one
             # here would only move the failure to the first evidence write.
-            raise click.ClickException(
-                f"--tenant-id must be a UUID; got {tenant_id!r}"
-            ) from exc
+            fail(
+                "local_tenant_id_not_uuid",
+                command="onex local init",
+                detail=f"--tenant-id {tenant_id!r}: {exc}",
+            )
     try:
         identity = mint_local_tenant_identity(
             db_path=resolved_store, tenant_uuid=parsed, tenant_slug=tenant_slug
         )
     except LocalTenantIdentityError as exc:
-        raise click.ClickException(str(exc)) from exc
+        fail_identity(exc, command="onex local init")
     try:
         lane = declare_local_runtime_lane()
     except LocalRuntimeLaneError as exc:
-        raise click.ClickException(str(exc)) from exc
+        fail(exc.word, command="onex local init", detail=exc.detail, **exc.values)
     _render(identity, store=resolved_store, as_json=as_json, lane=lane)
 
 
@@ -149,7 +153,7 @@ def identity_command(store: Path | None, as_json: bool) -> None:
     try:
         identity = read_local_tenant_identity(db_path=resolved_store)
     except LocalTenantIdentityError as exc:
-        raise click.ClickException(str(exc)) from exc
+        fail_identity(exc, command="onex local identity")
     if identity is None:
         raise click.ClickException(
             "this install has never minted a tenant identity. Run "
@@ -199,7 +203,7 @@ def dashboard_command(ctx: click.Context, overlay_path: Path | None) -> None:
     try:
         host, port = resolve_dashboard_bind(overlay)
     except DashboardBindError as exc:
-        raise click.ClickException(str(exc)) from exc
+        fail(exc.word, command="onex dashboard", detail=exc.detail, **exc.values)
     serve_foreground(
         host,
         port,
