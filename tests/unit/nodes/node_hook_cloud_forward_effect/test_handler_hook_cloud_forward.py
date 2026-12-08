@@ -329,7 +329,7 @@ def test_a_file_token_reference_reads_an_owner_only_file(tmp_path: Path) -> None
     os.chmod(secret, 0o600)
     token = RefIngestToken(environ={}, home=tmp_path)
     assert token.token("file:.config/onex/door.env#DOOR_TOKEN") == "tok-1"
-    os.chmod(secret, 0o644)
+    os.chmod(secret, 0o640)
     with pytest.raises(IngestTokenUnavailableError, match="chmod 600"):
         RefIngestToken(environ={}, home=tmp_path).token(
             "file:.config/onex/door.env#DOOR_TOKEN"

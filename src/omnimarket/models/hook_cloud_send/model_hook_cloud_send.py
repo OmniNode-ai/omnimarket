@@ -48,15 +48,18 @@ class ProtocolIngestTransport(Protocol):
 
     def post(
         self, url: str, token: str, body: bytes, timeout_s: float
-    ) -> ModelIngestReply: ...
+    ) -> ModelIngestReply:
+        """Post the body to the url under the token; raise OSError when no answer came."""
 
 
 class ProtocolIngestToken(Protocol):
     """The door token a reference names. ``invalidate`` drops a cached value the door refused."""
 
-    def token(self, token_ref: str) -> str: ...
+    def token(self, token_ref: str) -> str:
+        """Return the token value the reference names."""
 
-    def invalidate(self) -> None: ...
+    def invalidate(self) -> None:
+        """Drop the cached token."""
 
 
 __all__ = [

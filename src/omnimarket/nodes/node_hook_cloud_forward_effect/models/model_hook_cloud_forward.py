@@ -61,7 +61,8 @@ class ProtocolHookSource(Protocol):
         positions: dict[int, int] | None,
         start_ms: int,
         max_records: int,
-    ) -> ModelSourceRead: ...
+    ) -> ModelSourceRead:
+        """Read up to max_records from the topic at the saved positions or from start_ms."""
 
 
 __all__ = [
