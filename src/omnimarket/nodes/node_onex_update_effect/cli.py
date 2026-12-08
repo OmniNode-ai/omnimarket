@@ -9,7 +9,7 @@ import sys
 import click
 from omnibase_core.errors.model_onex_error import ModelOnexError
 
-from omnimarket.cli.cli_failure import fail, log_detail
+from omnimarket.handlers.cli_failure import fail, log_detail
 from omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update import (
     HandlerOnexUpdate,
     OnexUpdateRefusedError,

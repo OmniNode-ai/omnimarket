@@ -31,7 +31,7 @@ from omnibase_infra.gateway.models.model_gateway_api_key import (
 )
 from pydantic import SecretStr, ValidationError
 
-from omnimarket.cli import cli_failure
+from omnimarket.handlers import cli_failure
 from omnimarket.handlers.routing.byok_provider_backends import (
     ByokPlanNotPermittedError,
 )

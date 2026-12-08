@@ -236,7 +236,7 @@ class _Refusing:
         self._word = word
 
     def handle(self, _request: object) -> None:
-        from omnimarket.cli.cli_failure import say
+        from omnimarket.handlers.cli_failure import say
 
         raise ModelSetupRefusedError(say(self._word, file="~/.onex/x.yaml"))
 

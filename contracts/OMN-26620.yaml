@@ -34,7 +34,7 @@ requirements:
   - id: AC166
     statement: 'AC166: every onex TUI window (each ModalScreen) answers esc and ?, and ? in the theme picker opens the keys page with its picker keys; Falsifier: a test finds every ModalScreen in cli_tui.py and fails when one does not answer esc or ?, and fails on the pre-fix ThemePickScreen'
   - id: AC167
-    statement: 'AC167: every customer onex CLI command in omnimarket fails with one plain onex sentence through omnimarket.cli.cli_failure; it never shows the class name or text of an exception, an errno, a file path, a parser message, or the output of another program, and that text goes to ~/.onex/logs/onex.log; Falsifier: a static test over the 17 command modules fails when a command shows the name caught by an except, or captured output, including through str(), repr() or an f-string; one behaviour test per raw-text place plants the failure and fails if any raw text is shown'
+    statement: 'AC167: every customer onex CLI command in omnimarket fails with one plain onex sentence through omnimarket.handlers.cli_failure; it never shows the class name or text of an exception, an errno, a file path, a parser message, or the output of another program, and that text goes to ~/.onex/logs/onex.log; Falsifier: a static test over the 17 command modules fails when a command shows the name caught by an except, or captured output, including through str(), repr() or an f-string; one behaviour test per raw-text place plants the failure and fails if any raw text is shown'
   - id: AC168
     statement: 'AC168: every typed onex error a customer command prints is read at every raise site; each message that can carry raw text is plain words, and the others are listed as plain with the test that proves them; Falsifier: a test fails when a listed plain type has no proving test, and a planted failure fails when a model key refusal, model setup refusal, metering or update refusal shows its raw text'
   - id: AC170
@@ -171,7 +171,7 @@ dod_evidence:
     check_value: uv run pytest tests/unit/nodes/node_onex_setup_effect/test_windows_keys_omn26620_a25.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
 - id: dod-omn26620-ac167
-  description: 'AC167: every customer onex CLI command in omnimarket fails with one plain onex sentence through omnimarket.cli.cli_failure; it never shows the class name or text of an exception, an errno, a file path, a parser message, or the output of another program, and that text goes to ~/.onex/logs/onex.log.'
+  description: 'AC167: every customer onex CLI command in omnimarket fails with one plain onex sentence through omnimarket.handlers.cli_failure; it never shows the class name or text of an exception, an errno, a file path, a parser message, or the output of another program, and that text goes to ~/.onex/logs/onex.log.'
   source: manual
   binds_ac:
   - AC167

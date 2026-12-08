@@ -29,9 +29,9 @@ from typing import Any, Literal, NoReturn
 import click
 import yaml
 
-from omnimarket.cli.cli_failure import fail
-from omnimarket.cli.cli_identity_failure import fail_identity
 from omnimarket.handlers import metering_task_words as words
+from omnimarket.handlers.cli_failure import fail
+from omnimarket.handlers.cli_identity_failure import fail_identity
 from omnimarket.local_deployment.tenant_identity import (
     LocalTenantIdentityError,
     require_local_tenant_identity,

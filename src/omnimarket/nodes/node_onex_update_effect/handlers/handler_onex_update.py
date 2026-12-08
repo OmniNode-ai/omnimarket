@@ -26,8 +26,8 @@ from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
-from omnimarket.cli.cli_failure import say
 from omnimarket.config.service_endpoints import service_endpoint_url
+from omnimarket.handlers.cli_failure import say
 from omnimarket.nodes.node_onex_update_effect.models.model_onex_update import (
     EnumOnexDashboardAfterUpdate,
     EnumOnexUpdateStatus,

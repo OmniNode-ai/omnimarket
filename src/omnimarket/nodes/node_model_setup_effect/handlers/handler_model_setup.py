@@ -40,7 +40,7 @@ from urllib.parse import urlparse
 import yaml
 from omnibase_infra.models.pricing.model_pricing_table import ModelPricingTable
 
-from omnimarket.cli.cli_failure import log_detail, say, shown_path
+from omnimarket.handlers.cli_failure import log_detail, say, shown_path
 from omnimarket.handlers.delegation_first_choice import (
     clear_first_choice,
     read_first_choice,

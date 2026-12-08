@@ -37,7 +37,7 @@ import yaml
 from omnibase_spi.protocols.storage import ProtocolOverlayStore
 from pydantic import JsonValue
 
-from omnimarket.cli.cli_failure import fail, log_detail, say
+from omnimarket.handlers.cli_failure import fail, log_detail, say
 from omnimarket.handlers.node_overlay_reader import (
     OVERLAY_ROOTS_ENV,
     find_node_overlay,

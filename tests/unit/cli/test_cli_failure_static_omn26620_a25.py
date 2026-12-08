@@ -5,7 +5,7 @@
 AC167 (a): over the customer command modules, a command that shows the name caught by an
 ``except`` (bare, in ``str()``, ``repr()``, an f-string or an attribute), or captured output
 (``err``, ``stderr``, ``output`` ...), fails this test, unless it goes through
-``omnimarket.cli.cli_failure`` or the caught type is a typed onex error listed in
+``omnimarket.handlers.cli_failure`` or the caught type is a typed onex error listed in
 ``PLAIN_TYPES`` with the test that proves its message plain.
 
 AC170: a failure sentence written as a literal in a command module fails this test unless it was

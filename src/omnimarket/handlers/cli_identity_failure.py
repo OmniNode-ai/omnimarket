@@ -13,7 +13,7 @@ from typing import NoReturn
 
 import click
 
-from omnimarket.cli.cli_failure import log_detail
+from omnimarket.handlers.cli_failure import log_detail
 from omnimarket.handlers.local_identity_refusal import LocalTenantIdentityError
 
 

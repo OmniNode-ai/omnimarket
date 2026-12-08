@@ -20,8 +20,8 @@ import pytest
 from click.testing import CliRunner
 
 from omnimarket.cli import cli_secret
-from omnimarket.cli.cli_failure import LOG_NAME
 from omnimarket.handlers import handler_model_keys as model_keys
+from omnimarket.handlers.cli_failure import LOG_NAME
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 
 _RAW_PLANTS = (

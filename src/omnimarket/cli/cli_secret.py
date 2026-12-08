@@ -51,7 +51,7 @@ from pydantic import SecretStr, ValidationError
 
 import omnimarket.nodes.node_claude_review_gateway_effect.handlers.handler_lab_host_bus_lane as lane_reader
 import omnimarket.nodes.node_review_key_credit_probe_effect.handlers.handler_review_key_credit_probe as key_probe
-from omnimarket.cli import cli_failure
+from omnimarket.handlers import cli_failure
 from omnimarket.handlers import handler_model_keys as model_keys
 from omnimarket.handlers import model_provider_labels as provider_labels
 from omnimarket.handlers.model_default_listing import listed_default_model

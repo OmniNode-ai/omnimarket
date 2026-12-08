@@ -28,8 +28,8 @@ from omnibase_core.enums.enum_core_error_code import EnumCoreErrorCode
 from omnibase_core.errors.model_onex_error import ModelOnexError
 
 from omnimarket.cli import cli_secret
-from omnimarket.cli.cli_failure import LOG_NAME
 from omnimarket.handlers import handler_model_keys as model_keys
+from omnimarket.handlers.cli_failure import LOG_NAME
 from omnimarket.handlers.routing.gateway_tenant_key_client import (
     refusals_as_click_messages,
 )

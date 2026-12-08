@@ -13,7 +13,7 @@ import sqlite3
 from datetime import UTC
 from typing import TYPE_CHECKING, Any
 
-from omnimarket.cli import cli_failure
+from omnimarket.handlers import cli_failure
 from omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_tenant_credentials_store import (
     apply_credential_registered,
 )
