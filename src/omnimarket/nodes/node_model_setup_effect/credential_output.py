@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: MIT
 """Non-secret CLI view of canonical credential registration metadata."""
 
+import hashlib
 from datetime import UTC, datetime
+from typing import TypedDict
 
 from omnimarket.enums.enum_credential_expiry_warning import EnumCredentialExpiryWarning
 from omnimarket.models.model_inference_credential_create_request import (
@@ -54,6 +56,31 @@ def registration_metadata(
             ("connection_id", request.connection_id),
         )
         if value is not None
+    }
+
+
+class RegistrationEventFields(TypedDict):
+    """The non-secret fields a credential-registered event carries (OMN-27008)."""
+
+    metadata: dict[str, str]
+    fingerprint: str
+    set_at: datetime
+
+
+def registration_event_fields(
+    request: ModelInferenceCredentialCreateRequest, plan: str | None, model: str | None
+) -> RegistrationEventFields:
+    """Routing metadata, the key's fingerprint and the save time, never the key.
+
+    The fingerprint is the first 8 hex characters of sha256(value), the local
+    secret store's rule (OMN-19985): enough to tell two keys apart, never enough
+    to recover one. ``set_at`` is the save time in UTC.
+    """
+    value = request.key_value.get_secret_value()
+    return {
+        "metadata": registration_metadata(request, plan, model),
+        "fingerprint": hashlib.sha256(value.encode("utf-8")).hexdigest()[:8],
+        "set_at": datetime.now(UTC),
     }
 
 

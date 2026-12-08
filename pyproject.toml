@@ -294,6 +294,9 @@ dependencies = [
     # not a new addition to the resolved dependency set.
     "jsonschema>=4.18.0",
     "cryptography>=50.0.1,<51.0.0",
+    # libsodium sealed box (crypto_box_seal) for the org Actions secret PUT of
+    # node_github_repo_write_effect; `cryptography` has no XSalsa20 box.
+    "pynacl>=1.5.0,<2.0.0",
     # age (X25519) client-side encryption of topic archives before they leave
     # the host; the archiver holds only the public recipient.
     "pyrage>=1.4.0,<2.0.0",
@@ -999,6 +1002,7 @@ node_lab_sli_collect_effect = "omnimarket.nodes.node_lab_sli_collect_effect"
 node_lab_sli_compute = "omnimarket.nodes.node_lab_sli_compute"
 node_lab_sli_schedule_compute = "omnimarket.nodes.node_lab_sli_schedule_compute"
 node_lab_ssh_probe_compute = "omnimarket.nodes.node_lab_ssh_probe_compute"
+node_lab_stack_reaper_effect = "omnimarket.nodes.node_lab_stack_reaper_effect"
 node_lab_state_alarm_effect = "omnimarket.nodes.node_lab_state_alarm_effect"
 node_lab_state_alarm_scheduled_effect = "omnimarket.nodes.node_lab_state_alarm_scheduled_effect"
 node_lab_story_log_effect = "omnimarket.nodes.node_lab_story_log_effect"
@@ -1072,6 +1076,7 @@ node_ledger_hash_compute = "omnimarket.nodes.node_ledger_hash_compute"
 node_ledger_hold_verdict_effect = "omnimarket.nodes.node_ledger_hold_verdict_effect"
 node_ledger_orchestrator = "omnimarket.nodes.node_ledger_orchestrator"
 node_ledger_outbox_drain_effect = "omnimarket.nodes.node_ledger_outbox_drain_effect"
+node_ledger_outbox_settle_effect = "omnimarket.nodes.node_ledger_outbox_settle_effect"
 node_ledger_reconcile_command_compute = "omnimarket.nodes.node_ledger_reconcile_command_compute"
 node_ledger_reconcile_compute = "omnimarket.nodes.node_ledger_reconcile_compute"
 node_ledger_reconcile_effect = "omnimarket.nodes.node_ledger_reconcile_effect"
@@ -1570,10 +1575,12 @@ node_tech_debt_sweep_orchestrator = "omnimarket.nodes.node_tech_debt_sweep_orche
 node_temp_retention_effect = "omnimarket.nodes.node_temp_retention_effect"
 node_temporal_health_alarm_effect = "omnimarket.nodes.node_temporal_health_alarm_effect"
 node_tenant_api_key_effect = "omnimarket.nodes.node_tenant_api_key_effect"
+node_tenant_api_keys_http = "omnimarket.nodes.node_tenant_api_keys_http"
 node_tenant_cli_effect = "omnimarket.nodes.node_tenant_cli_effect"
 node_tenant_delegations_read_effect = "omnimarket.nodes.node_tenant_delegations_read_effect"
 node_tenant_outbox_flush_effect = "omnimarket.nodes.node_tenant_outbox_flush_effect"
 node_tenant_outbox_flush_scheduled_effect = "omnimarket.nodes.node_tenant_outbox_flush_scheduled_effect"
+node_tenant_plan_assign_effect = "omnimarket.nodes.node_tenant_plan_assign_effect"
 node_tenant_provision_effect = "omnimarket.nodes.node_tenant_provision_effect"
 node_tenant_savings_read_effect = "omnimarket.nodes.node_tenant_savings_read_effect"
 node_tenant_topic_provision_effect = "omnimarket.nodes.node_tenant_topic_provision_effect"
@@ -1672,6 +1679,7 @@ node_work_ledger_reader_effect = "omnimarket.nodes.node_work_ledger_reader_effec
 node_work_ledger_reducer_compute = "omnimarket.nodes.node_work_ledger_reducer_compute"
 node_work_ledger_reducer_scheduled_effect = "omnimarket.nodes.node_work_ledger_reducer_scheduled_effect"
 node_work_ledger_render_effect = "omnimarket.nodes.node_work_ledger_render_effect"
+node_work_ledger_republish_compute = "omnimarket.nodes.node_work_ledger_republish_compute"
 node_work_ledger_runtime_inventory_effect = "omnimarket.nodes.node_work_ledger_runtime_inventory_effect"
 node_work_ledger_seam_counter_compute = "omnimarket.nodes.node_work_ledger_seam_counter_compute"
 node_work_ledger_seq_gap_effect = "omnimarket.nodes.node_work_ledger_seq_gap_effect"
@@ -2375,6 +2383,8 @@ ignore = [
 "src/omnimarket/nodes/node_legacy_worktree_audit_effect/handlers/handler_legacy_worktree_audit.py" = ["T201"]
 "src/omnimarket/nodes/node_claude_pool_refill_effect/runtime_claude_pool_refill.py" = ["T201"]
 "src/omnimarket/nodes/node_lab_host_key_distribution_effect/runtime_lab_host_key_distribution.py" = ["T201"]
+# The reaper pass prints its decision lines to stdout for the timer journal.
+"src/omnimarket/nodes/node_lab_stack_reaper_effect/runtime_lab_stack_reaper.py" = ["T201"]
 "src/omnimarket/nodes/node_read_only_principal_effect/runtime_read_only_principal.py" = ["T201"]
 "src/omnimarket/nodes/node_friction_synthesis_effect/runtime_friction_synthesis_cli.py" = ["T201"]
 "src/omnimarket/nodes/node_host_drain_effect/runtime_host_drain.py" = ["T201"]
