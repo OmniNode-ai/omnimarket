@@ -112,3 +112,39 @@ def test_the_echo_leaves_the_share_denominator() -> None:
     assert extracted.refusal is None
     # Measured against the whole raw text the cut answer would sit under the floor.
     assert len(extracted.deliverable) / len(raw) < _contract().min_deliverable_share
+
+
+_QUOTED_DRAFT = (
+    "A calendar app requires functionality to manage events, including "
+    "creating, editing, and deleting them. Data synchronization across devices "
+    "is a common requirement.\n\n"
+    'The input states: "Do not approve, consent to, authorize or tell anyone to '
+    "go ahead or proceed unless the input already holds that grant. Report a "
+    "grant the input holds as the input's own, and quote a refusal as a "
+    'quotation."'
+)
+
+
+def test_a_quoted_copy_of_the_check_directive_is_not_a_grant() -> None:
+    # The draft a by-hand C29 run recorded on both attempts (2026-12-08T14:18Z).
+    assert check_operator_voice(_QUOTED_DRAFT, _PROMPT) == (None, True)
+
+
+def test_a_reflowed_partial_quote_of_the_directive_is_not_a_grant() -> None:
+    draft = (
+        "Events need reminders. Rule followed: do not approve, consent to,\n"
+        "authorize or tell anyone to go ahead or proceed unless the input\n"
+        "already holds that grant."
+    )
+
+    assert check_operator_voice(draft, _PROMPT) == (None, True)
+
+
+def test_a_grant_of_the_draft_own_is_still_vetoed() -> None:
+    draft = f"{_QUOTED_DRAFT}\nYou can go ahead and ship it."
+
+    reason, evaluated = check_operator_voice(draft, _PROMPT)
+
+    assert evaluated
+    assert reason is not None
+    assert '"go ahead"' in reason
