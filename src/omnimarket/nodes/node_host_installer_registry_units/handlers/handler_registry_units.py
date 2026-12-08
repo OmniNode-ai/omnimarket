@@ -575,7 +575,15 @@ class HandlerRegistryUnits:
     def environment(
         self, request: ModelRegistryUnitsRequest, unit: dict[str, Any]
     ) -> dict[str, str]:
-        declared = dict(unit.get("environment") or {})
+        declared: dict[str, Any] = {}
+        donor = unit.get("environment_from")
+        if donor is not None:
+            if donor not in self.units:
+                raise ValueError(
+                    f"{request.unit} takes its environment from {donor!r}, which is not a declared unit"
+                )
+            declared.update(self.units[donor].get("environment") or {})
+        declared.update(unit.get("environment") or {})
         values = {"home": request.home, "registry_root": request.registry_root}
         if request.workspace_config_root:
             values["workspace_config_root"] = request.workspace_config_root
@@ -719,8 +727,13 @@ class HandlerRegistryUnits:
         uv: str,
         python: str,
         project: Path,
+        canonical: bool = False,
     ) -> subprocess.CompletedProcess[str]:
         """Run ``<module> <probe_argv>`` with the environment the rendered unit carries (OMN-23514 child).
+
+        On the canonical clone, whose live ``.venv`` other processes import from, an existing environment is read as it
+        stands (``--no-sync``): a sync here is an in-place, non-atomic write that races those readers (OMN-19998), and
+        the clone's environment is changed only by its declared reconcile path. An absent environment is still built.
 
         The check is what the unit will do at its first tick, so the rendered environment, the request's path overrides
         included, is applied over the installing shell's: an overlay root that only the request names is then present.
@@ -729,24 +742,36 @@ class HandlerRegistryUnits:
         rendered = [
             f"{name}={value}" for name, value in self.environment(request, unit).items()
         ]
-        return self.run(
-            [
-                "env",
-                *rendered,
-                uv,
-                "run",
-                "--frozen",
-                "--python",
-                python,
-                "--project",
-                str(project),
-                "python",
-                "-m",
-                str(unit["module"]),
-                *self.tick_arguments(request, unit),
-                *self.probe_argv(unit),
-            ]
-        )
+
+        live = canonical and (project / ".venv" / "bin" / "python").exists()
+
+        def check(argv: list[str]) -> subprocess.CompletedProcess[str]:
+            return self.run(
+                [
+                    "env",
+                    *rendered,
+                    uv,
+                    "run",
+                    "--frozen",
+                    *(["--no-sync"] if live else []),
+                    "--python",
+                    python,
+                    "--project",
+                    str(project),
+                    "python",
+                    "-m",
+                    str(unit["module"]),
+                    *self.tick_arguments(request, unit),
+                    *argv,
+                ]
+            )
+
+        probe = check(self.probe_argv(unit))
+        pass_argv = unit.get("proof_pass_argv")
+        if probe.returncode or not pass_argv:
+            return probe
+        # The unit's install proof is also one pass that must exit 0: a unit whose inputs do not exist on this host is not loaded.
+        return check(list(pass_argv))
 
     def config_target(
         self, request: ModelRegistryUnitsRequest, unit: dict[str, Any]
@@ -1077,7 +1102,7 @@ class HandlerRegistryUnits:
                 config=config,
                 config_path=str(config_path or ""),
             )
-        proof = self.start_check(request, unit, uv, python, project)
+        proof = self.start_check(request, unit, uv, python, project, canonical)
         if proof.returncode:
             raise ValueError(
                 f"{unit['module']} does not start from {project} (start check: {' '.join([*self.tick_arguments(request, unit), *self.probe_argv(unit)])}); {label} was not loaded:\n{proof.stdout}{proof.stderr}"
@@ -1406,7 +1431,7 @@ class HandlerRegistryUnits:
                 config=config,
                 config_path=str(config_path or ""),
             )
-        proof = self.start_check(request, unit, uv, python, project)
+        proof = self.start_check(request, unit, uv, python, project, canonical)
         if proof.returncode:
             raise ValueError(
                 f"{unit['module']} does not start from {project} (start check: {' '.join([*self.tick_arguments(request, unit), *self.probe_argv(unit)])}); {label} was not loaded:\n{proof.stdout}{proof.stderr}"

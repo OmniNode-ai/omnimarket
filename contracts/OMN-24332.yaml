@@ -9,6 +9,18 @@ summary: 'On the dev runtime the intent classification writer (HandlerProjection
 is_seam_ticket: true
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn24332-ac1:
+    - label: AC1
+      criterion_hash: f5964ec23e2eb9d495a4264840cd6e00353d57d5918c776640f5ec1c8329764c
+      proposed_by: lane=dod-closeout-bind-2026-12-04T0345Z-c3
+      accepted_by: lane=dod-closeout-accept-2026-12-04T0345Z-c3
+    dod-omn24332-ac2:
+    - label: AC2
+      criterion_hash: db07061c28cf540baba6553cc646981aef8c52b2e65ecc86f7d30bef6d0d4f96
+      proposed_by: lane=dod-closeout-bind-2026-12-04T0345Z-c3
+      accepted_by: lane=dod-closeout-accept-2026-12-04T0345Z-c3
 requirements:
 - id: req-omn24332-failure-notice-declined
   statement: The intent classification writer declines a runtime failure notice and still dead-letters a payload that is neither a classified intent nor a notice.
@@ -59,6 +71,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/test_projection_intent_classification_failure_notice.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
+- id: dod-omn24332-ac1-runner
+  description: 'AC1 on the standalone runner path: the runner given the runtime''s own failure notice declines it and writes nothing, and the same runner still projects a real classified-intent event.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/test_projection_intent_classification_failure_notice.py -q -n 0 --no-cov -p no:cacheprovider -k "runner"
+    cwd: .
 - id: dod-omn24332-integration-proof
   description: the writer tests run on a lab host at the pushed head; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check
   source: manual
@@ -66,3 +87,4 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24332 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_projection_intent_classification_failure_notice.py -q --no-cov
+    cwd: .
