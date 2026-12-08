@@ -44,6 +44,7 @@ from omnimarket.handlers.rules_unit_roots import (
     pinned_plugin_cache_version,
     under_worktrees,
 )
+from omnimarket.handlers.venv_build_aside import fingerprint, refresh_aside
 from omnimarket.models.overlay_keys import ModelLabHostsTable
 from omnimarket.nodes.node_host_installer_registry_units.handlers.dev_host_unit import (
     Applier,
@@ -742,26 +743,43 @@ class HandlerRegistryUnits:
         rendered = [
             f"{name}={value}" for name, value in self.environment(request, unit).items()
         ]
+        # OMN-19998: ``uv run`` syncs <project>/.venv in place, and a process importing mid-sync fails with
+        # ModuleNotFoundError. A project with a lock gets its environment built beside the live one and swapped in; the
+        # probe then runs against it without syncing.
+        managed = fingerprint(project, python) is not None
+        if managed:
+            failed = refresh_aside(self.run, uv, python, project)
+            if failed is not None:
+                return failed
         live = canonical and (project / ".venv" / "bin" / "python").exists()
-        return self.run(
-            [
-                "env",
-                *rendered,
-                uv,
-                "run",
-                "--frozen",
-                *(["--no-sync"] if live else []),
-                "--python",
-                python,
-                "--project",
-                str(project),
-                "python",
-                "-m",
-                str(unit["module"]),
-                *self.tick_arguments(request, unit),
-                *self.probe_argv(unit),
-            ]
-        )
+
+        def check(argv: list[str]) -> subprocess.CompletedProcess[str]:
+            return self.run(
+                [
+                    "env",
+                    *rendered,
+                    uv,
+                    "run",
+                    "--frozen",
+                    *(["--no-sync"] if managed or live else []),
+                    "--python",
+                    python,
+                    "--project",
+                    str(project),
+                    "python",
+                    "-m",
+                    str(unit["module"]),
+                    *self.tick_arguments(request, unit),
+                    *argv,
+                ]
+            )
+
+        probe = check(self.probe_argv(unit))
+        pass_argv = unit.get("proof_pass_argv")
+        if probe.returncode or not pass_argv:
+            return probe
+        # The unit's install proof is also one pass that must exit 0: a unit whose inputs do not exist on this host is not loaded.
+        return check(list(pass_argv))
 
     def config_target(
         self, request: ModelRegistryUnitsRequest, unit: dict[str, Any]
