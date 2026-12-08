@@ -8,10 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from omnimarket.validation.checker_node_migration_rls_policy import (
-    check,
-    main,
+from omnimarket.nodes.node_migration_rls_policy_check_compute.handlers.handler_migration_rls_policy_check import (
     violations_for,
+)
+from omnimarket.nodes.node_migration_rls_policy_check_compute.runtime_migration_rls_policy_check import (
+    main,
 )
 
 _POLICY = (
@@ -69,12 +70,15 @@ def test_disable_and_no_force_are_not_enforcement() -> None:
 
 
 @pytest.mark.unit
-def test_check_walks_every_node_migration_dir(tmp_path: Path) -> None:
+def test_runtime_walks_every_node_migration_dir(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     _write(tmp_path, "0000_ok.sql", _ENABLE + _POLICY)
     _write(tmp_path, "0001_bad.sql", _ENABLE)
-    found = check(tmp_path)
-    assert len(found) == 1
-    assert "0001_bad.sql" in found[0]
+    assert main(["--root", str(tmp_path)]) == 1
+    printed = capsys.readouterr().out.splitlines()
+    assert len(printed) == 1
+    assert "0001_bad.sql" in printed[0]
 
 
 @pytest.mark.unit
@@ -97,4 +101,4 @@ def test_experiment_result_projection_0003_carries_its_own_policy() -> None:
 
 @pytest.mark.unit
 def test_every_checked_in_node_migration_passes_rule_a() -> None:
-    assert check(_REPO_ROOT) == []
+    assert main(["--root", str(_REPO_ROOT)]) == 0

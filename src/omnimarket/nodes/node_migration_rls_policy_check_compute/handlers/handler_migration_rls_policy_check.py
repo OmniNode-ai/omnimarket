@@ -13,16 +13,19 @@ file before it is pushed.
 
 The scrub (comments and string literals blanked, dollar-quoted bodies kept) is
 the sibling's, so a policy named only in prose does not count.
-
-Exit codes: 0 = clean; 1 = at least one violation.
 """
 
 from __future__ import annotations
 
-import argparse
 import re
-import sys
 from pathlib import Path
+
+from omnimarket.models.migration_rls_policy.model_migration_rls_policy_request import (
+    ModelMigrationRlsPolicyRequest,
+)
+from omnimarket.models.migration_rls_policy.model_migration_rls_policy_result import (
+    ModelMigrationRlsPolicyResult,
+)
 
 _NODES_GLOB = "src/omnimarket/nodes/*/migrations/*.sql"
 
@@ -161,25 +164,13 @@ def violations_for(path: Path, sql: str) -> list[str]:
     return found
 
 
-def check(root: Path) -> list[str]:
-    """Violations across every node migration under ``root``."""
-    found: list[str] = []
-    for path in sorted(root.glob(_NODES_GLOB)):
-        found.extend(violations_for(path.relative_to(root), path.read_text()))
-    return found
+class HandlerMigrationRlsPolicyCheck:
+    """Pure: reads no file; judges the migration bytes the caller hands it."""
 
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--root", type=Path, default=Path.cwd(), help="repository root to scan"
-    )
-    args = parser.parse_args(argv)
-    found = check(args.root)
-    for line in found:
-        sys.stdout.write(line + "\n")
-    return 1 if found else 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+    def handle(
+        self, request: ModelMigrationRlsPolicyRequest
+    ) -> ModelMigrationRlsPolicyResult:
+        found: list[str] = []
+        for migration in sorted(request.files, key=lambda f: f.path):
+            found.extend(violations_for(Path(migration.path), migration.sql))
+        return ModelMigrationRlsPolicyResult(clean=not found, violations=tuple(found))

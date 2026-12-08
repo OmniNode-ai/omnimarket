@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+name: node_migration_rls_policy_check_compute
+version: "1.0.0"
+description: "Refuses a node migration that turns row level security on with no policy of its own in the same file (Rule A of the sibling vendor step) -- no I/O in the node, the runtime reads the migration files"
+omnibase_core_compat: ">=0.40.0,<1.0.0"
+entry_points:
+  onex.nodes:
+    node_migration_rls_policy_check_compute: "omnimarket.nodes.node_migration_rls_policy_check_compute"
+capabilities:
+  standalone: true
+  full_runtime: false
+  requires_network: false
+dependencies:
+  - "omnibase_core>=0.40.0"
+authors: ["OmniNode Platform Team"]
+license: "MIT"
+tags: ["compute", "migration", "rls", "deterministic"]
+pack: "core"
+display_name: "Node Migration RLS Policy Check"
+node_role: "compute"
