@@ -11,6 +11,11 @@ requirements:
     acceptance:
       - id: AC1
         statement: 'AC1: the prefix-hash movement cases pass and the different-hash, short-hash and different-release cases still read DID_NOT_MOVE -- falsifier: uv run --frozen pytest tests/test_host_reconcile_compute.py -q --no-cov -n 0 -p no:randomly -k versions_match_abbreviated_hash'
+  - id: req-omn19998-tui-debug-drawer
+    statement: The onex setup screen shows a running delegation's steps, the status line and the receipt attempts in a debug drawer opened by F2 or /debug.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: a headless Pilot run with a stubbed delegation shows the drawer open on F2 and on /debug with the step line, the status line carrying the step and seconds, and the receipt attempts listed after the run -- falsifier: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui_debug_drawer.py -q --no-cov -n 0 -p no:randomly'
   - id: req-omn19998-smoke-pinned-core
     statement: The Latest Core Smoke installs the omnibase-core this change pins and still fails when that core breaks a node.
   - id: req-omn19998-floor-current-gate
@@ -1869,6 +1874,14 @@ dod_evidence:
         reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC151 was deleted from it; this contract still bound it. dod-omn19998-lab-host-row-lane-env still runs its own tests.
         retired_by: q-5wdriftbatch-1330c
         retired_at: "2026-12-06T14:00:00Z"
+  - id: dod-omn19998-tui-debug-drawer
+    description: A headless Pilot run of the onex TUI with a stubbed delegation shows the drawer open on F2 and on /debug with the step line, the status line carrying the step and seconds, and the receipt attempts listed after the run. Before the change the drawer does not exist and the file fails with NoMatches on #drawer. This scoped proof does not assert the controller criteria.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/unit/nodes/node_onex_setup_effect/test_onex_tui_debug_drawer.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
 
   - id: dod-omn19998-install-start-check-no-canonical-sync
     description: The registry unit install start check adds --no-sync for a canonical project whose .venv exists. With the change disabled the first test fails; the no-venv and project-override controls pass either way. The lab line on the pull request carries the host and sha. This scoped proof does not assert the controller timer criteria or the identity of the live writer.
