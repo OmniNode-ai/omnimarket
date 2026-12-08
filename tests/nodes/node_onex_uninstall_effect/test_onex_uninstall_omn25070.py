@@ -320,3 +320,53 @@ def test_onex_uninstall_names_the_installers_address() -> None:
     pinned = json.loads((root / "packages/omninode-onex/installer.json").read_text())
     expected = f"curl -fsSL {pinned['install_url']} | bash"
     assert expected == handler_onex_uninstall.INSTALL_LINE
+
+
+# ---- `onex uninstall` is reached through the onex group (AC34, amendment 7) ----------------
+# omnibase_core's own package remover answers as `onex uninstall-package`, so omnimarket's
+# entry point can own the name `uninstall` without ONEX_CORE_064_DUPLICATE_REGISTRATION.
+
+
+def _onex(machine: Machine, *args: str) -> Result:
+    from omnibase_core.cli.cli_commands import cli
+
+    return CliRunner().invoke(cli, list(args))
+
+
+def test_onex_group_runs_uninstall_dry_run(machine: Machine) -> None:
+    result = _onex(machine, "uninstall", "--dry-run")
+    assert result.exit_code == 0, result.output
+    assert "Would remove:" in result.output, result.output
+    assert "Nothing was removed." in result.output, result.output
+    assert machine.untouched()
+    assert machine.events() == []
+
+
+def test_onex_group_refuses_an_extra_argument_and_removes_nothing(
+    machine: Machine,
+) -> None:
+    result = _onex(machine, "uninstall", "omnibase-core")
+    assert result.exit_code == 2, result.output
+    assert "No such command" not in result.output, result.output
+    assert "unexpected extra argument" in result.output.lower(), result.output
+    assert machine.untouched()
+    assert machine.events() == []
+
+
+def test_customer_help_lists_uninstall_and_hides_uninstall_package(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("ONEX_CLI_SHOW_ALL_COMMANDS", raising=False)
+    listed = [
+        line.split()[0]
+        for line in _onex(machine, "--help").output.splitlines()
+        if line.startswith("  ") and line.split()
+    ]
+    assert "uninstall" in listed, listed
+    assert "uninstall-package" not in listed, listed
+
+
+def test_uninstall_package_stays_reachable_by_name(machine: Machine) -> None:
+    result = _onex(machine, "uninstall-package", "--help")
+    assert result.exit_code == 0, result.output
+    assert "No such command" not in result.output, result.output
