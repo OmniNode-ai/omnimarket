@@ -1119,7 +1119,7 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: uv run python scripts/ci/check_dod_evidence_binds.py --base-ref "$BASE_SHA"
+        run: uv run python -m omnimarket.handlers.dod_evidence_binds_check --base-ref "$BASE_SHA"
       - name: dod_evidence binds check self-tests (OMN-20032)
         run: uv run pytest tests/ci/test_check_dod_evidence_binds_omn20032.py tests/ci/test_dod_evidence_binds_wiring_omn20032.py -q -n 0 -p no:randomly --no-cov
       - name: Node auto-wiring and dispatch-id limits gate (OMN-17427)

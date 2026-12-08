@@ -1998,8 +1998,9 @@ repos:
       - id: dod-evidence-binds-listed-criterion
         name: dod_evidence items bind a listed criterion (OMN-20032)
         language: system
-        entry: uv run python scripts/ci/check_dod_evidence_binds.py --base-ref HEAD
+        entry: uv run python -m omnimarket.handlers.dod_evidence_binds_check --base-ref HEAD
         files: ^contracts/OMN-[0-9]+\.yaml$
+        require_serial: true
         stages: [pre-commit]
 
       # OMN-17427: the repo-evidence caller pins the receipt-gate reusable that

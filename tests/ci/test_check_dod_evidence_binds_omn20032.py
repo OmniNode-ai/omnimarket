@@ -4,7 +4,7 @@
 
 repo-evidence dod-verify refuses an item that binds nothing, or binds a label the contract's
 requirements do not list, only after the pull request is open: two lanes lost 53 minutes to it.
-scripts/ci/check_dod_evidence_binds.py refuses the same item at authoring time (pre-commit hook
+src/omnimarket/handlers/dod_evidence_binds_check.py refuses the same item at authoring time (pre-commit hook
 and ci.yml lint step). Only items new or changed against the base are judged; an item scoped
 ``local_done_gate`` stays unbound by design (tests/ci/test_bound_item_not_local_done_gate_omn26882.py).
 
@@ -26,7 +26,8 @@ from omnibase_core.validators.no_unguarded_git_subprocess import (
 
 _ROOT = Path(__file__).resolve().parents[2]
 _spec = importlib.util.spec_from_file_location(
-    "check_dod_evidence_binds", _ROOT / "scripts" / "ci" / "check_dod_evidence_binds.py"
+    "check_dod_evidence_binds",
+    _ROOT / "src" / "omnimarket" / "handlers" / "dod_evidence_binds_check.py",
 )
 assert _spec is not None
 assert _spec.loader is not None

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 """Refuse a new or changed dod_evidence item that binds no criterion the contract lists (OMN-20032).
@@ -9,7 +8,7 @@ version of its contract or differs from the base item with the same id. It is re
 ``binds_ac`` is empty or missing, or names a label no ``requirements[].acceptance[].id`` lists.
 An item scoped ``local_done_gate`` is unbound by design and is not judged.
 
-Usage: check_dod_evidence_binds.py --base-ref REF [--root DIR] contracts/OMN-n.yaml ...
+Usage: python -m omnimarket.handlers.dod_evidence_binds_check --base-ref REF [--root DIR] contracts/OMN-n.yaml ...
 """
 
 from __future__ import annotations
@@ -132,15 +131,15 @@ def main(argv: list[str] | None = None) -> int:
         for msg in find_violations(
             path.read_text("utf-8"), _git_show(root, args.base_ref, rel)
         ):
-            print(f"::error file={rel}::{rel}: {msg}")
+            sys.stdout.write(f"::error file={rel}::{rel}: {msg}\n")
             failed += 1
     if failed:
-        print(
-            f"ERROR: {failed} new or changed dod_evidence item(s) bind no listed criterion."
+        sys.stdout.write(
+            f"ERROR: {failed} new or changed dod_evidence item(s) bind no listed criterion.\n"
         )
         return 1
-    print(
-        f"OK: {len(rels)} contract(s) checked; no new or changed dod_evidence item binds nothing."
+    sys.stdout.write(
+        f"OK: {len(rels)} contract(s) checked; no new or changed dod_evidence item binds nothing.\n"
     )
     return 0
 
