@@ -11541,7 +11541,9 @@ class OnexTui(ToastApp):
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         """Behind the sign-in screen no app key works but leaving and cancelling."""
-        if self.gated() and action not in ("interrupt", "quit"):
+        # The /update question and the restart choice are answered with keys too.
+        answering = isinstance(self.screen, (UpdateScreen, RestartScreen))
+        if self.gated() and not answering and action not in ("interrupt", "quit"):
             return False
         return super().check_action(action, parameters)
 
@@ -11766,9 +11768,23 @@ class OnexTui(ToastApp):
         finally:  # what it ran is on screen: the held keys go to it
             self._release_next()
 
+    def _allowed_while_gated(self, text: str) -> bool:
+        """Behind the sign-in screen only /update and quit run (OMN-25070 0.0.4,
+        B1): an onex that cannot sign in must still be able to update itself."""
+        if _quits(text):
+            return True
+        if not text.startswith("/"):
+            return False
+        try:
+            words = shlex.split(text[1:])
+        except ValueError:
+            return False
+        shortcut = tui_design().shortcut_for(words)
+        return shortcut is not None and shortcut.action in ("update", "quit")
+
     async def _run_prompt(self, value: str) -> None:
         """Run what was typed at the prompt: a task or a /command."""
-        if self.gated():
+        if self.gated() and not self._allowed_while_gated(value.strip()):
             return
         text = self._palette_choice(value.strip())
         if _quits(text):
@@ -12193,6 +12209,7 @@ class OnexTui(ToastApp):
                 self._write(Text(_say("task_running"), style=_style("warning")))
                 return
             self._finish_welcome()
+            self._write(task_echo_renderable("/update"), kind="user")
             self.run_worker(self._update_flow(), exclusive=True, group="update")
             return
         # /metering is the Dashboard with its Usage panel focused (AC48).
