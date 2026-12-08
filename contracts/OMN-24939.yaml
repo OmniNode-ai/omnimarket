@@ -19,6 +19,8 @@ requirements:
     statement: 'AC4: DROP sources post nothing and still write their ledger rows -- falsifier: uv run pytest tests/ -q -k "alarm_drop" exits non-zero on the parent of the fix commit'
   - id: AC5
     statement: 'AC5: FIX-CAUSE sources stay routed as PAGE and are listed in one STATUS row -- falsifier: uv run pytest tests/ -q -k "alarm_fix_cause" exits non-zero on the parent of the fix commit'
+  - id: AC6
+    statement: 'AC6: a draft pull request carries a Lab: line with the lab run of the tests above and is not handed off -- falsifier: onex scm pr-view OmniNode-ai/omnimarket#<n> shows a body with no Lab: line'
 evidence_requirements:
 - kind: tests
   description: The severity routing tests.
@@ -89,4 +91,14 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24939 --kind test -- sh -c 'uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_severity_routing.py -q --no-cov -n 0 -p no:randomly'
+    cwd: .
+- id: dod-omn24939-ac6-lab-line
+  description: The pull request body carries a Lab line naming the lab run of the severity routing and restart tests. Only the local Done gate reads the pull request.
+  source: manual
+  execution_scope: local_done_gate
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: command
+    check_value: sh -c 'onex scm pr-view OmniNode-ai/omnimarket#7492 | grep -q "Lab:"'
     cwd: .
