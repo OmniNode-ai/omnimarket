@@ -169,6 +169,8 @@ requirements:
     statement: A lab host row may declare lane_env, the variables set in the environment of a lane that runs on the host, so the overlay that declares them loads.
   - id: req-omn19998-alarm-digest-slack-timestamp
     statement: The lab alarm digest posts through chat.postMessage and records the Slack timestamp the API answers with, and a second digest run on the same day sends the same status row bytes.
+  - id: req-omn19998-install-start-check-never-syncs-canonical-venv
+    statement: The registry unit installer's start check reads the canonical clone's live venv as it stands instead of syncing it, so an install no longer rewrites omnibase_core under the landing controller's goal-rule loader.
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -1204,6 +1206,14 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/test_host_reconcile_compute.py -q --no-cov -n 0 -p no:randomly -k versions_match_abbreviated_hash
         cwd: .
+  - id: dod-omn19998-stall-alert-attaches-without-channel
+    description: The stall alert consumer contract no longer requires the Slack channel secret, so a lane with no channel still attaches it; with no channel the decision is recorded undelivered naming the secret. At the base the secret is required and the attachment test fails.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_omn19998_stall_alert_attaches_without_channel.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn-19998-criteria-drift-retirement
     description: Retires the claims of the 34 labels (AC4 to AC17 and AC132 to AC151) that the live OMN-19998 ticket no longer carries; each retired item still runs its own tests as a regression guard, and this item carries one check of its own.
     source: manual
@@ -1866,3 +1876,12 @@ dod_evidence:
         reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC151 was deleted from it; this contract still bound it. dod-omn19998-lab-host-row-lane-env still runs its own tests.
         retired_by: q-5wdriftbatch-1330c
         retired_at: "2026-12-06T14:00:00Z"
+
+  - id: dod-omn19998-install-start-check-no-canonical-sync
+    description: The registry unit install start check adds --no-sync for a canonical project whose .venv exists. With the change disabled the first test fails; the no-venv and project-override controls pass either way. The lab line on the pull request carries the host and sha. This scoped proof does not assert the controller timer criteria or the identity of the live writer.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_start_check_never_syncs_canonical_venv.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
