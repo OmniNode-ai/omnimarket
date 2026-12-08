@@ -26,7 +26,7 @@ import pytest
 from textual.color import Color
 from textual.widgets import Static
 
-from omnimarket.nodes.node_onex_setup_effect.cli_toggle import WIDTH, ToggleSwitch, pill
+from omnimarket.nodes.node_onex_setup_effect.cli_toggle import ToggleSwitch
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import DelegationScreen
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 from tests.unit.nodes.node_onex_setup_effect import tabs_redesign_support as sup
@@ -52,7 +52,7 @@ async def _delegation():
 
 
 async def test_claude_codes_switch_is_the_pill() -> None:
-    """L1."""
+    """L1. Review R8: the one switch is page 04's outlined box, with no tint."""
     app = await _delegation()
     async with app.run_test(size=(170, 46)) as pilot:
         await _open(pilot, "/delegation")
@@ -65,28 +65,22 @@ async def test_claude_codes_switch_is_the_pill() -> None:
         assert len(states) == 1, states
         on = {"-on": True, "-off": False, "-busy": None}[states[0]]
         assert switch.on is on
-        drawn = switch.drawn.plain
-        assert len(drawn) == WIDTH, drawn
-        assert "\n" not in drawn, drawn
-        assert (switch.outer_size.width, switch.outer_size.height) == (WIDTH, 1)
+        drawn = switch.drawn.plain.splitlines()
+        assert [len(line) for line in drawn] == [14, 14, 14], drawn
+        assert (switch.outer_size.width, switch.outer_size.height) == (14, 3)
         word = "ON" if on else "OFF"
-        expected = pill(on, word, track="#000", knob="#000", ink="#000")
-        assert drawn == expected.plain, (drawn, expected.plain)
-        paint = screen.toggle_paint(on)
-        found = app.get_css_variables()
-        assert paint["track"] == found["toggle-on" if on else "toggle-off"], paint
+        assert word in drawn[1], drawn
 
 
-async def test_the_hook_line_is_under_claude_codes_row() -> None:
+async def test_the_hook_line_is_beside_claude_codes_switch() -> None:
     """L2."""
     app = sup.app(hooks={"prompt_hook": "missing"})
     async with app.run_test(size=(140, 40)) as pilot:
         await sup.open_tab(pilot, app, "delegation")
         assert isinstance(app.screen, DelegationScreen)
-        agents = list(app.screen.query_one("#agents").children)
-        ids = [child.id for child in agents]
         hook = app.screen.query_one("#hook-prompt_hook", Static)
-        assert ids.index("hook-prompt_hook") == ids.index("row-claude_code") + 1, ids
+        # Page 04: it is said beside the one switch.
+        assert hook.parent is app.screen.query_one("#dsays")
         assert hook.display
         assert "! not installed" in str(hook.render())
 
@@ -106,11 +100,10 @@ async def test_the_toggle_stands_out_on_every_theme(delegation: str) -> None:
             await sup.settle(pilot, 3)
             assert isinstance(app.screen, DelegationScreen)
             paint = app.screen.toggle_paint(delegation == "hook")
-            ground = app.screen.query_one("#deleg").styles.background
-            if ground.a == 0:  # the terminal's own ground: dark or light
-                ground = (
-                    Color(0, 0, 0) if app.current_theme.dark else Color(255, 255, 255)
-                )
+            # Amended 2026-12-05 (operator: more contrast): the track now stands
+            # out from the page (3:1, test_delegation_switching_1205 C1), so the
+            # knob and word are measured on the track they sit on.
+            ground = Color.parse(paint["track"])
             for part in ("knob", "ink"):
                 shown = ground + Color.parse(paint[part])
                 gap = abs(shown.brightness - ground.brightness)

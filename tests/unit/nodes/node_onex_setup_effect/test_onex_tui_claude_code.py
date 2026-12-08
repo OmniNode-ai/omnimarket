@@ -79,7 +79,7 @@ async def test_a_missing_claude_code_is_named_and_save_runs_nothing() -> None:
     line, note, runner = await _tab(
         _verify(
             "unavailable",
-            "Claude Code is not installed. Install it yourself (claude.com/claude-code), then repeat this component setup.",
+            "Claude Code is not installed. Install it yourself (claude.com/claude-code), then run onex delegation on again.",
             "not_installed",
         ),
         save=True,
@@ -102,7 +102,7 @@ async def test_a_signed_out_claude_code_says_to_sign_in() -> None:
     line, _, _ = await _tab(
         _verify(
             "action_required",
-            "Sign in to Claude Code yourself, then repeat onex setup --action repair.",
+            "Sign in to Claude Code yourself, then run onex delegation on again.",
             "signed_out",
         ),
         save=False,
@@ -122,12 +122,14 @@ async def test_an_installed_claude_code_lets_save_add_the_plugin() -> None:
         save=True,
     )
     assert "Ready to connect" in line
-    assert "adds the ONEX plugin" in line
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 29): one name each thing.
+    assert "adds the onex plugin" in line
     assert any(call[:2] == _ENABLE for call in runner.calls)
 
 
 async def test_a_check_that_could_not_run_does_not_block_save() -> None:
     """C5."""
     line, _, runner = await _tab(None, save=True)
-    assert "could not check Claude Code" in line
+    # AC66 describes the failure and gives one action.
+    assert "Claude Code could not be reached. Open Claude Code and try again." in line
     assert any(call[:2] == _ENABLE for call in runner.calls)
