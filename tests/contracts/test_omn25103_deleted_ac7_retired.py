@@ -4,8 +4,7 @@ The ticket now carries AC1 to AC6. The omnimarket contract still holds the item
 ``dod-omn25103-user-only-provision`` bound to AC7, which the ticket no longer
 carries, so dod_verify refuses it as CRITERIA_DRIFT and the Done write sees a check
 that is not verified. A ``supersedes_ac_binding`` entry for the deleted label
-retires that claim. AC2, AC3 and AC5 are declared by the omnidash and omnibase_infra
-contracts, so they are not read here.
+retires that claim. AC2, AC3 and AC5 are bound as delivered_by their own changes.
 """
 
 from __future__ import annotations
@@ -29,7 +28,10 @@ _CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "OMN-25103.yaml"
 _LIVE_CRITERIA = (
     "## Acceptance criteria\n"
     "- [ ] AC1: a projection writer serves the newest pass's rows and counts\n"
+    "- [ ] AC2: the dashboard's Running figure equals the served running rows\n"
+    "- [ ] AC3: when the read fails the Running figure reads Not measured\n"
     "- [ ] AC4: one integration pass publishes both the snapshot and the event\n"
+    "- [ ] AC5: omnibase_infra vendors the migrations and grants the table\n"
     "- [ ] AC6: the integration-proof item starts with a program a lab host runs\n"
 )
 
