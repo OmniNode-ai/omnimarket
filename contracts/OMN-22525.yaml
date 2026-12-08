@@ -84,7 +84,12 @@ dod_evidence:
 - id: dod-omn22525-mechanize-lane-own-ticket
   description: A mechanize lane starts under the ticket its class rows carry, else the ticket recorded in the class state, and a class with neither is left unsent with a no-ticket reason; the umbrella ticket is never passed to the runner.
   source: manual
+  binds_ac:
+  - AC14
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_exception_queue_effect/test_exception_queue_node.py -q --no-cov
+    cwd: .
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_exception_queue_effect/test_mechanize_brief_bound.py -q --no-cov
     cwd: .
