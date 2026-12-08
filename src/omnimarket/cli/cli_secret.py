@@ -97,6 +97,7 @@ from omnimarket.handlers.secret_environment_option import (
 from omnimarket.handlers.secret_group_options import SecretGroup, model_verbose
 from omnimarket.handlers.secret_key_prefixes import KNOWN_KEY_PREFIXES
 from omnimarket.handlers.secret_store_failures import CAPTURED_STORE_WORDS, store_read
+from omnimarket.handlers.tenant_key_models import key_models
 from omnimarket.inference.local_byok_credential_adapter import (
     LocalByokCredentialStore,
     local_credential_registered_at,
@@ -462,7 +463,7 @@ def register_tenant_key(
                     value,
                     provider=provider,
                     name=name,
-                    model_option=model_option,
+                    model_option=key_models(provider, plan, model_option, _ask_model),
                     tenant=tenant,
                     plan=plan,
                     expected_version=expected_version,
@@ -481,7 +482,7 @@ def register_tenant_key(
             provider=provider,
             key_value=SecretStr(value),
             plan=plan,
-            models=list(model_option) if model_option else None,
+            models=list(key_models(provider, plan, model_option, _ask_model)) or None,
             base_url=base_url,
             connection_id=connection_id,
             expected_version=expected_version,
