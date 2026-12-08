@@ -67,6 +67,14 @@ env_dependencies:
     required: false
     default: ""
     description: "The terminal's kind. TERM=dumb cannot show a question, so onex update asks nothing there. Unset: a terminal is assumed when stdin and stdout are one."
+  CI:
+    required: false
+    default: ""
+    description: "Set by continuous-integration runners. When set, onex update shows no live progress line. Unset: live progress when stdout is a terminal."
+  NO_COLOR:
+    required: false
+    default: ""
+    description: "The no-colour convention. When set, onex update writes no colour. Unset: colour when the progress line is live."
 
 metadata:
   transport_type: http

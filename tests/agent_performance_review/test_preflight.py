@@ -114,6 +114,7 @@ def test_contract_loading(tmp_path: Path) -> None:
                 "command_topic": command,
                 "completed_topic": completed,
                 "failed_topic": failed,
+                "access_class": "write",
             }
         ],
     }
@@ -163,8 +164,8 @@ sys.addaudithook(audit)
     commands = {
         "onex": """
 import runpy
-sys.argv = sys.argv[1:] + ["--help"]
-runpy.run_path(sys.argv[0], run_name="__main__")
+sys.argv = ["onex", "--help"]
+runpy.run_module("omnibase_core.cli.cli_commands", run_name="__main__")
 """,
         "empty Click group": """
 import click
@@ -173,8 +174,6 @@ click.Group(name="empty").main(args=["--help"], prog_name="empty")
     }
     for name, entry in commands.items():
         args = [sys.executable, "-c", audit + entry]
-        if name == "onex":
-            args.append(str(Path(sys.executable).with_name("onex")))
         result = subprocess.run(
             args, capture_output=True, text=True, timeout=60, check=False
         )

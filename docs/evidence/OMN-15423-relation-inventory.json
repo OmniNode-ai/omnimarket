@@ -114,6 +114,13 @@
       "kind": "table",
       "name": "schema_migrations",
       "reason": "retained live evidence identifies the omnidash filename ledger, but no authoritative repository DDL or owner declaration was found"
+    },
+    {
+      "authoritative_sources": [],
+      "current_database": "omnidash_analytics",
+      "kind": "table",
+      "name": "work_state_panel_state",
+      "reason": "no authoritative CREATE TABLE migration found"
     }
   ],
   "completion_status": "blocked_pending_live_catalog_and_activity_evidence",
@@ -125,7 +132,7 @@
     "extension": 1,
     "function": 15,
     "sequence": 44,
-    "table": 160,
+    "table": 161,
     "view": 11
   },
   "relations": [
@@ -9047,6 +9054,7 @@
         "node_floor_simple_effect",
         "node_goal_scope_admission_compute",
         "node_gpu_power_caps_effect",
+        "node_hook_cloud_send_effect",
         "node_host_down_reading_effect",
         "node_host_drain_effect",
         "node_host_introspection_announce_effect",
@@ -9063,6 +9071,7 @@
         "node_pr_landing_tick_orchestrator",
         "node_prove_running_workflow",
         "node_remote_lane_start_orchestrator",
+        "node_settings_store_acl_apply_effect",
         "node_settings_store_provision_effect",
         "node_stability_lane_refresh_effect",
         "node_test_selector_miss_collect_effect",
@@ -11992,6 +12001,7 @@
         "node_work_ledger_emit_effect",
         "node_work_ledger_query_effect",
         "node_work_ledger_seq_gap_effect",
+        "node_work_ledger_snapshot_compute",
         "node_work_progress_alert_effect",
         "node_worktree_reconcile_effect"
       ],
@@ -12109,6 +12119,50 @@
       "target_schema": "omninode_internal",
       "writers": [
         "node_projection_work_ledger",
+        "service:omnimarket_projection_migration_runner"
+      ]
+    },
+    {
+      "accessor_nodes": [
+        "service:omnimarket_projection_migration_runner"
+      ],
+      "authoritative_sources": [],
+      "blocked_reasons": [
+        "no authoritative CREATE TABLE migration found"
+      ],
+      "classification_evidence": "contract.yaml -> db_io.db_tables schema",
+      "classification_status": "blocked",
+      "constraints": [],
+      "contract_sources": [
+        "scripts/application-relation-ownership.yaml"
+      ],
+      "current_schema": [
+        "public"
+      ],
+      "dependencies": [],
+      "dependent_objects": [],
+      "domain": "TENANT",
+      "dsn_consumers": [
+        "OMNIDASH_ANALYTICS_DB_URL"
+      ],
+      "foreign_keys": [],
+      "grants": [],
+      "indexes": [],
+      "internal_tenant_column_transform": null,
+      "keys": [],
+      "kind": "table",
+      "migration_root": "src/omnimarket/nodes",
+      "migration_stream": null,
+      "name": "work_state_panel_state",
+      "owner_declaration": null,
+      "partitioning": [],
+      "producer": null,
+      "readers": [
+        "node_work_state_panel_reducer",
+        "service:omnimarket_projection_migration_runner"
+      ],
+      "target_schema": "public",
+      "writers": [
         "service:omnimarket_projection_migration_runner"
       ]
     },
@@ -12671,7 +12725,7 @@
     "physical_database": "omnidash_analytics",
     "reason": "the retained census contains counts but not a complete object-name export; repository migrations therefore cannot prove name-for-name live parity without a fresh authorized catalog read",
     "source_created_tables": 147,
-    "source_declared_tables": 160
+    "source_declared_tables": 161
   },
   "runtime_evidence": {
     "dsn_key_provenance": {

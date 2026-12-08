@@ -61,6 +61,12 @@ output_model:
   module: omnimarket.nodes.node_onex_installer_render_compute.models.model_onex_installer
   description: The installer script and its sha256.
 
+env_dependencies:
+  CLAUDE_CONFIG_DIR:
+    required: false
+    default: "~/.claude"
+    description: "Claude Code's settings folder, read by the installer script it renders. Unset: ~/.claude."
+
 metadata:
   transport_type: local
   author: OmniNode Team

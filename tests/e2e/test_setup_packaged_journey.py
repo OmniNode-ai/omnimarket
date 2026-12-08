@@ -45,6 +45,7 @@ from omnimarket.nodes.node_onex_installer_render_compute.handlers.handler_onex_i
 from omnimarket.nodes.node_onex_installer_render_compute.models.model_onex_installer import (
     ModelOnexInstallerRequest,
 )
+from tests.onex_cli import ONEX_ARGV
 
 pytestmark = pytest.mark.e2e
 
@@ -52,18 +53,18 @@ pytestmark = pytest.mark.e2e
 def test_dashboard_lifecycle_cli_preserves_profile_and_other_process(
     tmp_path: Path,
 ) -> None:
-    cli = str(Path(sys.executable).parent / "onex")
+    cli = Path(sys.executable)
     home = tmp_path / "home"
     home.mkdir()
     environment = {
         "HOME": str(home),
-        "PATH": str(Path(cli).parent) + ":/usr/bin:/bin",
+        "PATH": str(cli.parent) + ":/usr/bin:/bin",
         "LANG": "en_US.UTF-8",
     }
     commands: list[dict[str, Any]] = []
 
     def invoke(*args: str) -> subprocess.CompletedProcess[str]:
-        result = _run([cli, *args], environment, home, timeout=210)
+        result = _run([*ONEX_ARGV, *args], environment, home, timeout=210)
         commands.append(
             {
                 "argv": args,
@@ -117,7 +118,7 @@ def test_dashboard_lifecycle_cli_preserves_profile_and_other_process(
         # Direct owner cleanup also works while the CLI under test is red.
         _run(
             [
-                str(Path(cli).parent / "python"),
+                str(cli),
                 "-c",
                 "from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_dashboard import HandlerSetupDashboard; HandlerSetupDashboard().stop()",
             ],

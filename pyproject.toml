@@ -294,6 +294,9 @@ dependencies = [
     # not a new addition to the resolved dependency set.
     "jsonschema>=4.18.0",
     "cryptography>=50.0.1,<51.0.0",
+    # libsodium sealed box (crypto_box_seal) for the org Actions secret PUT of
+    # node_github_repo_write_effect; `cryptography` has no XSalsa20 box.
+    "pynacl>=1.5.0,<2.0.0",
     # age (X25519) client-side encryption of topic archives before they leave
     # the host; the archiver holds only the public recipient.
     "pyrage>=1.4.0,<2.0.0",
@@ -852,6 +855,8 @@ node_harness_invocation_check_effect = "omnimarket.nodes.node_harness_invocation
 node_hook_chain_probe_effect = "omnimarket.nodes.node_hook_chain_probe_effect"
 node_hook_chain_probe_trigger_effect = "omnimarket.nodes.node_hook_chain_probe_trigger_effect"
 node_hook_chain_probe_verdict_effect = "omnimarket.nodes.node_hook_chain_probe_verdict_effect"
+node_hook_cloud_forward_effect = "omnimarket.nodes.node_hook_cloud_forward_effect"
+node_hook_cloud_send_effect = "omnimarket.nodes.node_hook_cloud_send_effect"
 node_hook_delegate_effect = "omnimarket.nodes.node_hook_delegate_effect"
 node_hook_drain_probe_compute = "omnimarket.nodes.node_hook_drain_probe_compute"
 node_hook_event_capture = "omnimarket.nodes.node_hook_event_capture"
@@ -998,6 +1003,7 @@ node_lab_sli_collect_effect = "omnimarket.nodes.node_lab_sli_collect_effect"
 node_lab_sli_compute = "omnimarket.nodes.node_lab_sli_compute"
 node_lab_sli_schedule_compute = "omnimarket.nodes.node_lab_sli_schedule_compute"
 node_lab_ssh_probe_compute = "omnimarket.nodes.node_lab_ssh_probe_compute"
+node_lab_stack_reaper_effect = "omnimarket.nodes.node_lab_stack_reaper_effect"
 node_lab_state_alarm_effect = "omnimarket.nodes.node_lab_state_alarm_effect"
 node_lab_state_alarm_scheduled_effect = "omnimarket.nodes.node_lab_state_alarm_scheduled_effect"
 node_lab_story_log_effect = "omnimarket.nodes.node_lab_story_log_effect"
@@ -1071,6 +1077,7 @@ node_ledger_hash_compute = "omnimarket.nodes.node_ledger_hash_compute"
 node_ledger_hold_verdict_effect = "omnimarket.nodes.node_ledger_hold_verdict_effect"
 node_ledger_orchestrator = "omnimarket.nodes.node_ledger_orchestrator"
 node_ledger_outbox_drain_effect = "omnimarket.nodes.node_ledger_outbox_drain_effect"
+node_ledger_outbox_settle_effect = "omnimarket.nodes.node_ledger_outbox_settle_effect"
 node_ledger_reconcile_command_compute = "omnimarket.nodes.node_ledger_reconcile_command_compute"
 node_ledger_reconcile_compute = "omnimarket.nodes.node_ledger_reconcile_compute"
 node_ledger_reconcile_effect = "omnimarket.nodes.node_ledger_reconcile_effect"
@@ -1511,6 +1518,7 @@ node_session_post_mortem = "omnimarket.nodes.node_session_post_mortem"
 node_session_resume_compute = "omnimarket.nodes.node_session_resume_compute"
 node_session_stall_alarm_compute = "omnimarket.nodes.node_session_stall_alarm_compute"
 node_session_stall_alarm_effect = "omnimarket.nodes.node_session_stall_alarm_effect"
+node_settings_store_acl_apply_effect = "omnimarket.nodes.node_settings_store_acl_apply_effect"
 node_settings_store_provision_effect = "omnimarket.nodes.node_settings_store_provision_effect"
 node_shadow_review_effect = "omnimarket.nodes.node_shadow_review_effect"
 node_shared_blocker_escalation_compute = "omnimarket.nodes.node_shared_blocker_escalation_compute"
@@ -1568,10 +1576,12 @@ node_tech_debt_sweep_orchestrator = "omnimarket.nodes.node_tech_debt_sweep_orche
 node_temp_retention_effect = "omnimarket.nodes.node_temp_retention_effect"
 node_temporal_health_alarm_effect = "omnimarket.nodes.node_temporal_health_alarm_effect"
 node_tenant_api_key_effect = "omnimarket.nodes.node_tenant_api_key_effect"
+node_tenant_api_keys_http = "omnimarket.nodes.node_tenant_api_keys_http"
 node_tenant_cli_effect = "omnimarket.nodes.node_tenant_cli_effect"
 node_tenant_delegations_read_effect = "omnimarket.nodes.node_tenant_delegations_read_effect"
 node_tenant_outbox_flush_effect = "omnimarket.nodes.node_tenant_outbox_flush_effect"
 node_tenant_outbox_flush_scheduled_effect = "omnimarket.nodes.node_tenant_outbox_flush_scheduled_effect"
+node_tenant_plan_assign_effect = "omnimarket.nodes.node_tenant_plan_assign_effect"
 node_tenant_provision_effect = "omnimarket.nodes.node_tenant_provision_effect"
 node_tenant_savings_read_effect = "omnimarket.nodes.node_tenant_savings_read_effect"
 node_tenant_topic_provision_effect = "omnimarket.nodes.node_tenant_topic_provision_effect"
@@ -1670,9 +1680,11 @@ node_work_ledger_reader_effect = "omnimarket.nodes.node_work_ledger_reader_effec
 node_work_ledger_reducer_compute = "omnimarket.nodes.node_work_ledger_reducer_compute"
 node_work_ledger_reducer_scheduled_effect = "omnimarket.nodes.node_work_ledger_reducer_scheduled_effect"
 node_work_ledger_render_effect = "omnimarket.nodes.node_work_ledger_render_effect"
+node_work_ledger_republish_compute = "omnimarket.nodes.node_work_ledger_republish_compute"
 node_work_ledger_runtime_inventory_effect = "omnimarket.nodes.node_work_ledger_runtime_inventory_effect"
 node_work_ledger_seam_counter_compute = "omnimarket.nodes.node_work_ledger_seam_counter_compute"
 node_work_ledger_seq_gap_effect = "omnimarket.nodes.node_work_ledger_seq_gap_effect"
+node_work_ledger_snapshot_compute = "omnimarket.nodes.node_work_ledger_snapshot_compute"
 node_work_progress_alert_effect = "omnimarket.nodes.node_work_progress_alert_effect"
 node_work_progress_compute = "omnimarket.nodes.node_work_progress_compute"
 node_work_state_panel_reducer = "omnimarket.nodes.node_work_state_panel_reducer"
@@ -1967,7 +1979,8 @@ omnimarket = "omnimarket.handlers.bus_binding.node_contract_overlay_resolver:Nod
 # OMN-26635: infra moves to dev-20261125090037-c2bc2ccf8f10, which carries omnibase_infra#6274 (the runtime account's grants on the four overlay store write tables, so the local topology resolves the overlay_store_revision write binding); the core pin is unchanged.
 # OMN-26706: infra moves to dev-20261128050503-277c1f2fe0b2, the earliest infra dev tag that locks the core tag below (dev-20261127051535-94ed7507315d, which carries the lane work types, omnibase_core#2381); the two tags move together.
 # OMN-26781: infra moves to dev-20261130193341-306a044050b5, the first infra dev tag that carries the MCP mount and tool adapter (omnibase_infra#6323) the MCP server node loads at runtime boot; it locks the core tag below, which is unchanged.
-omnibase-infra ={ git = "https://github.com/OmniNode-ai/omnibase_infra.git", tag = "dev-20261130193341-306a044050b5" }
+# OMN-26961: infra moves on to dev-20261206180148-e216c16caf18, which descends from 306a044050b5 (it keeps the MCP mount) and locks the core tag below.
+omnibase-infra ={ git = "https://github.com/OmniNode-ai/omnibase_infra.git", tag = "dev-20261206180148-e216c16caf18" }
 # OMN-21478, RULINGs 2026-10-16T07:34:18Z and 2026-10-16T09:35:49Z: core, spi and
 # memory are read from their dev merge tags too, as infra is, and the
 # Internal Sibling Pins check (internal-sibling-pins.yml) refuses any other form.
@@ -1982,11 +1995,13 @@ omnibase-infra ={ git = "https://github.com/OmniNode-ai/omnibase_infra.git", tag
 # OMN-26286: core moves to dev-20261120075721-2a9efbda3548 (core 0.47.76), the tag omnibase_infra dev-20261120235610-e1c7b1f075d2 (omnibase_infra#6116) and omnimemory dev-20261120144838-db14a337f1ab both lock.
 # OMN-26706: core moves to dev-20261127051535-94ed7507315d, which carries the lane work types (omnibase_core#2381) and is the core tag infra dev-20261128050503-277c1f2fe0b2 locks.
 # OMN-26615: core moves to dev-20261129034636-6b3bad5d9476 (core 0.47.82.dev6), the tag omnibase_infra dev locks, and infra to dev-20261129072310-5e0a666bc857 (infra 0.38.88, which locks that same core tag), so the two tags move together. The core span carries omnibase_core#2369, the entry-point metadata reader the onex.cli.help entries omnimarket#6828 declared need, and omnibase_core#2386's overlay_pr_needed lane work event kind.
-omnibase-core = { git = "https://github.com/OmniNode-ai/omnibase_core.git", tag = "dev-20261129034636-6b3bad5d9476" }
+# OMN-26961: core moves to dev-20261206152635-2c741fd4bdc5 (0.47.90), a core tag that carries the optional delivers list of ModelTicketContract (omnibase_core#2428).
+omnibase-core = { git = "https://github.com/OmniNode-ai/omnibase_core.git", tag = "dev-20261206152635-2c741fd4bdc5" }
 omnibase-spi = { git = "https://github.com/OmniNode-ai/omnibase_spi.git", tag = "dev-20261108170744-52946639a23a" }
 # OMN-26286: omnimemory moves to dev-20261120144838-db14a337f1ab, which locks the core tag above (omnibase-core dev-20261120075721-2a9efbda3548).
 # OMN-26615: omnimemory moves to dev-20261202100933-83d95419c354, which locks the core tag above (omnibase-core dev-20261129034636-6b3bad5d9476, omnimemory#757); the tag it replaces locked dev-20261120075721-2a9efbda3548 and uv refused the two as conflicting URLs for omnibase-core.
-omninode-memory = { git = "https://github.com/OmniNode-ai/omnimemory.git", tag = "dev-20261202100933-83d95419c354" }
+# OMN-26961: omnimemory moves to dev-20261208050331-f30683f19eb5, the first omnimemory dev tag that locks the core tag above (dev-20261206152635-2c741fd4bdc5); the tag before it locked dev-20261205023958-9acdcef5dcf8 and uv refused the two as conflicting URLs for omnibase-core. It carries omnimemory#759 (supabase dropped so websockets 17.4 locks).
+omninode-memory = { git = "https://github.com/OmniNode-ai/omnimemory.git", tag = "dev-20261208050331-f30683f19eb5" }
 # OMN-13878: omnibase-core now resolves from PyPI (its git-source override was
 # removed). The version-range overrides below already target the released
 # artifacts: core>=0.46.7,<0.47.0.
@@ -2373,6 +2388,8 @@ ignore = [
 "src/omnimarket/nodes/node_legacy_worktree_audit_effect/handlers/handler_legacy_worktree_audit.py" = ["T201"]
 "src/omnimarket/nodes/node_claude_pool_refill_effect/runtime_claude_pool_refill.py" = ["T201"]
 "src/omnimarket/nodes/node_lab_host_key_distribution_effect/runtime_lab_host_key_distribution.py" = ["T201"]
+# The reaper pass prints its decision lines to stdout for the timer journal.
+"src/omnimarket/nodes/node_lab_stack_reaper_effect/runtime_lab_stack_reaper.py" = ["T201"]
 "src/omnimarket/nodes/node_read_only_principal_effect/runtime_read_only_principal.py" = ["T201"]
 "src/omnimarket/nodes/node_friction_synthesis_effect/runtime_friction_synthesis_cli.py" = ["T201"]
 "src/omnimarket/nodes/node_host_drain_effect/runtime_host_drain.py" = ["T201"]

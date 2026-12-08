@@ -59,6 +59,7 @@ def test_the_shipped_design_loads_and_names_every_shortcut_action() -> None:
             "settings",
             "login",
             "logout",
+            "debug",
             "clear",
             "help",
             "quit",

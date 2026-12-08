@@ -34,6 +34,7 @@ EnumTuiAction = Literal[
     "settings",
     "login",
     "logout",
+    "debug",
     "clear",
     "help",
     "quit",

@@ -62,6 +62,12 @@ output_model:
   module: omnimarket.nodes.node_onex_uninstall_effect.models.model_onex_uninstall
   description: The plan, whether it was carried out, and warnings for steps that could not be done.
 
+env_dependencies:
+  CLAUDE_CONFIG_DIR:
+    required: false
+    default: "~/.claude"
+    description: "Claude Code's settings folder, where onex uninstall looks for the onex plugin switch. Unset or empty: ~/.claude."
+
 metadata:
   transport_type: http
   author: OmniNode Team
