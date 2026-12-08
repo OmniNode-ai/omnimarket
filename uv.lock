@@ -10,8 +10,8 @@ resolution-markers = [
 
 [manifest]
 overrides = [
-    { name = "omnibase-core", specifier = ">=0.47.75,<0.48.0" },
-    { name = "omnibase-infra", specifier = ">=0.38.75,<0.39.0" },
+    { name = "omnibase-core", git = "https://github.com/OmniNode-ai/omnibase_core.git?tag=dev-20261129034636-6b3bad5d9476" },
+    { name = "omnibase-infra", git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261130193341-306a044050b5" },
     { name = "omnibase-spi", git = "https://github.com/OmniNode-ai/omnibase_spi.git?tag=dev-20261108170744-52946639a23a" },
     { name = "websockets", specifier = ">=17.4" },
 ]
@@ -3063,8 +3063,8 @@ wheels = [
 
 [[package]]
 name = "omnibase-core"
-version = "0.47.90"
-source = { registry = "https://pypi.org/simple" }
+version = "0.47.82.dev6+g6b3bad5d"
+source = { git = "https://github.com/OmniNode-ai/omnibase_core.git?tag=dev-20261129034636-6b3bad5d9476#6b3bad5d94763853c17b93c155378ca310fe4f55" }
 dependencies = [
     { name = "blake3" },
     { name = "click" },
@@ -3082,15 +3082,11 @@ dependencies = [
     { name = "tree-sitter" },
     { name = "tree-sitter-python" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/fb/35/0c837316c12d5d1a040fadace6aacc57ec06989534eb57071ac29b204c90/omnibase_core-0.47.90.tar.gz", hash = "sha256:cc4e9527cdfacc2930caca6495486641e582784363b9cea174deb014f9046985", size = 13101012, upload-time = "2026-12-06T15:27:27.758Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/6a/1b/dc9802e2d3cd60880487027a34c16412141db31ba0e8517b7007eb77c758/omnibase_core-0.47.90-py3-none-any.whl", hash = "sha256:4680de5888dc7c7d45da6659d1052d264a55c032bfb1867bf4870d9260780a89", size = 9211809, upload-time = "2026-12-06T15:27:23.766Z" },
-]
 
 [[package]]
 name = "omnibase-infra"
 version = "0.38.90"
-source = { registry = "https://pypi.org/simple" }
+source = { git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261130193341-306a044050b5#306a044050b567f7d464861330a037dd80677156" }
 dependencies = [
     { name = "a2a-sdk" },
     { name = "aiofiles" },
@@ -3142,10 +3138,6 @@ dependencies = [
     { name = "textual" },
     { name = "uvicorn" },
     { name = "watchdog" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/40/83/129378f3d655e04e682dc0c93110b995b50a9d49bd1585c373709d1d764b/omnibase_infra-0.38.90.tar.gz", hash = "sha256:51b12926f6afee75c2752fa5c44e50b1c1c33ae2581307d3d023ff4c3b0b01e0", size = 26800144, upload-time = "2026-12-01T09:48:05.335Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/0a/22/0c307fdfb883d4e6d7a0c821501d73fd2cbc93d431bd20b34a92e44b0179/omnibase_infra-0.38.90-py3-none-any.whl", hash = "sha256:77dc4d8dcfba576e94b1e522de1e4ec525102de2919f5fdf33ab32cda187a532", size = 8821091, upload-time = "2026-12-01T09:48:02.229Z" },
 ]
 
 [[package]]
@@ -3238,8 +3230,8 @@ requires-dist = [
     { name = "graphifyy", marker = "extra == 'dep-health'", specifier = "==0.8.2" },
     { name = "httpx", specifier = ">=0.27.0" },
     { name = "jsonschema", specifier = ">=4.18.0" },
-    { name = "omnibase-core", specifier = ">=0.47.75,<0.48.0" },
-    { name = "omnibase-infra", specifier = ">=0.38.75,<0.39.0" },
+    { name = "omnibase-core", git = "https://github.com/OmniNode-ai/omnibase_core.git?tag=dev-20261129034636-6b3bad5d9476" },
+    { name = "omnibase-infra", git = "https://github.com/OmniNode-ai/omnibase_infra.git?tag=dev-20261130193341-306a044050b5" },
     { name = "omnibase-spi", git = "https://github.com/OmniNode-ai/omnibase_spi.git?tag=dev-20261108170744-52946639a23a" },
     { name = "omninode-memory", git = "https://github.com/OmniNode-ai/omnimemory.git?tag=dev-20261202100933-83d95419c354" },
     { name = "packaging", specifier = ">=24.0" },

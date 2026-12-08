@@ -1,9 +1,0 @@
-{
-  "release_commit": true,
-  "relocked": [
-    "omnibase-compat",
-    "omnibase-core",
-    "omnibase-infra"
-  ],
-  "version": "0.4.339"
-}
