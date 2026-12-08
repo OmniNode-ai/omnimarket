@@ -570,6 +570,17 @@ words:
   plugins_package_shared: "That package also owns the plugins {siblings}. Turn them off with onex plugins disable, then remove the package with onex uninstall."
   plugins_removal_failed: "onex CLI turned the plugin off but could not remove its package. Remove it with onex uninstall, or run onex doctor to see why."
   # a25 words: secret and model keys
+  secret_bus_lane_failed: "onex could not open the bus lane {lane}. Set KAFKA_BOOTSTRAP_SERVERS or fix the host's ledger_bus_lane, then try again."
+  secret_bus_opener_changed: "onex could not open its bus lane because this onex CLI is out of date. Update onex, then try again."
+  secret_reader_not_configured: "onex has no reader set up for captured secrets on this machine. Add a captured_secret_store block to ~/.onex/config.yaml, then try again."
+  secret_captured_request_invalid: "onex could not use that reference or accessor. Give a reference and an accessor name, then try again."
+  secret_credentials_file_refused: "onex could not use ~/.onex/credentials.json. Check that it is valid and run chmod 600 ~/.onex/credentials.json, then try again."
+  secret_review_gateway_options: "onex review-gateway could not use those options. Check --model, --bind and the other options, then try again."
+  model_key_plan_barred: "{reason} Nothing was stored."
+  model_key_pending_unreadable: "onex could not read the Credentials-page updates saved in {file}. Nothing was applied or dropped. Inspect the file, and remove it only if the page already shows what it should."
+  model_key_pending_not_applied: "onex could not apply the Credentials-page updates waiting in {file}. They are kept. Run onex secret list again once the store is readable."
+  model_key_page_not_updated_saved: "{ref} is {done}, but onex could not update the Credentials page. The update is saved in {file}; run onex secret list to apply it."
+  model_key_page_not_updated_lost: "{ref} is {done}, but onex could not update the Credentials page, and could not save the update to {file} either. The page may show this key wrongly until it is set or deleted again."
   # a25 words: model setup
   # a25 words: metering, local and dashboard
   # a25 words: end

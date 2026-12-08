@@ -50,6 +50,7 @@ from pydantic import SecretStr, ValidationError
 
 import omnimarket.nodes.node_claude_review_gateway_effect.handlers.handler_lab_host_bus_lane as lane_reader
 import omnimarket.nodes.node_review_key_credit_probe_effect.handlers.handler_review_key_credit_probe as key_probe
+from omnimarket.cli import cli_failure
 from omnimarket.handlers import handler_model_keys as model_keys
 from omnimarket.handlers import model_provider_labels as provider_labels
 from omnimarket.handlers.model_default_listing import listed_default_model
@@ -311,7 +312,11 @@ async def _register_on_declared_bus[T](
     # ``onex scm`` binds them.
     names = tuple(inspect.signature(open_lab_run_bus).parameters)
     if names[:3] != ("bus", "lane", "kafka_bootstrap") or len(names) != 4:
-        raise click.ClickException(f"unexpected bus opener parameters: {names}")
+        cli_failure.fail(
+            "secret_bus_opener_changed",
+            command="onex secret",
+            detail=f"unexpected bus opener parameters: {names}",
+        )
     opener = cast(
         Callable[..., contextlib.AbstractAsyncContextManager[ProtocolLabRunBus]],
         open_lab_run_bus,
@@ -321,10 +326,9 @@ async def _register_on_declared_bus[T](
         async with opener(**dict(zip(names, values, strict=True))) as bus:
             return await register(cast(ProtocolCredentialEventBus, bus))
     except LabRunBusError as exc:
-        raise click.ClickException(
-            f"the declared bus lane {lane!r} could not be opened ({exc}); set "
-            "KAFKA_BOOTSTRAP_SERVERS or fix the host's ledger_bus_lane."
-        ) from exc
+        cli_failure.fail(
+            "secret_bus_lane_failed", command="onex secret", detail=str(exc), lane=lane
+        )
 
 
 #: OMN-21012. The lab host table is a deployment fact kept outside this
@@ -586,7 +590,11 @@ def revoke_tenant_key(
             )
         )
     except CredentialStoreError as exc:
-        raise click.ClickException(str(exc)) from exc
+        cli_failure.fail(
+            "cli_failed_try_doctor",
+            command="onex secret revoke-tenant-key",
+            detail=str(exc),
+        )
     click.echo(shown)
 
 
@@ -789,10 +797,24 @@ def check_captured(reference: str, accessor: str) -> None:
             reference=reference, accessor=accessor
         )
         reader = reader_for_this_machine(Path.home() / ".onex")
-    except (CapturedSecretReaderNotConfiguredError, ValidationError) as exc:
-        raise click.ClickException(str(exc)) from None
-    except ModelOnexError as exc:  # a credentials.json refusal: names keys only
-        raise click.ClickException(exc.message) from None
+    except CapturedSecretReaderNotConfiguredError as exc:
+        cli_failure.fail(
+            "secret_reader_not_configured",
+            command="onex secret check-captured",
+            detail=str(exc),
+        )
+    except ValidationError as exc:
+        cli_failure.fail(
+            "secret_captured_request_invalid",
+            command="onex secret check-captured",
+            detail=str(exc),
+        )
+    except ModelOnexError as exc:  # a credentials.json refusal
+        cli_failure.fail(
+            "secret_credentials_file_refused",
+            command="onex secret check-captured",
+            detail=exc.message,
+        )
     result = HandlerCapturedSecretResolve(store=reader).handle(request)
     click.echo(
         f"{result.outcome.value}: {result.store_key or '-'}"
@@ -1251,9 +1273,11 @@ def review_gateway(
             dry_run=dry_run,
         )
     except (ValidationError, ValueError) as exc:
-        raise click.ClickException(
-            f"review-gateway refused its options: {exc}"
-        ) from None
+        cli_failure.fail(
+            "secret_review_gateway_options",
+            command="onex models review-gateway",
+            detail=str(exc),
+        )
     from omnimarket.nodes.node_llm_delegation_call_effect.handlers.handler_llm_delegation_call import (
         HandlerLlmDelegationCall,
     )

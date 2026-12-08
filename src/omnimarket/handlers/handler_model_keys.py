@@ -32,6 +32,7 @@ from typing import Any, Literal
 
 from pydantic import SecretStr, ValidationError
 
+from omnimarket.cli import cli_failure
 from omnimarket.handlers import model_key_add
 from omnimarket.handlers import openai_compatible_endpoint as endpoints
 from omnimarket.handlers.model_check_progress import while_checking
@@ -155,7 +156,10 @@ def _refuse_plan_not_permitted(provider: str, plan: str) -> None:
     try:
         require_byok_plan_permitted(provider, plan)
     except ByokPlanNotPermittedError as refusal:
-        raise ModelKeyRefusedError(f"{refusal} Nothing was stored.") from refusal
+        cli_failure.log_detail("onex secret", str(refusal))
+        raise ModelKeyRefusedError(
+            cli_failure.say("model_key_plan_barred", reason=refusal.message)
+        ) from None
 
 
 def resolve_plan(
@@ -423,9 +427,9 @@ def _write_pending(path: Path, lines: list[dict[str, Any]]) -> None:
 def _read_pending(path: Path) -> list[dict[str, Any]]:
     """The pending records, or a refusal naming the file. Never drops a line."""
     refused = ModelKeyRefusedError(
-        f"{path} holds Credentials-page updates that could not be read; nothing "
-        "was applied or dropped. Inspect the file, and remove it only if the "
-        "page already shows what it should."
+        cli_failure.say(
+            "model_key_pending_unreadable", file=cli_failure.shown_path(path)
+        )
     )
     lines: list[dict[str, Any]] = []
     try:
@@ -487,11 +491,13 @@ def drain_pending_credential_events(db_path: Path) -> None:
         try:
             _apply_events(lines, db_path)
         except sqlite3.Error as error:
+            cli_failure.log_detail(
+                "onex secret", f"{type(error).__name__}: {error} ({path})"
+            )
             raise ModelKeyRefusedError(
-                f"the Credentials page still has updates waiting in {path} and "
-                f"they could not be applied ({type(error).__name__}: {error}); "
-                "they are kept. Run 'onex secret list' again once the store is "
-                "readable."
+                cli_failure.say(
+                    "model_key_pending_not_applied", file=cli_failure.shown_path(path)
+                )
             ) from None
         path.unlink()
 
@@ -523,22 +529,28 @@ def fold_credential_events(result: ModelLocalSecretResult, db_path: Path) -> Non
         _apply_events(lines, db_path)
     except sqlite3.Error as error:
         path = _pending_events_path(db_path)
-        cause = f"{type(error).__name__}: {error}"
+        cli_failure.log_detail("onex secret", f"{type(error).__name__}: {error}")
+        shown = cli_failure.shown_path(path)
         try:
             with _pending_lock(db_path):
                 earlier = _read_pending(path) if path.exists() else []
                 _write_pending(path, earlier + lines)
         except (OSError, ModelKeyRefusedError):
             raise ModelKeyRefusedError(
-                f"{result.secret_ref} is {done}, but the Credentials page was not "
-                f"updated ({cause}), and the update could not be saved to {path} "
-                "either. The page may show this key wrongly until it is set or "
-                "deleted again."
+                cli_failure.say(
+                    "model_key_page_not_updated_lost",
+                    ref=result.secret_ref,
+                    done=done,
+                    file=shown,
+                )
             ) from None
         raise ModelKeyRefusedError(
-            f"{result.secret_ref} is {done}, but the Credentials page was not "
-            f"updated ({cause}). The update is saved in {path}; run "
-            "'onex secret list' to apply it."
+            cli_failure.say(
+                "model_key_page_not_updated_saved",
+                ref=result.secret_ref,
+                done=done,
+                file=shown,
+            )
         ) from None
 
 
