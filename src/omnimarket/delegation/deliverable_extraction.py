@@ -18,6 +18,9 @@ from omnibase_core.models.delegation.wire import (
 )
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from omnimarket.delegation.acceptance_directives import (
+    ACCEPTANCE_DIRECTIVES_HEADER,
+)
 from omnimarket.delegation.response_contract_conformance import (
     schema_violation_reasons,
 )
@@ -119,6 +122,9 @@ class ModelDeliverableExtraction(BaseModel):
     raw_chars: int = Field(ge=0)
     refusal: EnumDeliverableExtractionRefusal | None
     contract_failure_reasons: tuple[str, ...]
+    #: Characters of a trailing echo of the request's own acceptance
+    #: requirements, cut from the end of a marker-located text deliverable.
+    echoed_directive_chars: int = Field(default=0, ge=0)
 
 
 def extract_deliverable(
@@ -134,6 +140,7 @@ def extract_deliverable(
     structural proof, so they require a declared marker. This function never
     guesses from prose and never returns raw content after a refusal.
     """
+    echoed_directive_chars = 0
     if contract.output_shape is EnumDelegationOutputShape.JSON:
         located, contract_failure_reasons = _last_schema_conforming_json(
             raw_content, contract.json_schema
@@ -200,6 +207,12 @@ def extract_deliverable(
                 while start < len(raw_content) and raw_content[start].isspace():
                     start += 1
             end = len(raw_content)
+            echo_start = _echoed_directives_start(raw_content, start)
+            if echo_start is not None:
+                echoed_directive_chars = end - echo_start
+                end = echo_start
+                while end > start and raw_content[end - 1].isspace():
+                    end -= 1
 
     deliverable = raw_content[start:end]
     if contract.plain_text_constraints is not None:
@@ -214,7 +227,10 @@ def extract_deliverable(
                 EnumDeliverableExtractionRefusal.PLAIN_TEXT_CONSTRAINT_VIOLATION,
                 (),
             )
-    share = len(deliverable) / len(raw_content) if raw_content else 0.0
+    # The echoed requirements are the request's own text, neither preamble nor
+    # answer, so they leave the denominator as well as the deliverable.
+    answered_chars = len(raw_content) - echoed_directive_chars
+    share = len(deliverable) / answered_chars if answered_chars else 0.0
     refusal = (
         EnumDeliverableExtractionRefusal.BELOW_SHARE_FLOOR
         if share < contract.min_deliverable_share
@@ -228,7 +244,50 @@ def extract_deliverable(
         raw_chars=len(raw_content),
         refusal=refusal,
         contract_failure_reasons=(),
+        echoed_directive_chars=echoed_directive_chars,
     )
+
+
+#: A list item line: ``- x``, ``* x``, ``+ x``, a bullet character, or ``1. x``.
+_LIST_ITEM_LINE = re.compile(r"^[ \t]*(?:[-*+\u2022]|\d+[.)])[ \t]+\S")
+
+
+def _normalize_directives_header(line: str) -> str:
+    text = line.strip().strip(_MARKER_DECORATION + "#").strip()
+    text = text.rstrip(":").strip(_MARKER_DECORATION)
+    return " ".join(text.split()).casefold()
+
+
+def _echoed_directives_start(raw_content: str, start: int) -> int | None:
+    """Offset where a trailing echo of the acceptance requirements begins, or ``None``.
+
+    The request's user turn ends with ``ACCEPTANCE_DIRECTIVES_HEADER`` and one
+    list item per blocking rule (``acceptance_directives``). A model sometimes
+    copies that block after its answer. The copy is the product's own wording,
+    so grading it grades the request: measured 2026-12-08 on the C29 customer
+    path (published omnimarket 0.4.335, openrouter, a document task), the echoed
+    rule "do not ... tell anyone to go ahead" tripped the operator-voice veto on
+    the first attempt of 3 of 6 runs, and on both attempts of the probe run that
+    returned the task to the customer unanswered.
+
+    Only a TRAILING block is an echo: the header line, after the deliverable
+    start, followed by nothing but blank lines and list items to the end. A
+    header followed by any other line is left in the deliverable.
+    """
+    header = _normalize_directives_header(ACCEPTANCE_DIRECTIVES_HEADER)
+    lines = raw_content[start:].splitlines(keepends=True)
+    offset = start
+    header_at: int | None = None
+    for line in lines:
+        if header_at is None:
+            if _normalize_directives_header(line) == header:
+                header_at = offset
+        elif line.strip() and _LIST_ITEM_LINE.match(line) is None:
+            header_at = None
+            if _normalize_directives_header(line) == header:
+                header_at = offset
+        offset += len(line)
+    return header_at
 
 
 def _last_schema_conforming_json(
