@@ -25,6 +25,9 @@ from typing import Any, Final, cast, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from omnimarket.nodes.node_delegation_check_probe_effect.handlers.adapter_gateway import (
+    is_status_path,
+)
 from omnimarket.nodes.node_delegation_check_probe_effect.handlers.grade_delegation_checks import (
     grade_no_model_named,
     grade_own_key_provider,
@@ -117,6 +120,10 @@ class GatewayRunSettings(BaseModel):
 
 class GatewayUnreachableError(RuntimeError):
     """A request got no HTTP answer: the gateway or the lab did not answer, so nothing is proven or refuted."""
+
+
+class GatewayStatusTimeoutError(GatewayUnreachableError):
+    """The workflow status poll timed out: its own not-measured reason, apart from any other unanswered request."""
 
 
 def resolve_check_route(check_id: CheckId, gateway_url: str) -> ModelCheckRoute:
@@ -215,6 +222,7 @@ class _Session:
         self.chain_tier = chain_tier
         self.own_key_provider = own_key_provider
         self.payloads: list[Mapping[str, Any]] = []
+        self.served_by: str | None = None
         self.client = client
         self.settings = settings
         self.check_id = check_id
@@ -233,6 +241,14 @@ class _Session:
     ) -> ModelGatewayObservation:
         observed = self.client.call(method, path, auth=auth, body=body)
         if observed.status is None:
+            if (
+                method == "GET"
+                and is_status_path(path)
+                and observed.error == "TimeoutError"
+            ):
+                raise GatewayStatusTimeoutError(
+                    f"{method} {path} timed out: the workflow status poll got no answer in its cap"
+                )
             raise GatewayUnreachableError(
                 f"{method} {path} got no answer: {observed.error or 'no error named'}"
             )
@@ -345,6 +361,11 @@ def _chain_clauses(
     as PRECONDITION-ABSENT before it reaches this module.
     """
     clauses = [grade_no_model_named(s.payloads)]
+    if receipt:
+        provider = _text(receipt.get("provider"))
+        model = _text(receipt.get("terminal_model_used"))
+        if provider:
+            s.served_by = f"{provider}:{model}" if model else provider
     if s.chain_tier is not None:
         clauses.append(
             grade_serving_tier(
@@ -863,11 +884,16 @@ def run_gateway_check(
                 return ModelDelegationCheckReading(
                     **head,
                     not_measured=f"the gateway did not answer: {exc}",
-                    not_measured_cause="gateway",
+                    not_measured_cause="gateway-status-timeout"
+                    if isinstance(exc, GatewayStatusTimeoutError)
+                    else "gateway",
                 )
             waited = True
     return ModelDelegationCheckReading(
-        **head, clauses=clauses, preconditions=tuple(session.preconditions)
+        **head,
+        clauses=clauses,
+        preconditions=tuple(session.preconditions),
+        served_by=session.served_by,
     )
 
 
@@ -878,6 +904,7 @@ __all__ = [
     "GATEWAY_CHECKS",
     "GATEWAY_ONLY_CHECKS",
     "GatewayRunSettings",
+    "GatewayStatusTimeoutError",
     "GatewayUnreachableError",
     "resolve_check_route",
     "run_gateway_check",
