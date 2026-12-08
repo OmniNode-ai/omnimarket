@@ -12,12 +12,11 @@ from omnimarket.nodes.node_ruling_register_effect.models.model_ruling_register_e
 
 
 def _route(total: int | None) -> ModelRulingRoute:
-    # None leaves the key out: an absent total means the ceiling (OMN-24556), never an unbounded read.
-    total_kwargs = {} if total is None else {"total_timeout_seconds": total}
+    bound = {} if total is None else {"total_timeout_seconds": total}
     return ModelRulingRoute(
         kind=EnumRouteKind.INMEMORY,
         timeout_seconds=25,
-        **total_kwargs,
+        **bound,
         remote_argv_prefix=("ssh", "{target}"),
         local_hosts=("local",),
         host_targets={},
