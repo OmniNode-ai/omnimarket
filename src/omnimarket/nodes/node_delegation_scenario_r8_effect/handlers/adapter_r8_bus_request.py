@@ -21,7 +21,7 @@ from omnibase_infra.errors import InfraConnectionError, InfraTimeoutError
 
 from omnimarket.delegated_test_loop.lane_bus import LabRunBusError
 from omnimarket.handlers.scm.handler_scm_consumer_diagnostics import (
-    diagnose_node_consumers,
+    diagnose_scm_timeout,
 )
 from omnimarket.handlers.scm.handler_scm_dispatch import ScmBusCaller
 from omnimarket.handlers.scm.scm_cli import _open_bus
@@ -80,7 +80,7 @@ def build_responder_probe(
         async def read() -> bool:
             async with _open_bus(bus_opts) as opened:
                 for node_name, command_topic in commands:
-                    evidence = await diagnose_node_consumers(
+                    evidence = await diagnose_scm_timeout(
                         opened, node_name, command_topic
                     )
                     if evidence.reason == "no_consumer_for_topic":

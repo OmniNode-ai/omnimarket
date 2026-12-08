@@ -48,7 +48,7 @@ def _probe(monkeypatch, reasons: dict[str, str]):
         )
 
     monkeypatch.setattr(adapter_r8_bus_request, "_open_bus", open_bus)
-    monkeypatch.setattr(adapter_r8_bus_request, "diagnose_node_consumers", evidence)
+    monkeypatch.setattr(adapter_r8_bus_request, "diagnose_scm_timeout", evidence)
     return adapter_r8_bus_request.build_responder_probe(
         _overlay(),
         nodes=(SAVINGS, DELEGATIONS),

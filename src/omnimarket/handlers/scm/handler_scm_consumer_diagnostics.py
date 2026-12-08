@@ -13,7 +13,6 @@ import asyncio
 from collections.abc import Mapping
 from time import monotonic
 
-from omnimarket.models.scm import EnumScmNode
 from omnimarket.models.scm.model_scm_consumer_evidence import ModelScmConsumerEvidence
 
 DIAGNOSTIC_TIMEOUT_S = 5.0
@@ -104,19 +103,9 @@ def read_consumer_evidence(
 
 
 async def diagnose_scm_timeout(
-    bus: object, node: EnumScmNode, command_topic: str
+    bus: object, node: str, command_topic: str
 ) -> ModelScmConsumerEvidence:
     """Use the actual producer's resolved config, including its lane authentication."""
-    return await diagnose_node_consumers(bus, node.value, command_topic)
-
-
-async def diagnose_node_consumers(
-    bus: object, node_name: str, command_topic: str
-) -> ModelScmConsumerEvidence:
-    """The runtime consumers of one node's command topic, read through the opened bus's own config and authentication.
-
-    ``node_name`` is the contract node name the runtime's consumer group carries (``node_tenant_savings_read_effect``).
-    """
     from omnibase_infra.event_bus.kafka_auth import build_confluent_auth_config
     from omnibase_infra.event_bus.models.config import ModelKafkaEventBusConfig
     from omnibase_infra.utils.util_consumer_group import normalize_kafka_identifier
@@ -129,7 +118,7 @@ async def diagnose_node_consumers(
         ):
             raise TypeError("transport provides no broker evidence")
         physical_topic = binding_resolver(command_topic).physical_topic
-        identity = (config.environment, "omnimarket", node_name, "consume")
+        identity = (config.environment, "omnimarket", str(node), "consume")
         prefix = ".".join(normalize_kafka_identifier(v) for v in identity) + "."
         client_config = {
             "bootstrap.servers": config.bootstrap_servers,
