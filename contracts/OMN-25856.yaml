@@ -280,11 +280,19 @@ dod_evidence:
     check_value: uv run pytest tests/unit/nodes/node_dod_verify/test_omn_25856_gate_phase_trace.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn25856-ac5-not-delivered
-  description: 'AC5 is not delivered by this change: it adds the local Done gate phase trace only. The follow-up is omnimarket#6335 (the review of omnimarket 6335 and the h053 alarm check run from merged code), whose own contract carries the proof. This item pins AC5 so the criteria-drift check sees every live criterion bound, and proves no delivery; its test fails if the pin goes missing or the phase-trace item claims AC5.'
+  description: 'AC5 is not delivered by this change: it adds the local Done gate phase trace only. The follow-up is omnimarket#6335 (the review of omnimarket 6335 and the h053 alarm check run from merged code), whose own contract carries the proof. This item pins AC5 so the criteria-drift check sees every live criterion bound, and proves no delivery; its test fails at the merge base (the phase trace module the later proof is read through does not exist there) and fails if the pin goes missing or the phase-trace item claims AC5. The AC5 review reading itself is a local Done gate item that binds no criterion and stays failing until it is committed.'
   source: manual
   binds_ac:
   - AC5
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/ci/test_omn25856_ac5_not_delivered.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25856-ac5-review-reading
+  description: 'AC5 is not delivered by this change. The review of omnimarket 6335 and the h053 alarm check run from merged code are not recorded yet; this local Done gate check fails until the reading is committed, so the ticket cannot close on the pin alone.'
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: test -s docs/evals/omn-25856-ac5-review-reading.md
     cwd: .
