@@ -47,23 +47,20 @@ dod_evidence:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26966 --kind test --timeout 600 -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_overlay_store/test_overlay_store_load_tick.py tests/nodes/node_canonical_clone_refresh_effect -q --no-cov -n 0 -p no:randomly
     cwd: .
-- id: dod-omn26966-ac-bindings
-  description: The clone script's backup and fast-forward tests, which cover the code path behind AC1 to AC3. They do not observe omni-201 or its dev container; the three records below are proposals against the live criteria and carry no acceptance until a second lane accepts them.
+- id: dod-omn26966-ac2-pin
+  description: AC2 pin. The clone script's backup and fast-forward tests cover the code path behind AC2, which keeps a dirty tracked file as a patch and brings the clone to origin. They do not observe the clone on omni-201; this change does not deliver that reading.
   source: manual
   binds_ac:
-  - AC1
   - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_canonical_clone_refresh_effect/test_declared_clone_dirty_tracked.py -q
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn26966-ac3-pin
+  description: AC3 pin. The same clone script tests cover the code path that lets a merged change reach the store clone. They do not observe the dev container store; this change does not deliver that reading.
+  source: manual
+  binds_ac:
   - AC3
-  ac_bindings:
-  - label: AC1
-    criterion_hash: 7ddb87cf95053ba071c2ca07bae4d725cda63f04f76350eff56a0f5ff6ba2b67
-    proposed_by: lane=q-drift7433-1245c
-  - label: AC2
-    criterion_hash: eeb89c25a925ff34d12ae4bd36fd1b339cad857be2c251c92b34efe71ece6e5c
-    proposed_by: lane=q-drift7433-1245c
-  - label: AC3
-    criterion_hash: 06204883d0ebf07f6b82e2b02a6635d815823c674a6f4e0ba7923592047d62fb
-    proposed_by: lane=q-drift7433-1245c
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_canonical_clone_refresh_effect/test_declared_clone_dirty_tracked.py -q
