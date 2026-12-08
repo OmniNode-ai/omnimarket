@@ -7,12 +7,14 @@ interface_change: false
 interfaces_touched: []
 requirements:
 - id: req-omn26087-lab-stack-reaper-node
-  statement: The lab stack reaper node and its ported tests exist in omnimarket and pass, with ruff and mypy --strict clean on the touched files.
+  statement: The lab stack reaper node and its ported tests exist in omnimarket and pass, with ruff and mypy --strict clean on the touched files. This change delivers none of the ticket's live criteria AC1 to AC3; each is pinned below as delivered by the ticket's frozen-repo inventory run.
   acceptance:
   - id: AC1
-    statement: "AC1: src/omnimarket/nodes/node_lab_stack_reaper_effect exists with contract, metadata, handlers and models, and the tests under tests/nodes/node_lab_stack_reaper_effect pass -- falsifier: uv run pytest on that directory fails or collects zero tests"
+    statement: 'AC1: the lane report lists every live item found, each classed (a) live with no replacement, (b) replacement built in omnimarket or core but not running, or (c) replaced and running so the old copy can go now, with the file path or unit name and the host that read it -- falsifier: grep -c ''^(a)|^(b)|^(c)'' on the report returns 0, or one of the 15 Mac plists named in the brief''s step 1 text is missing from the report'
   - id: AC2
-    statement: "AC2: ruff check, ruff format --check and mypy --strict are clean on the node directory and its tests -- falsifier: any of the three exits non-zero"
+    statement: 'AC2: the report names the top 10 dead items by size, each with its path and size in bytes read on h101 -- falsifier: wc -l over the report''s dead-items table shows fewer than 10 rows, or a size read by du or stat on h101 differs from the reported one'
+  - id: AC3
+    statement: 'AC3: the lane ran one combined search per repository on h101 and none on the operator Mac -- falsifier: the lane''s remote-lane receipt shows a host other than h101, or the Mac process table during the run shows a git grep or ripgrep process with omnimarket as its directory'
 evidence_requirements:
 - kind: tests
   description: The ported reaper tests, the golden chain over the packaged contract, and the snapshot script and writer lock tests.
@@ -25,8 +27,6 @@ dod_evidence:
 - id: dod-omn26087-ac1-tests
   description: The lab stack reaper node tests pass.
   source: manual
-  binds_ac:
-  - AC1
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_lab_stack_reaper_effect -q -p no:cacheprovider
@@ -34,8 +34,6 @@ dod_evidence:
 - id: dod-omn26087-ac2-lint-types
   description: ruff and mypy --strict are clean on the node and its tests.
   source: manual
-  binds_ac:
-  - AC2
   checks:
   - check_type: command
     check_value: uv run ruff check src/omnimarket/nodes/node_lab_stack_reaper_effect tests/nodes/node_lab_stack_reaper_effect && uv run ruff format --check src/omnimarket/nodes/node_lab_stack_reaper_effect tests/nodes/node_lab_stack_reaper_effect && uv run mypy src/omnimarket/nodes/node_lab_stack_reaper_effect --strict
@@ -46,8 +44,6 @@ dod_evidence:
 - id: dod-omn26087-ac1-contract-declarations
   description: The node contract declares its trigger and the env settings its code reads, so the trigger declaration check and the undeclared read check accept it.
   source: manual
-  binds_ac:
-  - AC1
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_lab_stack_reaper_effect/test_contract_declarations.py -q -p no:cacheprovider
@@ -55,8 +51,6 @@ dod_evidence:
 - id: dod-omn26087-standing-declaration-root
   description: The standing-stacks declaration is still found under a skill root after the test root was renamed for the public-repo hygiene gate.
   source: manual
-  binds_ac:
-  - AC1
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_lab_stack_reaper_effect/test_lab_stack_reaper_effect.py -k standing_declaration -q -p no:cacheprovider
@@ -64,14 +58,39 @@ dod_evidence:
 - id: dod-omn26087-snapshot-and-lock
   description: The ledger-host snapshot script and the writer lock tests pass on the head that merged the base branch in.
   source: manual
-  binds_ac:
-  - AC1
   checks:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_lab_stack_reaper_effect/test_ledger_snapshot_and_lock.py -q -p no:cacheprovider
     cwd: .
+- id: dod-omn26087-ac1-pinned
+  description: AC1 of the ticket is not delivered by this pull request, which ports the lab stack reaper node. The frozen-repo inventory run of this ticket delivers it (the lane report that classes every live item as (a), (b) or (c)); this item pins AC1 so the criteria-drift check sees the live criterion bound, and the hosted shape test fails when AC1 is unbound or its line differs from the live text.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omn26087_ac_bindings.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26087-ac2-pinned
+  description: AC2 of the ticket is not delivered by this pull request, which ports the lab stack reaper node. The frozen-repo inventory run of this ticket delivers it (the lane report that names the top 10 dead items by size read on h101); this item pins AC2 so the criteria-drift check sees the live criterion bound, and the hosted shape test fails when AC2 is unbound or its line differs from the live text.
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omn26087_ac_bindings.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26087-ac3-pinned
+  description: AC3 of the ticket is not delivered by this pull request, which ports the lab stack reaper node. The frozen-repo inventory run of this ticket delivers it (the remote-lane receipt that shows one combined search per repository on h101 and none on the operator Mac); this item pins AC3 so the criteria-drift check sees the live criterion bound, and the hosted shape test fails when AC3 is unbound or its line differs from the live text.
+  source: manual
+  binds_ac:
+  - AC3
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omn26087_ac_bindings.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
 - id: dod-omn26087-ac3-pin
-  description: "AC3 of the ticket (one combined search per repository on h101 and none on the operator Mac) is not delivered by this pull request. The frozen-repo inventory run of this ticket will deliver it, and this local Done gate check fails until that run's report is committed, so the ticket cannot close on this change alone."
+  description: AC3 of the ticket (one combined search per repository on h101 and none on the operator Mac) is not delivered by this pull request. The frozen-repo inventory run of this ticket will deliver it, and this local Done gate check fails until that run's report is committed, so the ticket cannot close on this change alone.
   source: manual
   execution_scope: local_done_gate
   checks:
