@@ -41,6 +41,11 @@ requirements:
     acceptance:
       - id: AC8
         statement: 'AC8: the census counts 186 files against the ratchet row of 186 -- falsifier: uv run pytest tests/unit/validators/test_ledger_file_census.py -q --no-cov -k at_or_under_its_ratchet_row fails at the base head with ratchet-grew omnimarket=188>186'
+  - id: req-omn20413-canonical-inference-pin
+    statement: The canonical-inference gate pins an omnibase_core commit that a branch still holds, the same one in the workflow and the pre-commit hook.
+    acceptance:
+      - id: AC9
+        statement: 'AC9: canonical-inference-gate.yml and the check-canonical-inference hook name one omnibase_core commit and not 940d2f2 -- falsifier: uv run pytest tests/ci/test_canonical_inference_gate_pin_omn20413.py fails while the workflow names 940d2f2'
 evidence_requirements:
   - kind: tests
     description: The deploy-gate run step hands the validator the title and the body, and the validator stays at its pin and mode.
@@ -141,3 +146,12 @@ dod_evidence:
         cwd: .
     binds_ac:
       - AC8
+  - id: dod-omn20413-ac9-canonical-inference-pin
+    description: The canonical-inference gate and its pre-commit hook pin omnibase_core d720f33, which dev holds, and no longer 940d2f2, which no branch holds.
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: env PYTHONDONTWRITEBYTECODE=1 uv run pytest tests/ci/test_canonical_inference_gate_pin_omn20413.py -q -p no:randomly --no-cov
+        cwd: .
+    binds_ac:
+      - AC9
