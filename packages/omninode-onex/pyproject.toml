@@ -19,7 +19,7 @@ classifiers = [
 # Each distribution is pinned with == so a customer install resolves exactly the
 # reviewed set; a release bumps them together.
 dependencies = [
-    "omnibase-core==0.47.90",
+    "omnibase-core==0.47.91",
     "omnibase-infra==0.38.96",
     "omnibase-spi==0.23.16",
     "omnimarket==0.4.340",

@@ -2303,11 +2303,7 @@ class SignInScreen(Screen[None]):
 
     def _show_typed(self) -> None:
         self.query_one("#gate-typed", Static).update(
-            Text(
-                f"\N{HEAVY RIGHT-POINTING ANGLE QUOTATION MARK ORNAMENT} {self._typed}"
-            )
-            if self._typed
-            else ""
+            Text(f"{tui_design().glyphs.prompt} {self._typed}") if self._typed else ""
         )
 
     def on_key(self, event: events.Key) -> None:

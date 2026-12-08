@@ -111,7 +111,8 @@ def test_every_dependency_is_pinned_exactly() -> None:
     # pinned distribution; omninode-claude 0.28.1 carries the --developer-hooks
     # plugin (omniclaude #3374).
     assert "omninode-claude==0.28.1" in dependencies
-    assert "omnibase-core==0.47.90" in dependencies
+    # Amended 2026-12-09 (OMN-25070): omnibase-core 0.47.91, the release that frees `onex uninstall`.
+    assert "omnibase-core==0.47.91" in dependencies
     assert "omnibase-infra==0.38.96" in dependencies
     assert "omnibase-spi==0.23.16" in dependencies
     assert "omninode-memory==0.18.18" in dependencies
