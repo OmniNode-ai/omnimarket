@@ -72,7 +72,7 @@ registry:
   schema_version: seams-registry/v1
   source_path: docs/design/2026-08-13-delegation-seam-graph.json
   generated_at: '2026-08-13T11:15:00Z'
-  edges_total: 14
+  edges_total: 15
 
 edges:
 
@@ -291,6 +291,25 @@ edges:
       cross-boundary enforcement the classification legend requires; the edge
       is still not regenerable, since that golden compares projections it
       constructs rather than live observed ones.
+
+  - edge_id: S13
+    seam: ONEX_MULTI_EVENT_PUBLISH_SEAM feature flag name
+    leg: local runtime
+    inclusion: excluded
+    traversed: false
+    registry_classification: MATCHED_UNTESTED
+    registry_severity: medium
+    producer_symbol_reachable: false
+    consumer_symbol_reachable: false
+    golden_module: null
+    exclusion_reason: >-
+      The flag no longer exists on either side. omnibase_core routes RuntimeLocal
+      results unconditionally (omnibase_core#2407), so
+      `omnibase_core.runtime.runtime_local_adapter` no longer defines
+      `ENV_MULTI_EVENT_PUBLISH_SEAM` or `multi_event_publish_seam_enabled`, and the
+      pinned omnibase_infra carries no `multi_event_seam_enabled` either. The
+      cross-import golden had nothing left to import, so it is retired with the
+      seam it measured.
 
   - edge_id: S3
     seam: which topic names actually exist on MSK for a tenant

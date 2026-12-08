@@ -65,13 +65,13 @@ class TestSeamsRegistryShape:
         registry = _load_registry()
         assert registry["schema_version"] == "seams-registry/v1"
 
-    def test_carries_all_fourteen_delegation_edges(self) -> None:
+    def test_carries_all_fifteen_delegation_edges(self) -> None:
         registry = _load_registry()
         edges = registry["edges"]
         assert isinstance(edges, list)
-        assert len(edges) == 14
+        assert len(edges) == 15
         edge_ids = {edge["edge_id"] for edge in edges}
-        assert edge_ids == {f"S{n}" for n in range(1, 16)} - {"S13"}
+        assert edge_ids == {f"S{n}" for n in range(1, 16)}
 
     def test_every_edge_has_a_64_char_hex_source_record_pin(self) -> None:
         registry = _load_registry()

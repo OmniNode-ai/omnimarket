@@ -35,16 +35,3 @@ dod_evidence:
       - check_type: "command"
         check_value: 'onex lab-work run --bus-lane dev --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-25728-supersede --kind test -- uv run --frozen pytest tests/nodes/node_dev_tag_pin_mover_compute/test_pin_supersede_omn25728.py -q --no-cov -n 0 -p no:randomly'
         cwd: "."
-  - id: "dod-repin-lock-and-contract-digests"
-    description: "The lock names infra dev-20261202081741-d42c33536fe7 (omnibase-infra 0.38.91) and all 70 work contracts record the digest of that lock; the infra pin tests name the same tag"
-    source: "generated"
-    checks:
-      - check_type: "command"
-        check_value: "grep -c 'omnibase_infra.git?tag=dev-20261202081741-d42c33536fe7#d42c33536fe74bd61bc88f772822f7a1de2324ad' uv.lock"
-  - id: "dod-omn25728-no-removed-infra-seam-switch-read"
-    description: "No omnimarket test or source reads ENV_MULTI_EVENT_PUBLISH_SEAM or handler_wiring.multi_event_seam_enabled from omnibase_infra, which 0.38.91 no longer exports (omnibase_infra#6477), so collection succeeds on the repinned lock."
-    source: "manual"
-    binds_ac: ["AC1"]
-    checks:
-      - check_type: "test_passes"
-        check_value: "uv run pytest tests/ci/test_no_removed_infra_seam_switch_omn25728.py -q --no-cov -n 0"

@@ -9,13 +9,13 @@ generated_from:
   source_schema_version: 1.0.0
   generated_at: '2026-08-13T11:15:00Z'
 summary:
-  edges_total: 14
+  edges_total: 15
   matched_count: 4
   regenerable_count: 0
   by_classification:
-    edges_total: 14
+    edges_total: 15
     MATCHED: 4
-    MATCHED_UNTESTED: 4
+    MATCHED_UNTESTED: 5
     MISMATCH: 1
     UNMATCHED: 5
 edges:
@@ -84,6 +84,18 @@ edges:
   projection_pinned_hash: null
   related_tickets:
   - OMN-4057
+- edge_id: S13
+  seam: ONEX_MULTI_EVENT_PUBLISH_SEAM feature flag name
+  leg: local runtime
+  classification: MATCHED_UNTESTED
+  severity: medium
+  producer_shape: literal string constant, truthy-parsed, default OFF
+  consumer_shape: "byte-identical literal string, defined independently \u2014 not\
+    \ imported"
+  regenerable: false
+  source_record_pinned_hash: 8968717b9d139760836c383edd4cb83ac39d0ac90af372dec907f250429efc9a
+  projection_pinned_hash: null
+  related_tickets: []
 - edge_id: S14
   seam: onex.cmd.omniclaude.delegate-task.v1 and its two evt topics
   leg: edge client

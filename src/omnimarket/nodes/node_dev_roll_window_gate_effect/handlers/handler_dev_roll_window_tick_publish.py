@@ -3,9 +3,9 @@
 """Runtime-facing tick handler of node_dev_roll_window_gate_effect (OMN-26501).
 
 ``HandlerDevRollWindowTick`` returns what one tick produced as a ``Sequence[BaseModel]``: the commands the
-decision released, the decision, an abandoned-roll record, a held-age alarm. The runtime of omnibase_infra now publishes a bare
-sequence unconditionally (its ``ONEX_MULTI_EVENT_PUBLISH_SEAM`` switch is gone); before that, with the switch off
-the sequence was dropped with ``output_events=[]`` and status SUCCESS. Every
+decision released, the decision, an abandoned-roll record, a held-age alarm. The runtime publishes a bare
+sequence only when the multi-event (def-B fan-out) seam is on (``ONEX_MULTI_EVENT_PUBLISH_SEAM``, default
+OFF); with it off the sequence is dropped with ``output_events=[]`` and status SUCCESS. Every
 released command was marked released in the gate's own state and published to nobody, so the agent never saw
 the roll and the gate held every later command until ``roll_completion_deadline_seconds`` abandoned it, then
 released the next batch into the same drop: an hour of held commands per roll on dev.
