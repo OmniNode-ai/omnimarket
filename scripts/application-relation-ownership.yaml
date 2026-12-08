@@ -1259,8 +1259,31 @@ db_io:
       migration: src/omnimarket/nodes/node_projection_overlay_store/migrations/0000_create_overlay_store.sql
       access: read_write
       role: overlay_store
+    # OMN-24528: the board panel row of node_work_state_panel_reducer, keyed by
+    # projector, created by omnibase_infra forward migration 118. The OMN-15361
+    # SQL gate resolves an owner for every table a migration creates against
+    # this manifest; without this entry the omnibase_infra pull request that
+    # carries migration 118 is refused with "lacks an authoritative ownership
+    # declaration".
+    - name: work_state_panel_state
+      database_ref: application
+      schema: public
+      migration: docker/migrations/forward/118_create_work_state_panel_state.sql
+      access: read_write
+      role: work_state_panel_state
 
 database_objects:
+  # OMN-24528: the trigger helper migration 118 creates for work_state_panel_state.
+  # The gate treats a function a migration creates, and one a trigger names, as
+  # an application target needing exactly one owner; a table row does not cover it.
+  - name: refresh_work_state_panel_state_updated_at
+    kind: function
+    database_ref: application
+    schema: public
+    domain: OMNINODE_INTERNAL
+    owner_declaration: service:omnimarket_projection_migration_runner
+    function_signature: ()
+    writers: []
   # OMN-23888: the trigger helper migration 114 creates for code_eval_trial_state.
   # The gate treats a function a migration creates, and one a trigger names, as
   # an application target needing exactly one owner; a table row does not cover it.
