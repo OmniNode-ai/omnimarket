@@ -4,7 +4,8 @@
 #
 # `onex update`: updates the uv-installed customer package omninode-onex in place. It reads the installed version from
 # the tool environment and the latest release from the package index, shows what changes, runs uv tool install with
-# --no-build, checks the new onex starts and restarts a dashboard that was running. It never writes ~/.onex.
+# --no-build, checks the new onex starts and restarts a dashboard that was running. In ~/.onex it writes only install.log
+# (uv's lines and the package changes), never settings or login.
 name: node_onex_update_effect
 contract_name: node_onex_update_effect
 node_name: node_onex_update_effect

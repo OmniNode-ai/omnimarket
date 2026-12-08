@@ -1,42 +1,77 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""``onex update`` (OMN-25070)."""
+"""``onex update`` (OMN-25070).
+
+Amended 2026-12-08 (amendment 6, AC32): the installer's look. The installed
+version, one bar, one closing line and the docs address; the package changes
+and uv's own lines go to ~/.onex/install.log. What it does is unchanged.
+"""
 
 from __future__ import annotations
 
+import os
 import sys
 
 import click
 from omnibase_core.errors.model_onex_error import ModelOnexError
 
 from omnimarket.nodes.node_onex_update_effect.handlers.handler_onex_update import (
+    DOCS_URL,
     HandlerOnexUpdate,
 )
 from omnimarket.nodes.node_onex_update_effect.models.model_onex_update import (
     EnumOnexDashboardAfterUpdate,
     EnumOnexUpdateStatus,
-    ModelOnexUpdatePlan,
     ModelOnexUpdateRequest,
 )
+
+_BAR_WIDTH = 30
 
 
 def _a_person_is_there() -> bool:
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
-def _show(plan: ModelOnexUpdatePlan) -> None:
-    click.echo(f"onex {plan.installed} is installed; {plan.target} is available.")
-    click.echo("What changes:")
-    width = max(len(change.name) for change in plan.changes)
-    for change in plan.changes:
-        click.echo(
-            f"  {change.name:<{width}}  {change.installed or 'new'} -> {change.target}"
+class _Bar:
+    """The installer's bar: redrawn in place in a terminal, printed once at 100%
+    anywhere else, and never moving backwards."""
+
+    def __init__(self) -> None:
+        self._live = sys.stdout.isatty() and not os.environ.get("CI")
+        self._colour = self._live and not os.environ.get("NO_COLOR")
+        encoding = (getattr(sys.stdout, "encoding", None) or "").lower()
+        self._full, self._empty = (
+            ("■", "■" if self._colour else "･") if "utf" in encoding else ("#", "-")
         )
-    click.echo("Your settings and login stay.")
+        self._shown = -1
+
+    def __call__(self, percent: int) -> None:
+        if percent <= self._shown:
+            return
+        self._shown = percent
+        if not self._live:
+            return
+        filled = percent * _BAR_WIDTH // 100
+        done = self._full * filled
+        rest = self._empty * (_BAR_WIDTH - filled)
+        if self._colour:
+            done = click.style(done, fg=(96, 165, 250))
+            rest = click.style(rest, fg="bright_black")
+            label = click.style(f"{percent:3d}%", fg=(96, 165, 250))
+        else:
+            label = f"{percent:3d}%"
+        click.echo(f"\r{done}{rest} {label}", nl=False)
+
+    def end(self, *, finished: bool) -> None:
+        if self._live:
+            if self._shown >= 0:
+                click.echo("")
+        elif finished:
+            click.echo(f"{self._full * _BAR_WIDTH} 100%")
 
 
 @click.command("update")
-@click.option("--check", is_flag=True, help="Show what would change and stop.")
+@click.option("--check", is_flag=True, help="Show the latest version and stop.")
 @click.option("--to", "target", help="Update to this version instead of the latest.")
 @click.option("--yes", "-y", is_flag=True, help="Do not ask before updating.")
 @click.option("--index-url", hidden=True)
@@ -55,30 +90,42 @@ def update_command(
     )
     try:
         plan = handler.plan(request)
-        if plan.status is EnumOnexUpdateStatus.CURRENT:
-            click.echo(f"onex {plan.installed} is up to date.")
-            if not check:
-                _repair_delegation(handler)
-            return
-        if plan.status is EnumOnexUpdateStatus.AHEAD:
-            click.echo(
-                f"onex {plan.installed} is newer than {plan.target}; nothing was changed."
-            )
-            return
-        _show(plan)
-        if check:
-            return
-        if (
-            not yes
-            and _a_person_is_there()
-            and not click.confirm("Update now?", default=True)
-        ):
-            click.echo("Nothing was changed.")
-            return
-        result = handler.apply(request, plan)
     except ModelOnexError as error:
         raise click.ClickException(error.message) from error
-    click.echo(f"onex is now {plan.target}.")
+    if plan.status is EnumOnexUpdateStatus.CURRENT:
+        click.echo(f"Version {plan.installed} already installed")
+        if not check:
+            _repair_delegation(handler)
+        return
+    click.echo(f"Installed version: onex {plan.installed}.")
+    if plan.status is EnumOnexUpdateStatus.AHEAD:
+        click.echo(
+            f"onex {plan.installed} is newer than {plan.target}; nothing was changed."
+        )
+        return
+    if check:
+        click.echo(f"Latest version:    onex {plan.target}.")
+        click.echo("")
+        click.echo("Run onex update to update.")
+        return
+    click.echo("")
+    if (
+        not yes
+        and _a_person_is_there()
+        and not click.confirm(f"Update to onex {plan.target}?", default=True)
+    ):
+        click.echo("Nothing was changed.")
+        return
+    click.echo(f"Updating onex to version: {plan.target}")
+    bar = _Bar()
+    try:
+        result = handler.apply(request, plan, progress=bar)
+    except ModelOnexError as error:
+        bar.end(finished=False)
+        raise click.ClickException(error.message) from error
+    bar.end(finished=True)
+    click.echo("")
+    click.echo(f"Updated to onex {plan.target}. Your settings and login stay.")
     if result.dashboard is EnumOnexDashboardAfterUpdate.RESTARTED:
         click.echo("Your dashboard was restarted on the new version.")
     elif result.dashboard is EnumOnexDashboardAfterUpdate.RESTART_FAILED:
@@ -86,6 +133,7 @@ def update_command(
             "Your dashboard could not be restarted. Run `onex dashboard start`.",
             err=True,
         )
+    click.echo(f"For what changed visit {DOCS_URL}")
     _repair_delegation(handler)
 
 

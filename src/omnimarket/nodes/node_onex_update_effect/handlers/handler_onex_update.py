@@ -5,7 +5,9 @@
 The running command lives in the tool environment it replaces, so everything it
 needs is imported before the install, and the new install is checked by reading
 that environment and starting its own ``onex``. Settings and login live in
-``~/.onex``, which nothing here writes.
+``~/.onex``; the only file written there is ``install.log``, which holds uv's
+own lines and the package changes, as the installer's does (OMN-25070
+amendment 6, AC32).
 """
 
 from __future__ import annotations
@@ -16,7 +18,10 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 import tomllib
+from collections.abc import Callable
+from datetime import UTC, datetime
 from importlib.metadata import distributions
 from pathlib import Path
 
@@ -42,6 +47,11 @@ PYTHON = "3.12"
 UV_MIN_VERSION = "0.8.0"
 
 INSTALL_LINE = "curl -fsSL https://omninode.ai/install.sh | bash"
+#: Where onex update sends people to read what changed; equal to the
+#: installer's docs_url in packages/omninode-onex/installer.json (a test).
+DOCS_URL = "https://dev.omninode.ai/docs"
+#: Where uv's lines and the package changes go, as the installer writes them.
+LOG_NAME = "install.log"
 _CARRIED_KEYS = frozenset({"name", "specifier", "extras"})
 
 # Loads every command onex lists, in the installed environment's own python.
@@ -112,10 +122,24 @@ class HandlerOnexUpdate:
             status=status, installed=installed, target=target, changes=changes
         )
 
+    @property
+    def log_path(self) -> Path:
+        """The file uv's own lines go to: ~/.onex/install.log."""
+        return self._home / ".onex" / LOG_NAME
+
     def apply(
-        self, request: ModelOnexUpdateRequest, plan: ModelOnexUpdatePlan
+        self,
+        request: ModelOnexUpdateRequest,
+        plan: ModelOnexUpdatePlan,
+        progress: Callable[[int], None] | None = None,
     ) -> ModelOnexUpdateResult:
-        """Install the planned target over the current one and check it."""
+        """Install the planned target over the current one and check it.
+
+        ``progress`` is told a percentage that only grows: it creeps while uv
+        is quiet and reaches 100 only when everything is done.
+        """
+        report = progress or (lambda _percent: None)
+        report(0)
         command = [self._uv(), "tool", "install", "--python", PYTHON, "--no-build"]
         if request.find_links:
             command += ["--find-links", request.find_links]
@@ -123,20 +147,22 @@ class HandlerOnexUpdate:
             command += ["--with", requirement]
         command.append(f"{PACKAGE}=={plan.target}")
         dashboard_was_running = self._dashboard_running()
-        completed = subprocess.run(
-            command,
-            stdin=subprocess.DEVNULL,
-            env={**os.environ, **self._uv_dirs()},
-            check=False,
+        report(5)
+        returncode = self._run_logged(
+            command, plan, {**os.environ, **self._uv_dirs()}, report
         )
+        report(85)
         now = self._installed_versions().get(PACKAGE)
-        if completed.returncode != 0:
+        if returncode != 0:
             state = (
                 f"onex {now} is still installed."
                 if now
                 else f"Run the installer again: {INSTALL_LINE}"
             )
-            raise ModelOnexError(f"uv could not install onex {plan.target}. {state}")
+            raise ModelOnexError(
+                f"uv could not install onex {plan.target}. {state}\n"
+                f"Details: ~/.onex/{LOG_NAME}"
+            )
         if now != plan.target:
             raise ModelOnexError(
                 f"uv finished, but this onex is still {now}: it installed somewhere"
@@ -149,6 +175,7 @@ class HandlerOnexUpdate:
                 f"onex {plan.target} was installed but {broken}. Go back with:"
                 f" {self._way_back(command, plan)}"
             )
+        report(95)
         dashboard = EnumOnexDashboardAfterUpdate.NOT_RUNNING
         if dashboard_was_running:
             restarted = self._succeeds([onex, "dashboard", "stop"]) and self._succeeds(
@@ -159,7 +186,57 @@ class HandlerOnexUpdate:
                 if restarted
                 else EnumOnexDashboardAfterUpdate.RESTART_FAILED
             )
+        report(100)
         return ModelOnexUpdateResult(plan=plan, applied=True, dashboard=dashboard)
+
+    def _run_logged(
+        self,
+        command: list[str],
+        plan: ModelOnexUpdatePlan,
+        env: dict[str, str],
+        report: Callable[[int], None],
+    ) -> int:
+        """Run uv with its lines in the log, the percentage creeping 5 to 84.
+
+        The steps slow as it goes (1 s, then 2, 3 and 4 s apart), so a long
+        install still moves at least every 5 s, as the installer's bar does.
+        """
+        try:
+            self.log_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            stream = self.log_path.open("w", encoding="utf-8")
+        except OSError:
+            stream = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
+        with stream:
+            stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            stream.write(f"onex update, {stamp}: {plan.installed} -> {plan.target}\n")
+            if plan.changes:
+                width = max(len(change.name) for change in plan.changes)
+                stream.write("What changes:\n")
+                for change in plan.changes:
+                    stream.write(
+                        f"  {change.name:<{width}}  {change.installed or 'new'}"
+                        f" -> {change.target}\n"
+                    )
+            stream.write(f"Running: {shlex.join(command)}\n")
+            stream.flush()
+            running = subprocess.Popen(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=stream,
+                stderr=subprocess.STDOUT,
+                env=env,
+            )
+            percent, last = 5, time.monotonic()
+            while running.poll() is None:
+                time.sleep(0.2)
+                share = (percent - 5) * 100 // 80
+                gap = 1 if share < 25 else 2 if share < 60 else 3 if share < 85 else 4
+                if time.monotonic() - last >= gap and percent < 84:
+                    percent += 1
+                    last = time.monotonic()
+                    report(percent)
+            stream.write(f"uv exited {running.returncode}\n")
+            return running.returncode
 
     def repair_delegation(self) -> dict[str, object] | None:
         """Repair an older delegation setup with the installed onex's own "on".

@@ -234,15 +234,19 @@ def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Machine
 
 
 def test_an_update_shows_what_changes_and_keeps_settings(machine: Machine) -> None:
+    # Amended 2026-12-08 (amendment 6, AC32): the package list moved from the
+    # screen to ~/.onex/install.log, as in the installer.
     result = machine.run()
     assert result.exit_code == 0, result.output
-    assert f"omninode-onex    {OLD} -> {NEW}" in result.output
-    assert "omnimarket       0.4.333 -> 0.4.340" in result.output
-    assert "omninode-claude  new -> 0.28.0" in result.output
-    assert "omnibase-core" not in result.output  # unchanged
-    assert "requests" not in result.output  # not a pin
+    log = (machine.home / ".onex" / "install.log").read_text()
+    assert f"omninode-onex    {OLD} -> {NEW}" in log
+    assert "omnimarket       0.4.333 -> 0.4.340" in log
+    assert "omninode-claude  new -> 0.28.0" in log
+    assert "omnibase-core " not in log  # unchanged
+    assert "requests" not in log  # not a pin
+    assert "omnimarket" not in result.output
     assert "Your settings and login stay" in result.output
-    assert f"onex is now {NEW}" in result.output
+    assert f"Updated to onex {NEW}." in result.output
     assert machine.log("uv.log") == [
         "\t".join(
             [
@@ -262,10 +266,10 @@ def test_an_update_shows_what_changes_and_keeps_settings(machine: Machine) -> No
 @pytest.mark.parametrize(
     ("latest", "args", "said"),
     [
-        (OLD, (), "is up to date"),
+        (OLD, (), f"Version {OLD} already installed"),
         ("0.0.1.post1", (), "is newer than"),
         (NEW, ("--to", "0.0.1"), "is newer than"),
-        (NEW, ("--check",), f"{OLD} -> {NEW}"),
+        (NEW, ("--check",), "Run onex update to update."),
     ],
 )
 def test_nothing_is_installed(
@@ -286,7 +290,7 @@ def test_a_person_is_asked_before_the_update(
     monkeypatch.setattr(update_cli, "_a_person_is_there", lambda: True)
     result = machine.run(stdin=answer)
     assert result.exit_code == 0, result.output
-    assert "Update now?" in result.output
+    assert f"Update to onex {NEW}? [Y/n]" in result.output
     assert len(machine.log("uv.log")) == installs
 
 
@@ -361,7 +365,7 @@ def test_a_failed_install_says_what_is_still_installed(machine: Machine) -> None
     result = machine.run()
     assert result.exit_code == 1, result.output
     assert f"onex {OLD} is still installed" in result.output
-    assert "onex is now" not in result.output
+    assert "Updated to" not in result.output
 
 
 @pytest.mark.parametrize(
@@ -375,7 +379,7 @@ def test_an_install_that_did_not_work_is_not_reported_as_done(
     result = machine.run()
     assert result.exit_code == 1, result.output
     assert said in result.output
-    assert "onex is now" not in result.output
+    assert "Updated to" not in result.output
 
 
 def test_packages_added_to_the_tool_are_kept(machine: Machine) -> None:
@@ -453,6 +457,8 @@ def test_the_update_installs_under_the_installers_python() -> None:
     pinned = json.loads((root / "packages/omninode-onex/installer.json").read_text())
     assert pinned["python"] == handler_onex_update.PYTHON
     assert pinned["package"] == handler_onex_update.PACKAGE
+    # AC32: onex update sends people to the docs the installer names.
+    assert pinned["docs_url"] == handler_onex_update.DOCS_URL
 
 
 def test_the_update_installs_where_this_onex_is(
@@ -474,7 +480,7 @@ def test_the_update_installs_where_this_onex_is(
 def test_a_version_typed_another_way_is_still_the_version(machine: Machine) -> None:
     result = machine.run("--to", f"v{NEW}")
     assert result.exit_code == 0, result.output
-    assert f"onex is now {NEW}" in result.output
+    assert f"Updated to onex {NEW}." in result.output
     assert machine.installed() == NEW
     assert machine.log("uv.log")[-1].endswith(f"omninode-onex=={NEW}")
 
