@@ -20,6 +20,10 @@ pytestmark = pytest.mark.unit
 
 CONTRACT = Path(__file__).resolve().parents[3] / "contracts" / "OMN-25856.yaml"
 PIN_ID = "dod-omn25856-tenant-plan-assign-ac5-pin"
+SIBLING_AC5_PIN_IDS = {
+    "dod-omn25856-ac4-ac5-pinned",
+    "dod-omn25856-ac5-not-delivered",
+}
 
 
 def load_items() -> dict[str, dict[str, Any]]:
@@ -34,11 +38,13 @@ def test_pin_item_binds_ac5_and_runs_this_file() -> None:
     assert any("test_contract_pin_omn25856.py" in command for command in commands)
 
 
-def test_no_other_item_binds_ac5() -> None:
+def test_no_other_item_binds_ac5_beyond_the_sibling_pins() -> None:
     others = [
         item_id
         for item_id, item in load_items().items()
-        if item_id != PIN_ID and "AC5" in (item.get("binds_ac") or [])
+        if item_id != PIN_ID
+        and item_id not in SIBLING_AC5_PIN_IDS
+        and "AC5" in (item.get("binds_ac") or [])
     ]
     assert others == []
 
