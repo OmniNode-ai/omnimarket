@@ -54,6 +54,7 @@ _CLASS_CHOICES = (
     "runner_work",
     "uv_cache",
     "pre_commit_store",
+    "cold_store",
 )
 
 
@@ -153,6 +154,17 @@ def run_once(
                 "status": result.status,
                 "removed": class_removed,
                 "freed_bytes": sum(totals.freed_bytes for totals in result.totals),
+                "sources": {
+                    totals.class_name: {
+                        "would_move_count": totals.would_remove_count,
+                        "would_move_bytes": totals.would_remove_bytes,
+                        "moved_count": totals.removed_count,
+                        "kept_count": totals.kept_count,
+                    }
+                    for totals in result.totals
+                }
+                if class_name == "cold_store"
+                else {},
                 "seconds": round(clock() - started, 3),
                 "errors": class_errors,
             }

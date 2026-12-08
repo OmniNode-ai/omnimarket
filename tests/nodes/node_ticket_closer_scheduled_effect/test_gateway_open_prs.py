@@ -246,14 +246,14 @@ async def test_golden_chain_the_closer_reads_candidates_through_the_gateway_doub
         lambda *_: real(gateway, scope()),
     )
     monkeypatch.setattr(
-        bound_profile.GitCloneContractIndex,
+        bound_profile.WatcherMergeIndex,
         "contract_ids",
         lambda *_: ["OMN-1"],
     )
     monkeypatch.setattr(
         bound_profile.GitCloneMergeReader,
-        "merge",
-        lambda *_: (str(tmp_path), SHA),
+        "merge_many",
+        lambda *_: {},
     )
     handler = HandlerTicketCloserScheduled(
         schedule=contract_schedule(), environ={"TEST_HOME": str(tmp_path)}
