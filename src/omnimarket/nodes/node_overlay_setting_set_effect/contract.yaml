@@ -338,13 +338,34 @@ settable_settings:
     key: hosts.{name}.cap
     path: hosts/[name={name}]/cap
     document_model: "omnimarket.models.overlay_keys.model_overlay_documents:ModelLabHostsOverlay"
-  # OMN-27019, RULING 2026-12-06T16:52:10Z: a routing change is a settings-store write, never a pull request. The local GPU
-  # backends of the delegation routing overlay (each row's endpoint, served model, output ceiling and placement), validated
-  # against the whole routing overlay document, so a row the model refuses is refused with nothing written. The loader
-  # keeps an operator-set value across its hourly loads. A row holds no secret: a local endpoint names no key.
+  # OMN-24052: the delegation routing overlay's local GPU backends. A routing change is a settings-store write on the target
+  # environment, never a pull request to a public repository (operator ruling 2026-12-06T16:52:10Z). Every set is validated against
+  # the whole overlay document by the model the overlay loader validates with, so a duplicate backend_id, a backend with no
+  # endpoint_url or model_name, a key-bearing local endpoint or an explicit_pin_only one is refused with nothing written. A backend
+  # is addressed by its backend_id (``[backend_id=<id>]`` in the path). The rows hold no secret: a backend behind a key names it
+  # through secret_ref, which these rows do not declare. The loader lists this overlay (OMN-27019), so the live-record age bound applies and
+  # the store's revision check still refuses a write built on a replaced record.
   - overlay_id: delegation_routing
     key: local_endpoints
     path: local_endpoints
+    document_model: "omnimarket.models.delegation.model_delegation_routing_overlay:ModelDelegationRoutingOverlay"
+    # The store may hold no record of this overlay yet: the first set creates it from this document, validated by the model above.
+    first_document: {schema_version: delegation_routing_overlay.v1}
+  - overlay_id: delegation_routing
+    key: local_endpoints.backends
+    path: local_endpoints/backends
+    document_model: "omnimarket.models.delegation.model_delegation_routing_overlay:ModelDelegationRoutingOverlay"
+  - overlay_id: delegation_routing
+    key: local_endpoints.backends.{backend}.endpoint_url
+    path: local_endpoints/backends/[backend_id={backend}]/endpoint_url
+    document_model: "omnimarket.models.delegation.model_delegation_routing_overlay:ModelDelegationRoutingOverlay"
+  - overlay_id: delegation_routing
+    key: local_endpoints.backends.{backend}.model_name
+    path: local_endpoints/backends/[backend_id={backend}]/model_name
+    document_model: "omnimarket.models.delegation.model_delegation_routing_overlay:ModelDelegationRoutingOverlay"
+  - overlay_id: delegation_routing
+    key: local_endpoints.backends.{backend}.placement
+    path: local_endpoints/backends/[backend_id={backend}]/placement
     document_model: "omnimarket.models.delegation.model_delegation_routing_overlay:ModelDelegationRoutingOverlay"
 config:
   # The live record the set builds on must have been loaded within this many seconds: the loader asserts every overlay

@@ -8,12 +8,21 @@ import re
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
-from omnimarket.handlers.overlay_store.setting_paths import named_item
 from omnimarket.models.overlay_store.model_overlay_store import OverlayId
 
 _PLACEHOLDER = re.compile(r"^\{([a-z_]+)\}$")
-# A path segment that addresses the item of a list by its ``name``, with the name left to the key: ``[name={name}]``.
-_NAMED_ITEM_PLACEHOLDER = re.compile(r"^\[name=\{([a-z_]+)\}\]$")
+# A path segment that addresses a list item by its identifier may carry the placeholder inside the brackets:
+# ``[backend_id={backend}]`` stands for the backend the key names.
+_ITEM_PLACEHOLDER = re.compile(r"^\[(name|backend_id)=\{([a-z_]+)\}\]$")
+
+
+def _placeholder_name(segment: str) -> str | None:
+    """The placeholder a path segment carries, whole or inside a list item's brackets, or None."""
+    for pattern, group in ((_PLACEHOLDER, 1), (_ITEM_PLACEHOLDER, 2)):
+        match = pattern.match(segment)
+        if match is not None:
+            return match.group(group)
+    return None
 
 
 def _escape(name: str) -> str:
@@ -48,9 +57,9 @@ class ModelSettableSetting(BaseModel):
             m.group(1) for s in self.key.split(".") if (m := _PLACEHOLDER.match(s))
         ]
         path_names = [
-            m.group(1)
+            _placeholder_name(s)
             for s in self.path.split("/")
-            if (m := _PLACEHOLDER.match(s) or _NAMED_ITEM_PLACEHOLDER.match(s))
+            if _placeholder_name(s) is not None
         ]
         if key_names != path_names:
             raise ValueError(
@@ -73,14 +82,15 @@ class ModelSettableSetting(BaseModel):
                 return None
         segments: list[str] = []
         for segment in self.path.split("/"):
-            placeholder = _PLACEHOLDER.match(segment)
-            named = _NAMED_ITEM_PLACEHOLDER.match(segment)
-            if placeholder:
-                segments.append(_escape(names[placeholder.group(1)]))
-            elif named:
-                segments.append(named_item(names[named.group(1)]))
-            else:
+            name = _placeholder_name(segment)
+            if name is None:
                 segments.append(segment)
+            elif _PLACEHOLDER.match(segment):
+                segments.append(_escape(names[name]))
+            else:
+                item = _ITEM_PLACEHOLDER.match(segment)
+                assert item is not None
+                segments.append(f"[{item.group(1)}={_escape(names[name])}]")
         return "/".join(segments)
 
 
