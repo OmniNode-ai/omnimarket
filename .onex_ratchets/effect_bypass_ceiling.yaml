@@ -19,8 +19,8 @@ ticket: OMN-24432
 repositories:
   omnimarket:
     counts:
-      gh_cli: 286
-      github_api: 16
+      gh_cli: 283
+      github_api: 6
       git_remote: 74
       slack_api: 8
       linear_api: 3

@@ -112,6 +112,19 @@ def watcher_state_path() -> Path | None:
     return Path(registry_root) / ".claude_scratch" / "pr-watcher" / "state.json"
 
 
+def _has_git(path: Path) -> bool:
+    """Whether ``path`` holds a ``.git``; a directory the process may not enter holds none.
+
+    The registry root's parent can be ``/`` (the runtime image), whose ``/root``
+    is closed to the runtime user: ``Path.exists`` raises PermissionError there
+    where ``False`` is the answer.
+    """
+    try:
+        return (path / ".git").exists()
+    except OSError:
+        return False
+
+
 def canonical_clone(repo: str) -> Path | None:
     """The canonical clone under ``$OMNI_HOME`` for ``owner/name``, when one exists."""
     registry_root = os.environ.get("OMNI_HOME")
@@ -119,8 +132,12 @@ def canonical_clone(repo: str) -> Path | None:
         return None
     name = repo.split("/", 1)[1]
     candidate = Path(registry_root) / name
-    if (candidate / ".git").exists():
+    if _has_git(candidate):
         return candidate
+    # OMN-26878: a product clone may sit beside the registry root, not under it.
+    sibling = Path(registry_root).parent / name
+    if _has_git(sibling):
+        return sibling
     return None
 
 
@@ -660,7 +677,7 @@ class DodEvidenceLocalSource:
     # ------------------------------------------------------------ contracts
 
     def contract_repositories(self, ticket_id: str) -> list[str] | None:
-        """``owner/name`` of every product clone whose default branch has ever
+        """``owner/name`` of every product clone (a child of ``$OMNI_HOME`` or a sibling of it) whose default branch has ever
         carried ``contracts/<ticket_id>.yaml`` (OMN-20886), sorted.
 
         ``None`` when ``$OMNI_HOME`` is unset, so the caller can tell "no
@@ -671,8 +688,17 @@ class DodEvidenceLocalSource:
             return None
         rel = f"contracts/{ticket_id}.yaml"
         found: list[str] = []
-        for clone in sorted(Path(registry_root).iterdir()):
-            if clone.name == _GOVERNANCE_REPO_NAME or not (clone / ".git").exists():
+        # OMN-26878: also the clones beside the registry root; a name the root
+        # holds is answered by the root's clone, so no repository is read twice.
+        children = sorted(Path(registry_root).iterdir())
+        held = {child.name for child in children}
+        beside = sorted(
+            sibling
+            for sibling in Path(registry_root).parent.iterdir()
+            if sibling.name not in held and sibling != Path(registry_root)
+        )
+        for clone in [*children, *beside]:
+            if clone.name == _GOVERNANCE_REPO_NAME or not _has_git(clone):
                 continue
             repo = self.cwd_repo(clone)
             if repo is None or canonical_clone(repo) != clone:
@@ -685,6 +711,44 @@ class DodEvidenceLocalSource:
             if rc == 0 and out.strip():
                 found.append(repo)
         return found
+
+    def product_repositories(self) -> list[str] | None:
+        """``owner/name`` of every product clone under ``$OMNI_HOME`` (OMN-25366),
+        sorted, whether or not it carries any contract.
+
+        ``None`` when ``$OMNI_HOME`` is unset, so the caller can tell "no
+        repository" from "no clone could be asked".
+        """
+        registry_root = os.environ.get("OMNI_HOME")
+        if not registry_root or not Path(registry_root).is_dir():
+            return None
+        found: list[str] = []
+        for clone in sorted(Path(registry_root).iterdir()):
+            if clone.name == _GOVERNANCE_REPO_NAME or not _has_git(clone):
+                continue
+            repo = self.cwd_repo(clone)
+            if repo is not None and canonical_clone(repo) == clone:
+                found.append(repo)
+        return found
+
+    def default_branch_contract(
+        self, repo: str, ticket_id: str
+    ) -> tuple[str, ModelRepoContractRead | None]:
+        """``contracts/<ticket_id>.yaml`` at the head of ``repo``'s default branch
+        (OMN-25366), with the commit it was read at.
+
+        ``("", None)`` when the clone or its default branch is not readable.
+        """
+        clone = canonical_clone(repo)
+        branch = self._default_branch(repo)
+        ref = self._clone_ref(clone, branch) if clone is not None and branch else None
+        if clone is None or ref is None:
+            return "", None
+        rc, out = _git(clone, "rev-parse", f"{ref}^{{commit}}")
+        sha = out.strip() if rc == 0 else ""
+        if not sha:
+            return "", None
+        return sha, self.repo_contract_at(repo, sha, ticket_id)
 
     def repo_contract_at(
         self, repo: str, sha: str, ticket_id: str

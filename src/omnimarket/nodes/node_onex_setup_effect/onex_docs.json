@@ -1,0 +1,413 @@
+{
+  "schema_version": 1,
+  "onex_version": "0.0.3",
+  "commands": [
+    {
+      "name": "/config",
+      "hint": "providers, keys and models",
+      "text": "Manage providers, keys and models or run guided setup."
+    },
+    {
+      "name": "/model",
+      "hint": "pick the model to try first",
+      "text": "Pick the model every task tries first."
+    },
+    {
+      "name": "/delegation",
+      "hint": "Claude Code on or off",
+      "text": "Turn delegation on or off for Claude Code."
+    },
+    {
+      "name": "/dashboard",
+      "hint": "open the local dashboard",
+      "text": "Start, open or stop the local dashboard."
+    },
+    {
+      "name": "/docker",
+      "hint": "start the self-hosted stack",
+      "text": "Start the full self-hosted stack with Docker."
+    },
+    {
+      "name": "/doctor",
+      "hint": "check your setup",
+      "text": "Check your setup."
+    },
+    {
+      "name": "/resume",
+      "hint": "go back to a past task",
+      "text": "Go back to a past task and read its answer."
+    },
+    {
+      "name": "/settings",
+      "hint": "account, look and notifications",
+      "text": "Your account, look and notifications."
+    },
+    {
+      "name": "/theme",
+      "hint": "pick a colour theme",
+      "text": "Pick a colour theme with a live preview."
+    },
+    {
+      "name": "/login",
+      "hint": "sign in to OmniNode",
+      "text": "Sign in to OmniNode in your browser, or with a code."
+    },
+    {
+      "name": "/logout",
+      "hint": "sign out of OmniNode",
+      "text": "Sign out of OmniNode on this computer."
+    },
+    {
+      "name": "/clear",
+      "hint": "clear the screen",
+      "text": "Clear the output."
+    },
+    {
+      "name": "/help",
+      "hint": "keys and how commands work",
+      "text": "Show keys and how commands work."
+    },
+    {
+      "name": "/quit",
+      "hint": "leave onex",
+      "text": "Leave the TUI."
+    }
+  ],
+  "pages": [
+    "Providers",
+    "Models",
+    "Delegation",
+    "Dashboard",
+    "Docker"
+  ],
+  "keys": [
+    {
+      "title": "Everywhere",
+      "rows": [
+        {
+          "key": "/",
+          "does": "commands"
+        },
+        {
+          "key": "ctrl+p",
+          "does": "the / menu"
+        },
+        {
+          "key": "?",
+          "does": "this window"
+        },
+        {
+          "key": "esc",
+          "does": "back"
+        },
+        {
+          "key": "tab",
+          "does": "next page"
+        },
+        {
+          "key": "shift+tab",
+          "does": "previous page"
+        },
+        {
+          "key": "↑↓",
+          "does": "move in a list"
+        },
+        {
+          "key": "enter",
+          "does": "open or use the row"
+        },
+        {
+          "key": "ctrl+c",
+          "does": "stop a task, then quit"
+        }
+      ]
+    },
+    {
+      "title": "Prompt",
+      "rows": [
+        {
+          "key": "enter",
+          "does": "delegate the task you typed"
+        },
+        {
+          "key": "↑↓",
+          "does": "earlier tasks, or the / menu"
+        },
+        {
+          "key": "tab",
+          "does": "complete a command"
+        },
+        {
+          "key": "alt+↑↓",
+          "does": "move between answers"
+        },
+        {
+          "key": "c",
+          "does": "copy the answer you moved to"
+        },
+        {
+          "key": "f2",
+          "does": "show or hide the debug drawer"
+        },
+        {
+          "key": "esc",
+          "does": "close the / menu, or stop a task"
+        }
+      ]
+    },
+    {
+      "title": "Providers",
+      "rows": [
+        {
+          "key": "ctrl+k",
+          "does": "change the key (k too)"
+        },
+        {
+          "key": "t",
+          "does": "test its models"
+        },
+        {
+          "key": "x",
+          "does": "remove the provider"
+        },
+        {
+          "key": "u",
+          "does": "undo a removal, for 8 s"
+        },
+        {
+          "key": "r",
+          "does": "refresh"
+        },
+        {
+          "key": "enter",
+          "does": "open its models, or add it"
+        },
+        {
+          "key": "pgup",
+          "does": "scroll the details up"
+        },
+        {
+          "key": "pgdn",
+          "does": "scroll the details down"
+        }
+      ]
+    },
+    {
+      "title": "Models",
+      "rows": [
+        {
+          "key": "enter",
+          "does": "make this model 1st"
+        },
+        {
+          "key": "t",
+          "does": "test the model's provider"
+        },
+        {
+          "key": "x",
+          "does": "remove the model"
+        },
+        {
+          "key": "u",
+          "does": "undo a removal, for 8 s"
+        },
+        {
+          "key": "d",
+          "does": "model details"
+        },
+        {
+          "key": "pgdn",
+          "does": "details below"
+        },
+        {
+          "key": "pgup",
+          "does": "list above"
+        }
+      ]
+    },
+    {
+      "title": "Delegation",
+      "rows": [
+        {
+          "key": "space",
+          "does": "turn delegation on or off"
+        },
+        {
+          "key": "enter",
+          "does": "open the task"
+        },
+        {
+          "key": "pgdn",
+          "does": "read the rest of a long note"
+        },
+        {
+          "key": "ctrl+s",
+          "does": "apply the switch again"
+        }
+      ]
+    },
+    {
+      "title": "Dashboard",
+      "rows": [
+        {
+          "key": "enter",
+          "does": "open the dashboard in a browser"
+        },
+        {
+          "key": "s",
+          "does": "start or stop the dashboard"
+        },
+        {
+          "key": "r",
+          "does": "refresh the figures"
+        },
+        {
+          "key": "pgdn",
+          "does": "scroll down"
+        },
+        {
+          "key": "pgup",
+          "does": "scroll up"
+        },
+        {
+          "key": "home",
+          "does": "top of the page"
+        },
+        {
+          "key": "end",
+          "does": "bottom of the page"
+        }
+      ]
+    },
+    {
+      "title": "Docker",
+      "rows": [
+        {
+          "key": "s",
+          "does": "start or stop the stack"
+        },
+        {
+          "key": "enter",
+          "does": "show the last start log"
+        },
+        {
+          "key": "r",
+          "does": "refresh the stack status"
+        }
+      ]
+    },
+    {
+      "title": "Settings",
+      "rows": [
+        {
+          "key": "tab",
+          "does": "move between buttons"
+        },
+        {
+          "key": "enter",
+          "does": "press the button"
+        }
+      ]
+    },
+    {
+      "title": "Resume",
+      "rows": [
+        {
+          "key": "↑↓",
+          "does": "move between past tasks"
+        },
+        {
+          "key": "enter",
+          "does": "open the task and its answer"
+        }
+      ]
+    },
+    {
+      "title": "Theme",
+      "rows": [
+        {
+          "key": "↑↓",
+          "does": "try a theme on the page"
+        },
+        {
+          "key": "enter",
+          "does": "keep the theme"
+        }
+      ]
+    },
+    {
+      "title": "Model picker",
+      "rows": [
+        {
+          "key": "/",
+          "does": "search models, or just type"
+        },
+        {
+          "key": "↑↓",
+          "does": "move between models"
+        },
+        {
+          "key": "space",
+          "does": "tick models or untick them"
+        },
+        {
+          "key": "enter",
+          "does": "open model details"
+        },
+        {
+          "key": "tab",
+          "does": "move between controls"
+        },
+        {
+          "key": "ctrl+k",
+          "does": "change the key"
+        },
+        {
+          "key": "ctrl+s",
+          "does": "save ticked choices"
+        },
+        {
+          "key": "esc",
+          "does": "clear search, or back"
+        }
+      ]
+    }
+  ],
+  "changelog": [
+    {
+      "version": "0.0.3",
+      "summary": "A new layout for the onex TUI, and every page reworked.",
+      "changes": [
+        "Five tabs across the top: Providers, Models, Delegation, Dashboard and Docker. [[key:tab]] and [[key:shift+tab]] move between them.",
+        "Providers: change a key with [[key:ctrl+k]], test a provider's models with [[key:t]], and remove one with [[key:x]], which [[key:u]] undoes for 8 seconds.",
+        "Models: the order delegation tries, with the model's status, and a searchable model picker.",
+        "OpenRouter models show OpenRouter's own names over their full ids, and its routers, such as the Free Models Router, now work.",
+        "[[cmd:/resume]] goes back to a past task and shows its answer.",
+        "Dashboard: your token and spend figures as tiles. [[key:s]] starts and stops the dashboard, and [[key:r]] refreshes it.",
+        "Every theme is checked for readable contrast. onex-dark is true black, and onex-light paints its own light page in any terminal.",
+        "Keys are written in lowercase everywhere, and [[key:?]] lists every key on every page.",
+        "Press [[key:ctrl+p]] for the / menu. [[cmd:/config]] and [[cmd:/model]] open the Providers and Models pages.",
+        "When a provider refuses a key, runs out of credit or limits requests, onex says so in one plain sentence with what to do. It never shows the provider's own error text.",
+        "Your keys stay safe: a removed key is wiped from the settings file, settings and run files are private to you, and no key appears in onex's output or logs.",
+        "If the settings file is damaged, onex says so in one sentence with how to recover, instead of crashing."
+      ]
+    },
+    {
+      "version": "0.0.2",
+      "summary": "Sign-in inside onex.",
+      "changes": [
+        "onex asks you to sign in the first time you open it, on a Welcome to OmniNode screen.",
+        "Three new commands in the / menu: [[cmd:/login]], [[cmd:/logout]] and [[cmd:/settings]]."
+      ]
+    },
+    {
+      "version": "0.0.1",
+      "summary": "The first release: the onex command line, installed with uv.",
+      "changes": [
+        "Hand a task to a model, see your usage and savings, and sign in, all from the terminal.",
+        "0.0.1.post1, 23 November 2026: the first onex TUI, with four tabs, and the one-line installer.",
+        "0.0.1.post2, 2 December 2026: the / menu (config, model, delegation, dashboard, docker, doctor, metering, theme, clear, help and quit), a Docker tab, and colour themes."
+      ]
+    }
+  ]
+}

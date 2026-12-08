@@ -7,10 +7,10 @@ from pathlib import Path
 import yaml
 
 CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "OMN-23172.yaml"
-LIVE_LABELS = {"AC1", "AC2", "AC6"}
+LIVE_LABELS = {"AC1", "AC2", "AC6", "AC7"}
 # The live AC1 and AC2 are proved by a change outside this repository (R2 inputs test and
-# workflow_dispatch runs); this repository proves only AC6, the rendered R2 unit's overlay roots.
-PROVED_HERE: set[str] = {"AC6"}
+# workflow_dispatch runs); this repository proves AC6 (the rendered R2 unit overlay roots) and AC7 (the ladder liveness clause).
+PROVED_HERE: set[str] = {"AC6", "AC7"}
 
 
 def _retirements(contract: dict) -> set[tuple[str, str]]:

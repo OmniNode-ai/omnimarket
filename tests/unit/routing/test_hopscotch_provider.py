@@ -53,9 +53,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
-import sys
 from collections.abc import Iterator
-from pathlib import Path
 
 import pytest
 
@@ -64,6 +62,7 @@ from omnimarket.handlers.routing.byok_provider_backends import (
     key_provider_hint,
     resolve_byok_provider_backend,
 )
+from tests.onex_cli import ONEX_ARGV
 
 pytestmark = pytest.mark.unit
 
@@ -98,9 +97,8 @@ def test_hopscotch_is_in_the_customer_catalogue() -> None:
 def test_onex_models_add_help_leaves_hopscotch_out() -> None:
     """H1: the installed `onex`. Its help reads the same with the flag on or off, so it
     does not name Hopscotch, which a feature flag keeps off by default (OMN-26688)."""
-    onex = Path(sys.executable).parent / "onex"
     shown = subprocess.run(
-        [str(onex), "models", "add", "--help"],
+        [*ONEX_ARGV, "models", "add", "--help"],
         capture_output=True,
         text=True,
         check=False,
@@ -126,7 +124,9 @@ def test_the_row_is_what_the_docs_say() -> None:
     assert row.models_auth != "x_api_key"  # a Bearer key
     assert row.key_page == "https://platform.hopscotchlabs.ai/"
     assert tuple(row.key_prefixes) == ("ub_live_",)
-    assert tuple(row.default_models) == ("openai/gpt-4o-mini",)
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 14): no id is hard-coded; the
+    # default comes from the key's own list (the old openai/gpt-4o-mini is stale).
+    assert tuple(row.default_models) == ()
     assert row.customer_chooses_model is True
     assert row.mirrors_house_rung is False  # the platform holds no Hopscotch key
 
