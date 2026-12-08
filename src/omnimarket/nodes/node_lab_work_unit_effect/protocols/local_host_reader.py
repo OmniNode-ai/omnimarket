@@ -48,6 +48,11 @@ CPU_TEMP_TOOL_PREFIX = "cpu-temp-c:"
 #: a volume is past its high-water mark, which sits above the admission floor, so pool placement refuses new units there
 #: before the floor does. A host below the page mark advertises none. It rides ``tools`` for the same reason the lane guard does.
 DISK_WATERMARK_PAGE_TOOL = "disk-watermark:page"
+#: A pseudo-tool ``run-root-writable:true|false`` carrying whether this host's lab-run runs directory accepts a new run (OMN-23384).
+#: A read-only directory fails every lane's prepare step on the host (exit 70) while the host reads idle, so placement skips a host
+#: reading ``false``. A host whose directory does not exist yet advertises none (unread, never ``false``). It rides ``tools`` for the same
+#: reason the lane guard does.
+RUN_ROOT_WRITABLE_TOOL_PREFIX = "run-root-writable:"
 #: A pseudo-tool ``draining-until:<UTC ISO-8601 with trailing Z, seconds precision>`` carrying the moment a host's drain mark expires (OMN-24489).
 #: Present only while a mark is in force; a host with no mark advertises none. It rides ``tools`` for the same reason the lane guard does: a caller on an older
 #: omnimarket still parses the advertisement instead of dropping the host.
@@ -74,6 +79,28 @@ def cpu_temp_from_tools(tools: Iterable[str]) -> float | None:
             except ValueError:
                 return None
     return None
+
+
+def run_root_writable_from_tools(tools: Iterable[str]) -> bool | None:
+    """Whether an advertisement's ``run-root-writable:`` pseudo-tool reads true or false; None when it carries none (unread)."""
+    for tool in tools:
+        if tool.startswith(RUN_ROOT_WRITABLE_TOOL_PREFIX):
+            value = tool[len(RUN_ROOT_WRITABLE_TOOL_PREFIX) :]
+            if value in ("true", "false"):
+                return value == "true"
+    return None
+
+
+def read_run_root_writable(run_root: Path) -> bool | None:
+    """Whether ``run_root`` accepts a new entry for this user; None when the directory does not exist (unread)."""
+    if not run_root.is_dir():
+        return None
+    return os.access(run_root, os.W_OK | os.X_OK)
+
+
+def default_run_root() -> Path:
+    """The lab-run runs directory of this host: ``~/lab-run/runs``, the directory every lane's prepare step writes into."""
+    return Path.home() / "lab-run" / "runs"
 
 
 def disk_watermark_paged(tools: Iterable[str]) -> bool:
@@ -379,15 +406,19 @@ __all__ = [
     "CPU_TEMP_TOOL_PREFIX",
     "DISK_WATERMARK_PAGE_TOOL",
     "LANE_GUARD_TOOL_PREFIX",
+    "RUN_ROOT_WRITABLE_TOOL_PREFIX",
     "HostCapacityUnreadableError",
     "HostReading",
     "LocalHostReader",
     "ProtocolHostReader",
     "cpu_temp_from_tools",
+    "default_run_root",
     "disk_watermark_paged",
     "draining_until_from_tools",
     "installed_lane_guards",
     "linux_cpu_temp_c",
+    "read_run_root_writable",
+    "run_root_writable_from_tools",
     "running_lanes_from_tools",
     "tools_for_drain_and_lanes",
 ]
