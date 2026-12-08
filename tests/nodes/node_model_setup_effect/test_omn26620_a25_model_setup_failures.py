@@ -172,3 +172,130 @@ def test_the_models_command_prints_only_the_plain_sentence_for_a_broken_overlay(
     result = CliRunner().invoke(models_group, ["default-model", "openrouter"])
     assert result.exit_code != 0
     _assert_plain(result.output, home, tmp_path)
+
+
+# --- review findings W3-1 to W3-3 (OMN-26620 amendment 25, 2026-12-08) -------------------------
+
+
+def test_a_normal_packaged_default_lookup_logs_no_failure(home: Path) -> None:
+    """W3-1: with no overlay the packaged default answers; nothing failed, so nothing is logged."""
+    request = ModelModelSetupRequest(operation="default_model", provider="openrouter")
+    result = HandlerModelSetup().handle(request)
+    assert result.models, "the packaged default should answer"
+    assert _log(home) == "", f"a false failure was logged: {_log(home)}"
+
+
+def _locked_overlay(home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """An overlay in a read-only folder; ~/.onex stays writable so the log can be kept."""
+    folder = home / "locked"
+    folder.mkdir()
+    overlay = folder / "bifrost_overrides.yaml"
+    overlay.write_text("x: 1\n", encoding="utf-8")
+    monkeypatch.setenv("BIFROST_OVERLAY_PATH", str(overlay))
+    folder.chmod(0o500)
+    return folder
+
+
+def test_an_overlay_that_cannot_be_written_is_plain_and_the_os_text_is_logged(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """W3-2: a read-only folder gave PermissionError with an errno and the full path."""
+    folder = _locked_overlay(home, monkeypatch)
+    try:
+        shown = _refusal(
+            lambda: HandlerModelSetup()._write_overlay({}, "backends: []\n", [])
+        )
+    finally:
+        folder.chmod(0o700)
+    _assert_plain(shown, home, tmp_path)
+    assert "Permission denied" not in shown
+    assert "~/locked/bifrost_overrides.yaml" in shown
+    assert "Permission denied" in _log(home)
+
+
+@pytest.mark.parametrize("text", ["backends: []\n", None], ids=["restore", "remove"])
+def test_an_overlay_that_cannot_be_restored_is_plain(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str | None
+) -> None:
+    """W3-2: restoring after a refused add let the OSError reach the screen."""
+    folder = _locked_overlay(home, monkeypatch)
+    try:
+        shown = _refusal(lambda: HandlerModelSetup()._restore_overlay(text))
+    finally:
+        folder.chmod(0o700)
+    _assert_plain(shown, home, tmp_path)
+    assert "Permission denied" not in shown
+    assert "~/locked/bifrost_overrides.yaml" in shown
+    assert "Permission denied" in _log(home)
+
+
+class _Refusing:
+    """A handler whose edit is refused with the onex sentence ``word``."""
+
+    def __init__(self, word: str) -> None:
+        self._word = word
+
+    def handle(self, _request: object) -> None:
+        from omnimarket.cli.cli_failure import say
+
+        raise ModelSetupRefusedError(say(self._word, file="~/.onex/x.yaml"))
+
+
+@pytest.mark.parametrize(
+    "word",
+    [
+        "model_setup_overlay_unreadable",
+        "model_setup_overlay_invalid",
+        "model_setup_overlay_edit_by_hand",
+        "model_setup_overlay_unbound",
+    ],
+)
+def test_a_refused_edit_says_nothing_was_changed_once_and_never_a_double_period(
+    word: str,
+) -> None:
+    """W3-3: the callers added '. Nothing was changed.' after a sentence that already ended in a period."""
+    import click
+
+    from omnimarket.handlers.models_list_edit_commands import edit_model_list
+
+    request = ModelModelSetupRequest(operation="add_models", provider="openrouter")
+    with pytest.raises(click.ClickException) as raised:
+        edit_model_list(_Refusing(word), request)  # type: ignore[arg-type]
+    shown = raised.value.message
+    assert ".." not in shown, shown
+    assert shown.count("Nothing was changed") == 1, shown
+    assert shown.endswith("Nothing was changed."), shown
+
+
+def test_the_model_setup_words_are_whole_sentences_in_onex_cli_words() -> None:
+    """W3-3 / AC170: each of the five ends with a period, they sit under the model setup
+    marker, the default-model one says onex CLI."""
+    from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
+        tui_design,
+    )
+
+    names = (
+        "model_setup_overlay_unreadable",
+        "model_setup_overlay_invalid",
+        "model_setup_overlay_edit_by_hand",
+        "model_setup_overlay_unbound",
+        "model_setup_default_unavailable",
+        "model_setup_overlay_unwritable",
+    )
+    words = tui_design().words
+    for name in names:
+        assert str(words[name]).endswith("."), f"{name} does not end with a period"
+        assert "the app" not in str(words[name]), name
+    shown = str(words["model_setup_default_unavailable"])
+    assert "onex CLI" in shown
+    from omnimarket.nodes.node_onex_setup_effect.models import model_tui_design
+
+    design = Path(model_tui_design.__file__).resolve().parents[1]
+    lines = (design / "tui_design.yaml").read_text(encoding="utf-8").splitlines()
+    start = next(
+        i for i, line in enumerate(lines) if "# a25 words: model setup" in line
+    )
+    end = next(i for i in range(start + 1, len(lines)) if "# a25 words:" in lines[i])
+    block = "\n".join(lines[start:end])
+    for name in names:
+        assert f"  {name}:" in block, f"{name} is not under the model setup marker"

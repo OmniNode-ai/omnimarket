@@ -591,8 +591,9 @@ words:
   model_setup_overlay_unreadable: "onex could not read {file}. Check that it is there and readable, then run the command again."
   model_setup_overlay_invalid: "onex cannot understand {file}. Fix it or move it aside, then run the command again."
   model_setup_overlay_edit_by_hand: "onex cannot change {file} without altering its other entries. Add the local-url backend to it by hand, then run the command again."
-  model_setup_overlay_unbound: "BIFROST_CONTRACT_PATH is set without BIFROST_OVERLAY_PATH, so delegation reads no overlay file and a local model written to {file} would never be called. Set BIFROST_OVERLAY_PATH to the overlay file to write, then run the command again. Nothing was changed"
-  model_setup_default_unavailable: "onex has no usable default model for {provider}: {setting} is missing or broken in <root>/{node}/overlay.yaml under ONEX_SKILL_OVERLAY_ROOTS, and {env} is not set. Fix that overlay, or choose a model yourself: onex models add {provider} --model <model id>"
+  model_setup_overlay_unbound: "BIFROST_CONTRACT_PATH is set without BIFROST_OVERLAY_PATH, so delegation reads no overlay file and a local model written to {file} would never be called. Set BIFROST_OVERLAY_PATH to the overlay file to write, then run the command again. Nothing was changed."
+  model_setup_default_unavailable: "onex CLI has no usable default model for {provider}: {setting} is missing or broken in <root>/{node}/overlay.yaml under ONEX_SKILL_OVERLAY_ROOTS, and {env} is not set. Fix that overlay, or choose a model yourself: onex models add {provider} --model <model id>."
+  model_setup_overlay_unwritable: "onex CLI could not write {file}. Check that you can write to it, then run the command again."
   # a25 words: metering, local and dashboard
   metering_store_missing: "onex has no delegation records yet, so there is nothing to report. Run onex delegate once to create them, then try again."
   metering_store_unreadable: "onex could not read its delegation records, so no metering can be reported. Run onex doctor to see why, then try again."
