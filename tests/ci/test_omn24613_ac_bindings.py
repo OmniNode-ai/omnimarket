@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -20,24 +21,20 @@ CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "OMN-24613.yaml"
 TICKET_LABELS = ("AC1", "AC2", "AC3")
 
 
-def _load() -> dict[str, object]:
+def _load() -> dict[str, Any]:
     contract = yaml.safe_load(CONTRACT.read_text())
     assert isinstance(contract, dict)
     return contract
 
 
-def _ticket_body(contract: dict[str, object]) -> str:
-    declared = [
-        ac
-        for req in contract["requirements"]
-        for ac in req["acceptance"]  # type: ignore[index, union-attr]
-    ]
+def _ticket_body(contract: dict[str, Any]) -> str:
+    declared = [ac for req in contract["requirements"] for ac in req["acceptance"]]
     return "## Acceptance criteria\n\n" + "".join(
         f"- [ ] {ac['statement']}\n" for ac in declared
     )
 
 
-def _drift(contract: dict[str, object], body: str) -> list[str]:
+def _drift(contract: dict[str, Any], body: str) -> list[str]:
     items = contract["dod_evidence"]
     assert isinstance(items, list)
     pins = extract_criteria_pins(contract, items)
@@ -49,9 +46,7 @@ def _drift(contract: dict[str, object], body: str) -> list[str]:
 def test_requirements_declare_exactly_the_ticket_labels() -> None:
     contract = _load()
     declared = [
-        ac["id"]
-        for req in contract["requirements"]
-        for ac in req["acceptance"]  # type: ignore[index, union-attr]
+        ac["id"] for req in contract["requirements"] for ac in req["acceptance"]
     ]
     assert sorted(declared) == sorted(TICKET_LABELS)
 
@@ -65,7 +60,7 @@ def test_every_ticket_label_has_a_bound_item() -> None:
     contract = _load()
     bound = {
         label
-        for item in contract["dod_evidence"]  # type: ignore[union-attr]
+        for item in contract["dod_evidence"]
         for label in item.get("binds_ac") or []
     }
     assert set(TICKET_LABELS) <= bound
@@ -74,5 +69,5 @@ def test_every_ticket_label_has_a_bound_item() -> None:
 def test_seeded_control_a_stray_label_is_read_as_drift() -> None:
     contract = _load()
     body = _ticket_body(contract)
-    contract["dod_evidence"][0]["binds_ac"] = ["AC1", "AC9"]  # type: ignore[index]
+    contract["dod_evidence"][0]["binds_ac"] = ["AC1", "AC9"]
     assert _drift(contract, body) != []
