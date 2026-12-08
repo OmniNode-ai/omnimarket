@@ -54,8 +54,17 @@ dod_evidence:
       local Done gate runs it.
     source: "manual"
     execution_scope: "local_done_gate"
-    binds_ac: ["AC3"]
     checks:
       - check_type: "command"
         check_value: "onex scm run-view OmniNode-ai/omnimarket --run-id 1 | grep -q not_found"
+        cwd: "."
+  - id: "dod-omn27042-404-no-handler-error"
+    description: >-
+      AC3 on the hosted runner: the handler answers a 404 job-log read as not_found with http_status 404 instead of
+      raising, so no handler_error is recorded; the 502 read still raises. The lab reading is the integration-proof item.
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_github_repo_gateway_effect/test_github_repo_gateway_not_found.py -q --no-cov -k 'job_log_404 or 5xx_still_raises'"
         cwd: "."
