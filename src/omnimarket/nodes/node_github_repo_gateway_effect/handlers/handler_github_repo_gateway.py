@@ -40,7 +40,10 @@ from omnimarket.handlers.node_overlay_reader import (
     find_node_overlay,
     load_structured_overlay,
 )
-from omnimarket.models.github_landing.model_transport_error import GitHubTransportError
+from omnimarket.models.github_landing.model_transport_error import (
+    GitHubNotFoundError,
+    GitHubTransportError,
+)
 from omnimarket.models.model_github_gateway_io import (
     DEFAULT_LOG_TAIL_BYTES,
     EnumGithubGatewayOperation,
@@ -49,6 +52,7 @@ from omnimarket.models.model_github_gateway_io import (
     ModelGithubGatewayResponse,
     ModelJobLogFillResult,
     ModelJobLogTailResult,
+    ModelNotFoundResult,
 )
 from omnimarket.models.model_job_log_cache_miss import (
     JOB_LOG_BUSY,
@@ -120,6 +124,27 @@ def cache_policy() -> ModelJobLogCachePolicy:
     return policy.model_copy(update={"root": root})
 
 
+def not_found_result(
+    request: ModelGithubGatewayRequest, error: GitHubNotFoundError
+) -> ModelNotFoundResult:
+    """The typed answer for a read whose subject GitHub says does not exist."""
+    if request.workflow is not None:
+        name = request.workflow
+    elif request.job_id is not None:
+        name = f"job {request.job_id}"
+    elif request.run_id is not None:
+        name = f"run {request.run_id}"
+    else:
+        name = request.repo
+    return ModelNotFoundResult(
+        http_status=error.http_status,
+        requested_operation=request.operation.value,
+        repo=request.repo,
+        name=name,
+        detail=str(error),
+    )
+
+
 class _SpoolWindow(JobLogWindow):
     """The existing streaming transport feeds a private file instead of a RAM buffer."""
 
@@ -171,6 +196,14 @@ class JobLogCacheTransport:
         self._miss_spent = False
 
     def handle(
+        self, request: ModelGithubGatewayRequest
+    ) -> ModelJobLogTailResult | ModelJobLogFillResult | ModelNotFoundResult:
+        try:
+            return self._handle(request)
+        except GitHubNotFoundError as exc:
+            return not_found_result(request, exc)
+
+    def _handle(
         self, request: ModelGithubGatewayRequest
     ) -> ModelJobLogTailResult | ModelJobLogFillResult:
         if request.job_id is None:
@@ -350,7 +383,12 @@ class JobLogCacheTransport:
                 )
                 response = transport.send_bytes_window_sync(request, window=window)
                 if response.status != 200 or response.over_limit:
-                    raise GitHubTransportError(
+                    error = (
+                        GitHubNotFoundError
+                        if response.status == 404
+                        else GitHubTransportError
+                    )
+                    raise error(
                         f"job log not cached: HTTP {response.status}, "
                         f"read_ceiling_hit={response.over_limit}"
                     )
@@ -493,7 +531,10 @@ class HandlerGithubRepoGatewayEffect:
             )
         else:
             assert transport is not None
-            result = await asyncio.to_thread(dispatch, request, transport)
+            try:
+                result = await asyncio.to_thread(dispatch, request, transport)
+            except GitHubNotFoundError as exc:
+                result = not_found_result(request, exc)
 
         response = ModelGithubGatewayResponse(
             correlation_id=request.correlation_id,

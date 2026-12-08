@@ -22,11 +22,19 @@ from typing import Final, cast
 
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
-from omnimarket.models.github_landing.model_transport_error import GitHubTransportError
-from omnimarket.models.model_gateway_node_skew import GatewayReadError, failure_error
+from omnimarket.models.github_landing.model_transport_error import (
+    GitHubNotFoundError,
+    GitHubTransportError,
+)
+from omnimarket.models.model_gateway_node_skew import (
+    GatewayNotFoundError,
+    GatewayReadError,
+    failure_error,
+)
 from omnimarket.models.model_github_gateway_io import (
     GithubGatewayResult,
     ModelGithubGatewayRequest,
+    ModelNotFoundResult,
 )
 from omnimarket.models.scm import EnumScmNode
 from omnimarket.nodes.node_github_repo_gateway_effect.dispatcher import dispatch
@@ -67,6 +75,10 @@ def read_in_process(request: ModelGithubGatewayRequest) -> GithubGatewayResult:
     transport = RealGitHubReadTransport(_resolve_token_off_loop())
     try:
         return dispatch(request, transport)
+    except GitHubNotFoundError as exc:
+        raise GatewayNotFoundError(
+            f"gateway {request.operation.value}: {exc}", http_status=exc.http_status
+        ) from exc
     except (GitHubTransportError, RuntimeError, ValueError) as exc:
         raise GatewayReadError(f"gateway {request.operation.value}: {exc}") from exc
 
@@ -139,11 +151,17 @@ def read_over_bus(
     except (LabRunBusError, InfraConnectionError) as exc:
         raise GatewayReadError(f"gateway bus lane {lane!r}: {exc}") from exc
     try:
-        return _RESULT.validate_python(payload.get("result"))
+        result = _RESULT.validate_python(payload.get("result"))
     except ValidationError as exc:
         raise GatewayReadError(
             f"gateway {request.operation.value}: untyped answer: {exc}"
         ) from exc
+    if isinstance(result, ModelNotFoundResult):
+        raise GatewayNotFoundError(
+            f"gateway {request.operation.value}: {result.detail}",
+            http_status=result.http_status,
+        )
+    return result
 
 
 def _token_resolves() -> bool:

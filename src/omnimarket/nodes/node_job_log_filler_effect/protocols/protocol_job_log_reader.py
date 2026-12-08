@@ -15,7 +15,11 @@ class JobLogCacheMissError(Exception):
 
 
 class JobLogNotFoundError(Exception):
-    """The gateway answered the job's log is not served: HTTP 404."""
+    """The gateway answered ``not_found`` for the job's log; ``http_status`` is GitHub's answer."""
+
+    def __init__(self, message: str, *, http_status: int = 404) -> None:
+        super().__init__(message)
+        self.http_status = http_status
 
 
 @runtime_checkable
