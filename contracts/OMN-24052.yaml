@@ -12,44 +12,15 @@ requirements:
   statement: The reader reads the projection's snapshot topic from the bus lane its overlay names in snapshot_bus_lane and keeps every other publish and read on the broker it names today.
   acceptance:
   - id: AC1
-    statement: 'AC1: the overlay store reader reads the projection snapshot from the bus lane its overlay names in snapshot_bus_lane and keeps its readings, fleet record and fleet projection on the broker it names today -- falsifier: uv run pytest tests/unit/nodes/node_overlay_store/test_snapshot_bus_lane.py -q -n 0 --no-cov fails when the reader opens the old broker for the snapshot'
+    statement: "AC1: the overlay store reader reads the projection's snapshot from the bus lane its overlay names in snapshot_bus_lane and keeps its readings, fleet record and fleet projection on the broker it names today -- falsifier: uv run pytest tests/unit/nodes/node_overlay_store/test_snapshot_bus_lane.py -q -n 0 --no-cov fails when the reader opens the old broker for the snapshot"
   - id: AC2
-    statement: 'AC2: an overlay without snapshot_bus_lane reads exactly as before, and a lane name given with no broker backend is refused -- falsifier: uv run pytest tests/unit/nodes/node_overlay_store/test_snapshot_bus_lane.py -q -n 0 --no-cov -k "absent or refused"'
+    statement: "AC2: an overlay without snapshot_bus_lane reads exactly as before, and a lane name given with no broker backend is refused -- falsifier: uv run pytest tests/unit/nodes/node_overlay_store/test_snapshot_bus_lane.py -q -n 0 --no-cov -k \"absent or refused\""
   - id: AC3
-    statement: 'AC3: the loader publish topic, the projection subscribe and publish topics and the reader snapshot topic are the same names, and a snapshot lane that refuses ends in a reading reported on the store broker -- falsifier: uv run pytest tests/unit/nodes/node_overlay_store/test_snapshot_bus_lane.py -q -n 0 --no-cov -k "seam or error_chain"'
+    statement: "AC3: the loader's broker row and the reader's snapshot row for the lab logins are declared as additions only, and the loader and snapshot topics match the node contracts -- falsifier: uv run pytest tests/test_broker_acl_overlays.py -q -k overlay_store fails when a topic name or an operation drifts"
   - id: AC4
-    statement: 'AC4: integrated: after the merge reaches the running runtime and one loader tick, the projection consumer group on the dev broker has a member and lag 0 -- falsifier: the group shows no member or a lag above 0 after the tick'
+    statement: "AC4: integrated: after the merge reaches the running runtime and one loader tick, the projection's consumer group on the dev broker has a member and lag 0 -- falsifier: the group shows no member or a lag above 0 after the tick"
   - id: AC5
-    statement: 'AC5: integrated: after the same tick every overlay in the store on h053 has a loaded_at stamp under one hour old and the lab_hosts snapshot shows h106 available false -- falsifier: any stamp older than one hour, or h106 without available false, on h053 after the tick'
-- id: req-omn24052-store-unit-workspace-root
-  statement: The installer units overlay-store-load-systemd, overlay-store-refresh-systemd and overlay-store-refresh carry OMNIBASE_PATH and ONEX_WORKSPACE_CONFIG_ROOT in their environment so the overlay's bus lane declaration can be located.
-  acceptance:
-  - id: AC6
-    statement: 'AC6: the three store units carry the workspace root in their environment -- falsifier: uv run pytest tests/nodes/node_host_installer_registry_units/test_overlay_store_load_unit.py -q -n 0 --no-cov -k workspace_root fails when the contract change is removed'
-- id: req-omn24052-settings-command
-  statement: The operator command onex settings set, get, list and bootstrap-file reads and writes the central settings store, and a set persists the value and its provenance to the overlay local file.
-  acceptance:
-  - id: AC7
-    statement: 'AC7: onex settings set rewrites the overlay local file with the value and its provenance, a failed set leaves the file alone, and an undeclared key or a non-JSON value is refused before the setter runs -- falsifier: uv run pytest tests/settings_store/test_settings_cli.py -q -n 0 --no-cov fails when the command is removed'
-- id: req-omn24052-branch-deploy-reads-store
-  statement: The branch deploy command effect reads its overlay from the central settings store on every command, the overlay file only bootstrapping while the store holds no record, and the set node declares that overlay settable.
-  acceptance:
-  - id: AC8
-    statement: 'AC8: the branch deploy command reads its overlay from the injected settings store on every command, falls to the overlay file only when the store holds no record, and refuses with nothing published when the store does not answer -- falsifier: uv run pytest tests/nodes/node_branch_deploy_command_effect/test_overlay_read_from_store_omn24052.py tests/nodes/node_branch_deploy_command_effect/test_overlay_setting_declared_omn24052.py -q -n 0 --no-cov fails when the handler reads the file instead of the store'
-- id: req-omn24052-settings-store-provision
-  statement: The dev settings store writer login is declared and provisioned by a node, and every access-list row the settings store renders lets its login select the numbered database the store client opens.
-  acceptance:
-  - id: AC9
-    statement: 'AC9: the settings store provision node refuses a lane its contract does not declare and a role outside the writer before any secret read or Valkey call, generates the writer password create-only, applies the writer row, checks the login on the store database, and changes nothing on a second run -- falsifier: uv run pytest tests/nodes/node_settings_store_provision_effect -q -n 0 --no-cov fails when the node is removed'
-  - id: AC10
-    statement: 'AC10: every access-list row the settings store renders lets its login select its numbered database, and onex settings list reads every setting on one event loop -- falsifier: uv run pytest tests/settings_store/test_valkey_acl_rules.py tests/settings_store/test_settings_cli.py -q -n 0 --no-cov -k "may_select or one_event_loop" fails when the row loses its select permission'
-- id: req-omn24052-projection-writes-store
-  statement: The settings store projection puts each committed record in the settings store the process's bootstrap inputs name, and the provision node's contract declares the writer, reader and cache logins for the dev lane.
-  acceptance:
-  - id: AC11
-    statement: 'AC11: a committed load or set is written to the settings store the projection process names, a conflicting set writes nothing there, a store that refuses fails the delivery, and no store named leaves the projection as it was -- falsifier: uv run pytest tests/unit/nodes/node_projection_overlay_store/test_mirror_to_settings_store_omn24052.py -q -n 0 --no-cov fails when the projection stops writing the store'
-  - id: AC12
-    statement: 'AC12: the provision node applies the reader and cache logins on the dev lane and refuses a role its contract does not declare before any secret read or Valkey call -- falsifier: uv run pytest tests/nodes/node_settings_store_provision_effect -q -n 0 --no-cov -k "reader_and_cache or does_not_declare or declare_what_the_overlay" fails when the contract narrows to the writer'
+    statement: "AC5: integrated: after the same tick every overlay in the store on h053 has a loaded_at stamp under one hour old and the lab_hosts snapshot shows h106 available false -- falsifier: any stamp older than one hour, or h106 without available false, on h053 after the tick"
 evidence_requirements:
 - kind: tests
   description: The overlay store tests pass at the pushed head.
@@ -219,3 +190,122 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_branch_deploy_command_effect/test_declared_source_autowired_omn24052.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
+- id: dod-omn24052-structured-overlay-reads-store
+  description: 'AC12: load_structured_overlay takes the injected settings store: a store that holds the overlay wins over the overlay files, a store with no record leaves the files as the bootstrap fallback, a store that does not answer refuses without reading a file, and an explicit document never reads the store. With the reader as it stood on dev the store tests fail.'
+  source: manual
+  binds_ac:
+  - AC12
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/handlers/test_node_overlay_reader_store_omn24052.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn24052-ac5-reader-store-first
+  description: 'hosted proxy for AC5, reader side: load_structured_overlay reads the injected settings store before the overlay files, so a lab host reading the lab_hosts overlay sees the stored record and not a stale file copy; a store with no record leaves the files as the bootstrap fallback, a store that does not answer refuses without reading a file, and a caller passing no store reads the files as before. With the reader as it stood on dev the store tests fail. The h053 stamps and the h106 reading stay a post-merge reading and are not delivered by this check.'
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/handlers/test_node_overlay_reader_store_omn24052.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn24052-routing-settable
+  description: 'AC13: the set node declares delegation_routing local_endpoints.backends and the per-backend endpoint_url, model_name and placement settable under the loader''s own model; what the loader refuses is refused with nothing written, an undeclared routing key is still refused, the first set creates the record, and a set reads back through onex settings get on a scratch store. With the contract rows removed the tests fail.'
+  source: manual
+  binds_ac:
+  - AC13
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/nodes/node_overlay_setting_set/test_setting_set_delegation_routing.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn24052-retire-ac6-to-ac13
+  description: 'Hosted shape test: the contract reads no criteria drift against the five criteria the live ticket carries (AC1 to AC5), each claim of the deleted AC6 to AC13 is retired by entry, and the test fails when a deleted label has no entry. It binds no criterion; the checks of the retired items still run.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omn24052_criteria_drift.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+  supersedes_ac_binding:
+    - item: dod-omn24052-ac6
+      label: AC6
+      reason_kind: no_longer_applicable
+      reason: "The live ticket OMN-24052 carries AC1 to AC5 only, so AC6 is no longer on it; omnimarket:dod-omn24052-ac6 still runs its own checks."
+      retired_by: q-drift7411-2210c
+      retired_at: "2026-12-06T22:30:00Z"
+    - item: dod-omn24052-settings-command
+      label: AC7
+      reason_kind: no_longer_applicable
+      reason: "The live ticket OMN-24052 carries AC1 to AC5 only, so AC7 is no longer on it; omnimarket:dod-omn24052-settings-command still runs its own checks."
+      retired_by: q-drift7411-2210c
+      retired_at: "2026-12-06T22:30:00Z"
+    - item: dod-omn24052-operator-surface
+      label: AC7
+      reason_kind: no_longer_applicable
+      reason: "The live ticket OMN-24052 carries AC1 to AC5 only, so AC7 is no longer on it; omnimarket:dod-omn24052-operator-surface still runs its own checks."
+      retired_by: q-drift7411-2210c
+      retired_at: "2026-12-06T22:30:00Z"
+    - item: dod-omn24052-branch-deploy-reads-store
+      label: AC8
+      reason_kind: no_longer_applicable
+      reason: "The live ticket OMN-24052 carries AC1 to AC5 only, so AC8 is no longer on it; omnimarket:dod-omn24052-branch-deploy-reads-store still runs its own checks."
+      retired_by: q-drift7411-2210c
+      retired_at: "2026-12-06T22:30:00Z"
+    - item: dod-omn24052-settings-store-provision
+      label: AC9
+      reason_kind: no_longer_applicable
+      reason: "The live ticket OMN-24052 carries AC1 to AC5 only, so AC9 is no longer on it; omnimarket:dod-omn24052-settings-store-provision still runs its own checks."
+      retired_by: q-drift7411-2210c
+      retired_at: "2026-12-06T22:30:00Z"
+    - item: dod-omn24052-store-login-rows-select
+      label: AC10
+      reason_kind: no_longer_applicable
+      reason: "The live ticket OMN-24052 carries AC1 to AC5 only, so AC10 is no longer on it; omnimarket:dod-omn24052-store-login-rows-select still runs its own checks."
+      retired_by: q-drift7411-2210c
+      retired_at: "2026-12-06T22:30:00Z"
+    - item: dod-omn24052-overlay-pair-route
+      label: AC9
+      reason_kind: no_longer_applicable
+      reason: "The live ticket OMN-24052 carries AC1 to AC5 only, so AC9 is no longer on it; omnimarket:dod-omn24052-overlay-pair-route still runs its own checks."
+      retired_by: q-drift7411-2210c
+      retired_at: "2026-12-06T22:30:00Z"
+    - item: dod-omn24052-projection-writes-store
+      label: AC11
+      reason_kind: no_longer_applicable
+      reason: "The live ticket OMN-24052 carries AC1 to AC5 only, so AC11 is no longer on it; omnimarket:dod-omn24052-projection-writes-store still runs its own checks."
+      retired_by: q-drift7411-2210c
+      retired_at: "2026-12-06T22:30:00Z"
+    - item: dod-omn24052-provision-reader-cache
+      label: AC12
+      reason_kind: no_longer_applicable
+      reason: "The live ticket OMN-24052 carries AC1 to AC5 only, so AC12 is no longer on it; omnimarket:dod-omn24052-provision-reader-cache still runs its own checks."
+      retired_by: q-drift7411-2210c
+      retired_at: "2026-12-06T22:30:00Z"
+    - item: dod-omn24052-provision-protocol-codeql-clean
+      label: AC12
+      reason_kind: no_longer_applicable
+      reason: "The live ticket OMN-24052 carries AC1 to AC5 only, so AC12 is no longer on it; omnimarket:dod-omn24052-provision-protocol-codeql-clean still runs its own checks."
+      retired_by: q-drift7411-2210c
+      retired_at: "2026-12-06T22:30:00Z"
+    - item: dod-omn24052-red7206-shards-and-boot
+      label: AC12
+      reason_kind: no_longer_applicable
+      reason: "The live ticket OMN-24052 carries AC1 to AC5 only, so AC12 is no longer on it; omnimarket:dod-omn24052-red7206-shards-and-boot still runs its own checks."
+      retired_by: q-drift7411-2210c
+      retired_at: "2026-12-06T22:30:00Z"
+    - item: dod-omn24052-autowired-branch-deploy-store
+      label: AC12
+      reason_kind: no_longer_applicable
+      reason: "The live ticket OMN-24052 carries AC1 to AC5 only, so AC12 is no longer on it; omnimarket:dod-omn24052-autowired-branch-deploy-store still runs its own checks."
+      retired_by: q-drift7411-2210c
+      retired_at: "2026-12-06T22:30:00Z"
+    - item: dod-omn24052-structured-overlay-reads-store
+      label: AC12
+      reason_kind: no_longer_applicable
+      reason: "The live ticket OMN-24052 carries AC1 to AC5 only, so AC12 is no longer on it; omnimarket:dod-omn24052-structured-overlay-reads-store still runs its own checks."
+      retired_by: q-drift7411-2210c
+      retired_at: "2026-12-06T22:30:00Z"
+    - item: dod-omn24052-routing-settable
+      label: AC13
+      reason_kind: no_longer_applicable
+      reason: "The live ticket OMN-24052 carries AC1 to AC5 only, so AC13 is no longer on it; omnimarket:dod-omn24052-routing-settable still runs its own checks."
+      retired_by: q-drift7411-2210c
+      retired_at: "2026-12-06T22:30:00Z"
