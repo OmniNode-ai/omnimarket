@@ -130,7 +130,8 @@ def test_the_card_itself_draws_a_huge_saving(saved: float, cost: float) -> None:
     """R6."""
     out = Console(file=io.StringIO(), width=140, record=True)
     out.print(cli_tui.RunCard({"cost": cost}, saved, "abc"))
-    assert "Delegation Complete" in out.export_text()
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 29): one name each thing: "✓ Done".
+    assert "✓ Done" in out.export_text()
 
 
 @pytest.mark.parametrize("bad", ["\x1b", "\x9b", "\x08"], ids=ascii)
