@@ -38,11 +38,11 @@ dod_evidence:
     check_value: uv run pytest tests/unit/nodes/test_golden_chain_ask_done_check_schedule_compute.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn27026-ac1-effect-unchanged
-  description: The effect's own tests still pass with the request models promoted to omnimarket.models.
+  description: The request models are promoted to omnimarket.models and the effect's models package re-exports the same classes; the effect's own tests still pass. The promoted-models test does not exist at the merge base, so this check fails there.
   source: manual
   checks:
   - check_type: test_passes
-    check_value: uv run pytest tests/unit/nodes/node_ask_done_check_effect tests/unit/nodes/test_golden_chain_ask_done_check_effect.py -q --no-cov -n 0 -p no:randomly
+    check_value: uv run pytest tests/unit/nodes/node_ask_done_check_effect/test_request_models_promoted.py tests/unit/nodes/node_ask_done_check_effect tests/unit/nodes/test_golden_chain_ask_done_check_effect.py -q --no-cov -n 0 -p no:randomly
     cwd: .
 - id: dod-omn27026-ac1-integration-proof
   description: Hosted CI cannot reach the dev runtime on h201, so only the local Done gate runs this unbound check; the running reading is one run line of node_ask_done_check_effect on the dev runtime after the build.
