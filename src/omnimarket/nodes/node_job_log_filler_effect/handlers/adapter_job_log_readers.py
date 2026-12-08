@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import cast
 
@@ -86,6 +86,12 @@ class InMemoryJobLogReader:
             GitHubReadTransportProtocol, RealGitHubReadTransport(resolve_github_token())
         )
 
+    def probe_many(
+        self, runs: Sequence[tuple[str, int, int | None]]
+    ) -> dict[int, ModelJobLogTailResult | None]:
+        """One local pass over the batch: the cache is a directory, so a batch is one call, not one per run."""
+        return probe_many_in_memory(self, runs)
+
     def read(
         self,
         repo: str,
@@ -114,6 +120,18 @@ class InMemoryJobLogReader:
         if not isinstance(result, ModelJobLogTailResult):
             raise GatewayReadError(f"gateway answered {type(result).__name__}")
         return result
+
+
+def probe_many_in_memory(
+    reader: InMemoryJobLogReader, runs: Sequence[tuple[str, int, int | None]]
+) -> dict[int, ModelJobLogTailResult | None]:
+    out: dict[int, ModelJobLogTailResult | None] = {}
+    for repo, job_id, tail in runs:
+        try:
+            out[job_id] = reader.read(repo, job_id, cache_only=True, tail_bytes=tail)
+        except JobLogCacheMissError:
+            out[job_id] = None
+    return out
 
 
 class BusJobLogReader:

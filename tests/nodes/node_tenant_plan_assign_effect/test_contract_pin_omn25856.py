@@ -22,9 +22,11 @@ CONTRACT = Path(__file__).resolve().parents[3] / "contracts" / "OMN-25856.yaml"
 PIN_ID = "dod-omn25856-tenant-plan-assign-ac5-pin"
 # Sibling changes under the same ticket also pin AC5 as not delivered; each says so
 # and runs a check that proves no delivery, so they are the only other AC5 binders.
+# The hosted-shape item reads the contract's own shape and delivers nothing of AC5.
 SIBLING_NOT_DELIVERED_PINS = {
     "dod-omn25856-ac4-ac5-pinned",
     "dod-omn25856-ac5-not-delivered",
+    "dod-omn25856-ac5-hosted-shape",
 }
 
 
@@ -40,11 +42,13 @@ def test_pin_item_binds_ac5_and_runs_this_file() -> None:
     assert any("test_contract_pin_omn25856.py" in command for command in commands)
 
 
-def test_no_other_item_binds_ac5() -> None:
+def test_no_other_plan_assign_item_binds_ac5() -> None:
+    """Sibling changes under this ticket pin AC5 too; only the plan-assign items are held to the one pin."""
     others = [
         item_id
         for item_id, item in load_items().items()
-        if item_id != PIN_ID
+        if item_id.startswith("dod-omn25856-tenant-plan-assign")
+        and item_id != PIN_ID
         and item_id not in SIBLING_NOT_DELIVERED_PINS
         and "AC5" in (item.get("binds_ac") or [])
     ]

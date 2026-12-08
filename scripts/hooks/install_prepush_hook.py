@@ -19,9 +19,13 @@ HOOK_NAME = "pre-push"
 LEGACY_HOOK_RELATIVE_PATH = Path("scripts/hooks/prepush_smart_tests.sh")
 BOOTSTRAP_MARKER = "OMN-17461 worktree-aware immutable pre-push bootstrap"
 ADAPTER_NAME = "prepush_snapshot_adapter.py"
-ADAPTER_SHA256 = hashlib.sha256(
-    Path(__file__).with_name(ADAPTER_NAME).read_bytes()
-).hexdigest()
+# Every adapter this installer has shipped opens with this docstring line, so it
+# names an earlier install by its own marker and not by exact bytes (OMN-27006).
+ADAPTER_MARKER = (
+    "Mechanical helper installed beside the shared immutable pre-push hook."
+)
+ADAPTER_SOURCE = Path(__file__).with_name(ADAPTER_NAME)
+ADAPTER_SHA256 = hashlib.sha256(ADAPTER_SOURCE.read_bytes()).hexdigest()
 _CACHE_ENV = "PREPUSH_SNAPSHOT_CACHE_ROOT"
 
 BOOTSTRAP = """#!/usr/bin/env bash
@@ -176,13 +180,9 @@ def _atomic_write(path: Path, content: bytes, mode: int) -> None:
     os.replace(temporary, path)
 
 
-def _adapter_source() -> Path:
-    return Path(__file__).with_name(ADAPTER_NAME)
-
-
 def _replaceable_adapter(path: Path) -> bool:
     return not path.exists() or (
-        not path.is_symlink() and path.read_bytes() == _adapter_source().read_bytes()
+        not path.is_symlink() and ADAPTER_MARKER in path.read_text(errors="replace")
     )
 
 
@@ -197,7 +197,7 @@ def install(*, cwd: Path) -> Path:
             f"refusing to replace unknown snapshot adapter {adapter_path}"
         )
     path.parent.mkdir(parents=True, exist_ok=True)
-    _atomic_write(adapter_path, _adapter_source().read_bytes(), 0o755)
+    _atomic_write(adapter_path, ADAPTER_SOURCE.read_bytes(), 0o755)
     _atomic_write(path, BOOTSTRAP.encode(), 0o755)
     return path
 
@@ -208,7 +208,7 @@ def check_installation(*, cwd: Path) -> tuple[bool, str]:
     adapter_path = path.with_name(ADAPTER_NAME)
     try:
         text = path.read_text(encoding="utf-8")
-        adapter_matches = adapter_path.read_bytes() == _adapter_source().read_bytes()
+        adapter_matches = adapter_path.read_bytes() == ADAPTER_SOURCE.read_bytes()
     except OSError as exc:
         return False, str(exc)
     return (
