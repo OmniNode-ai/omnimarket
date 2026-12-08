@@ -27,6 +27,7 @@ import pytest
 from click.testing import CliRunner
 
 import omnimarket.cli.cli_local as cli_local
+from omnimarket.handlers import dashboard_overlay_read
 
 pytestmark = pytest.mark.unit
 
@@ -50,7 +51,9 @@ def served(monkeypatch: pytest.MonkeyPatch, tmp_path: object) -> list[Any]:
             self.on_serving()  # now it answers
 
     monkeypatch.setattr(
-        cli_local, "resolve_dashboard_bind", lambda _overlay: ("127.0.0.1", 18080)
+        dashboard_overlay_read,
+        "resolve_dashboard_bind",
+        lambda _overlay: ("127.0.0.1", 18080),
     )
     monkeypatch.setattr(cli_local, "ensure_bundle", lambda: tmp_path)
     monkeypatch.setattr(
