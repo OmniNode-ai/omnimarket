@@ -44,3 +44,23 @@ def test_local_done_gate_items_bind_nothing() -> None:
     }
     for item in local:
         assert not item.get("binds_ac"), item["id"]
+
+
+def test_pin_stands_beside_the_delivered_ac1_producer() -> None:
+    """The pin is only true next to the change's own delivery: the schedule node.
+
+    At the merge base the schedule node does not exist, so this fails there and
+    the hosted control reads the pin item as a check that can fail.
+    """
+    nodes = _CONTRACT.parents[1] / "src" / "omnimarket" / "nodes"
+    schedule = yaml.safe_load(
+        (nodes / "node_ask_done_check_schedule_compute" / "contract.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+    effect = yaml.safe_load(
+        (nodes / "node_ask_done_check_effect" / "contract.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert schedule["terminal_event"] == effect["runtime_dispatch"]["command_topic"]

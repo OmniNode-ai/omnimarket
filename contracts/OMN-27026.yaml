@@ -62,7 +62,7 @@ dod_evidence:
     check_value: ssh "${ONEX_STABILITY_SERVE_HOST:?}" systemctl --user show onex-stability-refresh-serve -p ExecMainStatus | grep -x ExecMainStatus=0
     cwd: .
 - id: dod-omn27026-ac2-pin
-  description: Records AC2 of the live ticket as claimed, so the criteria-drift check reads it. This change does not deliver AC2 (the h051 unit is read only here); the check below proves only that the contract keeps AC2's line and binds it to this pin item, and the h051 reading stays the unbound local_done_gate item above.
+  description: Records AC2 of the live ticket as claimed, so the criteria-drift check reads it. This change does not deliver AC2 (the h051 unit is read only here); the check below proves only that the contract keeps AC2's line and binds it to this pin item beside the delivered AC1 producer (it fails where the schedule node is absent), and the h051 reading stays the unbound local_done_gate item above.
   source: manual
   binds_ac:
   - AC2
