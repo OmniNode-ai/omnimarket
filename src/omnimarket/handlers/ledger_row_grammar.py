@@ -1603,7 +1603,13 @@ class _ClaimIndex:
 def _terminal_worktree_refusal(terminal: Row, claims: _ClaimIndex) -> str | None:
     closed = claims.closed_by(terminal)
     claimed_value = closed.value("worktree") if closed is not None else None
-    claimed = claimed_value if worktree_cell.names_a_worktree(claimed_value) else None
+    # OMN-22196: through `claimed_path`, so a CLAIM cell spelled as a TERMINAL disposition is
+    # compared path against path.
+    claimed = (
+        worktree_cell.claimed_path(claimed_value)
+        if claimed_value is not None and worktree_cell.names_a_worktree(claimed_value)
+        else None
+    )
     values = terminal.fields.get("worktree", [])
     if not values:
         if claimed is not None and not worktree_cell.exempt_identity(terminal.text):

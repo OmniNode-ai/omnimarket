@@ -78,6 +78,7 @@ from omnimarket.nodes.node_work_ledger_append_effect import (
     ModelWorkLedgerAppendRequest,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.adapters import (
+    InMemoryBusLedgerJudge,
     InMemoryBusLedgerStore,
 )
 from omnimarket.nodes.node_work_ledger_append_effect.handlers import LedgerFlipFence
@@ -596,6 +597,7 @@ def test_the_ledger_takes_the_backdated_stamp_of_an_alarm_row(
         operator_principal="operator",
         fence=LedgerFlipFence(),
         bus_store=store,
+        bus_judge=InMemoryBusLedgerJudge(),
     )
     if mode == "bus":
         assert handler.flip_to_bus(drain_timeout_s=5).flipped is True
