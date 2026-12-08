@@ -32,7 +32,7 @@ def _escape(name: str) -> str:
 class ModelSettableSetting(BaseModel):
     """``key`` is what an operator names (dotted, a whole segment may be a ``{name}`` placeholder that stands for any one
     name, such as a lane), ``path`` is where it sits in the document (the refresh's setting path, ``/``-joined, with the
-    same placeholders), and ``document_model`` is the model the whole overlay must still satisfy once the value is set."""
+    same placeholders; a segment ``[name={name}]`` addresses the row of a list by its ``name``), and ``document_model`` is the model the whole overlay must still satisfy once the value is set."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
