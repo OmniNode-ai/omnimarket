@@ -72,6 +72,74 @@ for name in cli.list_commands(ctx):
 """
 
 
+def tool_requirements(env: Path, refusal: str) -> list[dict[str, object]]:
+    """What uv records the tool environment ``env`` was installed from.
+
+    Raises ``refusal`` when uv has no record of it, or the record does not name
+    omninode-onex: then the onex installer did not install it. Shared by onex
+    update and onex uninstall (OMN-25070).
+    """
+    try:
+        receipt = tomllib.loads((env / "uv-receipt.toml").read_text(encoding="utf-8"))
+        requirements = list(receipt["tool"]["requirements"])
+        names = {canonicalize_name(item["name"]) for item in requirements}
+    except (OSError, tomllib.TOMLDecodeError, KeyError, TypeError) as error:
+        raise ModelOnexError(refusal) from error
+    if PACKAGE not in names:
+        raise ModelOnexError(refusal)
+    return requirements
+
+
+def uv_tool_dirs(env: Path) -> dict[str, str]:
+    """uv's tool and bin directories for the install in ``env``.
+
+    Today's shell may lack the XDG variables the install was made with, and
+    uv would then act on a second onex beside this one.
+    """
+    dirs = {"UV_TOOL_DIR": str(env.parent)}
+    receipt = tomllib.loads((env / "uv-receipt.toml").read_text(encoding="utf-8"))
+    for entry in receipt["tool"].get("entrypoints", []):
+        if entry.get("name") == "onex" and entry.get("install-path"):
+            dirs["UV_TOOL_BIN_DIR"] = str(Path(entry["install-path"]).parent)
+    return dirs
+
+
+def installed_versions(env: Path) -> dict[str, str]:
+    """Each distribution installed in ``env``, by its canonical name."""
+    paths = [str(path) for path in env.glob("lib/python*/site-packages")]
+    return {
+        canonicalize_name(found.metadata["Name"]): found.version
+        for found in distributions(path=paths)
+    }
+
+
+def uv_data_homes(env: Path, home: Path) -> list[Path]:
+    """Where the installer may have put its private uv.
+
+    It uses the XDG data directory, which is where uv put this tool too
+    (<data>/uv/tools/<package>), so a custom one is read from where this
+    install is rather than from the environment of today's shell.
+    """
+    homes = [home / ".local" / "share"]
+    parents = env.parents
+    if len(parents) > 2 and (parents[0].name, parents[1].name) == ("tools", "uv"):
+        homes.insert(0, parents[2])
+    return homes
+
+
+def dashboard_running(home: Path) -> bool:
+    """Whether the dashboard onex started (~/.onex/dashboard.json) is running."""
+    record = home / ".onex" / "dashboard.json"
+    try:
+        pid = int(json.loads(record.read_text(encoding="utf-8"))["pid"])
+        if pid <= 1:
+            return False
+        os.kill(pid, 0)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return True
+
+
 class HandlerOnexUpdate:
     """Handler for ``node_onex_update_effect``."""
 
@@ -291,17 +359,7 @@ class HandlerOnexUpdate:
 
     def _requirements(self) -> list[dict[str, object]]:
         """What uv records this tool environment was installed from."""
-        try:
-            receipt = tomllib.loads(
-                (self._env / "uv-receipt.toml").read_text(encoding="utf-8")
-            )
-            requirements = list(receipt["tool"]["requirements"])
-            names = {canonicalize_name(item["name"]) for item in requirements}
-        except (OSError, tomllib.TOMLDecodeError, KeyError, TypeError) as error:
-            raise ModelOnexError(self._not_ours()) from error
-        if PACKAGE not in names:
-            raise ModelOnexError(self._not_ours())
-        return requirements
+        return tool_requirements(self._env, self._not_ours())
 
     def _added_requirements(self) -> list[str]:
         """Packages a person added to the tool, which a reinstall must carry."""
@@ -322,26 +380,10 @@ class HandlerOnexUpdate:
         return added
 
     def _uv_dirs(self) -> dict[str, str]:
-        """uv's tool and bin directories for this install.
-
-        Today's shell may lack the XDG variables the install was made with, and
-        uv would then make a second onex beside this one.
-        """
-        dirs = {"UV_TOOL_DIR": str(self._env.parent)}
-        receipt = tomllib.loads(
-            (self._env / "uv-receipt.toml").read_text(encoding="utf-8")
-        )
-        for entry in receipt["tool"].get("entrypoints", []):
-            if entry.get("name") == "onex" and entry.get("install-path"):
-                dirs["UV_TOOL_BIN_DIR"] = str(Path(entry["install-path"]).parent)
-        return dirs
+        return uv_tool_dirs(self._env)
 
     def _installed_versions(self) -> dict[str, str]:
-        paths = [str(path) for path in self._env.glob("lib/python*/site-packages")]
-        return {
-            canonicalize_name(found.metadata["Name"]): found.version
-            for found in distributions(path=paths)
-        }
+        return installed_versions(self._env)
 
     def _get(self, url: str) -> dict[str, object]:
         try:
@@ -421,28 +463,10 @@ class HandlerOnexUpdate:
             return False
 
     def _data_homes(self) -> list[Path]:
-        """Where the installer may have put its private uv.
-
-        It uses the XDG data directory, which is where uv put this tool too
-        (<data>/uv/tools/<package>), so a custom one is read from where this
-        install is rather than from the environment of today's shell.
-        """
-        homes = [self._home / ".local" / "share"]
-        parents = self._env.parents
-        if len(parents) > 2 and (parents[0].name, parents[1].name) == ("tools", "uv"):
-            homes.insert(0, parents[2])
-        return homes
+        return uv_data_homes(self._env, self._home)
 
     def _dashboard_running(self) -> bool:
-        record = self._home / ".onex" / "dashboard.json"
-        try:
-            pid = int(json.loads(record.read_text(encoding="utf-8"))["pid"])
-            if pid <= 1:
-                return False
-            os.kill(pid, 0)
-        except (OSError, ValueError, KeyError, TypeError):
-            return False
-        return True
+        return dashboard_running(self._home)
 
     def _broken_command(self) -> str | None:
         """Why a command of the new install cannot load, or None when all load."""

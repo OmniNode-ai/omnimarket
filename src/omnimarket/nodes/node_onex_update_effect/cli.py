@@ -32,7 +32,7 @@ def _a_person_is_there() -> bool:
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
-class _Bar:
+class ProgressBar:
     """The installer's bar: redrawn in place in a terminal, printed once at 100%
     anywhere else, and never moving backwards."""
 
@@ -112,12 +112,14 @@ def update_command(
     if (
         not yes
         and _a_person_is_there()
-        and not click.confirm(f"Update to onex {plan.target}?", default=True)
+        and not click.confirm(
+            f"Update to onex {plan.target}?", default=True, prompt_suffix=" "
+        )
     ):
         click.echo("Nothing was changed.")
         return
     click.echo(f"Updating onex to version: {plan.target}")
-    bar = _Bar()
+    bar = ProgressBar()
     try:
         result = handler.apply(request, plan, progress=bar)
     except ModelOnexError as error:

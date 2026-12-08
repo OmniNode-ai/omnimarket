@@ -24,6 +24,7 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner, Result
+
 from omnimarket.nodes.node_onex_uninstall_effect import cli as uninstall_cli
 
 pytestmark = pytest.mark.unit
@@ -46,15 +47,22 @@ elif sys.argv[1:3] == ["tool", "uninstall"]:
     pathlib.Path({launcher!r}).unlink()
 """
 
-_FAKE_ONEX = """#!/bin/sh
-echo "onex $*" >> {state}/events
-case "$*" in
-    "delegation off --json")
-        if [ -e {state}/delegation.fails ]; then exit 1; fi
-        sed -i.bak 's/true/false/' {claude}/settings.json && rm -f {claude}/settings.json.bak
-        echo '{{"status": "off"}}'
-        ;;
-esac
+# A Python script like the stand-in uv: the tests give PATH an empty folder, so
+# a shell script could not find sed or rm.
+_FAKE_ONEX = """#!{python}
+import json, pathlib, sys
+state = pathlib.Path({state!r})
+said = " ".join(sys.argv[1:])
+with (state / "events").open("a") as log:
+    log.write("onex " + said + "\\n")
+if said == "delegation off --json":
+    if (state / "delegation.fails").exists():
+        sys.exit(1)
+    settings = pathlib.Path({claude!r}) / "settings.json"
+    data = json.loads(settings.read_text())
+    data["enabledPlugins"] = {{name: False for name in data["enabledPlugins"]}}
+    settings.write_text(json.dumps(data) + "\\n")
+    print(json.dumps({{"status": "off"}}))
 """
 
 
@@ -80,7 +88,12 @@ class Machine:
             '[tool]\nrequirements = [{ name = "omninode-onex" }]\n'
         )
         onex = self.env / "bin" / "onex"
-        self._executable(onex, _FAKE_ONEX.format(state=self.state, claude=self.claude))
+        self._executable(
+            onex,
+            _FAKE_ONEX.format(
+                python=sys.executable, state=str(self.state), claude=str(self.claude)
+            ),
+        )
         (self.bin / "onex").symlink_to(onex)
         uv = _FAKE_UV.format(
             python=sys.executable,
@@ -295,3 +308,15 @@ def test_onex_uninstall_without_a_terminal_needs_yes(
     assert result.exit_code == 1, result.output
     assert "onex uninstall -y" in result.output
     assert machine.untouched()
+
+
+def test_onex_uninstall_names_the_installers_address() -> None:
+    """The line printed to install again is the installer's own address."""
+    from omnimarket.nodes.node_onex_uninstall_effect.handlers import (
+        handler_onex_uninstall,
+    )
+
+    root = Path(__file__).resolve().parents[3]
+    pinned = json.loads((root / "packages/omninode-onex/installer.json").read_text())
+    expected = f"curl -fsSL {pinned['install_url']} | bash"
+    assert expected == handler_onex_uninstall.INSTALL_LINE

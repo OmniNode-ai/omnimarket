@@ -1,0 +1,68 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+# ONEX Node Contract - onex Uninstall Effect (OMN-25070 AC34)
+#
+# `onex uninstall`: removes the onex the installer put on this computer. It switches Claude Code delegation off first,
+# stops the dashboard onex started, removes onex through uv, the uv the installer added and the PATH lines it wrote,
+# and keeps ~/.onex unless --all is given (which also signs out). --dry-run lists everything and removes nothing.
+# Whatever the installer's record does not name is never touched.
+name: node_onex_uninstall_effect
+contract_name: node_onex_uninstall_effect
+node_name: node_onex_uninstall_effect
+contract_version: {major: 0, minor: 1, patch: 0}
+node_version: {major: 0, minor: 1, patch: 0}
+node_type: effect
+lifecycle: experimental
+runtime_profiles: []
+
+description: >
+  Removes the customer's uv-installed omninode-onex: Claude Code delegation off, the dashboard onex started stopped,
+  onex removed with uv, then the uv and the PATH lines the installer added. Settings and login in ~/.onex stay unless
+  --all is given. An onex installed any other way is refused and left as it is.
+
+handler:
+  module: omnimarket.nodes.node_onex_uninstall_effect.handlers.handler_onex_uninstall
+  class: HandlerOnexUninstall
+  input_model: omnimarket.nodes.node_onex_uninstall_effect.models.model_onex_uninstall.ModelOnexUninstallRequest
+  output_model: omnimarket.nodes.node_onex_uninstall_effect.models.model_onex_uninstall.ModelOnexUninstallResult
+
+handler_routing:
+  routing_strategy: operation_match
+  handlers:
+    - operation: onex_uninstall
+      handler:
+        name: HandlerOnexUninstall
+        module: omnimarket.nodes.node_onex_uninstall_effect.handlers.handler_onex_uninstall
+      input_model: omnimarket.nodes.node_onex_uninstall_effect.models.model_onex_uninstall.ModelOnexUninstallRequest
+      output_model: omnimarket.nodes.node_onex_uninstall_effect.models.model_onex_uninstall.ModelOnexUninstallResult
+
+# Run on the customer's machine from `onex uninstall`, never over the bus.
+event_bus:
+  subscribe_topics: []
+  publish_topics: []
+runtime_dispatch:
+  external_trigger: "onex uninstall, which builds the handler in process and prints its plan and result"
+  on_demand:
+    command: onex uninstall
+    owner: OmniNode Platform Team
+
+descriptor:
+  node_archetype: effect
+  purity: effectful
+  runtime_profiles: []
+  idempotent: false
+  timeout_ms: 900000
+
+input_model:
+  name: ModelOnexUninstallRequest
+  module: omnimarket.nodes.node_onex_uninstall_effect.models.model_onex_uninstall
+  description: Whether to also remove settings and login (--all), and whether only to list (--dry-run).
+output_model:
+  name: ModelOnexUninstallResult
+  module: omnimarket.nodes.node_onex_uninstall_effect.models.model_onex_uninstall
+  description: The plan, whether it was carried out, and warnings for steps that could not be done.
+
+metadata:
+  transport_type: http
+  author: OmniNode Team
+  tags: [effect, onex-uninstall]
