@@ -8793,7 +8793,14 @@ class ThemePickScreen(ModalScreen[None]):
     ThemePickScreen { align: center middle; }
     ThemePickScreen > OptionList { width: 40; height: auto; max-height: 20; }
     """
-    BINDINGS = [Binding("escape", "cancel", show=False)]
+    # ? works in every window (A23 item 1; OMN-26620 amendment 25, AC166).
+    BINDINGS = [
+        Binding("escape", "cancel", show=False),
+        Binding("question_mark", "keys", show=False),
+    ]
+
+    def action_keys(self) -> None:
+        self.app.push_screen(KeysScreen(page="themes"))
 
     def __init__(self) -> None:
         super().__init__()
