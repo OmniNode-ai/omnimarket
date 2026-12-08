@@ -102,8 +102,6 @@ dod_evidence:
 - id: dod-overlay-tick-no-faulthandler-exit-ac2
   description: The tick source file names no faulthandler at all, so it cannot arm dump_traceback_later with exit=True. The check reads the file in the checked-out tree, so it fails at the fix's parent, where the tick armed it, and passes at the fix.
   source: manual
-  binds_ac:
-  - AC2
   checks:
   - check_type: command
     check_value: test "$(grep -c faulthandler src/omnimarket/nodes/node_overlay_store_read_effect/runtime_overlay_store_tick.py)" = 0
