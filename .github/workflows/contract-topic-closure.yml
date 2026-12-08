@@ -87,6 +87,9 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  UV_VERSION: "0.8.3"
+
 jobs:
   mixed-category-routing:
     name: mixed-category-routing
@@ -162,6 +165,8 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5
+        with:
+          version: ${{ env.UV_VERSION }}
 
       - name: Sync omnimarket environment
         run: uv sync
@@ -186,6 +191,8 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - name: Install uv
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5
+        with:
+          version: ${{ env.UV_VERSION }}
       - name: Sync omnimarket environment
         run: uv sync
       # Fail-closed on its own scan: a zero-contract read exits 2 rather than
@@ -208,6 +215,8 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - name: Install uv
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5
+        with:
+          version: ${{ env.UV_VERSION }}
       - name: Sync omnimarket environment
         run: uv sync
       # Calls the runtime's OWN discover_runtime_local_ingress_routes, so this asks the
@@ -231,6 +240,8 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - name: Install uv
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5
+        with:
+          version: ${{ env.UV_VERSION }}
       - name: Sync omnimarket environment
         run: uv sync
       - name: Run handler-event-type-source gate
@@ -251,6 +262,8 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - name: Install uv
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5
+        with:
+          version: ${{ env.UV_VERSION }}
       - name: Sync omnimarket environment
         run: uv sync
       - name: Run no-literal-event-type-in-tests gate
@@ -274,6 +287,8 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - name: Install uv
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5
+        with:
+          version: ${{ env.UV_VERSION }}
       - name: Sync omnimarket environment
         run: uv sync
       - name: Prove key-grain loader parity and refusal controls
@@ -296,6 +311,8 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - name: Install uv
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5
+        with:
+          version: ${{ env.UV_VERSION }}
       - name: Sync omnimarket environment
         run: uv sync
       - name: Run no-baseline-refreeze gate

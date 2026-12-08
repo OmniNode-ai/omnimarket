@@ -136,8 +136,10 @@ def select_merge_relevant_runs(
 ) -> tuple[list[ModelMergeRelevantRun], int]:
     """The runs that decide a merge, and how many pull requests had a stale CI record.
 
-    Open, non-draft pull requests in the overlay's classes whose CI record is of their
-    current head. Per job name the latest completed attempt's id is the one read: the
+    Open pull requests, drafts included, whose CI record is of their current head. A red job
+    is read whatever the pull request's class or draft state, because a lane reading its own
+    draft's red logs is the reader the cache serves; named jobs stay limited to the overlay's
+    classes. Per job name the latest completed attempt's id is the one read: the
     watcher keeps the job id of each name in ``ci.detail``.
 
     The list is ordered for the per-pass cap: red jobs before named ones, and within each the
@@ -153,13 +155,9 @@ def select_merge_relevant_runs(
     for record in (state.get("prs") or {}).values():
         facts = record.get("facts") or {}
         ci = record.get("ci")
-        if (
-            record.get("cls") not in overlay.pr_classes
-            or facts.get("state") != "OPEN"
-            or facts.get("draft")
-            or not ci
-        ):
+        if facts.get("state") != "OPEN" or not ci:
             continue
+        in_classes = record.get("cls") in overlay.pr_classes
         repo = f"{overlay.github_owner}/{facts['repo']}"
         if wanted and repo.lower() not in wanted:
             continue
@@ -178,7 +176,7 @@ def select_merge_relevant_runs(
                 EnumJobLogFillReason.RED
                 if name in red
                 else EnumJobLogFillReason.NAMED
-                if name in overlay.always_job_names
+                if in_classes and name in overlay.always_job_names
                 else None
             )
             if reason is None:
