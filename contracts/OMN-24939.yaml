@@ -93,11 +93,18 @@ dod_evidence:
     check_value: env onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24939 --kind test -- sh -c 'uv run --frozen pytest tests/nodes/node_lab_alarm/test_lab_alarm_severity_routing.py -q --no-cov -n 0 -p no:randomly'
     cwd: .
 - id: dod-omn24939-ac6-lab-line
+  description: The code a draft pull request's Lab line proves runs on the hosted check. The two crash-line tests of the restart alarm pass at the head and fail on the merge base, where the crash_line reader and the crash suffix do not exist. The Lab line itself is read from the pull request by the unbound local Done check below.
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_alarm/test_lab_alarm_container_restarts.py -q --no-cov -n 0 -p no:randomly -k "alarm_fix_cause_restart_alarm_carries_the_crash_line or alarm_fix_cause_ssh_reader_reads_the_crash_line"
+    cwd: .
+- id: dod-omn24939-pr-lab-line-local
   description: The pull request body carries a Lab line naming the lab run of the severity routing and restart tests. Only the local Done gate reads the pull request.
   source: manual
   execution_scope: local_done_gate
-  binds_ac:
-  - AC6
   checks:
   - check_type: command
     check_value: sh -c 'onex scm pr-view OmniNode-ai/omnimarket#7492 | grep -q "Lab:"'
