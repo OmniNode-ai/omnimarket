@@ -28,4 +28,22 @@ class ProtocolBusLedgerStore(Protocol):
         ...
 
 
-__all__: list[str] = ["ProtocolBusLedgerStore"]
+class ProtocolBusLedgerJudge(Protocol):
+    """The judge of the database-only write path: the file judge's guards, on the database's rows (OMN-19609)."""
+
+    def refusal(self, rows: str) -> str | None:
+        """The refusal for appending ``rows`` (stamped as they will land), or None when accepted."""
+        ...
+
+
+class ProtocolBusAcceptedSink(Protocol):
+    """Takes each request the database accepted, after it is committed (the row events)."""
+
+    def accepted(self, landed: ModelBusAppend) -> None: ...
+
+
+__all__: list[str] = [
+    "ProtocolBusAcceptedSink",
+    "ProtocolBusLedgerJudge",
+    "ProtocolBusLedgerStore",
+]
