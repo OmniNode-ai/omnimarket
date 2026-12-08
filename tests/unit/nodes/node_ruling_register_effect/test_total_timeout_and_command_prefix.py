@@ -12,10 +12,11 @@ from omnimarket.nodes.node_ruling_register_effect.models.model_ruling_register_e
 
 
 def _route(total: int | None) -> ModelRulingRoute:
+    bound = {} if total is None else {"total_timeout_seconds": total}
     return ModelRulingRoute(
         kind=EnumRouteKind.INMEMORY,
         timeout_seconds=25,
-        **({} if total is None else {"total_timeout_seconds": total}),
+        **bound,
         remote_argv_prefix=("ssh", "{target}"),
         local_hosts=("local",),
         host_targets={},
