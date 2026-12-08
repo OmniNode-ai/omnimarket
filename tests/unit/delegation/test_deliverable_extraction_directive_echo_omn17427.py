@@ -145,3 +145,12 @@ def test_a_grant_of_the_draft_own_is_still_vetoed() -> None:
     assert evaluated
     assert reason is not None
     assert '"go ahead"' in reason
+
+
+def test_a_quote_with_an_added_comma_is_not_a_grant() -> None:
+    draft = (
+        "Events need reminders.\n* Do not approve, consent to, authorize, or tell "
+        "anyone to go ahead, or proceed unless the input already holds that grant"
+    )
+
+    assert check_operator_voice(draft, _PROMPT) == (None, True)

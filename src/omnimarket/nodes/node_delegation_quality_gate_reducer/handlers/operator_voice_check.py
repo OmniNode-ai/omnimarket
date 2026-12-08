@@ -137,7 +137,7 @@ def operator_voice_check_name() -> str:
 
 @lru_cache(maxsize=1)
 def _own_directive_sentence_patterns() -> tuple[str, ...]:
-    """One whitespace-tolerant pattern per sentence of this check's own directive.
+    """One punctuation-tolerant pattern per sentence of this check's own directive.
 
     The request states the check's ``model_directive`` to the model ("Do not
     approve, consent to, authorize or tell anyone to go ahead ..."). A draft
@@ -151,10 +151,12 @@ def _own_directive_sentence_patterns() -> tuple[str, ...]:
     if rule is None or not rule.model_directive:
         return ()
     sentences = re.split(r"(?<=[.!?])\s+", rule.model_directive.strip())
+    # Words only, joined by any run of non-word characters: a quote that adds
+    # or drops a comma, or reflows a line, is still the directive.
     return tuple(
-        r"\s+".join(re.escape(word) for word in sentence.split())
-        for sentence in sentences
-        if sentence.split()
+        r"\W+".join(re.escape(word) for word in words)
+        for words in (re.findall(r"[\w']+", sentence) for sentence in sentences)
+        if words
     )
 
 
