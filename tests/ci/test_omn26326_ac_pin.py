@@ -48,3 +48,20 @@ def test_the_filler_coverage_tests_ship_with_the_pin() -> None:
     assert (
         root / "tests/nodes/node_job_log_filler_effect/test_job_log_filler_coverage.py"
     ).is_file()
+
+
+def test_the_filler_ships_the_batch_probe_surface() -> None:
+    """The pin binds product behaviour of this change, so it fails at the merge base.
+
+    ``ProtocolBatchProbe`` and the overlay ``coverage_floor`` field are what the filler
+    change adds; the merge base has neither, so the bound check cannot always pass.
+    """
+    from omnimarket.nodes.node_job_log_filler_effect.models.model_job_log_filler import (
+        ModelJobLogFillerOverlay,
+    )
+    from omnimarket.nodes.node_job_log_filler_effect.protocols.protocol_job_log_reader import (
+        ProtocolBatchProbe,
+    )
+
+    assert hasattr(ProtocolBatchProbe, "probe_many")
+    assert "coverage_floor" in ModelJobLogFillerOverlay.model_fields
