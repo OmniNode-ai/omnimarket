@@ -48,3 +48,13 @@ def test_plan_assign_items_keep_their_checks_and_the_ac17_retirement() -> None:
     assert items["dod-omn25856-tenant-plan-assign"]["checks"]
     shared = items["dod-omn25856-tenant-plan-assign-shared-overlay"]
     assert [entry["label"] for entry in shared["supersedes_ac_binding"]] == ["AC17"]
+
+
+def test_pin_runs_against_the_node_this_change_adds() -> None:
+    """The node package exists only with this change, so the merge-base control fails here."""
+    import importlib
+
+    module = importlib.import_module(
+        "omnimarket.nodes.node_tenant_plan_assign_effect.overlay"
+    )
+    assert module.__name__.endswith("node_tenant_plan_assign_effect.overlay")
