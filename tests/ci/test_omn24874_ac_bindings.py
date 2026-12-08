@@ -85,3 +85,15 @@ def test_the_pin_item_names_each_local_reading_and_claims_no_proof() -> None:
         assert reading in pin["description"], label
         assert items[reading]["execution_scope"] == "local_done_gate"
         assert not items[reading].get("binds_ac")
+
+
+def test_the_pins_ride_a_change_that_ships_the_responder_probe() -> None:
+    """The pins are bookkeeping; this ties the pin item to the product code of this change.
+
+    It fails where the responder probe the scheduled runs wait on does not exist.
+    """
+    from omnimarket.nodes.node_delegation_scenario_r8_effect.handlers import (
+        adapter_r8_bus_request,
+    )
+
+    assert callable(adapter_r8_bus_request.build_responder_probe)
