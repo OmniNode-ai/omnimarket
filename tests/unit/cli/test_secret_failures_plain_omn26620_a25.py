@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import click
 import pytest
@@ -200,7 +200,7 @@ def test_credentials_page_fold_failure_hides_the_sqlite_text(
         monkeypatch.setattr(model_keys, "_write_pending", cannot_save)
     monkeypatch.setattr(model_keys, "ModelCredentialRegisteredEvent", _Event)
     with pytest.raises(model_keys.ModelKeyRefusedError) as raised:
-        model_keys.fold_credential_events(_Result(), db)  # type: ignore[arg-type]
+        model_keys.fold_credential_events(cast(Any, _Result()), db)
     shown = str(raised.value)
     _assert_plain(shown, home)
     assert "/srv/db" not in shown

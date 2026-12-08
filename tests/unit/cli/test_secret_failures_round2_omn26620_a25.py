@@ -19,7 +19,7 @@ import re
 import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import click
 import pytest
@@ -114,7 +114,7 @@ def test_w2_2_a_catalog_write_failure_hides_the_sqlite_class(
     )
     store = SimpleNamespace(db_path=home / ".onex" / "x.db")
     with pytest.raises(click.ClickException) as raised:
-        local_catalog_fold.fold_registered_tenant_key(response, "t1", store)  # type: ignore[arg-type]
+        local_catalog_fold.fold_registered_tenant_key(response, "t1", cast(Any, store))
     assert raised.value.message == _word(
         "secret_catalog_not_recorded", ref="cred_t_openrouter_1"
     )
@@ -241,7 +241,7 @@ def test_w2_4_the_second_failure_while_saving_is_logged(
         events=(_Event(),), operation="set", secret_ref="llm.openrouter.api_key"
     )
     with pytest.raises(model_keys.ModelKeyRefusedError):
-        model_keys.fold_credential_events(result, db)  # type: ignore[arg-type]
+        model_keys.fold_credential_events(cast(Any, result), db)
     assert "No space left on device" in _log(home)
 
 

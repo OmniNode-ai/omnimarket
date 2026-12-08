@@ -16,7 +16,7 @@ import ast
 import re
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from click.testing import CliRunner, Result
@@ -166,7 +166,7 @@ def _apply_with_uv_failing(
         lambda *_a, **_k: subprocess.CompletedProcess([], 2),
     )
     request = type("Request", (), {"find_links": None})()
-    return _refusal(lambda: handler.apply(request, _plan()))  # type: ignore[arg-type]
+    return _refusal(lambda: handler.apply(cast(Any, request), _plan()))
 
 
 def test_a_failed_install_that_leaves_onex_in_place_says_so_and_the_fix(

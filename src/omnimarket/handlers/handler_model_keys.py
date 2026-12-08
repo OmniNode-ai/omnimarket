@@ -30,9 +30,10 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import SecretStr, ValidationError
+from pydantic import SecretStr
 
 from omnimarket.handlers import cli_failure, model_key_add
+from omnimarket.handlers import model_key_pending_event as pending_event
 from omnimarket.handlers import openai_compatible_endpoint as endpoints
 from omnimarket.handlers.model_check_progress import while_checking
 from omnimarket.handlers.model_key_words import key_check_refusal, model_not_chosen_line
@@ -83,7 +84,6 @@ from omnimarket.nodes.node_projection_tenant_credentials.handlers.handler_tenant
 )
 from omnimarket.projection.credential_publisher import (
     ModelCredentialRegisteredEvent,
-    ModelCredentialRevokedEvent,
 )
 from omnimarket.projection.sqlite_database import SqliteDatabaseAdapter
 
@@ -355,10 +355,6 @@ def model_chosen_by(
 #: delete finds no value and emits no revoke. Each line is one event, and an
 #: event carries a fingerprint prefix and a set time, never a value.
 PENDING_CREDENTIAL_EVENTS_NAME = "credential-events.pending.jsonl"
-_REGISTERED = "registered"
-_REVOKED = "revoked"
-_REGISTERED_IDS = ("tenant_id", "provider", "name", "api_key_ref")
-_REVOKED_IDS = ("tenant_id", "api_key_ref")
 
 
 def _pending_events_path(db_path: Path) -> Path:
@@ -406,7 +402,7 @@ def _apply_events(lines: list[dict[str, Any]], db_path: Path) -> None:
     """Apply ``{"kind", "payload"}`` records in order. Both folds are idempotent."""
     db = SqliteDatabaseAdapter(db_path)
     for line in lines:
-        if line["kind"] == _REGISTERED:
+        if line["kind"] == pending_event.REGISTERED:
             apply_credential_registered(line["payload"], db)
         else:
             apply_credential_revoked(line["payload"], db)
@@ -445,37 +441,13 @@ def _read_pending(path: Path) -> list[dict[str, Any]]:
         except ValueError as error:
             cli_failure.log_detail("onex secret", f"{type(error).__name__}: {error}")
             raise refused from None
-        if not _whole_event(record):
+        if not pending_event.whole_event(record):
             cli_failure.log_detail(
                 "onex secret", "a pending record is not a whole event"
             )
             raise refused
         lines.append(record)
     return lines
-
-
-def _whole_event(record: object) -> bool:
-    """True for a ``{"kind", "payload"}`` record whose payload is a whole event.
-
-    Every record is checked before any is applied, so a damaged line refuses the
-    file instead of being folded as a no-op (the folds return quietly on a
-    missing id) and then dropped with the rest.
-    """
-    if not isinstance(record, dict) or set(record) != {"kind", "payload"}:
-        return False
-    model: type[ModelCredentialRegisteredEvent | ModelCredentialRevokedEvent]
-    required: tuple[str, ...]
-    if record["kind"] == _REGISTERED:
-        model, required = ModelCredentialRegisteredEvent, _REGISTERED_IDS
-    elif record["kind"] == _REVOKED:
-        model, required = ModelCredentialRevokedEvent, _REVOKED_IDS
-    else:
-        return False
-    try:
-        event = model.model_validate(record["payload"])
-    except ValidationError:
-        return False
-    return all(str(getattr(event, field)).strip() for field in required)
 
 
 def drain_pending_credential_events(db_path: Path) -> None:
@@ -521,9 +493,9 @@ def fold_credential_events(result: ModelLocalSecretResult, db_path: Path) -> Non
         return
     lines: list[dict[str, Any]] = [
         {
-            "kind": _REGISTERED
+            "kind": pending_event.REGISTERED
             if isinstance(event, ModelCredentialRegisteredEvent)
-            else _REVOKED,
+            else pending_event.REVOKED,
             "payload": event.model_dump(mode="json"),
         }
         for event in result.events

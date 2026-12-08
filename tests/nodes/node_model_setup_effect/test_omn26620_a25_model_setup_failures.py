@@ -11,6 +11,7 @@ spelled-out home folder into that sentence, and fails if any of it is shown. The
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from click.testing import CliRunner
@@ -260,7 +261,7 @@ def test_a_refused_edit_says_nothing_was_changed_once_and_never_a_double_period(
 
     request = ModelModelSetupRequest(operation="add_models", provider="openrouter")
     with pytest.raises(click.ClickException) as raised:
-        edit_model_list(_Refusing(word), request)  # type: ignore[arg-type]
+        edit_model_list(cast(Any, _Refusing(word)), request)
     shown = raised.value.message
     assert ".." not in shown, shown
     assert shown.count("Nothing was changed") == 1, shown

@@ -35,10 +35,10 @@ from pathlib import Path
 from uuid import UUID
 
 import click
-import yaml
 
 from omnimarket.handlers.cli_failure import fail
 from omnimarket.handlers.cli_identity_failure import fail_identity
+from omnimarket.handlers.dashboard_overlay_read import dashboard_bind
 from omnimarket.handlers.dashboard_start_faults import (
     help_all_option,
     serve_foreground,
@@ -57,10 +57,6 @@ from omnimarket.nodes.node_local_dashboard_serve_effect.bundle import (
 )
 from omnimarket.nodes.node_local_dashboard_serve_effect.handlers.handler_local_dashboard_serve import (
     HandlerLocalDashboardServe,
-)
-from omnimarket.nodes.node_local_dashboard_serve_effect.models import (
-    DashboardBindError,
-    resolve_dashboard_bind,
 )
 from omnimarket.nodes.node_onex_setup_effect.cli_dashboard import (
     attach_dashboard_lifecycle,
@@ -199,21 +195,7 @@ def dashboard_command(ctx: click.Context, overlay_path: Path | None) -> None:
                 "--overlay configures foreground serving; omit it for lifecycle commands."
             )
         return
-    loaded = None
-    if overlay_path is not None:
-        try:
-            loaded = yaml.safe_load(overlay_path.read_text(encoding="utf-8"))
-        except (yaml.YAMLError, OSError, UnicodeError) as exc:
-            fail(
-                "dashboard_overlay_unreadable",
-                command="onex dashboard",
-                detail=repr(exc),
-            )
-    overlay = loaded if isinstance(loaded, dict) else {}
-    try:
-        host, port = resolve_dashboard_bind(overlay)
-    except DashboardBindError as exc:
-        fail(exc.word, command="onex dashboard", detail=exc.detail, **exc.values)
+    host, port = dashboard_bind(overlay_path)
     serve_foreground(
         host,
         port,

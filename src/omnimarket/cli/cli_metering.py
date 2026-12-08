@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from functools import cache
 from pathlib import Path
@@ -32,6 +32,7 @@ import yaml
 from omnimarket.handlers import metering_task_words as words
 from omnimarket.handlers.cli_failure import fail
 from omnimarket.handlers.cli_identity_failure import fail_identity
+from omnimarket.handlers.metering_window import window_bounds
 from omnimarket.local_deployment.tenant_identity import (
     LocalTenantIdentityError,
     require_local_tenant_identity,
@@ -231,15 +232,6 @@ def row_payload(row: dict[str, Any]) -> dict[str, Any]:
     return payload
 
 
-def _window_bounds(
-    window_kind: Literal["day", "all"], window_start: str
-) -> tuple[datetime | None, datetime | None]:
-    if window_kind == "all":
-        return None, None
-    start = datetime.combine(date.fromisoformat(window_start), time.min, tzinfo=UTC)
-    return start, start + timedelta(days=1)
-
-
 def check_row_current(
     db_path: Path,
     row: dict[str, Any] | None,
@@ -262,7 +254,7 @@ def check_row_current(
         "baseline_model": baseline_model,
         "repair": METERING_ROW_REPAIR,
     }
-    start, end = _window_bounds(window_kind, window_start)
+    start, end = window_bounds(window_kind, window_start)
     runs = read_tenant_records(tenant_id, db_path, start, end)
     if row is None:
         if window_kind == "day" and not runs:

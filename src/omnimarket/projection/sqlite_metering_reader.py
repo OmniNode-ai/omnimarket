@@ -44,6 +44,9 @@ from datetime import datetime
 from pathlib import Path
 
 from omnimarket.handlers.adapter_sqlite_existing_read import connect_existing_for_read
+from omnimarket.handlers.metering_records_unavailable import (
+    MeteringRecordsUnavailableError,
+)
 from omnimarket.nodes.node_metering_summary_compute.models.model_metering_record_row import (
     METERING_CALLS_PRESENT,
     METERING_CAUSE_COLUMN,
@@ -73,27 +76,6 @@ _DATA_SOURCE_COLUMN = "data_source"
 _FIXTURE = "fixture"
 # OMN-23169: typed synthetic traffic. Never in a measured figure, with no opt-in.
 _EXPERIMENT = "experiment"
-
-
-class MeteringRecordsUnavailableError(RuntimeError):
-    """The local evidence database could not be read.
-
-    Raised rather than returning an empty list, because "no delegation has ever
-    run here" and "the evidence store is unreadable" are different answers and
-    a metering readout that conflates them reports a confident zero for a
-    broken install.
-
-    ``str(error)`` is one plain onex sentence (OMN-26620 amendment 25, AC168). What SQLite
-    said, and the database path, are in ``detail``, for ~/.onex/logs/onex.log and never for
-    the screen. ``word`` names the sentence in tui_design.yaml.
-    """
-
-    def __init__(self, word: str, *, detail: str = "") -> None:
-        from omnimarket.handlers.cli_failure import say
-
-        super().__init__(say(word))
-        self.word = word
-        self.detail = detail
 
 
 def default_metering_db_path() -> Path:
