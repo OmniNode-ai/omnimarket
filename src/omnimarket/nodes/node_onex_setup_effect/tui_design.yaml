@@ -582,6 +582,11 @@ words:
   model_key_page_not_updated_saved: "{ref} is {done}, but onex could not update the Credentials page. The update is saved in {file}; run onex secret list to apply it."
   model_key_page_not_updated_lost: "{ref} is {done}, but onex could not update the Credentials page, and could not save the update to {file} either. The page may show this key wrongly until it is set or deleted again."
   # a25 words: model setup
+  model_setup_overlay_unreadable: "onex could not read {file}. Check that it is there and readable, then run the command again."
+  model_setup_overlay_invalid: "onex cannot understand {file}. Fix it or move it aside, then run the command again."
+  model_setup_overlay_edit_by_hand: "onex cannot change {file} without altering its other entries. Add the local-url backend to it by hand, then run the command again."
+  model_setup_overlay_unbound: "BIFROST_CONTRACT_PATH is set without BIFROST_OVERLAY_PATH, so delegation reads no overlay file and a local model written to {file} would never be called. Set BIFROST_OVERLAY_PATH to the overlay file to write, then run the command again. Nothing was changed"
+  model_setup_default_unavailable: "onex has no usable default model for {provider}: {setting} is missing or broken in <root>/{node}/overlay.yaml under ONEX_SKILL_OVERLAY_ROOTS, and {env} is not set. Fix that overlay, or choose a model yourself: onex models add {provider} --model <model id>"
   # a25 words: metering, local and dashboard
   # a25 words: end
   answered_in: "answered in {seconds} s"

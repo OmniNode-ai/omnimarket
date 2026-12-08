@@ -40,6 +40,7 @@ from urllib.parse import urlparse
 import yaml
 from omnibase_infra.models.pricing.model_pricing_table import ModelPricingTable
 
+from omnimarket.cli.cli_failure import log_detail, say, shown_path
 from omnimarket.handlers.delegation_first_choice import (
     clear_first_choice,
     read_first_choice,
@@ -232,6 +233,12 @@ ModelListWriter = Callable[[str, tuple[str, ...]], tuple[str, ...]]
 
 class ModelSetupRefusedError(Exception):
     """A model-list edit the setup effect refuses. Its text says what to run instead."""
+
+
+def _refused(name: str, detail: str, **values: object) -> ModelSetupRefusedError:
+    """A refusal that says the onex sentence ``name``; the raw ``detail`` goes to the log."""
+    log_detail("onex models", detail)
+    return ModelSetupRefusedError(say(name, **values))
 
 
 class LocalModelUrlRefusedError(ModelSetupRefusedError):
@@ -898,9 +905,13 @@ class HandlerModelSetup:
                 env_vars=(_DEFAULT_MODEL_ENV[provider],),
             )
         except NodeOverlayError as error:
-            refusal = ModelSetupRefusedError(
-                f"{error}. To choose a model yourself: onex models add {provider} "
-                "--model <model id>"
+            refusal = _refused(
+                "model_setup_default_unavailable",
+                str(error),
+                provider=provider,
+                setting=setting,
+                node=DEFAULT_MODEL_NODE,
+                env=_DEFAULT_MODEL_ENV[provider],
             )
             # Only an absent value falls back to the packaged default: an overlay
             # that is present but broken is refused, never read as absent.
@@ -1234,16 +1245,24 @@ class HandlerModelSetup:
         except FileNotFoundError:
             return "", {}
         except OSError as error:
-            raise ModelSetupRefusedError(f"cannot read {path}: {error}") from None
+            raise _refused(
+                "model_setup_overlay_unreadable",
+                f"cannot read {path}: {error}",
+                file=shown_path(path),
+            ) from None
         try:
             data = yaml.safe_load(text) or {}
         except yaml.YAMLError as error:
-            raise ModelSetupRefusedError(
-                f"{path} is not valid YAML ({error}); fix or move it first"
+            raise _refused(
+                "model_setup_overlay_invalid",
+                f"{path} is not valid YAML: {error}",
+                file=shown_path(path),
             ) from None
         if not isinstance(data, dict):
-            raise ModelSetupRefusedError(
-                f"{path} is not a mapping; fix or move it first"
+            raise _refused(
+                "model_setup_overlay_invalid",
+                f"{path} is not a mapping",
+                file=shown_path(path),
             )
         return text, data
 
@@ -1274,9 +1293,10 @@ class HandlerModelSetup:
             expected.pop("backends")
             written.pop("backends", None)
         if written != expected:
-            raise ModelSetupRefusedError(
-                f"cannot edit {self.overrides_path()} without changing its other "
-                "entries; add the local-url backend to it by hand"
+            raise _refused(
+                "model_setup_overlay_edit_by_hand",
+                f"the edit to {self.overrides_path()} would change its other entries",
+                file=shown_path(self.overrides_path()),
             )
         self._refuse_unread_overlay()
         path = self.overrides_path()
@@ -1326,12 +1346,10 @@ class HandlerModelSetup:
         """
         binding = resolve_bifrost_path_binding()
         if binding.contract_path is not None and binding.overlay_path is None:
-            raise ModelSetupRefusedError(
-                "BIFROST_CONTRACT_PATH is bound without BIFROST_OVERLAY_PATH, so "
-                "delegation reads no overlay file; the local model would be "
-                f"written to {self.overrides_path()} and never called. Set "
-                "BIFROST_OVERLAY_PATH to the overlay file to write and re-run. "
-                "Nothing was changed"
+            raise _refused(
+                "model_setup_overlay_unbound",
+                f"contract bound without an overlay; would write {self.overrides_path()}",
+                file=shown_path(self.overrides_path()),
             )
 
     # -- set up? -----------------------------------------------------------
