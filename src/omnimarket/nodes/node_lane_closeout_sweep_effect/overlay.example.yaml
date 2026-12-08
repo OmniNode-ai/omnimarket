@@ -1,6 +1,9 @@
 # Settings of node_lane_closeout_sweep_effect (OMN-23375). The deployed values live in the overlays
 # repository under node_lane_closeout_sweep_effect/overlay.yaml; the node holds no default for any of them.
 runs_root: ~/lab-run/runs
+# More roots scanned the same way, for a host whose runner writes run directories to a second root (a data drive); the sweep and the
+# retention unit scan the root the runner really uses.
+extra_runs_roots: []
 worktrees_dir: omni_worktrees
 records_dir: lane-closeout/records
 ctx_suffix: .ctx
