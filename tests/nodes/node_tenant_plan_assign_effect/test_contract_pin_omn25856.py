@@ -4,7 +4,7 @@
 
 The plan-assign items bind AC17 and retire it, a label the live ticket no longer carries,
 so the merge-base control found no bound check of this change. The pin item below binds AC5,
-which no other item binds, and runs only a check that exists with this change; the node's
+which this change's own items do not otherwise bind, and runs only a check that exists with this change; the node's
 behaviour is proved by the plan-assign items, not by the pin.
 """
 
@@ -20,6 +20,11 @@ pytestmark = pytest.mark.unit
 
 CONTRACT = Path(__file__).resolve().parents[3] / "contracts" / "OMN-25856.yaml"
 PIN_ID = "dod-omn25856-tenant-plan-assign-ac5-pin"
+# Later changes under OMN-25856 pin AC5 too; each runs its own check and delivers nothing.
+OTHER_AC5_PINS = {
+    "dod-omn25856-ac4-ac5-pinned",
+    "dod-omn25856-ac5-not-delivered",
+}
 
 
 def load_items() -> dict[str, dict[str, Any]]:
@@ -34,11 +39,12 @@ def test_pin_item_binds_ac5_and_runs_this_file() -> None:
     assert any("test_contract_pin_omn25856.py" in command for command in commands)
 
 
-def test_no_other_item_binds_ac5() -> None:
+def test_no_other_item_binds_ac5_beyond_the_known_pins() -> None:
     others = [
         item_id
         for item_id, item in load_items().items()
-        if item_id != PIN_ID and "AC5" in (item.get("binds_ac") or [])
+        if item_id not in {PIN_ID, *OTHER_AC5_PINS}
+        and "AC5" in (item.get("binds_ac") or [])
     ]
     assert others == []
 
