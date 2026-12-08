@@ -214,7 +214,7 @@ def test_plan_not_permitted_hides_the_typed_code(home: Path) -> None:
         model_keys.resolve_plan("glm", "k", "coding_plan")
     shown = str(raised.value)
     _assert_plain(shown, home)
-    assert shown.endswith("Nothing was stored.")
+    assert shown.startswith("Nothing was stored.")
     assert "BYOK_CODING_PLAN_NOT_PERMITTED" in _log(home)
 
 

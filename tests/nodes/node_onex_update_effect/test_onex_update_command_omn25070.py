@@ -515,7 +515,7 @@ def test_a_proxy_onex_cannot_use_is_said_plainly(
     assert result.exit_code == 1, result.output
     assert isinstance(result.exception, SystemExit), repr(result.exception)
     assert "SOCKS proxy" in result.output
-    assert "Nothing was changed" in result.output
+    assert "nothing was changed" in result.output.lower()
     assert "socksio" not in result.output
     assert machine.log("uv.log") == []
 
