@@ -221,7 +221,6 @@ def test_heavy_job_event_admission(event, ref, docs, expected):
         "integration-guard",
         "e2e-workflow-runner",
         "golden-chains",
-        "event-chain-generation",
         "sea-e2e-chains",
         "generated-node-golden-chain",
         "coverage-sweep-gate",
@@ -242,6 +241,35 @@ def test_heavy_job_event_admission(event, ref, docs, expected):
             )
             is expected
         ), key
+
+
+@pytest.mark.parametrize(
+    ("event", "ref", "docs", "expected"),
+    [
+        ("merge_group", "refs/heads/gh-readonly-queue/dev/pr-1", "true", True),
+        ("pull_request", "refs/pull/1/merge", "true", False),
+        ("pull_request", "refs/pull/1/merge", "false", True),
+        # OMN-19546: a dev push runs the generated event-chain gate. It was skipped
+        # there, so a red on dev showed only when a lane merged dev and staged a
+        # contract.yaml (pre-commit check-generated-event-chains).
+        ("push", "refs/heads/dev", "false", True),
+        ("push", "refs/heads/main", "false", True),
+    ],
+)
+def test_generated_event_chain_gate_runs_on_a_dev_push(event, ref, docs, expected):
+    job = yaml.safe_load(CI.read_text())["jobs"]["event-chain-generation"]
+    assert (
+        _condition(
+            job["if"],
+            {
+                "github.event_name": event,
+                "github.ref": ref,
+                "needs.repo-evidence-preflight.result": "success",
+                "needs.zone-filter.outputs.docs_only": docs,
+            },
+        )
+        is expected
+    )
 
 
 def test_pr_code_change_is_narrowed():
@@ -307,7 +335,6 @@ def test_workflow_admission_and_marker_wiring():
         "integration-guard",
         "e2e-workflow-runner",
         "golden-chains",
-        "event-chain-generation",
         "sea-e2e-chains",
         "generated-node-golden-chain",
         "coverage-sweep-gate",
