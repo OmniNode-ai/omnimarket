@@ -62,7 +62,7 @@ INLINE = "## Problem\nA lane cannot read it.\n## Root cause\nNo file field.\n## 
     "brief",
     [
         f"Task: {CITED}",
-        "Task: read /Users/someone/.claude_scratch/reports/x.md first.",
+        "Task: read /Users/someone/.claude_scratch/reports/x.md first.",  # test-literal-ok
         f"Required host: host-a\nTask: {CITED}",
         f"Task: {CITED}\n## Problem\nonly one section\n",
         pytest.param(f"Task: {CITED}\n{INLINE}" + "x" * 6000, id="over-cap"),
