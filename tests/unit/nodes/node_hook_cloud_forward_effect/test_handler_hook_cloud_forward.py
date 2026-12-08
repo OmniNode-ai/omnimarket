@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import stat
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -329,7 +330,7 @@ def test_a_file_token_reference_reads_an_owner_only_file(tmp_path: Path) -> None
     os.chmod(secret, 0o600)
     token = RefIngestToken(environ={}, home=tmp_path)
     assert token.token("file:.config/onex/door.env#DOOR_TOKEN") == "tok-1"
-    os.chmod(secret, 0o640)
+    os.chmod(secret, secret.stat().st_mode | stat.S_IRGRP)
     with pytest.raises(IngestTokenUnavailableError, match="chmod 600"):
         RefIngestToken(environ={}, home=tmp_path).token(
             "file:.config/onex/door.env#DOOR_TOKEN"

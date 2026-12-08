@@ -55,7 +55,6 @@ class SettingsSource[SettingsT: BaseModel]:
             document = self._store_document()
         except Exception as exc:  # the store's own errors are not typed across backends
             logger.warning("settings store unreadable: %s", type(exc).__name__)
-            document = None
         else:
             if document is not None:
                 try:
