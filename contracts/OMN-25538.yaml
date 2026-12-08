@@ -5,6 +5,14 @@ summary: The lane GitHub budget node refused reads at the overlay's allowance of
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn25538-ac2-cache-only:
+      - label: AC2
+        criterion_hash: 3fea8db2ecc77f7728c9a73c4733c94f23430daa24ee6f8a29b02c6fd0950150
+        proposed_by: lane=dod-closeout-bind-2026-12-08T0745Z-c1
+        accepted_by: lane=dod-closeout-accept-2026-12-08T0745Z-c1
+        accepted_at: "2026-12-08T08:18:08Z"
 requirements:
 - id: req-omn25538-budget
   statement: A lane reads failure text inside a budget declared in the overlay that owns it, and a cache-only read spends no unit.
