@@ -13,12 +13,19 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import itertools
 import json
 import os
+import pty
+import re
+import select
+import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -26,10 +33,17 @@ from urllib.parse import quote
 
 import httpx
 import pytest
+import yaml
 
 from omnimarket.nodes.node_local_dashboard_serve_effect.bundle import load_pin
 from omnimarket.nodes.node_local_dashboard_serve_effect.handlers import (
     handler_local_dashboard_serve as serve,
+)
+from omnimarket.nodes.node_onex_installer_render_compute.handlers.handler_onex_installer_render import (
+    HandlerOnexInstallerRender,
+)
+from omnimarket.nodes.node_onex_installer_render_compute.models.model_onex_installer import (
+    ModelOnexInstallerRequest,
 )
 
 pytestmark = pytest.mark.e2e
@@ -683,3 +697,606 @@ def test_customer_launchers_only(tmp_path: Path) -> None:
 
     control, _ = install("omnibase-core", "control")
     assert control > {"onex"}, control
+
+
+# --------------------------------------------------------------------------
+# OMN-25070 amendment 6 (2026-12-08): the opencode-style installer, AC25 to AC31.
+#
+# The real rendered script runs in an empty home against a stand-in uv and a
+# local package index (a JSON file served over file://), so each case is
+# offline and exact. The approved screens are records/OMN-25070-mockups-2026-12-08
+# in the OmniNode workflow records; the exact criteria are on OMN-25070.
+#
+# Failure modes each test catches (the amendment's list): the installer pins a
+# version instead of reading the index, or installs an unnamed version when the
+# index cannot be read; a download goes to github.com release downloads; the bar
+# stalls while uv is quiet, goes backwards, or shows 100% before the end; extra
+# lines on the fresh-install screen (platform, checksum, package lists, cards,
+# questions); escape codes or redraws without a terminal; the PATH line added
+# twice, added to the wrong file, forced into a read-only file, or a person's
+# own line edited; GITHUB_PATH ignored; an older, equal or failed install not
+# shown as the approved screen; uv's reason hidden; technical detail missing
+# from ~/.onex/install.log or missing from --verbose.
+# --------------------------------------------------------------------------
+
+_A6_REQUEST_FILE = (
+    Path(__file__).resolve().parents[2]
+    / "packages"
+    / "omninode-onex"
+    / "installer.json"
+)
+_A6_TUI_DESIGN = (
+    Path(__file__).resolve().parents[2]
+    / "src"
+    / "omnimarket"
+    / "nodes"
+    / "node_onex_setup_effect"
+    / "tui_design.yaml"
+)
+_A6_ASTRAL = "https://releases.astral.sh/github/uv/releases/download"
+_A6_DOCS = "https://dev.omninode.ai/docs"
+_A6_LOGO = ("▄▀▄ █▄ █ █▀▀ ▀▄▀", "▀▄▀ █ ▀█ ██▄ █ █")
+_A6_TOOLS = (
+    "bash", "curl", "tar", "mktemp", "awk", "sed", "grep", "uname", "basename",
+    "cat", "cp", "mv", "mkdir", "rm", "chmod", "dirname", "env", "gzip", "tail",
+    "cut", "tr", "head", "sha256sum", "shasum", "perl", "ldd", "sysctl", "date",
+    "sleep", "touch", "wc", "printf", "id", "ps", "kill",
+)  # fmt: skip
+_A6_PACKAGES = ("omnibase-core==0.47.90", "omnimarket==0.4.340")
+
+_A6_FAKE_UV = r"""#!/bin/sh
+case "$1 $2" in
+    "--version ") echo "uv 0.13.8" ;;
+    "tool dir")
+        if [ "$3" = "--bin" ]; then echo "$FAKE_BIN"; else echo "$FAKE_TOOLS"; fi
+        ;;
+    "tool list") cat "$FAKE_STATE/list" 2>/dev/null ;;
+    "tool install")
+        echo "$*" >> "$FAKE_STATE/installs"
+        for last; do :; done
+        version="${last##*==}"
+        if [ -n "$FAKE_INSTALL_SLEEP" ]; then sleep "$FAKE_INSTALL_SLEEP"; fi
+        if [ -e "$FAKE_STATE/install.fails" ]; then
+            cat "$FAKE_STATE/install.fails" >&2
+            exit 2
+        fi
+        echo "Resolved 3 packages in 12ms" >&2
+        echo " + omnibase-core==0.47.90" >&2
+        echo " + omnimarket==0.4.340" >&2
+        echo " + omninode-onex==$version" >&2
+        printf 'omninode-onex v%s\n- onex\n' "$version" > "$FAKE_STATE/list"
+        sed "s/@V@/$version/" "$FAKE_STATE/onex.template" > "$FAKE_BIN/onex"
+        chmod 755 "$FAKE_BIN/onex"
+        ;;
+esac
+"""
+
+_A6_FAKE_ONEX = r"""#!/bin/sh
+case "$*" in
+    --version) echo "onex version @V@" ;;
+    --help) echo help ;;
+esac
+"""
+
+# A recording curl: every URL it is asked for is written down, the package
+# index and the uv archive are served from local files, and anything else is
+# an unreachable host.
+_A6_RECORDING_CURL = r"""#!/bin/sh
+out=""
+url=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -o|--output) out="$2"; shift 2; continue ;;
+        -w|--write-out|-H|--header|--connect-timeout|--max-time|-m|--retry|\
+        --retry-delay|--retry-max-time|-A|--user-agent|--proto|-r|--range|-C|\
+        --continue-at|-z|-e|--referer) shift 2; continue ;;
+        -*) shift; continue ;;
+        *) url="$1"; shift ;;
+    esac
+done
+echo "$url" >> "$FAKE_STATE/urls"
+case "$url" in
+    https://pypi.org/pypi/omninode-onex/json) source="$FAKE_INDEX_JSON" ;;
+    */uv-*.tar.gz) source="$FAKE_UV_ARCHIVE" ;;
+    *) echo "curl: (6) Could not resolve host" >&2; exit 6 ;;
+esac
+if [ -n "$out" ]; then cp "$source" "$out"; else cat "$source"; fi
+"""
+
+_A6_FAKE_CORE = """
+import click
+
+
+class _Lazy(click.Group):
+    def list_commands(self, ctx):
+        return ["models", "setup"]
+
+    def get_command(self, ctx, name):
+        return click.Command(name)
+
+
+cli = _Lazy()
+"""
+
+
+def _a6_native_target() -> str:
+    system, machine = os.uname().sysname, os.uname().machine
+    arch = "aarch64" if machine in ("arm64", "aarch64") else "x86_64"
+    return f"{arch}-apple-darwin" if system == "Darwin" else f"{arch}-unknown-linux-gnu"
+
+
+def _a6_request() -> ModelOnexInstallerRequest:
+    return ModelOnexInstallerRequest.model_validate_json(
+        _A6_REQUEST_FILE.read_text(encoding="utf-8")
+    )
+
+
+def _a6_screen(raw: str) -> list[str]:
+    """What a person reads at the end: escape codes dropped, each line as last
+    redrawn after a carriage return, runs of spaces collapsed, blanks dropped."""
+    text = re.sub(r"\x1b\][^\x07]*\x07", "", raw)
+    text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", text)
+    lines = []
+    for line in text.replace("\r\n", "\n").split("\n"):
+        line = line.split("\r")[-1]
+        line = " ".join(line.split())
+        if line:
+            lines.append(line)
+    return lines
+
+
+class _A6Machine:
+    """One empty home, a stand-in uv and a local package index."""
+
+    def __init__(
+        self,
+        root: Path,
+        latest: str = "9.9.2",
+        *,
+        request: ModelOnexInstallerRequest | None = None,
+        uv_on_path: bool = True,
+        shell: str = "/bin/zsh",
+    ) -> None:
+        self.script = (
+            HandlerOnexInstallerRender().handle(request or _a6_request()).script
+        )
+        self.root = root
+        self.digest = ""
+        self.home = root / "home"
+        self.bin = self.home / ".local" / "bin"
+        self.state = root / "state"
+        self.stubs = root / "stubs"
+        tools = root / "tools"
+        index = root / "index" / "omninode-onex"
+        for directory in (self.bin, self.state, self.stubs, tools, index):
+            directory.mkdir(parents=True)
+        for name in _A6_TOOLS:
+            found = shutil.which(name)
+            if found:
+                (tools / name).symlink_to(found)
+        self.index_json = index / "json"
+        self.publish(latest)
+        (self.state / "onex.template").write_text(_A6_FAKE_ONEX)
+        if uv_on_path:
+            self.stub("uv", _A6_FAKE_UV)
+        package = root / "fakecore" / "omnibase_core"
+        (package / "cli").mkdir(parents=True)
+        (package / "__init__.py").write_text("")
+        (package / "cli" / "__init__.py").write_text("")
+        (package / "cli" / "cli_commands.py").write_text(_A6_FAKE_CORE)
+        python = root / "tool-envs" / "omninode-onex" / "bin" / "python"
+        python.parent.mkdir(parents=True)
+        python.write_text(
+            "#!/bin/sh\n"
+            f"PYTHONPATH='{root / 'fakecore'}' exec '{sys.executable}' \"$@\"\n"
+        )
+        python.chmod(0o755)
+        self.env = {
+            "HOME": str(self.home),
+            "PATH": f"{self.stubs}:{tools}",
+            "SHELL": shell,
+            "LANG": "en_US.UTF-8",
+            "TERM": "xterm-256color",
+            "FAKE_BIN": str(self.bin),
+            "FAKE_TOOLS": str(root / "tool-envs"),
+            "FAKE_STATE": str(self.state),
+            "ONEX_INSTALL_INDEX_URL": (root / "index").as_uri(),
+        }
+
+    def publish(self, version: str) -> None:
+        """The index's latest omninode-onex, as PyPI's JSON API reports it."""
+        self.index_json.write_text(json.dumps({"info": {"version": version}}))
+
+    def stub(self, name: str, body: str, directory: Path | None = None) -> Path:
+        path = (directory or self.stubs) / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body)
+        path.chmod(0o755)
+        return path
+
+    def preinstall(self, version: str) -> None:
+        (self.state / "list").write_text(f"omninode-onex v{version}\n- onex\n")
+        self.stub("onex", _A6_FAKE_ONEX.replace("@V@", version), self.bin)
+
+    def installs(self) -> list[str]:
+        path = self.state / "installs"
+        return path.read_text().splitlines() if path.exists() else []
+
+    def run(self, *args: str, timeout: int = 60) -> subprocess.CompletedProcess[str]:
+        """``curl ... | bash -s -- <args>`` with no terminal."""
+        return subprocess.run(
+            ["/bin/bash", "-s", "--", *args],
+            input=self.script,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=timeout,
+            start_new_session=True,
+        )
+
+    def run_in_terminal(
+        self, *args: str, timeout: int = 90
+    ) -> tuple[int, str, list[tuple[float, str]]]:
+        """The same in a real terminal; also every chunk with the time it came."""
+        script_file = self.state / "install.sh"
+        script_file.write_text(self.script)
+        pid, master = pty.fork()
+        if pid == 0:
+            fd = os.open(script_file, os.O_RDONLY)
+            os.dup2(fd, 0)
+            os.execve("/bin/bash", ["bash", "-s", "--", *args], self.env)
+        chunks: list[tuple[float, str]] = []
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            ready, _, _ = select.select([master], [], [], 0.1)
+            if not ready:
+                continue
+            try:
+                chunk = os.read(master, 4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            chunks.append((time.monotonic(), chunk.decode(errors="replace")))
+        else:
+            os.kill(pid, 9)
+        _, status = os.waitpid(pid, 0)
+        os.close(master)
+        raw = "".join(text for _, text in chunks)
+        return os.waitstatus_to_exitcode(status), raw, chunks
+
+
+def _a6_downloading_machine(root: Path) -> _A6Machine:
+    """No uv on PATH: the installer downloads it, through the recording curl."""
+    target = _a6_native_target()
+    if target == "x86_64-apple-darwin":
+        pytest.skip("Intel Macs are not supported yet; the installer refuses first")
+    payload = root / "payload" / f"uv-{target}"
+    payload.mkdir(parents=True)
+    (payload / "uv").write_text(_A6_FAKE_UV)
+    (payload / "uv").chmod(0o755)
+    archive = root / "payload" / f"uv-{target}.tar.gz"
+    with tarfile.open(archive, "w:gz") as handle:
+        handle.add(payload, arcname=f"uv-{target}")
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    request = _a6_request()
+    request = request.model_copy(
+        update={"uv_sha256": {**request.uv_sha256, target: digest}}
+    )
+    machine = _A6Machine(root, request=request, uv_on_path=False)
+    machine.stub("curl", _A6_RECORDING_CURL)
+    machine.env.pop("ONEX_INSTALL_INDEX_URL")
+    machine.env["FAKE_INDEX_JSON"] = str(machine.index_json)
+    machine.env["FAKE_UV_ARCHIVE"] = str(archive)
+    machine.digest = digest
+    return machine
+
+
+_A6_CLOSING = [
+    *_A6_LOGO,
+    "onex includes delegation to your own models, to start:",
+    "cd <project> # Open directory",
+    "onex # Sign in and start",
+]
+
+
+def test_installer_screen_matches_mockup(tmp_path: Path) -> None:
+    """AC25: a fresh install in a terminal shows these lines and nothing else."""
+    machine = _A6Machine(tmp_path)
+    code, raw, _ = machine.run_in_terminal()
+    assert code == 0, raw
+    screen = _a6_screen(raw)
+    assert screen[0] == "Installing onex version: 9.9.2", screen
+    assert re.fullmatch(r"\S+ 100%", screen[1]), screen
+    assert screen[2:] == [
+        "Successfully added onex to $PATH in ~/.zshrc",
+        *_A6_CLOSING,
+        "Open a new terminal first so onex is on your PATH.",
+        f"For more information visit {_A6_DOCS}",
+    ], screen
+
+
+def test_installer_screen_matches_mockup_without_a_terminal(tmp_path: Path) -> None:
+    """AC25 with amendment 4's AC20 kept: piped, no escape codes, no redraw, no
+    question, the same closing lines, and the PATH line still added."""
+    machine = _A6Machine(tmp_path)
+    result = machine.run()
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    assert "\x1b" not in output
+    assert "\r" not in output
+    screen = _a6_screen(output)
+    assert "Installing onex version: 9.9.2" in screen
+    assert screen[-len(_A6_CLOSING) - 2 : -2] == _A6_CLOSING, screen
+    assert (machine.home / ".zshrc").exists()
+
+
+def test_installer_no_github_download(tmp_path: Path) -> None:
+    """AC26: uv comes from Astral's mirror with the pinned sha256, and no URL the
+    installer fetches is a github.com release download."""
+    assert (
+        json.loads(_A6_REQUEST_FILE.read_text())["uv_download_base_url"] == _A6_ASTRAL
+    )
+    assert "github.com" not in HandlerOnexInstallerRender().handle(_a6_request()).script
+    machine = _a6_downloading_machine(tmp_path)
+    result = machine.run()
+    assert result.returncode == 0, result.stdout + result.stderr
+    urls = (machine.state / "urls").read_text().splitlines()
+    assert any(url.startswith(f"{_A6_ASTRAL}/0.13.8/uv-") for url in urls), urls
+    assert not [url for url in urls if "github.com" in url], urls
+
+
+def test_installer_bar_keeps_moving(tmp_path: Path) -> None:
+    """AC27: while uv is quiet for 12 s, the bar still moves at least every 5 s,
+    never goes backwards, and shows 100% only after the install has finished."""
+    machine = _A6Machine(tmp_path)
+    machine.env["FAKE_INSTALL_SLEEP"] = "12"
+    code, raw, chunks = machine.run_in_terminal()
+    assert code == 0, raw
+    seen: list[tuple[float, int]] = []
+    for when, text in chunks:
+        for found in re.findall(
+            r"(\d{1,3})%", re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", text)
+        ):
+            if not seen or seen[-1][1] != int(found):
+                seen.append((when, int(found)))
+    percents = [value for _, value in seen]
+    assert percents == sorted(percents), percents
+    assert percents[-1] == 100, percents
+    assert percents.count(100) == 1, percents
+    times = [when for when, _ in seen]
+    gaps = [later - earlier for earlier, later in itertools.pairwise(times)]
+    assert max(gaps) <= 5.0, (gaps, percents)
+    assert times[-1] - times[0] >= 12.0, (times, percents)
+
+
+def test_installer_follows_index_latest(tmp_path: Path) -> None:
+    """AC28: no version written in the installer; the index's latest is installed
+    unless --version names one."""
+    assert "version" not in json.loads(_A6_REQUEST_FILE.read_text())
+    script = HandlerOnexInstallerRender().handle(_a6_request()).script
+    assert not re.search(r'^ONEX_VERSION="[^"]', script, re.MULTILINE)
+
+    newer = _A6Machine(tmp_path / "newer", latest="9.9.2")
+    result = newer.run()
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert newer.installs()[-1].endswith("omninode-onex==9.9.2"), newer.installs()
+
+    pinned = _A6Machine(tmp_path / "pinned", latest="9.9.2")
+    result = pinned.run("--version", "9.9.1")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert pinned.installs()[-1].endswith("omninode-onex==9.9.1"), pinned.installs()
+    assert "Installing onex version: 9.9.1" in _a6_screen(result.stdout + result.stderr)
+
+
+def test_installer_follows_index_latest_never_guesses(tmp_path: Path) -> None:
+    """AC28, failure mode 1: an index that cannot be read stops the install with
+    one error line and the log, and nothing is installed."""
+    machine = _A6Machine(tmp_path)
+    machine.env["ONEX_INSTALL_INDEX_URL"] = (tmp_path / "no-such-index").as_uri()
+    result = machine.run()
+    screen = _a6_screen(result.stdout + result.stderr)
+    assert result.returncode != 0, screen
+    assert len([line for line in screen if line.startswith("Error:")]) == 1, screen
+    assert "Details: ~/.onex/install.log" in screen, screen
+    assert machine.installs() == []
+
+
+def _a6_path_lines(path: Path, bin_dir: Path) -> list[str]:
+    return [line for line in path.read_text().splitlines() if str(bin_dir) in line]
+
+
+def test_installer_path_line_once_and_never_a_person_s_own(tmp_path: Path) -> None:
+    """AC29 and amendment 4's AC18: one PATH line across re-runs, marked as the
+    installer's, and a person's own lines left exactly as they were."""
+    machine = _A6Machine(tmp_path)
+    own = 'export FOO=1\n# my own line\nexport PATH="$HOME/bin:$PATH"\n'
+    (machine.home / ".zshrc").write_text(own)
+    assert machine.run().returncode == 0
+    machine.publish("9.9.3")
+    second = machine.run()
+    assert second.returncode == 0, second.stdout + second.stderr
+    text = (machine.home / ".zshrc").read_text()
+    assert text.startswith(own), text
+    assert len(_a6_path_lines(machine.home / ".zshrc", machine.bin)) == 1, text
+    added = text[len(own) :]
+    assert "onex" in added, text
+    assert "#" in added, text
+    assert "Successfully added" not in second.stdout + second.stderr
+
+
+@pytest.mark.parametrize("shell", ["bash", "zsh-zdotdir", "fish"])
+def test_installer_path_line_goes_to_the_shell_s_own_file(
+    tmp_path: Path, shell: str
+) -> None:
+    """AC29 and amendment 4's AC18: the file each shell reads, named on screen."""
+    machine = _A6Machine(
+        tmp_path,
+        shell={"bash": "/bin/bash", "fish": "/usr/bin/fish"}.get(shell, "/bin/zsh"),
+    )
+    if shell == "bash":
+        name = ".bash_profile" if sys.platform == "darwin" else ".bashrc"
+        target = machine.home / name
+        shown = f"~/{name}"
+    elif shell == "zsh-zdotdir":
+        zdotdir = machine.home / ".config" / "zsh"
+        zdotdir.mkdir(parents=True)
+        machine.env["ZDOTDIR"] = str(zdotdir)
+        target = zdotdir / ".zshrc"
+        shown = "~/.config/zsh/.zshrc"
+    else:
+        target = machine.home / ".config" / "fish" / "config.fish"
+        shown = "~/.config/fish/config.fish"
+    result = machine.run()
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert target.exists(), list(machine.home.rglob("*"))
+    assert len(_a6_path_lines(target, machine.bin)) == 1, target.read_text()
+    if shell == "fish":
+        assert "fish_add_path" in target.read_text()
+    assert f"Successfully added onex to $PATH in {shown}" in _a6_screen(
+        result.stdout + result.stderr
+    )
+
+
+def test_installer_path_line_skipped_when_told_or_read_only(tmp_path: Path) -> None:
+    """AC29: --no-modify-path changes no file and prints the line to add; a
+    read-only file is not forced; a bin folder already on PATH changes nothing.
+    The control, the same machine with none of these, writes the line."""
+    control = _A6Machine(tmp_path / "control")
+    assert control.run().returncode == 0
+    assert len(_a6_path_lines(control.home / ".zshrc", control.bin)) == 1
+
+    to_add = 'export PATH="{told_bin}:$PATH"'
+    told = _A6Machine(tmp_path / "told")
+    result = told.run("--no-modify-path")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not (told.home / ".zshrc").exists()
+    assert to_add.format(told_bin=told.bin) in _a6_screen(result.stdout + result.stderr)
+
+    locked = _A6Machine(tmp_path / "locked")
+    rc = locked.home / ".zshrc"
+    rc.write_text("# mine\n")
+    rc.chmod(0o444)
+    result = locked.run()
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert rc.read_text() == "# mine\n"
+    assert to_add.format(told_bin=locked.bin) in _a6_screen(
+        result.stdout + result.stderr
+    )
+
+    present = _A6Machine(tmp_path / "present")
+    present.env["PATH"] = f"{present.bin}:{present.env['PATH']}"
+    result = present.run()
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    assert not (present.home / ".zshrc").exists()
+    assert "Successfully added" not in output
+    assert "Open a new terminal first" not in output
+
+
+def test_installer_path_line_github_actions(tmp_path: Path) -> None:
+    """AC29: in GitHub Actions the bin folder is added to GITHUB_PATH."""
+    machine = _A6Machine(tmp_path)
+    github_path = tmp_path / "github_path"
+    github_path.write_text("")
+    machine.env.update({"GITHUB_ACTIONS": "true", "GITHUB_PATH": str(github_path)})
+    result = machine.run()
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert str(machine.bin) in github_path.read_text().splitlines()
+
+
+def test_installer_case_screens_older_and_same(tmp_path: Path) -> None:
+    """AC30: an older onex is updated and named; the same version changes nothing."""
+    older = _A6Machine(tmp_path / "older", latest="9.9.2")
+    older.preinstall("0.0.3")
+    result = older.run()
+    screen = _a6_screen(result.stdout + result.stderr)
+    assert result.returncode == 0, screen
+    assert screen[0] == "Installed version: onex 0.0.3.", screen
+    assert "Installing onex version: 9.9.2" in screen, screen
+    assert any(line.startswith("Updated to onex 9.9.2") for line in screen), screen
+
+    same = _A6Machine(tmp_path / "same", latest="9.9.2")
+    same.preinstall("9.9.2")
+    result = same.run()
+    screen = _a6_screen(result.stdout + result.stderr)
+    assert result.returncode == 0, screen
+    assert screen == [
+        "Installed version: onex 9.9.2.",
+        "Version 9.9.2 already installed",
+    ], screen
+    assert same.installs() == []
+
+
+def test_installer_case_screens_failure(tmp_path: Path) -> None:
+    """AC30 and amendment 4's AC16 in its new form: one red error line and what to
+    do, the log named, exit not 0, and uv's own reason kept in the log."""
+    machine = _A6Machine(tmp_path)
+    (machine.state / "install.fails").write_text(
+        "error: Failed to fetch: https://pypi.org/simple/omnibase-core/\n"
+        "  Caused by: dns error: failed to lookup address information\n"
+    )
+    code, raw, _ = machine.run_in_terminal()
+    screen = _a6_screen(raw)
+    assert code != 0, screen
+    errors = [line for line in screen if line.startswith("Error:")]
+    assert len(errors) == 1, screen
+    after = screen[screen.index(errors[0]) + 1 :]
+    assert after, screen
+    assert not after[0].startswith("Details:"), screen
+    assert "Details: ~/.onex/install.log" in after, screen
+    assert re.search(r"\x1b\[(?:[0-9;]*;)?(?:31|91)m[^\n]*Error:", raw), raw
+    assert "dns error" in (machine.home / ".onex" / "install.log").read_text()
+    assert "dns error" not in raw
+
+
+def test_installer_case_screens_help(tmp_path: Path) -> None:
+    """AC30: --help shows the installer options, the main onex CLI commands and
+    every onex TUI / command, /update included, and works when piped."""
+    machine = _A6Machine(tmp_path)
+    result = machine.run("--help")
+    assert result.returncode == 0, result.stderr
+    screen = _a6_screen(result.stdout + result.stderr)
+    for line in (
+        "onex Installer",
+        "Usage: install.sh [options]",
+        "-h, --help Show this help",
+        "-v, --version <version> Install a specific version (e.g. 0.0.3)",
+        "--no-modify-path Don't change shell config files (.zshrc, .bashrc)",
+        "--uninstall Remove onex; your settings are kept",
+        "--verbose Show every step",
+        "After install, in a terminal (onex CLI):",
+        "onex Open the onex TUI",
+        "onex update Update onex; settings and login stay",
+        "Inside the onex TUI, type / for:",
+    ):
+        assert line in screen, (line, screen)
+    commands = yaml.safe_load(_A6_TUI_DESIGN.read_text())["customer_commands"]
+    names = [entry[0] for entry in commands]
+    assert "update" in names, names
+    listed = " ".join(screen)
+    for name in names:
+        assert f"/{name}" in listed, (name, screen)
+    assert machine.installs() == []
+
+
+def test_installer_log_and_verbose(tmp_path: Path) -> None:
+    """AC31: platform, uv, checksum and each package go to ~/.onex/install.log and
+    not to the screen; --verbose shows the same detail on screen."""
+    quiet = _a6_downloading_machine(tmp_path / "quiet")
+    result = quiet.run()
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    log = (quiet.home / ".onex" / "install.log").read_text()
+    detail = (_a6_native_target(), "0.13.8", quiet.digest, *_A6_PACKAGES)
+    for item in detail:
+        assert item in log, (item, log)
+        assert item not in output, (item, output)
+
+    loud = _a6_downloading_machine(tmp_path / "loud")
+    result = loud.run("--verbose")
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    for item in (_a6_native_target(), "0.13.8", loud.digest, *_A6_PACKAGES):
+        assert item in output, (item, output)
