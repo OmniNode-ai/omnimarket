@@ -66,7 +66,7 @@ dod_evidence:
         check_value: "uv run pytest tests/ci/test_queue_run_once_omn19998.py -k test_generated_event_chain_gate_runs_on_a_dev_push -q --no-cov -n 0 -p no:randomly"
         cwd: "."
   - id: "dod-omn19546-ac1-ac4-pinned-not-delivered"
-    description: "AC1 to AC4 are not delivered by this change; the epic OMN-19546 stays open for plan r4 step 1 (lane golden-chain-walkable-contracts) and step 2 (lane golden-chain-walker). This item pins the four criteria at their live hash so the criteria-drift check sees every live criterion bound, and proves no delivery. Acceptance rests on the brief of orchestrator-31d9-swarm for this lane. The hosted shape test fails at the merge base, where the pins and the live statements are absent."
+    description: "AC1 to AC4 are not delivered by this change; the epic OMN-19546 stays open for plan r4 step 1 (lane golden-chain-walkable-contracts) and step 2 (lane golden-chain-walker). This item pins the four criteria at their live hash so the criteria-drift check sees every live criterion bound, and proves no delivery. Acceptance rests on the brief of orchestrator-31d9-swarm for this lane. The hosted shape test fails at the merge base: it also reads the event-chain-generation condition in ci.yml, which the base still gates off a dev push (ci.yml is product side, so the control does not overlay it)."
     source: "manual"
     binds_ac:
       - "AC1"

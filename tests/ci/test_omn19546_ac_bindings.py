@@ -22,6 +22,7 @@ from omnimarket.occ_contract_pin import criterion_hash
 pytestmark = pytest.mark.unit
 
 CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "OMN-19546.yaml"
+CI = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml"
 PIN_ITEM = "dod-omn19546-ac1-ac4-pinned-not-delivered"
 ADMISSION_ITEM = "dod-omn19546-event-chain-gate-runs-on-dev-push"
 LIVE = {
@@ -82,3 +83,13 @@ def test_no_item_other_than_the_pin_item_binds_a_criterion() -> None:
     for item in _contract()["dod_evidence"]:
         if item["id"] != PIN_ITEM:
             assert not item.get("binds_ac"), item["id"]
+
+
+def test_the_pin_reads_the_dev_push_admission_it_rides_with() -> None:
+    # The repo-evidence merge-base run lays this test file and the cited contract
+    # over the base, so a test reading only the contract passes there and is refused
+    # as always-pass. ci.yml is not laid over: at the base its event-chain-generation
+    # condition still excludes a dev push, so this fails there.
+    jobs = yaml.safe_load(CI.read_text(encoding="utf-8"))["jobs"]
+    job = jobs["event-chain-generation"]
+    assert "refs/heads/dev" not in str(job["if"])
