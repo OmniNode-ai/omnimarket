@@ -190,7 +190,8 @@ def test_a_real_run_with_an_unavailable_archive_root_fails_loudly(
     result = run(tmp_path, fields, ports=make_ports(closure=closure, archive=archive))
 
     assert result.errors == (
-        "receipts-a: archive root unavailable: a real run would remove nothing",
+        "receipts-a: archive root unavailable: kept 1 entries (8192 bytes), "
+        "removed nothing",
     )
     assert kept_reasons(result) == {"lane-omega": "archive_unavailable"}
     assert old.exists()
