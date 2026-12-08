@@ -4,8 +4,7 @@
 """OMN-19609: contracts/OMN-19609.yaml declares AC1 to AC5 and pins each by hash.
 
 The ticket was rewritten to the ledger publisher criteria after the contract bound the earlier AC1, so AC1
-changed and AC2 to AC5 were added. Each label needs its own ac_bindings record pinned to the live text, so
-these tests read the contract the way the acceptance gate does.
+changed and AC2 to AC5 were added. Each label is bound by binds_ac, and its statement must match the live text.
 """
 
 from __future__ import annotations
@@ -15,8 +14,6 @@ from typing import Any
 
 import pytest
 import yaml
-
-from omnimarket.occ_contract_pin import criterion_hash
 
 pytestmark = pytest.mark.unit
 
@@ -59,25 +56,24 @@ def test_contract_declares_every_live_label_once() -> None:
 
 
 @pytest.mark.parametrize("label", LABELS)
-def test_each_label_has_one_record_pinned_to_its_statement(label: str) -> None:
+def test_each_label_statement_matches_the_live_ticket_text(label: str) -> None:
     contract = _load()
-    records = [r for r in _item(contract)["ac_bindings"] if r["label"] == label]
-    assert len(records) == 1
-    assert records[0]["criterion_hash"] == criterion_hash(_live()[label])
     assert (
         _statements(contract)[label].split(" -- ")[0] == _live()[label].split(" -- ")[0]
     )
-    assert records[0]["accepted_by"] != records[0]["proposed_by"]
 
 
 def test_the_accepted_item_binds_exactly_the_live_labels() -> None:
     assert _item(_load())["binds_ac"] == list(LABELS)
 
 
-def test_a_moved_statement_no_longer_matches_its_pin() -> None:
-    """Negative control: the pin is the hash of the exact text, so a reworded criterion differs."""
-    contract = _load()
-    record = next(r for r in _item(contract)["ac_bindings"] if r["label"] == "AC3")
+def test_the_accepted_item_carries_no_ac_bindings_record() -> None:
+    """The repo evidence gate refuses ac_bindings on a repo contract item; binds_ac is the binding."""
+    assert "ac_bindings" not in _item(_load())
+
+
+def test_a_moved_statement_no_longer_matches_the_live_text() -> None:
+    """Negative control: a reworded criterion differs from the live text."""
     moved = _live()["AC3"].replace("no commit", "one commit")
     assert moved != _live()["AC3"]
-    assert record["criterion_hash"] != criterion_hash(moved)
+    assert _statements(_load())["AC3"].split(" -- ")[0] != moved.split(" -- ")[0]

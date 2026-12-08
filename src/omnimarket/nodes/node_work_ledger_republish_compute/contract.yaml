@@ -7,7 +7,6 @@
 name: node_work_ledger_republish_compute
 lifecycle: experimental
 node_type: COMPUTE_GENERIC
-runtime_profiles: [main]
 contract_version: {major: 0, minor: 1, patch: 0}
 node_version: "0.1.0"
 description: Pure mapping of accepted-row events to the old per-type row topics.
@@ -31,12 +30,16 @@ handler_routing:
         name: HandlerWorkLedgerRepublish
         module: omnimarket.nodes.node_work_ledger_republish_compute.handlers.handler_work_ledger_republish
 descriptor:
+  runtime_profiles: []
   node_archetype: compute
   purity: pure
   idempotent: true
   timeout_ms: 5000
 runtime_dispatch:
-  external_trigger: true
+  addressable: false
+  invocation_mode: local
+  reason: Run by hand from the command line for a rollback; no bus topic reaches it.
+  external_trigger: the republish command, with the accepted-row events piped in
   # The republish command is run by hand for a rollback; it never runs on a timer.
   on_demand:
     command: uv run onex run-node node_work_ledger_republish_compute --input <request.json>, which maps the accepted-row events of the request to the events of their old per-type row topics
@@ -45,7 +48,7 @@ event_bus:
   subscribe_topics: []
   publish_topics: []
 metadata:
-  transport_type: kafka
+  transport_type: local
   description: Mapping invoked in-process by the republish command
   author: OmniNode Team
   created: "2026-12-07"
