@@ -81,3 +81,72 @@ dod_evidence:
   checks:
   - check_type: command
     check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-24239 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_host_drift_owner_dispatch_effect -q --no-cov
+- id: dod-omn24239-outbox-settle
+  description: The settle node tests pass, the settle cases failing at the merge base where the node does not exist.
+  source: manual
+  binds_ac:
+  - AC5
+  - AC6
+  - AC7
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_ledger_outbox_settle_effect -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn24239-outbox-settle-entry
+  description: The settle node runs through its entry point with a supplied sender, and the publisher adapter answers the publisher's receipt.
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_ledger_outbox_settle_effect/test_main_outbox_settle.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn24239-outbox-settle-auto-wired
+  description: The settle handler is built with no argument by the runtime (the publisher comes from the request's publisher_argv), the auto-wire test passes, and a handler built with no sender runs a settle; the added tests fail on the previous head where the sender was required.
+  source: manual
+  binds_ac:
+  - AC8
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_ledger_outbox_settle_effect tests/unit/contracts/test_every_node_auto_wires_in_process_omn17427.py -q --no-cov -p no:randomly
+    cwd: .
+- id: dod-omn24239-deleted-criteria-retired
+  description: 'The ticket carries AC1 to AC4 only; AC5 to AC8 were deleted from it. This item carries the typed retirement of every binding to them, and its test checks that the contract retires exactly those and that the settle node tests it keeps still run.'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/contracts/test_omn24239_deleted_criteria_retired.py tests/nodes/node_ledger_outbox_settle_effect -q --no-cov -n 0 -p no:cacheprovider
+    cwd: .
+  supersedes_ac_binding:
+  - item: dod-omn24239-outbox-settle
+    label: AC5
+    reason_kind: no_longer_applicable
+    reason: 'OMN-24239 carries no AC5 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-rebind6303-1710c
+    retired_at: '2026-12-07T17:30:00Z'
+  - item: dod-omn24239-outbox-settle
+    label: AC6
+    reason_kind: no_longer_applicable
+    reason: 'OMN-24239 carries no AC6 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-rebind6303-1710c
+    retired_at: '2026-12-07T17:30:00Z'
+  - item: dod-omn24239-outbox-settle
+    label: AC7
+    reason_kind: no_longer_applicable
+    reason: 'OMN-24239 carries no AC7 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-rebind6303-1710c
+    retired_at: '2026-12-07T17:30:00Z'
+  - item: dod-omn24239-outbox-settle-entry
+    label: AC8
+    reason_kind: no_longer_applicable
+    reason: 'OMN-24239 carries no AC8 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-rebind6303-1710c
+    retired_at: '2026-12-07T17:30:00Z'
+  - item: dod-omn24239-outbox-settle-auto-wired
+    label: AC8
+    reason_kind: no_longer_applicable
+    reason: 'OMN-24239 carries no AC8 on the ticket now (AC1 to AC4 remain); the criterion was deleted from the ticket, so this item proves a criterion the ticket no longer has.'
+    retired_by: claude-code-q-rebind6303-1710c
+    retired_at: '2026-12-07T17:30:00Z'

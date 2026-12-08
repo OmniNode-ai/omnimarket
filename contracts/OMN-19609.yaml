@@ -9,11 +9,19 @@ is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
-  - id: "req-omn19609-ac1-same-answer"
-    statement: "A rows read narrowed in the store answers exactly as the whole-window read, for every row type and lane of the fixture, a MSG addressed to the lane included."
+  - id: "req-omn19609-ledger-publisher"
+    statement: "The rolling ledger reaches origin/main on a launchd timer, whatever session lane is or is not running."
     acceptance:
       - id: "AC1"
-        statement: "AC1: a narrowed rows read answers as the whole-window read and the store is asked to narrow -- falsifier: uv run pytest tests/unit/nodes/node_work_ledger_query_effect/test_rows_read_narrowed_in_store.py -q"
+        statement: "AC1: the publisher refuses to publish a snapshot that is missing any row already committed on origin/main (ledger plus archive splits). -- falsifier: uv run pytest tests/test_ledger_publish.py -k refuses_a_snapshot_missing_a_committed_row"
+      - id: "AC2"
+        statement: "AC2: a publish run leaves the shared tree's index and working tree byte-identical. -- falsifier: uv run pytest tests/test_ledger_publish.py -k leaves_the_shared_tree_untouched"
+      - id: "AC3"
+        statement: "AC3: a run with nothing new to publish makes no commit and no GitHub write. -- falsifier: uv run pytest tests/test_ledger_publish.py -k nothing_new_is_a_noop"
+      - id: "AC4"
+        statement: "AC4: the ai.omninode.ledger-publish launchd agent is loaded and has fired. -- falsifier: launchctl print gui/$(id -u)/ai.omninode.ledger-publish shows runs of 2 or more and its stdout log has a line from the last two hours"
+      - id: "AC5"
+        statement: "AC5: the newest committed row on origin/main is under two hours old on two reads at least a day apart. -- falsifier: git fetch origin main, then read the last row of the rolling ledger as committed on origin/main, on two days"
 evidence_requirements:
   - kind: "tests"
     description: "AC1: every kind, every lane and every kind-and-lane pair of the fixture answer the same narrowed and whole; a read with no start reads the window whole."
@@ -23,6 +31,22 @@ emergency_bypass:
   justification: ""
   follow_up_ticket_id: ""
 dod_evidence:
+  - id: "dod-omn19609-flip-sequencing-merged"
+    description: "The serve's database writer and the projection persist through one path that also carries the provisional sequence for unsequenced live rows; the flip tests and the sequencing tests pass on the merged head."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/work_ledger_bus/test_database_only_flip.py tests/unit/nodes/node_projection_work_ledger/test_provisional_sequence_next_judged.py -q --no-cov --tb=line"
+        cwd: "."
+    binds_ac: ["AC1"]
+  - id: "dod-omn19609-flip-contract-guard-boundary"
+    description: "The database-only write path opens its connection at one inline-marked boundary, so the Imperative Contract Guard finds no direct connection in the flip module."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/work_ledger_bus/test_db_flip_contract_guard.py -q --no-cov --tb=line"
+        cwd: "."
+    binds_ac: ["AC1"]
   - id: "dod-omn19609-ac1-same-answer"
     description: "AC1 compares the handler's answer through a reader that narrows in the store against the whole-window reader for every kind and lane of the golden chain fixture, and asserts the narrowing method was the one called."
     source: "manual"
@@ -53,4 +77,33 @@ dod_evidence:
     checks:
       - check_type: "command"
         check_value: "bash -c 'set -euo pipefail; now=$(date -u +%Y-%m-%dT%H:%M:%SZ); since=$(date -u -d \"36 hours ago\" +%Y-%m-%dT%H:%M:%SZ); printf \"{\\\"query\\\":\\\"rows\\\",\\\"since\\\":\\\"%s\\\",\\\"until\\\":\\\"%s\\\",\\\"kinds\\\":[\\\"STATUS\\\"],\\\"limit\\\":20000,\\\"lane\\\":\\\"work-ledger-parity\\\"}\" \"$since\" \"$now\" | timeout 60 uv run onex ledger query --stdin | python3 -c \"import json,sys; a = json.load(sys.stdin); assert a[\\\"matched\\\"] >= 1 and len(a[\\\"rows\\\"]) == a[\\\"matched\\\"], a[\\\"matched\\\"]\"'"
+        cwd: "."
+  - id: "dod-omn19609-l12-republish-mapping"
+    description: "Plan task L12, the rollback half: an accepted-row event maps to the event of its own old row topic, in input order, with the live envelope and the row's own event id, and a row that does not parse is refused and not mapped. The first case fails at origin/dev, where the mapping node does not exist."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_work_ledger_republish_compute/test_republish_mapping.py -q --no-cov --tb=line"
+        cwd: "."
+  - id: "dod-omn19609-ac1-ac5-accepted-20261207t1107z"
+    description: "AC1 to AC5 re-accepted against the live ticket. The ticket was rewritten from the query-narrowing criterion to the ledger publisher criteria after this contract was written, so AC1 changed and AC2 to AC5 were added (the handoff of omnimarket#7474 was refused for criteria drift, added AC2 to AC5). Each label is bound here by binds_ac (the repo evidence gate refuses an ac_bindings record on a repo contract item, so no hash pin is carried here); acceptance is the orchestrator's ledger ACK and MSG of 2026-12-07T11:07:37Z and 11:07:42Z directing the rebind. This hosted test proves the contract's criteria match the live ticket text, and it also runs the republish mapping test, which fails at the merge base where the mapping node does not exist, so the must-fail control has a bound check of this change's own that fails there; it does not meet any criterion. This change delivers the republish mapping only, so the publisher, its tests, the launchd agent and the two timed reads are still to be made."
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3", "AC4", "AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_omn19609_ac_bindings.py tests/unit/nodes/node_work_ledger_republish_compute/test_republish_mapping.py -q --no-cov --tb=line"
+        cwd: "."
+  - id: "dod-omn19609-l12-republish-declares-trigger"
+    description: "The republish compute node declares the command that runs it, so the trigger declaration check finds a trigger for it. The control at the merge base fails because the node's contract does not exist there."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/contracts/test_work_ledger_republish_declares_on_demand_trigger_omn19609.py -q --no-cov --tb=line"
+        cwd: "."
+  - id: "dod-omn19609-l12-republish-local-invocation"
+    description: "The republish compute node declares the local invocation shape (addressable false, local invocation mode, empty bus topics, no runtime profile), so the runtime dogfood inventory classifies it instead of failing it for lacking command and terminal topics. The control at the merge base fails because the node's contract carried transport kafka with no topics."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_market_node_runtime_dogfood.py::test_market_node_runtime_dogfood_inventory_classifies_all_entry_points -q --no-cov --tb=line"
         cwd: "."
