@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
 """CI gate: a node migration that turns RLS on must create a policy in the same file (OMN-24286).
@@ -178,7 +177,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     found = check(args.root)
     for line in found:
-        print(line)
+        sys.stdout.write(line + "\n")
     return 1 if found else 0
 
 
