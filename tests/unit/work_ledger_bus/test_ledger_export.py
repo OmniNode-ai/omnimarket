@@ -75,6 +75,14 @@ def test_the_export_appends_rows_above_the_watermark_read_only(tmp_path: Path) -
     assert target.read_text(encoding="utf-8") == text
 
 
+def test_the_watermark_file_is_owner_only(tmp_path: Path) -> None:
+    link, _ = _setup(tmp_path)
+    exporter = LedgerExporter(_Rows([]), link)
+    exporter.init_watermark(9)
+
+    assert stat.S_IMODE(exporter.watermark_path.stat().st_mode) == 0o600
+
+
 def test_an_export_with_no_watermark_refuses_rather_than_guess(tmp_path: Path) -> None:
     link, _ = _setup(tmp_path)
     with pytest.raises(ExportWatermarkMissingError):

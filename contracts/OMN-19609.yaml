@@ -216,3 +216,10 @@ dod_evidence:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_work_ledger_snapshot_compute/test_snapshot_manifest.py -q --no-cov --tb=line"
         cwd: "."
+  - id: "dod-omn19609-export-watermark-owner-only"
+    description: "The export's watermark file is written with owner-only mode 0600, so the one chmod call of the export adapter never carries a group- or world-readable mode (CodeQL py/overly-permissive-file on the PR head). The test file's new case fails at the prior head, where the watermark was written with mode 0644. This change delivers none of AC1 to AC5 of the ledger publisher; it only closes a scan finding on the export."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/work_ledger_bus/test_ledger_export.py -q -n 0 --no-cov --tb=line"
+        cwd: "."

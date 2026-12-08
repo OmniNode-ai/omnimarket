@@ -76,7 +76,7 @@ def read_export_watermark(ledger: Path) -> int | None:
 
 
 def write_export_watermark(ledger: Path, seq: int) -> None:
-    _write_atomic(export_watermark_path(ledger), f"{seq}\n", 0o644)
+    _write_atomic(export_watermark_path(ledger), f"{seq}\n", 0o600)
 
 
 class PostgresExportRows:
