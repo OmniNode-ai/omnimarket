@@ -47,6 +47,24 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run pytest tests/unit/test_scheduled_job_contract.py -q --no-cov -k text_state
         cwd: .
+  - id: dod-omn26377-ac2-pin
+    description: "Pin only: AC2 is read from the unit's next run log after the merged revision runs; this item delivers the precondition that the bundle command reads a text-state file whose rows carry error, and this change does not itself deliver AC2."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run pytest tests/unit/test_scheduled_job_contract.py -q --no-cov -k bundle_reads_a_text_state_file_whose_rows_carry_error
+        cwd: .
+  - id: dod-omn26377-ac3-pin
+    description: "Pin only: AC3 (the cause of the unread-clone warning) is read from the unit's next run log; this change does not deliver AC3."
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: >-
+          uv run pytest tests/unit/test_scheduled_job_contract.py -q --no-cov -k text_state
+        cwd: .
   - id: dod-omn26377-deploy-contract
     description: "Hosted deploy check: the bundle command reads a text-state file whose rows carry error."
     source: manual
