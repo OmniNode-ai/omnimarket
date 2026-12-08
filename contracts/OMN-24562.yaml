@@ -534,6 +534,13 @@ dod_evidence:
     reason: 'The live ticket OMN-24562 now carries AC1 only (the ruling mechanism criterion), so AC13 is no longer on it: a criterion this contract declared on its own for a merged or separate change. dod-omn24562-alert-channel-post-policy still runs its own checks.'
     retired_by: q-redomnima7054-0041c
     retired_at: '2026-12-06T01:40:00Z'
+- id: dod-omn24562-alarm-one-sender-test-fixtures
+  description: 'The one-sender alarm test declares dispatch_command on every host it builds and patches interpreter_present in the installer-document test, so it runs on the hosted runner (failing control: with the fixture change removed, a host built without dispatch_command is refused by the alarm options). Binds no criterion itself.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_lab_wide_alarm_one_sender_omn24562.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
 context:
   ac_binding_provenance:
     dod-omn24562-outbox-flush-runtime-trigger:
