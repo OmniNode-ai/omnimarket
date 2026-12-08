@@ -54,7 +54,10 @@ class _LogoutCannotStart(_Runner):
 @pytest.mark.parametrize(
     ("case", "message", "next_step"),
     [
-        ("sign-in", "The sign-in did not finish", "Choose Login to try again"),
+        # Amended 2026-12-06 (OMN-26620 Amendment 23, item 22): the planted raw
+        # cause says "Permission denied", which the sign-in failure now sorts as
+        # a cancelled sign-in (AC134) and says so in plain words.
+        ("sign-in", "The sign-in was cancelled", "Choose Sign in to try again"),
         ("logout", "The sign-out did not finish", "Try /logout again"),
         ("logout-start", "The sign-out did not finish", "Try /logout again"),
         ("settings", "Your settings could not be read", "open /settings again"),

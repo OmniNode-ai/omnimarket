@@ -100,6 +100,11 @@ schedule:
   schedulers:
     systemd-user: installed by this node (schedule install) as a systemd user timer
 
+# The FRICTION row a window appends when every piece fails on one read error (handler _record_friction).
+friction:
+  existing: OMN-26578
+  cost: "~1 lane-hours per hour of unread readings"
+
 # On both backends (OMN-22911, plan section 3.1): the ledger the readings are read from is the
 # in-memory ledger by default and the file ledger when the overlay says `ledger_read.route: file`.
 backends:

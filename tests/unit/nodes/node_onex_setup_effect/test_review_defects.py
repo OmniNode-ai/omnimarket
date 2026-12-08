@@ -103,12 +103,12 @@ async def test_d2_the_config_tab_draws_footer_screens_config(width: int) -> None
     the_app = sup.app()
     async with the_app.run_test(size=(width, 40)) as pilot:
         await sup.open_tab(pilot, the_app, "config")
-        keys = the_app.screen.query_one("#keys")
+        keys = the_app.screen.query_one("#hint")
         drawn = str(keys.render())
         assert keys.region.height == 1, (width, keys.region)
         assert "\n" not in drawn, drawn
         assert "…" not in drawn, drawn
-        expected = tui_design().words["tab_hint_config"]
+        expected = tui_design().words["hint_config"]
         for word in expected.replace("·", " ").split():
             assert word in drawn, (word, drawn)
 
@@ -139,7 +139,9 @@ def test_d3_a_row_that_needs_attention_gives_its_reason() -> None:
         if "Delegation local model" in line
     )
     assert "No model is set up, local or hosted." in row, row
-    assert "fix: /config" in row, row
+    # Amended 2026-12-06 (OMN-26620, operator ruling: /config and /model only): the menu and every hint name /config and /model, not /providers or /models.
+    # Amended 2026-12-06 (OMN-26620, screen review R1-20)
+    assert "Fix: run /config." in row, row
     assert "`" not in row, row
 
 

@@ -36,6 +36,10 @@ from omnimarket.nodes.node_local_dashboard_serve_effect.handlers import (
 pytestmark = pytest.mark.unit
 
 
+def _log(env: dict[str, Any]) -> str:
+    return (env["tmp_path"] / "onex" / "logs" / "dashboard.log").read_text()
+
+
 @pytest.fixture
 def dashboard_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """Fixture to set up shared mocks and environment variables for local dashboard CLI tests."""
@@ -46,7 +50,9 @@ def dashboard_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, 
     monkeypatch.setattr(bundle_mod, "_CACHE_ROOT", cache_root)
     monkeypatch.setattr(cli_local, "read_local_tenant_identity", lambda: None)
     monkeypatch.setattr(handler_mod, "build_projection_topic_map", lambda: {})
-    monkeypatch.setattr(handler_mod, "resolve_local_row_source", lambda: None)
+    monkeypatch.setattr(handler_mod, "resolve_local_row_source", lambda *_: None)
+    # OMN-26620 AC37: the cause is written to the log; read it from here.
+    monkeypatch.setattr(handler_mod, "_log_home", lambda _home: tmp_path / "onex")
 
     # Prepare valid bundle assets
     pages_dir = tmp_path / "pages"
@@ -75,8 +81,9 @@ def dashboard_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, 
 
     serve_calls: list[dict[str, Any]] = []
 
-    async def fake_serve(app: Any, host: str, port: int) -> None:
+    async def fake_serve(app: Any, host: str, port: int, on_serving: Any) -> None:
         serve_calls.append({"app": app, "host": host, "port": port})
+        on_serving()
 
     monkeypatch.setattr(handler_mod, "_serve_with_uvicorn", fake_serve)
 
@@ -106,8 +113,11 @@ def test_an_unreachable_bundle_exits_non_zero_and_names_the_failure_on_stderr(
     )
 
     assert result.exit_code == 1
-    assert "could not download the dashboard bundle" in result.stderr
-    assert "nothing was served" in result.stderr
+    # OMN-26620 AC37: a plain sentence on screen, the cause in the log it names.
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 32): the sentence names the fix, `onex update`.
+    assert "dashboard files are missing" in result.stderr
+    assert "~/.onex/logs/dashboard.log" in result.stderr
+    assert "could not download the dashboard bundle" in _log(dashboard_env)
     assert "onex dashboard: http" not in result.stdout
     assert "Traceback" not in result.output
     assert len(dashboard_env["serve_calls"]) == 0
@@ -139,7 +149,9 @@ def test_a_bundle_failing_its_checksum_exits_non_zero_and_names_the_failure_on_s
     )
 
     assert result.exit_code == 1
-    assert "does not match the pin" in result.stderr
+    # Amended 2026-12-06 (OMN-26620 Amendment 23, item 32): the sentence names the fix, `onex update`.
+    assert "dashboard files are missing" in result.stderr
+    assert "does not match the pin" in _log(dashboard_env)
     assert "onex dashboard: http" not in result.stdout
     assert len(dashboard_env["serve_calls"]) == 0
 
