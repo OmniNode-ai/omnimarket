@@ -7,7 +7,7 @@ database so the readers that still open it keep working, until nothing opens it 
 
 ONE WRITER. Each pass takes the file judge's own lock (``.ledger_locks/<name>.<digest>.flock`` beside the
 resolved file, the lock every writer and the roll take), appends the rows above its watermark in
-``ledger_seq`` order to the file's current text, writes the result beside it, sets mode 0444 and renames it
+``ledger_seq`` order to the file's current text, writes the result beside it, sets mode 0440 and renames it
 over the resolved file (never over a symlink to it), then records the new watermark. The file judge's own
 append opens the file for writing and is refused by the mode; a roll, which holds the same lock, never
 interleaves with a pass.
@@ -38,7 +38,7 @@ import click
 LOCK_DIRNAME = ".ledger_locks"
 LOCK_SUFFIX = ".flock"
 WATERMARK_SUFFIX = ".export-seq"
-EXPORT_MODE = 0o444
+EXPORT_MODE = 0o440
 PAGE_ROWS = 5000
 
 
