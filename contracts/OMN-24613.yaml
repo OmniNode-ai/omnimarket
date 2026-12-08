@@ -86,3 +86,12 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_prepush_snapshot_prune_effect tests/scripts/test_install_prepush_hook.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn24613-ac5-prune-node-declares-trigger
+  description: The pre-push snapshot prune contract declares its on-demand command and owner, and the repository trigger declaration check reports no finding for it.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/contracts/test_prepush_snapshot_prune_declares_on_demand_trigger_omn24613.py -q --no-cov -n 0 -p no:randomly
+    cwd: .

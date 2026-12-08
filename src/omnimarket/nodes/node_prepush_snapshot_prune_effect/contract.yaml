@@ -40,6 +40,10 @@ event_bus:
   publish_topics: []
 runtime_dispatch:
   external_trigger: the pre-push snapshot installer calls it after a successful prepare
+  # The installer script calls the prune after a successful prepare; a person or a lane can run the same prune from a request file.
+  on_demand:
+    command: uv run onex node node_prepush_snapshot_prune_effect --input <request.json> --output receipt
+    owner: OmniNode Platform Team
 metadata:
   ticket: OMN-24613
   transport_type: local
