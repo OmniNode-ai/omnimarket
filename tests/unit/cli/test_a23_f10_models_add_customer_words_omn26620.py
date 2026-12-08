@@ -25,7 +25,6 @@ import os
 import select
 import signal
 import subprocess
-import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -33,11 +32,13 @@ from pathlib import Path
 
 import pytest
 
+from tests.onex_cli import ONEX_ARGV
+
 pytestmark = pytest.mark.unit
 
 KEY = "sk-test-edge-0000"
 MODEL = "edge-test-model"
-ONEX = str(Path(sys.executable).with_name("onex"))
+ONEX = ONEX_ARGV
 INTERNAL = (
     "Error:",
     "PROVIDER_",
@@ -171,7 +172,7 @@ def _env(home: Path) -> dict[str, str]:
 
 def _add(home: Path, url: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [ONEX, "models", "add", "openai_compatible", "--url", url, "--model", MODEL],
+        [*ONEX, "models", "add", "openai_compatible", "--url", url, "--model", MODEL],
         input=KEY + "\n",
         capture_output=True,
         text=True,
@@ -269,7 +270,7 @@ def test_item3_an_add_stopped_during_its_test_keeps_nothing(
     fake.mode = "slow"
     proc = subprocess.Popen(
         [
-            ONEX,
+            *ONEX,
             "models",
             "add",
             "openai_compatible",
@@ -308,7 +309,7 @@ def test_item3_an_add_stopped_during_its_test_keeps_nothing(
     assert "Nothing was saved." in said, said
     _assert_plain(said)
     listed = subprocess.run(
-        [ONEX, "models", "list"],
+        [*ONEX, "models", "list"],
         capture_output=True,
         text=True,
         env=_env(tmp_path),
