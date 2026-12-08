@@ -222,7 +222,7 @@ def test_ac159_docker_not_installed_says_where_to_get_it(
         for word in result.output.split()
         if word.startswith("https://")
     }
-    assert "www.docker.com" in hosts or "docs.docker.com" in hosts, result.output
+    assert hosts & {"www.docker.com", "docs.docker.com"}, result.output
     assert docker.compose_verbs() == []
 
 

@@ -92,11 +92,13 @@ def _psql(compose: Path, project: str, sql: str) -> str:
 
 
 def _wait_for_postgres(compose: Path, project: str) -> None:
+    # pg_isready also answers from initdb's temporary server, before the onex
+    # database exists; only a query against that database means the stack is up.
     deadline = time.monotonic() + 90
     while time.monotonic() < deadline:
         ready = _docker(
             "compose", "-p", project, "-f", str(compose),
-            "exec", "-T", "postgres", "pg_isready", "-U", "onex",
+            "exec", "-T", "postgres", "psql", "-U", "onex", "-d", "onex", "-tA", "-c", "SELECT 1",
         )  # fmt: skip
         if ready.returncode == 0:
             return
