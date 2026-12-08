@@ -295,27 +295,19 @@ edges:
   - edge_id: S13
     seam: ONEX_MULTI_EVENT_PUBLISH_SEAM feature flag name
     leg: local runtime
-    inclusion: local_processing
-    traversed: true
+    inclusion: excluded
+    traversed: false
     registry_classification: MATCHED_UNTESTED
     registry_severity: medium
     producer_symbol_reachable: true
-    consumer_symbol_reachable: true
-    observation_class: REGENERABLE
-    observation_note: >-
-      Both sides observable, and this is the edge where the declared/observed
-      split has the most teeth. DECLARED is the pinned literal
-      "ONEX_MULTI_EVENT_PUBLISH_SEAM"; OBSERVED is the constant actually
-      imported from each runtime — `omnibase_core.runtime.runtime_local_adapter`
-      for the producer, `omnibase_infra.runtime.auto_wiring.handler_wiring` for
-      the consumer. Renaming the literal on either side alone flips that side's
-      leg red, which is exactly the defect no per-side unit suite can see.
-    golden_module: tests/seam_goldens/test_s13_multi_event_publish_flag.py
-    rationale: >-
-      Gates whether the completion leg (S2) may publish multiple correlated
-      events. Two byte-identical literals defined independently in core and
-      infra — never imported across the boundary — so nothing but a real
-      cross-import golden can detect a rename on one side.
+    consumer_symbol_reachable: false
+    golden_module: null
+    exclusion_reason: >-
+      The pinned omnibase-infra (0.38.91) removed the flag: handler_wiring no
+      longer defines ENV_MULTI_EVENT_PUBLISH_SEAM or multi_event_seam_enabled
+      and publishes a fan-out return unconditionally. The seam was two
+      independently defined literals, so with one side gone there is nothing
+      left to cross-check and no two-sided golden can pass.
 
   - edge_id: S3
     seam: which topic names actually exist on MSK for a tenant

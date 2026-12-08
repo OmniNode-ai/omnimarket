@@ -55,13 +55,6 @@ CONTRACT = (
 )
 
 
-@pytest.fixture(autouse=True)
-def seam_at_its_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The runtime ships with the fan-out seam OFF; prove the test runs in that state."""
-    monkeypatch.delenv(handler_wiring.ENV_MULTI_EVENT_PUBLISH_SEAM, raising=False)
-    assert handler_wiring.multi_event_seam_enabled() is False
-
-
 def a_tick(gate: Gate) -> ModelRuntimeTick:
     return ModelRuntimeTick(
         now=gate.clock.now,
@@ -103,7 +96,7 @@ def declared_tick_handler(gate: Gate, *, policy=POLICY) -> object:
 
 
 def published_by_the_runtime(result: object) -> list[BaseModel]:
-    """What the runtime publishes for one handler return: the real normalization, the seam at its default."""
+    """What the runtime publishes for one handler return: the real normalization, no environment switch."""
     dispatched = handler_wiring._normalize_handler_result(
         result, {"payload": {}}, "ModelRuntimeTick", EnumNodeKind.EFFECT
     )
@@ -124,11 +117,9 @@ def commands_in(published: list[BaseModel]) -> list[ModelDeployPublishCommand]:
     return [m for m in published if isinstance(m, ModelDeployPublishCommand)]
 
 
-def test_control_a_bare_sequence_return_is_dropped_by_the_runtime_with_the_seam_off() -> (
-    None
-):
-    """Positive control: the failure mode this file guards is real, not an artifact of the helper."""
-    assert published_by_the_runtime([command(number=1)]) == []
+def test_control_a_bare_sequence_return_is_published_by_the_runtime() -> None:
+    """Positive control: the runtime publishes a bare sequence return with no environment switch."""
+    assert len(published_by_the_runtime([command(number=1)])) == 1
     assert published_by_the_runtime(command(number=1)) != []
 
 
