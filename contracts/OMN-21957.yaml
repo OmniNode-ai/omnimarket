@@ -6,6 +6,11 @@ is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
 requirements:
+- id: req-omn21957-ac1
+  statement: "a report counts, from the last four days of TERMINAL rows, the lanes that ended because the target was already merged, closed, superseded or owned, with the slot minutes each cost, each row cited by timestamp and lane"
+  acceptance:
+  - id: AC1
+    statement: "AC1: a report counts, from the last four days of TERMINAL rows, the lanes that ended because the target was already merged, closed, superseded or owned, with the slot minutes each cost, each row cited by timestamp and lane -- falsifier: a read of the report's table against the ledger rows it cites"
 - id: req-omn21957-ac2
   statement: "a node in omnimarket with its own contract.yaml refuses a launch when the named PR is not open, is queued or merged, or its head differs from the expected head, when the ticket or plan task is done by a merged PR, or when a live CLAIM owns the target"
   acceptance:
@@ -26,6 +31,11 @@ requirements:
   acceptance:
   - id: AC5
     statement: "AC5: the node gives identical decisions on the in-memory overlay and on the Redpanda overlay -- falsifier: uv run pytest -k launch_validity_parity -q with the bus overlay selected"
+- id: req-omn21957-ac6
+  statement: "the remote-lane runner calls the node at launch, at the same call site as the andon check, and makes no read beyond the watcher and one onex scm pr-view per named PR"
+  acceptance:
+  - id: AC6
+    statement: "AC6: the remote-lane runner calls the node at launch, at the same call site as the andon check, and makes no read beyond the watcher and one onex scm pr-view per named PR -- falsifier: uv run pytest plugins/omni/skills/remote-lane/tests -q -k launch_validity_call, which counts the reads"
 evidence_requirements:
 - kind: tests
   description: The launch validity suite runs at the pushed head on a lab host.
