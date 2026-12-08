@@ -14,7 +14,7 @@ from tests.ci.lint_jobs import lint_steps
 pytestmark = pytest.mark.unit
 
 _ROOT = Path(__file__).resolve().parents[2]
-_SCRIPT = "omnimarket.handlers.dod_evidence_binds_check"
+_SCRIPT = "omnimarket.nodes.node_dod_evidence_binds_check_compute"
 _HOOK_ID = "dod-evidence-binds-listed-criterion"
 
 

@@ -4,7 +4,7 @@
 
 repo-evidence dod-verify refuses an item that binds nothing, or binds a label the contract's
 requirements do not list, only after the pull request is open: two lanes lost 53 minutes to it.
-src/omnimarket/handlers/dod_evidence_binds_check.py refuses the same item at authoring time (pre-commit hook
+src/omnimarket/nodes/node_dod_evidence_binds_check_compute refuses the same item at authoring time (pre-commit hook
 and ci.yml lint step). Only items new or changed against the base are judged; an item scoped
 ``local_done_gate`` stays unbound by design (tests/ci/test_bound_item_not_local_done_gate_omn26882.py).
 
@@ -13,10 +13,9 @@ Exemplar: tests/ci/test_bound_item_not_local_done_gate_omn26882.py.
 
 from __future__ import annotations
 
-import importlib.util
 import os
-import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -24,16 +23,27 @@ from omnibase_core.validators.no_unguarded_git_subprocess import (
     scrub_git_location_env,
 )
 
-_ROOT = Path(__file__).resolve().parents[2]
-_spec = importlib.util.spec_from_file_location(
-    "check_dod_evidence_binds",
-    _ROOT / "src" / "omnimarket" / "handlers" / "dod_evidence_binds_check.py",
+from omnimarket.nodes.node_dod_evidence_binds_check_compute.handlers.handler_dod_evidence_binds_check import (
+    HandlerDodEvidenceBindsCheck,
 )
-assert _spec is not None
-assert _spec.loader is not None
-chk = importlib.util.module_from_spec(_spec)
-sys.modules[_spec.name] = chk
-_spec.loader.exec_module(chk)
+from omnimarket.nodes.node_dod_evidence_binds_check_compute.models.model_binds_check import (
+    ModelBindsCheckRequest,
+)
+from omnimarket.nodes.node_dod_evidence_binds_check_compute.runtime_dod_evidence_binds_check import (
+    main as runtime_main,
+)
+
+_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _find_violations(head_text: str, base_text: str | None) -> list[str]:
+    result = HandlerDodEvidenceBindsCheck().handle(
+        ModelBindsCheckRequest(head_text=head_text, base_text=base_text)
+    )
+    return list(result.violations)
+
+
+chk = SimpleNamespace(find_violations=_find_violations, main=runtime_main)
 
 REAL = ["OMN-24489", "OMN-25931", "OMN-22525"]
 
@@ -143,3 +153,70 @@ def test_main_reads_base_from_git_and_exits_nonzero(tmp_path: Path) -> None:
         )
         == 0
     )
+
+
+def _retired_label_contract(with_supersede: bool) -> dict:
+    retiring: dict = {
+        "id": "dod-new",
+        "binds_ac": ["AC1"],
+        "checks": [{"check_type": "test_passes", "check_value": "uv run pytest x -q"}],
+    }
+    if with_supersede:
+        retiring["supersedes_ac_binding"] = [
+            {
+                "item": "dod-old",
+                "label": "AC3",
+                "reason_kind": "no_longer_applicable",
+                "reason": "The ticket no longer lists AC3.",
+            }
+        ]
+    return {
+        "requirements": [{"acceptance": [{"id": "AC1"}]}],
+        "dod_evidence": [
+            {
+                "id": "dod-old",
+                "binds_ac": ["AC3"],
+                "checks": [
+                    {"check_type": "test_passes", "check_value": "uv run pytest y -q"}
+                ],
+            },
+            retiring,
+        ],
+    }
+
+
+def test_label_retired_by_supersedes_is_not_refused_when_base_is_unreadable() -> None:
+    # CI reads no base version (shallow checkout): every item looks new, and an item whose
+    # label another item retires through supersedes_ac_binding must still pass.
+    doc = _retired_label_contract(with_supersede=True)
+    assert chk.find_violations(_text(doc), None) == []
+
+
+def test_unlisted_label_without_a_supersede_is_still_refused() -> None:
+    # Control: the same contract with no supersedes entry is refused.
+    doc = _retired_label_contract(with_supersede=False)
+    found = chk.find_violations(_text(doc), None)
+    assert [v for v in found if "dod-old" in v and "AC3" in v]
+
+
+def _probe_contract(check_type: str) -> dict:
+    return {
+        "requirements": [{"acceptance": [{"id": "AC1"}]}],
+        "dod_evidence": [
+            {
+                "id": "dod-deploy-probe",
+                "checks": [{"check_type": check_type, "check_value": "gh api x"}],
+            }
+        ],
+    }
+
+
+def test_unbound_command_item_is_a_deploy_probe_and_is_admitted() -> None:
+    # deploy-gate demands a hosted probe that binds no criterion (a bound item needs pytest evidence).
+    assert chk.find_violations(_text(_probe_contract("command")), None) == []
+
+
+def test_unbound_test_item_is_still_refused() -> None:
+    # Control: only a command item is a deploy probe; an unbound test_passes item is refused.
+    found = chk.find_violations(_text(_probe_contract("test_passes")), None)
+    assert [v for v in found if "dod-deploy-probe" in v]

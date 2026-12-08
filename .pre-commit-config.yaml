@@ -1998,7 +1998,7 @@ repos:
       - id: dod-evidence-binds-listed-criterion
         name: dod_evidence items bind a listed criterion (OMN-20032)
         language: system
-        entry: uv run python -m omnimarket.handlers.dod_evidence_binds_check --base-ref HEAD
+        entry: uv run python -m omnimarket.nodes.node_dod_evidence_binds_check_compute --base-ref HEAD
         files: ^contracts/OMN-[0-9]+\.yaml$
         require_serial: true
         stages: [pre-commit]
