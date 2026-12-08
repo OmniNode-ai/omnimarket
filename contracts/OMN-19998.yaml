@@ -167,6 +167,8 @@ requirements:
     statement: The Claude pool rotation tick retries a dropped or slow ssh connection to the marks source instead of ending exit 3.
   - id: req-omn19998-lab-host-row-lane-env
     statement: A lab host row may declare lane_env, the variables set in the environment of a lane that runs on the host, so the overlay that declares them loads.
+  - id: req-omn19998-install-start-check-never-syncs-canonical-venv
+    statement: The registry unit installer's start check reads the canonical clone's live venv as it stands instead of syncing it, so an install no longer rewrites omnibase_core under the landing controller's goal-rule loader.
   - id: req-omn19998-read-only-file-tools
     statement: The delegated model on the in-process delegate path and the setup screen is offered read-only list_dir and read_file tools rooted at the folder onex runs from, so a request to read a file in that folder is answered from the file.
 evidence_requirements:
@@ -1200,6 +1202,14 @@ dod_evidence:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/test_host_reconcile_compute.py -q --no-cov -n 0 -p no:randomly -k versions_match_abbreviated_hash
         cwd: .
+  - id: dod-omn19998-stall-alert-attaches-without-channel
+    description: The stall alert consumer contract no longer requires the Slack channel secret, so a lane with no channel still attaches it; with no channel the decision is recorded undelivered naming the secret. At the base the secret is required and the attachment test fails.
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/test_omn19998_stall_alert_attaches_without_channel.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
   - id: dod-omn19998-read-only-file-tools
     description: Drives the delegation call effect handler with a faked chat transport. A read_file call on README.md returns its text and is recorded on the result; absolute, dot-dot and symlink paths out of the root, binary and oversize files and calls past the limit are refused; with no root no tools are sent; a 400 on the tools field is retried without tools and answers in text. The no-tools-sent case is the known bad control. This scoped proof does not assert the controller criteria AC1 to AC3, which this PR does not deliver.
     source: manual
@@ -1870,3 +1880,12 @@ dod_evidence:
         reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC151 was deleted from it; this contract still bound it. dod-omn19998-lab-host-row-lane-env still runs its own tests.
         retired_by: q-5wdriftbatch-1330c
         retired_at: "2026-12-06T14:00:00Z"
+
+  - id: dod-omn19998-install-start-check-no-canonical-sync
+    description: The registry unit install start check adds --no-sync for a canonical project whose .venv exists. With the change disabled the first test fails; the no-venv and project-override controls pass either way. The lab line on the pull request carries the host and sha. This scoped proof does not assert the controller timer criteria or the identity of the live writer.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_start_check_never_syncs_canonical_venv.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
