@@ -373,7 +373,6 @@ async def test_real_postgres_keeps_two_tenants_hook_events_on_separate_rows() ->
 
         for tenant in ("beta-gateway-canary-79afa7263852", "beta-second-tenant"):
             wire_topic = resolve_physical_topic(_CANONICAL, tenant_slug=tenant)
-            runner._wire_topics = (*runner._wire_topics, wire_topic)
             meta = MessageMeta(partition=0, offset=1, fallback_id="", topic=wire_topic)
             projected = await runner.project_event(
                 wire_topic,
