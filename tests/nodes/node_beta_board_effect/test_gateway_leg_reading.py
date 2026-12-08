@@ -114,7 +114,7 @@ def test_red_gateway_leg_reads_red(tmp_path: Path) -> None:
     assert state == "fail"
 
 
-def test_other_checks_lines_and_unmeasured_legs_are_not_readings(
+def test_other_checks_lines_are_not_readings_and_an_unmeasured_newest_run_reads_unread(
     tmp_path: Path,
 ) -> None:
     state, _ = _board_state(
@@ -125,7 +125,7 @@ def test_other_checks_lines_and_unmeasured_legs_are_not_readings(
             _line("C13", "fail", 20),
         ],
     )
-    assert state == "fail"
+    assert state == "unread"
 
 
 def test_no_record_reads_unread_never_pass(tmp_path: Path) -> None:
@@ -152,9 +152,9 @@ def test_no_bus_source_reads_unread_never_pass(tmp_path: Path) -> None:
     assert board.criteria[0].state == "unread"
 
 
-def test_gateway_leg_older_than_two_hours_reads_unread(tmp_path: Path) -> None:
+def test_gateway_leg_past_its_freshness_reads_stale(tmp_path: Path) -> None:
     state, _ = _board_state(tmp_path, [_line("C13", "pass", 60 * 5)])
-    assert state == "unread"
+    assert state == "stale"
 
 
 def test_a_gateway_probe_is_not_listed_as_read_from_the_cloud(tmp_path: Path) -> None:

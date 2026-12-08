@@ -75,6 +75,12 @@ def profile(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
         )
     )
     monkeypatch.setenv("DELEGATION_ROUTING_OVERLAY_PATH", str(overlay_path))
+    # The overlay root resolver adds the store root under HOME and the overlay home clone beside the registry root
+    # (OMNIBASE_PATH, OMNI_HOME); on a machine where either holds the house delegation_routing document, that
+    # document wins over DELEGATION_ROUTING_OVERLAY_PATH and the test routes on it. Neither is derived here.
+    for name in ("OMNIBASE_PATH", "OMNI_HOME"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     # The reducer keeps its loaded config in four module attributes that belong together; monkeypatch restores
     # all four afterwards, so a later test never sees the old config beside this test's binding.
     for name in (
