@@ -149,6 +149,14 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/nodes/node_ticket_closer_scheduled_effect/test_overlay_run_budget.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26316-ruling-register-total-timeout-test
+  description: 'The ruling register route test reads the model as it stands: a document with no total_timeout_seconds loads with the ceiling, a positive value is kept, zero and a value above the ceiling are refused. It binds none of the four acceptance criteria of the ticket: it clears the Tests (Split 12/20) failure that origin/dev carries (the test passed None to a field the model types as an int with a ceiling default).'
+  source: manual
+  binds_ac: []
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/nodes/node_ruling_register_effect/test_total_timeout_and_command_prefix.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn26316-live-criteria-bound
   description: 'The contract declares the live AC1 to AC4 word for word and binds each label by item; the test reads the contract against the ticket body and fails when a requirement is reworded or a label is unbound. It proves the alignment of the contract with the ticket, not the criteria themselves: the startup health answer (AC1 to AC3) is delivered by omnibase_infra#6131 and the live read of AC4 by omnibase_infra#6437, each proven by the contract of that repository. The contract-only test cannot fail at the merge base on its own (the hosted control applies the contract with the tests), so the check also runs the run-budget tests, which need this change''s product code and fail at the merge base.'
   source: manual
