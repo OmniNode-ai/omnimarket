@@ -86,6 +86,15 @@ dod_evidence:
     check_value: |-
       uv run onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane prepush-preflight-0240 -- uv run --frozen pytest tests/nodes/node_prepush_preflight_effect -q --no-cov
     cwd: .
+- id: dod-omn22452-trigger-declared
+  description: The node contract declares its on-demand trigger, so the Node Trigger Declaration Check accepts it.
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: command
+    check_value: uv run python -m omnimarket.nodes.node_trigger_declaration_check_effect --contract src/omnimarket/nodes/node_prepush_preflight_effect/contract.yaml
+    cwd: .
 - id: dod-omn22452-live-criteria-pinned
   description: The contract pins the live criteria AC1, AC2 and AC3 by hash; no criterion line is edited. The bound test reads no drift between the contract and the live criteria, and fails when a pinned criterion is edited. AC3 names a script size ratchet in the plugin repository, so its pin is proposed here and its acceptance is left to a second lane.
   source: manual
