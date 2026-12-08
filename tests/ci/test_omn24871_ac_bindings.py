@@ -44,3 +44,12 @@ def test_a_stale_hash_is_found() -> None:
         for rec in records
     }
     assert ("AC1", LIVE["AC1"]) not in pins
+
+
+def test_the_runner_group_result_names_the_flag_github_returns() -> None:
+    """The pinned criterion rides on this change: the model must carry the renamed flag."""
+    from omnimarket.models.model_repo_write_io import ModelRepoWriteRunnerGroup
+
+    fields = ModelRepoWriteRunnerGroup.model_fields
+    assert "restricted_to_workflows" in fields
+    assert "restricted_to_selected_workflows" not in fields
