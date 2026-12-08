@@ -52,7 +52,7 @@ from omnimarket.handlers import cli_failure
 from omnimarket.handlers import handler_model_keys as model_keys
 from omnimarket.handlers import model_provider_labels as provider_labels
 from omnimarket.handlers.declared_bus_lane import register_on_lane
-from omnimarket.handlers.model_default_listing import listed_default_model
+from omnimarket.handlers.model_default_listing import key_models, listed_default_model
 from omnimarket.handlers.models_add_flow import (
     add_hosted_key,
     add_local_model,
@@ -97,7 +97,6 @@ from omnimarket.handlers.secret_environment_option import (
 from omnimarket.handlers.secret_group_options import SecretGroup, model_verbose
 from omnimarket.handlers.secret_key_prefixes import KNOWN_KEY_PREFIXES
 from omnimarket.handlers.secret_store_failures import CAPTURED_STORE_WORDS, store_read
-from omnimarket.handlers.tenant_key_models import key_models
 from omnimarket.inference.local_byok_credential_adapter import (
     LocalByokCredentialStore,
     local_credential_registered_at,
