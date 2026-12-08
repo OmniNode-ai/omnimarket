@@ -39,6 +39,7 @@ TOOL = {
     "command_topic": "onex.cmd.test.alpha.v1",
     "completed_topic": "onex.evt.test.alpha-completed.v1",
     "failed_topic": "onex.evt.test.alpha-failed.v1",
+    "access_class": "read",
 }
 
 

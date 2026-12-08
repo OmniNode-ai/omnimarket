@@ -8,6 +8,24 @@ summary: "node_work_ledger_query_effect read every row of the window from work_l
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn19609-ac2-pinned:
+      - label: AC2
+        criterion_hash: 4750047270c7ead858c6c22b88e9d2513a2c0b9229e9c52eb897571deec1f8d6
+        proposed_by: lane=q-d7413-0245c
+    dod-omn19609-ac3-pinned:
+      - label: AC3
+        criterion_hash: 99ca790b9425e9d2cd81812456d16dbfc5645acc587b769c1f8826212d6eca10
+        proposed_by: lane=q-d7413-0245c
+    dod-omn19609-ac4-pinned:
+      - label: AC4
+        criterion_hash: a25ab1b5301f8da8616c64fe3197e172f2d2f27c4c202856fc7b343c282fed2d
+        proposed_by: lane=q-d7413-0245c
+    dod-omn19609-ac5-pinned:
+      - label: AC5
+        criterion_hash: 8826b1eadc94983afecd242b93258c0059e977c21c4c06b0bc01c5ddbad37f97
+        proposed_by: lane=q-d7413-0245c
 requirements:
   - id: "req-omn19609-ledger-publisher"
     statement: "The rolling ledger reaches origin/main on a launchd timer, whatever session lane is or is not running."
@@ -78,6 +96,53 @@ dod_evidence:
       - check_type: "command"
         check_value: "bash -c 'set -euo pipefail; now=$(date -u +%Y-%m-%dT%H:%M:%SZ); since=$(date -u -d \"36 hours ago\" +%Y-%m-%dT%H:%M:%SZ); printf \"{\\\"query\\\":\\\"rows\\\",\\\"since\\\":\\\"%s\\\",\\\"until\\\":\\\"%s\\\",\\\"kinds\\\":[\\\"STATUS\\\"],\\\"limit\\\":20000,\\\"lane\\\":\\\"work-ledger-parity\\\"}\" \"$since\" \"$now\" | timeout 60 uv run onex ledger query --stdin | python3 -c \"import json,sys; a = json.load(sys.stdin); assert a[\\\"matched\\\"] >= 1 and len(a[\\\"rows\\\"]) == a[\\\"matched\\\"], a[\\\"matched\\\"]\"'"
         cwd: "."
+  - id: dod-omn19609-reducer-judge-file-guards
+    description: "The reducer judge refuses what the file judge refuses: a second RULING on an unacknowledged subject, a TERMINAL asserting friction with no FRICTION row, and the operator-question and ruling-citation cases, each under the file judge's rule name and order. The test file is new to this pull request, so this item is its own evidence and not carried from the merge base."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/nodes/node_work_ledger_reducer_compute/test_judge_file_guards.py -q -n 0 --no-cov --tb=line"
+        cwd: "."
+    binds_ac: ["AC6"]
+  - id: dod-omn19609-ac2-pinned
+    description: "AC2 is delivered by the ledger publisher script scripts/ledger_publish.py and its test tests/test_ledger_publish.py -k leaves_the_shared_tree_untouched of the ledger repository, not by this change, which carries the reducer judge state guards. This item pins AC2 at the live hash so the criteria-drift check sees every live criterion bound. The shape test fails when the pin is missing or not at the live hash."
+    source: "manual"
+    binds_ac: ["AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_omn19609_ac_pins.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+    supersedes_ac_binding:
+      - item: "dod-omn19609-reducer-judge-file-guards"
+        label: "AC6"
+        reason_kind: no_longer_applicable
+        reason: "The live ticket OMN-19609 carries AC1 to AC5 only, so AC6 is no longer on it; omnimarket:dod-omn19609-reducer-judge-file-guards still runs its own checks."
+        retired_by: "q-d7413-0245c"
+        retired_at: "2026-12-08T02:55:00Z"
+  - id: dod-omn19609-ac3-pinned
+    description: "AC3 is delivered by the ledger publisher script scripts/ledger_publish.py and its test tests/test_ledger_publish.py -k nothing_new_is_a_noop of the ledger repository, not by this change, which carries the reducer judge state guards. This item pins AC3 at the live hash so the criteria-drift check sees every live criterion bound. The shape test fails when the pin is missing or not at the live hash."
+    source: "manual"
+    binds_ac: ["AC3"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_omn19609_ac_pins.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: dod-omn19609-ac4-pinned
+    description: "AC4 is delivered by the ai.omninode.ledger-publish launchd agent installed on the operator host, whose launchctl print and stdout log are the proof, not by this change, which carries the reducer judge state guards. This item pins AC4 at the live hash so the criteria-drift check sees every live criterion bound. The shape test fails when the pin is missing or not at the live hash."
+    source: "manual"
+    binds_ac: ["AC4"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_omn19609_ac_pins.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+  - id: dod-omn19609-ac5-pinned
+    description: "AC5 is delivered by the ai.omninode.ledger-publish launchd agent once it has published, read from origin/main on two days at least a day apart, not by this change, which carries the reducer judge state guards. This item pins AC5 at the live hash so the criteria-drift check sees every live criterion bound. The shape test fails when the pin is missing or not at the live hash."
+    source: "manual"
+    binds_ac: ["AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_omn19609_ac_pins.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
   - id: "dod-omn19609-l12-republish-mapping"
     description: "Plan task L12, the rollback half: an accepted-row event maps to the event of its own old row topic, in input order, with the live envelope and the row's own event id, and a row that does not parse is refused and not mapped. The first case fails at origin/dev, where the mapping node does not exist."
     source: "manual"
@@ -106,4 +171,55 @@ dod_evidence:
     checks:
       - check_type: "test_passes"
         check_value: "uv run pytest tests/test_market_node_runtime_dogfood.py::test_market_node_runtime_dogfood_inventory_classifies_all_entry_points -q --no-cov --tb=line"
+        cwd: "."
+  - id: "dod-omn19609-ledger-export-read-only"
+    description: "The ledger file is written only by the export pass, which appends rows above its watermark in ledger_seq order and leaves the file mode 0400; the export tests pass on the head."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/work_ledger_bus/test_ledger_export.py -q --no-cov --tb=line"
+        cwd: "."
+  - id: "dod-omn19609-export-ci-reds-cleared"
+    description: "The export branch's own CI reds are cleared at their causes: the append node's metadata names asyncpg and click, the database writer reads the projection contract by the right path without importing the projection node's model, the running-path seam binds a judge on the bus mode, and the relation inventory is current; each focused test passes on the head."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/test_node_metadata_dependency_scope.py tests/unit/work_ledger_bus/test_projection_latest_row_types.py tests/test_no_cross_node_reach_in.py tests/nodes/node_work_ledger_append_effect/test_running_path_seam.py tests/unit/scripts/test_application_relation_inventory.py -q --no-cov --tb=line"
+        cwd: "."
+  - id: "dod-omn19609-publisher-delivered-by"
+    description: "AC1 to AC5 are the criteria of the ledger publisher and its launchd agent, which change 6 of the ledger-publisher repository delivers (the publisher module, tests/test_ledger_publish.py with the three falsifier tests of AC1 to AC3, and the ledger-publish launchd files). This pull request, the read-only ledger file export, delivers none of them, so this item only pins them at the live text and proves none; the core package's ticket-contract model has no delivered_by field yet, so the delivery is named here and not by entry. AC4 and AC5 are readings of a running host and of origin/main on two days; this change makes neither reading, so the ticket is not finished by this change. The check pins the contract's shape: every live label is declared at its live hash and the delivering change is named beside the pins. It also runs the ledger export test, which fails at the merge base where the export adapter does not exist, so the must-fail control has a bound check of this change's own that fails there."
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3", "AC4", "AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_omn19609_ac_bindings.py tests/unit/work_ledger_bus/test_ledger_export.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+    supersedes_ac_binding:
+      - item: "dod-omn19609-ac1-same-answer"
+        label: "AC1"
+        reason_kind: no_longer_applicable
+        reason: "The live AC1 of OMN-19609 is about the ledger publisher; the criterion this item was bound to (a narrowed rows read answers as the whole-window read) is no longer on the ticket. The item still runs its own check."
+        retired_by: "q-rebind7417-1710c"
+        retired_at: "2026-12-07T17:20:00Z"
+  - id: "dod-omn19609-omn25856-ac5-pin-test-names-siblings"
+    description: "The OMN-25856 plan-assign pin test no longer claims that no other item binds AC5: two later pin items of that ticket bind AC5 and deliver nothing for it, so the test failed at the dev tip. It names those two siblings and fails when one is renamed or removed, or when any other item binds AC5. The first case failed at origin/dev before this change."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_tenant_plan_assign_effect/test_contract_pin_omn25856.py -q -n 0 --no-cov --tb=line"
+        cwd: "."
+  - id: "dod-omn19609-snapshot-manifest"
+    description: "The snapshot manifest node orders, bounds and hashes the rows of one snapshot_seq, and a restored copy missing a row does not match the live hash. The test file is new to this pull request, so this item is its own evidence and not carried from the merge base. AC1 to AC5 are the criteria of the ledger publisher and its launchd agent; this change delivers none of them, so binds_ac only pins the live labels (already declared by the accepted item above) and the ticket is not finished by this change. The check fails at the merge base because the manifest node does not exist there."
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3", "AC4", "AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_work_ledger_snapshot_compute/test_snapshot_manifest.py -q --no-cov --tb=line"
+        cwd: "."
+  - id: "dod-omn19609-export-watermark-owner-only"
+    description: "The export's watermark file is written with owner-only mode 0600, so the one chmod call of the export adapter never carries a group- or world-readable mode (CodeQL py/overly-permissive-file on the PR head). The test file's new case fails at the prior head, where the watermark was written with mode 0644. This change delivers none of AC1 to AC5 of the ledger publisher; it only closes a scan finding on the export."
+    source: "manual"
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/unit/work_ledger_bus/test_ledger_export.py -q -n 0 --no-cov --tb=line"
         cwd: "."
