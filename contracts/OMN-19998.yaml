@@ -169,6 +169,9 @@ requirements:
     statement: A lab host row may declare lane_env, the variables set in the environment of a lane that runs on the host, so the overlay that declares them loads.
   - id: req-omn19998-job-log-run-id
     statement: A job-log read that gets a 404 on an id that is a run id of the repo names the run's job ids.
+    acceptance:
+      - id: AC1
+        statement: 'AC1: a gateway job-log read answered 404 on an id that is a run id of the repo fails with "this is a run id; its jobs are: <ids>", and a 404 on an id that is no run id keeps "job log not cached: HTTP 404" -- falsifier: uv run --frozen pytest tests/nodes/node_github_repo_gateway_effect/test_job_log_run_id_404.py tests/nodes/node_github_repo_gateway_effect/test_job_log_fill_on_miss.py -q --no-cov -n 0 -p no:randomly'
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -1192,6 +1195,7 @@ dod_evidence:
   - id: dod-omn19998-job-log-run-id
     description: 'A gateway job-log read that gets a 404 on an id that is a run id of the repo fails with "this is a run id; its jobs are: <ids>" (run 46802802764 style input); a 404 on an id that is no run id keeps "job log not cached: HTTP 404". At the merge base the new tests fail; with the change they pass. This scoped proof does not assert the live dev gateway. This change delivers none of the three live criteria AC1 to AC3 of the umbrella ticket; they are delivered by the landing controller work already merged.'
     source: manual
+    binds_ac: [AC1]
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/node_github_repo_gateway_effect/test_job_log_run_id_404.py tests/nodes/node_github_repo_gateway_effect/test_job_log_fill_on_miss.py -q --no-cov -n 0 -p no:randomly
