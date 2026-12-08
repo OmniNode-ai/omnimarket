@@ -9071,6 +9071,7 @@
         "node_pr_landing_tick_orchestrator",
         "node_prove_running_workflow",
         "node_remote_lane_start_orchestrator",
+        "node_settings_store_acl_apply_effect",
         "node_settings_store_provision_effect",
         "node_stability_lane_refresh_effect",
         "node_test_selector_miss_collect_effect",
