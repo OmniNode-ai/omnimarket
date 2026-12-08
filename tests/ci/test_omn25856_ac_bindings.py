@@ -48,3 +48,15 @@ def test_a_missing_pin_is_detected() -> None:
     records = _contract()["context"]["ac_binding_provenance"][PIN_ITEM]
     without_ac5 = {rec["label"] for rec in records if rec["label"] != "AC5"}
     assert without_ac5 != set(LIVE)
+
+
+def test_the_change_that_carries_the_pin_delivers_ac6() -> None:
+    """The pin rides with the AC6 change: the terminal helper must exist.
+
+    Fails on a tree without the change, so the pin is not an always-pass.
+    """
+    from omnimarket.nodes.node_delegation_orchestrator.handlers import (
+        handler_delegation_workflow as handler,
+    )
+
+    assert callable(handler._provider_generation_id)
