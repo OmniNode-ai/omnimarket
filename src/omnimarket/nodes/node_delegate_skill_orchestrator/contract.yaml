@@ -693,6 +693,9 @@ mcp:
       command_topic: "onex.cmd.omnimarket.delegate-skill.v1"
       completed_topic: "onex.evt.omnimarket.delegate-skill-completed.v1"
       failed_topic: "onex.evt.omnimarket.delegate-skill-failed.v1"
+      # core#2412 (OMN-26811): what an invocation may do. A delegation runs a model task and records its
+      # result, so it creates state and can be corrected: write, not read, not destructive.
+      access_class: "write"
 
 metadata:
   transport_type: kafka

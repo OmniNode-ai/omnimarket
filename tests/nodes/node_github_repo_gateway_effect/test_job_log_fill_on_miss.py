@@ -26,6 +26,7 @@ from omnimarket.models.model_github_gateway_io import (
     ModelGithubGatewayResponse,
     ModelJobLogFillResult,
     ModelJobLogTailResult,
+    ModelNotFoundResult,
 )
 from omnimarket.nodes.node_github_repo_gateway_effect.handlers import (
     handler_github_repo_gateway as gateway,
@@ -174,11 +175,28 @@ def test_job_log_fill_names_a_failed_download_instead_of_a_partial_log(
 ):
     _cache_at(tmp_path, monkeypatch)
     transport = RecordedGatewayTransport(
+        [BytesExchange(get(PATH), 502, b"Bad Gateway", 64 * 1024 * 1024, "window")]
+    )
+    _wire_gateway(monkeypatch, transport)
+    with pytest.raises(GitHubTransportError, match="HTTP 502"):
+        _handle(_fill_request())
+    assert not list((tmp_path / "bytes").glob("*.log"))
+
+
+def test_job_log_fill_of_a_missing_log_is_a_typed_not_found_and_caches_nothing(
+    tmp_path, monkeypatch
+):
+    _cache_at(tmp_path, monkeypatch)
+    transport = RecordedGatewayTransport(
         [BytesExchange(get(PATH), 404, b"Not Found", 64 * 1024 * 1024, "window")]
     )
     _wire_gateway(monkeypatch, transport)
-    with pytest.raises(GitHubTransportError):
-        _handle(_fill_request())
+    output = asyncio.run(
+        gateway.HandlerGithubRepoGatewayEffect().handle(_fill_request())
+    )
+    result = cast(ModelGithubGatewayResponse, output.events[0]).result
+    assert isinstance(result, ModelNotFoundResult)
+    assert result.http_status == 404
     assert not list((tmp_path / "bytes").glob("*.log"))
 
 
