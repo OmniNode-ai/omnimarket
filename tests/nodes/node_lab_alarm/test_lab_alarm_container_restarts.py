@@ -155,7 +155,7 @@ def test_container_restarts_a_container_past_its_bound_is_one_alarm_naming_it() 
     assert result.outcome is EnumContainerRestartsOutcome.ALARM
     assert result.alarms == (
         "writer: container writer has restarted 3 times, past its declared bound of 0; "
-        "status restarting",
+        "status restarting; crash: none found",
     )
     assert result.failure == "alarm:container_restarts"
     assert result.census_lane == "dev"
@@ -568,3 +568,52 @@ def test_container_restarts_real_adapters_read_a_manifest_and_a_docker_end_to_en
     result = handler.handle(_command())
     assert result.outcome is EnumContainerRestartsOutcome.ALARM
     assert [line.partition(": ")[0] for line in result.alarms] == ["runtime"]
+
+
+def test_alarm_fix_cause_container_restarts_is_a_declared_fix_cause_source() -> None:
+    from omnimarket.nodes.node_lab_alarm.handlers.alarm_route import (
+        load_alarm_severity_table,
+    )
+    from omnimarket.nodes.node_lab_alarm.models.model_alarm_severity import (
+        EnumAlarmSeverity,
+    )
+
+    table = load_alarm_severity_table()
+    source = next(s for s in table.sources if s.condition == CONDITION)
+    assert source.severity is EnumAlarmSeverity.FIX_CAUSE
+    assert source.cause.strip()
+
+
+def test_alarm_fix_cause_restart_alarm_carries_the_crash_line() -> None:
+    rig = _Rig()
+    rig.healthy()
+    rig.reader.readings["broker"] = (6, "running")
+    rig.reader.crash_lines["broker"] = "Segmentation fault on shard 3 (abort_old_txes)"
+    result = rig.handler.handle(_command())
+    assert result.outcome is EnumContainerRestartsOutcome.ALARM
+    assert result.alarms == (
+        "broker: container broker has restarted 6 times, past its declared bound of 5; "
+        "status running; crash: Segmentation fault on shard 3 (abort_old_txes)",
+    )
+    assert len(rig.channel.posts) == 1, "one FIX-CAUSE post per new condition"
+    assert "Segmentation fault on shard 3" in str(rig.channel.posts[0])
+
+
+def test_alarm_fix_cause_restart_alarm_without_a_crash_line_still_raises() -> None:
+    rig = _Rig()
+    rig.healthy()
+    rig.reader.readings["writer"] = (3, "restarting")
+    result = rig.handler.handle(_command(write=False))
+    assert result.alarms[0].endswith("status restarting; crash: none found")
+
+
+def test_alarm_fix_cause_ssh_reader_reads_the_crash_line_from_the_logs(
+    tmp_path: Path,
+) -> None:
+    command = _docker(
+        tmp_path,
+        'if [ "$1" = logs ]; then printf "ok\\nSegmentation fault at 0x0\\nrestarting\\n"; '
+        'else echo "7 running"; fi',
+    )
+    reader = SshDockerRestartReader(command)
+    assert reader.crash_line("broker", 5.0) == "Segmentation fault at 0x0"
