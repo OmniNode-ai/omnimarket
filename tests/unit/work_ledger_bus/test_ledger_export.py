@@ -4,7 +4,7 @@
 
 RULING 2026-12-05T21:56:28Z: the file is generated from the database so old readers keep working; it is
 read-only and has one writer, the exporter. The exporter appends the rows above its watermark in sequence
-order, replaces the file (the symlink's target, never the link) with mode 0440 under the file judge's own
+order, replaces the file (the symlink's target, never the link) with mode 0400 under the file judge's own
 lock, and never exports a row twice.
 """
 
@@ -69,7 +69,7 @@ def test_the_export_appends_rows_above_the_watermark_read_only(tmp_path: Path) -
     assert link.is_symlink()
     text = target.read_text(encoding="utf-8")
     assert text == HEADER + rows.rows[0][1] + "\n" + rows.rows[1][1] + "\n"
-    assert stat.S_IMODE(target.stat().st_mode) == 0o440
+    assert stat.S_IMODE(target.stat().st_mode) == 0o400
     assert exporter.watermark() == 11
     assert exporter.export_once() == 0
     assert target.read_text(encoding="utf-8") == text

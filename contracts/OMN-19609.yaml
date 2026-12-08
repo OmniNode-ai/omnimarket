@@ -173,7 +173,7 @@ dod_evidence:
         check_value: "uv run pytest tests/test_market_node_runtime_dogfood.py::test_market_node_runtime_dogfood_inventory_classifies_all_entry_points -q --no-cov --tb=line"
         cwd: "."
   - id: "dod-omn19609-ledger-export-read-only"
-    description: "The ledger file is written only by the export pass, which appends rows above its watermark in ledger_seq order and leaves the file mode 0440; the export tests pass on the head."
+    description: "The ledger file is written only by the export pass, which appends rows above its watermark in ledger_seq order and leaves the file mode 0400; the export tests pass on the head."
     source: "manual"
     checks:
       - check_type: "test_passes"
