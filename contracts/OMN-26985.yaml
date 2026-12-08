@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+schema_version: "1.0.0"
+ticket_id: "OMN-26985"
+title: "The lane brief check reads a markdown blockquote of pasted ticket criteria as quoted ticket text, not as an instruction"
+summary: >-
+  The lane brief check reads a markdown blockquote of pasted ticket criteria as quoted ticket text, not as an
+  instruction. The report-path gate that this contract once carried now lives in contracts/OMN-27018.yaml.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: "req-omn26985-report-path-gate"
+    statement: >-
+      A brief that holds a pasted criterion line as a blockquote is read as quoted ticket text.
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: a brief that holds a pasted criterion line as a blockquote gives no problem, the same text as prose still gives one, and a negated mention still passes; the tests are red before the change -- falsifier: the lane-brief skill test file test_lane_brief.py fails before the change and passes after it"
+      - id: "AC2"
+        statement: "AC2: a refusal on a line that starts with > says it is quoted ticket text, and the guard node's own tests pass -- falsifier: the release_plan_guard tests fail before the change and pass after it"
+evidence_requirements: []
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: "dod-omn26985-integration-proof"
+    description: >-
+      The pushed head ran the brief prerequisites tests on a lab host through the lab work runner and exited 0. Hosted CI
+      cannot reach the lab, so only the local Done gate runs this check.
+    source: "manual"
+    execution_scope: "local_done_gate"
+    checks:
+      - check_type: "command"
+        check_value: 'env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26985 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/nodes/node_brief_prerequisites_compute -q --no-cov'
+        cwd: "."
+  - id: "dod-omn26985-retire-ac3"
+    description: >-
+      Hosted shape test bound to AC1 and AC2. The live ticket OMN-26985 carries AC1 and AC2 only; the AC3 binding of
+      dod-omn26985-report-path-gate is retired by entry, and the test fails when an entry is missing or the contract
+      claims a criterion at text other than the live text.
+    source: "manual"
+    binds_ac: ["AC1", "AC2"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/ci/test_omn26985_ac_bindings.py -q -n 0 --no-cov -p no:cacheprovider"
+        cwd: "."
+    supersedes_ac_binding:
+      - item: "dod-omn26985-report-path-gate"
+        label: "AC3"
+        reason_kind: no_longer_applicable
+        reason: "The live ticket OMN-26985 carries AC1 and AC2 only, so AC3 is no longer on it; the item dod-omn26985-report-path-gate moved to contracts/OMN-27018.yaml."
+        retired_by: "q-drift7437-1515cn"
+        retired_at: "2026-12-06T15:50:00Z"
