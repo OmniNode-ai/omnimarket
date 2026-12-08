@@ -1717,12 +1717,20 @@ async def _runner_group_get(run: _Run) -> ModelRepoWriteCompleted:
             + ", ".join(_exposure_field_faults(meta))
             + f"; it held the keys {held}",
         )
+    if restricted and not isinstance(selected, list):
+        # A restricted group whose pinned list is absent is a half-read group: with no list
+        # the verdict would read it as pinning nothing, which can read as unexposed.
+        raise run.refused(
+            EnumRepoWriteRefusal.GITHUB_REFUSED,
+            f"runner group {group_id} on {organization} is restricted to workflows "
+            "but answered a body without a selected_workflows list",
+        )
     return run.completed(
         runner_group=ModelRepoWriteRunnerGroup(
             id=group_id,
             name=name,
             allows_public_repositories=allows_public,
-            restricted_to_selected_workflows=restricted,
+            restricted_to_workflows=restricted,
             selected_workflows=tuple(
                 str(w) for w in (selected if isinstance(selected, list) else ())
             ),

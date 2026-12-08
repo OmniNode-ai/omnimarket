@@ -26,6 +26,11 @@ from omnimarket.handlers.node_overlay_reader import (
     NodeOverlayError,
     load_structured_overlay,
 )
+from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_cold_store import (
+    ColdStoreIO,
+    cold_store_refusals,
+    run_cold_store,
+)
 from omnimarket.nodes.node_host_retention_effect.handlers.host_retention_pass import (
     _Pass,
     describe_error,
@@ -310,6 +315,8 @@ def validate_declarations(
                     f"uv cache {cache.path}: {label} keep_days {rule.keep_days} is below the "
                     f"contract minimum {bounds.min_keep_days}"
                 )
+    if row.cold_store is not None and runs("cold_store"):
+        refusals.extend(cold_store_refusals(row.cold_store, bounds.cold_store))
     return refusals
 
 
@@ -403,6 +410,8 @@ def _age_class(
     protected = [re.compile(pattern) for pattern in age.protected_name_patterns]
     archive_root = archive.root() if age.archive else None
     archive_unavailable_reported = False
+    unarchived_count = 0
+    unarchived_bytes = 0
     for entry in sorted(root.iterdir(), key=lambda item: item.name):
         if out.spent():
             out.errors.append(f"{age.name}: time budget spent")
@@ -452,8 +461,9 @@ def _age_class(
         dest: Path | None = None
         if age.archive:
             if archive_root is None:
-                # One error per class, not per entry: the dry run and the real run both say so.
-                if not archive_unavailable_reported:
+                # One error per class, not per entry. The dry run says a real run would remove
+                # nothing; the real run counts what it kept after the entry loop.
+                if dry_run and not archive_unavailable_reported:
                     out.errors.append(
                         f"{age.name}: archive root unavailable: a real run would "
                         "remove nothing"
@@ -461,6 +471,8 @@ def _age_class(
                     archive_unavailable_reported = True
                 if not dry_run:
                     out.keep(age.name, path, "archive_unavailable")
+                    unarchived_count += 1
+                    unarchived_bytes += tree_bytes(entry)
                     continue
             else:
                 suffix = ".tar.gz" if entry.is_dir() else ".gz"
@@ -507,6 +519,12 @@ def _age_class(
             out.errors.append(f"{entry}: {describe_error(exc)}")
             continue
         out.done(age.name, size, path)
+    if unarchived_count:
+        # One error per class, not per entry: the real run kept these and removed nothing, so the pass must not read ok.
+        out.errors.append(
+            f"{age.name}: archive root unavailable: kept {unarchived_count} entries "
+            f"({unarchived_bytes} bytes), removed nothing"
+        )
 
 
 def _runner_mount(
@@ -745,6 +763,8 @@ def _declared_paths(row: ModelHostRetention) -> list[str]:
         for mount in group.mounts:
             paths.extend(mount.host_root_template.format(id=i) for i in group.ids)
     paths.extend(cache.path for cache in row.uv_caches)
+    if row.cold_store is not None and row.cold_store.archive_target is not None:
+        paths.append(row.cold_store.archive_target)
     return paths
 
 
@@ -759,7 +779,9 @@ class HandlerHostRetention:
         ports: HostRetentionPorts | None = None,
         uid: int | None = None,
         clock: Callable[[], float] = time.monotonic,
+        cold_store_io: ColdStoreIO | None = None,
     ) -> None:
+        self.cold_store_io = cold_store_io
         self.clock = clock
         self.on_removed: Callable[[str, str, int], None] | None = None
         self.now = now
@@ -903,6 +925,21 @@ class HandlerHostRetention:
                     ports=ports,
                     out=out,
                 )
+        if (
+            runs("cold_store")
+            and row.cold_store is not None
+            and bounds.cold_store is not None
+        ):
+            run_cold_store(
+                row.cold_store,
+                bounds.cold_store,
+                host=request.host_name,
+                now=now,
+                uid=self.uid,
+                dry_run=request.dry_run,
+                out=out,
+                io=self.cold_store_io,
+            )
         totals = tuple(
             ModelClassTotals(
                 class_name=name,

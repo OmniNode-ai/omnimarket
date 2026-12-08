@@ -9054,6 +9054,7 @@
         "node_floor_simple_effect",
         "node_goal_scope_admission_compute",
         "node_gpu_power_caps_effect",
+        "node_hook_cloud_send_effect",
         "node_host_down_reading_effect",
         "node_host_drain_effect",
         "node_host_introspection_announce_effect",
@@ -9070,6 +9071,7 @@
         "node_pr_landing_tick_orchestrator",
         "node_prove_running_workflow",
         "node_remote_lane_start_orchestrator",
+        "node_settings_store_acl_apply_effect",
         "node_settings_store_provision_effect",
         "node_stability_lane_refresh_effect",
         "node_test_selector_miss_collect_effect",
@@ -12000,6 +12002,7 @@
         "node_work_ledger_emit_effect",
         "node_work_ledger_query_effect",
         "node_work_ledger_seq_gap_effect",
+        "node_work_ledger_snapshot_compute",
         "node_work_progress_alert_effect",
         "node_worktree_reconcile_effect"
       ],

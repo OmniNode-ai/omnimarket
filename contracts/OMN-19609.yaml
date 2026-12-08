@@ -136,3 +136,11 @@ dod_evidence:
         reason: "The live AC1 of OMN-19609 is about the ledger publisher; the criterion this item was bound to (a narrowed rows read answers as the whole-window read) is no longer on the ticket. The item still runs its own check."
         retired_by: "q-rebind7417-1710c"
         retired_at: "2026-12-07T17:20:00Z"
+  - id: "dod-omn19609-snapshot-manifest"
+    description: "The snapshot manifest node orders, bounds and hashes the rows of one snapshot_seq, and a restored copy missing a row does not match the live hash. The test file is new to this pull request, so this item is its own evidence and not carried from the merge base. AC1 to AC5 are the criteria of the ledger publisher and its launchd agent; this change delivers none of them, so binds_ac only pins the live labels (already declared by the accepted item above) and the ticket is not finished by this change. The check fails at the merge base because the manifest node does not exist there."
+    source: "manual"
+    binds_ac: ["AC1", "AC2", "AC3", "AC4", "AC5"]
+    checks:
+      - check_type: "test_passes"
+        check_value: "uv run pytest tests/nodes/node_work_ledger_snapshot_compute/test_snapshot_manifest.py -q --no-cov --tb=line"
+        cwd: "."
