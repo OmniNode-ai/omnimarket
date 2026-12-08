@@ -27,6 +27,9 @@ ADAPTER_MARKER = (
 ADAPTER_SOURCE = Path(__file__).with_name(ADAPTER_NAME)
 ADAPTER_SHA256 = hashlib.sha256(ADAPTER_SOURCE.read_bytes()).hexdigest()
 _CACHE_ENV = "PREPUSH_SNAPSHOT_CACHE_ROOT"
+# Each prepared entry is about 1.1G (tree plus venv); an unbounded cache filled a
+# lab host root disk (OMN-24613). Keep the newest this-many entries.
+KEEP_PREPARED_ENTRIES = 10
 
 BOOTSTRAP = """#!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2025 OmniNode.ai Inc.
@@ -226,6 +229,27 @@ def _cache_root() -> Path:
     ).expanduser()
 
 
+def prune_cache(*, cache_root: Path, keep_entry: Path, root: Path) -> list[Path]:
+    """Remove all but the newest KEEP_PREPARED_ENTRIES entries; never keep_entry."""
+    entries = sorted(
+        (p for p in cache_root.iterdir() if p.is_dir() and not p.is_symlink()),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    survivors = {keep_entry, *entries[:KEEP_PREPARED_ENTRIES]}
+    removed = [p for p in entries if p not in survivors]
+    for old in removed:
+        shutil.rmtree(old, ignore_errors=True)
+    if removed:
+        # Each tree was a git worktree of some clone; drop the dangling records.
+        subprocess.run(
+            ["git", "-C", str(root), "worktree", "prune"],
+            capture_output=True,
+            check=False,
+        )
+    return removed
+
+
 def _lock_hash(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -367,6 +391,7 @@ def prepare(*, cwd: Path, local_sha: str) -> Path:
             + "\n",
             encoding="utf-8",
         )
+        prune_cache(cache_root=entry.parent, keep_entry=entry, root=root)
         return entry
     except Exception:
         subprocess.run(
