@@ -22,7 +22,7 @@ acceptance:
     - '{answer}'
     environment:
       path: uv.lock
-      sha256: 68c058244623f9bc1bd05a8a48dd4c3e3b0ef424422db314494f598542a7206a
+      sha256: 39ba9d64ca3699582d40b3c56827b3bc94ae5f338b955f8441aa699f6e3a7802
     expected_exit: 0
     target: src/omnibase_core/models/node_metadata/model_node_core_metadata_class.py
     patch:
