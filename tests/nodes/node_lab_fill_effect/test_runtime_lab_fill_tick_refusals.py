@@ -126,7 +126,9 @@ def test_an_overlay_written_before_work_sources_loads_and_refuses_naming_them(
     document.pop("work_sources")
     document["approved_work_path"] = str(tmp_path / "retired-approved-work.json")
     ModelLabFillTickOverlay.model_validate(document)
-    overlay_file = tmp_path / "overlays" / "node_lab_fill_effect" / "overlay.yaml"
+    overlay_file = (
+        Path(env["ONEX_SKILL_OVERLAY_ROOTS"]) / "node_lab_fill_effect" / "overlay.yaml"
+    )
     overlay_file.write_text(yaml.safe_dump(document), encoding="utf-8")
     code, out, err, runner = run(env, tmp_path)
     assert code == 69
@@ -173,7 +175,9 @@ def test_an_invalid_overlay_names_only_its_error_type(tmp_path: Path) -> None:
     """The control: an overlay that loads wrong may hold private values, so only the type is written."""
     env = write_unit(tmp_path)
     write_snapshot(tmp_path)
-    overlay_file = tmp_path / "overlays" / "node_lab_fill_effect" / "overlay.yaml"
+    overlay_file = (
+        Path(env["ONEX_SKILL_OVERLAY_ROOTS"]) / "node_lab_fill_effect" / "overlay.yaml"
+    )
     overlay_file.write_text("parent: SECRET-VALUE-9\n", encoding="utf-8")
     code, _, err, _ = run(env, tmp_path)
     assert code == 78
@@ -184,7 +188,9 @@ def test_an_invalid_overlay_names_only_its_error_type(tmp_path: Path) -> None:
 def test_an_overlay_that_does_not_load_is_exit_78(tmp_path: Path) -> None:
     env = write_unit(tmp_path)
     write_snapshot(tmp_path)
-    overlay_file = tmp_path / "overlays" / "node_lab_fill_effect" / "overlay.yaml"
+    overlay_file = (
+        Path(env["ONEX_SKILL_OVERLAY_ROOTS"]) / "node_lab_fill_effect" / "overlay.yaml"
+    )
     overlay_file.write_text("parent: orchestrator-bb1a\n", encoding="utf-8")
     code, out, err, runner = run(env, tmp_path)
     assert code == 78
@@ -199,3 +205,77 @@ def test_no_overlay_root_is_exit_78(tmp_path: Path) -> None:
     assert code == 78
     assert "REFUSED reason=overlay" in err
     assert runner.calls == []
+
+
+def _heartbeat(tmp_path: Path) -> dict[str, object]:
+    return json.loads((tmp_path / "state" / "last-run.json").read_text("utf-8"))
+
+
+def test_a_refusal_writes_its_source_and_reason_into_the_heartbeat(
+    tmp_path: Path,
+) -> None:
+    """Two weeks of refusals read as 'refused-or-failed' with nothing to say which input was gone."""
+    env = write_unit(tmp_path)
+    write_snapshot(tmp_path)
+    code, _, _, _ = run(env, tmp_path, age_s=MAX_AGE_S + 1)
+    assert code == 69
+    heartbeat = _heartbeat(tmp_path)
+    assert heartbeat["source"] == "pool-snapshot"
+    assert "stale" in str(heartbeat["reason"])
+    assert heartbeat["consecutive_refused"] == 1
+
+
+def test_a_missing_integration_ledger_names_itself_in_the_heartbeat(
+    tmp_path: Path,
+) -> None:
+    env = write_unit(tmp_path)
+    write_snapshot(tmp_path)
+    overlay_file = (
+        Path(env["ONEX_SKILL_OVERLAY_ROOTS"]) / "node_lab_fill_effect" / "overlay.yaml"
+    )
+    document = yaml.safe_load(overlay_file.read_text("utf-8"))
+    document["work_sources"]["integration_ledger"] = {
+        "path": str(tmp_path / "no-such-integration-ledger"),
+        "max_age_seconds": 3600,
+    }
+    overlay_file.write_text(yaml.safe_dump(document), encoding="utf-8")
+    code, out, _, runner = run(env, tmp_path)
+    assert code == 69
+    assert out == ""
+    assert runner.calls == []
+    heartbeat = _heartbeat(tmp_path)
+    assert heartbeat["source"] == "integration-ledger"
+    assert heartbeat["status"] == "refused"
+    assert heartbeat["exit_code"] == 69
+    assert heartbeat["reason"]
+
+
+def test_the_third_consecutive_refusal_opens_the_host_alarm(tmp_path: Path) -> None:
+    env = write_unit(tmp_path)
+    write_snapshot(tmp_path)
+    alarm = tmp_path / "state" / "alarm-open.json"
+    for tick in (1, 2):
+        run(env, tmp_path, age_s=MAX_AGE_S + 1)
+        assert _heartbeat(tmp_path)["consecutive_refused"] == tick
+        assert not alarm.exists()
+    code, _, err, _ = run(env, tmp_path, age_s=MAX_AGE_S + 1)
+    assert code == 69
+    assert _heartbeat(tmp_path)["consecutive_refused"] == 3
+    opened = json.loads(alarm.read_text("utf-8"))
+    assert opened["source"] == "pool-snapshot"
+    assert opened["consecutive_refused"] == 3
+    assert "ALARM" in err
+
+
+def test_a_pass_that_runs_resets_the_streak_and_closes_the_alarm(
+    tmp_path: Path,
+) -> None:
+    env = write_unit(tmp_path)
+    write_snapshot(tmp_path)
+    for _ in range(3):
+        run(env, tmp_path, age_s=MAX_AGE_S + 1)
+    assert (tmp_path / "state" / "alarm-open.json").exists()
+    code, _, _, _ = run(env, tmp_path)
+    assert code == 0
+    assert _heartbeat(tmp_path)["consecutive_refused"] == 0
+    assert not (tmp_path / "state" / "alarm-open.json").exists()

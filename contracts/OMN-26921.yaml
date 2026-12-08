@@ -1,0 +1,74 @@
+schema_version: 1.0.0
+ticket_id: OMN-26921
+title: The progress board reads the same delegation check runs the scheduled lab run records
+summary: The beta board reads each delegation check from its newest scheduled run event, shows that run's id and time on the row, and reads a run past the probe's declared freshness as stale instead of unread. The first publish after the change is compared with the newest scheduled run on the lab.
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+  - id: req-omn26921-board-reads-scheduled-run
+    statement: The board's delegation rows take their verdict from the newest scheduled run, show its run id and time, and read stale when that run is older than the probe's declared freshness.
+    acceptance:
+      - id: AC1
+        statement: "AC1: the board's delegation rows read their verdict from the newest scheduled ten-check run (the same records the lab run writes, through their declared reader), with the run id and time shown on each row -- falsifier: the board shows a check red whose newest scheduled run passed, or shows no run id"
+      - id: AC2
+        statement: "AC2: a check whose newest scheduled run is older than its declared freshness reads stale on the board, not green or red -- falsifier: a check with no run in its window shows green or red"
+      - id: AC3
+        statement: "AC3: after the change is published, the board and the newest scheduled run agree on all ten checks -- falsifier: any check differs between the two in the first publish after the change"
+evidence_requirements:
+  - kind: tests
+    description: The scheduled-run reading tests fail at origin/dev and pass at the pushed head.
+    command: uv run pytest tests/nodes/node_beta_board_effect -q --no-cov -p no:cacheprovider
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn26921-run-id-and-time
+    description: "AC1: the rendered row carries the newest scheduled run's id and time, and the verdict is that run's."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_beta_board_effect/test_scheduled_run_reading.py -k "run_id or newest_scheduled or ten_of_ten or pass_beats" -q --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn26921-stale
+    description: "AC2: a run past the declared freshness reads stale, whatever its verdict."
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_beta_board_effect -k "stale" -q --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn26921-ten-agree
+    description: "AC3: fed one scheduled run of ten, the board reads all ten checks as that run recorded them. The live comparison of the first publish after merge is a post-merge read."
+    source: manual
+    binds_ac: [AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_beta_board_effect/test_scheduled_run_reading.py -k "verdict_of_the_newest_scheduled_run" -q --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn26921-newest-run-decides
+    description: "AC1, AC3: a newest scheduled run with no pass or fail verdict reads unread with its run id, and an older pass or fail inside its freshness never stands in for it."
+    source: manual
+    binds_ac: [AC1, AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_beta_board_effect -k "hidden_by_an_older_pass or unmeasured_newest_run" -q --no-cov -p no:cacheprovider
+        cwd: .
+  - id: dod-omn26921-status-timeout-own-cause
+    description: "AC1: the records the board reads carry a gateway status poll timeout as its own NOT_MEASURED cause (gateway-status-timeout), so a check the saturated dev gateway left unmeasured on 2026-12-05 is told apart from a check failure; the status poll has its own cap (overlay status_timeout_s) that defaults to the responder cap. The tests fail at origin/dev and pass at the pushed head."
+    source: manual
+    binds_ac: [AC1]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_gateway_checks.py tests/nodes/node_delegation_check_probe_effect/test_delegation_check_probe_node.py -q --no-cov -n 0 -p no:randomly -k "status"
+        cwd: .
+  - id: dod-omn26921-integration-proof
+    description: 'Run the beta board tests on a lab host at the pushed head. Hosted CI cannot reach the lab, so only the local Done gate runs this unbound check. It binds no acceptance criterion.'
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --bus-lane dev --omnibase-path "${OMNI_HOME:?}" --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26921 --kind test --timeout 600 -- uv run --frozen pytest tests/nodes/node_beta_board_effect -q --no-cov -n 0 -p no:randomly
+        cwd: .

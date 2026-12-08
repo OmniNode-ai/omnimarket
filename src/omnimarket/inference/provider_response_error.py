@@ -45,7 +45,6 @@ TWO CONSUMERS, ONE PARSE
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Mapping
 from typing import Any
@@ -53,6 +52,21 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from omnimarket.enums.enum_delegation_failure_class import EnumDelegationFailureClass
+from omnimarket.handlers.provider_no_retry_marker import (
+    NO_RETRY_MARKER,
+    mark_do_not_retry,
+    provider_said_do_not_retry,
+)
+from omnimarket.handlers.provider_refusal_classification import (
+    _ACCOUNT_REFUSAL_KINDS,
+    describe_provider_refusal,
+    provider_refusal_kind,
+)
+from omnimarket.handlers.provider_secret_scrubbing import (
+    provider_message_from_text,
+    scrub_secrets,
+    secrets_from_headers,
+)
 
 #: Tokens in the vendor's ``code`` / ``error_type`` that name a throttle.
 _RATE_LIMIT_TOKENS: frozenset[str] = frozenset({"rate", "throttl", "quota"})
@@ -94,7 +108,7 @@ class ModelProviderResponseError(BaseModel):
             detail.append(f"error_type={self.error_type}")
         detail.append(f"failure_class={self.failure_class.value}")
         suffix = f" ({', '.join(detail)})"
-        return f"{IN_BODY_ERROR_MESSAGE_PREFIX}: {self.message}{suffix}"
+        return f"{IN_BODY_ERROR_MESSAGE_PREFIX}: {scrub_secrets(self.message)}{suffix}"
 
     @property
     def failure_class(self) -> EnumDelegationFailureClass:
@@ -182,17 +196,15 @@ def failure_class_for_status(
     a caller keeps whatever fallback it already had rather than inheriting one
     from here.
     """
-    text = detail or ""
-    if status_code == 402:
+    kind = provider_refusal_kind(status_code, detail)
+    if kind == "billing":
         return EnumDelegationFailureClass.PROVIDER_BILLING
-    if status_code in (400, 403) and _BILLING_TEXT.search(text):
-        return EnumDelegationFailureClass.PROVIDER_BILLING
-    if status_code == 429:
+    if kind in ("rate_limit", "daily_quota"):
         return EnumDelegationFailureClass.RATE_LIMITED
-    if status_code in (401, 403):
+    if kind == "bad_key":
         return EnumDelegationFailureClass.PROVIDER_AUTH_FAILED
-    if status_code == 400 and _INVALID_KEY_TEXT.search(text):
-        return EnumDelegationFailureClass.PROVIDER_AUTH_FAILED
+    if kind in _ACCOUNT_REFUSAL_KINDS:
+        return EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED
     if status_code == 404:
         return EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND
     return None
@@ -208,117 +220,10 @@ TYPED_PROVIDER_REFUSAL_CLASSES: frozenset[EnumDelegationFailureClass] = frozense
     {
         EnumDelegationFailureClass.PROVIDER_AUTH_FAILED,
         EnumDelegationFailureClass.PROVIDER_BILLING,
+        EnumDelegationFailureClass.PROVIDER_ACCOUNT_REFUSED,
         EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND,
     }
 )
-
-#: Words a provider uses when it refuses on the account's money, read only on a
-#: 400/403 (see :func:`failure_class_for_status`).
-_BILLING_TEXT: re.Pattern[str] = re.compile(
-    r"prepa(?:id|yment)|credits?\b.{0,40}\b(?:exhausted|depleted|empty|balance|"
-    r"insufficient|remaining|run out)|insufficient\s+(?:balance|credits?|funds)|"
-    r"out of credits|no credits|payment required|billing account|"
-    r"billing (?:is not|to be|has been|not) (?:enabled|disabled|active)|"
-    r"requires billing",
-    re.IGNORECASE,
-)
-
-#: How a provider says the key itself is bad on a 400 (Google: "API key not
-#: valid. Please pass a valid API key.", reason ``API_KEY_INVALID``).
-_INVALID_KEY_TEXT: re.Pattern[str] = re.compile(
-    r"api[ _-]?key[^.\n]{0,40}(?:not valid|invalid|expired)|"
-    r"invalid[^.\n]{0,20}api[ _-]?key|api_key_invalid|pass a valid api key",
-    re.IGNORECASE,
-)
-
-#: Shapes of a credential that must never survive into a message, even though a
-#: provider's own error text is not expected to echo one.
-_SECRET_SHAPES: re.Pattern[str] = re.compile(
-    r"AIza[0-9A-Za-z_\-]{20,}|sk-[A-Za-z0-9_\-]{16,}|"
-    r"(?i:bearer)\s+[A-Za-z0-9._\-]{8,}|(?i:(?:api_?key|key)=)[^&\s\"']+"
-)
-
-#: Bound on the provider text a message carries, so a large HTML error page
-#: cannot swamp a receipt.
-_MAX_PROVIDER_TEXT_CHARS = 1000
-
-
-def scrub_secrets(text: str) -> str:
-    """Replace anything shaped like a credential with a placeholder."""
-    return _SECRET_SHAPES.sub("[redacted]", text)
-
-
-def provider_message_from_text(text: str | None) -> str | None:
-    """The provider's own error sentence out of a raw error body, or ``None``.
-
-    Reads the OpenAI shape (``{"error": {"message": ...}}``), Google's
-    OpenAI-compatible shape (the same object wrapped in a one-element list) and a
-    bare ``{"message": ...}``. A body that is not JSON is returned stripped and
-    bounded, since that text is still what the provider said. Credential shapes
-    are scrubbed either way.
-    """
-    if not text or not text.strip():
-        return None
-    raw = text.strip()
-    try:
-        body: Any = json.loads(raw)
-    except ValueError:
-        return scrub_secrets(raw[:_MAX_PROVIDER_TEXT_CHARS])
-    if isinstance(body, list) and body:
-        body = body[0]
-    if isinstance(body, Mapping):
-        error = body.get("error")
-        if isinstance(error, Mapping) and isinstance(error.get("message"), str):
-            message = error["message"].strip()
-        elif isinstance(body.get("message"), str):
-            message = body["message"].strip()
-        else:
-            message = ""
-        if message:
-            return scrub_secrets(message[:_MAX_PROVIDER_TEXT_CHARS])
-    return scrub_secrets(raw[:_MAX_PROVIDER_TEXT_CHARS])
-
-
-_REFUSAL_REMEDIATION: dict[EnumDelegationFailureClass, str] = {
-    EnumDelegationFailureClass.PROVIDER_BILLING: (
-        "The provider refused on your account's billing. The key is yours and so "
-        "is the bill: add credits or enable billing on that provider account, "
-        "then retry. Retrying before that cannot succeed."
-    ),
-    EnumDelegationFailureClass.PROVIDER_MODEL_NOT_FOUND: (
-        "The provider does not offer this model to this key. The route "
-        "re-resolves its model from the provider's own model list once; if this "
-        "is still the answer, re-register the key with 'onex secret set' to pick "
-        "a model the key can use."
-    ),
-    EnumDelegationFailureClass.PROVIDER_AUTH_FAILED: (
-        "The provider rejected the key. Replace it with one the provider "
-        "accepts, then retry."
-    ),
-}
-
-
-def describe_provider_refusal(
-    failure_class: EnumDelegationFailureClass,
-    *,
-    status_code: int | None,
-    provider_text: str | None,
-    model_id: str | None = None,
-) -> str:
-    """The plain message a typed provider refusal carries to the receipt and CLI.
-
-    Starts with the class name in capitals so the refusal is recognisable in any
-    text channel, carries the provider's own words verbatim (credential shapes
-    scrubbed), and ends with what the customer can do about it.
-    """
-    status = f"HTTP {status_code}" if status_code is not None else "provider error"
-    model = f" for model {model_id!r}" if model_id else ""
-    said = provider_message_from_text(provider_text)
-    quoted = f' The provider said: "{said}".' if said else ""
-    remedy = _REFUSAL_REMEDIATION.get(failure_class, "")
-    return (
-        f"{failure_class.value.upper()} ({status}{model}):{quoted} {remedy}"
-    ).strip()
 
 
 def provider_error_from_body(
@@ -369,12 +274,17 @@ def provider_error_from_body(
 
 
 __all__: list[str] = [
+    "NO_RETRY_MARKER",
     "TYPED_PROVIDER_REFUSAL_CLASSES",
     "ModelProviderResponseError",
     "describe_provider_refusal",
     "failure_class_for_status",
+    "mark_do_not_retry",
     "provider_error_from_body",
     "provider_failure_class_from_error_message",
     "provider_message_from_text",
+    "provider_refusal_kind",
+    "provider_said_do_not_retry",
     "scrub_secrets",
+    "secrets_from_headers",
 ]

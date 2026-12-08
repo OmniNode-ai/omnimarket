@@ -63,3 +63,26 @@ def test_the_reducer_config_carries_the_chain_from_the_top_level_key() -> None:
     config = overlay.reducer_config()
     assert config.help_tiers == overlay.help_tiers
     assert config.repeat_bound == overlay.reducer.repeat_bound
+
+
+def test_a_document_without_worker_start_loads_as_overlays_main_holds_it() -> None:
+    """The deployed settings document predates the launch settings; Overlay Main Load reads it through this model."""
+    document = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+    del document["worker_start"]
+    overlay = ModelLaneWorkOrchestratorOverlay.model_validate(document)
+    assert overlay.worker_start is None
+
+
+def test_a_start_with_no_worker_start_document_is_refused_with_no_worker() -> None:
+    from tests.unit.nodes.node_lane_work_orchestrator.rig_lane_work import (
+        Rig,
+        make_orchestrator,
+    )
+
+    document = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+    del document["worker_start"]
+    overlay = ModelLaneWorkOrchestratorOverlay.model_validate(document)
+    rig = Rig(orchestrator=make_orchestrator(overlay=overlay))
+    result = rig.send("start", worker_tier="claude-medium")
+    assert result.outcome == "refused"
+    assert (result.refusal or "").startswith("worker_start_unset")

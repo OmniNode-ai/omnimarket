@@ -178,7 +178,14 @@ secrets:
       Slack channel id the stall alert is posted to (#omninode-notifications,
       C08PRL6BRQE). Resolved at the effect boundary through the canonical
       secret-store resolver -- never an env read in a handler, never a literal.
-    required: true
+      NOT required for attachment (OMN-19998): the runtime's required-secret gate
+      removes a contract whose required secret is absent from its consumer group,
+      and the health monitor then counts it as a projection with no consumer. On
+      the omni-201 integration runtime (no SLACK_CHANNEL_ID in the container) that
+      held projection_attachment DEGRADED and the container unhealthy for days.
+      An absent channel is owned at the effect boundary instead: the decision is
+      recorded undelivered, by secret name, on the terminal event and logged.
+    required: false
 
 event_bus:
   subscribe_topics:
@@ -196,6 +203,10 @@ externally_consumed_topics:
   - onex.evt.omnimarket.consumer-flow-stall-alert-evaluated.v1
 
 dod_evidence:
+  - test: tests/test_omn19998_stall_alert_attaches_without_channel.py::test_the_channel_secret_does_not_gate_attachment
+    description: "OMN-19998 — the channel secret is not required, so a lane with no SLACK_CHANNEL_ID still attaches the consumer instead of reading projection_attachment DEGRADED"
+  - test: tests/test_omn19998_stall_alert_attaches_without_channel.py::test_no_channel_records_the_alert_undelivered_by_name
+    description: "OMN-19998 — with no channel the decision is recorded undelivered naming SLACK_CHANNEL_ID, never swallowed"
   - test: tests/test_omn16778_stall_alert_self_assembly.py::test_the_applied_event_payload_validates_as_the_declared_input_model
     description: "AC1 RED->GREEN — the payload the projection actually publishes reaches the handler instead of raising 8 validation errors"
   - test: tests/test_omn16875_applied_event_producer_consumer_pin.py::test_the_real_writer_output_validates_as_the_declared_consumer_input_model

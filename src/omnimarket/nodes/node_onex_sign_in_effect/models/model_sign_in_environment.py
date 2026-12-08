@@ -32,3 +32,15 @@ class ModelSignInEnvironment(BaseModel):
     # through. Unset means the dashboard address itself.
     dashboard_sign_in: str | None = Field(default=None, min_length=1)
     gateway: str = Field(min_length=1)
+    # What a person is told the environment is (OMN-26620 AC55).
+    label: str | None = Field(default=None, min_length=1)
+
+    @property
+    def display_name(self) -> str:
+        """The service in plain words; the name when none are declared."""
+        return self.label or self.name
+
+    @property
+    def explained_name(self) -> str:
+        """The name a person types, with what it means beside it."""
+        return f"{self.name} ({self.label})" if self.label else self.name

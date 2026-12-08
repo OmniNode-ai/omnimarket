@@ -1,0 +1,74 @@
+---
+schema_version: "1.0.0"
+ticket_id: OMN-27005
+title: "OMN-27005: content.captured is published whole, with no redaction step"
+summary: "The omnimarket slice of OMN-27005 under operator RULING 2026-12-06T22:19:23Z: the emit registry routes content.captured as passthrough, so the full payload crosses unchanged. The omniclaude registry projection follows in its own change."
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn27005-ac3-binding:
+    - label: "AC1"
+      criterion_hash: "072d143d2e2695688f0b8e4e18ff17972ec156a32392117b8fc595ffdbb2057b"
+      proposed_by: "lane=q-hk7461-0950c"
+      accepted_by: "lane=q-hk7461-1450c"
+      accepted_at: "2026-12-07T15:12:00Z"
+    - label: "AC2"
+      criterion_hash: "17cf21ecb99fd5edf4b8d8277f87b9e584cd651e27216bb779910dd3639abedd"
+      proposed_by: "lane=q-hk7461-0950c"
+      accepted_by: "lane=q-hk7461-1450c"
+      accepted_at: "2026-12-07T15:12:00Z"
+    - label: "AC3"
+      criterion_hash: "2e301e84699765d9c6ee972e1d3b213f579563ea458e979691d5d050ad215d2d"
+      proposed_by: "lane=q-hk7461-0950c"
+      accepted_by: "lane=q-hk7461-1450c"
+      accepted_at: "2026-12-07T15:12:00Z"
+requirements:
+  - id: req-omn27005-full-payload
+    statement: Team hook capture stores the full payload of every hook event, with no redaction step.
+    acceptance:
+      - id: AC1
+        statement: "AC1: hook capture events carry the full prompt and tool payload unmodified, so a planted test string in a prompt and in a tool payload arrives byte for byte in the content.captured record -- falsifier: uv run pytest tests/unit/nodes/node_event_emit_effect/test_content_redact_before_emit_omn24062.py -q --no-cov -k full_payload fails at the merge base of omnimarket#7454 and passes at its head"
+      - id: AC2
+        statement: "AC2: no redaction step and no redaction_state field exists in the capture path, so the emit registry declares no redact_capture transform for content.captured -- falsifier: uv run pytest tests/unit/nodes/node_event_emit_effect/test_content_redact_before_emit_omn24062.py -q --no-cov -k passthrough fails at the merge base of omnimarket#7454 and passes at its head"
+evidence_requirements:
+  - kind: tests
+    description: "The routed-transform tests fail on a redacted or digest-only payload and pass with the passthrough route."
+    command: uv run pytest tests/unit/nodes/node_event_emit_effect/test_content_redact_before_emit_omn24062.py -q --no-cov
+emergency_bypass:
+  enabled: false
+  justification: ""
+  follow_up_ticket_id: ""
+dod_evidence:
+  - id: dod-omn27005-full-payload-route
+    description: "Regression guard, unbound: the route the emit path resolves for content.captured is passthrough, and every planted credential fixture, a command and a 70,000-character item cross unchanged with no marker, no redaction_state and no digest. The route merged in omnimarket#7454 and is already at the merge base, so these tests pass there and cannot be bound to a criterion that the merge-base control must see fail."
+    source: manual
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_event_emit_effect/test_content_redact_before_emit_omn24062.py tests/unit/nodes/test_golden_chain_session_content_omn19550.py -q --no-cov
+        cwd: .
+  - id: dod-omn27005-deploy-checkout
+    description: "Deploy-gate evidence: the change edits one registry entry and tests; no topic, migration or image is added. The route tests run at the checkout on a hosted runner."
+    source: manual
+    execution_scope: hosted_and_local
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/unit/nodes/node_event_emit_effect/test_content_capture_omn19550.py -q --no-cov
+        cwd: .
+  - id: dod-omn27005-integration-proof
+    description: "Run the full-payload route tests on a lab host at the pushed head; the local Done gate runs this unbound check."
+    source: manual
+    execution_scope: local_done_gate
+    checks:
+      - check_type: command
+        check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-27005 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/unit/nodes/node_event_emit_effect/test_content_redact_before_emit_omn24062.py tests/unit/nodes/test_golden_chain_session_content_omn19550.py -q --no-cov
+        cwd: .
+  - id: dod-omn27005-ac3-binding
+    description: "Pins AC1, AC2 and AC3 at their live hashes; this item is the one that fails at the merge base (the contract it reads is added here). AC1 and AC2 behaviour merged in omnimarket#7454 and is guarded by the unbound route item. AC3 is on the live ticket and this change delivers only its omnimarket side: the emit registry passes content.captured whole, which the AC1 and AC2 route tests prove. The lab-host hook to cloud ingest readback is not run by this change; the criterion is pinned here at its live hash so the hand-off judges it, and a shape test fails when a live criterion has no accepted pin or a pin is stale. The omniclaude registry projection follows in its own change."
+    source: manual
+    binds_ac: [AC1, AC2, AC3]
+    checks:
+      - check_type: test_passes
+        check_value: uv run pytest tests/ci/test_omn27005_ac_bindings.py -q -n 0 --no-cov -p no:cacheprovider
+        cwd: .

@@ -16,7 +16,7 @@ class ModelLaneCollectionLane(BaseModel):
     compose_project: str = Field(
         ...,
         min_length=1,
-        description="docker compose project label identifying the lane.",
+        description="Compose project label identifying the lane.",
     )
     optional: bool = Field(
         default=False,

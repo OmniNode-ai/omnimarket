@@ -1,0 +1,96 @@
+# SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
+# SPDX-License-Identifier: MIT
+#
+# ONEX Node Contract
+# Node: NodeLaneWorkWorkerBriefCompute (OMN-26698)
+#
+# Builds the brief file a lane work worker reads, from the red being worked:
+#
+#   handle(ModelWorkerBriefRequest) -> ModelWorkerBriefResult
+#
+# Pure: no clock, no model, no file written. The start-worker step of the lane work orchestrator writes
+# brief_text under brief_file_name. The task line and the standing rules are overlay values
+# (overlay.example.yaml is the bootstrap; the settings store row replaces it); no host, path, sha or secret
+# is a value of this node.
+name: "node_lane_work_worker_brief_compute"
+contract_name: "node_lane_work_worker_brief_compute"
+node_name: "node_lane_work_worker_brief_compute"
+lifecycle: experimental
+node_type: "COMPUTE_GENERIC"
+contract_version:
+  major: 0
+  minor: 1
+  patch: 0
+node_version:
+  major: 0
+  minor: 1
+  patch: 0
+description: >
+  Worker brief generator: renders the brief of a lane work worker from the repository, pull request, ticket,
+  head, failing check and the classifier's verdict, followed by the standing rules of the overlay.
+input_model:
+  name: "ModelWorkerBriefRequest"
+  module: "omnimarket.nodes.node_lane_work_worker_brief_compute.models.model_worker_brief_request"
+  description: "The red change, the failing check and the classifier's verdict."
+output_model:
+  name: "ModelWorkerBriefResult"
+  module: "omnimarket.nodes.node_lane_work_worker_brief_compute.models.model_worker_brief_result"
+  description: "The brief text, the file name to write it under and its digest."
+handler:
+  module: "omnimarket.nodes.node_lane_work_worker_brief_compute.handlers.handler_lane_work_worker_brief"
+  class: "HandlerLaneWorkWorkerBrief"
+  input_model: "omnimarket.nodes.node_lane_work_worker_brief_compute.models.model_worker_brief_request.ModelWorkerBriefRequest"
+  output_model: "omnimarket.nodes.node_lane_work_worker_brief_compute.models.model_worker_brief_result.ModelWorkerBriefResult"
+handler_routing:
+  routing_strategy: "operation_match"
+  default_handler: "omnimarket.nodes.node_lane_work_worker_brief_compute.handlers.handler_lane_work_worker_brief:HandlerLaneWorkWorkerBrief"
+  handlers:
+    - operation: "build_lane_work_worker_brief"
+      handler:
+        name: "HandlerLaneWorkWorkerBrief"
+        module: "omnimarket.nodes.node_lane_work_worker_brief_compute.handlers.handler_lane_work_worker_brief"
+terminal_event: onex.evt.omnimarket.lane-work-worker-brief-built.v1
+runtime_dispatch:
+  command_topic: onex.cmd.omnimarket.lane-work-worker-brief-requested.v1
+event_bus:
+  version:
+    major: 1
+    minor: 0
+    patch: 0
+  subscribe_topics:
+    - onex.cmd.omnimarket.lane-work-worker-brief-requested.v1
+  publish_topics:
+    - onex.evt.omnimarket.lane-work-worker-brief-built.v1
+published_events:
+  - event_type: "WorkerBriefResult"
+    topic: onex.evt.omnimarket.lane-work-worker-brief-built.v1
+    description: "The worker brief for one red change."
+externally_consumed_topics:
+  - onex.evt.omnimarket.lane-work-worker-brief-built.v1
+# The overlay is optional for the node to load: every setting has its tested value in overlay.example.yaml.
+overlay:
+  required: false
+descriptor:
+  node_archetype: compute
+  purity: impure  # reads the bound overlay file; writes nothing
+  idempotent: true
+  timeout_ms: 1000
+  runtime_profiles: [main]
+runtime_profiles: [main]
+broker_acl_grants:
+- principal: "${ONEX_ACL_RUNTIME_PRINCIPAL}"
+  grants:
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lane-work-worker-brief-requested.v1, operation: READ}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.cmd.omnimarket.lane-work-worker-brief-requested.v1, operation: DESCRIBE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lane-work-worker-brief-built.v1, operation: WRITE}
+  - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.lane-work-worker-brief-built.v1, operation: DESCRIBE}
+replay:
+  deterministic: true
+metadata:
+  transport_type: inmemory
+  description: "Worker brief generator for the lane work orchestrator."
+  author: "OmniNode Team"
+  license: "MIT"
+  created: "2026-12-02"
+  tags: [compute, lane-work, brief]
+  related_tickets: ["OMN-26698"]
