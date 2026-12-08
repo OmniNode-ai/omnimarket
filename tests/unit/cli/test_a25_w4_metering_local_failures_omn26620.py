@@ -33,8 +33,9 @@ import pytest
 from click.testing import CliRunner, Result
 from omnibase_core.errors.model_onex_error import ModelOnexError
 
-from omnimarket.cli import cli_failure, cli_metering
+from omnimarket.cli import cli_metering
 from omnimarket.cli.cli_local import dashboard_command, local_group
+from omnimarket.handlers import cli_failure
 from omnimarket.handlers import local_settings_file as settings_file
 from omnimarket.local_deployment.tenant_identity import (
     LOCAL_DEPLOYMENT_IDENTITY_TABLE,

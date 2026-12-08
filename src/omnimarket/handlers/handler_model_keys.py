@@ -32,8 +32,7 @@ from typing import Any, Literal
 
 from pydantic import SecretStr, ValidationError
 
-from omnimarket.cli import cli_failure
-from omnimarket.handlers import model_key_add
+from omnimarket.handlers import cli_failure, model_key_add
 from omnimarket.handlers import openai_compatible_endpoint as endpoints
 from omnimarket.handlers.model_check_progress import while_checking
 from omnimarket.handlers.model_key_words import key_check_refusal, model_not_chosen_line

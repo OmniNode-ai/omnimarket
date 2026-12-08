@@ -19,7 +19,7 @@ from pathlib import Path
 import click
 import pytest
 
-from omnimarket.cli import cli_failure
+from omnimarket.handlers import cli_failure
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import tui_design
 
 _RAW = "[Errno 13] Permission denied: '/srv/x/settings.json' token=fixture-value"

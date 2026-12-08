@@ -22,8 +22,8 @@ import pytest
 from click.testing import CliRunner, Result
 
 import omnimarket
-from omnimarket.cli import cli_failure
 from omnimarket.cli.cli_local import dashboard_command, local_group
+from omnimarket.handlers import cli_failure
 from omnimarket.local_deployment.tenant_identity import (
     reset_local_tenant_identity_cache,
 )

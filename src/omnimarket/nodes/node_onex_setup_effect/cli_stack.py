@@ -21,7 +21,7 @@ from omnibase_infra.nodes.node_setup_local_provision_effect.handlers.handler_loc
 )
 from rich.cells import cell_len
 
-from omnimarket.cli import cli_failure
+from omnimarket.handlers import cli_failure
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (
     tui_design,
 )

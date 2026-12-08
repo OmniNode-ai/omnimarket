@@ -89,7 +89,7 @@ class MeteringRecordsUnavailableError(RuntimeError):
     """
 
     def __init__(self, word: str, *, detail: str = "") -> None:
-        from omnimarket.cli.cli_failure import say
+        from omnimarket.handlers.cli_failure import say
 
         super().__init__(say(word))
         self.word = word

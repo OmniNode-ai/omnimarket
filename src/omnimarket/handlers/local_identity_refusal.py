@@ -85,7 +85,7 @@ class ModelLocalTenantIdentityRefusal(BaseModel):
         It carries none of ``detail`` (a stored value, a tenant uuid, a configured name):
         that is kept for ~/.onex/logs/onex.log (OMN-26620 amendment 25, AC168).
         """
-        from omnimarket.cli.cli_failure import say
+        from omnimarket.handlers.cli_failure import say
 
         return say(f"local_{self.reason.value}")
 

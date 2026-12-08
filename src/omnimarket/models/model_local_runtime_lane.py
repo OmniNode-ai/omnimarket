@@ -46,7 +46,7 @@ from omnibase_infra.cli.store_onex_home_files import StoreOnexHomeFiles
 from omnibase_infra.examples.config_overlays import read_runtime_lane_example
 from pydantic import BaseModel, ConfigDict, Field
 
-from omnimarket.cli.cli_failure import shown_path
+from omnimarket.handlers.cli_failure import shown_path
 
 __all__ = [
     "CONFIG_SOURCE_FIELD",
@@ -79,7 +79,7 @@ class LocalRuntimeLaneError(RuntimeError):
     """
 
     def __init__(self, word: str, *, detail: str = "", **values: object) -> None:
-        from omnimarket.cli.cli_failure import say
+        from omnimarket.handlers.cli_failure import say
 
         super().__init__(say(word, **values))
         self.word = word

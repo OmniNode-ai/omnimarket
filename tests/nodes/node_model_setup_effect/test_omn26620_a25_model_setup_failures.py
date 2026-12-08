@@ -134,7 +134,7 @@ def test_a_contract_bound_without_an_overlay_names_the_file_from_the_home_folder
 
 
 def _overlay_root(tmp_path: Path, body: str | bytes) -> Path:
-    root = tmp_path / "overlays"
+    root = tmp_path / "overlay_root"
     (root / _NODE).mkdir(parents=True)
     target = root / _NODE / "overlay.yaml"
     if isinstance(body, bytes):
@@ -236,7 +236,7 @@ class _Refusing:
         self._word = word
 
     def handle(self, _request: object) -> None:
-        from omnimarket.cli.cli_failure import say
+        from omnimarket.handlers.cli_failure import say
 
         raise ModelSetupRefusedError(say(self._word, file="~/.onex/x.yaml"))
 

@@ -19,7 +19,7 @@ from packaging.utils import (
 )
 from pydantic import ValidationError
 
-from omnimarket.cli.cli_failure import fail, say
+from omnimarket.handlers.cli_failure import fail, say
 from omnimarket.nodes.node_onex_setup_effect.handlers.handler_setup_plugin_lifecycle import (
     HandlerSetupPluginLifecycle,
 )

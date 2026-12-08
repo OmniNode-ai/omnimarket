@@ -37,8 +37,8 @@ from uuid import UUID
 import click
 import yaml
 
-from omnimarket.cli.cli_failure import fail
-from omnimarket.cli.cli_identity_failure import fail_identity
+from omnimarket.handlers.cli_failure import fail
+from omnimarket.handlers.cli_identity_failure import fail_identity
 from omnimarket.handlers.dashboard_start_faults import (
     help_all_option,
     serve_foreground,
