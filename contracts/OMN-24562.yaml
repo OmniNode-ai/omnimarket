@@ -1,7 +1,7 @@
 schema_version: 1.0.0
 ticket_id: OMN-24562
 title: The lab disk watermark alarms below 15 percent free inodes and names an owner
-summary: 'node_lab_disk_watermark_effect reads the inode use of every volume a pool host declares, beside the byte share it already reads. A volume below the free-inode share its contract declares (15 percent) writes the lab stack reaper''s alarm rows (one FRICTION row and one STATUS row with alarms=1, each naming the owner) through the bus append command, once per declared interval, and the service exits 2 so the journal and the unit state show it. The watermark unit carries the append command in its environment.'
+summary: node_lab_disk_watermark_effect reads the inode use of every volume a pool host declares, beside the byte share it already reads. A volume below the free-inode share its contract declares (15 percent) writes the lab stack reaper's alarm rows (one FRICTION row and one STATUS row with alarms=1, each naming the owner) through the bus append command, once per declared interval, and the service exits 2 so the journal and the unit state show it. The watermark unit carries the append command in its environment.
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
@@ -233,7 +233,6 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/handlers/scm/test_scm_duplicate_guard_reader_timeout.py -q --no-cov -n 0 -p no:randomly
     cwd: .
-
 - id: dod-omn24562-outbox-flush-overlay-and-entry
   description: 'AC12: the flush node overlay document validates its shipped example and refuses a malformed one, and the node is registered in the onex.nodes entry points; the overlay home now carries the document for the node, which the Overlay Main Load check found missing at the previous head'
   source: manual
@@ -243,7 +242,6 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_tenant_outbox_flush_effect/test_overlay_and_entry.py -q -n 0 --no-cov -p no:randomly
     cwd: .
-
 - id: dod-omn24562-flush-schedule-overlay-model
   description: 'AC12: the schedule overlay document model for the tenant outbox flush scheduled node accepts its job_id, run_interval_seconds and grace_seconds document and refuses a missing key, an extra key and a malformed value; the test file fails at collection with ModuleNotFoundError before the model module exists and passes after.'
   source: manual
@@ -253,7 +251,6 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/models/test_tenant_outbox_flush_schedule_overlay_document_omn24562.py -q --no-cov -n 0 -p no:randomly
     cwd: .
-
 - id: dod-omn24562-alarm-router-runtime-interpreter
   description: 'AC13: the failure alarm router resolves an absent host .venv/bin/python first token to the runtime interpreter and leaves a present one alone (failing control: at the merge base the absent-venv test fails with InterpreterMissingError naming the host path).'
   source: manual
@@ -263,7 +260,6 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_failure_alarm_router_effect/test_interpreter_setting.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
-
 - id: dod-omn24562-reader-bus-session-lane-resolution
   description: 'AC13: the work ledger reader resolves its bus-session lane from the route''s declared workspace_config_root and the runtime''s KAFKA_SASL_USERNAME and KAFKA_SASL_PASSWORD, which the dev runtime holds with no exported config root and no client credential store; the failure alarm router''s rows command no longer exits 69 on it (failing control: at the merge base the test file fails at collection with ImportError for resolve_bus_session_config).'
   source: manual
@@ -273,7 +269,6 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/nodes/node_work_ledger_reader_effect/test_reader_bus_session_lane_resolution_omn24562.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
-
 - id: dod-omn24562-silent-alarm-append-bus-command
   description: 'AC13: the silent failure alarm appends its episode rows through the unit-declared ONEX_LEDGER_BUS_APPEND_COMMAND (bus lane and workspace root bound) instead of the unbound `onex work-ledger`, which exits 69 on a pool host and made the tick exit 3 (failing controls: the handler test fails at the merge base because the default command is used, and the unit contract at the merge base declares no such environment key).'
   source: manual
@@ -283,7 +278,6 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/handlers/test_ledger_append_via_node.py tests/nodes/node_host_installer_registry_units/test_silent_failure_alarm_bus_append_omn24562.py -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
-
 - id: dod-omn24562-census-unit-workspace-root
   description: 'AC14: the daily ledger file census unit carries ONEX_WORKSPACE_CONFIG_ROOT in its rendered service (failing control: at the merge base the declaration is absent and the test fails with KeyError; the 2026-11-27 daily run exited 3 with PUBLISH REFUSED NodeBrokerResolutionError).'
   source: manual
@@ -293,7 +287,6 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/unit/contracts/test_node_trigger_declarations.py -k workspace_config_root -q -n 0 --no-cov -p no:randomly
     cwd: .
-
 - id: dod-omn24562-goal-trace-failure-notice
   description: 'The goal-trace writer declines the runtime boundary failure notice that rides the dod-verify-completed topic, and a payload of no known source raises a validation error the runtime dead-letters instead of a bare ValueError that withheld the offset (354 redeliveries in 40 minutes on the dev runtime of 2026-11-29). Failing control: at the merge base both new tests fail.'
   source: manual
@@ -303,7 +296,6 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/test_golden_chain_projection_goal_trace_writer.py -k "failure_notice or no_known_source" -q -n 0 --no-cov -p no:cacheprovider
     cwd: .
-
 - id: dod-omn24562-guard-exit69-retry
   description: 'AC16: one read that exits 69 is retried and judged, two leave the guard unchecked with nothing sent (failing control: the two-refusal test fails if the guard clears unread, the one-refusal test fails if the retry is dropped).'
   source: manual
@@ -503,9 +495,52 @@ dod_evidence:
     reason: 'The live ticket OMN-24562 carries AC1 only, so AC16 is no longer on it: a criterion this contract declared for work that shipped under this ticket id. dod-omn24562-guard-exit69-retry still runs its own tests.'
     retired_by: q-redomnima6993-2056c
     retired_at: '2026-12-05T22:10:00Z'
+- id: dod-omn24562-alarm-one-sender
+  description: 'AC16: two hosts with their own ledger copy and delivery state send one quiet-host post when a sender host is declared, a non-sender host still sends tick-liveness, and with no sender declared both hosts send (failing control: at the merge base the first test reads two posts).'
+  source: manual
+  binds_ac:
+  - AC16
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_lab_wide_alarm_one_sender_omn24562.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn24562-alert-channel-post-policy
+  description: 'AC1: the alert channel posts only through the declared post policy overlay (a lab-wide condition seen by four hosts posts once, a self-healing host-drift message and a detector read failure post nothing, an episode open over a day is ticketed instead of re-posted, a cleared condition posts one resolved message), on both the lab alarm delivery and the silent failure alarm send (failing control: at the merge base the policy modules do not exist and both test files fail at collection with ImportError).'
+  source: manual
+  binds_ac:
+  - AC1
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_lab_alarm_deliver_effect/test_post_policy.py tests/nodes/node_silent_failure_alarm_effect/test_post_policy_gate.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+  supersedes_ac_binding:
+  - item: dod-omn24562-alarm-one-sender
+    label: AC16
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 now carries AC1 only (the ruling mechanism criterion), so AC16 is no longer on it: a criterion this contract declared on its own for a merged or separate change. dod-omn24562-alarm-one-sender still runs its own checks.'
+    retired_by: q-auto7054-0956
+    retired_at: '2026-12-04T10:50:00Z'
+- id: dod-omn24562-silent-failure-post-policy-gate
+  description: 'The silent failure alarm send goes through the declared alert post policy gate (failing control: at the merge base the policy modules do not exist and the test file fails at collection with ImportError). Carries the retirement of dod-omn24562-alert-channel-post-policy from AC13, which the live ticket no longer carries; it binds no criterion itself, so no retirement cycle forms.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_silent_failure_alarm_effect/test_post_policy_gate.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+  supersedes_ac_binding:
+  - item: dod-omn24562-alert-channel-post-policy
+    label: AC13
+    reason_kind: no_longer_applicable
+    reason: 'The live ticket OMN-24562 now carries AC1 only (the ruling mechanism criterion), so AC13 is no longer on it: a criterion this contract declared on its own for a merged or separate change. dod-omn24562-alert-channel-post-policy still runs its own checks.'
+    retired_by: q-redomnima7054-0041c
+    retired_at: '2026-12-06T01:40:00Z'
 context:
   ac_binding_provenance:
     dod-omn24562-outbox-flush-runtime-trigger:
     - label: AC1
       criterion_hash: 776c6d20ff3cd3fcc63052e9c32d554fdd267fa950c69ac0b4e54f16a2cd6ac6
       proposed_by: q-redomnima6993-2056c
+    dod-omn24562-alert-channel-post-policy:
+    - label: AC1
+      criterion_hash: 776c6d20ff3cd3fcc63052e9c32d554fdd267fa950c69ac0b4e54f16a2cd6ac6
+      proposed_by: q-redomnima7054-1518c
