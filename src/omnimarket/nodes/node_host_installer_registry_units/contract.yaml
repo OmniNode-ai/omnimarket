@@ -2265,10 +2265,6 @@ units:
       run_timeout_s: 2592000
       run_at_load: true
       description: at load and within 60 s of any exit
-    # The cgroup's CPU ceiling, in percent of one CPU (800 is eight cores). The worker runs each step as its own process,
-    # at most worker.max_concurrent_activities of them (the node_prove_running_workflow contract), each about one core
-    # while it imports the node; on h051 an unbounded pass held 99 of them and took the host's load past 120.
-    cpu_quota_percent: 800
     registry_project: omnimarket
     tick_no_sync: true
     interpreter_candidates:
@@ -2304,12 +2300,9 @@ units:
       ONEX_LEDGER_HOST_NAME: ledger_host_name
       OMNIBASE_INTERNAL_HOME: appender_root
       ONEX_RUNTIME_SSH_HOST: runtime_ssh_host
-      # The write steps append through the bus append command, which resolves the lane declaration
-      # (config/lab/ci_bus_lanes.yaml) under this root; a worker installed without it fails every per-change write step
-      # (append-command-exit-69), and the closer's ticket-node call opens the dev bus lane from it too, so an install is
-      # refused when it is unset.
+      # The closer's ticket-node call opens the dev bus lane from this root; without it every call is refused before it is sent.
       ONEX_WORKSPACE_CONFIG_ROOT: workspace_config_root
-    required_environment_inputs: [ONEX_LEDGER_HOST_NAME, OMNIBASE_INTERNAL_HOME, ONEX_WORKSPACE_CONFIG_ROOT]
+    required_environment_inputs: [ONEX_LEDGER_HOST_NAME, OMNIBASE_INTERNAL_HOME]
     environment_file: .config/onex/merged-change-runner-read.env
     evidence_file: .local/state/omni/temporal-worker/last-run.json
     state_directory: .onex_state/temporal-worker

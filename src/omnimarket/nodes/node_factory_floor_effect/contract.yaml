@@ -63,9 +63,6 @@ published_events:
     description: "Declared before the node emits it; the emission lands with the step that builds this emitter (status declared in the graph)."
 runtime_dispatch:
   external_trigger: python -m omnimarket.nodes.node_factory_floor_effect (runtime_factory_floor.py), from a schedule or by hand.
-  on_demand:
-    command: python -m omnimarket.nodes.node_factory_floor_effect
-    owner: OmniNode Platform Team
 descriptor:
   node_archetype: effect
   purity: effectful

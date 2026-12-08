@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT
 """The in-memory overlay store: the default when no overlay selects a backend.
 
-It keeps the rules of the Postgres store (``store_postgres``): a load is applied when it is newer than the record held,
-keeps the held value at every path an operator set, and is numbered when it changes the document; a set is applied only when the revision it was built on is the current one,
+It keeps the rules of the Postgres store (``store_postgres``): a load is applied when it is newer than the record held and
+is numbered when it changes the document; a set is applied only when the revision it was built on is the current one,
 and its record, its provenance and its audit row are committed together or not at all; a write id is applied once.
 """
 
@@ -14,9 +14,6 @@ from datetime import datetime
 
 from omnibase_core.types import JsonType
 
-from omnimarket.handlers.overlay_store.store_operator_values import (
-    keep_operator_values,
-)
 from omnimarket.models.overlay_store import (
     EnumOverlayValueSource,
     EnumOverlayWriteOutcome,
@@ -100,16 +97,14 @@ class InMemoryOverlayStore:
                 revision=revision,
                 replayed=True,
             )
-        # The store wins over a load (OMN-27019): every path the held record marks operator-set keeps its held value.
-        held_document = None if current is None else current.get("document")
-        write = keep_operator_values(
-            write,
-            held_document if isinstance(held_document, dict) else None,
-            _operator_paths(current),
-        )
         if current is None or current.get("digest") != write.digest:
             revision += 1
-        record = write.model_copy(update={"revision": revision})
+        # A loader's refresh names the operator paths it kept and the store holds exactly those; a load naming none
+        # leaves the paths the store holds marked.
+        paths = write.operator_paths or _operator_paths(current)
+        record = write.model_copy(
+            update={"revision": revision, "operator_paths": paths}
+        )
         self._records[overlay_id] = self._held(record)
         return ModelOverlayWriteReply(
             overlay_id=overlay_id,

@@ -32,10 +32,6 @@ handler_routing:
         name: HandlerLaneModelPolicy
 runtime_dispatch:
   command_topic: onex.cmd.omnimarket.lane-model-policy-requested.v1
-  external_trigger: true
-  on_demand:
-    command: uv run onex node node_lane_model_policy_compute --input <request.json>
-    owner: OmniNode Platform Team
 terminal_event: onex.evt.omnimarket.lane-model-policy-resolved.v1
 lane_model_policy:
   version: "2026-10-28.1"

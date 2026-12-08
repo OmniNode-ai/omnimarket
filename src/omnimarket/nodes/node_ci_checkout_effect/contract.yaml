@@ -24,6 +24,15 @@ handler:
   module: omnimarket.nodes.node_ci_checkout_effect.handlers.handler_ci_checkout
   class: HandlerCiCheckout
   input_model: omnimarket.nodes.node_ci_checkout_effect.models.model_ci_checkout.ModelCiCheckoutRequest
+handler_routing:
+  routing_strategy: payload_type_match
+  handlers:
+    - handler:
+        name: HandlerCiCheckout
+        module: omnimarket.nodes.node_ci_checkout_effect.handlers.handler_ci_checkout
+      event_model:
+        name: ModelCiCheckoutRequest
+        module: omnimarket.nodes.node_ci_checkout_effect.models.model_ci_checkout
 descriptor:
   node_archetype: effect
   purity: impure
@@ -31,21 +40,14 @@ descriptor:
   timeout_ms: 600000
   runtime_profiles:
     - effects
-# The checkout CLI publishes the command. Each host's serve process subscribes to
-# runtime_dispatch.command_topic and builds the handler from its host overlay.
-# Runtime boot provisions the published topics. Only the host serve consumes requests.
 event_bus:
-  subscribe_topics: []
+  subscribe_topics:
+    - onex.cmd.omnimarket.ci-checkout-requested.v1
   publish_topics:
     - onex.evt.omnimarket.ci-checkout-completed.v1
     - onex.evt.omnimarket.ci-checkout-failed.v1
-    - onex.cmd.omnimarket.ci-checkout-requested.v1
 terminal_event: onex.evt.omnimarket.ci-checkout-completed.v1
 runtime_dispatch:
-  external_trigger: true
-  on_demand:
-    command: onex ci checkout --host <host> --lane <lane> --bus-lane <lane>
-    owner: OmniNode Platform Team
   command_topic: onex.cmd.omnimarket.ci-checkout-requested.v1
   terminal_events:
     success: onex.evt.omnimarket.ci-checkout-completed.v1
@@ -70,8 +72,10 @@ broker_acl_grants:
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.ci-checkout-completed.v1, operation: DESCRIBE}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.ci-checkout-failed.v1, operation: READ}
       - {resource_type: TOPIC, pattern: LITERAL, name: onex.evt.omnimarket.ci-checkout-failed.v1, operation: DESCRIBE}
+externally_produced_topics:
+  - topic: onex.cmd.omnimarket.ci-checkout-requested.v1
+    producer: "CI jobs on runners asking for a repository at a sha"
 externally_consumed_topics:
-  - onex.cmd.omnimarket.ci-checkout-requested.v1
   - onex.evt.omnimarket.ci-checkout-completed.v1
   - onex.evt.omnimarket.ci-checkout-failed.v1
 overlay:
