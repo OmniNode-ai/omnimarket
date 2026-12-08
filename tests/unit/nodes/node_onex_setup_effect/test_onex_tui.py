@@ -1235,6 +1235,27 @@ async def test_entering_a_key_loads_the_models_without_pressing_find() -> None:
         assert "2 models found" in str(screen.query_one("#note").render())
 
 
+async def test_a_second_debounce_for_the_key_already_read_does_not_read_it_again() -> (
+    None
+):
+    """A debounce that fires late (a loaded runner) finds the list already read."""
+    list_models, seen = _hosted_listing()
+    app = OnexTui(
+        root=_root, runner=_Runner([]), load_status=_status, list_models=list_models
+    )
+    async with app.run_test(size=(120, 50)) as pilot:
+        await _open_config(pilot, app)
+        screen = app.screen
+        screen.query_one("#provider").value = "openrouter"
+        await pilot.pause()
+        screen.query_one("#key").value = "sk-or-final-key-value"
+        await pilot.pause(1.5)
+        assert seen == [("openrouter", "sk-or-final-key-value")]
+        screen._auto_find()
+        await pilot.pause(0.5)
+        assert seen == [("openrouter", "sk-or-final-key-value")]
+
+
 async def test_enter_on_a_partial_command_runs_the_highlighted_entry() -> None:
     from omnimarket.nodes.node_onex_setup_effect.cli_tui import ProvidersScreen
 

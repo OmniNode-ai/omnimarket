@@ -46,6 +46,11 @@ class ModelCensusOverlay(_Frozen):
         description="Extensionless files read as code, by name."
     )
     skip_dirs: tuple[str, ...]
+    quotation_paths: tuple[str, ...] = Field(
+        default=(),
+        description="Regexes of repository-relative paths that only quote text (a ticket contract carries its "
+        "criteria and falsifier commands verbatim): every mention there is a citation, none is a reader or writer.",
+    )
     max_file_bytes: int = Field(gt=0)
     hash_comment_suffixes: tuple[str, ...]
     slash_comment_suffixes: tuple[str, ...]
