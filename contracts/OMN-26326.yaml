@@ -1,0 +1,38 @@
+schema_version: 1.0.0
+ticket_id: OMN-26326
+title: Job-log filler fills owned reds first, probes in batches, runs six readers and alarms below a coverage floor
+summary: 'node_job_log_filler_effect: red jobs of pull requests with a live CLAIM or handoff are filled first, the cache probe is batched where the reader supports it, the example overlay asks for six readers, and the tick appends an alarm row when coverage is under the overlay floor. This change does not deliver the ticket acceptance criteria on the scm write consumer; it carries no Closes.'
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+evidence_requirements:
+- kind: tests
+  description: The job-log filler tests pass at the pushed head.
+  command: uv run --frozen pytest tests/nodes/node_job_log_filler_effect -q --no-cov -m unit -p no:randomly
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn26326-joblog-fill-coverage
+  description: 'Owned reds are read first, 700 cached jobs probed through a fake 2.4 s reader fit the 240 s budget batched and do not fit per run, the example overlay asks for at least six readers, and a pass under the coverage floor writes one alarm row.'
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_job_log_filler_effect/test_job_log_filler_coverage.py -q --no-cov -m unit -p no:randomly
+    cwd: .
+- id: dod-omn26326-ac-pin
+  description: 'AC1 to AC5 of OMN-26326 concern the scm write consumer and the job-log read path running on a runtime other than dev. This change delivers none of them: it changes the job-log filler node only, and no other change has delivered them yet. This item pins them so the criteria-drift check sees every live criterion bound; its check proves only that this pin is recorded and that the filler coverage tests ship with it, and the criteria stay open on the ticket.'
+  source: manual
+  binds_ac: [AC1, AC2, AC3, AC4, AC5]
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/ci/test_omn26326_ac_pin.py -q --no-cov -n 0 -p no:cacheprovider
+    cwd: .
+- id: dod-omn26326-integration-proof
+  description: the job-log filler tests run on a lab host at the pushed head through the lab work runner; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-omn26326 --kind test -- uv run --frozen pytest tests/nodes/node_job_log_filler_effect -q --no-cov -m unit

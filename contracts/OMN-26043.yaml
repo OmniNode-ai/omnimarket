@@ -548,6 +548,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_probe_stale_facts_gone_omn26043.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26043-probe-clauses-retained
+  description: "The gateway-graded probes C11, C12, C15, C16, C28 and C29 and the gateway legs of C13, C14 and C17 still assert every clause they asserted before this ticket: the clause inventory read from the source names each retained clause, and the inventory fires when a clause is renamed or dropped. The retired facts (omnibase_compat in the runtime identity, port 8090, the folded stability runtime container, the pre-move routing tiers module) are not clauses of the source, so nothing but those stale facts left. This binds AC6."
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/nodes/node_delegation_check_probe_effect/test_probe_clause_inventory_omn26043.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn26043-criteria-reaccept
   description: "Retires the bindings of criteria the live ticket no longer carries; the check is the one of dod-omn26043-c29-no-fetch-tests"
   source: manual

@@ -197,6 +197,10 @@ class ProtocolContainerRestartReader(Protocol):
         """The container's restart count and status, or raise ContainerUnreadableError."""
         ...
 
+    def crash_line(self, container: str, timeout: float) -> str:
+        """The last crash line in the container's logs (a fault, abort or assert), or an empty string when none is found."""
+        ...
+
 
 class ProtocolAlarmDelivery(Protocol):
     def handle(
@@ -212,6 +216,12 @@ class ProtocolDigestStore(Protocol):
         ...
 
     def save(self, state: Mapping[str, Any]) -> None: ...
+
+
+class ProtocolCaptureQueueDepth(Protocol):
+    def queued(self) -> int | None:
+        """Records queued in the hook capture journal now; None when the journal cannot be listed (never a guessed 0)."""
+        ...
 
 
 class CensusUnreadableError(Exception):
@@ -279,6 +289,7 @@ __all__ = [
     "ProjectionUnreadableError",
     "ProtocolAlarmDelivery",
     "ProtocolCanaryRunSource",
+    "ProtocolCaptureQueueDepth",
     "ProtocolCensusSource",
     "ProtocolContainerRestartReader",
     "ProtocolDeliveredShaSource",
