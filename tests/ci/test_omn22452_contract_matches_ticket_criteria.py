@@ -109,3 +109,16 @@ def test_each_pin_is_accepted_by_a_lane_other_than_its_proposer() -> None:
     assert pins is not None
     accepted = {p.label for p in pins.bindings if p.accepted and p.item_id == NEW_ITEM}
     assert accepted == {"AC1", "AC2", "AC3"}
+
+
+def test_the_pinned_ac1_refusal_carries_the_memory_kind_and_measured_peak() -> None:
+    """AC1's refusal report names a memory kill and its peak; the pinned contract rests on it."""
+    from omnimarket.nodes.node_prepush_preflight_effect.models.model_prepush_refusal import (
+        ModelPrepushRefusal,
+    )
+
+    refusal = ModelPrepushRefusal(
+        hook_id="h", kind="memory", peak_rss_bytes=123, finding="killed"
+    )
+    assert refusal.kind == "memory"
+    assert refusal.peak_rss_bytes == 123
