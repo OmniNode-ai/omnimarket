@@ -403,6 +403,8 @@ def _age_class(
     protected = [re.compile(pattern) for pattern in age.protected_name_patterns]
     archive_root = archive.root() if age.archive else None
     archive_unavailable_reported = False
+    unarchived_count = 0
+    unarchived_bytes = 0
     for entry in sorted(root.iterdir(), key=lambda item: item.name):
         if out.spent():
             out.errors.append(f"{age.name}: time budget spent")
@@ -452,8 +454,9 @@ def _age_class(
         dest: Path | None = None
         if age.archive:
             if archive_root is None:
-                # One error per class, not per entry: the dry run and the real run both say so.
-                if not archive_unavailable_reported:
+                # One error per class, not per entry. The dry run says a real run would remove
+                # nothing; the real run counts what it kept after the entry loop.
+                if dry_run and not archive_unavailable_reported:
                     out.errors.append(
                         f"{age.name}: archive root unavailable: a real run would "
                         "remove nothing"
@@ -461,6 +464,8 @@ def _age_class(
                     archive_unavailable_reported = True
                 if not dry_run:
                     out.keep(age.name, path, "archive_unavailable")
+                    unarchived_count += 1
+                    unarchived_bytes += tree_bytes(entry)
                     continue
             else:
                 suffix = ".tar.gz" if entry.is_dir() else ".gz"
@@ -507,6 +512,12 @@ def _age_class(
             out.errors.append(f"{entry}: {describe_error(exc)}")
             continue
         out.done(age.name, size, path)
+    if unarchived_count:
+        # One error per class, not per entry: the real run kept these and removed nothing, so the pass must not read ok.
+        out.errors.append(
+            f"{age.name}: archive root unavailable: kept {unarchived_count} entries "
+            f"({unarchived_bytes} bytes), removed nothing"
+        )
 
 
 def _runner_mount(
