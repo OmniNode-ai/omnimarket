@@ -82,6 +82,15 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/test_golden_chain_projection_experiment_result.py::test_a_forward_migration_enables_row_level_security tests/test_omn24286_experiment_result_real_postgres.py::test_migrations_are_0000_to_0003_with_0000_at_its_released_bytes -q -n 0
     cwd: .
+- id: dod-omn24286-ac2-rls-policy-own-bytes
+  description: 'AC2: migration 0003 carries its own top-level CREATE POLICY so omnibase_infra Rule A passes on its exact bytes, and the Rule A gate refuses a file that enables row level security without one.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_check_node_migration_rls_policy.py -q -n 0
+    cwd: .
 - id: dod-omn24286-integration-proof
   description: AC4 runs on a lab host at the pushed head; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check
   source: manual
