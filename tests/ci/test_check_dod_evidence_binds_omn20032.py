@@ -220,3 +220,38 @@ def test_unbound_test_item_is_still_refused() -> None:
     # Control: only a command item is a deploy probe; an unbound test_passes item is refused.
     found = chk.find_violations(_text(_probe_contract("test_passes")), None)
     assert [v for v in found if "dod-deploy-probe" in v]
+
+
+def test_merge_commit_judges_only_the_pull_request_change_not_a_moved_base(
+    tmp_path: Path,
+) -> None:
+    import subprocess
+
+    def git(*a: str) -> None:
+        subprocess.run(
+            ["git", "-C", str(tmp_path), *a],
+            check=True,
+            capture_output=True,
+            env=scrub_git_location_env(os.environ),
+        )
+
+    git("init", "-q", "-b", "dev")
+    git("config", "user.email", "t@example.com")
+    git("config", "user.name", "t")
+    contracts = tmp_path / "contracts"
+    contracts.mkdir()
+    (contracts / "OMN-1.yaml").write_text(_text(_doc("OMN-22525")), "utf-8")
+    git("add", ".")
+    git("commit", "-q", "-m", "base")
+    git("tag", "base")
+    git("checkout", "-q", "-b", "pr")
+    (tmp_path / "other.txt").write_text("pr", "utf-8")
+    git("add", ".")
+    git("commit", "-q", "-m", "pr change")
+    git("checkout", "-q", "dev")
+    moved = _doc("OMN-22525")
+    _first_bound(moved)["binds_ac"] = []
+    (contracts / "OMN-1.yaml").write_text(_text(moved), "utf-8")
+    git("commit", "-qam", "dev moves on")
+    git("merge", "-q", "--no-ff", "-m", "merge", "pr")
+    assert chk.main(["--root", str(tmp_path), "--base-ref", "base"]) == 0

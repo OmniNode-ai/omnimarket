@@ -17,6 +17,7 @@ from pathlib import Path
 
 from omnimarket.nodes.node_dod_evidence_binds_check_compute.adapters.readers import (
     changed_contracts,
+    effective_base,
     git_show,
     read_file,
 )
@@ -36,8 +37,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(None if argv is None else list(argv))
     root = Path(args.root)
     rels = args.paths
+    base_ref = effective_base(root, args.base_ref)
     if not rels:
-        rels = changed_contracts(root, args.base_ref)
+        rels = changed_contracts(root, base_ref)
     handler = HandlerDodEvidenceBindsCheck()
     failed = 0
     for rel in rels:
@@ -47,7 +49,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         result = handler.handle(
             ModelBindsCheckRequest(
                 head_text=read_file(path),
-                base_text=git_show(root, args.base_ref, rel),
+                base_text=git_show(root, base_ref, rel),
             )
         )
         for msg in result.violations:

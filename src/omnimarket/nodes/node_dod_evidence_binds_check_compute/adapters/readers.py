@@ -32,6 +32,32 @@ def git_show(root: Path, ref: str, rel: str) -> str | None:
     return proc.stdout if proc.returncode == 0 else None
 
 
+def _git_ok(root: Path, *args: str) -> bool:
+    return (
+        subprocess.run(
+            ["git", "-C", str(root), *args],
+            capture_output=True,
+            check=False,
+            env=_git_env(),
+        ).returncode
+        == 0
+    )
+
+
+def effective_base(root: Path, base_ref: str) -> str:
+    """The ref this pull request's own change is measured against.
+
+    CI checks out the pull request merge commit, whose first parent is the current base tip.
+    When the base moved past ``base_ref``, diffing against ``base_ref`` would judge the
+    base's own newer contracts as this pull request's change; the first parent is exact.
+    """
+    if _git_ok(root, "rev-parse", "--verify", "-q", "HEAD^2") and _git_ok(
+        root, "merge-base", "--is-ancestor", base_ref, "HEAD^1"
+    ):
+        return "HEAD^1"
+    return base_ref
+
+
 def changed_contracts(root: Path, base_ref: str) -> list[str]:
     diff = subprocess.run(
         [
