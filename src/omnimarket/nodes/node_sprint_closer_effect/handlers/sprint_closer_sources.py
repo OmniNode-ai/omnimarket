@@ -285,6 +285,8 @@ class DodVerifyCall:
         self, ticket_id: str, cwd: Path
     ) -> tuple[int, dict[str, object] | None, str]:
         env = dict(os.environ)
+        # The hosted verifier refuses without the overlay's DOD_VERIFY_START_BUDGET_S
+        # (no default); this copy of the runtime's environment carries it to the child.
         if self.extra_pythonpath:
             env["PYTHONPATH"] = self.extra_pythonpath
         proc = subprocess.run(

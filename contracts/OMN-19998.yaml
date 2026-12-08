@@ -172,6 +172,8 @@ requirements:
     acceptance:
       - id: AC1
         statement: 'AC1: a gateway job-log read answered 404 on an id that is a run id of the repo fails with "this is a run id; its jobs are: <ids>", and a 404 on an id that is no run id keeps "job log not cached: HTTP 404" -- falsifier: uv run --frozen pytest tests/nodes/node_github_repo_gateway_effect/test_job_log_run_id_404.py tests/nodes/node_github_repo_gateway_effect/test_job_log_fill_on_miss.py -q --no-cov -n 0 -p no:randomly'
+  - id: req-omn19998-install-start-check-never-syncs-canonical-venv
+    statement: The registry unit installer's start check reads the canonical clone's live venv as it stands instead of syncing it, so an install no longer rewrites omnibase_core under the landing controller's goal-rule loader.
 evidence_requirements:
   - kind: tests
     description: The apply creates the externally consumed publish topics of a contract, including the tenant key revoke completed topic.
@@ -1870,3 +1872,12 @@ dod_evidence:
         reason: The live ticket OMN-19998 carries AC1 to AC3 only, so AC151 was deleted from it; this contract still bound it. dod-omn19998-lab-host-row-lane-env still runs its own tests.
         retired_by: q-5wdriftbatch-1330c
         retired_at: "2026-12-06T14:00:00Z"
+
+  - id: dod-omn19998-install-start-check-no-canonical-sync
+    description: The registry unit install start check adds --no-sync for a canonical project whose .venv exists. With the change disabled the first test fails; the no-venv and project-override controls pass either way. The lab line on the pull request carries the host and sha. This scoped proof does not assert the controller timer criteria or the identity of the live writer.
+    source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_start_check_never_syncs_canonical_venv.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
