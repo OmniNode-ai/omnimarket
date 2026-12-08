@@ -3,7 +3,8 @@
 """Request and result of node_onex_installer_render_compute (OMN-25070).
 
 The request carries every value the customer installer pins: the customer
-package and its version, the Python it installs under, the launchers it must
+package (never its version: the installer reads the latest from the package
+index), the Python it installs under, the launchers it must
 leave on PATH, the uv release it bootstraps with the sha256 of each
 platform archive, and the download and support URLs. Each field is checked here, so a malformed release input is
 refused before any script text exists.
@@ -23,7 +24,6 @@ UV_TARGETS: tuple[str, ...] = (
 )
 
 _PACKAGE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
-_VERSION = re.compile(r"^[0-9]+(\.[0-9]+)*((\.post|\.dev|a|b|rc)[0-9]+)*$")
 _NUMERIC_VERSION = re.compile(r"^[0-9]+(\.[0-9]+)+$")
 _PYTHON = re.compile(r"^3\.[0-9]+$")
 _LAUNCHER = re.compile(r"^[a-z][a-z0-9-]*$")
@@ -39,7 +39,6 @@ class ModelOnexInstallerRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", from_attributes=True)
 
     package: str = Field(description="Customer package name on PyPI.")
-    version: str = Field(description="Exact version the installer installs.")
     python: str = Field(description="Python minor version, for example 3.12.")
     launchers: tuple[str, ...] = Field(
         description="Commands the install must leave on PATH."
@@ -54,6 +53,15 @@ class ModelOnexInstallerRequest(BaseModel):
     uv_download_base_url: str = Field(
         description="Base of the uv release downloads, without a trailing slash."
     )
+    index_url: str = Field(
+        description="Package index JSON API base the latest version is read from."
+    )
+    docs_url: str = Field(
+        description="Where the installer sends a customer to read more."
+    )
+    install_url: str = Field(
+        description="The address the installer is served from, for its help text."
+    )
     support_url: str = Field(
         description="Where the installer tells a customer to report a failure."
     )
@@ -63,13 +71,6 @@ class ModelOnexInstallerRequest(BaseModel):
     def _package(cls, value: str) -> str:
         if not _PACKAGE.match(value):
             raise ValueError(f"package {value!r} is not a valid distribution name")
-        return value
-
-    @field_validator("version")
-    @classmethod
-    def _version(cls, value: str) -> str:
-        if not _VERSION.match(value):
-            raise ValueError(f"version {value!r} is not a release version")
         return value
 
     @field_validator("python")
@@ -95,7 +96,9 @@ class ModelOnexInstallerRequest(BaseModel):
             raise ValueError(f"uv version {value!r} is not numeric")
         return value
 
-    @field_validator("uv_download_base_url", "support_url")
+    @field_validator(
+        "uv_download_base_url", "index_url", "docs_url", "install_url", "support_url"
+    )
     @classmethod
     def _https_url(cls, value: str) -> str:
         if not _HTTPS_URL.match(value):

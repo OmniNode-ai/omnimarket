@@ -1376,3 +1376,47 @@ def test_onex_uninstall_from_the_install_line_keeps_delegation_safe(
     assert "Claude Code" in " ".join(screen), screen
     assert (machine.bin / "onex").exists()
     assert (machine.home / ".zshrc").read_text() == before
+
+
+def test_installer_ctrl_c_changes_nothing(tmp_path: Path) -> None:
+    """Amendment 4's AC17, kept by amendment 6: Ctrl+C while uv works stops at
+    once, says nothing was changed, stops uv, and leaves no onex and no PATH line."""
+    machine = _A6Machine(tmp_path)
+    machine.env["FAKE_INSTALL_SLEEP"] = "30"
+    script_file = machine.state / "install.sh"
+    script_file.write_text(machine.script)
+    pid, master = pty.fork()
+    if pid == 0:
+        fd = os.open(script_file, os.O_RDONLY)
+        os.dup2(fd, 0)
+        os.execve("/bin/bash", ["bash", "-s"], machine.env)
+    raw = b""
+    pressed = None
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        ready, _, _ = select.select([master], [], [], 0.1)
+        if pressed is None and machine.installs():
+            time.sleep(1)
+            os.write(master, b"\x03")
+            pressed = time.monotonic()
+        if not ready:
+            continue
+        try:
+            chunk = os.read(master, 4096)
+        except OSError:
+            break
+        if not chunk:
+            break
+        raw += chunk
+    else:
+        os.kill(pid, 9)
+    _, status = os.waitpid(pid, 0)
+    os.close(master)
+    ended = time.monotonic()
+    screen = _a6_screen(raw.decode(errors="replace"))
+    assert pressed is not None, screen
+    assert os.waitstatus_to_exitcode(status) != 0, screen
+    assert "Install cancelled. Nothing was changed." in screen, screen
+    assert ended - pressed < 10, (ended - pressed, screen)
+    assert not (machine.bin / "onex").exists()
+    assert not (machine.home / ".zshrc").exists()
