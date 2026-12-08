@@ -31,7 +31,7 @@ from omnibase_core.errors.model_onex_error import ModelOnexError
 from textual.pilot import Pilot
 from textual.worker import Worker
 
-from omnimarket.events.onex_update import EnumOnexUpdateStatus, ModelOnexUpdateRequest
+from omnimarket.models.onex_update import EnumOnexUpdateStatus, ModelOnexUpdateRequest
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import OnexTui
 from omnimarket.nodes.node_onex_setup_effect.models.model_tui_design import (

@@ -10525,7 +10525,7 @@ class OnexTui(ToastApp):
         Offline, slow or failing, it says nothing and never holds up the start
         (OMN-25070 AC33, failure mode 7).
         """
-        from omnimarket.events.onex_update import (
+        from omnimarket.models.onex_update import (
             EnumOnexUpdateStatus,
             ModelOnexUpdateRequest,
         )
@@ -10550,7 +10550,7 @@ class OnexTui(ToastApp):
     async def _update_flow(self) -> None:
         """/update: onex update's own plan and install, asked first, then the
         choice to restart (OMN-25070 AC33)."""
-        from omnimarket.events.onex_update import (
+        from omnimarket.models.onex_update import (
             EnumOnexUpdateStatus,
             ModelOnexUpdateRequest,
         )

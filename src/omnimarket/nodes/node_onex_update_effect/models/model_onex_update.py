@@ -8,7 +8,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict
 
-from omnimarket.events.onex_update import EnumOnexUpdateStatus
+from omnimarket.models.onex_update import EnumOnexUpdateStatus
 
 
 class EnumOnexDashboardAfterUpdate(StrEnum):

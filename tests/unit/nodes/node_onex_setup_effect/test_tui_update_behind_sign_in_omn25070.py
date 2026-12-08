@@ -26,7 +26,7 @@ import pytest
 from textual.pilot import Pilot
 from textual.worker import Worker
 
-from omnimarket.events.onex_update import EnumOnexUpdateStatus
+from omnimarket.models.onex_update import EnumOnexUpdateStatus
 from omnimarket.nodes.node_onex_setup_effect import cli_tui
 from omnimarket.nodes.node_onex_setup_effect.cli_tui import SignInScreen
 from tests.unit.nodes.node_onex_setup_effect.test_onex_tui import _log_text
