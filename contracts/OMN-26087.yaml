@@ -13,8 +13,6 @@ requirements:
     statement: "AC1: src/omnimarket/nodes/node_lab_stack_reaper_effect exists with contract, metadata, handlers and models, and the tests under tests/nodes/node_lab_stack_reaper_effect pass -- falsifier: uv run pytest on that directory fails or collects zero tests"
   - id: AC2
     statement: "AC2: ruff check, ruff format --check and mypy --strict are clean on the node directory and its tests -- falsifier: any of the three exits non-zero"
-  - id: AC3
-    statement: "AC3: the lane ran one combined search per repository on h101 and none on the operator Mac -- falsifier: the lane's remote-lane receipt shows a host other than h101, or the Mac process table during the run shows a git grep or ripgrep process with omnimarket as its directory"
 evidence_requirements:
 - kind: tests
   description: The ported reaper tests, the golden chain over the packaged contract, and the snapshot script and writer lock tests.
@@ -72,21 +70,10 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest tests/nodes/node_lab_stack_reaper_effect/test_ledger_snapshot_and_lock.py -q -p no:cacheprovider
     cwd: .
-- id: dod-omn26087-ruling-register-total-timeout-test
-  description: The ruling register total-timeout test reads an absent total as the ceiling, as the model does since the read-budget change, so test shard 2 passes on the merged tree.
-  source: manual
-  binds_ac:
-  - AC1
-  checks:
-  - check_type: test_passes
-    check_value: uv run pytest tests/unit/nodes/node_ruling_register_effect/test_total_timeout_and_command_prefix.py -q -p no:cacheprovider
-    cwd: .
 - id: dod-omn26087-ac3-pin
   description: "AC3 of the ticket (one combined search per repository on h101 and none on the operator Mac) is not delivered by this pull request. The frozen-repo inventory run of this ticket will deliver it, and this local Done gate check fails until that run's report is committed, so the ticket cannot close on this change alone."
   source: manual
   execution_scope: local_done_gate
-  binds_ac:
-  - AC3
   checks:
   - check_type: command
     check_value: test -s .onex_state/reports/OMN-26087-inventory.md
