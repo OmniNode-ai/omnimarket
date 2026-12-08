@@ -21,10 +21,12 @@ digest, never the value), so the next bootstrap seeds the latest value.
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import os
 import sys
-from collections.abc import Coroutine, Mapping
+from collections.abc import Coroutine, Iterator, Mapping
+from contextlib import contextmanager, redirect_stderr
 from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
@@ -35,11 +37,13 @@ import yaml
 from omnibase_spi.protocols.storage import ProtocolOverlayStore
 from pydantic import JsonValue
 
+from omnimarket.cli.cli_failure import fail, log_detail, say
 from omnimarket.handlers.node_overlay_reader import (
     OVERLAY_ROOTS_ENV,
     find_node_overlay,
 )
 from omnimarket.handlers.overlay_store.bootstrap_file import (
+    BOOTSTRAP_BINDINGS,
     BootstrapInputMissingError,
     parse_bootstrap_file,
     render_bootstrap_file,
@@ -88,9 +92,18 @@ def _resolve(overlay: str, key: str) -> tuple[ModelSettableSetting, str]:
             path = setting.resolve(key)
             if path is not None:
                 return setting, path
-    raise click.ClickException(
-        f"{key} is not a key the contract declares settable for the overlay {overlay}"
-    )
+    raise click.ClickException(say("settings_unknown_key", key=key, overlay=overlay))
+
+
+@contextmanager
+def _plain_failure(command: str, name: str) -> Iterator[None]:
+    """Turn any failure inside the block into the onex sentence ``name``; the raw text goes to the log."""
+    try:
+        yield
+    except (click.ClickException, click.Abort, click.exceptions.Exit, SystemExit):
+        raise
+    except Exception as exc:
+        fail(name, command=command, detail=f"{type(exc).__name__}: {exc}")
 
 
 def _env_secrets(names: tuple[str, ...]) -> Mapping[str, str]:
@@ -127,7 +140,9 @@ def _current(store: ProtocolOverlayStore, path: str, overlay: str) -> JsonValue 
 
 bootstrap_option = click.option(
     "--bootstrap-file",
-    type=click.Path(dir_okay=False, path_type=Path),
+    type=click.Path(
+        path_type=Path
+    ),  # a file onex cannot use is said in onex words, not click's
     default=None,
     help=f"the host's bootstrap file (default: {BOOTSTRAP_FILE_ENV})",
 )
@@ -162,11 +177,10 @@ def settings_group(ctx: click.Context, /, **account_view: Any) -> None:
 def get_command(ctx: click.Context, overlay: str, key: str) -> None:
     """Print one declared setting's stored value as JSON."""
     _setting, path = _resolve(overlay, key)
-    value = _current(_live_table(ctx)[0], path, overlay)
+    with _plain_failure("onex settings get", "settings_store_unreachable"):
+        value = _current(_live_table(ctx)[0], path, overlay)
     if value is None:
-        raise click.ClickException(
-            f"the store holds no value of {key} for the overlay {overlay}"
-        )
+        raise click.ClickException(say("settings_no_value", key=key, overlay=overlay))
     click.echo(json.dumps(value))
 
 
@@ -175,15 +189,19 @@ def get_command(ctx: click.Context, overlay: str, key: str) -> None:
 @click.pass_context
 def list_command(ctx: click.Context, overlay: str | None) -> None:
     """List each declared setting, tab-separated: overlay, key, current value (or <unset>)."""
-    table = _live_table(ctx)[0]
-    for setting in _declared():
-        if overlay is not None and setting.overlay_id != overlay:
-            continue
-        value: JsonValue | None = None
-        if "{" not in setting.path:  # a placeholder key has no one value to show
-            value = _current(table, setting.path, setting.overlay_id)
-        shown = UNSET if value is None else json.dumps(value)
-        click.echo(f"{setting.overlay_id}\t{setting.key}\t{shown}")
+    rows: list[str] = []
+    with _plain_failure("onex settings list", "settings_store_unreachable"):
+        table = _live_table(ctx)[0]
+        for setting in _declared():
+            if overlay is not None and setting.overlay_id != overlay:
+                continue
+            value: JsonValue | None = None
+            if "{" not in setting.path:  # a placeholder key has no one value to show
+                value = _current(table, setting.path, setting.overlay_id)
+            shown = UNSET if value is None else json.dumps(value)
+            rows.append(f"{setting.overlay_id}\t{setting.key}\t{shown}")
+    for row in rows:
+        click.echo(row)
 
 
 @settings_group.command("set")
@@ -202,24 +220,40 @@ def set_command(overlay: str, key: str, value_json: str, actor: str) -> None:
     try:
         value = json.loads(value_json)
     except json.JSONDecodeError as exc:
-        raise click.ClickException(f"the value is not JSON: {exc}") from exc
-    code = _set_main(
-        [
-            "--overlay",
-            overlay,
-            "--key",
-            key,
-            "--actor",
-            actor,
-            "--value-json",
-            value_json,
-        ]
-    )
+        fail(
+            "settings_value_not_json",
+            command="onex settings set",
+            detail=f"{type(exc).__name__}: {exc}",
+        )
+    # The setter writes its own failure line to stderr (class name and text); it is kept for support,
+    # not shown. Its exit code is the command's exit code.
+    setter_stderr = io.StringIO()
+    try:
+        with redirect_stderr(setter_stderr):
+            code = _set_main(
+                [
+                    "--overlay",
+                    overlay,
+                    "--key",
+                    key,
+                    "--actor",
+                    actor,
+                    "--value-json",
+                    value_json,
+                ]
+            )
+    except Exception as exc:
+        log_detail("onex settings set", f"{type(exc).__name__}: {exc}")
+        code = 1
     if code != 0:
+        log_detail("onex settings set", setter_stderr.getvalue().strip())
+        click.echo(say("settings_setter_failed"), err=True)
         sys.exit(code)
-    rewritten = write_back_overlay_file(
-        setting, path, value, actor, datetime.now(UTC), os.environ
-    )
+    sys.stderr.write(setter_stderr.getvalue())
+    with _plain_failure("onex settings set", "settings_overlay_file_unusable"):
+        rewritten = write_back_overlay_file(
+            setting, path, value, actor, datetime.now(UTC), os.environ
+        )
     if rewritten is None:
         click.echo(
             f"no local overlay file for {overlay} under {OVERLAY_ROOTS_ENV}; "
@@ -254,16 +288,22 @@ def write_back_overlay_file(
     file = _local_overlay_file(setting, environ)
     if file is None:
         return None
-    text = file.read_text(encoding="utf-8")
+    text = file.read_text(
+        encoding="utf-8"
+    )  # an unreadable file is the caller's plain failure
     provenance = [
         line for line in text.splitlines() if line.startswith(PROVENANCE_PREFIX)
     ]
     document = yaml.safe_load(text)
     if not isinstance(document, dict):
-        raise click.ClickException(f"{file} is not a mapping")
+        raise click.ClickException(
+            say("settings_overlay_file_shape", overlay=setting.overlay_id)
+        )
     if setting.whole_document:
         if not isinstance(value, dict):
-            raise click.ClickException("a whole-document setting takes a mapping")
+            raise click.ClickException(
+                say("settings_value_not_mapping", key=setting.key)
+            )
         document.update(value)
         marked = ",".join(sorted(value))
     else:
@@ -403,32 +443,38 @@ def seed_command(
     An overlay the store already holds is kept as it is and reported; a second run writes nothing. The bootstrap file is
     ``--bootstrap-file``, ``ONEX_BOOTSTRAP_FILE`` or the path the store provision node's overlay declares.
     """
+    command = "onex settings seed"
     path = bootstrap_file
-    if path is None and os.environ.get(BOOTSTRAP_FILE_ENV):
-        path = Path(os.environ[BOOTSTRAP_FILE_ENV])
+    with _plain_failure(command, "settings_bootstrap_unreadable"):
+        if path is None and os.environ.get(BOOTSTRAP_FILE_ENV):
+            path = Path(os.environ[BOOTSTRAP_FILE_ENV])
+        if path is None:
+            path = _declared_bootstrap_path(os.environ)
     if path is None:
-        path = _declared_bootstrap_path(os.environ)
-    if path is None:
-        raise click.ClickException(
-            f"name the host's bootstrap file with --bootstrap-file, {BOOTSTRAP_FILE_ENV} or the "
-            f"{PROVISION_BOOTSTRAP_KEY} value of the {PROVISION_NODE} overlay"
-        )
+        raise click.ClickException(say("settings_bootstrap_unnamed"))
     try:
         intake = parse_bootstrap_file(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        raise click.ClickException(f"{type(exc).__name__}: {exc}") from exc
-    table, wiring = _live_table(ctx)
-    ids = sorted({s.overlay_id for s in _declared() if overlay in (None, s.overlay_id)})
-    defaults = _overlay_defaults(ids, os.environ)
-    kept: list[str] = []
-    to_seed: dict[str, dict[str, JsonValue]] = {}
-    for overlay_id, document in defaults.items():
-        if _run_on_one_loop(_read(table, overlay_id)) is not None:
-            kept.append(overlay_id)  # a live value is never overwritten
-        else:
-            to_seed[overlay_id] = document
-    write = _live_seed_write(ctx, table, wiring)
-    try:
+        # The file's own text (a name it holds, an OS error with its path) is for support only.
+        fail(
+            "settings_bootstrap_unreadable",
+            command=command,
+            detail=f"{type(exc).__name__}: {exc}",
+        )
+    with _plain_failure(command, "settings_seed_failed"):
+        table, wiring = _live_table(ctx)
+        ids = sorted(
+            {s.overlay_id for s in _declared() if overlay in (None, s.overlay_id)}
+        )
+        defaults = _overlay_defaults(ids, os.environ)
+        kept: list[str] = []
+        to_seed: dict[str, dict[str, JsonValue]] = {}
+        for overlay_id, document in defaults.items():
+            if _run_on_one_loop(_read(table, overlay_id)) is not None:
+                kept.append(overlay_id)  # a live value is never overwritten
+            else:
+                to_seed[overlay_id] = document
+        write = _live_seed_write(ctx, table, wiring)
         result = _run_on_one_loop(
             seed_defaults(
                 intake,
@@ -440,8 +486,6 @@ def seed_command(
                 now=datetime.now(UTC),
             )
         )
-    except (ValueError, RuntimeError) as exc:
-        raise click.ClickException(f"{type(exc).__name__}: {exc}") from exc
     for overlay_id in result.written:
         click.echo(f"seeded\t{overlay_id}")
     for overlay_id in sorted([*result.unchanged, *kept]):
@@ -452,24 +496,27 @@ def seed_command(
 
 
 @settings_group.command("bootstrap-file")
-@click.option(
-    "--intake",
-    required=True,
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
-)
-@click.option("--out", required=True, type=click.Path(dir_okay=False, path_type=Path))
+@click.option("--intake", required=True, type=click.Path(path_type=Path))
+@click.option("--out", required=True, type=click.Path(path_type=Path))
 def bootstrap_file_command(intake: Path, out: Path) -> None:
     """Render a host's bootstrap file from the intake file: the binding names only, never a setting."""
+    command = "onex settings bootstrap-file"
     values: dict[str, str] = {}
-    for raw in intake.read_text(encoding="utf-8").splitlines():
-        name, separator, value = raw.partition("=")
-        if separator and not raw.lstrip().startswith("#"):
-            values[name.strip()] = value.strip()
+    with _plain_failure(command, "settings_intake_unreadable"):
+        for raw in intake.read_text(encoding="utf-8").splitlines():
+            name, separator, value = raw.partition("=")
+            if separator and not raw.lstrip().startswith("#"):
+                values[name.strip()] = value.strip()
     try:
         rendered = render_bootstrap_file(values)
-    except BootstrapInputMissingError as exc:
-        raise click.ClickException(str(exc)) from exc
-    out.write_text(rendered, encoding="utf-8")
+    except BootstrapInputMissingError:
+        # The first binding the intake leaves empty is the one the renderer refuses by name.
+        missing = next(n for n in BOOTSTRAP_BINDINGS if not values.get(n, "").strip())
+        raise click.ClickException(
+            say("settings_intake_missing", binding=missing)
+        ) from None
+    with _plain_failure(command, "settings_file_not_written"):
+        out.write_text(rendered, encoding="utf-8")
     click.echo(f"wrote {out}")
 
 
