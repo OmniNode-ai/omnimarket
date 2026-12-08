@@ -96,14 +96,14 @@ class _PluginCommands(click.Group):
             return None
         group = click.Group(name=name)
         for command_name, reference in plugin.commands.items():
-            module, attribute = reference.split(":")
             try:
+                module, attribute = reference.split(":")
                 command = getattr(import_module(module), attribute)
             except Exception as error:
                 fail(
                     "plugins_command_invalid",
                     command=_command(),
-                    detail=f"{type(error).__name__}: {error}",
+                    detail=f"{type(error).__name__}: {error} (reference: {reference})",
                     plugin=name,
                 )
             if not isinstance(command, click.Command):

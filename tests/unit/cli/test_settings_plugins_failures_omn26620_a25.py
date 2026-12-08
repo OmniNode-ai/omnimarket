@@ -480,6 +480,31 @@ def test_a_plugin_command_that_cannot_be_loaded_shows_no_import_error(
     assert "no_such_module_zz" in _log(home)
 
 
+def test_a_plugin_command_reference_with_no_colon_shows_the_onex_sentence(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reference without a colon is a broken plugin, not a raw ValueError."""
+
+    class _Plugin:
+        id = "colonless"
+        commands = {"go": "no_colon_here"}
+
+    class _Registry:
+        def manifests(self) -> tuple[object, ...]:
+            return (_Plugin(),)
+
+        def plugin(self, _name: str) -> object:
+            return _Plugin()
+
+        def is_enabled(self, _plugin: object) -> bool:
+            return True
+
+    monkeypatch.setattr(cli_plugins, "_registry", lambda: _Registry())
+    result = _plugins(["run", "colonless", "go"])
+    _assert_plain(result, home, _word("plugins_command_invalid", plugin="colonless"))
+    assert "no_colon_here" in _log(home)
+
+
 def test_install_of_a_bad_name_and_uninstall_of_a_built_in_use_the_onex_sentences(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
