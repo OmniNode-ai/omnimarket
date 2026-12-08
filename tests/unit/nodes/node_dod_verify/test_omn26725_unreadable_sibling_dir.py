@@ -12,6 +12,7 @@ sibling of the registry root with mode 0, the same refusal.
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -27,7 +28,7 @@ _TICKET = "OMN-90725"
 
 
 @pytest.fixture
-def closed_sibling(tmp_path: Path):  # type: ignore[no-untyped-def]
+def closed_sibling(tmp_path: Path) -> Iterator[tuple[World, Path]]:
     world = World(tmp_path)
     closed = world.registry.parent / "closed_dir"
     closed.mkdir()
@@ -40,8 +41,8 @@ def closed_sibling(tmp_path: Path):  # type: ignore[no-untyped-def]
 
 
 def test_contract_lookup_skips_a_directory_it_may_not_enter(
-    closed_sibling,
-    monkeypatch: pytest.MonkeyPatch,  # type: ignore[no-untyped-def]
+    closed_sibling: tuple[World, Path],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     world, _closed = closed_sibling
     world.sibling("omnisibling")
@@ -59,8 +60,8 @@ def test_contract_lookup_skips_a_directory_it_may_not_enter(
 
 
 def test_unreadable_directory_beside_the_registry_is_not_a_clone(
-    closed_sibling,
-    monkeypatch: pytest.MonkeyPatch,  # type: ignore[no-untyped-def]
+    closed_sibling: tuple[World, Path],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from omnimarket.nodes.node_dod_verify.handlers.dod_evidence_local_source import (
         canonical_clone,

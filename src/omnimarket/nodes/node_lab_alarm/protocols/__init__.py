@@ -214,6 +214,12 @@ class ProtocolDigestStore(Protocol):
     def save(self, state: Mapping[str, Any]) -> None: ...
 
 
+class ProtocolCaptureQueueDepth(Protocol):
+    def queued(self) -> int | None:
+        """Records queued in the hook capture journal now; None when the journal cannot be listed (never a guessed 0)."""
+        ...
+
+
 class CensusUnreadableError(Exception):
     """The census snapshot could not be read: no file, the command failed or timed out, or the text is not JSON."""
 
@@ -279,6 +285,7 @@ __all__ = [
     "ProjectionUnreadableError",
     "ProtocolAlarmDelivery",
     "ProtocolCanaryRunSource",
+    "ProtocolCaptureQueueDepth",
     "ProtocolCensusSource",
     "ProtocolContainerRestartReader",
     "ProtocolDeliveredShaSource",
