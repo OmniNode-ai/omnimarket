@@ -5,6 +5,12 @@ summary: The evidence collector runs each command check in its own process group
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+context:
+  ac_binding_provenance:
+    dod-omn25856-ac4-ac5-pinned:
+      - label: AC5
+        criterion_hash: "5cbdefa5dc532ae736fadcc076c6384f9a3c2dafe45a9ccf9d09f57f00146199"
+        proposed_by: lane=q-g6910-2125c
 requirements:
 - id: req-omn25856-check-process-group
   statement: A DoD verify command check that exceeds its time budget leaves no process of its own running, so it cannot hold the runtime container's CPU quota against the event loop.
@@ -261,6 +267,24 @@ dod_evidence:
     reason: The ticket now carries six criteria, AC1 to AC6, and AC13 is not among them; the criterion is gone from the ticket and no criterion replaces it.
     retired_by: q-auto7157-0626
     retired_at: '2026-12-04T06:40:00Z'
+- id: dod-omn25856-ac4-ac5-pinned
+  description: AC5 is not delivered by this change, which makes the delegation terminal carry the provider generation id (AC6); the h053 alarm check change that will deliver AC5 binds it. The item pins AC5 at its live hash so the criteria-drift check sees every live criterion bound, and proves no delivery; the h053 alarm check review (AC5) is carried by a sibling change under OMN-25856. The hosted shape test fails when a live criterion has no pin at its hash.
+  source: manual
+  binds_ac:
+  - AC5
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/ci/test_omn25856_ac_bindings.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
+- id: dod-omn25856-terminal-provider-generation-id
+  description: The delegation terminal carries the provider's own response id from the inference effect's llm_call_id, and the effect's fallback uuid is not carried as one. The first test fails on a terminal that drops the id (checked against a core that declares provider_generation_id).
+  source: manual
+  binds_ac:
+  - AC6
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest tests/unit/delegation/test_omn25856_terminal_carries_provider_generation_id.py -q --no-cov -n 0 -p no:randomly
+    cwd: .
 - id: dod-omn25856-closer-ac7-wrapper-proof
   description: The evidence collector builds the canonical wrapper argv (with --omnibase-path for onex node) for a check whose command starts uv run onex, so the local Done gate no longer reads such an item as failed on the per-check venv's stale-pinned onex entry.
   source: manual
