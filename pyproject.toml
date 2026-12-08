@@ -1672,6 +1672,7 @@ node_work_ledger_reader_effect = "omnimarket.nodes.node_work_ledger_reader_effec
 node_work_ledger_reducer_compute = "omnimarket.nodes.node_work_ledger_reducer_compute"
 node_work_ledger_reducer_scheduled_effect = "omnimarket.nodes.node_work_ledger_reducer_scheduled_effect"
 node_work_ledger_render_effect = "omnimarket.nodes.node_work_ledger_render_effect"
+node_work_ledger_republish_compute = "omnimarket.nodes.node_work_ledger_republish_compute"
 node_work_ledger_runtime_inventory_effect = "omnimarket.nodes.node_work_ledger_runtime_inventory_effect"
 node_work_ledger_seam_counter_compute = "omnimarket.nodes.node_work_ledger_seam_counter_compute"
 node_work_ledger_seq_gap_effect = "omnimarket.nodes.node_work_ledger_seq_gap_effect"
