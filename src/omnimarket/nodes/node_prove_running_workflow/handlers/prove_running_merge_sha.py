@@ -34,22 +34,70 @@ def parse_merge_sha(stdout: str) -> str | None:
     return None
 
 
-class CliMergeShaResolver:
-    """The merge sha through ``onex scm pr-merge-commit`` (the PR watcher state and the clones, never GitHub)."""
+class MergeShaToolError(RuntimeError):
+    """The scm verb could not run (no such command, exit 2, or output that is neither a sha nor a not-found answer).
 
-    def __init__(self, owner: str, override_argv: tuple[str, ...] = ()) -> None:
+    Raised so the step fails once; returning None here would write one ``merge sha unread`` row per change."""
+
+
+def _says_not_found(stdout: str) -> bool:
+    for line in reversed(stdout.splitlines()):
+        try:
+            doc = json.loads(line)
+        except ValueError:
+            continue
+        result = doc.get("result") if isinstance(doc, dict) else None
+        if isinstance(result, dict) and "merge_commit_sha" in result:
+            return True
+    return "not found" in stdout.lower()
+
+
+class CliMergeShaResolver:
+    """The merge sha through ``onex scm pr-merge-commit`` (the PR watcher state and the clones, never GitHub).
+
+    ``scm_bin`` is the onex binary, taken from the declared ``ONEX_SCM_BIN`` setting by the runtime."""
+
+    def __init__(
+        self,
+        owner: str,
+        override_argv: tuple[str, ...] = (),
+        scm_bin: str = "onex",
+    ) -> None:
         self._owner = owner
         self._override_argv = override_argv
+        self._scm_bin = scm_bin or "onex"
 
     def merge_sha(self, repository: str, number: int) -> str | None:
         change_key = f"{repository}#{number}"
         argv = (
             [*self._override_argv, change_key]
             if self._override_argv
-            else ["onex", "scm", "pr-merge-commit", f"{self._owner}/{change_key}"]
+            else [
+                self._scm_bin,
+                "scm",
+                "pr-merge-commit",
+                f"{self._owner}/{change_key}",
+            ]
         )
-        proc = subprocess.run(argv, capture_output=True, text=True, check=False)
+        try:
+            proc = subprocess.run(argv, capture_output=True, text=True, check=False)
+        except OSError as exc:
+            raise MergeShaToolError(f"{argv[0]} cannot run: {exc}") from exc
         if self._override_argv:
             lines = proc.stdout.strip().splitlines()
             return lines[-1].strip() if proc.returncode == 0 and lines else None
-        return parse_merge_sha(proc.stdout)
+        combined = f"{proc.stdout}\n{proc.stderr}"
+        if proc.returncode == 2 or "No such command" in combined:
+            raise MergeShaToolError(
+                f"{self._scm_bin} scm pr-merge-commit exited {proc.returncode}: "
+                f"{combined.strip()[-300:]}"
+            )
+        sha = parse_merge_sha(proc.stdout)
+        if sha is not None:
+            return sha
+        if _says_not_found(proc.stdout):
+            return None
+        raise MergeShaToolError(
+            f"{self._scm_bin} scm pr-merge-commit exited {proc.returncode} with no sha and no "
+            f"not-found answer: {combined.strip()[-300:]}"
+        )

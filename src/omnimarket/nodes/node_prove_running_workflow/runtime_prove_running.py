@@ -332,7 +332,10 @@ def cmd_write_line_row(cfg: dict[str, Any]) -> int:
 
 def _merge_sha_resolver(cfg: dict[str, Any], owner: str) -> CliMergeShaResolver:
     raw = os.environ.get(cfg["merge_sha_argv_env"], "").strip()
-    return CliMergeShaResolver(owner, tuple(json.loads(raw)) if raw else ())
+    scm_bin = os.environ.get(cfg["scm_bin_env"], "").strip() or "onex"
+    return CliMergeShaResolver(
+        owner, tuple(json.loads(raw)) if raw else (), scm_bin=scm_bin
+    )
 
 
 def projection_overlay(

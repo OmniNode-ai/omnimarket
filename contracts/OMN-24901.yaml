@@ -175,3 +175,10 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run pytest -m unit tests/nodes/node_prove_running_workflow/test_prove_running_cpu_cap.py tests/nodes/node_lab_disk_watermark_effect/test_watermark_within_interval.py -q --no-cov -p no:randomly
     cwd: .
+- id: dod-omn24901-merge-sha-scm-bin-fails-once
+  description: The merge sha resolver takes the onex binary from the declared ONEX_SCM_BIN setting and raises, so the step fails once, when the binary exits 2 or prints No such command; None only when the verb says the PR is not found.
+  source: manual
+  checks:
+  - check_type: test_passes
+    check_value: uv run pytest -m unit tests/nodes/node_prove_running_workflow/test_prove_running_merge_sha_resolver.py -q --no-cov -p no:randomly
+    cwd: .
