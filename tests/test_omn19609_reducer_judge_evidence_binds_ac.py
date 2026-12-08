@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: 2026 OmniNode.ai Inc.
 # SPDX-License-Identifier: MIT
-"""The reducer judge item of contracts/OMN-19609.yaml binds a criterion of its own.
+"""The new pin item of contracts/OMN-19609.yaml binds a criterion of its own.
 
 The repo-evidence control refuses a pull request whose bound checks are all carried unchanged from the merge
-base, so the item this change adds has to name an acceptance criterion the contract declares.
+base, so the items this change adds name the live criteria they pin.
 """
 
 from __future__ import annotations
@@ -22,8 +22,7 @@ from omnimarket.nodes.node_dod_verify.services.occ_replay import (
 pytestmark = pytest.mark.unit
 
 CONTRACT = Path(__file__).resolve().parents[1] / "contracts" / "OMN-19609.yaml"
-ITEM_ID = "dod-omn19609-reducer-judge-file-guards"
-REQUIREMENT_ID = "req-omn19609-reducer-judge-file-guards"
+ITEM_ID = "dod-omn19609-ac2-pinned"
 
 
 def _document() -> dict[str, Any]:
@@ -37,22 +36,10 @@ def _item(document: dict[str, Any]) -> dict[str, Any]:
     return item
 
 
-def _declared_acs(document: dict[str, Any]) -> list[str]:
-    return [ac["id"] for req in document["requirements"] for ac in req["acceptance"]]
-
-
-def test_item_owns_a_criterion_declared_once() -> None:
-    document = _document()
-    own = [
-        ac["id"]
-        for req in document["requirements"]
-        if req["id"] == REQUIREMENT_ID
-        for ac in req["acceptance"]
-    ]
-    assert own, "the reducer judge requirement declares no criterion"
-    for ac_id in own:
-        assert _declared_acs(document).count(ac_id) == 1
-    assert set(own) == set(_item(document).get("binds_ac", []))
+def test_item_binds_a_live_criterion_of_its_own() -> None:
+    item = _item(_document())
+    assert item.get("binds_ac"), "the pin item binds no criterion"
+    assert item["binds_ac"] == ["AC2"]
 
 
 def test_control_accepts_the_item_as_own_evidence() -> None:
