@@ -30,6 +30,7 @@ the distribution that owns the store, and it is deliberately the only one.
 from __future__ import annotations
 
 import socket
+import sqlite3
 from pathlib import Path
 from uuid import UUID
 
@@ -131,6 +132,8 @@ def init_command(
         )
     except LocalTenantIdentityError as exc:
         fail_identity(exc, command="onex local init")
+    except (sqlite3.Error, OSError) as exc:
+        fail("local_store_unreadable", command="onex local init", detail=repr(exc))
     try:
         lane = declare_local_runtime_lane()
     except LocalRuntimeLaneError as exc:
@@ -154,6 +157,8 @@ def identity_command(store: Path | None, as_json: bool) -> None:
         identity = read_local_tenant_identity(db_path=resolved_store)
     except LocalTenantIdentityError as exc:
         fail_identity(exc, command="onex local identity")
+    except (sqlite3.Error, OSError) as exc:
+        fail("local_store_unreadable", command="onex local identity", detail=repr(exc))
     if identity is None:
         raise click.ClickException(
             "this install has never minted a tenant identity. Run "
@@ -194,11 +199,16 @@ def dashboard_command(ctx: click.Context, overlay_path: Path | None) -> None:
                 "--overlay configures foreground serving; omit it for lifecycle commands."
             )
         return
-    loaded = (
-        yaml.safe_load(overlay_path.read_text(encoding="utf-8"))
-        if overlay_path is not None
-        else None
-    )
+    loaded = None
+    if overlay_path is not None:
+        try:
+            loaded = yaml.safe_load(overlay_path.read_text(encoding="utf-8"))
+        except (yaml.YAMLError, OSError, UnicodeError) as exc:
+            fail(
+                "dashboard_overlay_unreadable",
+                command="onex dashboard",
+                detail=repr(exc),
+            )
     overlay = loaded if isinstance(loaded, dict) else {}
     try:
         host, port = resolve_dashboard_bind(overlay)

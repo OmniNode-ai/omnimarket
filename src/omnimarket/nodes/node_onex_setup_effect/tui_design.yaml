@@ -565,10 +565,10 @@ words:
   plugins_selection_invalid: "That plugin choice is not valid. Run onex plugins list and name one of the plugins it shows."
   plugins_command_invalid: "The plugin {plugin} has a command onex CLI cannot load. Update or reinstall the plugin, or turn it off with onex plugins disable {plugin}."
   plugins_package_name: "onex CLI installs a Python capability package or wheel. Name one, and use that host's own installer for source checkouts and other plugin formats."
-  plugins_no_capability: "The installed package declares no onex.setup capability, so no plugin was turned on. Remove the package with onex uninstall, or install one that has a capability."
+  plugins_no_capability: "The installed package declares no onex.setup capability, so no plugin was turned on. Remove the package with onex plugins uninstall, or install one that has a capability."
   plugins_builtin_uninstall: "Built-in capabilities cannot be uninstalled separately. Turn {plugin} off with onex plugins disable {plugin}."
-  plugins_package_shared: "That package also owns the plugins {siblings}. Turn them off with onex plugins disable, then remove the package with onex uninstall."
-  plugins_removal_failed: "onex CLI turned the plugin off but could not remove its package. Remove it with onex uninstall, or run onex doctor to see why."
+  plugins_package_shared: "That package also owns the plugins {siblings}. Turn them off with onex plugins disable, then remove the package with onex plugins uninstall."
+  plugins_removal_failed: "onex CLI turned the plugin off but could not remove its package. Remove it with onex plugins uninstall, or run onex doctor to see why."
   # a25 words: secret and model keys
   secret_bus_lane_failed: "The onex CLI could not open the bus lane {lane}. Set KAFKA_BOOTSTRAP_SERVERS or fix the host's ledger_bus_lane, then try again."
   secret_bus_opener_changed: "The onex CLI could not open its bus lane because this onex CLI is out of date. Update onex, then try again."
@@ -609,6 +609,8 @@ words:
   dashboard_bind_port: "The dashboard bind port must be a number from 0 to 65535. Fix dashboard.bind in your overlay file, then start the dashboard again."
   dashboard_bind_reserved: "The dashboard cannot use port {port}, because another onex service owns it. Choose a different port in dashboard.bind, then start the dashboard again."
   dashboard_bind_host: "The dashboard can only listen on this computer. Set dashboard.bind to a local address such as 127.0.0.1:8080, then start the dashboard again."
+  local_store_unreadable: "onex could not read or write its tenant identity records. Run onex doctor to see why, then run onex local init again."
+  dashboard_overlay_unreadable: "The dashboard settings file could not be read. Check that it is valid YAML text, then start the dashboard again."
   # a25 words: setup and update
   setup_runtime_failed: "onex setup could not finish its steps. Run onex doctor to see why, then run onex setup again."
   update_installed_elsewhere: "uv finished, but this onex is still {now}, because the new version went to a different place. Run the installer again: {line}"
@@ -616,6 +618,13 @@ words:
   update_not_a_release: "The version you named is not a release version. Run onex update --to with a version such as 0.0.4, or leave --to out for the latest."
   update_latest_unread: "Could not read the latest onex version from the package index. Check your connection, then run onex update again. Nothing was changed."
   update_target_unread: "Could not read onex {target} from the package index. Check the version and your connection, then run onex update again. Nothing was changed."
+  update_install_failed_kept: "uv could not install onex {target}, and onex {now} is still installed. Check your connection, then run onex update again."
+  update_install_failed_gone: "uv could not install onex {target}, and no onex is installed now. Run the installer again: {line}"
+  update_added_package_unsupported: "The package {package} was added to onex from a local or git source, which an update would lose. Remove it first, then add it again after the update."
+  update_socks_proxy: "onex update cannot use your SOCKS proxy, and nothing was changed. Unset the variable that sets it (ALL_PROXY, all_proxy, HTTPS_PROXY or https_proxy), or update with the installer: {line}"
+  update_uv_too_old: "The uv on your PATH is older than {minimum}. Run the installer to update onex: {line}"
+  update_uv_missing: "uv was not found. Run the installer to update onex: {line}"
+  update_not_ours: "This onex was not installed by the onex installer, so onex update leaves it as it is. Update it the way you installed it, or remove it and run: {line}"
   # a25 words: stack stop
   stack_stop_failed: "The stack did not stop. Check that Docker is running, then run onex stack stop again."
   # a25 words: end

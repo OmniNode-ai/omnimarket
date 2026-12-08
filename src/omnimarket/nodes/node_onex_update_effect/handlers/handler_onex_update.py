@@ -149,13 +149,17 @@ class HandlerOnexUpdate:
         )
         now = self._installed_versions().get(PACKAGE)
         if completed.returncode != 0:
-            state = (
-                f"onex {now} is still installed."
-                if now
-                else f"Run the installer again: {INSTALL_LINE}"
-            )
+            if now:
+                raise OnexUpdateRefusedError(
+                    say(
+                        "update_install_failed_kept",
+                        target=plan.target,
+                        now=now,
+                        line=INSTALL_LINE,
+                    )
+                )
             raise OnexUpdateRefusedError(
-                f"uv could not install onex {plan.target}. {state}"
+                say("update_install_failed_gone", target=plan.target, line=INSTALL_LINE)
             )
         if now != plan.target:
             raise OnexUpdateRefusedError(
@@ -229,11 +233,7 @@ class HandlerOnexUpdate:
         return f"{dirs} {shlex.join(back)}"
 
     def _not_ours(self) -> str:
-        return (
-            "This onex was not installed by the onex installer, so onex update leaves"
-            " it as it is. Update it the way you installed it, or remove it and run:"
-            f" {INSTALL_LINE}"
-        )
+        return say("update_not_ours", line=INSTALL_LINE)
 
     def _requirements(self) -> list[dict[str, object]]:
         """What uv records this tool environment was installed from."""
@@ -258,9 +258,7 @@ class HandlerOnexUpdate:
                 continue
             if set(item) - _CARRIED_KEYS:
                 raise OnexUpdateRefusedError(
-                    f"The package {name} was added to onex from a local or git"
-                    " source, which an update would lose. Remove it first, then add"
-                    " it again after the update."
+                    say("update_added_package_unsupported", package=name)
                 )
             extras = item.get("extras")
             suffix = f"[{','.join(extras)}]" if isinstance(extras, list) else ""
@@ -294,9 +292,7 @@ class HandlerOnexUpdate:
             response = httpx.get(url, timeout=20, follow_redirects=True)
         except ImportError as error:  # httpx lacks what this proxy needs
             raise OnexUpdateRefusedError(
-                "onex update cannot use your SOCKS proxy. Unset the variable that sets"
-                " it (ALL_PROXY, all_proxy, HTTPS_PROXY or https_proxy), or update"
-                f" with the installer: {INSTALL_LINE}. Nothing was changed."
+                say("update_socks_proxy", line=INSTALL_LINE)
             ) from error
         response.raise_for_status()
         info = response.json()["info"]
@@ -340,13 +336,12 @@ class HandlerOnexUpdate:
             private = data / "omninode" / "uv" / "uv"
             if private.is_file() and os.access(private, os.X_OK):
                 return str(private)
-        problem = (
-            f"The uv on your PATH is older than {UV_MIN_VERSION}."
-            if found
-            else "uv was not found."
-        )
         raise OnexUpdateRefusedError(
-            f"{problem} Run the installer to update onex: {INSTALL_LINE}"
+            say(
+                "update_uv_too_old" if found else "update_uv_missing",
+                minimum=UV_MIN_VERSION,
+                line=INSTALL_LINE,
+            )
         )
 
     @staticmethod

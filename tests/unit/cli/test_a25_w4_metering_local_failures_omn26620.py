@@ -35,6 +35,7 @@ from omnibase_core.errors.model_onex_error import ModelOnexError
 
 from omnimarket.cli import cli_failure, cli_metering
 from omnimarket.cli.cli_local import dashboard_command, local_group
+from omnimarket.handlers import local_settings_file as settings_file
 from omnimarket.local_deployment.tenant_identity import (
     LOCAL_DEPLOYMENT_IDENTITY_TABLE,
     LOCAL_TENANT_IDENTITY_KEY,
@@ -144,6 +145,16 @@ def test_metering_with_a_garbage_store_shows_no_sqlite_text(home: Path) -> None:
     result = _metering(home, "--db", str(db))
     assert result.exit_code != 0
     _assert_plain(result.output, home, str(db))
+    # Amendment 25 review: a damaged store is the settings-file sentence (Amendment 23, shared
+    # with the onex TUI), not the delegation-records one; the file is named from the home
+    # folder, and the log records the command with that same detail and no SQLite words.
+    assert settings_file.SETTINGS_UNREADABLE_START in result.output
+    assert cli_failure.say("metering_store_unreadable") not in result.output
+    assert "~/records.db" in result.output
+    logged = _log(home)
+    assert "onex metering" in logged
+    assert settings_file.SETTINGS_UNREADABLE_START in logged
+    assert "not a database" not in logged
 
 
 def test_metering_read_refusal_detail_is_not_shown(
