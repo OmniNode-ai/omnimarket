@@ -23,7 +23,9 @@ import pytest
 
 pytestmark = pytest.mark.unit
 
-_ONEX = Path(sys.executable).parent / "onex"
+# Core no longer declares the onex launcher; the same CLI runs as a module.
+_ONEX_ARGV = [sys.executable, "-m", "omnibase_core.cli.cli_commands"]
+_BIN_DIR = Path(sys.executable).parent
 _MODEL = "tiny-test-model"
 
 
@@ -79,13 +81,13 @@ def _onex(home: Path, *args: str) -> subprocess.CompletedProcess[str]:
     env = {
         "HOME": str(home),
         "ONEX_STATE_DIR": str(home / ".onex_state"),
-        "PATH": os.pathsep.join((str(_ONEX.parent), "/usr/bin", "/bin")),
+        "PATH": os.pathsep.join((str(_BIN_DIR), "/usr/bin", "/bin")),
         "LANG": "C.UTF-8",
         "PYTHONDONTWRITEBYTECODE": "1",
         "ONEX_CLI_SHOW_ALL_COMMANDS": "1",
     }
     return subprocess.run(
-        [str(_ONEX), *args],
+        [*_ONEX_ARGV, *args],
         env=env,
         cwd=home,
         capture_output=True,
