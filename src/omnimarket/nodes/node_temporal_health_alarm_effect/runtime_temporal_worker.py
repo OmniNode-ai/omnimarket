@@ -8,8 +8,9 @@ started as a child, ``python -m <module> <args>`` run in the environment of the 
 ``$<worker.project_environment>`` (``uv run --frozen --project``), against the address in the contract
 (``ONEX_TEMPORAL_ADDRESS`` and ``ONEX_TEMPORAL_NAMESPACE`` override it). When any child ends, the others are ended and
 this process exits non-zero, so the unit's ``Restart=on-failure`` starts every queue again; a worker that cannot reach the
-server ends the same way. An ``also_serves`` worker whose module the checkout does not carry is left out and named in the
-start line. ``--probe`` checks that the checkout carries the primary module and names what would be served, without a
+server ends the same way. A declared worker whose module the checkout does not carry (the
+primary included: dev does not carry workflow 1) is left out and named in the start line; a checkout carrying none is
+refused. ``--probe`` checks that the checkout carries a declared module and names what would be served, without a
 connection.
 """
 
@@ -51,10 +52,15 @@ def worker_project(settings: dict[str, Any]) -> Path:
     if not raw:
         raise ValueError(f"${name} names no checkout for the worker")
     project = Path(raw)
-    package = project / "src" / Path(*str(settings["module"]).split("."))
-    if not (project / "pyproject.toml").is_file() or not package.is_dir():
+    modules = [str(settings["module"])] + [
+        str(entry["module"]) for entry in settings.get("also_serves") or []
+    ]
+    if not (project / "pyproject.toml").is_file() or not any(
+        module_present(project, module) for module in modules
+    ):
         raise ValueError(
-            f"${name}={project} is not a checkout carrying {settings['module']}"
+            f"${name}={project} is not a checkout carrying any declared worker module "
+            f"({', '.join(modules)})"
         )
     return project
 
@@ -97,8 +103,14 @@ def worker_commands(
         "--namespace",
         "{namespace}",
     ]
-    commands = [worker_argv(project, uv, str(settings["module"]), primary_args, values)]
+    commands: list[list[str]] = []
     skipped: list[str] = []
+    if module_present(project, str(settings["module"])):
+        commands.append(
+            worker_argv(project, uv, str(settings["module"]), primary_args, values)
+        )
+    else:
+        skipped.append(str(settings["module"]))
     for entry in settings.get("also_serves") or []:
         module = str(entry["module"])
         if module_present(project, module):

@@ -1,0 +1,63 @@
+schema_version: 1.0.0
+ticket_id: OMN-26890
+title: The host reconcile repair creates an absent ~/.local/bin/onex wrapper link so the hourly host reconcile passes
+summary: 'omnibase_core 0.47.85 removed the dispatch venv console script and nothing recreated the approved wrapper link ~/.local/bin/onex -> <root>/omnibase_infra/scripts/onex. The host reconcile repair mode now creates that link when it is absent (it already replaced a dangling or dispatch-venv link), check mode reports the absence, and a registry-units test refuses any unit environment that names a venv bin/onex.'
+is_seam_ticket: false
+interface_change: false
+interfaces_touched: []
+requirements:
+- id: req-omn26890-onex-link-created-by-reconcile
+  statement: The host reconcile repair mode creates the wrapper link at ~/.local/bin/onex when it is absent and a registry unit never names a removed venv console script.
+  acceptance:
+  - id: AC2
+    statement: 'AC2: one hourly host reconcile on h051 after the change exits 0 -- falsifier: the unit''s exit code and log line for that run'
+evidence_requirements:
+- kind: tests
+  description: The reconcile repair creates the absent link, check mode only reports it, and no registry unit names a venv bin/onex.
+  command: uv run --frozen pytest tests/test_host_reconcile_effect.py tests/nodes/node_host_installer_registry_units/test_unit_onex_command_omn26890.py -q -n 0 --no-cov -p no:cacheprovider -k "absent_shadow or omn26890 or onex_command"
+emergency_bypass:
+  enabled: false
+  justification: ''
+  follow_up_ticket_id: ''
+dod_evidence:
+- id: dod-omn26890-absent-link-created
+  description: 'With ~/.local/bin/onex absent and the wrapper present, repair mode links the wrapper there (verdict MOVED), a second run reads ALREADY_AT_TARGET, check mode reports SHADOWED and creates nothing, and with no wrapper file nothing is created; these fail at the merge base, where an absent link yields no surface.'
+  source: manual
+  binds_ac:
+  - AC2
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/test_host_reconcile_effect.py -q -n 0 --no-cov -p no:cacheprovider -k absent_shadow
+    cwd: .
+- id: dod-omn26890-no-venv-onex-unit
+  description: 'No registry unit environment value names a venv bin/onex console script; the check names a unit that does. The registry-unit contract at the merge base already holds this, so the test passes there too and the hosted merge-base control cannot fail it; only the local Done gate runs this unbound check.'
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_unit_onex_command_omn26890.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26890-integration-proof
+  description: 'Run the reconcile absent-link cases on a lab host at the pushed head through onex lab-work; hosted CI cannot reach the lab, so only the local Done gate runs this unbound check.'
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: command
+    check_value: env PYTHONDONTWRITEBYTECODE=1 onex lab-work run --repo OmniNode-ai/omnimarket --sha "$(git rev-parse HEAD)" --lane dod-integration-proof-26890 --kind test -- env PYTHONDONTWRITEBYTECODE=1 uv run --frozen pytest tests/test_host_reconcile_effect.py -k absent_shadow -q --no-cov
+    cwd: ${OMNI_HOME}/omnimarket
+- id: dod-omn26890-ac1-floors-held
+  description: 'omnimarket spells its boto3 and cryptography floors in the test, the test reads them back from pyproject, and uv.lock resolves both at or above them; a lock below the floors, or with no entry, is refused (positive control in the same file). The lock at the merge base already meets the floors, so the test passes there too and the hosted merge-base control cannot fail it; AC1 stays on the ticket and only the local Done gate runs this unbound check.'
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/test_lock_meets_declared_floors_omn26890.py -q -n 0 --no-cov -p no:cacheprovider
+    cwd: .
+- id: dod-omn26890-ac1-lock-floors
+  description: 'The omnibase_infra half of AC1 merged with omnibase_infra#6521: its test reads that repository''s uv.lock and compares boto3 and cryptography with omnimarket''s floors. The hosted check carries only this repository, so this is an unbound local_done_gate item that names the test proving it there.'
+  source: manual
+  execution_scope: local_done_gate
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/ci/test_lockfile_omnimarket_floors_omn26890.py -q -n 0 -p no:cacheprovider
+    cwd: ${OMNI_HOME}/omnibase_infra
