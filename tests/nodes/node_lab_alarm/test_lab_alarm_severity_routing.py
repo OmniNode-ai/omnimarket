@@ -81,6 +81,14 @@ def _delivery_overlay() -> ModelDeliveryOverlay:
     )
 
 
+class _FixedDepth:
+    def __init__(self, queued: int | None) -> None:
+        self._queued = queued
+
+    def queued(self) -> int | None:
+        return self._queued
+
+
 class _Rig:
     """The router over the real delivery handler, sharing one channel, ledger and digest store with the digest."""
 
@@ -111,6 +119,7 @@ class _Rig:
             channel=self.channel,
             ledger=self.ledger,
             digest=self.digest_state,
+            capture_depth=_FixedDepth(10),
             lane=overlay.ledger.lane,
             actor=overlay.ledger.actor,
             request_namespace=overlay.ledger.request_namespace,
@@ -428,8 +437,8 @@ def test_alarm_fix_cause_posts_as_page_and_is_listed_in_one_status_row() -> None
     assert f"sources={len(fix_sources)}" in row
     for source in fix_sources:
         assert source.condition in row
-        assert source.cause.replace("|", "/") in row
-    assert "9,699 queued" in row
+        assert source.cause.replace("{queued}", "10 queued").replace("|", "/") in row
+    assert "hook capture not delivering: 10 queued" in row
     assert "routing_tiers.yaml" in row
     assert len(row.split(" | ")) == 10
 

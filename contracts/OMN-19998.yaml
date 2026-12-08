@@ -167,6 +167,8 @@ requirements:
     statement: The Claude pool rotation tick retries a dropped or slow ssh connection to the marks source instead of ending exit 3.
   - id: req-omn19998-lab-host-row-lane-env
     statement: A lab host row may declare lane_env, the variables set in the environment of a lane that runs on the host, so the overlay that declares them loads.
+  - id: req-omn19998-install-start-check-never-syncs-canonical-venv
+    statement: The registry unit installer's start check reads the canonical clone's live venv as it stands instead of syncing it, so an install no longer rewrites omnibase_core under the landing controller's goal-rule loader.
   - id: req-omn19998-scheduled-templates-never-sync-canonical-venv
     statement: The retention launchd and systemd templates run uv with --no-sync against the canonical clone, so a daily retention tick no longer rewrites omnibase_core under the landing controller's goal-rule loader.
 evidence_requirements:
@@ -1860,9 +1862,18 @@ dod_evidence:
         retired_by: q-5wdriftbatch-1330c
         retired_at: "2026-12-06T14:00:00Z"
 
-  - id: dod-omn19998-scheduled-templates-no-canonical-sync
-    description: The retention plist and service templates run uv with --no-sync. With the template change reverted the three template cases fail; the positive control and the detector control pass either way. The lab line on the pull request carries the host and sha.
+  - id: dod-omn19998-install-start-check-no-canonical-sync
+    description: The registry unit install start check adds --no-sync for a canonical project whose .venv exists. With the change disabled the first test fails; the no-venv and project-override controls pass either way. The lab line on the pull request carries the host and sha. This scoped proof does not assert the controller timer criteria or the identity of the live writer.
     source: manual
+    binds_ac: [AC2]
+    checks:
+      - check_type: test_passes
+        check_value: uv run --frozen pytest tests/nodes/node_host_installer_registry_units/test_start_check_never_syncs_canonical_venv.py -q --no-cov -n 0 -p no:randomly
+        cwd: .
+  - id: dod-omn19998-scheduled-templates-no-canonical-sync
+    description: The retention plist and service templates run uv with --no-sync. With the template change reverted the three template cases fail; the positive control and the detector control pass either way. The lab line on the pull request carries the host and sha. This scoped proof does not assert the controller timer criteria or the identity of the live writer.
+    source: manual
+    binds_ac: [AC2]
     checks:
       - check_type: test_passes
         check_value: uv run --frozen pytest tests/nodes/test_scheduled_templates_never_sync_canonical_venv.py -q --no-cov -n 0 -p no:randomly
