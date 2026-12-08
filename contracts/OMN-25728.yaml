@@ -6,6 +6,15 @@ summary: "The sibling pin train takes producer dev tags by repository_dispatch; 
 is_seam_ticket: false
 interface_change: false
 interfaces_touched: []
+delivers: ["AC1", "AC2"]
+requirements:
+  - id: "req-omn25728-supersede"
+    statement: "Stale pin updates are superseded and the train takes producer dev tags."
+    acceptance:
+      - id: "AC1"
+        statement: "AC1: the supersede rule closes an older open pin update naming its successor and keeps one that pins a newer package version -- falsifier: test_pin_supersede_omn25728.py fails at the merge base, where the handler is absent"
+      - id: "AC2"
+        statement: "AC2: sibling-pin-train.yml triggers on repository_dispatch producer-dev-tag -- falsifier: the grep count of producer-dev-tag in the workflow is 0 at the merge base"
 evidence_requirements:
   - kind: "tests"
     description: "supersede rule tests built from the recorded case (7148 and 7277 open at once)"
@@ -18,12 +27,14 @@ dod_evidence:
   - id: "dod-supersede-rule-tests"
     description: "The supersede rule closes #7148 and keeps #7277 until the successor carries infra 0.38.91"
     source: "generated"
+    binds_ac: ["AC1"]
     checks:
-      - check_type: "command"
+      - check_type: "test_passes"
         check_value: "uv run pytest tests/nodes/node_dev_tag_pin_mover_compute/test_pin_supersede_omn25728.py -q"
   - id: "dod-train-producer-trigger"
     description: "sibling-pin-train.yml triggers on repository_dispatch producer-dev-tag and mints no pull_request context"
     source: "generated"
+    binds_ac: ["AC2"]
     checks:
       - check_type: "command"
         check_value: "grep -c 'producer-dev-tag' .github/workflows/sibling-pin-train.yml"
