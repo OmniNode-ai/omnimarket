@@ -50,6 +50,10 @@ terminal_event: onex.evt.omnimarket.effect-bypass-scan-completed.v1
 
 runtime_dispatch:
   external_trigger: true
+  # Run by the effect-bypass pre-commit hook and the CI ratchet step; it never runs on a timer.
+  on_demand:
+    command: python -m omnimarket.nodes.node_effect_bypass_scan_effect check, run by the pre-commit hook and the CI ratchet step
+    owner: OmniNode Platform Team
 
 topics:
   effect_bypass_scan_requested: onex.cmd.omnimarket.effect-bypass-scan-requested.v1

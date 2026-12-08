@@ -7096,13 +7096,13 @@ class ResetStackScreen(ModalScreen[bool]):
         self.dismiss(event.value == RESET_WORD)
 
 
-class ServiceLogScreen(ModalScreen[None]):
+class StackLogScreen(ModalScreen[None]):
     """Each service's recent log lines, through `onex stack logs` (OMN-26620 AC162)."""
 
     CSS = """
-    ServiceLogScreen { align: center top; padding-top: 1; background: $background; }
-    ServiceLogScreen #service-logs { width: 90%; max-width: 110; height: 1fr; margin-bottom: 1; border: round $border; border-title-color: $accent; padding: 0 1; }
-    ServiceLogScreen #service-logs-text { height: auto; }
+    StackLogScreen { align: center top; padding-top: 1; background: $background; }
+    StackLogScreen #service-logs { width: 90%; max-width: 110; height: 1fr; margin-bottom: 1; border: round $border; border-title-color: $accent; padding: 0 1; }
+    StackLogScreen #service-logs-text { height: auto; }
     """
     BINDINGS = [
         Binding("escape", "close", show=False),
@@ -7510,7 +7510,7 @@ class DockerScreen(_TabbedScreen[None]):
         self.app.push_screen(DockerLogScreen(app.docker_log, app.docker_note))
 
     def action_service_logs(self) -> None:
-        self.app.push_screen(ServiceLogScreen())
+        self.app.push_screen(StackLogScreen())
 
     def action_restart_stack(self) -> None:
         self._stack_action("restart")
