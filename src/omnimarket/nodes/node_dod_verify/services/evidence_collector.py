@@ -182,6 +182,15 @@ from omnimarket.nodes.node_dod_verify.services.durable_evidence_gate import (
     default_contract_path,
     resolve_repo_contracts,
 )
+from omnimarket.nodes.node_dod_verify.services.gate_phase_trace import (
+    DISABLED_TRACE,
+    PHASE_BOUND_MARKER,
+    PHASE_CLONE_FRESHNESS,
+    PHASE_ITEM,
+    PHASE_TICKET_READ,
+    GatePhaseBoundExceeded,
+    GatePhaseTrace,
+)
 from omnimarket.nodes.node_dod_verify.services.integration_proof_budget import (
     integration_proof_ceiling_s,
 )
@@ -2437,6 +2446,12 @@ class EvidenceCollector:
         # results: list[ModelEvidenceCheckResult]
     """
 
+    # OMN-25856: phase lines and bounds of the local Done gate. Disabled until
+    # ``_collect_impl`` enables them for that audience; ``_gate_ended`` is the
+    # phase that ended the gate, after which no further item is started.
+    _trace: GatePhaseTrace = DISABLED_TRACE
+    _gate_ended: GatePhaseBoundExceeded | None = None
+
     def __init__(
         self,
         *,
@@ -3052,6 +3067,10 @@ class EvidenceCollector:
         Returns:
             One ModelEvidenceCheckResult per dod_evidence item.
         """
+        self._trace = GatePhaseTrace(
+            enabled=execution_audience is EnumDodVerifyExecutionAudience.LOCAL_DONE_GATE
+        )
+        self._gate_ended = None
         self.acceptance_summary = None
         self.contract_subject = None
         self.contract_groups = []
@@ -3146,7 +3165,12 @@ class EvidenceCollector:
         # in it, so no marker may retire one, whatever ids coincide.
         declared_count = len(dod_items)
         if inline_items is None:
-            self._begin_criteria_check(ticket_id, raw, dod_items, execution_audience)
+            try:
+                self._begin_criteria_check(
+                    ticket_id, raw, dod_items, execution_audience
+                )
+            except GatePhaseBoundExceeded as exc:
+                self._gate_ended = exc
             derived_items, self.acceptance_summary = derive_falsifier_items(
                 raw,
                 dod_items,
@@ -3226,7 +3250,7 @@ class EvidenceCollector:
                 continue
             if index < declared_count and (id_at[index] or None) in target_ids:
                 continue
-            executed[index] = self._execute_item(
+            executed[index] = self._execute_item_in_phase(
                 item,
                 ticket_id,
                 path,
@@ -3369,7 +3393,7 @@ class EvidenceCollector:
                 # execute it now so its own verdict stands, and say loudly why
                 # the marker did not retire it (OMN-15390 remediation — the
                 # anti-laundering rule). Never a silent pass.
-                group = self._execute_item(
+                group = self._execute_item_in_phase(
                     item,
                     ticket_id,
                     path,
@@ -3837,6 +3861,72 @@ class EvidenceCollector:
                     ),
                 )
             ]
+
+    def _gate_phase_result(
+        self, label: str, description: str, *, started: bool
+    ) -> ModelEvidenceCheckResult:
+        """The typed, blocking result of an item the gate's phase bound ended."""
+        ended = self._gate_ended
+        assert ended is not None
+        what = (
+            f"{PHASE_BOUND_MARKER} phase={ended.phase} "
+            f"elapsed={ended.elapsed_s:.1f}s bound={ended.bound_s:g}s."
+        )
+        message = (
+            f"{what} This item's phase ended the local Done gate; it never "
+            "completed, so this is not a statement about the ticket."
+            if started
+            else f"{what} The local Done gate ended before this item started, "
+            "so it was NOT run and this is not a statement about the ticket."
+        )
+        return ModelEvidenceCheckResult(
+            evidence_id=label,
+            description=description,
+            status=EnumEvidenceCheckStatus.SKIPPED,
+            unverifiable_cause=EnumEvidenceUnverifiableCause.GATE_PHASE_BOUND_EXCEEDED,
+            message=message + " This still blocks a Done-flip.",
+        )
+
+    def _execute_item_in_phase(
+        self,
+        item: Any,
+        ticket_id: str,
+        path: Path | None,
+        index: int,
+        execution_audience: EnumDodVerifyExecutionAudience,
+        goal_id: UUID | None,
+        contract_schema_version: str | None,
+    ) -> list[ModelEvidenceCheckResult]:
+        """``_execute_item`` as one traced, bounded phase of the local Done gate.
+
+        A phase past its bound ends the gate with a typed result naming it; every
+        later item is reported unstarted, never as a pass (OMN-25856).
+        """
+        item_id = item.get("id") if isinstance(item, dict) else None
+        label = (
+            item_id
+            if isinstance(item_id, str) and item_id
+            else f"dod_evidence[{index}]"
+        )
+        description = (
+            str(item.get("description", label)) if isinstance(item, dict) else label
+        )
+        if self._gate_ended is not None:
+            return [self._gate_phase_result(label, description, started=False)]
+        try:
+            with self._trace.phase(f"item:{label}", PHASE_ITEM):
+                return self._execute_item(
+                    item,
+                    ticket_id,
+                    path,
+                    index,
+                    execution_audience,
+                    goal_id,
+                    contract_schema_version,
+                )
+        except GatePhaseBoundExceeded as exc:
+            self._gate_ended = exc
+            return [self._gate_phase_result(label, description, started=True)]
 
     def _read_disposition_receipts(
         self,
@@ -4434,7 +4524,8 @@ class EvidenceCollector:
         ):
             self._criteria_delegated = True
             return
-        self._criteria_read_before = self._criteria_reader().read(ticket_id)
+        with self._trace.phase(f"ticket_read:{ticket_id}", PHASE_TICKET_READ):
+            self._criteria_read_before = self._criteria_reader().read(ticket_id)
 
     def finish_criteria_check(self) -> ModelCriteriaCheck | None:
         """OMN-20858: read the ticket again after the checks and compare.
@@ -4725,7 +4816,10 @@ class EvidenceCollector:
                         )
                     )
                 ):
-                    resolution = self._assess_product_clone(run_cwd)
+                    with self._trace.phase(
+                        f"clone_freshness:{run_cwd}", PHASE_CLONE_FRESHNESS
+                    ):
+                        resolution = self._assess_product_clone(run_cwd)
                     if (
                         resolution.freshness
                         is not EnumProductCloneFreshness.NOT_APPLICABLE

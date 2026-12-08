@@ -325,6 +325,38 @@ class ModelUvCache(_Frozen):
         return self
 
 
+class ModelColdStoreSource(_Frozen):
+    """One cold store source: the files a glob names that nothing has changed for ``min_age_days``.
+
+    ``glob`` is an absolute glob (``**`` recurses) that matches files; a directory, a symlink and anything the contract
+    protects is never matched. ``exclude`` are absolute globs of paths this source never moves (the live ledger file, for one).
+    """
+
+    name: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{0,63}$")]
+    glob: HostPath
+    min_age_days: float = Field(gt=0)
+    exclude: tuple[HostPath, ...] = ()
+
+
+class ModelColdStore(_Frozen):
+    """The cold store of a host: files older than a bound are moved to an external volume.
+
+    The order of one file is copy, sha256 read back on the target, one manifest line (source path, size, sha256,
+    ``archived_at``), then delete the source. ``archive_target`` is the volume path; unset, or a path that does not exist
+    yet, means a dry run: every source reports the count and bytes it would move and nothing is written or removed.
+    """
+
+    archive_target: HostPath | None = None
+    sources: Annotated[tuple[ModelColdStoreSource, ...], Field(min_length=1)]
+
+    @model_validator(mode="after")
+    def source_names_unique(self) -> Self:
+        names = [source.name for source in self.sources]
+        if len(set(names)) != len(names):
+            raise ValueError("a cold store source name is declared more than once")
+        return self
+
+
 class ModelHostRetention(_Frozen):
     """All deployment facts the node needs on one host."""
 
@@ -343,6 +375,7 @@ class ModelHostRetention(_Frozen):
     docker_mount_guard: bool = (
         True  # keep any entry a running container bind-mounts (or holds a mount inside)
     )
+    cold_store: ModelColdStore | None = None
 
     def consent_refusals(
         self, consent_roots: Mapping[str, str], classes: Collection[str] = ()
@@ -375,9 +408,14 @@ class ModelHostRetention(_Frozen):
 
     @model_validator(mode="after")
     def at_least_one_class(self) -> Self:
-        if not self.age_classes and not self.runner_groups and not self.uv_caches:
+        if (
+            not self.age_classes
+            and not self.runner_groups
+            and not self.uv_caches
+            and self.cold_store is None
+        ):
             raise ValueError(
-                "at least one of age_classes, runner_groups, uv_caches must be non-empty"
+                "at least one of age_classes, runner_groups, uv_caches, cold_store must be non-empty"
             )
         return self
 
@@ -413,6 +451,18 @@ class ModelTerminalLoaderBound(_Frozen):
     max_window_hours: int = Field(ge=1)
 
 
+class ModelColdStoreBound(_Frozen):
+    """What a cold store source may not reach, owned by the contract.
+
+    ``min_age_days`` is the youngest a source bound may be. A matched path with a component equal to a
+    ``protected_names`` entry, or whose file name matches a ``protected_file_globs`` entry (fnmatch, case-insensitive), is never moved.
+    """
+
+    min_age_days: float = Field(gt=0)
+    protected_names: tuple[NonEmptyStr, ...] = ()
+    protected_file_globs: tuple[NonEmptyStr, ...] = ()
+
+
 class ModelRetentionBounds(_Frozen):
     """What an overlay may not exceed, owned by the contract."""
 
@@ -438,6 +488,7 @@ class ModelRetentionBounds(_Frozen):
     uv_cache_max_timeout_seconds: float = Field(
         gt=0, allow_inf_nan=False
     )  # the most a uv cache row's timeout_seconds may declare: `uv cache size` is never run without a bound
+    cold_store: ModelColdStoreBound | None = None
     uv_evictable_buckets: dict[NonEmptyStr, ModelUvBucketBound] = Field(
         default_factory=dict
     )  # bucket path relative to a uv cache -> how its whole entries are found and guarded
@@ -465,6 +516,7 @@ class ModelHostRetentionRequest(_Frozen):
             "runner_work",
             "uv_cache",
             "pre_commit_store",
+            "cold_store",
         ],
         ...,
     ] = ()
@@ -482,7 +534,7 @@ class ModelRetentionItem(_Frozen):
     class_name: NonEmptyStr
     path: NonEmptyStr
     bytes: int = Field(default=0, ge=0)
-    action: Literal["remove", "evict", "uv_prune"]
+    action: Literal["remove", "evict", "uv_prune", "archive_move"]
     reason: str = ""
     finished_by: Literal["", "ledger", "receipt_final", "receipt_dead"] = ""
     archived_to: str = ""
@@ -517,6 +569,9 @@ class ModelRetentionKept(_Frozen):
         "not_archivable",
         "archive_unavailable",
         "pending_sync",
+        "excluded",
+        "verify_failed",
+        "changed_during_copy",
     ]
 
 
