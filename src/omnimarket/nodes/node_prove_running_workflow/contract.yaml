@@ -94,6 +94,8 @@ prove_running:
   namespace: default
   scm_owner: OmniNode-ai
   merge_sha_argv_env: ONEX_PROVE_RUNNING_MERGE_SHA_ARGV
+  # The onex binary that carries the scm group (the host wrapper), set once in the runner's env file.
+  scm_bin_env: ONEX_SCM_BIN
   lane: prove-running
   ticket: OMN-24901
   wait_seconds: 300

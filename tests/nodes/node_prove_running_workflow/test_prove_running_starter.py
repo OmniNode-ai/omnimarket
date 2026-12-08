@@ -210,3 +210,64 @@ def test_parse_merge_sha_reads_a_bare_sha_and_refuses_the_rest() -> None:
     )
     assert parse_merge_sha('{"result":{"merge_commit_sha":"abc"}}') is None
     assert parse_merge_sha("") is None
+
+
+def _fake_bin(tmp_path: Any, body: str) -> str:
+    path = tmp_path / "fake-onex"
+    path.write_text(f"#!/bin/sh\n{body}\n")
+    path.chmod(0o755)
+    return str(path)
+
+
+def test_resolver_raises_once_when_the_binary_has_no_scm_group(tmp_path: Any) -> None:
+    from omnimarket.nodes.node_prove_running_workflow.handlers.prove_running_merge_sha import (
+        CliMergeShaResolver,
+        ScmVerbUnavailableError,
+    )
+
+    binary = _fake_bin(tmp_path, "echo \"Error: No such command 'scm'.\" >&2; exit 2")
+    resolver = CliMergeShaResolver("OmniNode-ai", onex_bin=binary)
+    with pytest.raises(ScmVerbUnavailableError):
+        resolver.merge_sha("omnimarket", 1)
+
+
+def test_starter_fails_one_step_not_one_row_per_change(tmp_path: Any) -> None:
+    from omnimarket.nodes.node_prove_running_workflow.handlers.prove_running_merge_sha import (
+        CliMergeShaResolver,
+        ScmVerbUnavailableError,
+    )
+
+    binary = _fake_bin(tmp_path, "echo 'No such command scm'; exit 2")
+    starter = HandlerProveRunningStarter(
+        CliMergeShaResolver("OmniNode-ai", onex_bin=binary), workers=4
+    )
+    with pytest.raises(ScmVerbUnavailableError):
+        starter.handle(ModelProveRunningStartRequest(batch=BATCH))
+
+
+def test_resolver_returns_none_only_when_the_pr_is_not_found(tmp_path: Any) -> None:
+    from omnimarket.nodes.node_prove_running_workflow.handlers.prove_running_merge_sha import (
+        CliMergeShaResolver,
+        ScmVerbUnavailableError,
+    )
+
+    not_found = _fake_bin(tmp_path, "echo 'pull request not found'; exit 1")
+    assert (
+        CliMergeShaResolver("OmniNode-ai", onex_bin=not_found).merge_sha("r", 1) is None
+    )
+    other = tmp_path / "other"
+    other.mkdir()
+    broken = _fake_bin(other, "echo 'boom' >&2; exit 1")
+    with pytest.raises(ScmVerbUnavailableError):
+        CliMergeShaResolver("OmniNode-ai", onex_bin=broken).merge_sha("r", 1)
+
+
+def test_resolver_reads_the_sha_through_the_declared_binary(tmp_path: Any) -> None:
+    from omnimarket.nodes.node_prove_running_workflow.handlers.prove_running_merge_sha import (
+        CliMergeShaResolver,
+    )
+
+    binary = _fake_bin(
+        tmp_path, f'echo \'{{"result":{{"merge_commit_sha":"{SHA}"}}}}\''
+    )
+    assert CliMergeShaResolver("OmniNode-ai", onex_bin=binary).merge_sha("r", 1) == SHA

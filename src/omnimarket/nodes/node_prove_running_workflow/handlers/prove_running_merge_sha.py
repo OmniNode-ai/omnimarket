@@ -34,22 +34,62 @@ def parse_merge_sha(stdout: str) -> str | None:
     return None
 
 
-class CliMergeShaResolver:
-    """The merge sha through ``onex scm pr-merge-commit`` (the PR watcher state and the clones, never GitHub)."""
+class ScmVerbUnavailableError(RuntimeError):
+    """The scm verb could not answer (no such command, exit 2, or any failure that is not "PR not found")."""
 
-    def __init__(self, owner: str, override_argv: tuple[str, ...] = ()) -> None:
+
+_NOT_FOUND = "not found"
+_NO_SUCH_COMMAND = "no such command"
+_USAGE_EXIT = 2
+
+
+class CliMergeShaResolver:
+    """The merge sha through ``onex scm pr-merge-commit`` (the PR watcher state and the clones, never GitHub).
+
+    ``onex_bin`` is the declared binary (``ONEX_SCM_BIN``); an empty value falls back to ``onex`` on the PATH. The
+    resolver returns ``None`` only when the verb answers that the PR is not found (or is not merged); a binary with no
+    ``scm`` group, an exit of 2 or any other failure raises, so the starter step fails once instead of every change
+    being written as unread.
+    """
+
+    def __init__(
+        self,
+        owner: str,
+        override_argv: tuple[str, ...] = (),
+        *,
+        onex_bin: str = "",
+    ) -> None:
         self._owner = owner
         self._override_argv = override_argv
+        self._onex_bin = onex_bin.strip() or "onex"
 
     def merge_sha(self, repository: str, number: int) -> str | None:
         change_key = f"{repository}#{number}"
         argv = (
             [*self._override_argv, change_key]
             if self._override_argv
-            else ["onex", "scm", "pr-merge-commit", f"{self._owner}/{change_key}"]
+            else [
+                self._onex_bin,
+                "scm",
+                "pr-merge-commit",
+                f"{self._owner}/{change_key}",
+            ]
         )
         proc = subprocess.run(argv, capture_output=True, text=True, check=False)
         if self._override_argv:
             lines = proc.stdout.strip().splitlines()
             return lines[-1].strip() if proc.returncode == 0 and lines else None
-        return parse_merge_sha(proc.stdout)
+        output = f"{proc.stdout}\n{proc.stderr}".lower()
+        if proc.returncode == _USAGE_EXIT or _NO_SUCH_COMMAND in output:
+            raise ScmVerbUnavailableError(
+                f"{argv[0]} scm pr-merge-commit unavailable (exit {proc.returncode}): "
+                f"{(proc.stderr or proc.stdout).strip()[:300]}"
+            )
+        if proc.returncode == 0:
+            return parse_merge_sha(proc.stdout)
+        if _NOT_FOUND in output:
+            return None
+        raise ScmVerbUnavailableError(
+            f"{argv[0]} scm pr-merge-commit failed (exit {proc.returncode}): "
+            f"{(proc.stderr or proc.stdout).strip()[:300]}"
+        )
