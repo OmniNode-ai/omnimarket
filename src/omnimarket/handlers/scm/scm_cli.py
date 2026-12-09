@@ -109,6 +109,9 @@ from omnimarket.models.model_github_gateway_io import (
     ModelGithubGatewayRequest,
 )
 from omnimarket.models.model_pr_duplicate_guard import validate_replaces
+from omnimarket.models.pr_state.model_pr_state_read_result import (
+    ModelPrStateReadResult,
+)
 from omnimarket.models.scm import (
     EnumScmLocalRead,
     EnumScmNode,
@@ -205,6 +208,19 @@ def _with_skew_reading(
         **result,
         "node_older_than_client": {"refused_fields": list(fields), "message": sentence},
     }
+
+
+def _projection_reader_for(
+    watcher: str | Path | None,
+) -> Callable[[str, int], ModelPrStateReadResult] | None:
+    """The pr_state projection reader, only for a host with no watcher file (OMN-26316)."""
+    if watcher is not None and Path(watcher).is_file():
+        return None
+    from omnimarket.nodes.node_pr_state_read_effect.cli import (
+        projection_reader_from_environment,
+    )
+
+    return projection_reader_from_environment()
 
 
 def _call_bus(
@@ -609,7 +625,9 @@ def _read_command(spec: ModelScmVerb) -> click.Command:
         if spec.local_read is not None and source != "bus":
             watcher = watcher_state or default_watcher_state_path()
             clone_path = clone or default_clone_path(repo)
-            local = HandlerScmLocalState().handle(
+            local = HandlerScmLocalState(
+                projection_reader=_projection_reader_for(watcher)
+            ).handle(
                 ModelScmLocalReadRequest(
                     read=spec.local_read,
                     repo=repo,

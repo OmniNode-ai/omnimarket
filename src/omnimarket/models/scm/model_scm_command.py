@@ -156,7 +156,7 @@ class ModelScmLocalReadResult(BaseModel):
     repo: str
     pr_number: int | None = None
     answered: bool
-    source: Literal["watcher", "clone"] | None = None
+    source: Literal["watcher", "clone", "projection"] | None = None
     watcher_tick: str | None = Field(
         default=None, description="The watcher state's last_tick when it answered."
     )
@@ -215,7 +215,7 @@ class ModelScmAnswer(BaseModel):
     node: EnumScmNode
     operation: str
     repo: str
-    source: Literal["watcher", "clone", "bus"]
+    source: Literal["watcher", "clone", "projection", "bus"]
     outcome: Literal["completed", "failed"]
     watcher_tick: str | None = None
     bus: ModelScmBusReceipt | None = None

@@ -280,3 +280,11 @@ dod_evidence:
   - check_type: test_passes
     check_value: uv run --frozen pytest tests/unit/work_ledger_bus/test_row_events_include_accepted_row.py tests/unit/work_ledger_bus/test_database_only_flip.py -q --no-cov -n 0 -p no:randomly
     cwd: .
+- id: dod-omn26316-pr-state-projection-reader
+  description: 'A reader on a host with no PR watcher file answers onex scm pr-view and pr-status from the pr_state projection through node_pr_state_read_effect, names projection as its source, and leaves a stale, absent or unavailable row unanswered. It binds none of the four acceptance criteria of the ticket: it is the pr_state projection reader of the bus-request ruling of 2026-12-09T22:06:48Z, and those criteria stay open on the ticket.'
+  source: manual
+  binds_ac: []
+  checks:
+  - check_type: test_passes
+    check_value: uv run --frozen pytest tests/unit/handlers/scm/test_scm_local_state_projection_source.py -q --no-cov -n 0 -p no:randomly
+    cwd: .

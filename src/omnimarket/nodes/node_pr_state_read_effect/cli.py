@@ -138,6 +138,51 @@ def pr_state_group(ctx: click.Context, api_url: str | None) -> None:
     ctx.meta[_API_URL_META_KEY] = api_url
 
 
+def projection_reader_from_environment() -> Callable[
+    [str, int], ModelPrStateReadResult
+]:
+    """A reader of one PR's projection row for a caller with no ``onex pr-state`` context.
+
+    ``onex scm pr-view`` gives it to a host that holds no PR watcher file
+    (OMN-26316). The projection API address resolves as for ``onex pr-state``; a
+    host that declares none, or one that cannot reach it, gets an UNAVAILABLE
+    result rather than an error, so the caller can say why it did not answer.
+    """
+
+    def read(repo: str, pr_number: int) -> ModelPrStateReadResult:
+        try:
+            runtime = _runtime_for(None)
+        except click.ClickException as exc:
+            return ModelPrStateReadResult(
+                result=ModelPrStateReadUnavailable(
+                    status_code=0, error=f"projection_api_url_unset: {exc.message}"
+                )
+            )
+        policy = load_pr_state_read_policy()
+        page = (
+            HandlerPrStatePageSource(runtime.client, _REQUEST_TIMEOUT_SECONDS)
+            .handle(ModelPrStatePageRequest(topic=policy.projection_topic))
+            .result
+        )
+        if isinstance(page, ModelPrStateProjectionRefusal):
+            return ModelPrStateReadResult(
+                result=ModelPrStateReadUnavailable(
+                    status_code=page.status_code, error=page.error
+                )
+            )
+        return HandlerPrStateRead().handle(
+            ModelPrStateReadRequest(
+                repo=repo,
+                pr_number=pr_number,
+                page=page,
+                now=runtime.clock(),
+                policy=policy,
+            )
+        )
+
+    return read
+
+
 @pr_state_group.command("read")
 @click.argument("refs", nargs=-1, required=True)
 @click.option("--head", "head_sha", default=None, help="Only a row at this head sha.")

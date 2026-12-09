@@ -30,6 +30,7 @@ import logging
 import os
 import re
 import subprocess
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final, Literal
@@ -40,6 +41,14 @@ from omnimarket.handlers.scm.handler_scm_local_git import HandlerScmLocalGit
 from omnimarket.models.model_github_gateway_io import (
     ModelPrHead,
     ModelPrHeadsResult,
+)
+from omnimarket.models.pr_state.model_pr_state_read_result import (
+    ModelPrStateReadAbsent,
+    ModelPrStateReadFresh,
+    ModelPrStateReadResult,
+    ModelPrStateReadStale,
+    ModelPrStateReadTimeout,
+    ModelPrStateReadUnavailable,
 )
 from omnimarket.models.scm import (
     EnumScmLocalRead,
@@ -64,6 +73,10 @@ _OID = re.compile(r"^[0-9a-f]{40}$")
 # clone's default branch.
 _PR_BASES: Final[tuple[str, ...]] = ("dev", "main")
 LS_REMOTE_TIMEOUT_S: Final[int] = 120
+# The reads a host with no watcher file answers from the pr_state projection.
+_PROJECTION_READS: Final[frozenset[EnumScmLocalRead]] = frozenset(
+    {EnumScmLocalRead.PR_VIEW, EnumScmLocalRead.PR_STATUS}
+)
 # The facts a pr-view answer carries (``node_id`` is the GraphQL node id the
 # merge-queue enqueue mutation takes); the watcher's PR body is left out (it can
 # be 64 KiB and `onex scm pr-view --source bus` returns it through pr_text).
@@ -156,11 +169,26 @@ def _git(clone: Path, *args: str, timeout: int = 30) -> str | None:
     return done.stdout if done.returncode == 0 else None
 
 
-class HandlerScmLocalState:
-    """Answer one PR or CI state read from the watcher state and the clone."""
+# Reads one pull request's row from the pr_state projection (the typed read of
+# node_pr_state_read_effect); the CLI supplies it, a host with no client gives none.
+ProjectionReader = Callable[[str, int], ModelPrStateReadResult]
 
-    def __init__(self, now: datetime | None = None) -> None:
+
+class HandlerScmLocalState:
+    """Answer one PR or CI state read from the watcher state and the clone.
+
+    A host with no watcher file answers ``pr_view`` and ``pr_status`` from the
+    ``pr_state`` projection when it is given a ``projection_reader`` (OMN-26316):
+    no file on one machine feeds the answer.
+    """
+
+    def __init__(
+        self,
+        now: datetime | None = None,
+        projection_reader: ProjectionReader | None = None,
+    ) -> None:
         self._now = now
+        self._projection_reader = projection_reader
 
     def handle(self, request: ModelScmLocalReadRequest) -> ModelScmLocalReadResult:
         state = self._load(request.watcher_state_path)
@@ -188,6 +216,9 @@ class HandlerScmLocalState:
             return HandlerScmLocalGit().handle(request)
         if request.read is EnumScmLocalRead.COMMIT_CHECKS:
             return self._commit_checks(request, state_dict, tick_text, fresh=fresh)
+
+        if request.read in _PROJECTION_READS and isinstance(state, str):
+            return self._from_projection(request, state)
 
         short = request.repo.split("/", 1)[1]
         key = f"{short}#{request.pr_number}"
@@ -257,6 +288,70 @@ class HandlerScmLocalState:
         )
 
     # ------------------------------------------------------------------ reads
+
+    def _from_projection(
+        self, request: ModelScmLocalReadRequest, no_file: str
+    ) -> ModelScmLocalReadResult:
+        """The pr_state projection's fresh row for the PR, when no watcher file answers."""
+        if self._projection_reader is None or request.pr_number is None:
+            return self._unanswered(request, no_file)
+        outcome = self._projection_reader(request.repo, request.pr_number).result
+        if isinstance(outcome, ModelPrStateReadFresh):
+            row = outcome.row
+            state = row.state.value.upper()
+            facts: dict[str, JsonValue] = {
+                "number": row.pr_number,
+                "state": state,
+                "draft": row.draft,
+                "armed": row.armed,
+                "author": row.author,
+                "base": row.base,
+                "head_ref": row.head_ref,
+                "head_sha": row.head_sha,
+                "title": row.title,
+                "labels": list(row.labels),
+                "merged_at": row.merged_at or None,
+            }
+            result: dict[str, JsonValue] = {
+                "repo": request.repo,
+                "number": request.pr_number,
+            }
+            if request.read is EnumScmLocalRead.PR_VIEW:
+                result.update({name: facts.get(name) for name in _VIEW_FACTS})
+                result["class"] = row.watcher_class
+            else:
+                result.update(
+                    {
+                        "state": state,
+                        "head_sha": row.head_sha,
+                        "draft": row.draft,
+                        "armed": row.armed,
+                        "class": row.watcher_class,
+                    }
+                )
+            result["observed_at"] = row.observed_at.isoformat()
+            return ModelScmLocalReadResult(
+                read=request.read,
+                repo=request.repo,
+                pr_number=request.pr_number,
+                answered=True,
+                source="projection",
+                watcher_tick=row.observed_at.isoformat(),
+                result=result,
+            )
+        if isinstance(outcome, ModelPrStateReadStale):
+            why = (
+                f"the pr_state projection row is stale (observed {outcome.observed_at.isoformat()}, "
+                f"limit {outcome.max_row_age_seconds}s)"
+            )
+        elif isinstance(outcome, ModelPrStateReadAbsent):
+            why = "the pr_state projection holds no row for the PR"
+        elif isinstance(outcome, ModelPrStateReadUnavailable):
+            why = f"the pr_state projection is unavailable ({outcome.error})"
+        else:
+            assert isinstance(outcome, ModelPrStateReadTimeout)
+            why = "the pr_state projection read timed out"
+        return self._unanswered(request, f"{no_file}; {why}")
 
     def _list(
         self,
